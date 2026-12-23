@@ -32,6 +32,7 @@ gregale_apply_upload_deploy
 gregale_apply_workload_rollout
 gregale_auth_setup
 gregale_call_data_write_function
+gregale_call_sandbox_tool
 gregale_cancel_command_run
 gregale_cancel_job_run
 gregale_cancel_provision
@@ -46,6 +47,7 @@ gregale_checkout_sandbox_repo
 gregale_close_sandbox
 gregale_close_sandbox_port
 gregale_compare_production_replays
+gregale_context_need
 gregale_continue_first_deploy
 gregale_continue_first_git_preview
 gregale_create_sandbox
@@ -66,6 +68,7 @@ gregale_edit_sandbox_files
 gregale_expose_sandbox_port
 gregale_fork_sandbox
 gregale_get_sandbox_job_artifact
+gregale_grant_sandbox_tool
 gregale_insert_data
 gregale_inspect_preview
 gregale_invoke_tool
@@ -81,6 +84,7 @@ gregale_promote_deployment
 gregale_promote_sandbox_job_definition
 gregale_propose_repair_patch
 gregale_publish_repair_draft
+gregale_publish_sandbox_tool
 gregale_publish_sandbox_volume
 gregale_put_sandbox_cache_policy
 gregale_put_sandbox_job_definition
@@ -100,10 +104,12 @@ gregale_retry_preview_configuration
 gregale_retry_sandbox_stack
 gregale_revalidate_repair_patch
 gregale_review_repair_patch
+gregale_revoke_sandbox_tool_grant
 gregale_rollback_sandbox_job_definition
 gregale_run_sandbox_code
 gregale_run_sandbox_command
 gregale_run_sandbox_job_definition
+gregale_run_secret_sync
 gregale_run_workflow_tests
 gregale_sandbox_browser_click
 gregale_sandbox_browser_drag
@@ -131,6 +137,7 @@ gregale_start_sandbox_stack
 gregale_stop_sandbox_service
 gregale_stop_sandbox_stack
 gregale_subscribe_rollout_outcomes
+gregale_sync_sandbox_workspace
 gregale_test_notification_channel
 gregale_test_tool
 gregale_track_first_git_production

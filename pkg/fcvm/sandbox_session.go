@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -127,6 +128,10 @@ type SandboxWakeRequest struct {
 	// a restore runs none of them again. A cold-boot fallback (ADR-005) runs
 	// them as for a new session.
 	SessionCapture bool
+	// DiskOnly boots a fork capture's drive1 cold, without its memory
+	// (ADR-20261218142233 §5): what was installed survives, no process or
+	// memory of the source does.
+	DiskOnly bool
 	// ForkedFrom is the source session of a fork restored from its fork
 	// capture (ADR-20261122132055 §3). Once the guest answers, it is told,
 	// so commands see GREGALE_FORKED_FROM and those that asked reseed.
@@ -158,6 +163,10 @@ type SandboxWakeRequest struct {
 	// the guest; a node or guest that cannot refuses the session.
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// DedicatedEgress is the account's dedicated egress address the session
+	// leaves from (ADR-20261220090000 §5), checked by vmmd against this
+	// node's inventory. A node without its own agent gateway refuses it.
+	DedicatedEgress netip.Addr
 	// Locale is a browser session's locale, timezone and location, which
 	// gregale-browser's start command carries (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -167,6 +176,9 @@ type SandboxWakeRequest struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4); its start command carries it.
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
@@ -215,6 +227,17 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	networked := network != ""
 	if req.SessionCapture && req.Snapshot == nil {
 		return nil, errors.New("fcvm: a session capture restore needs its snapshot")
+	}
+	// A disk-only start (ADR-20261218142233 §5) boots the capture's disk
+	// cold: its drive1, or the workspace volume restored beside it. The
+	// memory is never restored, so no process or memory of the source
+	// reaches the new session.
+	coldLayer := sandboxColdLayerKey(req)
+	if req.DiskOnly {
+		if !req.SessionCapture || req.ForkedFrom == "" {
+			return nil, errors.New("fcvm: a disk-only start needs a fork capture")
+		}
+		req.Snapshot = nil
 	}
 	if req.Volume != "" && !req.SessionCapture {
 		req.Snapshot = nil
@@ -303,9 +326,10 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
-		sandboxColdLayerKey: sandboxColdLayerKey(req),
+		sandboxColdLayerKey: coldLayer,
 		sandboxTrackDirty:   req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
-		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
+		sandboxDedicatedEgress: req.DedicatedEgress,
+		sandboxDocker:          req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
 		return nil, err
@@ -372,7 +396,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return destroy(err)
 		}
 	}
-	if req.ForkedFrom != "" {
+	if req.ForkedFrom != "" && !req.DiskOnly {
+		// A disk-only start booted fresh: nothing of the source runs in it
+		// to be told it was forked.
 		m.markSandboxForked(ctx, dialer, req)
 	}
 	return inst, nil
@@ -439,10 +465,21 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxPaymentFramesEnv(req.PaymentFrames) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
 		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
 	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
+}
+
+// sandboxPaymentFramesEnv is the environment that lets the browser's agents
+// type into payment providers' frames (ADR-20261128180713 §4), or "" when
+// the session does not allow it. Its act processes ask start for it; a
+// guest from before frames ignores it.
+func sandboxPaymentFramesEnv(allow bool) string {
+	if !allow {
+		return ""
+	}
+	return "GREGALE_BROWSER_PAYMENT_FRAMES=1 "
 }
 
 // sandboxCaptureEnv is the environment that keeps bodies in the browser's

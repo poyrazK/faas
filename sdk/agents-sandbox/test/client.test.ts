@@ -438,6 +438,11 @@ test('create waits for the VM and materializes the manifest', async () => {
   await client.create({ manifest: new Manifest({ entries: {} }), options: { egressProxy: 'office' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
   await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', egressProxy: 'office' } }), TypeError);
+  // adr: 20261220090000 §1 — static egress implies web and excludes a proxy.
+  await client.create({ manifest: new Manifest({ entries: {} }), options: { staticEgress: 'shared' } });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', static_egress: 'shared' } });
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { staticEgress: 'shared', egressProxy: 'office' } }), TypeError);
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', staticEgress: 'shared' } }), TypeError);
   // adr: 20261203195815 §2, §4 — an organization's profile and an action cap.
   await client.create({
     manifest: new Manifest({ entries: {} }),
@@ -751,8 +756,9 @@ test('browser actions, the live view and profiles', async () => {
 
 test('browser network and console capture', async () => {
   const { fake, client } = setup();
-  const session = await client.create({ options: { browser: true, captureBodies: true } });
+  const session = await client.create({ options: { browser: true, captureBodies: true, allowPaymentFrames: true } });
   assert.equal(fake.created?.capture_bodies, true);
+  assert.equal(fake.created?.allow_payment_frames, true);
   const entry = { seq: 7, state: 'failed', method: 'GET', url: 'https://api.test/x', error: 'net::ERR_FAILED', started_at: 't' };
   fake.actionResults.set(1, { exit_code: 0, result: { entries: [entry], next_after: 7, dropped: 2, pending: 1 } });
   fake.actionResults.set(2, { exit_code: 0, result: { entries: [], next_after: 0, dropped: 0 } });

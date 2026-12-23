@@ -47,6 +47,11 @@ const (
 	AIGatewaySimulatedToolTrials = "ai_gateway_simulated_tool_trials"
 	AIGatewayFallbackAnalysis    = "ai_gateway_fallback_analysis"
 
+	// AgentRunContexts admits agent runs that name an agent context
+	// (ADR-20261027090019 amendment 5). Off until every agentd, schedd and
+	// vmmd runs a release that attaches context drives.
+	AgentRunContexts = "agent_run_contexts"
+
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
 	LiveQueries          = "live_queries"
@@ -287,6 +292,15 @@ type Spec struct {
 
 var catalog = []Spec{
 	{
+		Key:   AgentRunContexts,
+		Label: "Agent runs with contexts",
+		Description: "Admit agent runs, and hosted-agent suites, that name an agent context. Turn it on only after every agentd, schedd and vmmd runs a " +
+			"release that attaches context drives: an older one starts the run without them.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261027090019",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
 		Key:         AIGatewayModelComparisons,
 		Label:       "AI gateway model comparisons",
 		Description: "Compare candidate models in the playground, apply stricter evaluation scoring and run extended route canary checks.",
@@ -379,6 +393,8 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		LegacyEnv:    []string{"FAAS_FLAGS_ENABLED"},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/flags", "PUT /v1/projects/{slug}/environments/{environment}/flags", "POST /v1/projects/{slug}/environments/{environment}/flags/{key}/inspect"},
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         ApplicationAuth,
@@ -566,6 +582,8 @@ var catalog = []Spec{
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
 		Parent:      "issues",
+		// On for every account since 2026-12-22, until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         PostgresSchemaRuns,
@@ -685,6 +703,10 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852 amendment 4): on for every account until an
+		// operator writes it. Free keeps no events, so its handlers refuse it
+		// with 402 plan_feature_gated or 422, not the route gate's 404.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:   FlagExperimentAICost,
@@ -705,6 +727,8 @@ var catalog = []Spec{
 		Consumers:  []string{"apid", "gatewayd-internal"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:        FlagNotifications,
@@ -718,6 +742,8 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/flags/notifications"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:        SavedInsights,
@@ -730,6 +756,10 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/saved"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852 amendment 4): on for every account until an
+		// operator writes it. Free keeps no events, so its handlers refuse it
+		// with 402 plan_feature_gated or 422, not the route gate's 404.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:   QuietPauseUnbilled,

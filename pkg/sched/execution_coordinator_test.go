@@ -296,6 +296,10 @@ func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	if err != nil || row.Status != api.ExecutionStatusSucceeded {
 		t.Fatalf("execution row = %#v, err=%v", row, err)
 	}
+	// ADR-171 amendment 6: the Run records the path the metric counted.
+	if row.StartPath != api.ExecutionStartPathColdBoot {
+		t.Fatalf("start path = %q, want cold_boot without a template snapshot", row.StartPath)
+	}
 }
 
 func TestExecutionCoordinatorLogsNoBackendPayloadAndUsesBoundedFailureLabels(t *testing.T) {
@@ -470,6 +474,9 @@ func TestExecutionCoordinatorDeadlineDestroysBeforeDurableSweep(t *testing.T) {
 	}
 	if row.Status != api.ExecutionStatusTimedOut || !destroyed.Load() {
 		t.Fatalf("deadline execution = %#v, destroyed=%v", row, destroyed.Load())
+	}
+	if row.Usage.WallTimeMS <= 0 {
+		t.Fatalf("timed-out run recorded wall_time_ms=%d, want the time it ran", row.Usage.WallTimeMS)
 	}
 }
 

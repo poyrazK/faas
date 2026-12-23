@@ -177,21 +177,23 @@ func TestInteractiveAppSessionsCapabilityFollowsItsGate(t *testing.T) {
 
 // ADR-20261209094558: checkpoints and named volumes are hidden while apid's
 // switch for them (or for persistent sessions) is off, so the CLI and the
-// MCP server do not offer what every request would refuse.
+// MCP server do not offer what every request would refuse. Sandbox tools
+// (ADR-20261218142233) also need checkpoints.
 func TestSandboxCheckpointsAndVolumesFollowTheirSwitches(t *testing.T) {
 	for _, tc := range []struct {
-		persistent, checkpoints, volumes bool
-		hideCheckpoints, hideVolumes     bool
+		persistent, checkpoints, volumes, tools bool
+		hideCheckpoints, hideVolumes, showTools bool
 	}{
 		{hideCheckpoints: true, hideVolumes: true},
-		{checkpoints: true, volumes: true, hideCheckpoints: true, hideVolumes: true},
+		{checkpoints: true, volumes: true, tools: true, hideCheckpoints: true, hideVolumes: true},
 		{persistent: true, hideCheckpoints: true, hideVolumes: true},
 		{persistent: true, checkpoints: true, hideVolumes: true},
-		{persistent: true, volumes: true, hideCheckpoints: true},
+		{persistent: true, volumes: true, tools: true, hideCheckpoints: true},
 		{persistent: true, checkpoints: true, volumes: true},
+		{persistent: true, checkpoints: true, tools: true, hideVolumes: true, showTools: true},
 	} {
 		var response api.CapabilitiesResponse
-		recorder := apidserver.CapabilitiesWithSandboxSwitches(tc.persistent, tc.checkpoints, tc.volumes)
+		recorder := apidserver.CapabilitiesWithSandboxSwitches(tc.persistent, tc.checkpoints, tc.volumes, tc.tools)
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 			t.Fatalf("status %d: %v", recorder.Code, err)
 		}
@@ -200,6 +202,32 @@ func TestSandboxCheckpointsAndVolumesFollowTheirSwitches(t *testing.T) {
 		}
 		if got := slices.Contains(response.HiddenCapabilities, "sandbox-named-volumes"); got != tc.hideVolumes {
 			t.Errorf("%+v: sandbox-named-volumes hidden = %t", tc, got)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-tools"); got == tc.showTools {
+			t.Errorf("%+v: sandbox-tools hidden = %t", tc, got)
+		}
+	}
+}
+
+// Desktop runs (ADR-20261215080439 amendment 4) are hidden while apid's
+// FAAS_SANDBOX_DESKTOP_RUNS switch is off, so the CLI drops `sandbox-desktop
+// run` and the MCP server its start tool, and are listed as unavailable.
+func TestDesktopRunsFollowItsSwitch(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithDesktopRuns(on)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "desktop-runs"); got == on {
+			t.Errorf("switch on = %t: desktop-runs hidden = %t", on, got)
+		}
+		i := slices.IndexFunc(response.Capabilities, func(c api.CapabilityStatus) bool { return c.Key == "desktop-runs" })
+		if i < 0 {
+			t.Fatal("desktop-runs is not listed")
+		}
+		if got := response.Capabilities[i].Enabled; got != on {
+			t.Errorf("switch on = %t: desktop-runs enabled = %t", on, got)
 		}
 	}
 }

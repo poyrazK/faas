@@ -70,6 +70,8 @@ type fakeStore struct {
 	taskResults map[string]agentstore.SandboxTaskResult
 	// openArgs is the first action of the last gregale_browser session.
 	openArgs agentstore.SandboxActionArgs
+	// runs are the sessions agent runs opened through the gateway.
+	runs runSessions
 	// actionResults are gregale_browser actions by "<session>/<seq>".
 	actionResults map[string]agentstore.SandboxActionResult
 	// domains are sessions' domain logs by session.
@@ -141,7 +143,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		Kind: a.Kind, Preset: a.Preset, RAMMB: a.RAMMB, NetworkMode: a.NetworkMode, State: agentstore.SandboxQueued,
 		IdleTimeoutSec: a.IdleTimeoutSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
-		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies,
+		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames,
 		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules}
 	f.admitted = a
 	f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
@@ -450,7 +452,16 @@ func TestCreateRules(t *testing.T) {
 		want int
 		code string
 	}{
-		{"the Free plan", free, `{"preset":"codex"}`, http.StatusForbidden, api.CodeAgentLimit},
+		// ADR-20261222150000 §2: Free holds a plain session; each feature
+		// beyond it is refused by the limit that is 0 or false on Free.
+		{"Free: a browser", free, `{"preset":"codex","browser":true}`, http.StatusForbidden, api.CodeAgentLimit},
+		{"Free: web egress", free, `{"preset":"codex","network":{"mode":"web"}}`, http.StatusForbidden, api.CodeAgentLimit},
+		{"Free: Docker", free, `{"preset":"codex","docker":true}`, http.StatusForbidden, api.CodeAgentLimit},
+		{"Free: a template", free, `{"template":"box"}`, http.StatusForbidden, api.CodeAgentLimit},
+		{"Free: an image", free, `{"image":"ghcr.io/acme/box"}`, http.StatusForbidden, api.CodeAgentLimit},
+		{"Free: a snapshot", free, `{"preset":"codex","snapshot_id":"` + unknownSnapshot + `"}`, http.StatusForbidden, api.CodeAgentLimit},
+		{"Free: RAM above the plan", free, `{"preset":"codex","ram_mb":2048}`, http.StatusForbidden, api.CodeAgentLimit},
+		{"Free: a lifetime past the plan", free, `{"preset":"codex","lifetime_s":1801}`, http.StatusForbidden, api.CodeAgentLimit},
 		{"no preset", pro(), `{}`, http.StatusBadRequest, api.CodeValidation},
 		{"an unknown preset", pro(), `{"preset":"bash"}`, http.StatusBadRequest, api.CodeValidation},
 		{"a persistent session", pro(), `{"preset":"codex","kind":"persistent"}`, http.StatusUnprocessableEntity, api.CodeSandboxUnsupported},
@@ -492,6 +503,22 @@ func TestCreateRules(t *testing.T) {
 	var p api.Problem
 	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","env":{"A":"1"}}`, "", &p); !strings.HasPrefix(p.Detail, "env:") {
 		t.Fatalf("an unsupported field's detail does not name it: %d %q", code, p.Detail)
+	}
+}
+
+// ADR-20261222150000 §1: a Free account holds a plain ephemeral session on
+// the package registries, at the plan's RAM and queue caps.
+func TestCreateOnFree(t *testing.T) {
+	f := newFixture(t)
+	free := state.Account{ID: account, Plan: api.PlanFree}
+	sb, code := f.create(t, free, `{"preset":"codex"}`)
+	if code != http.StatusCreated || sb.State != agentstore.SandboxQueued {
+		t.Fatalf("create = %d %+v", code, sb)
+	}
+	got := f.store.admitted
+	if got.Kind != api.SandboxKindEphemeral || got.NetworkMode != api.SandboxNetworkRegistries ||
+		got.RAMMB > api.AgentRunRAMMBMax[api.PlanFree.PlanIndex()] || got.QueuedMax != api.AgentRunQueuedPerAccount[api.PlanFree.PlanIndex()] {
+		t.Fatalf("admitted %s on %s with %d MB and a queue of %d", got.Kind, got.NetworkMode, got.RAMMB, got.QueuedMax)
 	}
 }
 

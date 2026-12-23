@@ -117,6 +117,27 @@ configuration version. Owner and expiry never change evaluation.
 
 ## Publish a customer release
 
+### Register your customers
+
+Customer rules, rollouts and experiments decide for a verified customer: a
+request that carries a consumer key whose consumer is linked to a platform
+tenant. Register each customer once, then give their client the key:
+
+```bash
+gregale api tenant create --external-ref acme --name "Acme"            # prints the tenant id
+gregale api consumer create my-app --external-ref acme --name "Acme"   # prints the consumer id
+gregale api tenant consumer link --id TENANT_ID --consumer-id CONSUMER_ID
+gregale api consumer key create my-app CONSUMER_ID --name production --scopes read
+```
+
+The client sends the key as `Authorization: Bearer ck_...`. To refuse
+requests without one, run `gregale app my-app --consumer-auth-mode required
+--platform-tenant-required`. Use the tenant id in rules and in `gregale flag
+inspect --customer-id`. Free accounts can register up to 10 customers
+(tenants) and 10 consumer keys, and create up to 50 consumers. These are
+lifetime limits: suspended tenants and revoked consumers still count.
+Upgrade to register more.
+
 Flags are scoped to a project and named environment. A project app's `default`
 deployment scope reads `production`; other scopes must match the environment
 registry. Standalone apps and PR preview apps do not currently read runtime flags.
@@ -622,7 +643,10 @@ gregale flag rollback --project exports --expected-version 2 --version 1
 An explanation contains value, matched rule ID, configuration version, source,
 and the allocation bucket when a percentage or weighted variant rule matched.
 Variant decisions identify their type and show a separate rollout eligibility
-bucket when both percentage eligibility and weighted allocation apply. Inspector
+bucket when both percentage eligibility and weighted allocation apply. For a
+`--customer-id`, the inspector uses the customer's tenant plan and cohorts as
+they are now, unless you pass `--attr tenant_plan=` or `--attr cohort=`; pass
+other attributes a rule needs, such as `country`, with `--attr`. Inspector
 subject simulations require a verified `--customer-id` and use the same
 tenant-scoped allocation as the SDK. Simulations do not record exposure.
 Historical versions remain available; rollback publishes a new version. History returns up to 100 versions; continue using

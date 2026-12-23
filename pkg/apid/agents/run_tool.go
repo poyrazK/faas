@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -40,7 +41,7 @@ type RunCallbackStore interface {
 }
 
 const (
-	toolRun = "gregale_run"
+	toolRun = agenttools.NameRun
 	// runCallbackBatch and runCallbackInterval pace delivery: a finished run
 	// reaches its thread within about one interval.
 	runCallbackBatch    = 64
@@ -84,28 +85,6 @@ type runToolResult struct {
 	Outcome       *api.AgentRunOutcome `json:"outcome,omitempty"`
 	Result        json.RawMessage      `json:"result,omitempty"`
 	ResultOmitted bool                 `json:"result_omitted,omitempty"`
-}
-
-func runTool() rapTool {
-	return rapTool{
-		Name: toolRun,
-		Description: "Start an agent run, a harness in its own microVM, and wake this thread when it ends. " +
-			"The result arrives as this tool's result: the run's state, outcome and, if it succeeded, its result. " +
-			"The invocation needs the app's credential.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"agent":   map[string]any{"type": "string", "description": "The agent to run, by name"},
-				"version": map[string]any{"type": "integer", "minimum": 1, "description": "The agent version; the latest when omitted"},
-				"prompt":  map[string]any{"type": "string", "description": "The run's prompt"},
-				"inputs":  map[string]any{"type": "object", "description": "The run's inputs"},
-				"tenant":  map[string]any{"type": "string", "description": "A platform tenant ID, for a run on a tenant's behalf"},
-			},
-			"required":             []string{"agent"},
-			"additionalProperties": false,
-		},
-		DisplayScript: `"Running agent " + args.agent`,
-	}
 }
 
 // startRun admits the call's run. Refusals the agent can act on, such as an
@@ -163,7 +142,7 @@ func runDedupeKey(grant CallbackToken, callID string) string {
 // is idempotent, so two passes over one run publish it once.
 func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	memory := h.memoryStore()
-	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil && h.EventSubscriptions == nil && h.handoffStore() == nil && h.inputStore() == nil && h.lockStore() == nil && memory == nil && h.WorkQueues == nil) || !h.callbacksConfigured() {
+	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil && h.EventSubscriptions == nil && h.handoffStore() == nil && h.inputStore() == nil && h.lockStore() == nil && memory == nil && h.WorkQueues == nil && h.DeliverMCP == nil && h.ApprovalInbox == nil) || !h.callbacksConfigured() {
 		return
 	}
 	if h.BrowserSessions != nil {
@@ -202,6 +181,12 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 		}
 		if _, err := h.DeliverLocks(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
 			h.Log.Warn("agent lock delivery", "err", err)
+		}
+		if err := h.DeliverMCPNotifications(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent MCP notifications", "err", err)
+		}
+		if err := h.DeliverHostedApprovalWatches(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("hosted approval notices", "err", err)
 		}
 		if _, err := h.DeliverInputs(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
 			h.Log.Warn("human input delivery", "err", err)

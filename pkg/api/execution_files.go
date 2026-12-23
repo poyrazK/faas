@@ -2,7 +2,7 @@ package api
 
 import "time"
 
-const ExecutionFilesDocsURL = "https://gregale.dev/docs/executions#larger-data-files-and-standalone-contracts"
+const ExecutionFilesDocsURL = "https://gregale.dev/docs/run-extensions#larger-data-files-and-standalone-contracts"
 
 type ExecutionArtifactStorage string
 

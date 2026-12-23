@@ -19,10 +19,24 @@ faas_sandbox_egress_address_rules: true
 faas_sandbox_egress_ipv6: true
 # ADR-20261210094342: change a live session's network (metal PASS 2026-12-10).
 faas_sandbox_network_update: true
-# ADR-20261209094558: reusable checkpoints and named volumes. Off until the
-# switch-on runbook (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
-faas_sandbox_checkpoints: false
-faas_sandbox_named_volumes: false
+# ADR-20261220090000: network.static_egress "shared" (paid plans), sessions
+# that leave from the published sandbox egress pool. schedd and agentd must
+# carry the field (#9060, first in rc.416). The pool is empty until an operator
+# adds its addresses (docs/runbooks/SandboxSessionsSwitchOn.md). Dedicated
+# addresses (FAAS_SANDBOX_DEDICATED_EGRESS) stay off and are not rendered.
+faas_sandbox_static_egress: true
+# ADR-20261209094558: reusable checkpoints and named volumes. Owner OK
+# 2026-12-22 (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md); on by hand
+# on bhs-1 since then (zzz-sandbox-checkpoints-volumes.conf, which a converge
+# that renders these makes redundant). Each account still needs its
+# sandbox_checkpoints / sandbox_named_volumes flag (amendment 2).
+faas_sandbox_checkpoints: true
+faas_sandbox_named_volumes: true
+# ADR-20261218142233: sessions published as versioned tools other agents
+# call. apid renders the switch only with checkpoints on, which tools are
+# made of. Off until the switch-on runbook
+# (docs/runbooks/SandboxToolsSwitchOn.md).
+faas_sandbox_tools: false
 # ADR-20261116182615 browser sessions (need web mode), with the actions API
 # (ADR-20261128180713 §3), saved profiles and recordings.
 faas_sandbox_browser: true
@@ -58,6 +72,48 @@ faas_sandbox_browser_request_rules: true
 # agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
+# apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
+# secret-group values as session credentials, and the seals behind a Docker
+# session's registry credentials (ADR-20261207161113 §12). On by hand on
+# bhs-1 since 2026-12-22 (owner decision); this keeps the drop-in across
+# converges. Production only: elsewhere secretd may hold no fleet recipient,
+# and apid would stop answering sandbox_unsupported for group values.
+faas_sandbox_group_credentials_enabled: "{{ faas_environment == 'production' }}"
+# ADR-20261206154100 (Rollout): multi-step sandbox jobs, saved definitions and
+# structured outputs (FAAS_SANDBOX_JOB_STEPS), and concurrency groups that wait
+# for their turn (FAAS_SANDBOX_JOB_QUEUE, rendered only with steps). #8981
+# shipped in rc.415, which apid, agentd and schedd run since 2026-12-20, with
+# its migrations applied. Before turning either off, stop admission and drain
+# (runbook section 9). Pipelines (FAAS_SANDBOX_JOB_PIPELINES, apid and schedd)
+# stay off.
+faas_sandbox_job_steps: true
+faas_sandbox_job_queue: true
+# ADR-20261206154100 (Rollout): sandbox pipelines, one switch for every
+# schedd and apid. Any workflow-dispatching schedd (here and on each compute
+# node, group_vars/compute_nodes/sandbox_job_pipelines.yml, keep the two in
+# step) may claim a pipeline's sandbox stage. A schedd without the switch
+# fails the stage at once; a schedd with it queues the stage for apid. So
+# schedd and apid go on and off together: never leave schedd on with apid's
+# admission off, or stages queue that nothing processes. apid renders the
+# switch only with steps on. Before turning it on, and when turning it off,
+# follow runbook section 10.
+faas_sandbox_job_pipeline_workers: true
+# ADR-20261206154100 (secret references), docs/release-compatibility.md:
+# sandbox jobs may name a sandbox-only credential (PROJECT/ENVIRONMENT/KEY)
+# that the worker passes to the command as an environment variable
+# (FAAS_SANDBOX_JOB_SECRETS). It gates provisioning and admission only; with it
+# off, apid still runs admitted jobs, enforces output access and accepts
+# revocation. The sandbox_job_secrets vault migration is applied and apid runs
+# rc.415, which carries the checks. Values are sealed to the account
+# recipients env secrets use. Before turning it off, follow runbook section 11.
+faas_sandbox_job_secrets: true
+# ADR-20261206154100: jobs that boot a sandbox template's pinned build
+# (--template, FAAS_SANDBOX_JOB_TEMPLATES). Shipped with #8561 (12-08):
+# agentd and schedd on every node pin the build (rc.415+). Template sessions
+# themselves have no switch and work on prod (checked 2026-12-21). Before
+# turning it off, follow runbook section 12.
+faas_sandbox_job_templates: true
+
 # ADR-20261202083459 §1: customer egress proxies (a web session leaves through
 # the account's own HTTP CONNECT proxy). vmmd, schedd and agentd carry them
 # and every agent-pool node runs the agent egress gateway
@@ -65,6 +121,12 @@ faas_sandbox_credentials: true
 # bhs-1 since 2026-12-20 (rc.415, apid zzz-sandbox-egress-proxies.conf);
 # TestSandboxBrowserAccess/egress_proxy_browse PASS through a test proxy.
 faas_sandbox_egress_proxies: true
+# ADR-20261128180713 §1: browser live view and takeover links
+# (POST /v1/sandboxes/{id}/live). gatewayd-internal's preview token mode and
+# the agent-base live port shipped in rc.415. On by hand on bhs-1 since
+# 2026-12-21 (owner OK, apid zzz-sandbox-browser-live.conf); a prod session's
+# viewer served and its WebSocket streamed frames.
+faas_sandbox_browser_live: true
 
 # ADR-20261027090013 step 8: sandbox previews, https://<port>-<sandbox id>.<domain>.
 # Owner 2026-12-15: under the apps domain (gregale.app) for now; Caddy's

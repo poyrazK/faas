@@ -115,6 +115,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("persist_and_restore_workspace", j.persistAndRestore)
 	s.check("private_preview_port", j.previewPort)
 	s.check("file_links", j.fileLinks)
+	s.check("workspace_sync", j.workspaceSync)
 	s.check("cli_port_forward", j.portForward)
 	s.check("public_tcp_port", j.publicTCP)
 	// These run on their own sessions for ~10 minutes; the main session is
@@ -125,6 +126,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("docker_run_and_port", j.keepingMainAlive(j.docker))
 	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
 	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
+	s.check("docker_private_image", j.keepingMainAlive(j.dockerPrivateImage))
 	s.check("sdk_download", j.sdkDownload)
 	s.check("checkpoint_volume_gating", j.storageGating)
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))

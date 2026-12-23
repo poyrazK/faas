@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 const (
@@ -87,8 +88,9 @@ const sandboxEgressTrustBootRelativePath = "etc/faas/sandbox-egress-trust.json"
 
 // sandboxEgressTrustBoot is sandbox-egress-trust.json.
 type sandboxEgressTrustBoot struct {
-	EgressCA string            `json:"egress_ca"`
-	Env      map[string]string `json:"env,omitempty"`
+	EgressCA    string                    `json:"egress_ca"`
+	Env         map[string]string         `json:"env,omitempty"`
+	DockerAuths []sandboxproto.DockerAuth `json:"docker_auths,omitempty"`
 }
 
 // readSandboxEgressTrustBoot reads sandbox-egress-trust.json under root;
@@ -185,6 +187,11 @@ type sandboxServer struct {
 	templateStarted atomic.Bool
 	// watches counts the open file_watch operations.
 	watches atomic.Int32
+	// syncCache keeps workspace sync's file hashes between manifests
+	// (ADR-20261218140941).
+	syncCache *wsync.MemoryCache
+	// chunkIndex finds chunks inside workspace files for chunked transfers.
+	chunkIndex *wsync.ChunkIndex
 	// searches bounds concurrent directory walks and their read buffers.
 	searches atomic.Int32
 	// readyWaits bounds active service probes, including their retry delays.
@@ -225,7 +232,8 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, recordingArea: sandboxBrowserRecordingArea,
 		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
 		now: time.Now, log: log, startLog: sandboxStartLog,
-		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine()}
+		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine(),
+		syncCache: wsync.NewMemoryCache(sandboxSyncCacheEntries), chunkIndex: wsync.NewChunkIndex(sandboxChunkIndexEntries)}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
@@ -268,7 +276,9 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 			return s.trackWorkspace(ctx, req, call)
 		}
 	case sandboxproto.OpFileWrite, sandboxproto.OpFileRemove, sandboxproto.OpFileRename, sandboxproto.OpFileMkdir,
-		sandboxproto.OpArchiveExtract, sandboxproto.OpArchiveInstall:
+		sandboxproto.OpArchiveExtract, sandboxproto.OpArchiveInstall, sandboxproto.OpFileApply:
+		// A sync's file_apply changes the workspace like a write does, so a
+		// conditional edit or workspace plan never runs across it.
 		if req.Area == "" {
 			s.workspaceWrites.RLock()
 			defer s.workspaceWrites.RUnlock()
@@ -329,6 +339,18 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.templateStart(ctx, req)
 	case sandboxproto.OpFileWatch:
 		return s.fileWatch(ctx, req, call)
+	case sandboxproto.OpFileManifest:
+		return s.fileManifest(ctx, req, call)
+	case sandboxproto.OpFileApply:
+		return s.fileApply(ctx, req, call)
+	case sandboxproto.OpFileFetch:
+		return s.fileFetch(req, call)
+	case sandboxproto.OpChunksMissing:
+		return s.chunksMissing(req, call)
+	case sandboxproto.OpChunksPut:
+		return s.chunksPut(req, call)
+	case sandboxproto.OpChunksGet:
+		return s.chunksGet(req, call)
 	case sandboxproto.OpFileSearch:
 		return s.fileSearch(ctx, *req.Search, call)
 	}

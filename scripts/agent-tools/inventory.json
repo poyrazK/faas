@@ -18,6 +18,128 @@
   "task": [
     "gregale_task"
   ],
+  "mcp": [
+    "gregale_list_mcp_connections",
+    "gregale_list_mcp_tools",
+    "gregale_call_mcp_tool"
+  ],
+  "mcp-oauth": [
+    "gregale_list_mcp_oauth_connections",
+    "gregale_list_mcp_action_tools",
+    "gregale_request_mcp_action",
+    "gregale_get_mcp_action"
+  ],
+  "observability": [
+    "gregale_get_app_health",
+    "gregale_query_metrics",
+    "gregale_get_trace",
+    "gregale_list_issues",
+    "gregale_get_issue",
+    "gregale_get_deployment_diff",
+    "gregale_diagnose_failure"
+  ],
+  "infrastructure": [
+    "gregale_list_apps",
+    "gregale_list_projects",
+    "gregale_list_environments",
+    "gregale_list_app_resources"
+  ],
+  "costs": [
+    "gregale_get_app_costs",
+    "gregale_get_agent_budget",
+    "gregale_list_capacity_costs",
+    "gregale_estimate_scaling_cost"
+  ],
+  "storage": [
+    "gregale_list_buckets",
+    "gregale_list_objects",
+    "gregale_list_object_versions",
+    "gregale_get_object_metadata"
+  ],
+  "storage-links": [
+    "gregale_create_download_link"
+  ],
+  "storage-object-imports": [
+    "gregale_import_object"
+  ],
+  "storage-batch-imports": [
+    "gregale_import_objects",
+    "gregale_get_object_import_batch"
+  ],
+  "storage-writes": [
+    "gregale_plan_object_upload",
+    "gregale_request_object_upload",
+    "gregale_plan_object_deletion",
+    "gregale_request_object_deletion"
+  ],
+  "storage-artifact-uploads": [
+    "gregale_plan_artifact_upload",
+    "gregale_request_artifact_upload"
+  ],
+  "postgres": [
+    "gregale_list_postgres_databases",
+    "gregale_get_postgres_schema",
+    "gregale_query_postgres",
+    "gregale_get_postgres_query_insights",
+    "gregale_get_postgres_table_health"
+  ],
+  "postgres-migrations": [
+    "gregale_plan_postgres_migration",
+    "gregale_request_postgres_migration"
+  ],
+  "postgres-exports": [
+    "gregale_export_postgres_query"
+  ],
+  "jobs": [
+    "gregale_list_jobs",
+    "gregale_list_job_runs",
+    "gregale_get_job_run",
+    "gregale_list_job_run_artifacts"
+  ],
+  "job-runs": [
+    "gregale_plan_job_run",
+    "gregale_request_job_run"
+  ],
+  "stored-workflows": [
+    "gregale_list_stored_workflows",
+    "gregale_list_stored_workflow_runs",
+    "gregale_diagnose_workflow_run"
+  ],
+  "workflow-resume": [
+    "gregale_plan_workflow_resume",
+    "gregale_request_workflow_resume"
+  ],
+  "approval-inbox": [
+    "gregale_list_approvals",
+    "gregale_get_approval",
+    "gregale_watch_approval"
+  ],
+  "log-search": [
+    "gregale_search_logs"
+  ],
+  "release-recovery": [
+    "gregale_plan_rollback",
+    "gregale_request_rollback",
+    "gregale_verify_release"
+  ],
+  "app-changes": [
+    "gregale_plan_deployment",
+    "gregale_request_deployment",
+    "gregale_plan_scaling",
+    "gregale_request_scaling"
+  ],
+  "releases": [
+    "gregale_list_deployments",
+    "gregale_get_deployment",
+    "gregale_request_response_check",
+    "gregale_plan_promotion",
+    "gregale_request_promotion",
+    "gregale_get_promotion"
+  ],
+  "env-changes": [
+    "gregale_plan_env_change",
+    "gregale_request_env_change"
+  ],
   "events": [
     "gregale_create_webhook",
     "gregale_subscribe_event",

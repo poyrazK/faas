@@ -22,12 +22,16 @@ import type { CreateAPIConsumerCreditRequest } from '../models/CreateAPIConsumer
 import type { CreateAPIConsumerUsageStatementRequest } from '../models/CreateAPIConsumerUsageStatementRequest.js';
 import type { CreatePlatformTenantAccessTokenRequest } from '../models/CreatePlatformTenantAccessTokenRequest.js';
 import type { CreatePlatformTenantAccessTokenResponse } from '../models/CreatePlatformTenantAccessTokenResponse.js';
+import type { CreatePlatformTenantFeatureRequest } from '../models/CreatePlatformTenantFeatureRequest.js';
+import type { CreatePlatformTenantFeatureRouteRequest } from '../models/CreatePlatformTenantFeatureRouteRequest.js';
+import type { CreatePlatformTenantFeatureRouteResponse } from '../models/CreatePlatformTenantFeatureRouteResponse.js';
 import type { CreatePlatformTenantRateCardRequest } from '../models/CreatePlatformTenantRateCardRequest.js';
 import type { CreatePlatformTenantRequest } from '../models/CreatePlatformTenantRequest.js';
 import type { CreatePlatformTenantSelfConsumerRequest } from '../models/CreatePlatformTenantSelfConsumerRequest.js';
 import type { CreatePlatformTenantSelfHostnameRequest } from '../models/CreatePlatformTenantSelfHostnameRequest.js';
 import type { CreatePlatformTenantWebhookRequest } from '../models/CreatePlatformTenantWebhookRequest.js';
 import type { CreateStatementInvoiceRequest } from '../models/CreateStatementInvoiceRequest.js';
+import type { GrantPlatformTenantFeatureRequest } from '../models/GrantPlatformTenantFeatureRequest.js';
 import type { LinkPlatformTenantConsumerRequest } from '../models/LinkPlatformTenantConsumerRequest.js';
 import type { LinkPlatformTenantSurfaceRequest } from '../models/LinkPlatformTenantSurfaceRequest.js';
 import type { PlanPlatformTenantReconciliationRequest } from '../models/PlanPlatformTenantReconciliationRequest.js';
@@ -42,6 +46,11 @@ import type { PlatformTenantCredentialsResponse } from '../models/PlatformTenant
 import type { PlatformTenantCreditListResponse } from '../models/PlatformTenantCreditListResponse.js';
 import type { PlatformTenantCreditResponse } from '../models/PlatformTenantCreditResponse.js';
 import type { PlatformTenantDetailResponse } from '../models/PlatformTenantDetailResponse.js';
+import type { PlatformTenantFeatureGrantResponse } from '../models/PlatformTenantFeatureGrantResponse.js';
+import type { PlatformTenantFeatureListResponse } from '../models/PlatformTenantFeatureListResponse.js';
+import type { PlatformTenantFeatureResponse } from '../models/PlatformTenantFeatureResponse.js';
+import type { PlatformTenantFeatureRouteListResponse } from '../models/PlatformTenantFeatureRouteListResponse.js';
+import type { PlatformTenantFeaturesResponse } from '../models/PlatformTenantFeaturesResponse.js';
 import type { PlatformTenantHostnamePolicyResponse } from '../models/PlatformTenantHostnamePolicyResponse.js';
 import type { PlatformTenantInvocationResponse } from '../models/PlatformTenantInvocationResponse.js';
 import type { PlatformTenantListResponse } from '../models/PlatformTenantListResponse.js';
@@ -67,6 +76,8 @@ import type { PlatformTenantSelfActivationResponse } from '../models/PlatformTen
 import type { PlatformTenantSelfConsumerResponse } from '../models/PlatformTenantSelfConsumerResponse.js';
 import type { PlatformTenantSelfConsumerRevocationResponse } from '../models/PlatformTenantSelfConsumerRevocationResponse.js';
 import type { PlatformTenantSelfConsumersResponse } from '../models/PlatformTenantSelfConsumersResponse.js';
+import type { PlatformTenantSelfFeaturesResponse } from '../models/PlatformTenantSelfFeaturesResponse.js';
+import type { PlatformTenantSelfHealthResponse } from '../models/PlatformTenantSelfHealthResponse.js';
 import type { PlatformTenantSelfHostnameResponse } from '../models/PlatformTenantSelfHostnameResponse.js';
 import type { PlatformTenantSelfPlanChange } from '../models/PlatformTenantSelfPlanChange.js';
 import type { PlatformTenantSelfPlanChangeRequest } from '../models/PlatformTenantSelfPlanChangeRequest.js';
@@ -86,6 +97,7 @@ import type { PlatformTenantWebhookResponse } from '../models/PlatformTenantWebh
 import type { PutAPIConsumerBillingPolicyRequest } from '../models/PutAPIConsumerBillingPolicyRequest.js';
 import type { PutAPIConsumerSpendCapRequest } from '../models/PutAPIConsumerSpendCapRequest.js';
 import type { PutAPIConsumerTrialRequest } from '../models/PutAPIConsumerTrialRequest.js';
+import type { RenamePlatformTenantFeatureRequest } from '../models/RenamePlatformTenantFeatureRequest.js';
 import type { RevokePlatformTenantSelfConsumersRequest } from '../models/RevokePlatformTenantSelfConsumersRequest.js';
 import type { RotateAppWebhookSecretRequest } from '../models/RotateAppWebhookSecretRequest.js';
 import type { RotateAppWebhookSecretResponse } from '../models/RotateAppWebhookSecretResponse.js';
@@ -1365,6 +1377,316 @@ export class PlatformTenantsService {
         404: `code: not_found`,
         409: `code: conflict`,
         422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+      },
+    });
+  }
+  /**
+   * List the account's plan features by key.
+   * @returns PlatformTenantFeatureListResponse The feature catalog, with the plans that list each feature.
+   * @throws ApiError
+   */
+  public static listPlatformTenantFeatures(): CancelablePromise<PlatformTenantFeatureListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/account/platform-tenant-features',
+      errors: {
+        401: `code: unauthorized`,
+      },
+    });
+  }
+  /**
+   * Add a named feature that tenant plans can include.
+   * An account keeps at most 50 features. The key never changes; plans, feature
+   * routes and grants refer to it.
+   *
+   * @returns PlatformTenantFeatureResponse The new feature.
+   * @throws ApiError
+   */
+  public static createPlatformTenantFeature({
+    requestBody,
+    idempotencyKey,
+  }: {
+    requestBody: CreatePlatformTenantFeatureRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<PlatformTenantFeatureResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/account/platform-tenant-features',
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+      },
+    });
+  }
+  /**
+   * Change a feature's display name.
+   * @returns PlatformTenantFeatureResponse The renamed feature.
+   * @throws ApiError
+   */
+  public static renamePlatformTenantFeature({
+    key,
+    requestBody,
+  }: {
+    /**
+     * Key of the feature to rename or delete.
+     */
+    key: string,
+    requestBody: RenamePlatformTenantFeatureRequest,
+  }): CancelablePromise<PlatformTenantFeatureResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/account/platform-tenant-features/{key}',
+      path: {
+        'key': key,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+      },
+    });
+  }
+  /**
+   * Delete a feature and the grants of it.
+   * A feature that a plan or a feature route names answers
+   * `409 platform_tenant_feature_in_use`. A deleted app keeps its feature routes
+   * until it is purged.
+   *
+   * @returns void
+   * @throws ApiError
+   */
+  public static deletePlatformTenantFeature({
+    key,
+  }: {
+    /**
+     * Key of the feature to rename or delete.
+     */
+    key: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/account/platform-tenant-features/{key}',
+      path: {
+        'key': key,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * List the app's feature routes by path.
+   * @returns PlatformTenantFeatureRouteListResponse The app's feature routes.
+   * @throws ApiError
+   */
+  public static listPlatformTenantFeatureRoutes({
+    slug,
+  }: {
+    /**
+     * App whose feature routes are listed or added.
+     */
+    slug: string,
+  }): CancelablePromise<PlatformTenantFeatureRouteListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/tenant-feature-routes',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Make the app's requests on a path need a plan feature.
+   * A request must satisfy every feature route that matches it. An app keeps at
+   * most 100. The response names the plans whose customers still pass, because
+   * they do not list features. A feature route is not authentication: it does not
+   * refuse a request without a verified customer.
+   *
+   * @returns CreatePlatformTenantFeatureRouteResponse The new feature route, with warnings.
+   * @throws ApiError
+   */
+  public static createPlatformTenantFeatureRoute({
+    slug,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * App whose feature routes are listed or added.
+     */
+    slug: string,
+    requestBody: CreatePlatformTenantFeatureRouteRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<CreatePlatformTenantFeatureRouteResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/tenant-feature-routes',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+      },
+    });
+  }
+  /**
+   * Delete a feature route.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deletePlatformTenantFeatureRoute({
+    slug,
+    routeId,
+  }: {
+    /**
+     * App the feature route belongs to.
+     */
+    slug: string,
+    /**
+     * Feature route to delete.
+     */
+    routeId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/tenant-feature-routes/{route_id}',
+      path: {
+        'slug': slug,
+        'route_id': routeId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Read which features a tenant has now, and why.
+   * A tenant has the features of its plan in effect and those granted to it.
+   * Without a plan in effect, or on a plan without a feature list, it has every
+   * feature.
+   *
+   * @returns PlatformTenantFeaturesResponse The tenant's features and grants.
+   * @throws ApiError
+   */
+  public static getPlatformTenantFeatures({
+    id,
+  }: {
+    /**
+     * Tenant whose features are read.
+     */
+    id: string,
+  }): CancelablePromise<PlatformTenantFeaturesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/account/platform-tenants/{id}/features',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Give a tenant a feature outside its plan.
+   * Replaces an earlier grant of the same feature. The grant outlives plan
+   * changes and ends at `expires_at` when set.
+   *
+   * @returns PlatformTenantFeatureGrantResponse The grant.
+   * @throws ApiError
+   */
+  public static grantPlatformTenantFeature({
+    id,
+    key,
+    requestBody,
+  }: {
+    /**
+     * Tenant the feature is granted to.
+     */
+    id: string,
+    /**
+     * Key of the granted feature.
+     */
+    key: string,
+    requestBody: GrantPlatformTenantFeatureRequest,
+  }): CancelablePromise<PlatformTenantFeatureGrantResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/account/platform-tenants/{id}/feature-grants/{key}',
+      path: {
+        'id': id,
+        'key': key,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+      },
+    });
+  }
+  /**
+   * Remove a tenant's grant of a feature.
+   * @returns void
+   * @throws ApiError
+   */
+  public static revokePlatformTenantFeature({
+    id,
+    key,
+  }: {
+    /**
+     * Tenant the feature is granted to.
+     */
+    id: string,
+    /**
+     * Key of the granted feature.
+     */
+    key: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/account/platform-tenants/{id}/feature-grants/{key}',
+      path: {
+        'id': id,
+        'key': key,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
       },
     });
   }
@@ -2734,6 +3056,48 @@ export class PlatformTenantsService {
       errors: {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+      },
+    });
+  }
+  /**
+   * Read which features this tenant has now.
+   * Requires a tenant-bound access token with platform_tenant:plan:read.
+   * Lists the features the tenant has, and those that a plan it may pick
+   * would add with `allowed: false`. Other features of the provider are
+   * left out.
+   *
+   * @returns PlatformTenantSelfFeaturesResponse The tenant's features.
+   * @throws ApiError
+   */
+  public static getPlatformTenantSelfFeatures(): CancelablePromise<PlatformTenantSelfFeaturesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/platform-tenant-self/features',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Read this tenant's own health score.
+   * Requires a tenant-bound access token with platform_tenant:health:read.
+   * The score is recomputed every hour. It leaves out the owner's margin,
+   * so it can be higher than the score the owner sees. A tenant that has
+   * not been scored yet has band `unknown`.
+   *
+   * @returns PlatformTenantSelfHealthResponse The tenant's score, band and reasons.
+   * @throws ApiError
+   */
+  public static getPlatformTenantSelfHealth(): CancelablePromise<PlatformTenantSelfHealthResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/platform-tenant-self/health',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
       },
     });
   }

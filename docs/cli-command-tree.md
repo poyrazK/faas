@@ -69,6 +69,7 @@ touch them. The tables below map each earlier name.
 
 | Earlier | Now |
 |---|---|
+| `gregale agent-contexts` | `gregale agent context` |
 | `gregale agents` | `gregale agent` |
 | `gregale alerts` | `gregale alert` |
 | `gregale analytics` | `gregale metric requests` |
@@ -147,6 +148,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
+| `gregale sandbox-tools` | `gregale sandbox tool` |
 | `gregale sandbox-volumes` | `gregale sandbox volume` |
 | `gregale scan` | `gregale deploy --plan` |
 | `gregale scheduled-releases` | `gregale release schedule` |
@@ -183,8 +185,18 @@ touch them. The tables below map each earlier name.
 | `gregale account dpa` | `gregale account dpa get` |
 | `gregale account health` | `gregale account health get` |
 | `gregale account slo` | `gregale alert slo list --account` |
+| `gregale agent-contexts bindings` | `gregale agent context binding list` |
+| `gregale agent-contexts build` | `gregale agent context refresh` |
+| `gregale agent-contexts builds` | `gregale agent context build list` |
+| `gregale agent-contexts needs answer` | `gregale agent context needs respond` |
+| `gregale agent-contexts package proposals discard` | `gregale agent package proposals reject` |
+| `gregale agent-contexts package propose` | `gregale agent package proposals create` |
+| `gregale agent-contexts package` | `gregale agent package` |
+| `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
+| `gregale agent-contexts versions` | `gregale agent context version list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
+| `gregale agents mcp-generate` | `gregale agent mcp generate` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
@@ -628,6 +640,16 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants credentials-list` | `gregale api tenant credentials list` |
 | `gregale platform-tenants credit-grant` | `gregale api tenant credit grant` |
 | `gregale platform-tenants credit-void` | `gregale api tenant credit void` |
+| `gregale platform-tenants feature-create` | `gregale api tenant feature create` |
+| `gregale platform-tenants feature-delete` | `gregale api tenant feature delete` |
+| `gregale platform-tenants feature-grant` | `gregale api tenant feature grant` |
+| `gregale platform-tenants feature-rename` | `gregale api tenant feature rename` |
+| `gregale platform-tenants feature-revoke` | `gregale api tenant feature revoke` |
+| `gregale platform-tenants feature-route-create` | `gregale api tenant route create` |
+| `gregale platform-tenants feature-route-delete` | `gregale api tenant route delete` |
+| `gregale platform-tenants feature-routes` | `gregale api tenant route list` |
+| `gregale platform-tenants feature-show` | `gregale api tenant feature get` |
+| `gregale platform-tenants features` | `gregale api tenant feature list` |
 | `gregale platform-tenants link-consumer` | `gregale api tenant consumer link` |
 | `gregale platform-tenants link-surface` | `gregale api tenant surface link` |
 | `gregale platform-tenants overdue-holds` | `gregale api tenant overdue-hold list` |
@@ -765,6 +787,15 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-sessions stack up` | `gregale sandbox session stack start` |
 | `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale sandbox-tools billing-policy-delete` | `gregale sandbox tool billing-policy delete` |
+| `gregale sandbox-tools billing-policy-set` | `gregale sandbox tool billing-policy set` |
+| `gregale sandbox-tools billing-policy` | `gregale sandbox tool billing-policy get` |
+| `gregale sandbox-tools granted` | `gregale sandbox tool granted list` |
+| `gregale sandbox-tools grants` | `gregale sandbox tool grantee list` |
+| `gregale sandbox-tools invoice` | `gregale sandbox tool statement export` |
+| `gregale sandbox-tools price` | `gregale sandbox tool price set` |
+| `gregale sandbox-tools spend-cap-delete` | `gregale sandbox tool spend-cap delete` |
+| `gregale sandbox-tools spend-cap-set` | `gregale sandbox tool spend-cap set` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |

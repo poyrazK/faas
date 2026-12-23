@@ -4,6 +4,7 @@ package managedpostgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -180,5 +181,68 @@ func TestCutoverVerificationCrashRecoveryAndIdempotentRequest(t *testing.T) {
 	}
 	if err = store.SaveCutoverVerification(ctx, claim, claim.Credentials[1], *now); !errors.Is(err, ErrConflict) {
 		t.Fatal("old worker survived", err)
+	}
+}
+
+// The switch gives up after a number of refusals, so attempts that failed for
+// another reason must not count towards it: the first refusal restarts the
+// count, and it then counts refusals in a row.
+func TestCutoverRefusalsAreCountedApartFromOtherFailures(t *testing.T) {
+	ctx := context.Background()
+	s, store, c, now, _ := preparedCutover(t)
+	probeErr := ErrUnavailable
+	s.verifier = &cutoverProbe{run: func(context.Context, Binding, SealedCredential, Database) error { return probeErr }}
+	c, err := s.Verify(ctx, c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range []struct {
+		err      error
+		code     string
+		attempts int32
+	}{
+		{ErrUnavailable, "credential_verification_failed", 1},
+		{ErrUnavailable, "credential_verification_failed", 2},
+		{ErrCredentialRefused, CutoverCodeCredentialRefused, 1},
+		{ErrCredentialRefused, CutoverCodeCredentialRefused, 2},
+		{ErrUnavailable, "credential_verification_failed", 3},
+		{ErrCredentialRefused, CutoverCodeCredentialRefused, 1},
+	} {
+		probeErr = step.err
+		*now = now.Add(time.Hour)
+		if _, err := s.Reconcile(ctx, c.AccountID, c.ID); err == nil {
+			t.Fatalf("step %d: failed verification accepted", i)
+		}
+		got, err := store.GetCutover(ctx, c.AccountID, c.ID)
+		if err != nil || got.LastErrorCode != step.code || got.AttemptCount != step.attempts {
+			t.Fatalf("step %d: got %q attempts=%d %v, want %q attempts=%d", i, got.LastErrorCode, got.AttemptCount, err, step.code, step.attempts)
+		}
+	}
+}
+
+// A refusal is recorded apart from an unavailable verifier, so a database
+// switch can stop retrying an envelope that cannot pass.
+func TestCutoverVerificationRecordsRefusals(t *testing.T) {
+	for name, probeErr := range map[string]error{"refused": fmt.Errorf("sql probe: %w", ErrCredentialRefused), "unavailable": ErrUnavailable} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, store, c, _, _ := preparedCutover(t)
+			s.verifier = &cutoverProbe{run: func(context.Context, Binding, SealedCredential, Database) error { return probeErr }}
+			c, err := s.Verify(ctx, c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Reconcile(ctx, c.AccountID, c.ID); err == nil {
+				t.Fatal("failed verification accepted")
+			}
+			c, err = store.GetCutover(ctx, c.AccountID, c.ID)
+			want := "credential_verification_failed"
+			if name == "refused" {
+				want = CutoverCodeCredentialRefused
+			}
+			if err != nil || c.State != CutoverVerifying || c.LastErrorCode != want || c.AttemptCount != 1 {
+				t.Fatalf("got %s %q attempts=%d %v", c.State, c.LastErrorCode, c.AttemptCount, err)
+			}
+		})
 	}
 }

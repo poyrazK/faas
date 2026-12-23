@@ -2,7 +2,7 @@ package mcpmanagement
 
 // Hosted computer-use runs on the MCP server (ADR-20261215080439 §8): the
 // caller gives a desktop session a goal, and Gregale runs the model loop
-// through one of the account's Anthropic AI gateway integrations. A run
+// through one of the account's Anthropic or OpenAI AI gateway integrations. A run
 // takes minutes, so start answers at once and get long-polls.
 
 import (
@@ -24,11 +24,18 @@ const (
 
 var desktopRunTools = []string{desktopRunStartTool, desktopRunGetTool, desktopRunCancelTool}
 
+// desktopRunsCapability gates starting a run (amendment 4): a child of
+// agents, which apid also hides while FAAS_SANDBOX_DESKTOP_RUNS is off.
+// Get and cancel stay with agents, so a run that was going when the flag
+// went off can still be read and stopped.
+const desktopRunsCapability = "desktop-runs"
+
 func init() {
 	for _, name := range desktopRunTools {
 		toolsetOf[name] = ToolsetSandbox
 		toolCapability[name] = sandboxCapability
 	}
+	toolCapability[desktopRunStartTool] = desktopRunsCapability
 	sandboxForegroundTools[desktopRunGetTool] = true
 	sandboxToolTimeouts[desktopRunGetTool] = desktopRunWait + 15*time.Second
 	// A run's model opens URLs and acts on the web.
@@ -38,7 +45,7 @@ func init() {
 type desktopRunStartArgs struct {
 	SandboxID     string          `json:"sandbox_id" jsonschema:"Desktop session (gregale_create_sandbox preset desktop)"`
 	Goal          string          `json:"goal" jsonschema:"What the run is to get done on the desktop, in words"`
-	IntegrationID string          `json:"integration_id" jsonschema:"One of the account's Anthropic AI gateway integrations; the model is called through it"`
+	IntegrationID string          `json:"integration_id" jsonschema:"One of the account's Anthropic or OpenAI AI gateway integrations; the model is called through it"`
 	Model         string          `json:"model" jsonschema:"A model that takes the computer toolset, such as claude-sonnet-5-5"`
 	Schema        json.RawMessage `json:"schema,omitempty" jsonschema:"The answer's JSON Schema (top level an object); a text answer without it"`
 	MaxSteps      int             `json:"max_steps,omitempty" jsonschema:"Model turns the run may take, 1-100 (default 40)"`
@@ -51,7 +58,7 @@ type desktopRunRefArgs struct {
 }
 
 const desktopRunStartDescription = "Give a desktop sandbox session a goal and have Gregale run the computer-use loop for it: a model " +
-	"called through one of the account's Anthropic AI gateway integrations (its provider bills that account) sees the screen and uses " +
+	"called through one of the account's Anthropic or OpenAI AI gateway integrations (its provider bills that account) sees the screen and uses " +
 	"the mouse and keyboard until the goal is done. Answers at once with the queued run; follow it with gregale_get_sandbox_desktop_run. " +
 	"For a sign-in, code, CAPTCHA or confirmation the run asks a person and waits (state waiting_for_person, up to 30 minutes). " +
 	"A session takes one run at a time, and other desktop actions are refused while it works. Use this instead of driving " +

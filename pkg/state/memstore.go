@@ -256,13 +256,16 @@ type MemStore struct {
 	spendCapNotices     map[string]spendCapMemoryNotice
 	// totpLastSteps is each account's last accepted TOTP step
 	// (AcceptTOTPStep), created on first use.
-	totpLastSteps                        map[string]int64
-	migrationContracts                   map[string]projectMigrationContract
-	projectCanaries                      map[string]projectCanaryRecord
-	workerReleasePins                    map[string]projectWorkerReleasePin
-	workerJobEvidence                    map[string]projectWorkerJobObservation
-	projectSubmissions                   map[string]projectSubmissionEntry
-	projectReleaseAdditions              map[string]projectReleaseAdditionRecord
+	totpLastSteps           map[string]int64
+	migrationContracts      map[string]projectMigrationContract
+	projectCanaries         map[string]projectCanaryRecord
+	workerReleasePins       map[string]projectWorkerReleasePin
+	workerJobEvidence       map[string]projectWorkerJobObservation
+	projectSubmissions      map[string]projectSubmissionEntry
+	projectReleaseAdditions map[string]projectReleaseAdditionRecord
+	// projectPendingMembers maps a pending member's app ID to its project
+	// (ADR-20261219113705 slice 2).
+	projectPendingMembers                map[string]string
 	releaseWorkerDrains                  map[string]bool
 	releaseWorkerCandidates              map[string]string
 	releaseSecretBundles                 map[string]releaseSecretBundle
@@ -767,6 +770,10 @@ type MemStore struct {
 	provisionedStaticEgressIPs      map[string]map[string]netip.Addr // accountID → customerIP → Addr
 	// staticEgressAddresses is the operator inventory (ADR-20261128090000).
 	staticEgressAddresses map[netip.Addr]StaticEgressAddress
+	// sandboxDedicatedAssignments and sandboxDedicatedPeriods mirror the
+	// ADR-20261220090000 §6 assignment log and closed months.
+	sandboxDedicatedAssignments []SandboxDedicatedEgressAssignment
+	sandboxDedicatedPeriods     map[sandboxDedicatedPeriodKey]SandboxDedicatedEgressBillingPeriod
 	// githubBindings is keyed by appID. Holds the (install_id,
 	// repo_full_name, production_branch) tuple the /oauth/callback
 	// handler writes after verifying the install against api.github.com
@@ -1519,6 +1526,17 @@ type MemStore struct {
 	// platformTenantPlanChanges logs tenants' own plan changes
 	// (ADR-20261219084814).
 	platformTenantPlanChanges []PlatformTenantPlanChange
+	// platformTenantFeatures, their routes (by ID) and customers' grants
+	// back plan features (ADR-20261221215854).
+	platformTenantFeatures      map[platformTenantFeatureKey]PlatformTenantFeature
+	platformTenantFeatureRoutes map[string]PlatformTenantFeatureRoute
+	platformTenantFeatureGrants map[platformTenantFeatureKey]PlatformTenantFeatureGrant
+	// platformTenantHealth (by tenant) and platformTenantHealthDays keep
+	// tenants' health scores (ADR-20261220191127).
+	platformTenantHealth     map[string]PlatformTenantHealth
+	platformTenantHealthDays map[memTenantHealthDayKey]memTenantHealthDay
+	// customerHealthLocked is the health pass lock.
+	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
 	// enforce one immutable snapshot per (app, consumer, period).
 	apiConsumerUsageStatements map[string]APIConsumerUsageStatement
@@ -1756,8 +1774,12 @@ type MemStore struct {
 	// projectEnvironmentSecretAges remembers, per key, when each value it
 	// held was first set (value hash → time), as the version table does in
 	// Postgres (ADR-20261205144951).
-	projectEnvironmentSecretAges         map[string]map[string]time.Time
-	secretGroups                         map[string]SecretGroup
+	projectEnvironmentSecretAges map[string]map[string]time.Time
+	secretGroups                 map[string]SecretGroup
+	// Secret syncs, their run leases and the keys each owns (ADR-20261218082208).
+	secretSyncs                          map[string]SecretSync
+	secretSyncLeases                     map[string]memSecretSyncLease
+	secretSyncKeys                       map[memSecretSyncKeyRef]memSecretSyncKey
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
 	secretRotationDigestClaims           map[string]time.Time
@@ -3869,12 +3891,16 @@ func (m *MemStore) CreateAPIKeyWithExpiryAndProvenance(_ context.Context, accoun
 }
 
 // CountAPIKeys mirrors PgStore. The "non-revoked" filter matches
-// the partial index api_keys_active_grace_idx on the pg side.
+// the partial index api_keys_active_grace_idx on the pg side. Keys
+// bound to an organization that owns its resources are left out.
 func (m *MemStore) CountAPIKeys(_ context.Context, accountID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := 0
 	for _, k := range m.keys {
+		if org, ok := m.orgs[k.OrgID]; ok && !org.Personal && org.ResourceOwnershipEnabled {
+			continue
+		}
 		if k.AccountID == accountID && (k.Status == string(APIKeyStatusActive) || k.Status == string(APIKeyStatusGrace)) {
 			n++
 		}
@@ -4684,6 +4710,9 @@ func (m *MemStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Contex
 			warn, ok := update.backupWarningSettings(env)
 			if !ok {
 				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
+			}
+			if _, branch := m.projectEnvironmentBranches[id]; branch && update.Protected != nil && *update.Protected {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBranchProtected
 			}
 			if update.Protected != nil && *update.Protected || update.BackupMaxAgeSeconds != nil && *update.BackupMaxAgeSeconds > 0 {
 				for _, op := range m.projectEnvironmentCloneOperations {
@@ -5673,6 +5702,19 @@ func (m *MemStore) ensureAppOrgLocked(app *App) {
 	}
 }
 
+// refuseAppInDeletedOrgLocked mirrors the app_quota_owner_open_org
+// trigger: a live app is not created in, moved into or restored into an
+// organization being deleted.
+func (m *MemStore) refuseAppInDeletedOrgLocked(app App) error {
+	if app.OrgID == "" || app.Status == AppDeleted {
+		return nil
+	}
+	if org, ok := m.orgs[app.OrgID]; ok && (org.DeletedPending || org.Status == OrgStatusDeletedPending) {
+		return ErrOrgAppAdmissionUnavailable
+	}
+	return nil
+}
+
 func (m *MemStore) CreateApp(ctx context.Context, app App) (App, error) {
 	app = app.WithAPISandboxEgress()
 	m.mu.Lock()
@@ -5752,6 +5794,9 @@ func (m *MemStore) CreateApp(ctx context.Context, app App) (App, error) {
 		return App{}, err
 	}
 	m.ensureAppOrgLocked(&app)
+	if err := m.refuseAppInDeletedOrgLocked(app); err != nil {
+		return App{}, err
+	}
 	if err := m.checkProjectWorkloadOwnerLocked(app); err != nil {
 		return App{}, err
 	}
@@ -5794,6 +5839,9 @@ func (m *MemStore) CreatePRPreviewAppsIfUnderQuota(ctx context.Context, apps []A
 	defer m.mu.Unlock()
 	for i := range apps {
 		m.ensureAppOrgLocked(&apps[i])
+		if err := m.refuseAppInDeletedOrgLocked(apps[i]); err != nil {
+			return nil, err
+		}
 	}
 	stagedApps := maps.Clone(m.apps)
 	created := make([]App, 0, len(apps))
@@ -5849,6 +5897,8 @@ func (m *MemStore) createAppIfUnderQuotaLocked(ctx context.Context, app App, lim
 			return App{}, ErrConflict
 		}
 	}
+	app.allowManagedProject = managedProjectAdditionsAllowed(ctx)
+	pendingMember := app.AddToProject && m.projectManagedLocked(app.ProjectID)
 	app, err := m.prepareAppIfUnderQuotaLocked(app, limits, m.apps)
 	if err != nil {
 		return App{}, err
@@ -5862,6 +5912,9 @@ func (m *MemStore) createAppIfUnderQuotaLocked(ctx context.Context, app App, lim
 	m.ensureServiceAddressIndexLocked(&app)
 	app = m.recordAPISandboxAppLocked(app)
 	m.apps[app.ID] = app
+	if pendingMember {
+		m.recordPendingMemberLocked(app.ID, app.ProjectID)
+	}
 	return app, nil
 }
 
@@ -5926,15 +5979,11 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 		if !ok || project.AccountID != app.AccountID || project.OrgID != app.OrgID {
 			return App{}, ErrNotFound
 		}
-		if project.RepoFullName != "" {
+		if m.projectManagedLocked(project.ID) && !app.allowManagedProject {
 			return App{}, ErrProjectAppManaged
 		}
-		for _, release := range m.projectReleaseSets {
-			if release.ProjectID == app.ProjectID && release.Active {
-				return App{}, ErrProjectAppManaged
-			}
-		}
-		app.AddToProject = false
+		app.AddToProject, app.allowManagedProject = false, false
+		app.Manifest.AddedToProject = true
 	}
 	limits, _, err := m.resolveAppQuotaLocked(&app, limits)
 	if err != nil {
@@ -6026,6 +6075,9 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 		return App{}, err
 	}
 	m.ensureAppOrgLocked(&app)
+	if err := m.refuseAppInDeletedOrgLocked(app); err != nil {
+		return App{}, err
+	}
 	return app, nil
 }
 
@@ -8328,6 +8380,9 @@ func (m *MemStore) restoreAppLocked(ctx context.Context, id string, limits api.L
 		previewTornDown(a) {
 		return App{}, ErrConflict
 	}
+	if err := m.refuseAppInDeletedOrgLocked(App{OrgID: a.OrgID, Status: AppActive}); err != nil {
+		return App{}, err
+	}
 	if err := m.checkAppQuotaLocked(a, limits); err != nil {
 		return App{}, err
 	}
@@ -8784,6 +8839,7 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 		m.holdSlugLocked(purged.Slug, purged.AccountID)
 	}
 	delete(m.apps, id)
+	m.purgeFeatureRoutesLocked(func(r PlatformTenantFeatureRoute) bool { return r.AppID == id })
 	delete(m.applicationStandardEnrollments, id)
 	m.eraseStandardAppExceptionsLocked(id)
 	m.deleteStandardMaterializationControlsLocked(id)
@@ -13360,6 +13416,7 @@ func (m *MemStore) setDeploymentFailedLocked(id, code, message string) (Deployme
 		return Deployment{}, err
 	}
 	d.ErrorCode = code
+	m.explainDeploymentFailureLocked(&d, code, message, "", "", "")
 	m.failDeploymentLocked(d, message)
 	d = m.deployments[id]
 	m.markDeploymentSnapshotsStaleLocked(id)
@@ -13418,9 +13475,7 @@ func (m *MemStore) SetDeploymentFailedEx(
 		return Deployment{}, err
 	}
 	d.ErrorCode = code
-	d.ErrorHint = hint
-	d.ErrorWhy = why
-	d.ErrorFix = fix
+	m.explainDeploymentFailureLocked(&d, code, message, hint, why, fix)
 	d.ErrorRelevantLogs = logs
 	m.failDeploymentLocked(d, message)
 	d = m.deployments[id]
@@ -13596,9 +13651,11 @@ func (m *MemStore) FailSourceDeployment(_ context.Context, id, message string) e
 	if err := m.checkBindingReleaseFailureLocked(d); err != nil {
 		return err
 	}
-	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "failed", ""); err != nil {
+	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "failed", api.CodeDeployFailed); err != nil {
 		return err
 	}
+	d.ErrorCode = api.CodeDeployFailed
+	m.explainDeploymentFailureLocked(&d, d.ErrorCode, message, "", "", "")
 	m.failDeploymentLocked(d, message)
 	m.markDeploymentSnapshotsStaleLocked(id)
 	return nil
@@ -13767,6 +13824,7 @@ func (m *MemStore) SweepStuckRunningBuildsWithIDs(_ context.Context, threshold t
 				d.Status = DeployFailed
 				d.Error = "build timed out"
 				d.ErrorCode = api.CodeBuildTimeout
+				m.explainDeploymentFailureLocked(&d, d.ErrorCode, d.Error, "", "", "")
 				m.putDeploymentLocked(b.DeploymentID, d)
 				m.enqueueDeploymentLifecycleWebhooksLocked(d)
 			}
@@ -25725,6 +25783,7 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 			delete(m.platformTenantConsumerPolicies, tid)
 		}
 	}
+	m.purgeAccountFeaturesLocked(id)
 	for surfaceID, tenantID := range m.platformTenantBySurface {
 		if _, exists := m.platformTenants[tenantID]; !exists {
 			delete(m.platformTenantBySurface, surfaceID)
@@ -29148,6 +29207,15 @@ func (m *MemStore) SoftDeleteOrg(ctx context.Context, id string) error {
 	for _, binding := range m.queueBindings {
 		if binding.OrgID == id && binding.RetiredAt == nil {
 			return ErrConflict
+		}
+	}
+	// Mirrors the org_apps_guard trigger: only the transition to deleted
+	// refuses live apps, as apid's check leaves sandbox templates out.
+	if !o.DeletedPending && o.Status != OrgStatusDeletedPending {
+		for _, app := range m.apps {
+			if app.OrgID == id && app.Status != AppDeleted && !app.SandboxTemplate {
+				return ErrConflict
+			}
 		}
 	}
 	now := time.Now().UTC()

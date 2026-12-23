@@ -241,7 +241,7 @@ func renderSecretsByScope(w io.Writer, app string, resp *api.AppSecretListRespon
 			_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", s+"/"+row.Key, secretClassLabel(row.SecretClass),
 				secretDeliveryRowLabel(secretClassDeliveryStatus(row.SecretClass, row.DeliveryStatus), row.RuntimeReloadTargetsComplete, row.RuntimeReloadObservations), secretRuntimeReloadLabel(row.DeliveryVersion,
 					row.LastRuntimeReloadVersion, row.LastRuntimeReloadProjection, row.LastRuntimeReloadSignal, row.LastRuntimeReloadInstanceID,
-					row.RuntimeReloadObservations, row.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(row.UpdatedAt)+secretValueAgeSuffix(row.ValueChangedAt, time.Now()))
+					row.RuntimeReloadObservations, row.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(row.UpdatedAt)+secretValueAgeSuffix(row.ValueChangedAt, time.Now())+secretSyncedSuffix(row.SyncedBy))
 		}
 	}
 }
@@ -273,8 +273,17 @@ func renderFlatSecrets(w io.Writer, app string, resp *api.AppSecretListResponse)
 		_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", scopeOrDefault(s.Scope)+"/"+s.Key, secretClassLabel(s.SecretClass),
 			secretDeliveryRowLabel(secretClassDeliveryStatus(s.SecretClass, s.DeliveryStatus), s.RuntimeReloadTargetsComplete, s.RuntimeReloadObservations), secretRuntimeReloadLabel(s.DeliveryVersion,
 				s.LastRuntimeReloadVersion, s.LastRuntimeReloadProjection, s.LastRuntimeReloadSignal, s.LastRuntimeReloadInstanceID,
-				s.RuntimeReloadObservations, s.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(s.UpdatedAt)+secretValueAgeSuffix(s.ValueChangedAt, time.Now()))
+				s.RuntimeReloadObservations, s.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(s.UpdatedAt)+secretValueAgeSuffix(s.ValueChangedAt, time.Now())+secretSyncedSuffix(s.SyncedBy))
 	}
+}
+
+// secretSyncedSuffix marks a key a provider sync owns (ADR-20261218082208
+// §4); it changes only in the provider or after `env sync detach`.
+func secretSyncedSuffix(source string) string {
+	if source == "" {
+		return ""
+	}
+	return " · synced from " + source
 }
 
 func secretUpdatedAtSuffix(updatedAt string) string {

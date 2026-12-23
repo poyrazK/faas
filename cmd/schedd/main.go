@@ -795,10 +795,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else if retired {
 		log.Info("delivery identity retired on this node: delivery values open through secretd")
 	}
+	var grantor *sched.SecretGrantor
 	if grantRPC != nil {
-		grantor := sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, appRunsOn(engine.Ledger()), log)
-		vmmRouter.WithSecretGrantor(grantor)
-		go grantor.Run(ctx)
+		grantor = sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, engine.Ledger().AppPlacements, log)
+		vmmRouter.WithSecretGrantor(grantor) // renewals start after SeedLedger
 	}
 	// Workloads reach this installation's API through GREGALE_API_URL:
 	// FAAS_PUBLIC_API_URL, else api.<platform domain> (ADR-20261026100000).
@@ -1239,6 +1239,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := engine.SeedLedger(ctx); err != nil {
 		seedLedgerReady = false
 		log.Warn("seed ledger", "err", err)
+	}
+	if grantor != nil {
+		go grantor.Run(ctx)
 	}
 	if err := engine.SeedDataRepairRehearsals(ctx); err != nil {
 		// As with init engine above: a cancel that lands before startup
@@ -2169,7 +2172,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAppOwnership(engine.OwnsApp).
 		WithForeignReportRelay(engine)
 	// ADR-20261027090010 §1: agent runs stay off unless this schedd opts in.
-	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, os.Getenv)
+	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, agentstore.New(pool), os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -2182,6 +2185,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("sandbox sessions enabled")
 			// ADR-20261027090013 §12: a deleted template's warm snapshots go.
 			go agentRunner.RunSandboxTemplateSnapshotSweep(ctx)
+			// The warm snapshots an earlier process recorded, then
 			// ADR-20261128180407 amendment 2 §5: the operator's warm shapes.
 			go agentRunner.RunSandboxPrewarm(ctx)
 		}
@@ -2818,6 +2822,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err != nil {
 			return err
 		}
+		artifactCatalog.withNodeBases(vmmRouter, executionNodeID)
 		executionArtifacts := sched.ExecutionRuntimeArtifactsFunc(artifactCatalog.resolve)
 		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
 			return err
@@ -2841,20 +2846,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			MaxConcurrent:      executionDispatchConcurrency,
 			ExtendedConcurrent: api.ExecutionExtendedDispatchWorkers,
 			Metrics:            ops,
-		}, log).WithClaimResolver(resolver)
+		}, log).WithClaimResolver(resolver).WithAdmission(engine)
 		log.Info("schedd: execution dispatch enabled", "node_id", executionNodeID, "snapshot_verifier", "storage-digest-pair")
 	}
 	var appTaskCoordinator *sched.AppTaskCoordinator
 	if appTaskEnabled {
-		owner := strings.TrimSpace(ownerNodeID)
-		if owner == "" {
-			owner = "schedd"
-		}
 		backend := sched.NewRoutedVmmdAppTaskBackend(vmmRouter, engine.ResolveAppTaskRuntime)
-		appTaskCoordinator = sched.NewAppTaskCoordinator(store, backend, sched.AppTaskCoordinatorConfig{
-			Enabled: true, Owner: owner, NodeID: strings.TrimSpace(ownerNodeID), MaxConcurrent: appTaskDispatchConcurrency, Metrics: appTaskMetrics,
-		}, log)
-		log.Info("schedd: app task dispatch enabled", "owner", owner, "max_concurrent", appTaskDispatchConcurrency)
+		config := appTaskCoordinatorConfig(engine, ownerNodeID, appTaskDispatchConcurrency, appTaskMetrics)
+		appTaskCoordinator = sched.NewAppTaskCoordinator(store, backend, config, log)
+		log.Info("schedd: app task dispatch enabled", "owner", config.Owner, "claim_node_id", config.NodeID, "max_concurrent", config.MaxConcurrent)
 	}
 	crashForkMetrics := wire.NewCrashForkMetrics(ops.Registry())
 	var forkCoordinator *sched.ForkCoordinator

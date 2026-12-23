@@ -575,7 +575,13 @@ ORDER BY s.app_id, s.key;
 SELECT coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = sqlc.arg(project_id)::uuid
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = sqlc.arg(app_id)::uuid AND pending.project_id = sqlc.arg(project_id)::uuid
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = sqlc.arg(app_id)::uuid
@@ -604,7 +610,13 @@ WITH destination AS MATERIALIZED (
    ELSE coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = a.project_id
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = a.id
@@ -629,6 +641,22 @@ END)::text, '')::text
  ) AS w(app_id, account_id, org_id)
  JOIN apps a ON a.id=w.app_id AND a.account_id=w.account_id AND coalesce(a.org_id::text,'')=w.org_id
  WHERE a.project_id=sqlc.arg(project_id)::uuid AND a.status<>'deleted'
+ UNION ALL
+ -- A pending member outside the active release may still serve the legacy
+ -- default scope, so its databases there count beside the production ones.
+ SELECT a.id, 'default'
+ FROM ROWS FROM (
+    unnest(sqlc.arg(app_ids)::uuid[]), unnest(sqlc.arg(app_account_ids)::uuid[]), unnest(sqlc.arg(app_org_ids)::text[])
+ ) AS w(app_id, account_id, org_id)
+ JOIN apps a ON a.id=w.app_id AND a.account_id=w.account_id AND coalesce(a.org_id::text,'')=w.org_id
+ JOIN project_pending_members pending ON pending.app_id=a.id AND pending.project_id=a.project_id
+ WHERE a.project_id=sqlc.arg(project_id)::uuid AND a.status<>'deleted'
+   AND sqlc.arg(environment)::text = 'production' AND sqlc.arg(release_graph)::boolean
+   AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                   WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active
+                     AND included.app_id = a.id)
+   AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = a.id AND d.status = 'live'
+                     AND d.scope = 'production' AND d.traffic_percent > 0)
 ), bindings AS MATERIALIZED (
  SELECT a.app_id, b.scope, b.id AS binding_id, b.environment_key, b.state AS binding_state, b.database_id, b.database_account_id
  FROM destination a
@@ -679,7 +707,7 @@ END)::text, '')::text
    ) v
  ) r ON true
 )
-SELECT (SELECT count(*) FROM destination WHERE scope<>'')::bigint AS workload_count,
+SELECT (SELECT count(DISTINCT app_id) FROM destination WHERE scope<>'')::bigint AS workload_count,
  coalesce((SELECT jsonb_agg(jsonb_build_object(
     'app_id',app_id,'binding_id',binding_id,'database_id',database_id,
     'environment_key',environment_key,'state',binding_state) ORDER BY app_id,binding_id)
@@ -7790,7 +7818,8 @@ WHERE payload.execution_id = sqlc.arg(execution_id)
 
 -- name: ExecutionMarkRunning :one
 UPDATE executions
-SET status = 'running', started_at = sqlc.arg(started_at), updated_at = sqlc.arg(started_at)
+SET status = 'running', started_at = sqlc.arg(started_at), updated_at = sqlc.arg(started_at),
+    start_path = sqlc.narg(start_path)
 WHERE id = sqlc.arg(execution_id)
   AND status = 'restoring'
   AND lease_token = sqlc.arg(lease_token)
@@ -7950,6 +7979,16 @@ SET status = CASE
       WHEN cancel_requested_at IS NOT NULL THEN NULL
       WHEN deadline_at <= sqlc.arg(sweep_at)::timestamptz THEN 'execution deadline elapsed while running'
       ELSE 'scheduler lease expired after execution dispatch'
+    END,
+    -- ADR-171 amendment 8: an interrupted run bills until its deadline, its
+    -- cancellation or its last lease, whichever came first. A run whose
+    -- scheduler died with neither (lease_expired) bills nothing.
+    wall_time_ms = CASE
+      WHEN started_at IS NOT NULL AND wall_time_ms = 0
+           AND (cancel_requested_at IS NOT NULL OR deadline_at <= sqlc.arg(sweep_at)::timestamptz)
+        THEN GREATEST(0, ceil(EXTRACT(EPOCH FROM
+          LEAST(sqlc.arg(sweep_at)::timestamptz, deadline_at, lease_expires_at, cancel_requested_at) - started_at) * 1000))::bigint
+      ELSE wall_time_ms
     END,
     finished_at = sqlc.arg(sweep_at), updated_at = sqlc.arg(sweep_at)
 FROM candidates
@@ -8380,9 +8419,11 @@ WHERE operation_id = sqlc.arg(operation_id)::uuid AND app_id = sqlc.arg(app_id):
 
 -- name: ReadProjectEnvironmentCloneSelectedArtifact :one
 SELECT (to_jsonb(d) || jsonb_build_object('secret_reload_signal_known', d.secret_reload_signal IS NOT NULL))::jsonb AS artifact
-FROM deployments d
+FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.app_id = sqlc.arg(app_id)::uuid AND d.status = 'live'
-  AND (CASE WHEN sqlc.arg(release_id)::text <> '' THEN d.id =
+  AND (CASE WHEN sqlc.arg(release_id)::text <> '' AND NOT (sqlc.arg(source_scope)::text IN ('production', 'default') AND EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))) THEN d.id =
        (SELECT deployment_id FROM project_release_members WHERE release_id = nullif(sqlc.arg(release_id)::text, '')::uuid AND app_id = d.app_id)
        ELSE d.scope = sqlc.arg(source_scope)::text AND d.traffic_percent > 0 END)
 ORDER BY d.created_at DESC, d.id DESC LIMIT 1;
@@ -11251,6 +11292,13 @@ SELECT EXISTS (
     SELECT 1 FROM apps caller JOIN apps target ON target.project_id = caller.project_id
     JOIN project_release_sets rs ON rs.project_id = caller.project_id
     WHERE caller.id = sqlc.arg(caller_app_id)::uuid AND target.id = sqlc.arg(target_app_id)::uuid AND rs.active
+      -- A pending member outside the production release is routed by its own weights.
+      AND NOT EXISTS (
+          SELECT 1 FROM project_pending_members pending
+          WHERE pending.project_id = caller.project_id AND pending.app_id IN (caller.id, target.id)
+            AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                            WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                              AND included.app_id = pending.app_id))
 )::boolean AS active;
 
 -- name: ReadServicePolicyReleaseCandidates :many
@@ -11330,6 +11378,8 @@ LEFT JOIN project_release_members member ON member.release_id = rs.id AND member
 WHERE a.id = sqlc.arg(app_id)::uuid AND a.status <> 'deleted' AND a.deleted_at IS NULL AND rs.environment_slug = sqlc.arg(scope)::text
   AND ((sqlc.narg(requested_release_id)::uuid IS NULL AND rs.active)
        OR (rs.id = sqlc.narg(requested_release_id)::uuid AND (rs.active OR rs.expires_at > now())))
+  AND (member.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 ORDER BY rs.created_at DESC LIMIT 2;
 
 -- name: ReadPublicRoutingRevision :one
@@ -11403,6 +11453,9 @@ SELECT DISTINCT ON (a.id) a.id AS app_id, c.policy,
                  WHERE rs.project_id = a.project_id AND rs.environment_slug = 'production' AND rs.active), '')::text AS active_release_id
 FROM apps a JOIN project_release_canaries c ON c.project_id = a.project_id AND c.account_id = a.account_id
 WHERE a.id = ANY(sqlc.arg(app_ids)::uuid[]) AND c.status IN ('running', 'needs_operator')
+  AND NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
 ORDER BY a.id, (c.status = 'running') DESC, c.created_at DESC;
 
 -- Rows of ReadPublicRoutingRelease for each app: every active graph and every
@@ -11424,6 +11477,8 @@ SELECT app_id, id, environment_slug, active, expires_at, deployment_id, target_l
     LEFT JOIN project_release_members member ON member.release_id = rs.id AND member.app_id = a.id
     WHERE a.id = ANY(sqlc.arg(app_ids)::uuid[]) AND a.status <> 'deleted' AND a.deleted_at IS NULL
       AND (rs.active OR rs.expires_at > now())
+      AND (member.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 ) ranked WHERE position <= sqlc.arg(row_limit)::integer
 ORDER BY app_id, environment_slug, created_at DESC, id;
 
@@ -16709,8 +16764,11 @@ INSERT INTO object_storage_capacity_reconciliations(id,bucket_id,state,deadline_
 VALUES($1,$2,'completed',now(),now(),'all_versions',true);
 
 -- name: ObjectBucketAllVersionStartVersioning :exec
+-- status is the provider's observed versioning: Suspended for a GCS
+-- never-versioned bucket (ADR-20261107214517), Enabled for a bucket on an
+-- always-versioned backend (ADR-20261220081023).
 INSERT INTO object_bucket_versioning(bucket_id,desired_status,observed_status,state,revision,versions_required,propagation_until,capacity_job_id)
-VALUES($1,'Suspended','Suspended','ready',1,true,now(),$2);
+VALUES(sqlc.arg(bucket_id),sqlc.arg(status)::text,sqlc.arg(status)::text,'ready',1,true,now(),sqlc.arg(capacity_job_id));
 
 -- name: ObjectBucketAllVersionStartUsage :exec
 INSERT INTO object_storage_bucket_usage(bucket_id,observed_at,attempt_at,inventory_scope)
@@ -17547,7 +17605,12 @@ UPDATE managed_postgres_databases SET cutover_id=NULL WHERE cutover_id=sqlc.arg(
 UPDATE managed_postgres_bindings SET cutover_id=NULL WHERE cutover_id=sqlc.arg(id)::text::uuid;
 
 -- name: ReleaseManagedPostgresCutover :execrows
-UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,last_error_code=sqlc.arg(code)::text,
+-- The first credential_refused after any other outcome restarts attempt_count
+-- at 1, so while that code stands the count is of refusals in a row: a
+-- database switch gives up after api.DatabaseSwitchCredentialRefusals of them.
+UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,
+attempt_count=CASE WHEN sqlc.arg(code)::text='credential_refused' AND last_error_code IS DISTINCT FROM 'credential_refused' THEN 1 ELSE attempt_count END,
+last_error_code=sqlc.arg(code)::text,
 retry_at=sqlc.arg(retry_at)::timestamptz,updated_at=sqlc.arg(now)::timestamptz
 WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
 AND lease_token=sqlc.arg(token)::text AND lease_until>sqlc.arg(now);
@@ -21878,13 +21941,29 @@ AND scope=sqlc.arg(scope)::text AND status IN ('superseded','live');
 
 -- Public release selectors retain their configured access window. Private
 -- execution retention is resolved only through an owned operation/workload.
+-- name: AppOutsideProductionRelease :one
+-- True for an app added to its project as a pending member while the project's
+-- active production release, if any, does not include it: it has not joined
+-- yet, or a rollback restored a release from before it joined. It serves its
+-- own weighted deployment (ADR-20261219113705 amendment 4).
+SELECT EXISTS (SELECT 1 FROM apps a JOIN project_pending_members pending ON pending.app_id = a.id AND pending.project_id = a.project_id
+  WHERE a.id = sqlc.arg(app_id)::uuid
+    AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                    WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id));
+
+-- A project app added as a pending member that a production release does not
+-- include resolves to no release: it serves its own weighted deployment
+-- (ADR-20261219113705 amendment 4). ReadPublicRoutingRelease and
+-- ReadPublicRoutingViewReleases apply the same rule.
 -- name: ResolvePublicProjectRelease :one
 SELECT rs.id::text AS release_id,coalesce(rm.deployment_id::text,'')::text AS deployment_id
 FROM apps a JOIN project_release_sets rs ON rs.project_id=a.project_id AND rs.account_id=a.account_id
 LEFT JOIN project_release_members rm ON rm.release_id=rs.id AND rm.app_id=a.id
 WHERE a.id=sqlc.arg(app_id)::uuid AND a.status<>'deleted' AND rs.environment_slug=sqlc.arg(scope)::text
 AND ((sqlc.narg(release_id)::uuid IS NULL AND rs.active)
-    OR (rs.id=sqlc.narg(release_id)::uuid AND (rs.active OR rs.expires_at>now())));
+    OR (rs.id=sqlc.narg(release_id)::uuid AND (rs.active OR rs.expires_at>now())))
+AND (rm.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id));
 
 -- ADR-569: known resources remain accountable through lifecycle shutdown.
 -- name: ListManagedPostgresUsageResources :many
@@ -23779,7 +23858,11 @@ SET expires_at=greatest(deployment_revision_pins.expires_at,excluded.expires_at)
 SELECT EXISTS(SELECT 1 FROM apps a JOIN project_release_sets r
  ON r.project_id=a.project_id AND r.account_id=a.account_id AND r.active
  AND r.environment_slug=sqlc.arg(scope)::text
- WHERE a.id=sqlc.arg(app_id)::uuid AND a.preview_of_slug IS NULL AND NOT EXISTS(SELECT 1 FROM project_release_members m
+ WHERE a.id=sqlc.arg(app_id)::uuid AND a.preview_of_slug IS NULL
+ AND (r.environment_slug <> 'production' OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id)))
+ AND NOT EXISTS(SELECT 1 FROM project_release_members m
  WHERE m.release_id=r.id AND m.app_id=a.id AND m.deployment_id=sqlc.arg(target_id)::uuid));
 
 -- name: FailCheckedRollbackTarget :exec
@@ -29935,6 +30018,9 @@ SELECT EXISTS(SELECT 1 FROM apps a JOIN deployments d ON d.app_id=a.id
  WHERE a.id=sqlc.arg(app_id)::text::uuid AND d.id=sqlc.arg(deployment_id)::text::uuid
  AND (a.project_id IS NULL OR coalesce(a.preview_of_slug,'')<>'' OR d.status IN ('snapshotting','imaging')
  OR NOT EXISTS(SELECT 1 FROM project_release_sets r WHERE r.project_id=a.project_id AND r.environment_slug=d.scope AND r.active)
+ OR (d.scope='production' AND d.traffic_percent>0 AND EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id)))
  OR EXISTS(SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id=r.id
  WHERE r.project_id=a.project_id AND r.environment_slug=d.scope AND r.active AND m.app_id=a.id AND m.deployment_id=d.id)
  OR EXISTS(SELECT 1 FROM project_worker_pinned_targets p WHERE p.app_id=a.id AND p.deployment_id=d.id)
@@ -30059,7 +30145,11 @@ AND (policy->>'generation')::bigint=sqlc.arg(previous_generation)::bigint;
 
 -- name: ReadProjectCanaryRouting :one
 SELECT c.* FROM apps a JOIN project_release_canaries c ON c.project_id=a.project_id AND c.account_id=a.account_id
-WHERE a.id=sqlc.arg(app_id)::uuid AND c.status IN ('running','needs_operator') ORDER BY (c.status='running') DESC,c.created_at DESC LIMIT 1;
+WHERE a.id=sqlc.arg(app_id)::uuid AND c.status IN ('running','needs_operator')
+  AND NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
+ORDER BY (c.status='running') DESC,c.created_at DESC LIMIT 1;
 
 -- name: ListProjectCanaryWorkerTargets :many
 SELECT deployment_id::text FROM project_worker_canary_targets WHERE app_id=sqlc.arg(app_id)::uuid ORDER BY deployment_id;
@@ -32835,17 +32925,18 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM static_egress_addresses AS inventory
     WHERE inventory.account_id = sqlc.arg(account_id)::uuid AND inventory.ip = sqlc.arg(customer_ip)::inet
+      AND inventory.kind = 'app'
 );
 
 -- name: ListStaticEgressAddresses :many
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
 ORDER BY a.ip;
 
 -- name: GetStaticEgressAddress :one
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -32854,27 +32945,35 @@ WHERE a.ip = sqlc.arg(ip)::inet;
 -- name: ListAssignedStaticEgressAddressesForNode :many
 SELECT ip, account_id::text AS account_id
 FROM static_egress_addresses
-WHERE node_id = sqlc.arg(node_id)::uuid AND account_id IS NOT NULL
+WHERE node_id = sqlc.arg(node_id)::uuid AND account_id IS NOT NULL AND kind = 'app'
 ORDER BY ip;
 
 -- name: ListStaticEgressAddressesForAccount :many
 SELECT ip FROM static_egress_addresses
-WHERE account_id = sqlc.arg(account_id)::uuid
+WHERE account_id = sqlc.arg(account_id)::uuid AND kind = 'app'
+ORDER BY ip;
+
+-- name: ListSandboxStaticEgressAddresses :many
+-- ADR-20261220090000 §2: the published sandbox pool and the account's own
+-- sandbox addresses.
+SELECT ip, node_id::text AS node_id, kind FROM static_egress_addresses
+WHERE kind = 'sandbox_pool' OR (kind = 'sandbox_dedicated' AND account_id = sqlc.arg(account_id)::uuid)
 ORDER BY ip;
 
 -- name: StaticEgressAddressNodeIDs :many
 SELECT node_id::text AS node_id FROM static_egress_addresses
-WHERE ip = sqlc.arg(ip)::inet AND account_id = sqlc.arg(account_id)::uuid;
+WHERE ip = sqlc.arg(ip)::inet AND account_id = sqlc.arg(account_id)::uuid AND kind = 'app';
 
 -- name: InsertStaticEgressAddress :exec
-INSERT INTO static_egress_addresses (ip, node_id, account_id, note)
-VALUES (sqlc.arg(ip)::inet, sqlc.arg(node_id)::uuid, sqlc.narg(account_id)::uuid, sqlc.arg(note)::text);
+INSERT INTO static_egress_addresses (ip, node_id, account_id, note, kind)
+VALUES (sqlc.arg(ip)::inet, sqlc.arg(node_id)::uuid, sqlc.narg(account_id)::uuid, sqlc.arg(note)::text, sqlc.arg(kind)::text);
 
 -- name: UpdateStaticEgressAddress :execrows
 UPDATE static_egress_addresses
 SET node_id = sqlc.arg(node_id)::uuid,
     account_id = sqlc.narg(account_id)::uuid,
     note = sqlc.arg(note)::text,
+    kind = sqlc.arg(kind)::text,
     updated_at = now()
 WHERE ip = sqlc.arg(ip)::inet;
 
@@ -34231,3 +34330,29 @@ INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connect
 SELECT s.app_id,sqlc.arg(environment_id)::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
 FROM data_api_mcp_environment_agent_scopes s
 WHERE s.app_id=sqlc.arg(app_id)::uuid AND s.environment_id=sqlc.arg(source_environment_id)::uuid;
+
+-- name: ListSandboxDedicatedEgressAssignments :many
+-- ADR-20261220090000 §6: the dedicated sandbox egress assignments that
+-- overlap [period_start, period_end).
+SELECT ip, account_id::text AS account_id, assigned_at, released_at
+FROM sandbox_dedicated_egress_assignments
+WHERE assigned_at < sqlc.arg(period_end)::timestamptz
+  AND (released_at IS NULL OR released_at > sqlc.arg(period_start)::timestamptz)
+ORDER BY account_id, ip, assigned_at;
+
+-- name: OldestSandboxDedicatedEgressAssignment :one
+SELECT assigned_at FROM sandbox_dedicated_egress_assignments
+ORDER BY assigned_at LIMIT 1;
+
+-- name: GetSandboxDedicatedEgressBillingPeriod :one
+SELECT address_days, cents_per_month, amount_cents, finalized_at
+FROM sandbox_dedicated_egress_billing_periods
+WHERE account_id = sqlc.arg(account_id)::uuid AND period_start = sqlc.arg(period_start)::timestamptz;
+
+-- name: InsertSandboxDedicatedEgressBillingPeriod :exec
+-- A month another apid replica already closed is kept as it is.
+INSERT INTO sandbox_dedicated_egress_billing_periods
+    (account_id, period_start, period_end, address_days, cents_per_month, amount_cents)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz,
+        sqlc.arg(address_days)::integer, sqlc.arg(cents_per_month)::bigint, sqlc.arg(amount_cents)::bigint)
+ON CONFLICT (account_id, period_start) DO NOTHING;

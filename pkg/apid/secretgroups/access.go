@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
@@ -28,21 +29,39 @@ type AccessStore interface {
 // (reads) or to manage secret groups (writes), and the organization must own
 // its resources, so group values seal under the namespace its apps use.
 func Access(store AccessStore, audit authz.AuditEmitter, next authmw.AccountHandler) authmw.AccountHandler {
+	return AccessFor(GroupResource, store, audit, next)
+}
+
+// Resource names what an Access-guarded route family manages, for its
+// problems. Writes need the manage-secret-groups role either way.
+type Resource struct {
+	Noun          string // plural, as in "secret groups"
+	OrgPath       string // the organization collection route
+	OwnershipCode string // the code when the organization doesn't own its resources yet
+}
+
+// GroupResource is secret groups' own route family.
+var GroupResource = Resource{Noun: "secret groups", OrgPath: "/v1/orgs/{organization}/secret-groups",
+	OwnershipCode: api.CodeSecretGroupOwnershipRequired}
+
+// AccessFor is Access for another route family owned the same way, such as
+// secret syncs (ADR-20261218082208).
+func AccessFor(res Resource, store AccessStore, audit authz.AuditEmitter, next authmw.AccountHandler) authmw.AccountHandler {
 	return func(w http.ResponseWriter, r *http.Request, actor state.Account) {
 		if store == nil {
-			api.WriteProblem(w, api.ErrCapacity("secret groups are unavailable"))
+			api.WriteProblem(w, api.ErrCapacity(res.Noun+" are unavailable"))
 			return
 		}
 		slug := r.PathValue("organization")
 		if slug == "" {
-			if problem := personal(r, store, actor); problem != nil {
+			if problem := personal(r, res, store, actor); problem != nil {
 				api.WriteProblem(w, problem)
 				return
 			}
 			next(w, r, actor)
 			return
 		}
-		owner, member, fence, problem := organization(r, store, audit, actor, slug)
+		owner, member, fence, problem := organization(r, res, store, audit, actor, slug)
 		if problem != nil {
 			api.WriteProblem(w, problem)
 			return
@@ -54,62 +73,62 @@ func Access(store AccessStore, audit authz.AuditEmitter, next authmw.AccountHand
 	}
 }
 
-func personal(r *http.Request, store AccessStore, actor state.Account) *api.Problem {
+func personal(r *http.Request, res Resource, store AccessStore, actor state.Account) *api.Problem {
 	_, key, _ := authmw.AccountFromContext(r)
 	if key == nil || key.OrgID == "" && key.AppID == "" {
 		return nil
 	}
 	if key.AppID != "" {
-		return notFound()
+		return notFound(res)
 	}
 	org, err := store.OrgByID(r.Context(), key.OrgID)
 	if err != nil {
-		return lookupProblem(err)
+		return lookupProblem(res, err)
 	}
 	if !org.Personal || org.PersonalOwnerAccountID == nil || *org.PersonalOwnerAccountID != actor.ID {
 		return api.NewProblem(http.StatusConflict, api.CodeOrgAPIKeyRequiresOrg, "Organization key required",
-			"an organization API key manages the organization's groups at /v1/orgs/{organization}/secret-groups")
+			"an organization API key manages the organization's "+res.Noun+" at "+res.OrgPath)
 	}
 	return nil
 }
 
-func organization(r *http.Request, store AccessStore, audit authz.AuditEmitter, actor state.Account, slug string) (state.Account, state.OrgMembership, state.OrgAccessFence, *api.Problem) {
+func organization(r *http.Request, res Resource, store AccessStore, audit authz.AuditEmitter, actor state.Account, slug string) (state.Account, state.OrgMembership, state.OrgAccessFence, *api.Problem) {
 	var owner state.Account
 	var member state.OrgMembership
 	var fence state.OrgAccessFence
 	_, key, ok := authmw.AccountFromContext(r)
 	if !ok {
-		return owner, member, fence, api.ErrCapacity("secret groups require an authenticated principal")
+		return owner, member, fence, api.ErrCapacity(res.Noun + " require an authenticated principal")
 	}
 	org, err := store.OrgBySlug(r.Context(), slug)
 	if err != nil {
-		return owner, member, fence, lookupProblem(err)
+		return owner, member, fence, lookupProblem(res, err)
 	}
 	if org.Personal || org.DeletedPending || org.Status == state.OrgStatusDeletedPending ||
 		key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)) {
-		return owner, member, fence, notFound()
+		return owner, member, fence, notFound(res)
 	}
 	if member, err = store.OrgMemberByAccount(r.Context(), org.ID, actor.ID); err != nil {
-		return owner, member, fence, lookupProblem(err)
+		return owner, member, fence, lookupProblem(res, err)
 	}
 	snapshot, err := store.OrgAccessSnapshot(r.Context(), org.ID, actor.ID)
 	if err != nil {
-		return owner, member, fence, lookupProblem(err)
+		return owner, member, fence, lookupProblem(res, err)
 	}
 	if member.RemovedAt != nil {
-		return owner, member, fence, notFound()
+		return owner, member, fence, notFound(res)
 	}
 	member.Role = snapshot.Role
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
-	if problem := authorizeMember(r, actor, key, member, org, read, audit); problem != nil {
+	if problem := authorizeMember(r, res, actor, key, member, org, read, audit); problem != nil {
 		return owner, member, fence, problem
 	}
 	if !org.ResourceOwnershipEnabled {
-		return owner, member, fence, api.NewProblem(http.StatusConflict, api.CodeSecretGroupOwnershipRequired,
-			"Organization billing adoption required", "complete organization billing adoption before using organization secret groups")
+		return owner, member, fence, api.NewProblem(http.StatusConflict, res.OwnershipCode,
+			"Organization billing adoption required", "complete organization billing adoption before using organization "+res.Noun)
 	}
 	if owner, err = state.AppResourceAccount(r.Context(), store, state.App{AccountID: org.ID, OrgID: org.ID}); err != nil {
-		return owner, member, fence, lookupProblem(err)
+		return owner, member, fence, lookupProblem(res, err)
 	}
 	if !owner.Active() && !read {
 		return owner, member, fence, api.ErrAccountSuspended()
@@ -121,7 +140,7 @@ func organization(r *http.Request, store AccessStore, audit authz.AuditEmitter, 
 	return owner, member, fence, nil
 }
 
-func authorizeMember(r *http.Request, actor state.Account, key *state.APIKey, member state.OrgMembership, org state.Org, read bool, audit authz.AuditEmitter) *api.Problem {
+func authorizeMember(r *http.Request, res Resource, actor state.Account, key *state.APIKey, member state.OrgMembership, org state.Org, read bool, audit authz.AuditEmitter) *api.Problem {
 	ctx := authmw.WithPrincipal(r.Context(), actor, key, &member)
 	ctx = authz.WithRequestOnContext(ctx, r.WithContext(ctx))
 	action := authz.OrgActionManageSecretGroups
@@ -129,7 +148,7 @@ func authorizeMember(r *http.Request, actor state.Account, key *state.APIKey, me
 		action = authz.OrgActionReadProject
 	}
 	if !read && org.Status != state.OrgStatusActive && org.Status != state.OrgStatusPastDue {
-		return api.ErrOrgRoleForbidden("change secret groups in an inactive organization")
+		return api.ErrOrgRoleForbidden("change " + res.Noun + " in an inactive organization")
 	}
 	return authz.AuthorizeOrgAction(ctx, action, audit)
 }
@@ -143,15 +162,15 @@ func actorID(r *http.Request, owner state.Account) string {
 	return owner.ID
 }
 
-func lookupProblem(err error) *api.Problem {
+func lookupProblem(res Resource, err error) *api.Problem {
 	if errors.Is(err, state.ErrNotFound) {
-		return notFound()
+		return notFound(res)
 	}
-	return api.ErrCapacity("could not authorize secret groups")
+	return api.ErrCapacity("could not authorize " + res.Noun)
 }
 
-func notFound() *api.Problem {
-	return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such organization or secret group")
+func notFound(res Resource) *api.Problem {
+	return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such organization or "+strings.TrimSuffix(res.Noun, "s"))
 }
 
 // ActorID is who acts on a request behind Access, for audit: the

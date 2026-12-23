@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,9 +79,8 @@ func TestDisposableCodeRuns(t *testing.T) {
 		}
 	})
 
-	// ADR-171: all four runtimes are offered. node24 runs twice: it is the
-	// runtime production captures templates for, so with capture on the
-	// second run can restore from one (the API does not say which path ran).
+	// ADR-171: all four runtimes are offered. node24 runs twice, so a second
+	// run in one runtime is covered whichever way it starts.
 	for _, rt := range []struct{ step, name, src, want string }{
 		{"python312_run", "python312", "import sys\ndef main(input, context):\n    print('" + marker + "-py312', sys.version_info[0], sys.version_info[1])\n", marker + "-py312 3 12"},
 		{"node24_run", "node24", "export default () => { console.log('" + marker + "-node24', process.versions.node.split('.')[0]) }\n", marker + "-node24 24"},
@@ -93,6 +93,43 @@ func TestDisposableCodeRuns(t *testing.T) {
 			}
 		})
 	}
+
+	s.check("default_runs_start_from_templates", func(t *testing.T) {
+		// ADR-171 amendments 5 and 6: nodes capture a template for the default
+		// shape of every runtime, and a receipt's start_path says whether the
+		// run restored from one. A run may still cold boot (a node captures
+		// its template on a timer, and cold boot is always the fallback), so
+		// each runtime gets a few tries; never restoring is the failure, as
+		// when the only template shape matched no default run.
+		sources := map[string]string{
+			"node22":    "export default () => { console.log('" + marker + "-tpl') }\n",
+			"node24":    "export default () => { console.log('" + marker + "-tpl') }\n",
+			"python312": "def main(input, context):\n    print('" + marker + "-tpl')\n",
+			"python313": "def main(input, context):\n    print('" + marker + "-tpl')\n",
+		}
+		for _, rt := range []string{"node22", "node24", "python312", "python313"} {
+			var seen []string
+			restored := false
+			for try := 0; try < 6 && !restored; try++ {
+				if try > 0 {
+					time.Sleep(15 * time.Second)
+				}
+				doc := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", rt, "--source", sources[rt], "--wait").stdout)
+				if str(doc, "status") != "succeeded" {
+					t.Fatalf("%s run = %s", rt, compact(doc))
+				}
+				path := str(doc, "start_path")
+				if path == "" {
+					t.Skipf("the target's run receipts have no start_path (it predates ADR-171 amendment 6)")
+				}
+				seen = append(seen, path)
+				restored = path == "template"
+			}
+			if !restored {
+				t.Errorf("%s: no default run restored from a template in %d tries (start_path: %s)", rt, len(seen), strings.Join(seen, ", "))
+			}
+		}
+	})
 
 	s.check("no_network", func(t *testing.T) {
 		// ADR-171: runs are networkless. Any outbound connection must fail.
@@ -165,6 +202,78 @@ func TestDisposableCodeRuns(t *testing.T) {
 			got := object(t, tg.ok(t, time.Minute, "runs", "get", id).stdout)
 			return str(got, "status") == "cancelled", str(got, "status")
 		})
+	})
+
+	s.check("runs_execute_concurrently", func(t *testing.T) {
+		// ADR-171 amendment 8: each node once ran a single code run at a time,
+		// so runs an account may have at once queued behind each other.
+		const together = 4
+		caps := object(t, tg.ok(t, time.Minute, "runs", "capabilities").stdout)
+		if n, _ := strconv.Atoi(str(caps, "limits.max_concurrent_runs")); n < together {
+			t.Skipf("the plan runs %d at once, this step needs %d", n, together)
+		}
+		src := "import time\ndef main(input, context):\n    time.sleep(6)\n"
+		ids := make([]string, 0, together)
+		for range together {
+			doc := object(t, tg.ok(t, time.Minute, "run", "--runtime", "python313", "--source", src, "--timeout-ms", maxTimeoutMS).stdout)
+			ids = append(ids, str(doc, "id"))
+		}
+		var lastStart, firstFinish time.Time
+		for _, id := range ids {
+			eventually(t, "run "+id+" finished", 2*time.Minute, 2*time.Second, func() (bool, string) {
+				got := object(t, tg.ok(t, time.Minute, "runs", "get", id).stdout)
+				if str(got, "status") != "succeeded" {
+					return false, compact(got)
+				}
+				started, startErr := time.Parse(time.RFC3339Nano, str(got, "started_at"))
+				finished, finishErr := time.Parse(time.RFC3339Nano, str(got, "finished_at"))
+				if startErr != nil || finishErr != nil {
+					return false, compact(got)
+				}
+				if started.After(lastStart) {
+					lastStart = started
+				}
+				if firstFinish.IsZero() || finished.Before(firstFinish) {
+					firstFinish = finished
+				}
+				return true, ""
+			})
+		}
+		if !lastStart.Before(firstFinish) {
+			t.Fatalf("%d runs did not overlap: the last started at %s, after the first finished at %s", together, lastStart, firstFinish)
+		}
+	})
+
+	s.check("timed_out_run_is_billed", func(t *testing.T) {
+		// ADR-171 amendment 8: a run its deadline ends records the time it ran.
+		src := "import time\ndef main(input, context):\n    time.sleep(600)\n"
+		res := tg.run(t, time.Minute, "run", "--runtime", "python313", "--source", src, "--timeout-ms", "3000", "--wait")
+		doc := object(t, res.stdout)
+		wall, _ := strconv.Atoi(str(doc, "usage.wall_time_ms"))
+		if str(doc, "status") != "timed_out" || str(doc, "started_at") == "" || wall <= 0 {
+			t.Fatalf("timed-out run = %s, want status timed_out with its running time in usage.wall_time_ms", compact(doc))
+		}
+	})
+
+	s.check("usage_reports_cpu_and_memory", func(t *testing.T) {
+		// ADR-171 amendment 9: a finished run records what its program used,
+		// whether it succeeds or fails. The program holds 64 MiB and computes
+		// for at least 200 ms of CPU time.
+		work := "import time\ndef main(input, context):\n" +
+			"    held = b'x' * (64 << 20)\n" +
+			"    while time.process_time() < 0.2:\n        sum(range(1000))\n"
+		for _, tc := range []struct{ name, src, status string }{
+			{"succeeded", work + "    return len(held)\n", "succeeded"},
+			{"failed", work + "    raise ValueError(len(held))\n", "failed"},
+		} {
+			res := tg.run(t, 3*time.Minute, "run", "--runtime", "python313", "--source", tc.src, "--wait")
+			doc := object(t, res.stdout)
+			cpu, _ := strconv.Atoi(str(doc, "usage.cpu_time_ms"))
+			peak, _ := strconv.Atoi(str(doc, "usage.peak_memory_mb"))
+			if str(doc, "status") != tc.status || cpu < 200 || peak < 64 {
+				t.Errorf("%s run = %s, want usage.cpu_time_ms >= 200 and usage.peak_memory_mb >= 64", tc.name, compact(doc))
+			}
+		}
 	})
 
 	s.check("usage_recorded", func(t *testing.T) {

@@ -75,7 +75,7 @@ type target struct {
 	preflightErr  error
 	deploySlots   chan struct{} // bounds concurrent deploys (GREGALE_E2E_MAX_DEPLOYS)
 	maxApps       int           // GREGALE_E2E_MAX_APPS; 0 sizes appSlots from account headroom
-	appSlots      chan struct{} // bounds apps held at once; made by the preflight
+	appSlots      *appSlots     // bounds apps held at once; made by the preflight
 
 	// firstBuild holds one sync.Once per probe version (see deployVersion).
 	firstBuildMu sync.Mutex
@@ -614,7 +614,7 @@ func (tg *target) app(t *testing.T, name string) string {
 	tg.acquireAppSlot(t)
 	slug := tg.slug(name)
 	t.Cleanup(func() {
-		defer func() { <-tg.appSlots }()
+		defer tg.appSlots.release(t.Name())
 		if tg.keep && t.Failed() {
 			t.Logf("keeping %s for debugging (GREGALE_E2E_KEEP=1)", slug)
 			return
@@ -627,11 +627,13 @@ func (tg *target) app(t *testing.T, name string) string {
 	return slug
 }
 
-func (tg *target) acquireAppSlot(t *testing.T) {
+// requirePreflight sizes the app slots once per run and fails t when the
+// account cannot hold a test app.
+func (tg *target) requirePreflight(t *testing.T) {
 	t.Helper()
 	tg.preflightOnce.Do(func() {
 		if os.Getenv("GREGALE_E2E_SKIP_PREFLIGHT") == "1" {
-			tg.appSlots = make(chan struct{}, max(tg.maxApps, 8))
+			tg.appSlots = newAppSlots(max(tg.maxApps, 8))
 			return
 		}
 		tg.preflightErr = tg.preflight()
@@ -639,8 +641,15 @@ func (tg *target) acquireAppSlot(t *testing.T) {
 	if tg.preflightErr != nil {
 		t.Fatalf("preflight: %v", tg.preflightErr)
 	}
+}
+
+func (tg *target) acquireAppSlot(t *testing.T) {
+	t.Helper()
+	tg.requirePreflight(t)
 	start := time.Now()
-	tg.appSlots <- struct{}{}
+	if err := tg.appSlots.acquire(t.Name()); err != nil {
+		t.Fatal(err)
+	}
 	if waited := time.Since(start); waited > time.Second {
 		t.Logf("waited %s for a free app slot", waited.Round(time.Second))
 	}
@@ -654,11 +663,14 @@ func (tg *target) acquireAppSlot(t *testing.T) {
 // production configuration, and so every other journey's view, is unchanged.
 func (tg *target) sharedProbe(t *testing.T) (slug, base string) {
 	t.Helper()
+	tg.requirePreflight(t)
+	if err := tg.appSlots.acquireShared(t.Name()); err != nil {
+		t.Fatalf("the shared probe app: %v", err)
+	}
 	tg.sharedOnce.Do(func() {
 		// Set before deploying: a deploy failure exits this goroutine
 		// (t.Fatal) and later callers must still see an error.
 		tg.sharedErr = fmt.Errorf("the shared probe app failed to deploy in %s", t.Name())
-		tg.acquireAppSlot(t)
 		tg.sharedSlug = tg.slug("shared")
 		receipt := tg.deployVersion(t, tg.sharedSlug, "v1")
 		tg.sharedBase = strings.TrimRight(str(receipt, "app_url"), "/")
@@ -1173,15 +1185,20 @@ func (tg *target) preflight() error {
 		return fmt.Errorf("list apps: %w", err)
 	}
 	limit := int(num(who[0], "limits.deployed_apps"))
-	slots := appSlotCount(limit, len(apps), tg.maxApps)
+	// The list also shows apps the limit does not count, such as previews.
+	used := len(apps)
+	if field(who[0], "app_count") != nil {
+		used = int(num(who[0], "app_count"))
+	}
+	slots := appSlotCount(limit, used, tg.maxApps)
 	fmt.Fprintf(os.Stderr, "journeys: account %s plan=%s apps=%d/%d; running up to %d test apps at once\n",
-		str(who[0], "email"), str(who[0], "plan"), len(apps), limit, slots)
+		str(who[0], "email"), str(who[0], "plan"), used, limit, slots)
 	if slots < 1 {
 		return fmt.Errorf("account %s holds %d of %d deployed apps, leaving no slot for a test app; "+
 			"use a dedicated test account or delete apps first (GREGALE_E2E_SKIP_PREFLIGHT=1 overrides)",
-			str(who[0], "email"), len(apps), limit)
+			str(who[0], "email"), used, limit)
 	}
-	tg.appSlots = make(chan struct{}, slots)
+	tg.appSlots = newAppSlots(slots)
 	return nil
 }
 

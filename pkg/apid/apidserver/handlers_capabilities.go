@@ -100,6 +100,13 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 			// customer hostname can never obtain a certificate or reach
 			// the Cloudflare-fronted edge, yet the feature was advertised.
 			available = api.CustomDomainTLSOnDemand()
+		case desktopRunsCapability:
+			// A beta, so it is listed, unlike the internal sandbox
+			// switches: the list has to say what the routes do.
+			available = s.sandboxAPI != nil && s.sandboxAPI.DesktopRuns
+			if flagKey, ok := platformflags.FlagForCapability(capabilities.Capabilities[i].Key); ok {
+				available = available && s.platformFlagFor(flagKey, flagSubject(r, acct))
+			}
 		default:
 			// ADR-998, ADR-1700: a capability released by a platform flag
 			// is available only to the accounts the flag includes.
@@ -148,11 +155,15 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 
 // Sandbox checkpoints and named volumes (ADR-20261209094558) are internal
 // capabilities with flags of their own, and their routes also answer
-// sandbox_unsupported while apid's switch is off. The view hides them then
-// too, so the CLI and the MCP server drop their commands and tools.
+// sandbox_unsupported while apid's switch is off. Desktop runs
+// (ADR-20261215080439 amendment 4) answer sandbox_desktop_run_unavailable
+// while FAAS_SANDBOX_DESKTOP_RUNS is off. The view hides them then too, so
+// the CLI and the MCP server drop their commands and tools.
 const (
 	sandboxCheckpointsCapability  = "sandbox-checkpoints"
 	sandboxNamedVolumesCapability = "sandbox-named-volumes"
+	desktopRunsCapability         = "desktop-runs"
+	sandboxToolsCapability        = "sandbox-tools"
 )
 
 func (s *server) sandboxSwitchesHidden() []string {
@@ -163,6 +174,13 @@ func (s *server) sandboxSwitchesHidden() []string {
 	}
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
+	}
+	if h == nil || !h.DesktopRuns {
+		hidden = append(hidden, desktopRunsCapability)
+	}
+	// ADR-20261218142233: tools ride on checkpoints.
+	if h == nil || !h.Persistent || !h.Checkpoints || !h.Tools {
+		hidden = append(hidden, sandboxToolsCapability)
 	}
 	return hidden
 }

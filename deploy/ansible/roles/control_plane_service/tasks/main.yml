@@ -530,6 +530,27 @@
     hand_dropin_notify: restart faas-apid
   when: faas_environment == 'production'
 
+# The 2026-12-21 hand drop-in that turned the browser live view on; it would
+# override faas_sandbox_browser_live, so it goes on every production converge.
+- name: control_plane_service — retire apid's hand browser live view drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-browser-live.conf
+    hand_dropin_keys: [FAAS_SANDBOX_BROWSER_LIVE]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
+# The 2026-12-22 hand drop-in that turned Docker registry credentials on; it
+# would override faas_sandbox_docker_registry_credentials, so it goes on every
+# production converge.
+- name: control_plane_service — retire apid's hand Docker registry credentials drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-docker-registry-credentials.conf
+    hand_dropin_keys: [FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
 - name: control_plane_service — remove apid's deployment environment when unset
   notify: restart faas-apid
   ansible.builtin.file:
@@ -583,6 +604,15 @@
   ansible.builtin.template:
     src: 98-faas-outboundd-desktop-runs.conf.j2
     dest: /etc/systemd/system/faas-outboundd.service.d/98-faas-outboundd-desktop-runs.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-outboundd
+
+- name: control_plane_service — switch outboundd's agent run tools (ADR-20261027090016)
+  ansible.builtin.template:
+    src: 98-faas-outboundd-agent-tools.conf.j2
+    dest: /etc/systemd/system/faas-outboundd.service.d/98-faas-outboundd-agent-tools.conf
     owner: root
     group: root
     mode: "0644"
@@ -1024,11 +1054,15 @@
     that:
       - faas_schedd_agent_run_nodes | select('match', '^[a-z0-9][a-z0-9.-]*$') | list | length == faas_schedd_agent_run_nodes | length
       - faas_schedd_agent_runs | bool or not (faas_schedd_sandboxes | bool)
-      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool)
+      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool or faas_schedd_sandbox_snapshots | bool)
+      - faas_schedd_sandbox_snapshots | bool or faas_schedd_sandbox_prewarm | length == 0
+      - faas_schedd_sandbox_prewarm | select('match', '^[a-z0-9-]+:[0-9]+:[0-9]+:(none|registries|web)$') | list | length == faas_schedd_sandbox_prewarm | length
     fail_msg: >-
       faas_schedd_agent_run_nodes must hold schedd node names;
       faas_schedd_sandboxes needs agent runs; measured
-      charge and ephemeral detach need faas_schedd_sandboxes
+      charge, ephemeral detach and warm snapshots need faas_schedd_sandboxes;
+      faas_schedd_sandbox_prewarm needs faas_schedd_sandbox_snapshots and
+      holds base:ram_mb:vcpu:network shapes
 
 # The hand drop-in may carry settings the managed one does not render (the
 # agents dogfood runbook adds FAAS_SCHEDD_AGENT_STEPS and others there).
@@ -1051,6 +1085,8 @@
       - FAAS_SCHEDD_SANDBOXES
       - FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE
       - FAAS_SANDBOX_EPHEMERAL_DETACH
+      - FAAS_SCHEDD_SANDBOX_SNAPSHOTS
+      - FAAS_SCHEDD_SANDBOX_PREWARM
       - FAAS_SCHEDD_SANDBOX_BASES
       - FAAS_SCHEDD_SANDBOX_BASE_NODES
   ansible.builtin.assert:
@@ -1079,6 +1115,20 @@
     path: "/etc/systemd/system/faas-schedd.service.d/{{ item }}"
     state: absent
   loop: "{{ ['60-agents.conf'] if (faas_schedd_agent_runs_on | bool) else ['60-faas-schedd-agents.conf'] }}"
+
+# ADR-20261206154100: schedd queues the sandbox pipeline stages it claims for
+# apid. One switch with apid's and every compute node's schedd
+# (group_vars/control_plane/sandbox_sessions.yml, runbook section 10).
+- name: control_plane_service — install schedd's sandbox pipeline switch
+  notify: restart faas-schedd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-job-pipelines.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if (faas_sandbox_job_pipeline_workers | default(false) | bool) else '0' }}
 
 # ADR-1027: schedd's database scheduler, from the manifest's database hosts
 # (faas_schedd_database_scheduler, rendered by `gregalectl manifest ansible`).

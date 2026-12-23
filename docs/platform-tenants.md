@@ -207,7 +207,7 @@ The customer changes its plan in one of two ways:
 
 - **Its own API.** A tenant token with `platform_tenant:plan:read` calls
   `GET /v1/platform-tenant-self/plan` for its plan, any pending change and the
-  offered plans. With `platform_tenant:plan:manage` it calls
+  offered plans with their [features](api-monetization.md#plan-features). With `platform_tenant:plan:manage` it calls
   `POST /v1/platform-tenant-self/plan-changes` with `{"plan_id":"…"}`.
 - **A hosted page.** `gregale api tenant plan link --id TENANT_ID` mints a
   24-hour link to a Gregale page listing the offered plans. Send it in an
@@ -372,6 +372,57 @@ account has more.
 
 A part that could not be read is named in `unavailable` instead of being
 shown as empty.
+
+### Spot customers in trouble with a health score
+
+Every hour Gregale scores each customer from 0 to 100 and puts it in a band:
+`healthy` (70 and up), `at_risk` (40 to 69) or `critical` (below 40). A
+customer with no requests in 14 days and no billing signal is `unknown`. The
+score is internal while it is being built (ADR-20261220191127).
+
+The score starts at 100 and loses points for each reason. The rules are the
+same for every account:
+
+| Reason | When | Points |
+|---|---|---|
+| `usage_down` | Requests in the last 7 days against the 7 before: down 25%, down 50%, or stopped | 15, 30, 40 |
+| `errors_worse` | An app where the customer's error rate is at least twice the app's | 20 |
+| `open_issues` | Open issues that reached the customer | 5 each, at most 15 |
+| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) refused the customer's calls in the last 7 days | 10 |
+| `negative_margin` | The customer cost you more than it paid, this month or last | 15 |
+| `invoice_overdue` | An exported statement is unpaid past its due date | 25 |
+| `trial_ending` | A trial ends within 3 days and no plan was assigned since it started | 10 |
+| `suspended` | The customer is suspended | score 0 |
+
+```sh
+gregale api tenant overview --external-ref customer-42   # score, reasons
+gregale api tenant ranking list --sort health            # lowest score first
+```
+
+The overview's `health_score` carries the score, band, reasons and one point
+per day for the last 30 days (`trend`). The ranking carries each customer's
+`health` and accepts `sort=health`; customers without a score come last.
+
+Two [events](events.md) on source `gregale.customers` let a workflow or
+subscription act on a change: `customer.health_band_changed` when the band
+moves, and `customer.health_dropped` when the score falls 20 points or more
+below its highest daily score of the last 7 days. Each fires at most once per
+customer per UTC day, and a customer's first score fires neither. The
+`customer-health-slack` workflow starter posts each band change to Slack:
+
+```sh
+gregale workflow stored init --template customer-health-slack
+```
+
+A customer can read its own score with a tenant token that holds
+`platform_tenant:health:read`:
+
+```http
+GET /v1/platform-tenant-self/health
+```
+
+That score leaves out `negative_margin`, so the customer never learns your
+costs and its score can be higher than the one you see. It has no trend.
 
 ### Link an issue to the customers it hurt
 
@@ -542,6 +593,8 @@ To temporarily stop the linked credential and hostname paths, send `PATCH /v1/ac
 There is no tenant delete. A tenant you no longer serve ends in the offboarded (suspended) state: use the offboarding plan above, which revokes its credentials and detaches managed resources while keeping its usage, finalized statements and receipts for billing and audit ([ADR-364](adr/364-platform-tenant-offboarding-plan.md)). A `DELETE` on a tenant is not a supported route.
 
 On requests authenticated with a linked consumer key, or anonymous requests routed through a verified tenant-surface hostname, Gregale sends `X-Faas-Platform-Tenant-Id` to the guest and records `platform_tenant.id` on its request/forward traces. This is the stable account-level customer ID across apps and key rotations. It is distinct from `X-Faas-Tenant-Id`, which remains the app owner's account ID. Anonymous traffic on other domains receives no claim; incoming copies of the header are stripped. A consumer key presented on a hostname bound to a different platform tenant, including an unlinked key, is rejected with the same non-enumerating invalid-key response. Suspension is checked on cached hostname routes as well as cache misses; a custom-domain request may fail closed if the tenant guard's database read is unavailable.
+
+When API monetization is on, the same requests carry `X-Faas-Platform-Tenant-Features`, the customer's [plan features](api-monetization.md#plan-features). The SDKs' `tenantHasFeature` reads it.
 
 ## Require customer identity on an app
 

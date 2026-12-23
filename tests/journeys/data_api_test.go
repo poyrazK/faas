@@ -1,9 +1,12 @@
 package journeys
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +73,7 @@ func TestDataAPI(t *testing.T) {
 	s.step("create_single_app_api", j.createAPI)
 	s.check("health_reports_ready", j.health)
 	s.check("anonymous_read_of_public_relation", j.anonymousRead)
+	s.check("engine_batching_in_use", j.engineBatching)
 	s.check("other_relations_need_a_token", j.tokenRequired)
 	s.check("exact_numeric_types", j.exactTypes)
 	s.check("app_delete_refused_while_bound", j.appDeleteRefused)
@@ -129,13 +133,27 @@ func (j *dataAPIJourney) createAPI(t *testing.T) {
 		"--audience", "gregale-e2e", "--public-read", "api.journey_notes", "--migrations", dir)
 }
 
+// healthReport runs data-api health. The report is nil when the call failed
+// and printed only a problem, so a caller that polls can ask again.
+func (j *dataAPIJourney) healthReport(t *testing.T, args ...string) (cliResult, map[string]any) {
+	t.Helper()
+	res := j.tg.run(t, time.Minute, append([]string{"data-api", "health", j.app}, args...)...)
+	if len(bytes.TrimSpace(res.stdout)) == 0 {
+		return res, nil
+	}
+	return res, object(t, res.stdout)
+}
+
 // health asks for the API's readiness and, where the control plane serves
 // the runtime (ADR-20261031095954), that it runs the current one.
 func (j *dataAPIJourney) health(t *testing.T) {
 	var doc map[string]any
 	eventually(t, "Data API "+j.app+" healthy", 5*time.Minute, 10*time.Second, func() (bool, string) {
-		res := j.tg.run(t, time.Minute, "data-api", "health", j.app)
-		doc = object(t, res.stdout)
+		res, report := j.healthReport(t)
+		if report == nil {
+			return false, fmt.Sprintf("exit %d: %s", res.exit, res.problem())
+		}
+		doc = report
 		return res.exit == 0 && str(doc, "status") == "healthy", "status " + str(doc, "status") + " findings " + compact(field(doc, "current_findings")) + " partial " + compact(field(doc, "partial_reasons")) + " pool " + str(doc, "readiness.pool.state") + "/" + str(doc, "readiness.pool.reason")
 	})
 	if state := str(doc, "runtime.state"); state != "" && state != "current" && state != "unknown" {
@@ -153,6 +171,26 @@ func (j *dataAPIJourney) anonymousRead(t *testing.T) {
 	if !strings.Contains(string(r.body), `"id":"run"`) {
 		t.Fatalf("the public relation does not return the migrated row: %s", r)
 	}
+}
+
+// engineBatching checks that a deployed API sends its transactions to the
+// managed database through the batching proxy (ADR-20261220183129), and that
+// the database refuses none of the read commits it does not wait for. Counts
+// start over with each instance, so a read precedes every look at them.
+func (j *dataAPIJourney) engineBatching(t *testing.T) {
+	url := j.tg.appURL(j.app) + "/rest/v1/journey_notes?select=id"
+	eventually(t, "Data API "+j.app+" batching", 2*time.Minute, 5*time.Second, func() (bool, string) {
+		if r := get(url); r.status != http.StatusOK {
+			return false, r.String()
+		}
+		res, report := j.healthReport(t)
+		if report == nil {
+			return false, fmt.Sprintf("exit %d: %s", res.exit, res.problem())
+		}
+		batching := field(report, "readiness.engine_batching")
+		transactions, _ := strconv.Atoi(str(batching, "transactions"))
+		return str(batching, "state") == "on" && transactions > 0 && str(batching, "background_end_errors") == "0", compact(batching)
+	})
 }
 
 // Exact numeric generation keeps the serving schema fingerprint while using

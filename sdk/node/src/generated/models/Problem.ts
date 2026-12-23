@@ -18,6 +18,7 @@ import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
 import type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
+import type { SandboxSyncConflict } from './SandboxSyncConflict.js';
 import type { SecretFinding } from './SecretFinding.js';
 import type { SourceConfigurationPreflight } from './SourceConfigurationPreflight.js';
 /**
@@ -92,6 +93,14 @@ export type Problem = {
    * Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
    */
   workload_candidates?: Array<FirstGitWorkloadCandidate>;
+  /**
+   * A first Git deploy plan found the framework but no start command it can trust. Re-plan with start_command.
+   */
+  start_command_required?: boolean;
+  /**
+   * The best guess at the start command when start_command_required is set. Confirm it or choose another.
+   */
+  suggested_start_command?: string;
   run_budget?: RunBudgetRefusal;
   /**
    * Observed channel head on realtime_sequence_conflict.
@@ -119,6 +128,10 @@ export type Problem = {
    * rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases.
    */
   restore_points?: Array<ReleaseRestorePoint>;
+  /**
+   * sandbox_sync_conflict: each path a workspace sync refused; nothing was changed.
+   */
+  sync_conflicts?: Array<SandboxSyncConflict>;
   /**
    * Review hash for a database restore awaiting confirmation.
    */
@@ -172,10 +185,17 @@ export type Problem = {
   checkout_url?: string;
   /**
    * On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-   * where the consumer moves to another plan.
+   * where the consumer moves to another plan. On a platform tenant's
+   * request budget or missing feature refusal, the tenant's plan page.
    *
    */
   upgrade_url?: string;
+  /**
+   * On a `tenant_feature_not_included` 403, the key of the plan
+   * feature the platform tenant lacks.
+   *
+   */
+  feature?: string;
   billing_portal_url?: string;
   /**
    * Legacy Paddle-hosted checkout URL on a `payment_required`

@@ -1087,6 +1087,9 @@ type Handler struct {
 	// Configured platform-customer admission is authoritative across apps.
 	// WithTenantRequestBudgetStore arms the gate; nil then fails closed.
 	tenantRequestBudgetStore TenantRequestBudgetStore
+	// tenantFeatures enforces feature routes (ADR-20261221215854); nil
+	// disables them.
+	tenantFeatures *TenantFeatures
 	// consumerPlanStore and its policy cache enforce consumer plans (ADR-953).
 	consumerPlanStore    ConsumerPlanStore
 	consumerPlanPolicies *consumerPlanPolicyCache
@@ -7330,6 +7333,10 @@ haveApp:
 	} else if submitWAF != nil {
 		defer submitWAF()
 	}
+	if wafBody.refuseUpgradeReadError(w, r) {
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+		return
+	}
 
 	// PR-B / kind=validate body gate. Runs AFTER rewrite /
 	// headers / CORS / JWT / IP (so a rewritten path is matched
@@ -9415,16 +9422,25 @@ func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan strin
 				// writer and bills every row; keep unanswered responses out of it.
 				row.UsageOutboxed = true
 			}
-			if h.requestTelemetry != nil {
-				h.requestTelemetry.RecordFromObserve(row)
-				if h.requestTelemetry.enabled() {
-					h.metrics.IncRequestTelemetryRecorded()
-				}
-			}
+			h.recordRequestTelemetry(row)
 			if !row.PlatformRefusal && !row.DeploymentPinned {
 				h.countInstanceRoute(acctUUID, appUUID, plan, row.InstanceID, row.Route, row.Method, row.ReceivedAt, elapsed)
 			}
 		}
+	}
+}
+
+// recordRequestTelemetry hands one row to the request telemetry recorder and
+// counts it in gateway_request_telemetry_recorded_total. Every path that
+// records a row goes through here, so the counter FaasRequestTelemetryUnaccounted
+// reads covers public requests and service calls alike.
+func (h *Handler) recordRequestTelemetry(row RequestTelemetryRow) {
+	if h.requestTelemetry == nil {
+		return
+	}
+	h.requestTelemetry.RecordFromObserve(row)
+	if h.requestTelemetry.enabled() {
+		h.metrics.IncRequestTelemetryRecorded()
 	}
 }
 

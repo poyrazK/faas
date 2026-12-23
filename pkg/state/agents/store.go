@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"time"
@@ -44,6 +45,9 @@ var (
 	// ErrCheckoutUnavailable means a run asks for a checkout, but the account
 	// has no such GitHub installation.
 	ErrCheckoutUnavailable = errors.New("agents: no GitHub installation for the checkout")
+	// ErrContextUnavailable means a run names an agent context the account
+	// does not have (ADR-20261027090019 §3).
+	ErrContextUnavailable = errors.New("agents: no such agent context")
 	// ErrGitHubUnavailable means a run names a GitHub delivery target, but
 	// the account has no such GitHub installation.
 	ErrGitHubUnavailable = errors.New("agents: no GitHub installation for the delivery target")
@@ -82,6 +86,13 @@ type Checkout struct {
 	Repository     string
 	Commit         string
 	InstallationID int64
+}
+
+// RunContext is the agent context a run names (ADR-20261027090019 §3).
+// Version 0 asks for the context's newest ready version.
+type RunContext struct {
+	Name    string
+	Version int
 }
 
 // IntegrationError means a version names a model integration that is not an
@@ -181,6 +192,7 @@ type Run struct {
 	Prompt            *string
 	Inputs            json.RawMessage
 	Checkout          *Checkout
+	Context           *RunContext
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -232,7 +244,11 @@ type Admission struct {
 	Prompt    *string
 	Inputs    json.RawMessage
 	Checkout  *Checkout
-	GitHub    *GitHubTarget
+	// Context is the agent context whose drives the run's VM gets.
+	Context *RunContext
+	GitHub  *GitHubTarget
+	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
+	InputUntrusted bool
 	// Workflow links a run an automation's agent step admitted to its step.
 	Workflow *WorkflowLink
 	// Callback links a run gregale_run admitted to the thread and tool call
@@ -277,6 +293,22 @@ type Store struct {
 	q        *sqlc.Queries
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
+	// log reports work the store recovers from without failing the call,
+	// such as a cache entry it could not publish. Nil discards.
+	log *slog.Logger
+}
+
+// WithLogger reports recovered failures (see Store.log) at startup.
+func (s *Store) WithLogger(log *slog.Logger) *Store {
+	s.log = log
+	return s
+}
+
+func (s *Store) logger() *slog.Logger {
+	if s.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return s.log
 }
 
 // WithAgentPayloadKeys configures hosted tool payload encryption at startup.
@@ -563,6 +595,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if id, err = s.insertRun(ctx, tx, a, agent.ID, version); err != nil {
 			return err
 		}
+		if err := s.linkContext(ctx, tx, a, id); err != nil {
+			return err
+		}
 		return s.linkCallback(ctx, tx, a, id)
 	})
 	if err != nil {
@@ -570,6 +605,36 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 	}
 	run, err = s.Run(ctx, a.AccountID, id)
 	return run, existing, err
+}
+
+// linkContext records the context a run names in the admitting
+// transaction, so agentd never claims the run without it.
+func (s *Store) linkContext(ctx context.Context, tx pgx.Tx, a Admission, runID string) error {
+	c := a.Context
+	if c == nil {
+		return nil
+	}
+	n, err := s.q.InsertAgentRunContext(ctx, tx, sqlc.InsertAgentRunContextParams{RunID: runID, AccountID: a.AccountID,
+		Name: c.Name, RequestedVersion: optInt(c.Version)})
+	if err != nil {
+		return fmt.Errorf("link run context: %w", err)
+	}
+	if n == 0 {
+		return ErrContextUnavailable
+	}
+	return nil
+}
+
+// runContext reads the context a run names; nil when it names none.
+func (s *Store) runContext(ctx context.Context, db sqlc.DBTX, runID string) (*RunContext, error) {
+	row, err := s.q.AgentRunContextName(ctx, db, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read run context: %w", err)
+	}
+	return &RunContext{Name: row.Name, Version: int(row.RequestedVersion)}, nil
 }
 
 // linkCallback records a gregale_run run's thread and tool call in the
@@ -644,7 +709,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	params := sqlc.InsertAgentRunParams{
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
-		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec),
+		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -706,7 +771,9 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 	if err != nil {
 		return Run{}, fmt.Errorf("read agent run: %w", err)
 	}
-	return runFrom(row), nil
+	run := runFrom(row)
+	run.Context, err = s.runContext(ctx, s.pool, id)
+	return run, err
 }
 
 // Runs lists runs newest first.

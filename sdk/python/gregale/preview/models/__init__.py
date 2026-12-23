@@ -149,6 +149,7 @@ from .agent_human_input_fields_item import AgentHumanInputFieldsItem
 from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
 from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
+from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -1443,6 +1444,10 @@ from .create_platform_tenant_access_token_request import CreatePlatformTenantAcc
 from .create_platform_tenant_access_token_request_scopes_item import CreatePlatformTenantAccessTokenRequestScopesItem
 from .create_platform_tenant_access_token_response import CreatePlatformTenantAccessTokenResponse
 from .create_platform_tenant_access_token_response_scopes_item import CreatePlatformTenantAccessTokenResponseScopesItem
+from .create_platform_tenant_feature_request import CreatePlatformTenantFeatureRequest
+from .create_platform_tenant_feature_route_request import CreatePlatformTenantFeatureRouteRequest
+from .create_platform_tenant_feature_route_request_method import CreatePlatformTenantFeatureRouteRequestMethod
+from .create_platform_tenant_feature_route_response import CreatePlatformTenantFeatureRouteResponse
 from .create_platform_tenant_rate_card_request import CreatePlatformTenantRateCardRequest
 from .create_platform_tenant_rate_card_request_route_weights import CreatePlatformTenantRateCardRequestRouteWeights
 from .create_platform_tenant_rate_card_request_tier_mode import CreatePlatformTenantRateCardRequestTierMode
@@ -1502,6 +1507,7 @@ from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
 from .create_secret_group_request import CreateSecretGroupRequest
+from .create_secret_sync_request import CreateSecretSyncRequest
 from .create_slo_request import CreateSLORequest
 from .create_slo_request_latency_threshold_ms import CreateSLORequestLatencyThresholdMs
 from .create_slo_request_sli import CreateSLORequestSli
@@ -1552,6 +1558,8 @@ from .custom_metric_series_response_range import CustomMetricSeriesResponseRange
 from .custom_metric_series_value import CustomMetricSeriesValue
 from .custom_metric_series_value_labels import CustomMetricSeriesValueLabels
 from .custom_stage import CustomStage
+from .customer_health_reason import CustomerHealthReason
+from .customer_health_reason_code import CustomerHealthReasonCode
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
@@ -2032,6 +2040,7 @@ from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
 from .detach_environment_git_source_request import DetachEnvironmentGitSourceRequest
+from .detach_secret_sync_key_request import DetachSecretSyncKeyRequest
 from .dev_bridge_activity import DevBridgeActivity
 from .dev_bridge_activity_connection_state import DevBridgeActivityConnectionState
 from .dev_bridge_credentials import DevBridgeCredentials
@@ -2844,6 +2853,7 @@ from .execution_response import ExecutionResponse
 from .execution_response_packages import ExecutionResponsePackages
 from .execution_response_profile import ExecutionResponseProfile
 from .execution_response_runtime import ExecutionResponseRuntime
+from .execution_response_start_path import ExecutionResponseStartPath
 from .execution_response_status import ExecutionResponseStatus
 from .execution_result_validation import ExecutionResultValidation
 from .execution_result_validation_message import ExecutionResultValidationMessage
@@ -3095,6 +3105,7 @@ from .get_app_open_api_source import GetAppOpenAPISource
 from .get_app_operation_preview_operation import GetAppOperationPreviewOperation
 from .get_app_operational_summary_scope import GetAppOperationalSummaryScope
 from .get_app_pre_auth_observations_range import GetAppPreAuthObservationsRange
+from .get_app_request_analytics_compare import GetAppRequestAnalyticsCompare
 from .get_app_request_analytics_group_by import GetAppRequestAnalyticsGroupBy
 from .get_app_request_analytics_timeseries_bucket import GetAppRequestAnalyticsTimeseriesBucket
 from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalyticsTimeseriesGroupBy
@@ -3217,6 +3228,7 @@ from .github_recovery_status_response import GithubRecoveryStatusResponse
 from .github_webhook_delivery_record import GithubWebhookDeliveryRecord
 from .github_webhook_delivery_record_status import GithubWebhookDeliveryRecordStatus
 from .grace_window_response import GraceWindowResponse
+from .grant_platform_tenant_feature_request import GrantPlatformTenantFeatureRequest
 from .guarded_debug_regression_action_request import GuardedDebugRegressionActionRequest
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
 from .held_link_review import HeldLinkReview
@@ -3224,6 +3236,7 @@ from .held_links_response import HeldLinksResponse
 from .host_entry import HostEntry
 from .hosted_agent_approval import HostedAgentApproval
 from .hosted_agent_approval_list import HostedAgentApprovalList
+from .hosted_agent_approval_reason import HostedAgentApprovalReason
 from .hosted_agent_approval_state import HostedAgentApprovalState
 from .hosted_agent_decision import HostedAgentDecision
 from .hosted_agent_decision_decision import HostedAgentDecisionDecision
@@ -3233,9 +3246,14 @@ from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesIt
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
+from .hosted_agent_run_event import HostedAgentRunEvent
+from .hosted_agent_run_event_data import HostedAgentRunEventData
+from .hosted_agent_run_event_list import HostedAgentRunEventList
+from .hosted_agent_run_event_type import HostedAgentRunEventType
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_state import HostedAgentRunState
+from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -6038,6 +6056,15 @@ from .platform_tenant_customer_lifecycle_webhook_payload_customer_status import 
 )
 from .platform_tenant_detail_response import PlatformTenantDetailResponse
 from .platform_tenant_detail_response_status import PlatformTenantDetailResponseStatus
+from .platform_tenant_feature_access import PlatformTenantFeatureAccess
+from .platform_tenant_feature_access_source import PlatformTenantFeatureAccessSource
+from .platform_tenant_feature_grant_response import PlatformTenantFeatureGrantResponse
+from .platform_tenant_feature_list_response import PlatformTenantFeatureListResponse
+from .platform_tenant_feature_response import PlatformTenantFeatureResponse
+from .platform_tenant_feature_route_list_response import PlatformTenantFeatureRouteListResponse
+from .platform_tenant_feature_route_response import PlatformTenantFeatureRouteResponse
+from .platform_tenant_feature_route_response_method import PlatformTenantFeatureRouteResponseMethod
+from .platform_tenant_features_response import PlatformTenantFeaturesResponse
 from .platform_tenant_hostname_policy_response import PlatformTenantHostnamePolicyResponse
 from .platform_tenant_hostname_verified_webhook_payload import PlatformTenantHostnameVerifiedWebhookPayload
 from .platform_tenant_invocation_response import PlatformTenantInvocationResponse
@@ -6097,12 +6124,16 @@ from .platform_tenant_self_consumer_revocation_response import PlatformTenantSel
 from .platform_tenant_self_consumers_response import PlatformTenantSelfConsumersResponse
 from .platform_tenant_self_deployment_response import PlatformTenantSelfDeploymentResponse
 from .platform_tenant_self_deployment_response_status import PlatformTenantSelfDeploymentResponseStatus
+from .platform_tenant_self_features_response import PlatformTenantSelfFeaturesResponse
+from .platform_tenant_self_health_response import PlatformTenantSelfHealthResponse
+from .platform_tenant_self_health_response_band import PlatformTenantSelfHealthResponseBand
 from .platform_tenant_self_hostname_response import PlatformTenantSelfHostnameResponse
 from .platform_tenant_self_hostname_response_action import PlatformTenantSelfHostnameResponseAction
 from .platform_tenant_self_plan import PlatformTenantSelfPlan
 from .platform_tenant_self_plan_change import PlatformTenantSelfPlanChange
 from .platform_tenant_self_plan_change_kind import PlatformTenantSelfPlanChangeKind
 from .platform_tenant_self_plan_change_request import PlatformTenantSelfPlanChangeRequest
+from .platform_tenant_self_plan_feature import PlatformTenantSelfPlanFeature
 from .platform_tenant_self_plan_response import PlatformTenantSelfPlanResponse
 from .platform_tenant_self_plan_tier_mode import PlatformTenantSelfPlanTierMode
 from .platform_tenant_self_statement_list_response import PlatformTenantSelfStatementListResponse
@@ -7333,6 +7364,9 @@ from .realtime_worker_heartbeat_request import RealtimeWorkerHeartbeatRequest
 from .rebind_environment_git_source_request import RebindEnvironmentGitSourceRequest
 from .rebind_environment_git_source_request_approval_policy import RebindEnvironmentGitSourceRequestApprovalPolicy
 from .receive_inbound_webhook_body import ReceiveInboundWebhookBody
+from .receive_secret_sync_webhook_body import ReceiveSecretSyncWebhookBody
+from .receive_secret_sync_webhook_response_202 import ReceiveSecretSyncWebhookResponse202
+from .receive_secret_sync_webhook_response_202_status import ReceiveSecretSyncWebhookResponse202Status
 from .reconcile_object_storage_compute_triggers_request import ReconcileObjectStorageComputeTriggersRequest
 from .record_dev_sync_request import RecordDevSyncRequest
 from .record_dev_sync_request_status import RecordDevSyncRequestStatus
@@ -7659,6 +7693,7 @@ from .release_traffic_snapshot import ReleaseTrafficSnapshot
 from .remove_consumer_team_member_response import RemoveConsumerTeamMemberResponse
 from .remove_environment_git_ops_override_request import RemoveEnvironmentGitOpsOverrideRequest
 from .rename_app_request import RenameAppRequest
+from .rename_platform_tenant_feature_request import RenamePlatformTenantFeatureRequest
 from .reopen_support_ticket_request import ReopenSupportTicketRequest
 from .reorder_deployment_body import ReorderDeploymentBody
 from .reorder_deployment_response_200 import ReorderDeploymentResponse200
@@ -7685,6 +7720,8 @@ from .request_analytics_deployment_cost import RequestAnalyticsDeploymentCost
 from .request_analytics_deployment_cost_breakdown import RequestAnalyticsDeploymentCostBreakdown
 from .request_analytics_group import RequestAnalyticsGroup
 from .request_analytics_group_method import RequestAnalyticsGroupMethod
+from .request_analytics_group_previous import RequestAnalyticsGroupPrevious
+from .request_analytics_previous_period import RequestAnalyticsPreviousPeriod
 from .request_analytics_response import RequestAnalyticsResponse
 from .request_analytics_response_group_by import RequestAnalyticsResponseGroupBy
 from .request_analytics_response_sampled_measures import RequestAnalyticsResponseSampledMeasures
@@ -8174,6 +8211,7 @@ from .run_history_entry_status import RunHistoryEntryStatus
 from .run_history_response import RunHistoryResponse
 from .run_managed_postgres_restore_drill_schedule_request import RunManagedPostgresRestoreDrillScheduleRequest
 from .run_project_saved_insight_format import RunProjectSavedInsightFormat
+from .run_secret_sync_request import RunSecretSyncRequest
 from .run_stored_workflow_tests_request import RunStoredWorkflowTestsRequest
 from .runtime_config_restart_status_response import RuntimeConfigRestartStatusResponse
 from .runtime_config_restart_status_response_failure_reason import RuntimeConfigRestartStatusResponseFailureReason
@@ -8205,6 +8243,7 @@ from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWor
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
 from .sandbox_job_revision_summary import SandboxJobRevisionSummary
 from .sandbox_job_revision_summary_definition import SandboxJobRevisionSummaryDefinition
+from .sandbox_sync_conflict import SandboxSyncConflict
 from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
@@ -8432,6 +8471,16 @@ from .secret_runtime_reload_observation_reload_support import SecretRuntimeReloa
 from .secret_runtime_reload_observation_runtime_state import SecretRuntimeReloadObservationRuntimeState
 from .secret_runtime_reload_observation_signal import SecretRuntimeReloadObservationSignal
 from .secret_scan_result import SecretScanResult
+from .secret_sync import SecretSync
+from .secret_sync_last_error_code import SecretSyncLastErrorCode
+from .secret_sync_plan import SecretSyncPlan
+from .secret_sync_provider import SecretSyncProvider
+from .secret_sync_response import SecretSyncResponse
+from .secret_sync_status import SecretSyncStatus
+from .secret_sync_target import SecretSyncTarget
+from .secret_sync_target_kind import SecretSyncTargetKind
+from .secret_sync_webhook import SecretSyncWebhook
+from .secret_syncs_response import SecretSyncsResponse
 from .security_activity_event import SecurityActivityEvent
 from .security_activity_response import SecurityActivityResponse
 from .security_quarantine_recovery_request import SecurityQuarantineRecoveryRequest
@@ -8581,6 +8630,7 @@ from .set_run_attribution_binding_request import SetRunAttributionBindingRequest
 from .set_run_budget_request import SetRunBudgetRequest
 from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
+from .set_secret_sync_token_request import SetSecretSyncTokenRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -8986,6 +9036,12 @@ from .udp_listener_response_protocol import UDPListenerResponseProtocol
 from .ulimit import Ulimit
 from .ulimit_name import UlimitName
 from .unclaimed_limits import UnclaimedLimits
+from .unfinished_item import UnfinishedItem
+from .unfinished_item_kind import UnfinishedItemKind
+from .unfinished_next import UnfinishedNext
+from .unfinished_next_action import UnfinishedNextAction
+from .unfinished_next_arguments import UnfinishedNextArguments
+from .unfinished_work import UnfinishedWork
 from .unlink_account_sign_in_method_provider import UnlinkAccountSignInMethodProvider
 from .unregister_managed_realtime_push_device_response_200 import UnregisterManagedRealtimePushDeviceResponse200
 from .update_account_billing_info_request import UpdateAccountBillingInfoRequest
@@ -9589,6 +9645,7 @@ __all__ = (
     "AgentHumanInputFieldsItemType",
     "AgentHumanInputState",
     "AgentLimitValue",
+    "AgentMCPOAuthBinding",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -10856,6 +10913,10 @@ __all__ = (
     "CreatePlatformTenantAccessTokenRequestScopesItem",
     "CreatePlatformTenantAccessTokenResponse",
     "CreatePlatformTenantAccessTokenResponseScopesItem",
+    "CreatePlatformTenantFeatureRequest",
+    "CreatePlatformTenantFeatureRouteRequest",
+    "CreatePlatformTenantFeatureRouteRequestMethod",
+    "CreatePlatformTenantFeatureRouteResponse",
     "CreatePlatformTenantRateCardRequest",
     "CreatePlatformTenantRateCardRequestRouteWeights",
     "CreatePlatformTenantRateCardRequestTierMode",
@@ -10905,6 +10966,7 @@ __all__ = (
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
     "CreateSecretGroupRequest",
+    "CreateSecretSyncRequest",
     "CreateSLORequest",
     "CreateSLORequestLatencyThresholdMs",
     "CreateSLORequestSli",
@@ -10939,6 +11001,8 @@ __all__ = (
     "CSRFTokenResponse",
     "CustomDomainHostsResponse",
     "CustomDomainResponse",
+    "CustomerHealthReason",
+    "CustomerHealthReasonCode",
     "CustomMetricListResponse",
     "CustomMetricRequest",
     "CustomMetricResponse",
@@ -11424,6 +11488,7 @@ __all__ = (
     "DeployTokenResponseScopesItem",
     "DeployTokenResponseStatus",
     "DetachEnvironmentGitSourceRequest",
+    "DetachSecretSyncKeyRequest",
     "DevBridgeActivity",
     "DevBridgeActivityConnectionState",
     "DevBridgeCredentials",
@@ -12196,6 +12261,7 @@ __all__ = (
     "ExecutionResponsePackages",
     "ExecutionResponseProfile",
     "ExecutionResponseRuntime",
+    "ExecutionResponseStartPath",
     "ExecutionResponseStatus",
     "ExecutionResultValidation",
     "ExecutionResultValidationMessage",
@@ -12447,6 +12513,7 @@ __all__ = (
     "GetAppOperationalSummaryScope",
     "GetAppOperationPreviewOperation",
     "GetAppPreAuthObservationsRange",
+    "GetAppRequestAnalyticsCompare",
     "GetAppRequestAnalyticsGroupBy",
     "GetAppRequestAnalyticsTimeseriesBucket",
     "GetAppRequestAnalyticsTimeseriesGroupBy",
@@ -12563,12 +12630,14 @@ __all__ = (
     "GithubWebhookDeliveryRecord",
     "GithubWebhookDeliveryRecordStatus",
     "GraceWindowResponse",
+    "GrantPlatformTenantFeatureRequest",
     "GuardedDebugRegressionActionRequest",
     "GuardedDebugRegressionActionRequestAction",
     "HeldLinkReview",
     "HeldLinksResponse",
     "HostedAgentApproval",
     "HostedAgentApprovalList",
+    "HostedAgentApprovalReason",
     "HostedAgentApprovalState",
     "HostedAgentDecision",
     "HostedAgentDecisionDecision",
@@ -12578,9 +12647,14 @@ __all__ = (
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
     "HostedAgentRunCheckout",
+    "HostedAgentRunEvent",
+    "HostedAgentRunEventData",
+    "HostedAgentRunEventList",
+    "HostedAgentRunEventType",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
     "HostedAgentRunState",
+    "HostedAgentRunUsage",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
@@ -15190,6 +15264,15 @@ __all__ = (
     "PlatformTenantCustomerLifecycleWebhookPayloadCustomerStatus",
     "PlatformTenantDetailResponse",
     "PlatformTenantDetailResponseStatus",
+    "PlatformTenantFeatureAccess",
+    "PlatformTenantFeatureAccessSource",
+    "PlatformTenantFeatureGrantResponse",
+    "PlatformTenantFeatureListResponse",
+    "PlatformTenantFeatureResponse",
+    "PlatformTenantFeatureRouteListResponse",
+    "PlatformTenantFeatureRouteResponse",
+    "PlatformTenantFeatureRouteResponseMethod",
+    "PlatformTenantFeaturesResponse",
     "PlatformTenantHostnamePolicyResponse",
     "PlatformTenantHostnameVerifiedWebhookPayload",
     "PlatformTenantInvocationResponse",
@@ -15247,12 +15330,16 @@ __all__ = (
     "PlatformTenantSelfConsumersResponse",
     "PlatformTenantSelfDeploymentResponse",
     "PlatformTenantSelfDeploymentResponseStatus",
+    "PlatformTenantSelfFeaturesResponse",
+    "PlatformTenantSelfHealthResponse",
+    "PlatformTenantSelfHealthResponseBand",
     "PlatformTenantSelfHostnameResponse",
     "PlatformTenantSelfHostnameResponseAction",
     "PlatformTenantSelfPlan",
     "PlatformTenantSelfPlanChange",
     "PlatformTenantSelfPlanChangeKind",
     "PlatformTenantSelfPlanChangeRequest",
+    "PlatformTenantSelfPlanFeature",
     "PlatformTenantSelfPlanResponse",
     "PlatformTenantSelfPlanTierMode",
     "PlatformTenantSelfStatementListResponse",
@@ -16411,6 +16498,9 @@ __all__ = (
     "RebindEnvironmentGitSourceRequest",
     "RebindEnvironmentGitSourceRequestApprovalPolicy",
     "ReceiveInboundWebhookBody",
+    "ReceiveSecretSyncWebhookBody",
+    "ReceiveSecretSyncWebhookResponse202",
+    "ReceiveSecretSyncWebhookResponse202Status",
     "ReconcileObjectStorageComputeTriggersRequest",
     "RecordDevSyncRequest",
     "RecordDevSyncRequestStatus",
@@ -16707,6 +16797,7 @@ __all__ = (
     "RemoveConsumerTeamMemberResponse",
     "RemoveEnvironmentGitOpsOverrideRequest",
     "RenameAppRequest",
+    "RenamePlatformTenantFeatureRequest",
     "ReopenSupportTicketRequest",
     "ReorderDeploymentBody",
     "ReorderDeploymentResponse200",
@@ -16733,6 +16824,8 @@ __all__ = (
     "RequestAnalyticsDeploymentCostBreakdown",
     "RequestAnalyticsGroup",
     "RequestAnalyticsGroupMethod",
+    "RequestAnalyticsGroupPrevious",
+    "RequestAnalyticsPreviousPeriod",
     "RequestAnalyticsResponse",
     "RequestAnalyticsResponseGroupBy",
     "RequestAnalyticsResponseSampledMeasures",
@@ -17208,6 +17301,7 @@ __all__ = (
     "RunHistoryResponse",
     "RunManagedPostgresRestoreDrillScheduleRequest",
     "RunProjectSavedInsightFormat",
+    "RunSecretSyncRequest",
     "RunStoredWorkflowTestsRequest",
     "RuntimeConfigRestartStatusResponse",
     "RuntimeConfigRestartStatusResponseFailureReason",
@@ -17239,6 +17333,7 @@ __all__ = (
     "SalesInquiryChallengeResponse200",
     "SandboxJobRevisionSummary",
     "SandboxJobRevisionSummaryDefinition",
+    "SandboxSyncConflict",
     "SandboxUsageSummaryResponse",
     "SandboxUsageSummaryResponseBillingMode",
     "SaveAppRouteReleaseReviewScope",
@@ -17462,6 +17557,16 @@ __all__ = (
     "SecretRuntimeReloadObservationRuntimeState",
     "SecretRuntimeReloadObservationSignal",
     "SecretScanResult",
+    "SecretSync",
+    "SecretSyncLastErrorCode",
+    "SecretSyncPlan",
+    "SecretSyncProvider",
+    "SecretSyncResponse",
+    "SecretSyncsResponse",
+    "SecretSyncStatus",
+    "SecretSyncTarget",
+    "SecretSyncTargetKind",
+    "SecretSyncWebhook",
     "SecurityActivityEvent",
     "SecurityActivityResponse",
     "SecurityQuarantineRecoveryRequest",
@@ -17605,6 +17710,7 @@ __all__ = (
     "SetRunBudgetRequest",
     "SetSecretGroupValueRequest",
     "SetSecretRotationPolicyRequest",
+    "SetSecretSyncTokenRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",
@@ -17998,6 +18104,12 @@ __all__ = (
     "Ulimit",
     "UlimitName",
     "UnclaimedLimits",
+    "UnfinishedItem",
+    "UnfinishedItemKind",
+    "UnfinishedNext",
+    "UnfinishedNextAction",
+    "UnfinishedNextArguments",
+    "UnfinishedWork",
     "UnlinkAccountSignInMethodProvider",
     "UnregisterManagedRealtimePushDeviceResponse200",
     "UpdateAccountBillingInfoRequest",

@@ -327,7 +327,13 @@ func (s *server) inspectFeatureFlag(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	key := r.PathValue("key")
-	evalCtx := flags.EvaluationContext{Customer: req.CustomerID, Subject: req.SubjectID, Attributes: req.Attributes}
+	attributes, err := s.inspectCustomerAttributes(r.Context(), scope.EnvironmentID, req, v.Flags)
+	if err != nil {
+		s.log.Error("flag inspect: customer attributes", "err", err)
+		api.WriteProblem(w, api.ErrInternal("the customer's tenant plan and cohorts could not be read"))
+		return
+	}
+	evalCtx := flags.EvaluationContext{Customer: req.CustomerID, Subject: req.SubjectID, Attributes: attributes}
 	for _, definition := range v.Flags {
 		if definition.Key == key && definition.Type == "variant" {
 			writeJSON(w, http.StatusOK, flags.EvaluateVariantWithContext(v.Bundle, key, evalCtx, req.FallbackVariant))

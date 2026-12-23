@@ -118,12 +118,14 @@ type management struct {
 	// for gregale_test_notification_channel's rate limit.
 	channelTests sync.Map
 	// docsCaps caches the capability answer that gates preview docs.
-	docsCaps         docsCapabilities
-	grantLifecycle   *Lifecycle
-	lifecycle        *Lifecycle
-	toolWrites       map[string]bool
-	toolNames        map[string]bool
-	catalog          toolCatalog
+	docsCaps       docsCapabilities
+	grantLifecycle *Lifecycle
+	lifecycle      *Lifecycle
+	toolWrites     map[string]bool
+	toolNames      map[string]bool
+	catalog        toolCatalog
+	// sandboxToolList holds the sandbox tools listed under their own names.
+	sandboxToolList  sandboxToolList
 	admission        *requestAdmission
 	resourceServer   *mcp.Server
 	subscriptions    *resourceSubscriptions
@@ -314,6 +316,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerInspection(s, m)
 	registerRequestDiagnostics(s, m)
 	registerPerformanceDiagnostics(s, m)
+	registerIssues(s, m)
 	registerResidencyDiagnostics(s, m)
 	registerReleases(s, m)
 	registerApplicationResponse(s, m)
@@ -361,8 +364,12 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerPlanReceipts(s, m)
 	registerOperations(s, m)
 	registerResourceInventory(s, m)
+	registerSecretSyncTools(s, m)
 	registerExecution(s, m)
 	registerSandboxes(s, m)
+	registerSandboxSync(s, m)
+	registerAgentContexts(s, m)
+	registerSandboxSessionTools(s, m)
 	registerSandboxDesktop(s, m)
 	registerSandboxDesktopRuns(s, m)
 	registerSandboxBrowser(s, m)
@@ -515,6 +522,10 @@ type ToolError struct {
 	// WorkloadCandidates are the app directories a first Git plan refused
 	// to choose between; re-plan with one as source_root.
 	WorkloadCandidates []api.FirstGitWorkloadCandidate `json:"workload_candidates,omitempty"`
+	// StartCommandRequired asks the agent to re-plan with start_command,
+	// confirming SuggestedStartCommand (when set) or another command.
+	StartCommandRequired  bool   `json:"start_command_required,omitempty"`
+	SuggestedStartCommand string `json:"suggested_start_command,omitempty"`
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`

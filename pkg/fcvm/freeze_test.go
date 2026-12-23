@@ -28,6 +28,8 @@ type freezingVMM struct {
 	pauseErr   error
 	reclaimErr error
 	resident   int64
+	// duringReclaim runs inside ReclaimVMMemory.
+	duringReclaim func()
 }
 
 func (v *freezingVMM) PauseVM(_ context.Context, l Lease) error {
@@ -38,6 +40,9 @@ func (v *freezingVMM) PauseVM(_ context.Context, l Lease) error {
 }
 
 func (v *freezingVMM) ReclaimVMMemory(l Lease) (VMMemoryReclaim, error) {
+	if v.duringReclaim != nil {
+		v.duringReclaim()
+	}
 	v.callsMu.Lock()
 	defer v.callsMu.Unlock()
 	v.calls = append(v.calls, "reclaim:"+l.Instance)

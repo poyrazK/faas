@@ -2434,6 +2434,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	projectDeploy := fs.Bool("project", false, "deploy all detected workloads as one project (slug defaults from --name or source)")
 	projectSlug := fs.String("project-slug", "", "kebab slug for the project (triggers one-key provision)")
 	appSlugPrefix := fs.String("prefix", "", "name the project's new apps <prefix><service>, e.g. --prefix shop- (overrides x-gregale-slug-prefix)")
+	adoptApps := fs.Bool("adopt", false, "move your standalone apps named like new services into the project instead of failing")
 	// --environment targets a registered project environment. The server
 	// resolves the name to the deployment scope after checking the app's
 	// project registry; omitted preserves the legacy default scope.
@@ -2766,6 +2767,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		ctx = api.ContextWithProjectAppSlugPrefix(ctx, *appSlugPrefix)
 	}
+	// This CLI understands adoption, so a name collision refuses the plan
+	// instead of taking a suffixed name (ADR-20261219113705 slice 3).
+	ctx = api.ContextWithProjectAdopt(ctx, *adoptApps)
 	selectedSourceMode, sourceModeErr := resolveDeploySourceMode(*sourceMode, explicit["source"], *worktree,
 		*image != "" || *tarball != "" || *repo != "" || *templateName != "" || *githubSnippet, *createOnly)
 	if sourceModeErr != nil {
@@ -3748,6 +3752,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if *appSlugPrefix != "" && !projectRequested {
 		return printErr("Invalid --prefix", errors.New("--prefix names a project's new apps; use it with --project"))
+	}
+	if *adoptApps && !projectRequested {
+		return printErr("Invalid --adopt", errors.New("--adopt moves standalone apps into a project; use it with --project"))
 	}
 	var explicitHeadProv *zeroConfigProvenance
 	if selectedSourceMode == deploySourceHEAD {
@@ -9569,20 +9576,26 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			PrintFail(osStderr, "%s", lifted)
 			// A process that exited 0 did not crash: it finished. Say so,
 			// since the catalog copy above reads as a crash.
-			if d.ErrorCode == api.CodeAppStartupCrash && strings.Contains(d.Error, api.StartupCleanExitMarker) {
+			cause, _ := whycopy.StartupCrashCause(whycopy.StartupCrash{Output: d.Error})
+			causeShown := cause != "" && cause == d.ErrorWhy
+			if !causeShown && d.ErrorCode == api.CodeAppStartupCrash && strings.Contains(d.Error, api.StartupCleanExitMarker) {
 				_, _ = fmt.Fprintln(osStderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
 			}
 			// The catalog copy says the crash output "is in the error
 			// detail" but never showed it; on prod the real cause
 			// ("Error: X is not set", nginx's [emerg] line) was only
 			// reachable through a second command (H10-21).
-			if excerpt := startupCrashExcerpt(d.Error); len(excerpt) > 0 {
+			excerpt := startupCrashExcerpt(d.Error)
+			if len(excerpt) == 0 && whycopy.IsGeneral(d.ErrorCode, problem.Why) {
+				_, _ = fmt.Fprintf(osStderr, "  error: %s\n", firstInspectFailureText(d.Error))
+			}
+			if len(excerpt) > 0 {
 				_, _ = fmt.Fprintln(osStderr, "  last output from your app:")
 				for _, line := range excerpt {
 					_, _ = fmt.Fprintf(osStderr, "    %s\n", line)
 				}
 			}
-			if hint := startupCrashCauseHint(d.ErrorCode, d.Error); hint != "" {
+			if hint := startupCrashCauseHint(d.ErrorCode, d.Error); hint != "" && !causeShown {
 				_, _ = fmt.Fprintf(osStderr, "  %s\n", hint)
 			}
 			if d.Error == "infra" {
@@ -9767,7 +9780,21 @@ func mapFailureProblem(p *api.Problem) string {
 	if p == nil || p.Code == "" {
 		return ""
 	}
-	_ = whycopy.Decorate(p, p.Code, nil)
+	// The server explains this failure with what it saw (the variable the app
+	// stopped on, the largest parts of an oversized layer); the catalog's
+	// general copy only stands in when a row has none.
+	if p.Why == "" && p.Fix == "" {
+		_ = whycopy.Decorate(p, p.Code, nil)
+	}
+	if p.Hint == "" {
+		if row, ok := whycopy.Lookup(p.Code); ok {
+			p.Hint = row.Hint
+		}
+	}
+	if p.Hint == "" {
+		// Without a headline the cause is one.
+		p.Hint, p.Why = strings.TrimSpace(p.Why), ""
+	}
 	if p.Hint == "" {
 		return ""
 	}

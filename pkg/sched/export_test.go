@@ -801,6 +801,7 @@ func (r *fakeVMM) SnapDeadline() (time.Time, bool) {
 
 // SetColdBootHook runs h at the start of every CreateColdBoot.
 func (r *fakeVMM) SetColdBootHook(h func()) { r.coldBootHook = h }
+func (r *fakeVMM) SetSnapshotHook(h func()) { r.snapshotHook = h }
 func (r *fakeVMM) Snapshots() *int          { return &r.snapshots }
 func (r *fakeVMM) StatsHook() *func(context.Context, string) (*StatsSnapshot, error) {
 	return &r.statsHook
@@ -1550,3 +1551,9 @@ var InvocationCapability = invocationCapability
 // EnvironmentGitOpsPrefixRunFrom exposes environmentGitOpsPrefixRunFrom
 // (ADR-20261211103408 amendment 1: a lookup error is not a contract mismatch).
 var EnvironmentGitOpsPrefixRunFrom = environmentGitOpsPrefixRunFrom
+
+// ExecutionStartPath exposes executionStartPath (ADR-171 amendment 6).
+var ExecutionStartPath = executionStartPath
+
+// SandboxResumePreferredNodes exposes (*SandboxResume).preferredNodes.
+func SandboxResumePreferredNodes(r *SandboxResume) []string { return r.preferredNodes() }

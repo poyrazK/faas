@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +13,8 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
+const { CARD_FIELD, CROSS_FRAMES_MAX, redactPaymentSnapshot, captureServer, crossRoot, frameIndex, frameSnapshot, mcpPaymentProblem, paymentFrame, paymentFramesSetting,
+  sessionPaymentFrames } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
@@ -127,7 +130,8 @@ test('act reads the form and page actions ADR-20261211201414 adds', () => {
 
 test('pointScript and refQuery keep caller text out of page script', () => {
   assert.equal(refQuery('3"]; alert(1); //'), '[data-gregale-ref="NaN"]');
-  assert.match(pointScript('[data-gregale-target]'), /document\.querySelector\('\[data-gregale-target\]'\)/);
+  assert.match(pointScript('[data-gregale-target]'), /find\('\[data-gregale-target\]'\)/);
+  assert.doesNotThrow(() => new Function(`return ${pointScript('[data-gregale-target]')}`));
   assert.doesNotThrow(() => new Function(pointScript(refQuery(2))));
 });
 
@@ -156,6 +160,13 @@ test('tabs keep their order, and a popup becomes the active tab', () => {
   assert.equal(s.active, 't0');
   assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'c' }, [{ id: 'c', url: 'https://c/', title: 'C' }, { id: 'a', url: 'https://a/', title: 'A' }]),
     [{ tab: 1, url: 'https://a/', title: 'A', active: false }, { tab: 2, url: 'https://c/', title: 'C', active: true }]);
+  // A tab a click just opened has no URL in the target list yet: the active
+  // tab's snapshot fills it; a listed URL wins, and other tabs are untouched.
+  const fresh = [{ id: 'a', url: 'https://a/', title: 'A' }, { id: 'c', url: '', title: '' }];
+  assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'c' }, fresh, { url: 'https://c/new', title: 'New' }),
+    [{ tab: 1, url: 'https://a/', title: 'A', active: false }, { tab: 2, url: 'https://c/new', title: 'New', active: true }]);
+  assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'a' }, fresh, { url: 'https://x/', title: 'X' }),
+    [{ tab: 1, url: 'https://a/', title: 'A', active: true }, { tab: 2, url: '', title: '', active: false }]);
 });
 
 test('answers point WebSocket URLs at the caller', () => {
@@ -690,10 +701,9 @@ test('device settings become the window and default-context overrides', async ()
 });
 
 // A device user agent comes with matching client hints, never with a hole
-// where the version goes; a high-density screenshot is one pixel per CSS
-// pixel.
+// where the version goes; a viewport screenshot is captured with no clip.
 test('device user agents, client hints and screenshots', async () => {
-  const { deviceUserAgent, localePageCommands, screenshotParams, userAgentMetadata } = await import('./gregale-browser.mjs');
+  const { deviceUserAgent, localePageCommands, VIEWPORT_SCREENSHOT, userAgentMetadata } = await import('./gregale-browser.mjs');
   const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36';
   // An unknown version leaves the override out rather than send "Chrome/ ".
   assert.equal(deviceUserAgent('Agent Chrome/{chrome} Mobile', ''), '');
@@ -712,10 +722,9 @@ test('device user agents, client hints and screenshots', async () => {
   assert.deepEqual(localePageCommands({ userAgent: android, userAgentMetadata: meta }), [
     ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
   ]);
-  assert.deepEqual(screenshotParams({ x: 0, y: 120, width: 393, height: 852, dpr: 3 }),
-    { format: 'jpeg', quality: 70, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
-  assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
-  assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
+  // No clip, whatever the device: a clip from the action's DevTools session
+  // drops the page's device metrics.
+  assert.deepEqual(VIEWPORT_SCREENSHOT, { format: 'jpeg', quality: 70 });
 });
 
 // --- Network and console capture (ADR-20261206083500) ----------------------
@@ -1416,6 +1425,426 @@ test('a full-page screenshot captures the content size, one pixel per CSS pixel,
   assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
 });
 
+// watchLocale and act against a real Chromium, each on its own DevTools
+// session as in a sandbox: on a single one captures have another scale.
+// Skipped where there is no Chromium.
+const CHROME = [process.env.GREGALE_BROWSER_CHROMIUM, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
+
+function jpegSize(b) {
+  for (let i = 2; i < b.length; i += 2 + b.readUInt16BE(i + 2)) {
+    if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xc3) {
+      return `${b.readUInt16BE(i + 7)}x${b.readUInt16BE(i + 5)}`;
+    }
+  }
+  return 'no frame';
+}
+
+for (const scale of [3, 1]) {
+  test(`phone screenshots at scale ${scale} are one pixel per CSS pixel and keep the device`, { skip: !CHROME && 'no Chromium here', timeout: 60_000 },
+    (t) => phoneScreenshots(t, scale));
+}
+
+async function phoneScreenshots(t, scale) {
+  const profile = mkdtempSync(join(tmpdir(), 'gb-shot-'));
+  const meta = '<meta name=viewport content="width=device-width,initial-scale=1">';
+  const web = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html><title>t</title>${req.url === '/phone' ? meta : ''}<body style="margin:0"><div style="height:3000px">x</div>`);
+  });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const children = [];
+  const run = (cmd, args, opts) => {
+    const child = spawn(cmd, args, opts);
+    children.push({ child, exited: new Promise((r) => child.once('exit', r)) });
+  };
+  t.after(async () => {
+    for (const { child, exited } of children) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+    web.close();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const until = async (f) => {
+    for (;;) {
+      const v = await f();
+      if (v) {
+        return v;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  run(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
+    { stdio: 'ignore' });
+  const portFile = join(profile, 'DevToolsActivePort');
+  const port = await until(() => existsSync(portFile) && Number(readFileSync(portFile, 'utf8').split('\n')[0]));
+  // start's side, in its own process: the watcher never ends.
+  run(process.execPath, ['--input-type=module', '-e', `
+    const gb = await import(${JSON.stringify(new URL('./gregale-browser.mjs', import.meta.url).href)});
+    const shots = gb.deviceShots();
+    gb.captureServer(gb.captureStore(), gb.captureSocket(), undefined, null, null, undefined, shots);
+    await gb.watchLocale(${port}, { viewport: { width: 393, height: 852, scale: ${scale}, mobile: true } }, undefined, undefined, undefined, shots);`],
+  { stdio: ['ignore', 'ignore', 'inherit'] });
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'));
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const cdp = capture.cdpSession(ws);
+  const page = async () => (await cdp.send('Runtime.evaluate', { expression: '`${innerWidth}@${devicePixelRatio}`', returnByValue: true })).result.value;
+  const file = join(profile, 'shot.jpg');
+  const shot = async (...flags) => {
+    const args = actArgs(['snapshot', '--screenshot', '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg', ...flags]);
+    rmSync(file, { force: true });
+    await capture.actOn(port, { ...args, screenshot: file });
+    return jpegSize(readFileSync(file));
+  };
+  for (const [path, width, full] of [['/phone', 393, '393x3000'], ['/wide', 980, '980x3000']]) {
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${web.address().port}${path}` });
+    await until(async () => (await page()) === `${width}@${scale}`);
+    // Twice: a capture that dropped the device's metrics gives another size
+    // the second time.
+    for (const round of [1, 2]) {
+      assert.equal(await shot(), '393x852', `${path} viewport ${round}`);
+      assert.equal(await shot('--full-page'), full, `${path} full page ${round}`);
+      assert.equal(await page(), `${width}@${scale}`, `${path} device after ${round}`);
+    }
+  }
+  // With start gone an action still answers, with a screenshot.
+  const watcher = children[1];
+  watcher.child.kill('SIGKILL');
+  await watcher.exited;
+  assert.match(await shot('--full-page'), /^\d+x3000$/, 'full page without start');
+}
+
+// ADR-20261128180713 §4, card details in pictures: values are drawn as solid
+// red blocks, so a covered one leaves only the dots' few red pixels; what
+// must stay visible is green.
+test('card details are covered in screenshots, PDFs and recordings', { skip: !CHROME && 'no Chromium here', timeout: 120_000 }, async (t) => {
+  const { PAYMENT_FRAME_SITES } = capture;
+  PAYMENT_FRAME_SITES.push('*.pay.test');
+  const dir = mkdtempSync(join(tmpdir(), 'gb-cards-'));
+  const css = '<style>body{margin:0;font:40px monospace}input,select,textarea,div{display:block;font:40px monospace;color:#f00;border:0;width:380px}' +
+    '::placeholder{color:#0a0}.ok{color:#0a0}</style>';
+  const pages = {
+    '/frame': `${css}<input id=n placeholder="████████"><input id=e name=postal><div id=h></div><div id=k></div><script>
+      const field = '<input style="font:40px monospace;color:red;border:0">';
+      h.attachShadow({ mode: 'open' }).innerHTML = field;
+      const closed = k.attachShadow({ mode: 'closed' }); closed.innerHTML = field;
+      window.fill = () => { for (const f of [n, e, h.shadowRoot.firstChild, closed.firstChild]) f.value = '████████'; };</script>`,
+    '/shop': `${css}<p class=ok>██████</p><iframe src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
+    '/hidden': `${css}<p class=ok>██████</p><iframe id=f src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
+    '/below': `${css}<div style="height:2500px"></div><iframe src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
+    '/checkout': `${css}<input autocomplete=cc-number id=n><select name=expiryMonth id=m><option>██████</select><input id=mail class=ok value="██████">
+      <script>const again = () => { const v = n.value; n.outerHTML = '<input autocomplete=cc-number id=n>'; n.value = v; };
+      addEventListener('resize', again);
+      addEventListener('beforeprint', () => { again(); window.printed = getComputedStyle(n).webkitTextSecurity; });</script>`,
+    '/stuck': `${css}<input autocomplete=cc-number id=n value="████████" style="-webkit-text-security:none!important">`,
+    '/still': `${css}<input autocomplete=cc-number id=n value="████████">`,
+    '/own': `${css}<input autocomplete=cc-number id=n value="████████">`,
+  };
+  const web = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><title>t</title>${(pages[req.url] || '').replaceAll('PORT', web.address().port)}`);
+  });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    '--host-resolver-rules=MAP *.test 127.0.0.1', '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  const control = join(process.env.GREGALE_BROWSER_STATE, 'control.json');
+  t.after(async () => {
+    PAYMENT_FRAME_SITES.pop();
+    rmSync(control, { force: true });
+    chrome.kill('SIGKILL');
+    await exited;
+    web.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const until = async (f, what, ms = 15_000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      const v = await f();
+      if (v) {
+        return v;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timed out: ${what}`);
+  };
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  const port = await until(() => existsSync(portFile) && Number(readFileSync(portFile, 'utf8').split('\n')[0]), 'the port');
+  const list = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json());
+  const target = await until(async () => (await list()).find((x) => x.type === 'page'), 'the page');
+  const open = async (url) => {
+    const ws = new WebSocket(url);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    t.after(() => ws.close());
+    return capture.cdpSession(ws);
+  };
+  const cdp = await open(target.webSocketDebuggerUrl);
+  // counts is an image's red and green pixels, decoded in a frame-less
+  // evaluation of the page itself.
+  const counts = async (jpeg) => (await cdp.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+    const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${jpeg.toString('base64')}'), (c) => c.charCodeAt(0))]));
+    const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0);
+    const d = c.getImageData(0, 0, b.width, b.height).data; let red = 0, green = 0;
+    for (let i = 0; i < d.length; i += 4) { if (d[i] > 180 && d[i + 1] < 90 && d[i + 2] < 90) red++; if (d[i + 1] > 120 && d[i] < 90 && d[i + 2] < 90) green++; }
+    return { red, green }; })()` })).result.value;
+  const raw = async () => counts(Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 })).data, 'base64'));
+  const file = join(dir, 'shot.jpg');
+  const act = async (...flags) => {
+    const args = actArgs(['snapshot', '--screenshot', '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg', ...flags]);
+    rmSync(file, { force: true });
+    return capture.actOn(port, { ...args, screenshot: file });
+  };
+  const goto = async (host, path) => {
+    const url = `http://${host}:${web.address().port}${path}`;
+    await cdp.send('Page.navigate', { url });
+    await until(async () => (await cdp.send('Runtime.evaluate', { returnByValue: true,
+      expression: `location.href === '${url}' && document.readyState === 'complete'` })).result.value, url);
+  };
+  // fill types card details where a person would: in the payment frame, or
+  // with frame false in the page.
+  const fill = async (frame = true) => {
+    const f = frame ? await until(async () => (await list()).find((x) => x.type === 'iframe' && x.url.endsWith('/frame')), 'the frame') : null;
+    const in_ = f ? await open(f.webSocketDebuggerUrl) : cdp;
+    await in_.send('Runtime.evaluate', { expression: frame ? 'fill()' : "n.value = '████████'" });
+    return in_;
+  };
+  const big = 10_000; // red pixels of uncovered values; dots leave under small
+  const small = 6_000;
+  const covered = (c, what) => assert.ok(c.red < small, `${what}: ${c.red} red pixels`);
+
+  // An embedded payment frame: every field is covered, the rest stays.
+  await goto('shop.test', '/shop');
+  await fill();
+  assert.ok((await raw()).red > big, 'the values show before');
+  await act();
+  let c = await counts(readFileSync(file));
+  covered(c, 'payment frame');
+  assert.ok(c.green > 3_000, `the page around it stays: ${c.green}`);
+  assert.ok((await raw()).red > big, 'the values show again after');
+  c = await counts(Buffer.from(await capture.mcpCoveredCall(port, async () => (await cdp.send('Page.captureScreenshot', { format: 'jpeg' })).data), 'base64'));
+  covered(c, 'Playwright MCP');
+  // A tab an alert blocks is in no picture, and stops none.
+  const other = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+  const blocked = await open(other.webSocketDebuggerUrl);
+  await blocked.send('Page.enable');
+  blocked.send('Runtime.evaluate', { expression: "alert('hi')" }).catch(() => {});
+  await cdp.send('Page.bringToFront');
+  c = await counts(Buffer.from(await capture.mcpCoveredCall(port, async () => (await cdp.send('Page.captureScreenshot', { format: 'jpeg' })).data), 'base64'));
+  covered(c, 'with a blocked tab');
+  await blocked.send('Page.handleJavaScriptDialog', { accept: true });
+  await fetch(`http://127.0.0.1:${port}/json/close/${other.id}`);
+
+  // One below the fold, in a full-page capture.
+  await goto('shop.test', '/below');
+  await fill();
+  await act('--full-page');
+  covered(await counts(readFileSync(file)), 'below the fold');
+  // Typed into while in view, then scrolled away.
+  await cdp.send('Runtime.evaluate', { expression: 'scrollTo(0, 9999)' });
+  await until(async () => (await raw()).red > big, 'it is in view');
+  await cdp.send('Runtime.evaluate', { expression: 'scrollTo(0, 0)' });
+  await act('--full-page');
+  covered(await counts(readFileSync(file)), 'scrolled away');
+  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'scrollY', returnByValue: true })).result.value, 0, 'the page is where it was');
+
+  // A hosted checkout: only card fields are.
+  await goto('checkout.pay.test', '/checkout');
+  await fill(false);
+  const before = await raw();
+  await act();
+  c = await counts(readFileSync(file));
+  covered(c, 'hosted checkout');
+  assert.equal(c.green, before.green, 'the email stays');
+  await act('--full-page');
+  covered(await counts(readFileSync(file)), 'hosted checkout, full page');
+  mkdirSync(join(dir, 'out'));
+  await capture.printPDF(port, { path: join(dir, 'out', 'p.pdf'), params: { transferMode: 'ReturnAsStream' } }, null);
+  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'printed', returnByValue: true })).result.value, 'disc', 'printed with dots');
+  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'document.querySelectorAll("[data-gregale-plain]").length + document.adoptedStyleSheets.length', returnByValue: true })).result.value, 0,
+    'nothing is left on the page');
+
+  // No picture when they cannot be covered.
+  await goto('checkout.pay.test', '/stuck');
+  const stuck = await act();
+  assert.equal(stuck.screenshot_withheld, true);
+  assert.equal(existsSync(file), false);
+  assert.ok(stuck.elements.length > 0, 'the snapshot is still answered');
+  await assert.rejects(capture.printPDF(port, { path: join(dir, 'out', 'q.pdf'), params: { transferMode: 'ReturnAsStream' } }, null), /could not be covered/);
+  assert.equal(await capture.mcpCoveredCall(port, async () => 'ran'), null);
+
+  // A shop's own fields are not touched.
+  await goto('shop.test', '/own');
+  await act();
+  assert.ok((await counts(readFileSync(file))).red > small, "the shop's own field shows");
+
+  // A recording: the person typing sees their input, no frame does.
+  await goto('shop.test', '/shop');
+  const area = join(dir, 'rec');
+  mkdirSync(area);
+  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: Date.now(), max_bytes: 50 << 20, fps: 2, segment_ms: 600_000 }));
+  const frames = () => (existsSync(join(area, 'current')) ? readdirSync(join(area, 'current')) : []);
+  capture.recordLoop(area, port);
+  await until(() => frames().length > 0, 'a first frame');
+  writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
+  await fill();
+  await until(async () => (await raw()).red > big, 'the person sees their input');
+  const n = frames().length;
+  rmSync(control);
+  await until(() => frames().length > n, 'a frame after the hand-back');
+  // A change sooner than fps allows after the last frame is not kept.
+  await new Promise((r) => setTimeout(r, 1000));
+  const m = frames().length;
+  await cdp.send('Runtime.evaluate', { expression: "document.body.append('more')" });
+  await until(() => frames().length > m, 'another frame');
+  const allCovered = async (what) => {
+    for (const f of frames()) {
+      covered(await counts(readFileSync(join(area, 'current', f))), `${what}, frame ${f}`);
+    }
+  };
+  await allCovered('hand-back');
+  // An agent's screenshot leaves the recording's dots on.
+  await act();
+  covered(await raw(), 'after a screenshot while recording');
+  writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
+  await until(async () => (await raw()).red > big, 'the next person sees it');
+
+  // A frame hidden at the hand-back and shown later.
+  await goto('shop.test', '/hidden');
+  const inner = await fill();
+  const show = (v) => cdp.send('Runtime.evaluate', { expression: `f.style.display = '${v}'` });
+  await show('none');
+  rmSync(control);
+  await new Promise((r) => setTimeout(r, 1500));
+  let k = frames().length;
+  await show('block');
+  await until(() => frames().length > k, 'a frame with it shown');
+  await new Promise((r) => setTimeout(r, 1000));
+  // Chromium shows a frame's last drawing first. The recorder covers the
+  // hidden frame, waits a second for it to draw and starts the screencast
+  // again: show it around then, in a renderer as slow as a busy sandbox's.
+  await inner.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+  for (let i = 0; i < 4; i++) {
+    writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
+    await until(async () => (await raw()).red > big, 'the person sees it again');
+    await show('none');
+    rmSync(control);
+    await until(async () => (await inner.send('Runtime.evaluate', { expression: 'document.adoptedStyleSheets.length', returnByValue: true })).result.value > 0,
+      'the hidden frame is covered');
+    await new Promise((r) => setTimeout(r, 940 + i * 20));
+    await show('block');
+    await new Promise((r) => setTimeout(r, 2500));
+  }
+  await allCovered('shown later');
+
+  // A checkout that loads filled in and then never changes is recorded.
+  k = frames().length;
+  await goto('checkout.pay.test', '/still');
+  await until(() => frames().length > k, 'a frame of the still page');
+  await new Promise((r) => setTimeout(r, 1000));
+  await allCovered('loads filled in');
+  const last = await counts(readFileSync(join(area, 'current', frames().sort().at(-1))));
+  assert.ok(last.red > 0 && last.green === 0, 'the last frame is the still page');
+});
+
+// The first frame after the dots went on may be the only one a still page
+// sends, however soon it comes.
+test('a recorder keeps a fresh frame sooner than fps allows', () => {
+  const area = mkdtempSync(join(tmpdir(), 'gb-fresh-'));
+  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: 1000, max_bytes: 1 << 20, fps: 2, segment_ms: 60_000 }));
+  let now = 2000;
+  const rec = new capture.Recorder(area, { now: () => now, humanControl: () => false });
+  const frame = (text, opts) => rec.frame(Buffer.from(text).toString('base64'), opts);
+  assert.equal(frame('a'), true);
+  now += 100;
+  assert.equal(frame('b'), false);
+  assert.equal(frame('c', { fresh: true }), true);
+});
+
+// ADR-20261128180713 §4: a screenshot's dots are its own, so an earlier
+// one's timer never takes off a later one's; late covers are undone.
+test('card masks have owners and stop when they are done', async () => {
+  const calls = [];
+  let hold = null;
+  const fake = { send: async (method, params) => {
+    if (method === 'DOM.resolveNode') {
+      return { object: { objectId: 'o' + params.backendNodeId } };
+    }
+    calls.push([params.arguments[0].value, params.arguments[1].value, params.arguments.length]);
+    if (params.arguments[0].value === 'cover' && hold) {
+      await hold;
+    }
+    return { result: { value: true } };
+  } };
+  const frames = { payments: async () => [{ contextId: 1, all: true, closed: [7] }] };
+  const a = capture.cardMask(fake, frames);
+  const b = capture.cardMask(fake, frames);
+  assert.equal(await a.cover(), true);
+  assert.equal(await b.cover(), true);
+  assert.notEqual(calls[0][1], calls[1][1]);
+  assert.equal(calls[0][2], 4, 'closed shadow roots go to the script');
+  await a.uncover();
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['uncover', calls[0][1]]);
+  // Out of time: the picture is withheld, and what ran is taken off.
+  hold = new Promise(() => {});
+  assert.equal(await b.cover(20), null);
+  assert.equal(await capture.captureCovered([b], async () => 'picture', Date.now() + 60), null);
+  assert.equal(calls.at(-1)[0], 'uncover');
+  // Uncovered during the capture: withheld after the last try.
+  let tries = 0;
+  const bad = { cover: async () => true, check: async () => false, uncover: async () => {} };
+  assert.equal(await capture.captureCovered([bad], async () => ++tries, Date.now() + 10_000), null);
+  assert.equal(tries, 3);
+  // A frame that cannot be read is no reason to cover nothing.
+  const broken = capture.cardMask(fake, { payments: async () => { throw new Error('gone'); } });
+  assert.equal(await broken.cover(1_000), false);
+  assert.equal(await broken.uncoverAll(), false);
+});
+
+// ADR-20261128180713 §4: a picture is kept only when the dots had time to
+// reach the screen, or the frame without them is shown to be out of it.
+test('a picture is kept only with its dots drawn or the frame out of it', async () => {
+  let state;
+  let inView;
+  const asked = [];
+  const order = [];
+  const fake = { send: async () => {
+    order.push('frame');
+    return { result: { value: state } };
+  } };
+  const mask = capture.cardMask(fake, { payments: async () => [{ frameId: 'F', contextId: 1, all: true, closed: [] }],
+    inView: async (id, page) => {
+      asked.push([id, page]);
+      order.push('page');
+      if (inView === 'fails') {
+        throw new Error('gone');
+      }
+      return inView;
+    } });
+  const check = (s, seen, options) => {
+    state = { cards: true, covered: true, hidden: false, drawn: 0, ...s };
+    inView = seen;
+    return mask.check(10_000, 1_000, options);
+  };
+  assert.equal(await check({}, false), true, 'out of view');
+  for (const seen of [true, null, 'fails']) {
+    assert.equal(await check({}, seen), false, `not drawn, in view: ${seen}`);
+  }
+  assert.equal(order[0], 'page', 'a slow frame does not delay the question');
+  assert.equal(await check({ drawn: 9_850 }, true), true);
+  assert.equal(await check({ drawn: 9_851 }, true), false, 'drawn too late for a screenshot');
+  assert.equal(await check({ drawn: 9_001 }, true, { settle: 1_000 }), false, 'drawn too late for a recording');
+  assert.equal(await check({ covered: false }, false), false);
+  assert.equal(await check({ cards: false }, true), true);
+  assert.equal(await check({ hidden: true }, true), true);
+  asked.length = 0;
+  assert.equal(await check({}, true, { picture: 'print' }), true, 'a print is drawn anew');
+  assert.deepEqual(asked, []);
+  await check({}, false, { picture: 'page' });
+  assert.deepEqual(asked, [['F', true]]);
+});
+
 // ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
 test('pdf page ranges start at page 1 and never run backwards', () => {
   for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
@@ -1829,4 +2258,329 @@ test('the capture socket gets and sets request rules', async () => {
   } finally {
     server.close();
   }
+});
+
+// A ref inside a same-origin iframe is found, and its point is in the page's
+// coordinates (the frame's box, border and padding added); a cross-origin
+// frame, whose contentDocument throws, is skipped.
+test('refs inside same-origin iframes', async () => {
+  const { FRAME_FIND, pointScript } = await import('./gregale-browser.mjs');
+  const el = { scrollIntoView() {}, getBoundingClientRect: () => ({ left: 5, top: 6, width: 10, height: 4 }) };
+  const inner = { querySelector: (q) => (q === '#x' ? el : null), querySelectorAll: () => [] };
+  const view = { getComputedStyle: () => ({ paddingLeft: '1px', paddingTop: '0px' }) };
+  const crossOrigin = {
+    get contentDocument() { throw new Error('cross-origin'); },
+    getBoundingClientRect: () => ({ left: 0, top: 0 }), clientLeft: 0, clientTop: 0, ownerDocument: { defaultView: view },
+  };
+  const frame = { contentDocument: inner, getBoundingClientRect: () => ({ left: 10, top: 20 }), clientLeft: 2, clientTop: 3,
+    ownerDocument: { defaultView: view } };
+  const page = { querySelector: () => null, querySelectorAll: () => [crossOrigin, frame] };
+  const find = new Function('document', `return ${FRAME_FIND}`)(page);
+  assert.deepEqual(find('#x'), { el, dx: 13, dy: 23 });
+  assert.equal(find('#missing'), null);
+  const point = new Function('document', `return ${pointScript('#x')}`)(page);
+  assert.deepEqual(point, { x: 13 + 5 + 5, y: 23 + 6 + 2 });
+});
+
+
+// ADR-20261128180713 §4: cross-origin frames.
+test('paymentFrame names a payment provider host and nothing else', () => {
+  assert.equal(paymentFrame('https://js.stripe.com/v3/elements-inner-card.html'), 'js.stripe.com');
+  assert.equal(paymentFrame('https://checkoutshopper-live.adyen.com/x'), 'checkoutshopper-live.adyen.com');
+  assert.equal(paymentFrame('https://assets.braintreegateway.com/hosted-fields'), 'assets.braintreegateway.com');
+  assert.equal(paymentFrame('https://www.paypal.com/smart/buttons'), 'www.paypal.com');
+  assert.equal(paymentFrame('https://notstripe.com/'), '');
+  assert.equal(paymentFrame('https://stripe.com.evil.example/'), '');
+  assert.equal(paymentFrame('https://shop.example/'), '');
+  assert.equal(paymentFrame('about:blank'), '');
+  assert.equal(paymentFrame('not a url'), '');
+  assert.equal(paymentFramesSetting({ GREGALE_BROWSER_PAYMENT_FRAMES: '1' }), true);
+  assert.equal(paymentFramesSetting({}), false);
+});
+
+test('crossRoot is a frame its parent cannot script', () => {
+  assert.equal(crossRoot('https://a.example', 'https://a.example'), false);
+  assert.equal(crossRoot('https://b.example', 'https://a.example'), true);
+  assert.equal(crossRoot('null', 'https://a.example'), true);
+  assert.equal(crossRoot('https://a.example', 'null'), true);
+  assert.equal(crossRoot('', 'https://a.example'), true);
+});
+
+test('snapshotScript numbers refs from start', () => {
+  assert.match(snapshotScript(100, 10, 7), /start = 7/);
+  assert.match(snapshotScript(100), /start = 1/);
+});
+
+// fakeFrames is a CDP stand-in for a tab: frames are its frame trees by
+// session ('' the tab's), owners their owners' boxes by frame id, remotes
+// the out-of-process frames it attaches (frame id, session, parent).
+function fakeFrames({ trees, owners, remotes = [], snapshots = {}, focus = {}, pageURL = 'https://shop.example/', cards = {} }) {
+  const listeners = new Map();
+  const sent = [];
+  const cdp = {
+    on(m, fn) {
+      listeners.set(m, [...(listeners.get(m) || []), fn]);
+    },
+    async send(method, params = {}, session = undefined) {
+      sent.push([method, params, session]);
+      const s = session || '';
+      switch (method) {
+        case 'Target.setAutoAttach':
+          if (!session) {
+            for (const r of remotes) {
+              for (const fn of listeners.get('Target.attachedToTarget') || []) {
+                fn({ sessionId: r.session, targetInfo: { targetId: r.frameId, type: 'iframe' } }, r.parent || undefined);
+              }
+            }
+          }
+          return {};
+        case 'Page.getFrameTree':
+          return { frameTree: trees[s] };
+        case 'DOM.getFrameOwner':
+          if (!owners[params.frameId]) {
+            throw new Error('no owner');
+          }
+          return { backendNodeId: params.frameId };
+        case 'DOM.getBoxModel': {
+          const o = owners[params.backendNodeId];
+          return { model: { width: o.w, height: o.h, content: [o.x, o.y, o.x + o.w, o.y, o.x + o.w, o.y + o.h, o.x, o.y + o.h] } };
+        }
+        case 'Page.createIsolatedWorld':
+          return { executionContextId: 100 + sent.length };
+        case 'Runtime.evaluate': {
+          if (params.expression === 'document.hasFocus()') {
+            return { result: { value: !!focus[s] } };
+          }
+          if (params.expression === 'location.href') {
+            return { result: { value: pageURL } };
+          }
+          if (params.expression.includes('document.activeElement')) {
+            return { result: { value: !!cards.focused } };
+          }
+          if (params.expression.includes("querySelectorAll('*')")) {
+            if (cards.throws) {
+              return { exceptionDetails: { text: 'context gone' } };
+            }
+            return { result: { value: !!cards.present } };
+          }
+          if (!/start = \d+/.test(params.expression)) {
+            return { result: { value: true } };
+          }
+          const start = Number(/start = (\d+)/.exec(params.expression)[1]);
+          const snap = snapshots[s];
+          return { result: { value: { ...snap, elements: snap.elements.map((e, i) => ({ ...e, ref: start + i })) } } };
+        }
+        default:
+          return {};
+      }
+    },
+  };
+  return { cdp, sent };
+}
+
+const node = (id, url, childFrames = []) => ({ frame: { id, url, securityOrigin: new URL(url).origin }, childFrames });
+
+test('frameIndex lists cross-origin roots in page order with their offsets', async () => {
+  const { cdp } = fakeFrames({
+    trees: {
+      '': node('top', 'https://shop.example/', [
+        node('same', 'https://shop.example/inner', [node('ads', 'https://ads.example/')]),
+        node('hidden', 'https://hidden.example/'),
+      ]),
+      S2: node('pay', 'https://js.stripe.com/card', [node('nested', 'https://hooks.stripe.com/3ds')]),
+      S1: node('login', 'https://login.example/'),
+      S3: node('nested', 'https://hooks.stripe.com/3ds'),
+    },
+    owners: { ads: { x: 10, y: 20, w: 100, h: 50 }, hidden: { x: 0, y: 0, w: 0, h: 0 }, login: { x: 5, y: 900, w: 300, h: 200 },
+      pay: { x: 40, y: 300, w: 400, h: 100 }, nested: { x: 7, y: 8, w: 50, h: 50 } },
+    // login attaches before pay but sits below it.
+    remotes: [{ frameId: 'login', session: 'S1' }, { frameId: 'pay', session: 'S2' }, { frameId: 'nested', session: 'S3', parent: 'S2' }],
+  });
+  const idx = frameIndex(cdp);
+  const frames = await idx.list();
+  assert.deepEqual(frames.map((f) => f.url), ['https://ads.example/', 'https://js.stripe.com/card', 'https://hooks.stripe.com/3ds',
+    'https://login.example/']);
+  const [ads, pay, nested, login] = frames;
+  assert.equal(ads.session, undefined);
+  assert.equal(pay.session, 'S2');
+  assert.equal(nested.host, pay);
+  assert.equal(login.host, null);
+  assert.ok(frames.every((f) => f.contextId > 0));
+  assert.deepEqual(await idx.offset(ads), { x: 10, y: 20 });
+  assert.deepEqual(await idx.offset(nested), { x: 47, y: 308 });
+  assert.deepEqual(await idx.offset(null), { x: 0, y: 0 });
+});
+
+test('frameIndex stops at CROSS_FRAMES_MAX', async () => {
+  const kids = [];
+  const owners = {};
+  for (let i = 0; i < CROSS_FRAMES_MAX + 5; i++) {
+    kids.push(node(`f${i}`, `https://f${i}.example/`));
+    owners[`f${i}`] = { x: 0, y: i, w: 10, h: 10 };
+  }
+  const { cdp } = fakeFrames({ trees: { '': node('top', 'https://shop.example/', kids) }, owners });
+  assert.equal((await frameIndex(cdp).list()).length, CROSS_FRAMES_MAX);
+});
+
+test('frameSnapshot numbers frame elements on and keeps maxChars', async () => {
+  const { cdp } = fakeFrames({
+    trees: {}, owners: {},
+    snapshots: {
+      '': { url: 'https://login.example/', elements: [{ role: 'textbox', name: 'Email' }], more_elements: false, text: 'Sign in', truncated: false },
+      S2: { url: 'https://js.stripe.com/card', elements: [{ role: 'textbox', name: 'Card' }, { role: 'textbox', name: 'CVC' }],
+        more_elements: false, text: 'Card details', truncated: false },
+    },
+  });
+  const frames = [{ url: 'https://login.example/', origin: 'https://login.example', contextId: 5 },
+    { url: 'https://js.stripe.com/card', origin: 'https://js.stripe.com', contextId: 6, session: 'S2' }];
+  const page = { elements: [{ ref: 1, role: 'button', name: 'Pay' }], more_elements: false, text: 'Checkout', truncated: false };
+  const snap = await frameSnapshot(cdp, frames, page, 1000);
+  assert.deepEqual(snap.elements.map((e) => [e.ref, e.name, e.frame]), [[1, 'Pay', undefined], [2, 'Email', 'https://login.example'],
+    [3, 'Card', 'https://js.stripe.com'], [4, 'CVC', 'https://js.stripe.com']]);
+  assert.equal(snap.text, 'Checkout\n\n[frame https://login.example/]\nSign in\n\n[frame https://js.stripe.com/card]\nCard details');
+  assert.equal(snap.truncated, false);
+
+  const short = await frameSnapshot(cdp, frames, { elements: [], more_elements: false, text: 'Checkout', truncated: false }, 20);
+  assert.equal(Array.from(short.text).length, 20);
+  assert.equal(short.truncated, true);
+
+  const full = await frameSnapshot(cdp, frames, { elements: [{ ref: 1 }, { ref: 2 }], more_elements: false, text: '', truncated: false }, 100, 2);
+  assert.equal(full.elements.length, 2);
+  assert.equal(full.more_elements, true);
+});
+
+test('frameSnapshot clears every frame first and hides payment field values', async () => {
+  const { cdp, sent } = fakeFrames({
+    trees: {}, owners: {},
+    snapshots: {
+      S1: { url: 'https://js.stripe.com/card', elements: [{ role: 'textbox', name: 'Card', value: '4242 4242 4242 4242' }],
+        more_elements: false, text: 'Card', truncated: false },
+      S2: { url: 'https://login.example/', elements: [{ role: 'textbox', name: 'Email', value: 'a@b.example' }],
+        more_elements: false, text: 'Sign in', truncated: false },
+    },
+  });
+  const frames = [{ url: 'https://js.stripe.com/card', origin: 'https://js.stripe.com', contextId: 5, session: 'S1' },
+    { url: 'https://login.example/', origin: 'https://login.example', contextId: 6, session: 'S2' }];
+  const snap = await frameSnapshot(cdp, frames, { elements: [], more_elements: false, text: '', truncated: false }, 1000);
+  assert.equal(snap.elements[0].value, undefined, 'a payment frame field value reached the snapshot');
+  assert.equal(snap.elements[1].value, 'a@b.example');
+  const evals = sent.filter(([m]) => m === 'Runtime.evaluate').map(([, p, sess]) => [sess, /removeAttribute/.test(p.expression)]);
+  // Both frames are cleared before either is numbered.
+  assert.deepEqual(evals.slice(0, 2), [['S1', true], ['S2', true]]);
+  // A frame past the element limit is cleared even though it is not numbered.
+  const limited = fakeFrames({ trees: {}, owners: {}, snapshots: {} });
+  await frameSnapshot(limited.cdp, frames, { elements: [{ ref: 1 }], more_elements: false, text: '', truncated: false }, 100, 1);
+  assert.equal(limited.sent.filter(([m, p]) => m === 'Runtime.evaluate' && /removeAttribute/.test(p.expression)).length, 2);
+});
+
+test('mcpPaymentProblem refuses MCP typing into frames beside a payment frame', async () => {
+  const tree = node('top', 'https://shop.example/', [node('pay', 'https://js.stripe.com/card')]);
+  const withPay = () => fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } }, focus: { '': true } });
+  // @playwright/mcp 0.0.83 names the element target, which apid passes.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'f1e3', text: '4242' }), /payment frame on js\.stripe\.com/);
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_select_option', { target: 'f2e1', values: ['US'] }),
+    /allow_payment_frames/);
+  // A selector can enter frames.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: "iframe >> internal:control=enter-frame >> input",
+    text: '4242' }), /frame or selector/);
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'f1e3', text: '4242' }), /payment frame/);
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', text: 'hi' }), '');
+  // Every element argument given must be a page ref.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', ref: 'f1e3', text: '4242' }), /payment frame/);
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_click', { target: 'f1e3' }), '');
+  // In-process frames share the tab's session, so focus there is the frame's.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_press_key', { key: '4' }), /browser_press_key/);
+  const unfocused = fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } } });
+  assert.equal(await mcpPaymentProblem(unfocused.cdp, 'browser_press_key', { key: '4' }), '');
+  const plain = fakeFrames({ trees: { '': node('top', 'https://shop.example/', [node('ads', 'https://ads.example/')]) },
+    owners: { ads: { x: 0, y: 0, w: 300, h: 100 } } });
+  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { target: 'f1e3', text: 'hi' }), '');
+  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { target: '#email', text: 'hi' }), '');
+});
+
+test('mcpPaymentProblem refuses MCP typing on a hosted checkout with card fields', async () => {
+  const checkout = (cards) => fakeFrames({ trees: { '': node('top', 'https://checkout.stripe.com/c/pay/cs_1') }, owners: {},
+    pageURL: 'https://checkout.stripe.com/c/pay/cs_1', cards }).cdp;
+  assert.match(await mcpPaymentProblem(checkout({ present: true }), 'browser_type', { target: 'e3', text: '4242' }),
+    /card fields on checkout\.stripe\.com/);
+  assert.match(await mcpPaymentProblem(checkout({ present: true }), 'browser_select_option', { target: 'e5', values: ['US'] }),
+    /allow_payment_frames/);
+  assert.match(await mcpPaymentProblem(checkout({ present: true, focused: true }), 'browser_press_key', { key: '4' }),
+    /goes to a card field/);
+  assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_press_key', { key: 'Tab' }), '');
+  // A check that cannot run on a provider's page counts as card fields.
+  assert.match(await mcpPaymentProblem(checkout({ throws: true }), 'browser_type', { target: 'e3', text: '4242' }), /card fields/);
+  // A provider's page with no card fields (a dashboard's search) is not a checkout.
+  assert.equal(await mcpPaymentProblem(checkout({}), 'browser_type', { target: 'e3', text: 'invoices' }), '');
+  assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_click', { target: 'e3' }), '');
+});
+
+test('CARD_FIELD tells card fields by autocomplete, name and label', () => {
+  const card = new Function('el', `return ${CARD_FIELD}(el);`);
+  const el = (attrs, extra = {}) => ({ getAttribute: (k) => attrs[k] ?? null, id: attrs.id || '', labels: extra.labels || [] });
+  assert.equal(card(el({ autocomplete: 'cc-number' })), true);
+  assert.equal(card(el({ autocomplete: 'billing cc-exp' })), true);
+  assert.equal(card(el({ name: 'cardnumber' })), true);
+  assert.equal(card(el({ placeholder: 'MM / YY' })), true);
+  for (const name of ['expMonth', 'exp_year', 'cardNo', 'card_no', 'pan', 'cc-exp-month', 'cardCode']) {
+    assert.equal(card(el({ name })), true, name);
+  }
+  for (const name of ['company', 'expected', 'panel', 'cardholder_email']) {
+    assert.equal(card(el({ name })), false, name);
+  }
+  assert.equal(card(el({ 'aria-label': 'CVC' })), true);
+  assert.equal(card(el({}, { labels: [{ innerText: 'Card number' }] })), true);
+  assert.equal(card(el({ name: 'email', autocomplete: 'email' })), false);
+  assert.equal(card(el({ placeholder: 'Search' })), false);
+  assert.equal(card(null), false);
+});
+
+test('redactPaymentSnapshot blanks payment frame fields and hosted checkout fields', () => {
+  const snap = [
+    '- iframe [ref=e5]:',
+    '  - textbox "Card number" [ref=f1e3]:',
+    '    - /placeholder: 1234 1234 1234 1234',
+    '    - text: 4242 4242 4242 4242',
+    '  - textbox "ZIP" [ref=f1e4]: "94107"',
+    '  - combobox "Expiry month" [ref=f1e6]:',
+    '    - option "07"',
+    '    - option "08" [selected]',
+    '- textbox "Kartennummer" [ref=e2]: 5555 4444',
+    "- 'textbox \"Expiry: MM / YY\" [ref=e7]': 12/30",
+    '- button "Pay" [ref=e9] [cursor=pointer]',
+  ].join('\n');
+  const frames = redactPaymentSnapshot(snap, { frames: true });
+  assert.doesNotMatch(frames, /4242|94107|"08"/);
+  assert.match(frames, /\/placeholder: 1234 1234 1234 1234/);
+  assert.match(frames, /option "07"/);
+  assert.match(frames, /- option "\[redacted\]" \[selected\]/);
+  assert.match(frames, /5555 4444/);
+  assert.match(frames, /12\/30/);
+  // A provider's page: every field, whatever its label's language.
+  const page = redactPaymentSnapshot(snap, { page: true });
+  assert.doesNotMatch(page, /4242|94107|5555|12\/30|"08"/);
+  assert.match(page, /button "Pay"/);
+  assert.equal(redactPaymentSnapshot(snap, { all: true }), page);
+  assert.equal(redactPaymentSnapshot(snap, {}), snap);
+});
+
+test('start answers act the session payment frames setting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-settings-'));
+  const socket = join(dir, 'capture.sock');
+  const capture = await import('./gregale-browser.mjs');
+  const server = captureServer(capture.captureStore(), socket, () => {}, null, null, { paymentFrames: true });
+  await new Promise((r) => server.once('listening', r));
+  try {
+    assert.equal(await sessionPaymentFrames(socket), true);
+  } finally {
+    server.close();
+  }
+  const off = captureServer(capture.captureStore(), socket, () => {}, null, null, { paymentFrames: false });
+  await new Promise((r) => off.once('listening', r));
+  try {
+    assert.equal(await sessionPaymentFrames(socket), false);
+  } finally {
+    off.close();
+  }
+  assert.equal(await sessionPaymentFrames(join(dir, 'none.sock')), false, 'no answer is no');
 });

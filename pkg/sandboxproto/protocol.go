@@ -335,6 +335,16 @@ type Request struct {
 	// RegistryMirror tells docker_start that vmmd serves the node's
 	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
+	// Chunked asks file_fetch to send large files as chunk lists.
+	Chunked bool `json:"chunked,omitempty"`
+	// Passive marks a file_watch that is not the session's activity
+	// (ADR-20261218140941 slice 4): vmmd neither counts it as a call nor
+	// thaws a frozen VM for it, so the session freezes and pauses as if it
+	// were not open, and a pause ends it. vmmd reads it; the guest ignores it.
+	Passive bool `json:"passive,omitempty"`
+	// Ignore are file_manifest's ignore patterns, .gitignore lines relative
+	// to Path (pkg/wsync), at most wsync.MaxPatterns.
+	Ignore []string `json:"ignore,omitempty"`
 	// IncludeUnpackedBytes opts in to the optional archive_create result field.
 	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
@@ -363,6 +373,20 @@ type Request struct {
 
 	// egress_trust: the session's broker CA, PEM; its placeholders are Env.
 	EgressCA string `json:"egress_ca,omitempty"`
+	// DockerAuths are egress_trust's registry logins for the session's
+	// Docker Engine (ADR-20261207161113 §12): guest-init writes each
+	// username and placeholder into the Docker config and trusts the CA
+	// for each host in Docker's certs.d. A guest-init from before them
+	// refuses the field, and the session does not run half logged in.
+	DockerAuths []DockerAuth `json:"docker_auths,omitempty"`
+}
+
+// DockerAuth is one registry login egress_trust writes.
+type DockerAuth struct {
+	Registry    string   `json:"registry"`
+	Username    string   `json:"username"`
+	Placeholder string   `json:"placeholder"`
+	Hosts       []string `json:"hosts"`
 }
 
 // EgressTrustMaxCABytes is api.SandboxEgressTrustCAMaxBytes.
@@ -522,6 +546,15 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
 	case OpFileWatch:
 		err = r.validateWatch()
+	case OpFileManifest:
+		err = r.validateManifest()
+	case OpChunksMissing, OpChunksGet:
+		err = validPath("path", r.Path)
+	case OpChunksPut:
+		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
+	case OpFileApply, OpFileFetch:
+		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
+			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
 	case OpArchiveExtract, OpArchiveInstall:
@@ -542,6 +575,9 @@ func (r Request) Validate() error {
 		default:
 			err = validEnv(r.Env)
 		}
+		if err == nil {
+			err = validDockerAuths(r.DockerAuths)
+		}
 	case OpGrowWorkspace:
 		if r.DeviceBytes < 0 {
 			err = errors.New("device_bytes must not be negative")
@@ -554,6 +590,15 @@ func (r Request) Validate() error {
 	}
 	if err == nil {
 		err = r.validateArea()
+	}
+	if err == nil && r.Chunked && r.Op != OpFileFetch {
+		err = errors.New("only a files fetch is chunked")
+	}
+	if err == nil && r.Passive && r.Op != OpFileWatch {
+		err = errors.New("only a files watch is passive")
+	}
+	if err == nil && len(r.Ignore) > 0 && r.Op != OpFileManifest {
+		err = errors.New("only a files manifest takes ignore patterns")
 	}
 	if err == nil && ((r.Baseline != nil && r.Op != OpWorkspaceBaseline) || (r.Diff != nil && r.Op != OpWorkspaceDiff) ||
 		(r.Restore != nil && r.Op != OpWorkspaceRestore) || (r.Apply != nil && r.Op != OpWorkspaceApply) ||
@@ -717,6 +762,39 @@ func (r Request) validateCodeContext() error {
 }
 
 // validEnv checks a command's or the session's environment.
+// validDockerAuths checks egress_trust's registry logins: what guest-init
+// writes into a Docker config and a certs.d path must be a plain host, a
+// username without a colon and a placeholder.
+func validDockerAuths(auths []DockerAuth) error {
+	if len(auths) > api.SandboxRegistryCredentialsMax {
+		return fmt.Errorf("docker_auths takes at most %d registries", api.SandboxRegistryCredentialsMax)
+	}
+	for _, a := range auths {
+		if !api.ValidSandboxCredentialHost(a.Registry) || strings.HasPrefix(a.Registry, "*.") {
+			return fmt.Errorf("docker_auths registry %q is not a host", a.Registry)
+		}
+		if !api.ValidBrokeredRegistryUsername(a.Username) {
+			return fmt.Errorf("docker_auths %s: the username must be 1 to %d bytes without a colon or line break", a.Registry, MaxDockerAuthUsernameBytes)
+		}
+		if !api.ValidSandboxCredentialPlaceholder(a.Placeholder) {
+			return fmt.Errorf("docker_auths %s: not a placeholder", a.Registry)
+		}
+		if len(a.Hosts) == 0 || len(a.Hosts) > api.SandboxCredentialHostsMax {
+			return fmt.Errorf("docker_auths %s takes 1 to %d hosts", a.Registry, api.SandboxCredentialHostsMax)
+		}
+		for _, h := range a.Hosts {
+			if !api.ValidSandboxCredentialHost(h) || strings.HasPrefix(h, "*.") {
+				return fmt.Errorf("docker_auths %s: host %q is not a host", a.Registry, h)
+			}
+		}
+	}
+	return nil
+}
+
+// MaxDockerAuthUsernameBytes bounds a registry username in docker_auths,
+// as the registry credential API bounds it.
+const MaxDockerAuthUsernameBytes = api.MaxRegistryUsernameLen
+
 func validEnv(env map[string]string) error {
 	if len(env) > MaxEnvEntries {
 		return fmt.Errorf("env takes at most %d entries", MaxEnvEntries)

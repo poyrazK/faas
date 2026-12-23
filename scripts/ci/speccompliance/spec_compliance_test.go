@@ -539,6 +539,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
@@ -566,6 +568,30 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/sandbox-volumes/{id}":          true,
 	"DELETE /v1/sandbox-volumes/{id}":         true,
 	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
+	"POST /v1/sandbox-tools":                            true,
+	"GET /v1/sandbox-tools":                             true,
+	"GET /v1/sandbox-tools-granted":                     true,
+	"GET /v1/sandbox-tools/{name}":                      true,
+	"DELETE /v1/sandbox-tools/{name}":                   true,
+	"GET /v1/sandbox-tools/{name}/versions/{n}":         true,
+	"DELETE /v1/sandbox-tools/{name}/versions/{n}":      true,
+	"PUT /v1/sandbox-tools/{name}/price":                true,
+	"PUT /v1/sandbox-tools/{name}/spend-cap":            true,
+	"DELETE /v1/sandbox-tools/{name}/spend-cap":         true,
+	"GET /v1/sandbox-tool-statements/billing-policy":    true,
+	"PUT /v1/sandbox-tool-statements/billing-policy":    true,
+	"DELETE /v1/sandbox-tool-statements/billing-policy": true,
+	"POST /v1/sandbox-tools/{name}/calls":               true,
+	"GET /v1/sandbox-tools/{name}/calls":                true,
+	"GET /v1/sandbox-tools/{name}/calls/{id}":           true,
+	"POST /v1/sandbox-tools/{name}/grants":              true,
+	"GET /v1/sandbox-tools/{name}/grants":               true,
+	"DELETE /v1/sandbox-tools/{name}/grants/{id}":       true,
+	"GET /v1/sandbox-tool-statements":                   true,
+	"POST /v1/sandbox-tool-statements/finalize":         true,
+	"GET /v1/sandbox-tool-statements/{id}":              true,
+	"POST /v1/sandbox-tool-statements/{id}/invoice":     true,
 	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
 	"GET /v1/sandbox-sdk":                                    true,
 	"GET /v1/sandbox-sdk/{file}":                             true,
@@ -612,6 +638,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                         true,
 	"POST /v1/sandbox-egress-proxies":                        true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":               true,
+	"GET /v1/sandbox-egress-addresses":                       true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":             true,
 	"PUT /v1/sandbox-browser-challenge-channels":             true,
 	"GET /v1/orgs/{organization}/browser-profiles":           true,
@@ -628,12 +655,66 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/agent-runs/{id}":                             true,
 	"GET /v1/agent-runs/{id}/approvals":                      true,
 	"POST /v1/agent-runs/{id}/approvals/{approval_id}":       true,
+	"GET /v1/agent-runs/{id}/events":                         true,
 	"GET /v1/agent-runs/{id}/outputs":                        true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":        true,
 	"GET /v1/agent-tools/pipelines/{id}/events":              true, // internal app/workload Agent progress
 	"GET /v1/agent-tools/pipelines/{id}":                     true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                          true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":  true,
+	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
+	"POST /v1/agent-contexts":                                                  true,
+	"GET /v1/agent-contexts":                                                   true,
+	"GET /v1/agent-contexts/{name}":                                            true,
+	"PATCH /v1/agent-contexts/{name}":                                          true,
+	"DELETE /v1/agent-contexts/{name}":                                         true,
+	"POST /v1/agent-contexts/{name}/builds":                                    true,
+	"GET /v1/agent-contexts/{name}/builds":                                     true,
+	"GET /v1/agent-contexts/{name}/versions":                                   true,
+	"GET /v1/agent-context-packages":                                           true,
+	"GET /v1/agent-context-packages/{name}":                                    true,
+	"DELETE /v1/agent-context-packages/{name}":                                 true,
+	"POST /v1/agent-context-packages/{name}/versions":                          true,
+	"GET /v1/agent-context-packages/{name}/versions":                           true,
+	"GET /v1/agent-context-packages/{name}/versions/{version}":                 true,
+	"PUT /v1/agent-context-packages/{name}/live":                               true,
+	"POST /v1/agent-context-packages/{name}/rollback":                          true,
+	"GET /v1/agent-context-packages/{name}/diff":                               true,
+	"POST /v1/agent-context-packages/{name}/versions/{version}/resolve":        true,
+	"GET /v1/agent-context-packages/{name}/versions/{version}/index":           true,
+	"GET /v1/agent-context-packages/{name}/versions/{version}/files/{path...}": true,
+	"POST /v1/agent-context-packages/{name}/versions/{version}/search":         true,
+	"GET /v1/agent-context-resolutions/{id}":                                   true,
+	"GET /v1/agent-context-resolutions/{id}/index":                             true,
+	"GET /v1/agent-context-resolutions/{id}/files/{path...}":                   true,
+	"POST /v1/agent-context-resolutions/{id}/search":                           true,
+	"GET /v1/agent-context-runs":                                               true,
+	"GET /v1/agent-context-runs/{key}":                                         true,
+	"GET /v1/agent-context-runs/{key}/turns/{n}":                               true,
+	"GET /v1/agent-context-runs/{key}/diff":                                    true,
+	"POST /v1/agent-context-runs/{key}/outcome":                                true,
+	"GET /v1/agent-context-bindings":                                           true,
+	"PUT /v1/agent-context-bindings/{slug}/{integration}":                      true,
+	"DELETE /v1/agent-context-bindings/{slug}/{integration}":                   true,
+	"POST /v1/agent-context-runs/{key}/needs":                                  true,
+	"GET /v1/agent-context-needs":                                              true,
+	"POST /v1/agent-context-needs/answer":                                      true,
+	"POST /v1/agent-context-needs/dismiss":                                     true,
+	"POST /v1/agent-context-packages/{name}/proposals":                         true,
+	"GET /v1/agent-context-packages/{name}/proposals":                          true,
+	"GET /v1/agent-context-packages/{name}/proposals/{id}":                     true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/promote":            true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/discard":            true,
+	"POST /v1/agent-context-packages/{name}/evaluations":                       true,
+	"GET /v1/agent-context-packages/{name}/evaluations":                        true,
+	"GET /v1/agent-context-packages/{name}/evaluations/{id}":                   true,
+	"PUT /v1/agent-context-packages/{name}/canary":                             true,
+	"GET /v1/agent-context-packages/{name}/canary":                             true,
+	"DELETE /v1/agent-context-packages/{name}/canary":                          true,
+	"POST /v1/agent-context-packages/{name}/suites":                            true,
+	"GET /v1/agent-context-packages/{name}/suites":                             true,
+	"GET /v1/agent-context-packages/{name}/suites/{id}":                        true,
+	"DELETE /v1/agent-context-packages/{name}/suites/{id}":                     true,
 
 	"POST /v1/apps/{slug}/operation-schedules/{id}/cancel":                   true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
 	"POST /v1/platform-tenant-self/customer-operation-schedules":             true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
@@ -750,6 +831,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/gitlab/connection":                                  true, // GitLab.com session-only disconnect
 	"POST /v1/gitlab/disconnect":                                    true, // GitLab.com session + CSRF form
 	"POST /dashboard/install/connect":                               true, // GitHub App "Connect GitHub" button (PR-C)
+	"GET /dashboard/agent-mcp":                                      true, // Session-authenticated approval inbox.
+	"GET /dashboard/agent-mcp/{id}":                                 true, // Session-authenticated approval review.
+	"POST /dashboard/agent-mcp/{id}":                                true, // Fresh session and CSRF-protected decision.
 	"GET /dashboard/dev-bridges":                                    true, // ADR-379 HTML session inventory
 	"GET /dashboard/service-map":                                    true, // ADR-1131 HTML view of GET /v1/service-map
 	"GET /dashboard/dev-bridges/{id}":                               true, // ADR-379 HTML activity projection
@@ -939,6 +1023,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
 	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
 	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"DELETE /v1/sandbox-job-definitions/{name}":                    true,
 	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
 	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
 	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,
@@ -1911,6 +1996,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
+		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
@@ -2129,6 +2215,9 @@ func strconvUnescape(s string) (string, error) {
 // previewFieldExclude lists preview fields of public DTOs that stay out of
 // the spec until launch, by schema and JSON name.
 var previewFieldExclude = map[string]map[string]bool{
+	// ADR-20261220191127 §4: private marks owner-only reasons, which the
+	// tenant's own health route (the public schema) never returns.
+	"CustomerHealthReason": {"private": true},
 	// ADR-20261027090010 §9 and ADR-20261206154100: agent and sandbox
 	// stages are previews behind the agents capability. Sandbox pipelines
 	// additionally require an opt-in on apid and schedd.
@@ -2643,6 +2732,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "customer_email.go"),              // ADR-20261209094951
 		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_sync.go"),                 // ADR-20261218082208
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),
 		filepath.Join(root, "pkg", "api", "project_release_staging.go"),
@@ -2760,8 +2850,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email setting
 		filepath.Join(root, "pkg", "api", "mcp_contract.go"),         // ADR-20261127191645 tool contract gate
 		filepath.Join(root, "pkg", "api", "consumer_credit_packs.go"),
-		filepath.Join(root, "pkg", "api", "consumer_credits.go"),      // ADR-1306 prepaid credit and spend caps
-		filepath.Join(root, "pkg", "api", "platform_tenant_plans.go"), // ADR-1307 tenant plans
+		filepath.Join(root, "pkg", "api", "consumer_credits.go"),         // ADR-1306 prepaid credit and spend caps
+		filepath.Join(root, "pkg", "api", "platform_tenant_plans.go"),    // ADR-1307 tenant plans
+		filepath.Join(root, "pkg", "api", "platform_tenant_features.go"), // ADR-20261221215854 tenant plan features
 		filepath.Join(root, "pkg", "api", "platform_tenant_invocations.go"),
 		filepath.Join(root, "pkg", "api", "tcp_listeners.go"),
 		filepath.Join(root, "pkg", "api", "tcp_listener_tls.go"),
@@ -2870,6 +2961,17 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	if err != nil {
 		t.Fatalf("scan DTOs: %v", err)
 	}
+	// Problem.sync_conflicts (ADR-20261218140941) carries the sandbox sync
+	// conflict DTO, which lives beside the other sandbox types rather than
+	// in a scanned file. Check just that struct.
+	sandboxDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "sandboxes.go")})
+	if err != nil {
+		t.Fatalf("scan sandbox DTOs: %v", err)
+	}
+	if sandboxDTOs["SandboxSyncConflict"] == nil {
+		t.Fatalf("missing sandbox DTO SandboxSyncConflict")
+	}
+	dtos["SandboxSyncConflict"] = sandboxDTOs["SandboxSyncConflict"]
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
@@ -3155,6 +3257,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"SessionSummary":                "WorkflowAgentSessionSummary",
 		"AgentRun":                      "HostedAgentRun",
 		"AgentRunList":                  "HostedAgentRunList",
+		"AgentRunUsage":                 "HostedAgentRunUsage",
+		"AgentRunEvent":                 "HostedAgentRunEvent",
+		"AgentRunEventList":             "HostedAgentRunEventList",
 		"AgentRunOutcome":               "HostedAgentOutcome",
 		"AgentRunOutputs":               "HostedAgentOutputs",
 		"AgentRunApproval":              "HostedAgentApproval",
@@ -3208,6 +3313,19 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 			}
 			dtos[schemaName] = found[goName]
 		}
+	}
+
+	// ADR-20261220191127: a tenant's own health score. The file's other
+	// types back internal routes and events, not public schemas.
+	healthDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "customer_health.go")})
+	if err != nil {
+		t.Fatalf("scan customer health DTOs: %v", err)
+	}
+	for _, name := range []string{"CustomerHealthReason", "PlatformTenantSelfHealthResponse"} {
+		if healthDTOs[name] == nil {
+			t.Fatalf("missing customer health DTO %s", name)
+		}
+		dtos[name] = healthDTOs[name]
 	}
 
 	var missingInSpec []string

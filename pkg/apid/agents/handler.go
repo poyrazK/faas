@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,6 +40,8 @@ type Store interface {
 	Runs(ctx context.Context, accountID string, f agentstore.RunFilter) ([]agentstore.Run, error)
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
+	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
+	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
 }
@@ -47,12 +50,19 @@ type Store interface {
 type Handler struct {
 	Store            Store
 	WebSearchEnabled bool
+	// PresetDefaultTools are the tools the presets' default capability
+	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
+	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files       storage.StorageBackend
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics
+	// StartStream opens a server-sent event response that outlives the
+	// request budget; without it a run's timeline is only read as pages.
+	StartStream  func(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, context.Context, context.CancelFunc)
+	eventStreams streamCounter
 	// Agent callbacks (ADR-20261030125501 §3, callbacks.go). Callbacks signs
 	// tokens and Inbox publishes them; without both the callback routes
 	// answer capacity_unavailable. CallbackBaseURL is the public API origin
@@ -63,7 +73,11 @@ type Handler struct {
 	Inbox           CallbackInbox
 	CallbackBaseURL string
 	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
-	Now             func() time.Time
+	// RunContextsEnabled reports whether the account's runs may name an
+	// agent context (the agent_run_contexts platform flag, on once every
+	// agent node attaches context drives); nil refuses them.
+	RunContextsEnabled func(acct state.Account) bool
+	Now                func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -84,6 +98,12 @@ type Handler struct {
 	pipelineDeliveryMu     sync.Mutex
 	pipelineCallbackCursor string
 	TaskCallbacks          TaskCallbackStore
+	MCPConnections         MCPConnectionCatalog
+	InvokeMCP              agentmcp.Invoke
+	Observations           *Observations
+	DeliverMCP             func(context.Context, agentmcp.Send) error
+	ApprovalInbox          state.HostedApprovalInboxStore
+	HostedApprovalActive   func(context.Context, state.HostedApprovalScope) (bool, error)
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
@@ -100,6 +120,28 @@ type Handler struct {
 	// tool answers that browser sandboxes are off.
 	Browse       BrowseAdmitter
 	SandboxTasks SandboxTaskStore
+	// RunCalls checks the run behind a capability gateway tool call
+	// (run_calls.go, ADR-20261027090016 amendment 4) and RunAccount loads
+	// its account when the agents capability is on for it; without both the
+	// route answers capacity_unavailable. RunBrowse admits a run's
+	// gregale_browse task.
+	RunCalls   RunCallStore
+	RunAccount func(ctx context.Context, accountID string) (state.Account, bool)
+	RunBrowse  RunBrowseAdmitter
+	// RunBrowserOpen and RunSessionAct admit an agent run's gregale_browser
+	// session and record its actions (amendment 4, rollout step 5); the
+	// sandboxes handler's AdmitRunBrowserSession and RunSessionAction.
+	RunBrowserOpen RunBrowserOpener
+	RunSessionAct  RunSessionActor
+	// RunExecOpen admits an agent run's gregale_sandbox session; the
+	// sandboxes handler's AdmitRunExecSession, once exec sessions are on.
+	RunExecOpen RunExecOpener
+	// RunDesktopOpen admits an agent run's gregale_desktop session, and
+	// RunScreenshots reads its actions' screenshots for the gateway; the
+	// sandboxes handler's AdmitRunDesktopSession and RunActionScreenshot,
+	// once desktops are on.
+	RunDesktopOpen RunDesktopOpener
+	RunScreenshots RunScreenshotReader
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.
@@ -162,7 +204,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan)
+	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -226,7 +268,15 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentRequestMaxBytes) {
 		return
 	}
-	spec, prob := h.versionSpec(body, acct.Plan)
+	if body.CapabilityPolicy == nil {
+		policy, err := h.latestPolicy(r.Context(), acct.ID, r.PathValue("agent"))
+		if err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent.version_create", err))
+			return
+		}
+		body.CapabilityPolicy = policy
+	}
+	spec, prob := h.versionSpec(body, acct.Plan, false)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -239,6 +289,22 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.Audit(r.Context(), "agent.version_created", acct.ID, map[string]any{"agent_id": agent.ID, "name": agent.Name, "version": version.Version})
 	httpkit.WriteJSON(w, http.StatusCreated, versionJSON(version))
+}
+
+// latestPolicy is the capability policy of the agent's latest version, for
+// a new version that names none (ADR-20261027090016 amendment 4 rollout
+// step 7): changing a prompt never changes what a run may reach. A latest
+// version without a policy gives an empty one, which keeps models only.
+func (h *Handler) latestPolicy(ctx context.Context, accountID, name string) (*api.AgentCapabilityPolicy, error) {
+	_, latest, err := h.Store.Agent(ctx, accountID, name)
+	if err != nil {
+		return nil, err
+	}
+	if latest.CapabilityPolicy == nil {
+		return &api.AgentCapabilityPolicy{}, nil
+	}
+	p := *latest.CapabilityPolicy
+	return &p, nil
 }
 
 // GetVersion handles GET /v1/agents/{agent}/versions/{version}.
@@ -264,6 +330,9 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	admission, prob := runRequest(body)
+	if prob == nil {
+		prob = h.runContextProblem(acct, admission)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -316,7 +385,14 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, runJSON(run))
+	out := runJSON(run)
+	totals, err := h.Store.RunTotals(r.Context(), acct.ID, run.ID)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
+	out.Usage = usageJSON(totals)
+	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
 // GetRunOutputs handles GET /v1/agent-runs/{id}/outputs: a finished run's
@@ -433,6 +509,17 @@ func pageSize(r *http.Request) (int, *api.Problem) {
 	return n, nil
 }
 
+// runContextProblem refuses a run that names a context while runs with
+// contexts are not released: an agent node of the previous release would
+// start it without its drives.
+func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) *api.Problem {
+	if a.Context == nil || h.RunContextsEnabled != nil && h.RunContextsEnabled(acct) {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, "agent_run_contexts_unavailable", "Agent contexts are not available to runs yet",
+		"runs cannot name an agent context until every agent node attaches context drives")
+}
+
 // problem maps a store error to the customer's problem.
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
@@ -459,6 +546,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentCheckoutUnavailable, "Checkout unavailable",
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
+	case errors.Is(err, agentstore.ErrContextUnavailable):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunContextUnavailable, "Agent context unavailable",
+			"the account has no such agent context; create it with `gregale agent context create` first")
 	case errors.Is(err, agentstore.ErrGitHubUnavailable):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentGitHubUnavailable, "GitHub unavailable",
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
@@ -477,7 +567,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 // notFound names what was missing: a run, or an agent or its version.
 func notFound(operation string) *api.Problem {
 	switch operation {
-	case "agent_run.get", "agent_run.cancel", "agent_run.list":
+	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",

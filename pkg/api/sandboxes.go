@@ -249,6 +249,14 @@ const (
 	// CodeSandboxInputStalled: a background command stopped reading its
 	// input; part of it may have been written, so it is not safe to resend.
 	CodeSandboxInputStalled = "sandbox_input_stalled"
+	// CodeSandboxSyncConflict: a workspace sync met paths that both sides
+	// changed since they last agreed (ADR-20261218140941); the problem's
+	// sync_conflicts lists them and nothing was changed.
+	CodeSandboxSyncConflict = "sandbox_sync_conflict"
+	// CodeSandboxSyncMissingChunks: a chunked sync named chunks the sandbox
+	// does not hold (dropped from its store, or a file they were in
+	// changed); send them again and retry.
+	CodeSandboxSyncMissingChunks = "sandbox_sync_missing_chunks"
 
 	// Persisted workspaces (ADR-20261027090013 step 7).
 	// CodeSandboxSnapshotNotFound: no such snapshot, or one not ready,
@@ -467,6 +475,10 @@ type CreateSandboxRequest struct {
 	// CaptureBodies keeps response and request bodies in the browser
 	// session's network capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames lets the browser session's agents type into
+	// payment providers' frames (ADR-20261128180713 §4); without it they
+	// read them, and type and select there are refused.
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is how the browser session answers its pages' JavaScript
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
@@ -497,6 +509,11 @@ type CreateSandboxRequest struct {
 	// (ADR-20261207161113 §1): images and containers live on the
 	// session's own disk, and the session needs SandboxDockerRAMMBMin.
 	Docker bool `json:"docker,omitempty"`
+	// RegistryCredentials brokers a project's stored private-registry
+	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
+	// docker pull authenticates with placeholders the egress proxy swaps.
+	// Needs Docker.
+	RegistryCredentials *SandboxRegistryCredentials `json:"registry_credentials,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -710,6 +727,26 @@ type SandboxNetwork struct {
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
+	// StaticEgress asks for a static source address (ADR-20261220090000
+	// §1): SandboxStaticEgressShared (the published pool) or
+	// SandboxStaticEgressDedicated (the account's own). The session then runs
+	// only on the nodes holding that address. Empty leaves from any node.
+	StaticEgress string `json:"static_egress,omitempty"`
+}
+
+// The static egress a session may ask for (ADR-20261220090000 §1).
+const (
+	SandboxStaticEgressSharedMode    = "shared"
+	SandboxStaticEgressDedicatedMode = "dedicated"
+)
+
+// SandboxEgressAddresses is GET /v1/sandbox-egress-addresses
+// (ADR-20261220090000 §2): the addresses sandbox sessions with static egress
+// leave from, for a customer's allowlist. Shared is the published pool;
+// Dedicated is the account's own.
+type SandboxEgressAddresses struct {
+	Shared    []string `json:"shared"`
+	Dedicated []string `json:"dedicated"`
 }
 
 // SandboxEgressProxy is a registered customer egress proxy
@@ -1154,6 +1191,9 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames says the browser session's agents may type into
+	// payment providers' frames (ADR-20261128180713 §4).
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
@@ -1166,6 +1206,11 @@ type Sandbox struct {
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
+	// Record says the browser session is recorded (ADR-20261201081510 §2),
+	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
+	// for the plan's.
+	Record     bool `json:"record,omitempty"`
+	MaxActions int  `json:"max_actions,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -1214,6 +1259,50 @@ type HydrateSandboxWorkspaceResponse struct {
 	Entries int64 `json:"entries"`
 }
 
+// SandboxManifestRequest is POST /v1/sandboxes/{id}/files:manifest
+// (ADR-20261218140941): the directory to list, empty for the workspace, and
+// .gitignore-style patterns relative to it naming what to skip.
+type SandboxManifestRequest struct {
+	Path   string   `json:"path,omitempty"`
+	Ignore []string `json:"ignore,omitempty"`
+}
+
+// SandboxManifestLine is one line of a files:manifest answer
+// (application/x-ndjson): an entry, or the last line, End.
+type SandboxManifestLine struct {
+	Path string `json:"path,omitempty"`
+	Type string `json:"type,omitempty"`
+	Mode uint32 `json:"mode,omitempty"`
+	Size int64  `json:"size,omitempty"`
+	Hash string `json:"hash,omitempty"`
+	// End closes a complete manifest; an answer without it was cut short.
+	End *SandboxManifestEnd `json:"end,omitempty"`
+}
+
+// SandboxManifestEnd counts a manifest's entries and their bytes.
+type SandboxManifestEnd struct {
+	Entries int   `json:"entries"`
+	Bytes   int64 `json:"bytes"`
+}
+
+// SandboxSyncResult answers POST /v1/sandboxes/{id}/files:sync.
+type SandboxSyncResult struct {
+	Applied bool  `json:"applied"`
+	Written int   `json:"written"`
+	Deleted int   `json:"deleted"`
+	Bytes   int64 `json:"bytes"`
+}
+
+// SandboxSyncConflict is one path a workspace sync refused: what the push
+// sent (local), what the sandbox holds (remote) and what the push expected
+// there (base), each a version such as "f:<sha256>" or "-" for absent.
+type SandboxSyncConflict struct {
+	Path   string `json:"path"`
+	Local  string `json:"local"`
+	Remote string `json:"remote"`
+	Base   string `json:"base"`
+}
+
 // SandboxOutcome says how a session ended. On a paused session it says why
 // its last resume did not start (code docker_unavailable: Docker did not
 // start, ADR-20261207161113 §1); it clears when the session resumes.
@@ -1228,6 +1317,14 @@ type SandboxOutcome struct {
 type SandboxList struct {
 	Items      []Sandbox `json:"items"`
 	NextBefore string    `json:"next_before,omitempty"`
+}
+
+// ErrSandboxRegistryCredentialNotFound refuses a Docker session's registry
+// its project stores no credential for (ADR-20261207161113 §12).
+func ErrSandboxRegistryCredentialNotFound(registry string) *Problem {
+	return NewProblem(http.StatusBadRequest, CodeRegistryCredentialNotFound, "Registry credential not found",
+		fmt.Sprintf("the project stores no credential for registry %s; add one with gregale registry set --project <slug> --registry https://%s", registry, registry)).
+		WithDocs(SandboxCredentialsDocsURL)
 }
 
 // ErrSandboxUnsupported refuses a request field sessions do not offer yet.

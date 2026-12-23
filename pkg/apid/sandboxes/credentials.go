@@ -48,6 +48,13 @@ type credentialCaller struct {
 	Groups *api.Problem
 	// Check validates only: a dry run makes no CA and seals nothing.
 	Check bool
+	// Registry is a create request's project registry credentials
+	// (ADR-20261207161113 §12); RegistryKey is the caller's API key, nil
+	// for a session, and RegistryAccess refuses them to a key that may not
+	// read them.
+	Registry       *api.SandboxRegistryCredentials
+	RegistryKey    *state.APIKey
+	RegistryAccess *api.Problem
 }
 
 var placeholderEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -67,14 +74,27 @@ func newCredentialPlaceholder() (string, error) {
 func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []api.SandboxCredential, caller credentialCaller,
 	a *agentstore.SandboxAdmission) *api.Problem {
 	modelChosen := caller.ModelChosen
-	if len(creds) == 0 {
+	if len(creds) == 0 && caller.Registry == nil {
 		return nil
+	}
+	if !api.SandboxBrokeredCredentials[acct.Plan.PlanIndex()] {
+		return api.ErrAgentLimit(acct.Plan, "SandboxBrokeredCredentials", 0, 1)
 	}
 	if !h.Credentials || h.SealCredentials == nil {
 		return api.ErrSandboxUnsupported("credentials", "brokered credentials are not on for this control plane yet")
 	}
 	if prob := api.ValidateSandboxCredentials(creds); prob != nil {
 		return prob
+	}
+	reg, prob := h.registryCredentials(ctx, acct, caller.Registry, caller, a)
+	if prob != nil {
+		return prob
+	}
+	registryHosts := registryBrokeredHosts(reg)
+	if reg != nil && len(creds)+len(reg.Registries) > api.SandboxCredentialsMax {
+		n := len(creds) + len(reg.Registries)
+		return api.ErrValidation(fmt.Sprintf("a session takes at most %d credentials, registry credentials included; this request has %d",
+			api.SandboxCredentialsMax, n)).WithLimit(int64(api.SandboxCredentialsMax), int64(n)).WithDocs(api.SandboxCredentialsDocsURL)
 	}
 	if prob := h.typedCredentialsAllowed(creds, a); prob != nil {
 		return prob
@@ -93,8 +113,13 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 				}
 			}
 		}
+		for _, h := range registryHosts {
+			if !api.SandboxRegistryHost(h) {
+				return api.ErrValidation(fmt.Sprintf("registry %q is not one network.mode registries reaches; use network.mode web", h))
+			}
+		}
 	}
-	var hosts []string
+	hosts := slices.Clone(registryHosts)
 	for _, c := range creds {
 		hosts = append(hosts, c.Hosts...)
 	}
@@ -119,7 +144,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	sealed := api.SandboxCredentialsSealed{}
 	// The broker CA vouches only for brokered hosts, and only a session
 	// with one needs it (ADR-20261124075005 amendment 27 §2).
-	if brokerHosts := brokeredHosts(creds); len(brokerHosts) > 0 {
+	if brokerHosts := brokeredHosts(creds, registryHosts); len(brokerHosts) > 0 {
 		caCert, caKey, err := agentproxy.NewSessionCA(set, brokerHosts, time.Now(), time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour)
 		if err != nil {
 			return api.ErrValidation("credentials: " + err.Error())
@@ -160,6 +185,13 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		sealed.Credentials = append(sealed.Credentials, sc)
 		views = append(views, view)
 	}
+	// Registry credentials last: secretd records each seal, which a
+	// request refused for an inline value above should not leave behind.
+	regSealed, regViews, prob := h.sealRegistryCredentials(ctx, acct, reg, set, caller.By)
+	if prob != nil {
+		return prob
+	}
+	sealed.Credentials, views = append(sealed.Credentials, regSealed...), append(views, regViews...)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -180,10 +212,10 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	return nil
 }
 
-// brokeredHosts are the hosts of creds' brokered credentials, sorted and
-// without repeats.
-func brokeredHosts(creds []api.SandboxCredential) []string {
-	var hosts []string
+// brokeredHosts are the hosts of creds' brokered credentials and the
+// registry credentials' hosts, sorted and without repeats.
+func brokeredHosts(creds []api.SandboxCredential, registryHosts []string) []string {
+	hosts := slices.Clone(registryHosts)
 	for _, c := range creds {
 		if !c.Typed() {
 			hosts = append(hosts, c.Hosts...)

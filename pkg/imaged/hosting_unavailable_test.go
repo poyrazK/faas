@@ -255,3 +255,63 @@ func TestHostingUnavailableNamesACrashLoopingCandidate(t *testing.T) {
 		})
 	}
 }
+
+// A candidate parked for liveness exhaustion whose guest reported memory
+// pressure during this deployment ran out of memory: the deploy fails as
+// app_runtime_oom with the guest's free/total memory and the command that
+// raises it, not as a crash loop or "verification unavailable" (prod
+// 2026-12-20: a Flask app at 128 MB with 9 of 103 MiB free). A report from
+// before the deployment is an older episode and keeps the crash-loop verdict.
+func TestHostingUnavailableNamesAnOutOfMemoryCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		reportAge time.Duration // relative to the candidate's creation
+		wantCode  string
+		wantSmoke string
+		wantText  []string
+	}{
+		{name: "pressure during the deployment", reportAge: -time.Second, wantCode: api.CodeAppRuntimeOOM,
+			wantSmoke: apihostingreceipt.SmokeErrorCandidateOutOfMemory,
+			wantText:  []string{"ran out of memory", "9 of 103 MiB free", "more than its 256 MB", "gregale app hosting-replay --ram <MB>"}},
+		{name: "pressure before the deployment", reportAge: time.Hour, wantCode: api.CodeAppStartupCrash,
+			wantSmoke: apihostingreceipt.SmokeErrorCandidateCrashLoop, wantText: []string{"exited 3 times"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := hostingReplayFixture(t)
+			now := time.Now().UTC()
+			f.handler.hostingVerificationNow = func() time.Time { return now }
+			f.handler.WithHostingSmoke(func(context.Context, state.App, state.Deployment) (apihostingreceipt.SmokeResult, error) {
+				return apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeSkipped, StatusCode: 502},
+					&apihostingreceipt.VerificationUnavailableError{Code: apihostingreceipt.SmokeErrorTransportUnavailable}
+			})
+			if err := f.store.MemStore.RecordAppMemoryPressure(ctx, f.candidate.AppID, f.candidate.CreatedAt.Add(-tc.reportAge), 9, 103, 80); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				if err := f.store.MemStore.RecordRestart(ctx, f.candidate.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.store.MemStore.SetDeploymentParked(ctx, f.candidate.ID, string(state.ParkReasonLivenessExhausted), now); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.handler.HandleNotification(ctx, f.notification); err == nil {
+				t.Fatal("a parked candidate did not fail")
+			}
+			dep, _ := f.store.MemStore.DeploymentByID(ctx, f.candidate.ID)
+			receipt, err := apihostingreceipt.Decode(dep.APIHostingReceipt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dep.Status != state.DeployFailed || dep.ErrorCode != tc.wantCode || receipt.Smoke.ErrorCode != tc.wantSmoke || f.notif.failed != 1 {
+				t.Fatalf("wrong verdict: status=%s code=%s smoke=%s error=%q events=%d", dep.Status, dep.ErrorCode, receipt.Smoke.ErrorCode, dep.Error, f.notif.failed)
+			}
+			for _, want := range tc.wantText {
+				if !strings.Contains(dep.Error, want) {
+					t.Fatalf("error %q lacks %q", dep.Error, want)
+				}
+			}
+		})
+	}
+}

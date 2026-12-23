@@ -2138,6 +2138,12 @@ func (s *server) ConfigureLiveQueriesForTest(getenv func(string) string) error {
 // capacity_unavailable.
 func (s *server) ConfigureAgentsForTest() { s.configureAgents(nil) }
 
+// ConfigureAgentsForTest uses production wiring with the fixture's isolated database.
+func (e pgHandlerEnv) ConfigureAgentsForTest(t *testing.T) {
+	e.s.configureAgents(e.pool)
+	t.Cleanup(e.s.stopPrivateTools)
+}
+
 // LiveRoutesForTest lists an app's live routes; accounts outside the rollout
 // get none before the store is read.
 func (s *server) LiveRoutesForTest(ctx context.Context, accountID, appID string) ([]realtime.LiveRoute, error) {
@@ -3167,9 +3173,18 @@ func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
 // CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
 // account with apid's persistent-session, checkpoint and named-volume
 // switches set (ADR-20261209094558).
-func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes bool) *httptest.ResponseRecorder {
+func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes}}
+	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes, Tools: tools}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
+// CapabilitiesWithDesktopRuns answers GET /v1/capabilities for a Pro
+// account with apid's FAAS_SANDBOX_DESKTOP_RUNS switch as given.
+func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{DesktopRuns: on}}
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
 	return recorder
 }
@@ -3210,3 +3225,7 @@ func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) st
 // ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
 // limit a branch copy reports at once.
 var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit
+
+// DirectLoopback exposes directLoopback, the capability gateway's exemption
+// from the run-call routes' rate limit.
+var DirectLoopback = directLoopback

@@ -347,9 +347,120 @@ in three parts, each measured against the run without them (eval below).
    tab, the next field, enter), and says the screen comes back after the
    turn's last action, so it calls `screenshot` only to look without acting.
 
-Switches, both off by default: agentd `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`
+Switches, both off by default (part 3 and its switch removed by amendment 2): agentd `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`
 (parts 1 and 2), outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS` (part
 3). Turn agentd's on first: a prompt promising the screen with agentd not
 sending it costs the model a `screenshot` turn, nothing worse. No API, row or
 billing changes: `desktop_steps` rows count against the session's action cap
 as one action each.
+
+## Amendment 2 (2026-12-20): the batch prompt is removed
+
+Amendment 1's eval ran on the EC2 test host (7 tasks of
+`desktop_tasks.json`, `claude-sonnet-5-5`, one run each):
+
+| Arm | Success | Model calls | Actions | Cost | Agent time |
+|---|---|---|---|---|---|
+| neither part | 6/7 | 10.3 | 26.9 | $0.026 | 39 s |
+| parts 1–2 (grouping) | 7/7 | 9.1 | 16.1 | $0.020 | 34 s |
+| parts 1–3 (grouping + prompt) | 7/7 | 9.0 | 15.6 | $0.021 | 34 s |
+
+Grouping cut the platform actions per task by about 28% (most of the model
+calls, cost and time gap is the one task that failed without it). The prompt
+of part 3 changed nothing over grouping alone, so it is removed with its
+outboundd switch `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS` (never set in a
+deployment) and the eval's `run-batch` variant. The prompt stays §3's, and
+agentd still returns the screen after a turn's last action (part 2). Parts 1
+and 2 stay behind agentd's `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`.
+
+## Amendment 3 (2026-12-21): OpenAI computer use
+
+Owner decision, 2026-12-21: a run may name one of the account's OpenAI
+integrations as well as an Anthropic one. outboundd calls OpenAI's Responses
+API with its native computer tool; the run's own tools stay. Everything after
+the model call is unchanged: agentd acts, the same switches gate it, and the
+gateway meters and caps the calls under the `sandbox_desktop_run` caller.
+
+1. **Request.** `POST /v1/responses` through the integration with `tools`
+   `[{"type":"computer"}]` plus `request_help` (and `type_secret`) as strict
+   function tools, §3's prompt as `instructions`, the goal as the first user
+   message, `max_output_tokens` as §3's. The call is stateless: `store` false,
+   `include` `reasoning.encrypted_content`, and every step's output items go
+   back unchanged with their results, as §3 keeps the Messages history. No
+   response is kept at OpenAI under the customer's key, and no
+   `previous_response_id` ties the run to it.
+2. **A turn.** The step's content is the response's output items (reasoning,
+   messages, `computer_call`, `function_call`). agentd reads a
+   `computer_call`'s `actions` as toolset members: `click` (left, right,
+   wheel), `double_click`, `move`, `type`, `keypress` (key names mapped to the
+   desktop's), `scroll` (pixels as wheel clicks, 100 a click, one member per
+   axis), `drag` (two points `left_click_drag`, more points press, move
+   through them, release), `wait` (2 s), `screenshot`. Back/forward buttons
+   and held modifier keys are refused as §4 refuses them. Each call ends with
+   a screenshot (its own last `screenshot` action, or one added) that runs
+   even after a failed action, because the call is answered with the screen. Block IDs are `<call_id>#<n>`, `#shot` for that
+   screenshot, so §4's idempotency keys and amendment 1's grouping apply as
+   they are; a failed group leaves the screenshot to run on its own.
+3. **Results.** Each `computer_call` gets a `computer_call_output` with its
+   screenshot (`detail` `original`, the scaled screenshot of §4 whose points
+   agentd maps back); each function call a `function_call_output` with its
+   text. What failed or did not run, and a screen a function call brought
+   back (help), follow in one user message. A screen that could not be
+   captured is sent as a blank image with a note to take a screenshot.
+4. **Safety checks.** A `computer_call` with `pending_safety_checks` runs
+   none of its actions: it becomes `request_help` (reason `confirmation`)
+   and the screenshot. After the person hands the desktop back, its output
+   acknowledges the checks and tells the model its actions did not run.
+5. **Answer.** A response with no calls ends the run with its output text,
+   checked against the schema as §3 checks it. A refusal content part fails
+   the run as `sandbox_desktop_run_refused`; `incomplete` for
+   `max_output_tokens` fails it as cut off.
+
+The model is the caller's, as §3 has it: any OpenAI model that takes the
+computer tool. Open until checked with a key (the owner has none yet): that
+stateless resend with encrypted reasoning is accepted, that function tools sit
+beside the computer tool, and the acknowledgement field's name. A scripted
+metal check covers agentd and the request built from real results. The model
+eval (desktop_tasks.json against amendment 2's Anthropic numbers, on the test
+host) and a production run on the owner account follow once a key exists.
+Runs stay behind the owner-only `agents` capability flag, so no new switch.
+
+## Amendment 4 (2026-12-21): a beta capability, with active runs capped per account
+
+Runs leave the owner-only `agents` flag for a capability of their own, so
+they can open as a beta without opening the rest of `agents`.
+
+1. **Capability.** `desktop-runs` in `pkg/productcap/catalog.json`: a child
+   of `agents` (released only while `agents` is), maturity beta, Pro and
+   Scale (the plans with desktops, `SandboxDesktopEnabled`). It owns starting
+   and listing runs (`/v1/sandboxes/{id}/runs`), the CLI's
+   `sandbox-desktop run` and the MCP tool
+   `gregale_start_sandbox_desktop_run`. While apid's
+   `FAAS_SANDBOX_DESKTOP_RUNS` switch is off, `GET /v1/capabilities` lists it
+   as unavailable and in `hidden_capabilities`, so the CLI and the MCP server
+   drop the command and the tool the route would refuse with
+   `sandbox_desktop_run_unavailable`.
+2. **Active runs per account.** §9 bounds a run and a session, but not an
+   account: each session takes one active run, and an account may have many
+   desktops. `SandboxDesktopRunsActiveMax` (`pkg/api/limits.go`: Free 0,
+   Hobby 0, Pro 5, Scale 20) caps the runs in `queued`, `thinking`, `acting`
+   or `waiting_for_person` across the account's sessions. apid counts them and
+   inserts the run in one transaction under the account's agent lock
+   (`LockAccountAgents`), so two creates cannot both take the last slot. A
+   create over the cap answers 429 `agent_limit` with the limit, the active
+   count + 1 and the plans docs URL. A retried create whose idempotency key
+   already has a run returns that run, even at the cap. A session that takes
+   no run (one is active, it ended, it had its 20) answers its own error
+   before the cap, and a run whose session ended holds no slot.
+3. **Runs in progress when the flag goes off.** They go on until they end:
+   outboundd and agentd do not read the flag. Reading and cancelling one run
+   (`/v1/sandboxes/{id}/runs/{run_id}` and `/cancel`, the CLI's
+   `sandbox-desktop runs`, and the MCP get and cancel tools) belong to
+   `agents`, so the customer can still stop a run that calls the model on
+   their key; the 409 on other desktop actions names the run.
+
+The generated `desktop_runs` flag is on by default, as every beta's is, so an
+account has runs exactly when it has `agents` and apid's
+`FAAS_SANDBOX_DESKTOP_RUNS` is on: accounts that use runs today keep them. The
+flag withdraws runs from one account, or from all, without touching the rest
+of `agents`. Amendment 3's open checks on OpenAI integrations stay open.

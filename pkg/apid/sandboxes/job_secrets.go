@@ -263,10 +263,15 @@ func (h *Handler) jobCredentials(r *http.Request, acct state.Account, req *agent
 		creds = append(creds, *binding.SandboxCredential(string(value)))
 		clear(value)
 	}
-	if len(creds) == 0 {
+	if len(creds) == 0 && req.RegistryCredentials == nil {
 		return nil
 	}
-	return h.credentials(r.Context(), acct, creds, credentialCaller{By: sessionCreator(r, acct), Check: check}, a)
+	caller := credentialCaller{By: sessionCreator(r, acct), Check: check, Registry: req.RegistryCredentials}
+	if req.RegistryCredentials != nil {
+		// Checked against whoever starts this run, a rerun included.
+		caller.RegistryKey, caller.RegistryAccess = registryCredentialAccess(r)
+	}
+	return h.credentials(r.Context(), acct, creds, caller, a)
 }
 
 func (h *Handler) sandboxJobUsesSecrets(ctx context.Context, account, sandbox string) (bool, error) {

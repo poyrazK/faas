@@ -62,6 +62,9 @@ type toolCatalog struct {
 	hidden       map[string]bool
 	capsReadAt   time.Time
 	refreshEvery time.Duration
+	// extra are the sandbox tools listed under their own names
+	// (sandbox_session_tools.go): always listed, never deferred.
+	extra map[string]bool
 }
 
 func (m *management) queueTool(name, description string, add func()) {
@@ -96,6 +99,8 @@ var toolCapability = map[string]string{
 	getPostgresBackupRefreshTool:             "native-postgres-operations",
 	"gregale_search_logs":                    "log-search",
 	"gregale_get_log_facets":                 "log-search",
+	listIssuesTool:                           "issues",
+	getIssueTool:                             "issues",
 	"gregale_list_incidents":                 "incidents",
 	"gregale_get_incident":                   "incidents",
 	"gregale_acknowledge_incident":           "incidents",
@@ -146,6 +151,8 @@ func (m *management) unavailableCapabilities(ctx context.Context) (map[string]bo
 var capabilityParent = map[string]string{
 	"sandbox-checkpoints":   sandboxCapability,
 	"sandbox-named-volumes": sandboxCapability,
+	"agent-contexts":        sandboxCapability,
+	desktopRunsCapability:   sandboxCapability,
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only
@@ -279,7 +286,7 @@ func (m *management) catalogMiddleware(s *mcp.Server) mcp.Middleware {
 }
 
 func (c *toolCatalog) visibleLocked(name string, found []string) bool {
-	return !c.hidden[name] && (!c.deferring || name == findToolsName || c.pinned[name] || slices.Contains(found, name))
+	return c.extra[name] || !c.hidden[name] && (!c.deferring || name == findToolsName || c.pinned[name] || slices.Contains(found, name))
 }
 
 // Match tools/list without changing discovery state. Agent keys select a

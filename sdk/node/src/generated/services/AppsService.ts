@@ -3861,6 +3861,8 @@ export class AppsService {
     since = '24h',
     until,
     groupBy = 'route',
+    status,
+    compare,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3878,6 +3880,14 @@ export class AppsService {
      * Bounded top-N grouping dimension. Defaults to route.
      */
     groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    /**
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected.
+     */
+    status?: string,
+    /**
+     * `previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`.
+     */
+    compare?: 'previous',
   }): CancelablePromise<RequestAnalyticsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -3889,6 +3899,8 @@ export class AppsService {
         'since': since,
         'until': until,
         'group_by': groupBy,
+        'status': status,
+        'compare': compare,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -3987,7 +3999,8 @@ export class AppsService {
    * Which routes the app's memory and CPU peaks come from.
    * Joins each instance's per-minute memory and CPU with the routes that
    * instance served in the same minutes. A memory peak is a minute whose
-   * memory rose by at least high_memory_rise_mb above where it started; a
+   * memory rose by at least high_memory_rise_mb above where it started, or
+   * above where the instance's previous minute ended when that is lower; a
    * CPU peak is a minute whose busiest second reached 80% of the CPU limit.
    * For each route the response gives the share of peaks it was in flight
    * for, how often it ran at all, and the p95 peak in minutes with and
@@ -4186,11 +4199,14 @@ export class AppsService {
   /**
    * Reverse a finished route split.
    * Gives the app its previous size back, removes the split's edge rules
-   * and deletes the route's app. A split that is still in flight is
+   * and deletes the route's app. While instances of the smaller size still
+   * run, they are replaced first and the split is returned done with
+   * undo_requested_at set; the route stays on its own app until then, and
+   * the undo finishes on its own. A split that is still in flight is
    * refused with route_split_in_flight; a rolled-back or undone split is
    * returned as it is.
    *
-   * @returns RouteSplit The undone split.
+   * @returns RouteSplit The undone split, or the done split whose undo is under way (undo_requested_at).
    * @throws ApiError
    */
   public static undoAppRouteSplit({
@@ -4630,6 +4646,7 @@ export class AppsService {
     route,
     method,
     groupBy,
+    status,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -4659,6 +4676,10 @@ export class AppsService {
      * Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission.
      */
     groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    /**
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected.
+     */
+    status?: string,
   }): CancelablePromise<RequestAnalyticsTimeseriesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4673,6 +4694,7 @@ export class AppsService {
         'route': route,
         'method': method,
         'group_by': groupBy,
+        'status': status,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

@@ -1,9 +1,11 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -109,7 +111,16 @@ type Handler struct {
 	// (ADR-1700). It replaces AIGatewayEnabled and AIGatewayRollout, so an
 	// operator change applies to the next call without a restart.
 	AIGatewayFlags *platformflags.Set
-	Development    DevelopmentLedger
+	// AgentContextTurns records AI calls of context runs, and
+	// AgentContextsEnabled decides the agent-contexts capability for an
+	// account (ADR-20261218233807 §4–5); either nil records nothing.
+	AgentContextTurns    AgentContextTurnRecorder
+	AgentContextsEnabled func(accountID string, plan api.Plan) bool
+	// AgentContextPins resolves packages for X-Gregale-Agent-Context
+	// injection (ADR-20261218233807 §3); nil answers 503 to that header.
+	AgentContextPins AgentContextPinner
+	contextRenders   contextRenders
+	Development      DevelopmentLedger
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
 	aiContainers aiContainerSessions
@@ -500,6 +511,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusBadRequest, "outbound_request_unreadable", "Outbound request body could not be read", "")
 		return
 	}
+	// ADR-20261218233807 §3: an opted-in call gets its context's pinned
+	// files as the first system block, before guardrails and admission.
+	runCaller := contextRunCaller{}
+	if isAgentRun {
+		runCaller.agentRunID = agentRun.RunID
+	} else if isExecution {
+		runCaller.executionID = executionIdentity.ExecutionID
+	}
+	var injection *contextInjection
+	if !isReplay && !isInternal {
+		_, runKey := contextRunKey(r, runCaller)
+		if injection, ok = h.injectAgentContext(w, r, integration, appID, path, aiReq, runKey); !ok {
+			h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_injection")
+			return
+		}
+	}
 	bindingAppID := ""
 	var bindingDailyRequestLimit, bindingDailyAITokenLimit *int64
 	_, explicitlyBound := integration.BindingAppIDs[appID]
@@ -539,12 +566,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer h.finishDevelopment(r.Context(), dev)
 	}
-	if marks := h.applyPromptCache(r, integration, aiPlan, aiReq); len(marks) > 0 {
+	marks := h.applyPromptCache(r, integration, aiPlan, aiReq)
+	if markInjectedBreakpoint(injection, aiReq) {
+		marks = append(marks, promptCacheMarkContext)
+	}
+	if len(marks) > 0 {
 		// ADR-1437: the breakpoints the gateway added for the provider's cache.
 		w.Header().Set(AIPromptCacheHeader, strings.Join(marks, ","))
 		for _, mark := range marks {
 			h.Metrics.ObserveAIPromptCacheMark(metricIntegrationID, mark)
 		}
+	}
+	// ADR-20261218233807 §4: the call's context run, segmented when it settles.
+	contextRun, ok := h.contextRunFor(w, r, integration, aiPlan, aiReq, runCaller, injection)
+	if !ok {
+		h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_run_invalid")
+		return
 	}
 	// ADR-1431: a batch creation is admitted at the batch's estimate.
 	var batch *AIBatch
@@ -769,6 +806,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength == 0 {
 		upstreamReq.Body = http.NoBody
 	}
+	var runMCP bool
+	var runMCPID json.RawMessage
+	if isExecution && integration.AIProvider == "" {
+		runMCPID, runMCP, err = prepareRunMCP(upstreamReq)
+		if err != nil {
+			writeProblem(w, http.StatusBadRequest, "outbound_request_invalid", "Run request body could not be read", "")
+			return
+		}
+	}
 	var cacheBody []byte
 	if aiReq != nil {
 		// ADR-990: a buffered AI body is replayable for retries and fallback.
@@ -988,6 +1034,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			prompt:     promptCallFromContext(r.Context()),
 			moderation: moderation,
 			response:   check, cacheHit: cacheHit,
+			contextRun: contextRun,
 		}
 		if aiPlan != nil {
 			settlement.reserve, settlement.billable = aiPlan.reserve, aiPlan.endpoint.billable()
@@ -1053,7 +1100,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if workflowIdentity != nil {
-		writeWorkflowOutboundResponse(w, r, resp, managedAuthorization)
+		writeBoundedOutboundResponse(w, resp, managedAuthorization, r.Header.Get(WorkflowIdentityHeader), api.WorkflowOutboundBodyMaxBytes)
+		return
+	}
+	if runMCP {
+		if resp.Header.Get("Mcp-Session-Id") != "" {
+			writeProblem(w, http.StatusBadGateway, "outbound_mcp_session", "MCP connections require a stateless server", "")
+			return
+		}
+		if mediaType(resp.Header.Get("Content-Type")) == "text/event-stream" {
+			stream, err := readMCPEventStream(resp.Body, runMCPID, api.MCPProbeMaxResponseBytes)
+			if err != nil {
+				writeProblem(w, http.StatusBadGateway, "outbound_response_too_large", "Outbound response is incomplete or exceeds the limit", "")
+				return
+			}
+			_ = resp.Body.Close()
+			resp.Body = io.NopCloser(bytes.NewReader(stream))
+		}
+		writeBoundedOutboundResponse(w, resp, managedAuthorization, r.Header.Get(ExecutionIdentityHeader), api.MCPProbeMaxResponseBytes)
 		return
 	}
 	for k, values := range resp.Header {

@@ -57,6 +57,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 	}
 	in := body.CreateSandboxRequest
+	if prob := planFeatureLimit(acct.Plan, in); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
 	if _, reserved := in.Labels[repairSession]; reserved {
 		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
 	}
@@ -86,6 +89,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
+		func() *api.Problem { return h.applyStaticEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem {
@@ -102,6 +106,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 			return validDevice(&a, sessionDeviceInput{Device: in.Device, Viewport: in.Viewport, UserAgent: in.UserAgent})
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
+		func() *api.Problem { return validPaymentFrames(&a, in.AllowPaymentFrames) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
 		func() *api.Problem {
 			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})

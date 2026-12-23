@@ -2096,6 +2096,25 @@ until it is ready. Suspending it keeps the versions you have. Retained versions
 count toward your stored bytes. S3 SDKs can also list versions
 (`ListObjectVersions`) and read or delete a specific version.
 
+### Create a versioned bucket
+
+In a region with versioned storage, create the bucket versioned instead:
+
+```sh
+gregale add bucket media --app my-api --versioning
+```
+
+(API: `"versioning": true` on `POST /v1/apps/{app}/buckets`.) The bucket is
+versioned before it is ready, so there is no fifteen-minute wait and no pause.
+Its versioning is permanent: suspending it answers `409
+object_storage_versioning_permanent`. A bucket created with `--object-lock`
+in such a region is placed on versioned storage too.
+
+In a region without versioned storage, the create answers `409
+object_storage_versioning_unavailable` and no bucket is made. An existing
+bucket stays where it is; to version its data, create a versioned bucket and
+copy the objects into it.
+
 ## Lifecycle rules (preview)
 
 Lifecycle rules are in preview.

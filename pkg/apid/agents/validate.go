@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,8 +58,10 @@ func validDescription(d string) *api.Problem {
 	return nil
 }
 
-// versionSpec validates a version against the account's plan.
-func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstore.VersionSpec, *api.Problem) {
+// versionSpec validates a version against the account's plan. first is the
+// agent's first version: only it takes the presets' default policy, so a
+// later version never gains tools its seller did not name.
+func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
 	harness, prob := validHarness(in.Harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -101,6 +104,9 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstor
 	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
+	}
+	if first && in.CapabilityPolicy == nil && harness.Preset != "" {
+		policy = PresetDefaultPolicy(h.PresetDefaultTools)
 	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
@@ -238,9 +244,14 @@ func withPresetDefaults(h agentstore.Harness) agentstore.Harness {
 	return h
 }
 
+// runContextRef is an agent context name with an optional version
+// (ADR-20261027090019 §3).
+var runContextRef = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(?:@([1-9][0-9]{0,8}))?$`)
+
 // runRequest validates a run admission's caller-supplied fields.
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
-	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api"}
+	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
+		InputUntrusted: in.InputUntrusted}
 	if in.Version < 0 {
 		return a, api.ErrValidation("version must be positive, or omitted for the latest")
 	}
@@ -265,6 +276,19 @@ func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Proble
 			return a, prob
 		}
 		a.Checkout = &checkout
+	}
+	if in.Context != "" {
+		if in.Checkout != nil {
+			return a, api.ErrValidation("a run takes a context or a checkout, not both")
+		}
+		m := runContextRef.FindStringSubmatch(in.Context)
+		if m == nil {
+			return a, api.ErrValidation("context must be an agent context name, or name@version")
+		}
+		a.Context = &agentstore.RunContext{Name: m[1]}
+		if m[3] != "" {
+			a.Context.Version, _ = strconv.Atoi(m[3])
+		}
 	}
 	if in.GitHub != nil {
 		target, prob := validGitHubTarget(*in.GitHub)

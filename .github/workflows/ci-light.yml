@@ -1,7 +1,9 @@
 name: ci-light
 
-# Light tier: runs on every pull request push and every merge to main, with a
-# budget of about 10 minutes per job.
+# Light tier: runs on every pull request push, with a budget of about 10
+# minutes per job. Merges to main do not run it (ADR-20261029121500,
+# amendment 2): scripts/ci/warm_main_caches.py dispatches one run on main when
+# the day's caches, which pull requests restore, are missing.
 #
 # CI is split into two tiers so the full suite runs a few times a day instead
 # of on every push (it was ~25 jobs x 150-480 runs/day, saturating the hosted
@@ -39,8 +41,6 @@ name: ci-light
 
 on:
   pull_request:
-  push:
-    branches: [main]
   # A merge queue tests each entry on top of main and the entries ahead of
   # it, under the same required check names. Prepared for the ruleset's
   # merge_queue rule (docs/adr/20261020214632-automatic-unit-deploy-safety-
@@ -50,7 +50,7 @@ on:
 
 concurrency:
   group: ci-light-${{ github.ref }}
-  # Supersede stale pull-request pushes. Main runs queue instead. A merge
+  # Supersede stale pull-request pushes. Runs on main queue instead. A merge
   # group is never cancelled: a cancelled check takes the entry out of the
   # queue (each group has its own gh-readonly-queue ref anyway).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -99,7 +99,7 @@ jobs:
           if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h .
       # The light tier owns the go-lint family (golangci-lint analysis cache
-      # included): main pushes save it, pull requests only restore it.
+      # included): main's dispatched runs save it, pull requests only restore it.
       - name: restore Go build + lint cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -262,13 +262,14 @@ jobs:
           if (( i < ${#pkgs[@]} )); then
             echo "::warning::importer compile check reached the job's 15-minute budget; not checked here (the mega tier vets them): ${pkgs[*]:i}"
           fi
-      # Main pushes lint cmd/gregale, pkg/sched, pkg/state and
+      # Main's dispatched runs lint cmd/gregale, pkg/sched, pkg/state and
       # pkg/apid/apidserver even when unchanged, so the saved cache holds
       # their dependencies' export data and analysis facts: a pull request
       # touching one of them then re-analyses only what it changed (about a
       # minute, not ten).
       - name: warm the large packages' lint cache (main)
-        if: github.ref == 'refs/heads/main'
+        id: warm
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         env:
           GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver_test=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
           GOMEMLIMIT: 10GiB
@@ -283,7 +284,8 @@ jobs:
             done
           done
       - name: save Go build + lint cache
-        if: always() && github.ref == 'refs/heads/main'
+        # A key is written once a day, so never save a cache that was not warmed.
+        if: ${{ !cancelled() && steps.warm.outcome == 'success' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -324,7 +326,7 @@ jobs:
           filter: blob:none
       - id: cache-date
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-      # Main pushes save this family; pull requests only restore it.
+      # Main's dispatched runs save this family; pull requests only restore it.
       - name: restore Go build + test cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -389,6 +391,7 @@ jobs:
           python3 scripts/ci/tested_tree_test.py
           python3 scripts/ci/last_deployed_test.py
           python3 scripts/ci/cap_past_red_light_test.py
+          python3 scripts/ci/warm_main_caches_test.py
           python3 scripts/ci/unit_smoke_test.py
           python3 scripts/ci/rollback_drill_test.py
           python3 scripts/ci/unit_watch_record_test.py
@@ -486,6 +489,18 @@ jobs:
         run: make generate-check
       - name: sdk-check
         run: make sdk-check
+      - name: wsync SDK copy check
+        run: make check-wsync-sdk-sync
+      # The parts of service-binding-contract.yml that api/openapi.yaml and
+      # pkg/api/limits.go can break: seconds, no SDK install.
+      - name: service-binding schema snapshot and SDK limits
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/binding-contract"
+          py="$RUNNER_TEMP/binding-contract/bin/python"
+          "$py" -m pip install --quiet 'ruamel.yaml==0.18.6'
+          "$py" scripts/sync_binding_runner.py --check
+          "$py" scripts/ci/check-service-binding-sdk-contract.py
       - name: install sqlc
         run: |
           set -euo pipefail
@@ -564,7 +579,8 @@ jobs:
         run: python3 scripts/ci/check_migration_expand_contract.py --base "$LIGHT_DIFF_BASE"
       # Test types must not embed a state store and test interfaces must not
       # embed state.Store (CLAUDE.md, ADR-982): each regrows a test compile by
-      # tens of MB. Only this change's additions fail.
+      # tens of MB. An unnamed interface embedding state.Store fails in any code:
+      # each adds over 1 GB to the package archive. Only additions fail.
       - name: test store embedding check
         run: go run ./scripts/ci/teststorecheck -base "$LIGHT_DIFF_BASE"
       # Seal domains (ADR 20261022111812): new holders of private identities,
@@ -604,7 +620,8 @@ jobs:
           FAAS_REPLAY_CHECK_VERSIONS: ${{ steps.migrations.outputs.versions }}
         run: bash scripts/ci/migrations-replay-safety.sh
       - name: save Go build + test cache
-        if: always() && github.ref == 'refs/heads/main'
+        # A key is written once a day, so never save a cache that a failed job left partial.
+        if: success() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -622,7 +639,7 @@ jobs:
     # affected_packages.py). The mega tier (ci.yml) runs every suite in full
     # with -race nightly. In the week to 2026-12-08, 60 failed light test
     # shards held 0 data-race reports: the race build roughly doubled the
-    # shards' time for no PR-time signal. Main pushes also warm the
+    # shards' time for no PR-time signal. Main's dispatched runs also warm the
     # large-package builds for PRs.
     # Cold native fixtures and large-package builds can exceed 20 minutes.
     # Use main's budget on PRs too; the Go test deadlines below stay bounded.
@@ -683,7 +700,7 @@ jobs:
           # Hosted runners now have ~85 GB free; the delete took ~100 s, so run it only when space is short.
           if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h / "$RUNNER_TEMP"
-      # Main pushes save one family per shard; pull requests only restore.
+      # Main's dispatched runs save one family per shard; pull requests only restore.
       # The pg shard 1 family is the cold-start fallback: it is race-built,
       # so it now supplies the module cache (~/go/pkg/mod), not test builds.
       - name: restore Go build + test cache
@@ -942,11 +959,12 @@ jobs:
             ) || status=1
           done
           exit "$status"
-      # Main pushes warm each shard's large-package test build (no -race, as
+      # Main's dispatched runs warm each shard's large-package test build (no -race, as
       # pull requests run it) so a pull request touching that package only
       # recompiles what it changed.
       - name: warm the shard's large-package test build (main)
-        if: github.ref == 'refs/heads/main'
+        id: warm
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         env:
           GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
           SHARD: ${{ matrix.shard }}
@@ -956,7 +974,8 @@ jobs:
           # shellcheck disable=SC2086 # space-separated package list
           go test -count=1 -run '^$' $pkgs
       - name: save Go build + test cache
-        if: always() && github.ref == 'refs/heads/main'
+        # A key is written once a day, so never save a cache that was not warmed.
+        if: ${{ !cancelled() && steps.warm.outcome == 'success' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -968,7 +987,7 @@ jobs:
   # capabilities (issue #1529 S3). Same job and context name as the mega tier,
   # so the existing required check keeps gating every pull request. Built
   # without -race here: the race build was ~9 of the job's ~11 minutes on
-  # every pull request and main push, and a boot contract checks config and
+  # every pull request and main run, and a boot contract checks config and
   # capabilities, not data races. The mega tier (ci.yml) still runs it with
   # -race nightly.
   boot-contract:
@@ -1034,7 +1053,8 @@ jobs:
               "GOTOOLCHAIN=${GOTOOLCHAIN:-local}" "DATABASE_URL=${DATABASE_URL:-}" "FAAS_SKIP_PG_TESTS=${FAAS_SKIP_PG_TESTS:-}" \
             go test -count=1 -timeout=12m -run '^TestBootContract_' ./cmd/e2e/...
       - name: save Go build + test cache
-        if: always() && github.ref == 'refs/heads/main'
+        # A key is written once a day, so never save a cache that a failed job left partial.
+        if: success() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |

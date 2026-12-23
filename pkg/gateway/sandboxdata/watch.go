@@ -48,6 +48,13 @@ func (h *Handler) fileWatch(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, prob)
 		return
 	}
+	if req.Passive {
+		// A passive watch never resumes a paused session
+		// (ADR-20261218140941 slice 4).
+		if st := callStateFrom(r.Context()); st != nil {
+			st.noResume = true
+		}
+	}
 	s := newSSE(w)
 	defer s.close()
 	raw, prob := h.call(r.Context(), c, req, nil, func(frameType uint32, body []byte) error {
@@ -62,9 +69,9 @@ func (h *Handler) fileWatch(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case prob != nil && !s.started():
-		api.WriteProblem(w, watchProblem(prob))
+		api.WriteProblem(w, watchProblem(req, prob))
 	case prob != nil:
-		_ = s.event("error", watchProblem(prob))
+		_ = s.event("error", watchProblem(req, prob))
 	default:
 		var end WatchEndEvent
 		_ = json.Unmarshal(raw, &end)
@@ -85,6 +92,13 @@ func watchRequest(c sandboxtoken.Claims, r *http.Request) (sandboxproto.Request,
 		}
 		req.Recursive = v
 	}
+	if raw := q.Get("passive"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return req, api.ErrValidation("passive must be true or false")
+		}
+		req.Passive = v
+	}
 	if raw := q.Get("timeout_ms"); raw != "" {
 		v, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || v < 0 {
@@ -103,10 +117,19 @@ func watchRequest(c sandboxtoken.Claims, r *http.Request) (sandboxproto.Request,
 }
 
 // watchProblem names an older session image or vmmd that has no
-// file_watch as unsupported instead of a validation error.
-func watchProblem(p *api.Problem) *api.Problem {
-	if p != nil && p.Code == api.CodeValidation && strings.Contains(p.Detail, "unknown op") {
+// file_watch, or no passive watch, as unsupported instead of a validation
+// error.
+func watchProblem(req sandboxproto.Request, p *api.Problem) *api.Problem {
+	if p == nil || p.Code != api.CodeValidation {
+		return p
+	}
+	if strings.Contains(p.Detail, "unknown op") {
 		return api.ErrSandboxUnsupported("files watch", "this session runs an image older than files watch; start a new session")
+	}
+	if req.Passive && (strings.Contains(p.Detail, "not valid JSON") || strings.Contains(p.Detail, "unknown field")) {
+		// vmmd strips the field before the guest sees it, so only an older
+		// vmmd refuses it.
+		return api.ErrSandboxUnsupported("passive files watch", "this session's node runs a release from before passive watches")
 	}
 	return p
 }

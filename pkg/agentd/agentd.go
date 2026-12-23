@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -26,6 +27,7 @@ import (
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -42,6 +44,8 @@ type Store interface {
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
+	RecordOutput(ctx context.Context, accountID, runID, token string, n int64) error
+	PruneTimelines(ctx context.Context) (int64, error)
 }
 
 // Schedd opens RunAgent streams; scheddpb.ScheddClient implements it.
@@ -103,6 +107,7 @@ type Agentd struct {
 	cfg       Config
 	log       *slog.Logger
 	checkouts *Checkouts
+	contexts  RunContextStore
 	deliverer *Deliverer
 	outputs   *OutputFiles
 	metrics   *Metrics
@@ -124,6 +129,55 @@ func New(store Store, schedd Schedd, cfg Config, log *slog.Logger) *Agentd {
 func (a *Agentd) WithCheckouts(c *Checkouts) *Agentd {
 	a.checkouts = c
 	return a
+}
+
+// RunContextStore pins the context version a run's VM gets;
+// *agentcontexts.Store implements it.
+type RunContextStore interface {
+	PinRunContext(ctx context.Context, accountID, runID string) (agentcontexts.RunImages, error)
+}
+
+// WithRunContexts lets the replica start runs that name an agent context
+// (ADR-20261027090019 §3). Without it such a run fails with
+// context_unavailable.
+func (a *Agentd) WithRunContexts(s RunContextStore) *Agentd {
+	a.contexts = s
+	return a
+}
+
+// outcomeContextUnavailable: the run's context has no ready version, or
+// this deployment does not attach contexts.
+const outcomeContextUnavailable = "context_unavailable"
+
+// pinContext pins the run's context version and returns its image keys. ok
+// is false when the run was finished or queued again here.
+func (a *Agentd) pinContext(ctx context.Context, claim agentstore.Claim, req *agentrunproto.Request) (images agentcontexts.RunImages, ok bool) {
+	fail := func(msg string) {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeContextUnavailable, OutcomeMessage: msg})
+	}
+	if claim.Checkout != nil {
+		fail("a run takes a context or a checkout, not both")
+		return agentcontexts.RunImages{}, false
+	}
+	if a.contexts == nil {
+		fail("agent contexts are not attached to runs on this deployment")
+		return agentcontexts.RunImages{}, false
+	}
+	images, err := a.contexts.PinRunContext(ctx, claim.AccountID, claim.RunID)
+	switch {
+	case errors.Is(err, agentcontexts.ErrRunContextUnavailable):
+		fail(fmt.Sprintf("context %s has no ready version to attach; build it and run again", claim.Context.Name))
+		return agentcontexts.RunImages{}, false
+	case err != nil:
+		a.requeue(ctx, claim, err)
+		return agentcontexts.RunImages{}, false
+	}
+	req.Context = &agentrunproto.Context{Deps: images.DepsKey != "", Packages: images.PkgKey != ""}
+	if err := req.Validate(); err != nil {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
+		return agentcontexts.RunImages{}, false
+	}
+	return images, true
 }
 
 // WithOutputFiles keeps succeeded runs' output file contents (ADR-20261027090010 §3).
@@ -150,6 +204,7 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 // delivers when deliveries are on.
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
+	go a.prune(ctx)
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
@@ -298,6 +353,8 @@ type run struct {
 	creditMaxSec int
 	// runCtx ends when the run's stream does.
 	runCtx context.Context
+	// output is what the run wrote for its timeline; only receive uses it.
+	output outputNote
 }
 
 // drive takes one claimed run from starting to a terminal state, or back to
@@ -326,6 +383,13 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
+	var images agentcontexts.RunImages
+	if claim.Context != nil {
+		var ok bool
+		if images, ok = a.pinContext(ctx, claim, &req); !ok {
+			return
+		}
+	}
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	opened := time.Now()
@@ -349,8 +413,9 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			Vcpu: int32(machine.VCPU), CpuMillicores: int32(machine.CPUMillicores), Run: body,
 			Relay: &scheddpb.AgentRunRelay{LeaseToken: claim.LeaseToken, TenantId: claim.TenantID, AgentId: claim.AgentID,
 				AgentVersion: int32(claim.AgentVersion)},
-			InputKey: inputKey, PauseDuringModelCalls: claim.PauseDuringModelCalls,
-			HistoryPeakPrivateMb: int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
+			InputKey: inputKey, ContextSrcKey: images.SrcKey, ContextDepsKey: images.DepsKey, ContextPkgKey: images.PkgKey,
+			PauseDuringModelCalls: claim.PauseDuringModelCalls,
+			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
 		}}})
 	}
 	if err != nil {
@@ -498,6 +563,7 @@ func (r *run) receive(ctx context.Context) {
 			}
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
+			r.noteOutput(ctx, len(event.GetOutput().GetChunk()))
 		case event.GetUsage() != nil:
 			r.usage(ctx, event.GetUsage())
 		case event.GetResult() != nil:
@@ -631,6 +697,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
+	r.flushOutput(ctx)
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()

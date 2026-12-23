@@ -178,7 +178,7 @@ func TestEmbeddedCatalogBuildsAGate(t *testing.T) {
 		"GET /v1/apps/{slug}/realtime/endpoints/{id}/occupancy": false,
 		"GET /v1/postgres/databases":                            true,
 		"GET /v1/apps/{slug}/route-requirements":                false,
-		"GET /v1/account/platform-tenants":                      false,
+		"GET /v1/account/platform-tenants":                      true, // flag-customers beta, ADR-20261210122852
 		"GET /dashboard/apps/{slug}/secrets":                    true,
 		"GET /dashboard/apps/{slug}/tenant-surfaces":            false,
 	} {

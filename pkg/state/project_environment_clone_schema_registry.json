@@ -9113,6 +9113,7 @@
       "runtime",
       "runtime_image_digest",
       "source_bytes",
+      "start_path",
       "started_at",
       "status",
       "stderr",
@@ -17750,6 +17751,86 @@
     "kind": "operational"
   },
   {
+    "table": "platform_tenant_feature_grants",
+    "columns": [
+      "account_id",
+      "created_at",
+      "expires_at",
+      "feature_key",
+      "granted_by",
+      "tenant_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_feature_routes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "feature_key",
+      "id",
+      "method",
+      "path"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_features",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key",
+      "name",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_health",
+    "columns": [
+      "account_id",
+      "band",
+      "band_event_day",
+      "computed_at",
+      "drop_event_day",
+      "published_band",
+      "reasons",
+      "score",
+      "tenant_band",
+      "tenant_id",
+      "tenant_reasons",
+      "tenant_score"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_health_days",
+    "columns": [
+      "account_id",
+      "band",
+      "day",
+      "score",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "platform_tenant_hostname_policies",
     "columns": [
       "account_id",
@@ -17854,6 +17935,7 @@
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
+      "features",
       "id",
       "included_units_per_month",
       "max_requests_per_day",
@@ -20647,6 +20729,17 @@
     "kind": "operational"
   },
   {
+    "table": "project_pending_members",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "added_at",
+      "app_id",
+      "project_id",
+      "source"
+    ]
+  },
+  {
     "table": "project_registry_credentials",
     "columns": [
       "account_id",
@@ -20995,6 +21088,19 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_registry_credential_seal_audit",
+    "columns": [
+      "account_id",
+      "created_by",
+      "credential_set",
+      "id",
+      "project_id",
+      "registry",
+      "sealed_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_running_billing_notices",
     "columns": [
       "account_id",
@@ -21307,11 +21413,14 @@
       "browser",
       "browser_capture_bodies",
       "browser_dialogs",
+      "browser_payment_frames",
       "browser_profile_id",
       "browser_profile_mode",
       "browser_request_rules",
       "browser_request_rules_applied",
       "browser_request_rules_revision",
+      "checkpoint_disk_only",
+      "checkpoint_disk_only_booted",
       "checkpoint_id",
       "checkpoint_requested_at",
       "close_reason_code",
@@ -21379,6 +21488,7 @@
       "resume_requested_at",
       "resumed_cold",
       "state",
+      "static_egress",
       "task_exit_code",
       "task_kind",
       "task_max_chars",
@@ -21481,6 +21591,7 @@
       "ready_at",
       "source_session_id",
       "state",
+      "tool_version_id",
       "updated_at",
       "vcpu",
       "volume_gb"
@@ -21497,6 +21608,154 @@
       "position",
       "version_id",
       "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tools",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "spend_cap_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_billing_policies",
+    "columns": [
+      "account_id",
+      "block_overdue_after_days",
+      "created_at",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_calls",
+    "columns": [
+      "account_id",
+      "caller_account_id",
+      "created_at",
+      "error_code",
+      "error_message",
+      "exit_code",
+      "files",
+      "finished_at",
+      "grant_id",
+      "id",
+      "idempotency_key",
+      "input",
+      "lease_token",
+      "lease_until",
+      "next_at",
+      "output",
+      "price_millicents",
+      "progress",
+      "reserved_mb_ms",
+      "session_id",
+      "settled_at",
+      "started_at",
+      "state",
+      "stderr_tail",
+      "tool_id",
+      "updated_at",
+      "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_charges",
+    "columns": [
+      "account_id",
+      "calls",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "period_start",
+      "price_millicents",
+      "tool_name",
+      "updated_at",
+      "version_n"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_grants",
+    "columns": [
+      "account_id",
+      "calls_per_day",
+      "created_at",
+      "expires_at",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "id",
+      "max_version",
+      "min_version",
+      "price_millicents",
+      "revoked_at",
+      "tool_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_spend",
+    "columns": [
+      "billable_mb_ms",
+      "period_start",
+      "tool_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_statements",
+    "columns": [
+      "account_id",
+      "currency",
+      "finalized_at",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "handoff_invoice_id",
+      "id",
+      "lines",
+      "period_start",
+      "total_millicents"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_versions",
+    "columns": [
+      "account_id",
+      "command",
+      "created_at",
+      "deleted_at",
+      "description",
+      "error_code",
+      "error_message",
+      "examples",
+      "id",
+      "input_schema",
+      "lease_token",
+      "lease_until",
+      "n",
+      "next_at",
+      "output_schema",
+      "price_millicents",
+      "progress",
+      "ready_at",
+      "source_session_id",
+      "state",
+      "step",
+      "timeout_sec",
+      "tool_id",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -21573,6 +21832,31 @@
     "columns": [
       "hour",
       "swept_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dedicated_egress_assignments",
+    "columns": [
+      "account_id",
+      "assigned_at",
+      "id",
+      "ip",
+      "released_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dedicated_egress_billing_periods",
+    "columns": [
+      "account_id",
+      "address_days",
+      "amount_cents",
+      "cents_per_month",
+      "finalized_at",
+      "id",
+      "period_end",
+      "period_start"
     ],
     "kind": "operational"
   },
@@ -21689,6 +21973,7 @@
       "account_id",
       "created_at",
       "ip",
+      "kind",
       "node_id",
       "note",
       "updated_at"
@@ -23837,6 +24122,51 @@
     "kind": "account_identity"
   },
   {
+    "table": "secret_syncs",
+    "columns": [
+      "account_id",
+      "app_id",
+      "applied_digest",
+      "created_at",
+      "created_by",
+      "failing_since",
+      "failure_notified_at",
+      "id",
+      "interval_seconds",
+      "key_prefix",
+      "last_changed_keys",
+      "last_error_code",
+      "last_run_at",
+      "last_success_at",
+      "lease_owner",
+      "lease_until",
+      "next_run_at",
+      "only_keys",
+      "project_environment_id",
+      "provider",
+      "restart_on_change",
+      "scope",
+      "secret_group_id",
+      "source_ref",
+      "status",
+      "target_kind",
+      "token_sealed",
+      "updated_at",
+      "webhook_secret_sealed"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_sync_keys",
+    "columns": [
+      "created_at",
+      "key",
+      "sync_id",
+      "target"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "secret_rotation_digest_notices",
     "columns": [
       "mailed_at",
@@ -23936,6 +24266,7 @@
       "job_id",
       "node_id",
       "opened_at",
+      "postgres_database_task_id",
       "via"
     ],
     "kind": "operational"
@@ -25561,6 +25892,7 @@
       "github_number",
       "github_repository",
       "id",
+      "input_untrusted",
       "inputs",
       "instance_id",
       "lease_expires_at",
@@ -25717,6 +26049,85 @@
       "created_at",
       "endpoint_id",
       "id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mcp_actions",
+    "columns": [
+      "account_id",
+      "connection_id",
+      "created_at",
+      "decided_at",
+      "expires_at",
+      "id",
+      "notify_after",
+      "request_key",
+      "request_sha256",
+      "sealed_request",
+      "sealed_result",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mcp_bindings",
+    "columns": [
+      "account_id",
+      "binding_sha256",
+      "connection_id",
+      "endpoint_id",
+      "tools"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_object_import_batches",
+    "columns": [
+      "account_id",
+      "endpoint_id",
+      "expires_at",
+      "id",
+      "inbox_app_id",
+      "issuer_account",
+      "issuer_org",
+      "issuer_revision",
+      "items",
+      "org_id",
+      "request_sha256",
+      "session_id",
+      "thread_id",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_postgres_exports",
+    "columns": [
+      "artifact_id",
+      "endpoint_id",
+      "receipt",
+      "request_sha256",
+      "thread_id",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "hosted_agent_approval_threads",
+    "columns": [
+      "app_id",
+      "approval_id",
+      "callback_expires_at",
+      "callback_issued_ns",
+      "endpoint_id",
+      "kind",
+      "scope_sha256",
+      "thread_id",
+      "watch_call_id",
+      "watch_due_at",
+      "watch_finished_at",
+      "watch_status"
     ],
     "kind": "operational"
   },
@@ -26100,6 +26511,30 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_sandbox_task_calls",
+    "columns": [
+      "account_id",
+      "call_id",
+      "created_at",
+      "run_id",
+      "sandbox_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_sandbox_sessions",
+    "columns": [
+      "account_id",
+      "call_id",
+      "created_at",
+      "run_id",
+      "sandbox_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_work_publications",
     "columns": [
       "artifact_id",
@@ -26246,6 +26681,8 @@
       "last_call_at",
       "refused_calls",
       "run_id",
+      "taint_source",
+      "tainted_at",
       "tool_calls"
     ],
     "kind": "operational"
@@ -26271,9 +26708,33 @@
       "created_at",
       "expires_at",
       "id",
+      "reason",
       "released_at",
       "run_id",
       "tool"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_timelines",
+    "columns": [
+      "account_id",
+      "created_at",
+      "dropped",
+      "finished_at",
+      "last_seq",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_events",
+    "columns": [
+      "created_at",
+      "data",
+      "run_id",
+      "seq",
+      "type"
     ],
     "kind": "operational"
   },
@@ -28285,6 +28746,7 @@
       "target_app_id",
       "target_deployment_id",
       "target_slug",
+      "undo_requested_at",
       "updated_at",
       "warning"
     ],
@@ -29191,6 +29653,457 @@
       "platform_errors",
       "refusals",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_warm_snapshots",
+    "columns": [
+      "account_id",
+      "base_key",
+      "browser",
+      "capture_id",
+      "changed_at",
+      "cpu_millicores",
+      "cpu_platform",
+      "drive_id",
+      "drive_key",
+      "fc_version",
+      "last_used_at",
+      "mem_bytes",
+      "network",
+      "node_id",
+      "ram_mb",
+      "slot_id",
+      "state",
+      "storage_key",
+      "vcpu",
+      "vmstate_storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_packages",
+    "columns": [
+      "account_id",
+      "created_at",
+      "description",
+      "id",
+      "live_version",
+      "name",
+      "next_version",
+      "previous_live_version",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_package_versions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "digest",
+      "file_count",
+      "manifest",
+      "note",
+      "package_id",
+      "total_bytes",
+      "total_tokens",
+      "version",
+      "warnings"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_version_files",
+    "columns": [
+      "account_id",
+      "description",
+      "package_id",
+      "path",
+      "sha256",
+      "size",
+      "title",
+      "tokens",
+      "version"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_blobs",
+    "columns": [
+      "account_id",
+      "body",
+      "created_at",
+      "sha256",
+      "size"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_resolutions",
+    "columns": [
+      "account_id",
+      "body",
+      "created_at",
+      "digest",
+      "id",
+      "root_package_id",
+      "root_version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_bindings",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "inject",
+      "integration_id",
+      "package",
+      "updated_at",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_builds",
+    "columns": [
+      "account_id",
+      "context_id",
+      "error",
+      "error_code",
+      "finished_at",
+      "id",
+      "lease_until",
+      "owner",
+      "reason",
+      "requested_at",
+      "reused",
+      "state",
+      "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_canaries",
+    "columns": [
+      "account_id",
+      "base_version",
+      "decided_at",
+      "id",
+      "max_cost_increase_percent",
+      "max_success_rate_drop",
+      "max_tokens_increase_percent",
+      "min_runs",
+      "min_runs_with_outcome",
+      "package_id",
+      "percent",
+      "reason",
+      "started_at",
+      "state",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_digest_keys",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_evaluation_items",
+    "columns": [
+      "base_cost_millicents",
+      "candidate_cost_millicents",
+      "candidate_status",
+      "evaluation_id",
+      "n",
+      "run_key",
+      "turn",
+      "verdict"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_evaluations",
+    "columns": [
+      "account_id",
+      "base_version",
+      "candidate_errors",
+      "candidate_version",
+      "created_at",
+      "error_code",
+      "finished_at",
+      "id",
+      "judge_errors",
+      "judge_integration_id",
+      "judge_model",
+      "losses",
+      "max_loss_rate",
+      "package_id",
+      "pass",
+      "sample_size",
+      "skipped",
+      "started_at",
+      "state",
+      "ties",
+      "wins"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_images",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "key",
+      "kind",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_needs",
+    "columns": [
+      "account_id",
+      "answer_package",
+      "answer_path",
+      "answer_version",
+      "answered_at",
+      "created_at",
+      "hits",
+      "id",
+      "question",
+      "reason",
+      "resolution_id",
+      "run_id",
+      "run_key",
+      "status",
+      "topic",
+      "topic_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_proposals",
+    "columns": [
+      "account_id",
+      "base_version",
+      "claimed_until",
+      "correction",
+      "created_at",
+      "draft_diff",
+      "draft_with",
+      "error_code",
+      "id",
+      "model",
+      "package_id",
+      "path",
+      "run_key",
+      "status",
+      "updated_at",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_run_events",
+    "columns": [
+      "created_at",
+      "kind",
+      "package",
+      "path",
+      "resolution_id",
+      "run_id",
+      "seq",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_run_outcomes",
+    "columns": [
+      "note",
+      "recorded_at",
+      "result",
+      "run_id",
+      "score"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_runs",
+    "columns": [
+      "account_id",
+      "cached_input_tokens",
+      "context_changes",
+      "cost_millicents",
+      "created_at",
+      "event_count",
+      "id",
+      "input_tokens",
+      "last_at",
+      "output_tokens",
+      "resolution_id",
+      "run_key",
+      "source",
+      "turn_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_turns",
+    "columns": [
+      "cached_input_tokens",
+      "call_id",
+      "content_kept",
+      "cost_millicents",
+      "created_at",
+      "input_tokens",
+      "integration_id",
+      "model",
+      "n",
+      "output_tokens",
+      "run_id",
+      "segments",
+      "usage_known"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_versions",
+    "columns": [
+      "account_id",
+      "base_image",
+      "build_attempts",
+      "build_lease_until",
+      "build_owner",
+      "context_id",
+      "created_at",
+      "deps_bytes",
+      "deps_image_key",
+      "digest",
+      "error_code",
+      "id",
+      "pkg_bytes",
+      "pkg_image_key",
+      "ready_at",
+      "revisions",
+      "src_bytes",
+      "src_image_key",
+      "status",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_suites",
+    "columns": [
+      "account_id",
+      "base_version",
+      "cancel_requested",
+      "candidate_version",
+      "checkpoint",
+      "created_at",
+      "error_code",
+      "finished_at",
+      "id",
+      "max_success_rate_drop",
+      "package_id",
+      "pass",
+      "runner",
+      "spec",
+      "started_at",
+      "state",
+      "timeout_seconds",
+      "trials"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_suite_trials",
+    "columns": [
+      "arm",
+      "check_exit",
+      "cost_millicents",
+      "error",
+      "finished_at",
+      "handle",
+      "input_tokens",
+      "lease_until",
+      "n",
+      "outcome",
+      "owner",
+      "phase",
+      "run_exit",
+      "run_key",
+      "sandbox_id",
+      "started_at",
+      "state",
+      "suite_id",
+      "task",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_contexts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deleted_at",
+      "description",
+      "id",
+      "name",
+      "permissions",
+      "refresh",
+      "sources",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_run_contexts",
+    "columns": [
+      "account_id",
+      "context_id",
+      "created_at",
+      "pinned_at",
+      "requested_version",
+      "run_id",
+      "version_id"
     ],
     "kind": "operational"
   }

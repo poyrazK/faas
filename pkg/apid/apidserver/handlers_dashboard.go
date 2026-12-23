@@ -2759,19 +2759,13 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 		renderProblem(w, log, err)
 		return
 	}
-	callerRole, err := resolveCallerRole(r.Context(), s.store, org.ID, acct.ID)
-	if err != nil {
-		// ErrNotFound from resolveCallerRole means the caller is
-		// not an active member — surface 404, not 403, so the
-		// dashboard preserves the org-scoped IDOR posture (don't
-		// reveal that a slug exists unless the caller belongs to it).
-		if errors.Is(err, state.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		log.Error("dashboard renderOrgDetail: resolveCallerRole",
-			"org_id", org.ID, "account_id", acct.ID, "err", err)
-		renderProblem(w, log, err)
+	// A non-member gets 404, not 403, so the dashboard preserves the
+	// org-scoped IDOR posture (don't reveal that a slug exists unless the
+	// caller belongs to it); a member the organization's two-factor policy
+	// holds out sees members and usage no more than the API shows them.
+	callerRole, problem := s.admittedOrgRole(r.Context(), org.ID, acct.ID)
+	if problem != nil {
+		writeDashboardOrgRefusal(w, r, problem)
 		return
 	}
 	data := dashboard.OrgDetailData{
@@ -3379,8 +3373,12 @@ func dashboardStagePayload(d state.Deployment) (dashboard.StagePayload, error) {
 	// (decorated against an *api.Problem stub; the customer-facing
 	// copy comes from the catalog row, not the row's raw reason).
 	if status == string(state.DeployFailed) && d.ErrorCode != "" {
-		problem := &api.Problem{}
-		if decorated := whycopy.Decorate(problem, d.ErrorCode, nil); decorated != nil {
+		if decorated := whycopy.Decorate(&api.Problem{}, d.ErrorCode, nil); decorated != nil {
+			// The stored explanation names what this deployment hit; the
+			// catalog's is the general case.
+			if d.ErrorWhy != "" || d.ErrorFix != "" {
+				decorated.Hint, decorated.Why, decorated.Fix = d.ErrorHint, d.ErrorWhy, d.ErrorFix
+			}
 			if decorated.Title != "" || decorated.Hint != "" ||
 				decorated.Why != "" || decorated.Fix != "" {
 				payload.FailureExplanation = &dashboard.StageFailureExplanation{

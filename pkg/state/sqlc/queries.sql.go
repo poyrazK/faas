@@ -687,7 +687,11 @@ const activeGraphBlocksAppRollback = `-- name: ActiveGraphBlocksAppRollback :one
 SELECT EXISTS(SELECT 1 FROM apps a JOIN project_release_sets r
  ON r.project_id=a.project_id AND r.account_id=a.account_id AND r.active
  AND r.environment_slug=$1::text
- WHERE a.id=$2::uuid AND a.preview_of_slug IS NULL AND NOT EXISTS(SELECT 1 FROM project_release_members m
+ WHERE a.id=$2::uuid AND a.preview_of_slug IS NULL
+ AND (r.environment_slug <> 'production' OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id)))
+ AND NOT EXISTS(SELECT 1 FROM project_release_members m
  WHERE m.release_id=r.id AND m.app_id=a.id AND m.deployment_id=$3::uuid))
 `
 
@@ -1888,6 +1892,26 @@ func (q *Queries) AppOpenMonitorIncident(ctx context.Context, db DBTX, arg AppOp
 	var i AppOpenMonitorIncidentRow
 	err := row.Scan(&i.ID, &i.DeploymentID, &i.OpenedAt)
 	return i, err
+}
+
+const appOutsideProductionRelease = `-- name: AppOutsideProductionRelease :one
+SELECT EXISTS (SELECT 1 FROM apps a JOIN project_pending_members pending ON pending.app_id = a.id AND pending.project_id = a.project_id
+  WHERE a.id = $1::uuid
+    AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                    WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
+`
+
+// Public release selectors retain their configured access window. Private
+// execution retention is resolved only through an owned operation/workload.
+// True for an app added to its project as a pending member while the project's
+// active production release, if any, does not include it: it has not joined
+// yet, or a rollback restored a release from before it joined. It serves its
+// own weighted deployment (ADR-20261219113705 amendment 4).
+func (q *Queries) AppOutsideProductionRelease(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, appOutsideProductionRelease, appID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const appPreviewDatabaseEnvKeys = `-- name: AppPreviewDatabaseEnvKeys :many
@@ -21495,7 +21519,7 @@ SET status = 'restoring',
     updated_at = $4
 FROM candidate
 WHERE execution.id = candidate.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionClaimNextParams struct {
@@ -21559,6 +21583,7 @@ func (q *Queries) ExecutionClaimNext(ctx context.Context, db DBTX, arg Execution
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -21584,7 +21609,7 @@ SET status = 'restoring',
     updated_at = $4
 FROM candidate
 WHERE execution.id = candidate.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionClaimNextForAccountParams struct {
@@ -21650,6 +21675,7 @@ func (q *Queries) ExecutionClaimNextForAccount(ctx context.Context, db DBTX, arg
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -21676,7 +21702,7 @@ SET status = 'restoring',
     updated_at = $4
 FROM candidate
 WHERE execution.id = candidate.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionClaimNextForClassParams struct {
@@ -21744,6 +21770,7 @@ func (q *Queries) ExecutionClaimNextForClass(ctx context.Context, db DBTX, arg E
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -21787,7 +21814,7 @@ SET status = 'timed_out', finished_at = $1, updated_at = $1,
     failure_code = 'deadline_exceeded', failure_message = 'execution deadline elapsed before dispatch'
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionExpireQueuedParams struct {
@@ -21850,6 +21877,7 @@ func (q *Queries) ExecutionExpireQueued(ctx context.Context, db DBTX, arg Execut
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -21880,7 +21908,7 @@ SET status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'ti
     finished_at = $1, updated_at = $1
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionFinishExpiredRestoresParams struct {
@@ -21943,6 +21971,7 @@ func (q *Queries) ExecutionFinishExpiredRestores(ctx context.Context, db DBTX, a
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -21980,10 +22009,20 @@ SET status = CASE
       WHEN deadline_at <= $1::timestamptz THEN 'execution deadline elapsed while running'
       ELSE 'scheduler lease expired after execution dispatch'
     END,
+    -- ADR-171 amendment 8: an interrupted run bills until its deadline, its
+    -- cancellation or its last lease, whichever came first. A run whose
+    -- scheduler died with neither (lease_expired) bills nothing.
+    wall_time_ms = CASE
+      WHEN started_at IS NOT NULL AND wall_time_ms = 0
+           AND (cancel_requested_at IS NOT NULL OR deadline_at <= $1::timestamptz)
+        THEN GREATEST(0, ceil(EXTRACT(EPOCH FROM
+          LEAST($1::timestamptz, deadline_at, lease_expires_at, cancel_requested_at) - started_at) * 1000))::bigint
+      ELSE wall_time_ms
+    END,
     finished_at = $1, updated_at = $1
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionFinishExpiredRunsParams struct {
@@ -22046,6 +22085,7 @@ func (q *Queries) ExecutionFinishExpiredRuns(ctx context.Context, db DBTX, arg E
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22058,7 +22098,7 @@ func (q *Queries) ExecutionFinishExpiredRuns(ctx context.Context, db DBTX, arg E
 }
 
 const executionGetForAccount = `-- name: ExecutionGetForAccount :one
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1 AND id = $2
 `
 
@@ -22116,6 +22156,7 @@ func (q *Queries) ExecutionGetForAccount(ctx context.Context, db DBTX, arg Execu
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -22134,7 +22175,7 @@ INSERT INTO executions (
   $15, $15, $16::uuid,
   $17, $18, $19::bigint, $20::bigint, $21::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=$21::uuid)
 )
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionInsertParams struct {
@@ -22232,12 +22273,13 @@ func (q *Queries) ExecutionInsert(ctx context.Context, db DBTX, arg ExecutionIns
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
 
 const executionListForAccount = `-- name: ExecutionListForAccount :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT $3::int OFFSET $2::int
@@ -22304,6 +22346,7 @@ func (q *Queries) ExecutionListForAccount(ctx context.Context, db DBTX, arg Exec
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22316,7 +22359,7 @@ func (q *Queries) ExecutionListForAccount(ctx context.Context, db DBTX, arg Exec
 }
 
 const executionListForAccountPrincipal = `-- name: ExecutionListForAccountPrincipal :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
   AND runs_principal_id = $2
 ORDER BY created_at DESC, id DESC
@@ -22390,6 +22433,7 @@ func (q *Queries) ExecutionListForAccountPrincipal(ctx context.Context, db DBTX,
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22402,7 +22446,7 @@ func (q *Queries) ExecutionListForAccountPrincipal(ctx context.Context, db DBTX,
 }
 
 const executionListForAccountPrincipalStatus = `-- name: ExecutionListForAccountPrincipalStatus :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
   AND runs_principal_id = $2
   AND status = $3
@@ -22479,6 +22523,7 @@ func (q *Queries) ExecutionListForAccountPrincipalStatus(ctx context.Context, db
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22491,7 +22536,7 @@ func (q *Queries) ExecutionListForAccountPrincipalStatus(ctx context.Context, db
 }
 
 const executionListForAccountStatus = `-- name: ExecutionListForAccountStatus :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
   AND status = $2
 ORDER BY created_at DESC, id DESC
@@ -22565,6 +22610,7 @@ func (q *Queries) ExecutionListForAccountStatus(ctx context.Context, db DBTX, ar
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22577,7 +22623,7 @@ func (q *Queries) ExecutionListForAccountStatus(ctx context.Context, db DBTX, ar
 }
 
 const executionListForWorkflow = `-- name: ExecutionListForWorkflow :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1::uuid
   AND workflow_id = $2::text
   AND ($3::uuid IS NULL OR runs_principal_id = $3::uuid)
@@ -22657,6 +22703,7 @@ func (q *Queries) ExecutionListForWorkflow(ctx context.Context, db DBTX, arg Exe
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22685,7 +22732,7 @@ func (q *Queries) ExecutionLockAccount(ctx context.Context, db DBTX, accountID p
 }
 
 const executionLockForAccount = `-- name: ExecutionLockForAccount :one
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -22744,12 +22791,13 @@ func (q *Queries) ExecutionLockForAccount(ctx context.Context, db DBTX, arg Exec
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
 
 const executionLockForLease = `-- name: ExecutionLockForLease :one
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE id = $1
   AND status IN ('restoring', 'running')
   AND lease_token = $2
@@ -22810,31 +22858,39 @@ func (q *Queries) ExecutionLockForLease(ctx context.Context, db DBTX, arg Execut
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
 
 const executionMarkRunning = `-- name: ExecutionMarkRunning :one
 UPDATE executions
-SET status = 'running', started_at = $1, updated_at = $1
-WHERE id = $2
+SET status = 'running', started_at = $1, updated_at = $1,
+    start_path = $2
+WHERE id = $3
   AND status = 'restoring'
-  AND lease_token = $3
+  AND lease_token = $4
   AND lease_expires_at > $1
   AND cancel_requested_at IS NULL
   AND deadline_at > $1
   AND (profile = 'standard' AND environment_id IS NULL OR runtime_image_digest IS NOT NULL)
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionMarkRunningParams struct {
 	StartedAt   pgtype.Timestamptz
+	StartPath   pgtype.Text
 	ExecutionID pgtype.UUID
 	LeaseToken  pgtype.UUID
 }
 
 func (q *Queries) ExecutionMarkRunning(ctx context.Context, db DBTX, arg ExecutionMarkRunningParams) (Execution, error) {
-	row := db.QueryRow(ctx, executionMarkRunning, arg.StartedAt, arg.ExecutionID, arg.LeaseToken)
+	row := db.QueryRow(ctx, executionMarkRunning,
+		arg.StartedAt,
+		arg.StartPath,
+		arg.ExecutionID,
+		arg.LeaseToken,
+	)
 	var i Execution
 	err := row.Scan(
 		&i.ID,
@@ -22882,6 +22938,7 @@ func (q *Queries) ExecutionMarkRunning(ctx context.Context, db DBTX, arg Executi
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -22910,7 +22967,7 @@ SET status = $1,
 WHERE id = $16
   AND status IN ('restoring', 'running')
   AND lease_token = $17
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionMarkTerminalParams struct {
@@ -23000,6 +23057,7 @@ func (q *Queries) ExecutionMarkTerminal(ctx context.Context, db DBTX, arg Execut
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -23107,7 +23165,7 @@ WHERE id = $3 AND status = 'restoring'
   AND lease_expires_at > $2 AND deadline_at > $2
   AND cancel_requested_at IS NULL
   AND (runtime_image_digest IS NULL OR runtime_image_digest = $1)
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionPinRuntimeParams struct {
@@ -23171,6 +23229,7 @@ func (q *Queries) ExecutionPinRuntime(ctx context.Context, db DBTX, arg Executio
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -23371,7 +23430,7 @@ SET status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
     updated_at = $1
 WHERE id = $2
   AND status IN ('queued', 'restoring', 'running')
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionRequestCancelParams struct {
@@ -23428,6 +23487,7 @@ func (q *Queries) ExecutionRequestCancel(ctx context.Context, db DBTX, arg Execu
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -23449,7 +23509,7 @@ SET status = 'queued', lease_token = NULL, lease_owner = NULL, lease_expires_at 
     updated_at = $1
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionRequeueExpiredRestoresParams struct {
@@ -23512,6 +23572,7 @@ func (q *Queries) ExecutionRequeueExpiredRestores(ctx context.Context, db DBTX, 
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -32166,6 +32227,36 @@ func (q *Queries) GetRuntimeUpgradeVerification(ctx context.Context, db DBTX, ar
 	return i, err
 }
 
+const getSandboxDedicatedEgressBillingPeriod = `-- name: GetSandboxDedicatedEgressBillingPeriod :one
+SELECT address_days, cents_per_month, amount_cents, finalized_at
+FROM sandbox_dedicated_egress_billing_periods
+WHERE account_id = $1::uuid AND period_start = $2::timestamptz
+`
+
+type GetSandboxDedicatedEgressBillingPeriodParams struct {
+	AccountID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+}
+
+type GetSandboxDedicatedEgressBillingPeriodRow struct {
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+	FinalizedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) GetSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg GetSandboxDedicatedEgressBillingPeriodParams) (GetSandboxDedicatedEgressBillingPeriodRow, error) {
+	row := db.QueryRow(ctx, getSandboxDedicatedEgressBillingPeriod, arg.AccountID, arg.PeriodStart)
+	var i GetSandboxDedicatedEgressBillingPeriodRow
+	err := row.Scan(
+		&i.AddressDays,
+		&i.CentsPerMonth,
+		&i.AmountCents,
+		&i.FinalizedAt,
+	)
+	return i, err
+}
+
 const getScopedDeploymentRegistryVerificationByID = `-- name: GetScopedDeploymentRegistryVerificationByID :one
 SELECT v.id, v.deployment_id, v.app_id, v.account_id, v.workload_name, v.input_snapshot, v.input_hash, v.payload, v.signature, v.verified_at, v.expires_at FROM deployment_registry_verifications v
 JOIN deployments d ON d.id=v.deployment_id AND d.app_id=v.app_id
@@ -32302,7 +32393,7 @@ func (q *Queries) GetStageWorkflowScheduleCursor(ctx context.Context, db DBTX, a
 }
 
 const getStaticEgressAddress = `-- name: GetStaticEgressAddress :one
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -32315,6 +32406,7 @@ type GetStaticEgressAddressRow struct {
 	NodeName    string
 	AccountID   pgtype.UUID
 	Note        string
+	Kind        string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	PinnedAppID string
@@ -32329,6 +32421,7 @@ func (q *Queries) GetStaticEgressAddress(ctx context.Context, db DBTX, ip netip.
 		&i.NodeName,
 		&i.AccountID,
 		&i.Note,
+		&i.Kind,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PinnedAppID,
@@ -41880,6 +41973,36 @@ func (q *Queries) InsertRuntimeUpgradeVerification(ctx context.Context, db DBTX,
 	return i, err
 }
 
+const insertSandboxDedicatedEgressBillingPeriod = `-- name: InsertSandboxDedicatedEgressBillingPeriod :exec
+INSERT INTO sandbox_dedicated_egress_billing_periods
+    (account_id, period_start, period_end, address_days, cents_per_month, amount_cents)
+VALUES ($1::uuid, $2::timestamptz, $3::timestamptz,
+        $4::integer, $5::bigint, $6::bigint)
+ON CONFLICT (account_id, period_start) DO NOTHING
+`
+
+type InsertSandboxDedicatedEgressBillingPeriodParams struct {
+	AccountID     pgtype.UUID
+	PeriodStart   pgtype.Timestamptz
+	PeriodEnd     pgtype.Timestamptz
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+}
+
+// A month another apid replica already closed is kept as it is.
+func (q *Queries) InsertSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg InsertSandboxDedicatedEgressBillingPeriodParams) error {
+	_, err := db.Exec(ctx, insertSandboxDedicatedEgressBillingPeriod,
+		arg.AccountID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.AddressDays,
+		arg.CentsPerMonth,
+		arg.AmountCents,
+	)
+	return err
+}
+
 const insertScheduledWorkflowRun = `-- name: InsertScheduledWorkflowRun :one
 INSERT INTO workflow_runs (id, app_id, deployment_id, workflow_name, status, input, definition_snapshot, scheduled_for)
 VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7)
@@ -41985,8 +42108,8 @@ func (q *Queries) InsertSourceBuildRootfs(ctx context.Context, db DBTX, arg Inse
 }
 
 const insertStaticEgressAddress = `-- name: InsertStaticEgressAddress :exec
-INSERT INTO static_egress_addresses (ip, node_id, account_id, note)
-VALUES ($1::inet, $2::uuid, $3::uuid, $4::text)
+INSERT INTO static_egress_addresses (ip, node_id, account_id, note, kind)
+VALUES ($1::inet, $2::uuid, $3::uuid, $4::text, $5::text)
 `
 
 type InsertStaticEgressAddressParams struct {
@@ -41994,6 +42117,7 @@ type InsertStaticEgressAddressParams struct {
 	NodeID    pgtype.UUID
 	AccountID pgtype.UUID
 	Note      string
+	Kind      string
 }
 
 func (q *Queries) InsertStaticEgressAddress(ctx context.Context, db DBTX, arg InsertStaticEgressAddressParams) error {
@@ -42002,6 +42126,7 @@ func (q *Queries) InsertStaticEgressAddress(ctx context.Context, db DBTX, arg In
 		arg.NodeID,
 		arg.AccountID,
 		arg.Note,
+		arg.Kind,
 	)
 	return err
 }
@@ -50229,7 +50354,7 @@ func (q *Queries) ListAppsWithRecentTelemetry(ctx context.Context, db DBTX, doll
 const listAssignedStaticEgressAddressesForNode = `-- name: ListAssignedStaticEgressAddressesForNode :many
 SELECT ip, account_id::text AS account_id
 FROM static_egress_addresses
-WHERE node_id = $1::uuid AND account_id IS NOT NULL
+WHERE node_id = $1::uuid AND account_id IS NOT NULL AND kind = 'app'
 ORDER BY ip
 `
 
@@ -61532,6 +61657,87 @@ func (q *Queries) ListSLOHourStarts(ctx context.Context, db DBTX, arg ListSLOHou
 	return items, nil
 }
 
+const listSandboxDedicatedEgressAssignments = `-- name: ListSandboxDedicatedEgressAssignments :many
+SELECT ip, account_id::text AS account_id, assigned_at, released_at
+FROM sandbox_dedicated_egress_assignments
+WHERE assigned_at < $1::timestamptz
+  AND (released_at IS NULL OR released_at > $2::timestamptz)
+ORDER BY account_id, ip, assigned_at
+`
+
+type ListSandboxDedicatedEgressAssignmentsParams struct {
+	PeriodEnd   pgtype.Timestamptz
+	PeriodStart pgtype.Timestamptz
+}
+
+type ListSandboxDedicatedEgressAssignmentsRow struct {
+	Ip         netip.Addr
+	AccountID  string
+	AssignedAt pgtype.Timestamptz
+	ReleasedAt pgtype.Timestamptz
+}
+
+// ADR-20261220090000 §6: the dedicated sandbox egress assignments that
+// overlap [period_start, period_end).
+func (q *Queries) ListSandboxDedicatedEgressAssignments(ctx context.Context, db DBTX, arg ListSandboxDedicatedEgressAssignmentsParams) ([]ListSandboxDedicatedEgressAssignmentsRow, error) {
+	rows, err := db.Query(ctx, listSandboxDedicatedEgressAssignments, arg.PeriodEnd, arg.PeriodStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxDedicatedEgressAssignmentsRow{}
+	for rows.Next() {
+		var i ListSandboxDedicatedEgressAssignmentsRow
+		if err := rows.Scan(
+			&i.Ip,
+			&i.AccountID,
+			&i.AssignedAt,
+			&i.ReleasedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxStaticEgressAddresses = `-- name: ListSandboxStaticEgressAddresses :many
+SELECT ip, node_id::text AS node_id, kind FROM static_egress_addresses
+WHERE kind = 'sandbox_pool' OR (kind = 'sandbox_dedicated' AND account_id = $1::uuid)
+ORDER BY ip
+`
+
+type ListSandboxStaticEgressAddressesRow struct {
+	Ip     netip.Addr
+	NodeID string
+	Kind   string
+}
+
+// ADR-20261220090000 §2: the published sandbox pool and the account's own
+// sandbox addresses.
+func (q *Queries) ListSandboxStaticEgressAddresses(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSandboxStaticEgressAddressesRow, error) {
+	rows, err := db.Query(ctx, listSandboxStaticEgressAddresses, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxStaticEgressAddressesRow{}
+	for rows.Next() {
+		var i ListSandboxStaticEgressAddressesRow
+		if err := rows.Scan(&i.Ip, &i.NodeID, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceRecoveryApps = `-- name: ListServiceRecoveryApps :many
 SELECT a.id FROM apps a JOIN app_resource_accounts ac ON ac.app_id = a.id
 LEFT JOIN service_recovery r ON r.app_id = a.id
@@ -61963,7 +62169,7 @@ func (q *Queries) ListStageWorkflowScheduleCandidates(ctx context.Context, db DB
 }
 
 const listStaticEgressAddresses = `-- name: ListStaticEgressAddresses :many
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -61976,6 +62182,7 @@ type ListStaticEgressAddressesRow struct {
 	NodeName    string
 	AccountID   pgtype.UUID
 	Note        string
+	Kind        string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	PinnedAppID string
@@ -61996,6 +62203,7 @@ func (q *Queries) ListStaticEgressAddresses(ctx context.Context, db DBTX) ([]Lis
 			&i.NodeName,
 			&i.AccountID,
 			&i.Note,
+			&i.Kind,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.PinnedAppID,
@@ -62012,7 +62220,7 @@ func (q *Queries) ListStaticEgressAddresses(ctx context.Context, db DBTX) ([]Lis
 
 const listStaticEgressAddressesForAccount = `-- name: ListStaticEgressAddressesForAccount :many
 SELECT ip FROM static_egress_addresses
-WHERE account_id = $1::uuid
+WHERE account_id = $1::uuid AND kind = 'app'
 ORDER BY ip
 `
 
@@ -73621,16 +73829,20 @@ func (q *Queries) ObjectBucketAllVersionStartUsage(ctx context.Context, db DBTX,
 
 const objectBucketAllVersionStartVersioning = `-- name: ObjectBucketAllVersionStartVersioning :exec
 INSERT INTO object_bucket_versioning(bucket_id,desired_status,observed_status,state,revision,versions_required,propagation_until,capacity_job_id)
-VALUES($1,'Suspended','Suspended','ready',1,true,now(),$2)
+VALUES($1,$2::text,$2::text,'ready',1,true,now(),$3)
 `
 
 type ObjectBucketAllVersionStartVersioningParams struct {
 	BucketID      pgtype.UUID
+	Status        string
 	CapacityJobID pgtype.UUID
 }
 
+// status is the provider's observed versioning: Suspended for a GCS
+// never-versioned bucket (ADR-20261107214517), Enabled for a bucket on an
+// always-versioned backend (ADR-20261220081023).
 func (q *Queries) ObjectBucketAllVersionStartVersioning(ctx context.Context, db DBTX, arg ObjectBucketAllVersionStartVersioningParams) error {
-	_, err := db.Exec(ctx, objectBucketAllVersionStartVersioning, arg.BucketID, arg.CapacityJobID)
+	_, err := db.Exec(ctx, objectBucketAllVersionStartVersioning, arg.BucketID, arg.Status, arg.CapacityJobID)
 	return err
 }
 
@@ -84453,6 +84665,18 @@ func (q *Queries) ObserveTrafficRetryOriginal(ctx context.Context, db DBTX, arg 
 	return err
 }
 
+const oldestSandboxDedicatedEgressAssignment = `-- name: OldestSandboxDedicatedEgressAssignment :one
+SELECT assigned_at FROM sandbox_dedicated_egress_assignments
+ORDER BY assigned_at LIMIT 1
+`
+
+func (q *Queries) OldestSandboxDedicatedEgressAssignment(ctx context.Context, db DBTX) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, oldestSandboxDedicatedEgressAssignment)
+	var assigned_at pgtype.Timestamptz
+	err := row.Scan(&assigned_at)
+	return assigned_at, err
+}
+
 const openDatabaseUsage = `-- name: OpenDatabaseUsage :exec
 INSERT INTO database_usage (database_id, meter, started_at, rate)
 VALUES ($1, $2, $3, $4)
@@ -86917,6 +87141,9 @@ SELECT EXISTS(SELECT 1 FROM apps a JOIN deployments d ON d.app_id=a.id
  WHERE a.id=$1::text::uuid AND d.id=$2::text::uuid
  AND (a.project_id IS NULL OR coalesce(a.preview_of_slug,'')<>'' OR d.status IN ('snapshotting','imaging')
  OR NOT EXISTS(SELECT 1 FROM project_release_sets r WHERE r.project_id=a.project_id AND r.environment_slug=d.scope AND r.active)
+ OR (d.scope='production' AND d.traffic_percent>0 AND EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id)))
  OR EXISTS(SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id=r.id
  WHERE r.project_id=a.project_id AND r.environment_slug=d.scope AND r.active AND m.app_id=a.id AND m.deployment_id=d.id)
  OR EXISTS(SELECT 1 FROM project_worker_pinned_targets p WHERE p.app_id=a.id AND p.deployment_id=d.id)
@@ -86949,6 +87176,7 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM static_egress_addresses AS inventory
     WHERE inventory.account_id = $1::uuid AND inventory.ip = $2::inet
+      AND inventory.kind = 'app'
 )
 `
 
@@ -97172,7 +97400,11 @@ func (q *Queries) ReadProfileAlertState(ctx context.Context, db DBTX, arg ReadPr
 
 const readProjectCanaryRouting = `-- name: ReadProjectCanaryRouting :one
 SELECT c.account_id, c.project_id, c.attempt_id, c.policy, c.status, c.worker_app_id, c.created_at FROM apps a JOIN project_release_canaries c ON c.project_id=a.project_id AND c.account_id=a.account_id
-WHERE a.id=$1::uuid AND c.status IN ('running','needs_operator') ORDER BY (c.status='running') DESC,c.created_at DESC LIMIT 1
+WHERE a.id=$1::uuid AND c.status IN ('running','needs_operator')
+  AND NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
+ORDER BY (c.status='running') DESC,c.created_at DESC LIMIT 1
 `
 
 func (q *Queries) ReadProjectCanaryRouting(ctx context.Context, db DBTX, appID pgtype.UUID) (ProjectReleaseCanary, error) {
@@ -99278,7 +99510,13 @@ const readProjectEnvironmentCloneProductionValueScope = `-- name: ReadProjectEnv
 SELECT coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = $1::uuid
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = $2::uuid AND pending.project_id = $1::uuid
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = $2::uuid
@@ -99500,9 +99738,11 @@ func (q *Queries) ReadProjectEnvironmentCloneSecrets(ctx context.Context, db DBT
 
 const readProjectEnvironmentCloneSelectedArtifact = `-- name: ReadProjectEnvironmentCloneSelectedArtifact :one
 SELECT (to_jsonb(d) || jsonb_build_object('secret_reload_signal_known', d.secret_reload_signal IS NOT NULL))::jsonb AS artifact
-FROM deployments d
+FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.app_id = $1::uuid AND d.status = 'live'
-  AND (CASE WHEN $2::text <> '' THEN d.id =
+  AND (CASE WHEN $2::text <> '' AND NOT ($3::text IN ('production', 'default') AND EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))) THEN d.id =
        (SELECT deployment_id FROM project_release_members WHERE release_id = nullif($2::text, '')::uuid AND app_id = d.app_id)
        ELSE d.scope = $3::text AND d.traffic_percent > 0 END)
 ORDER BY d.created_at DESC, d.id DESC LIMIT 1
@@ -100210,7 +100450,13 @@ WITH destination AS MATERIALIZED (
    ELSE coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = a.project_id
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = a.id
@@ -100235,6 +100481,22 @@ END)::text, '')::text
  ) AS w(app_id, account_id, org_id)
  JOIN apps a ON a.id=w.app_id AND a.account_id=w.account_id AND coalesce(a.org_id::text,'')=w.org_id
  WHERE a.project_id=$6::uuid AND a.status<>'deleted'
+ UNION ALL
+ -- A pending member outside the active release may still serve the legacy
+ -- default scope, so its databases there count beside the production ones.
+ SELECT a.id, 'default'
+ FROM ROWS FROM (
+    unnest($3::uuid[]), unnest($4::uuid[]), unnest($5::text[])
+ ) AS w(app_id, account_id, org_id)
+ JOIN apps a ON a.id=w.app_id AND a.account_id=w.account_id AND coalesce(a.org_id::text,'')=w.org_id
+ JOIN project_pending_members pending ON pending.app_id=a.id AND pending.project_id=a.project_id
+ WHERE a.project_id=$6::uuid AND a.status<>'deleted'
+   AND $1::text = 'production' AND $2::boolean
+   AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                   WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active
+                     AND included.app_id = a.id)
+   AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = a.id AND d.status = 'live'
+                     AND d.scope = 'production' AND d.traffic_percent > 0)
 ), bindings AS MATERIALIZED (
  SELECT a.app_id, b.scope, b.id AS binding_id, b.environment_key, b.state AS binding_state, b.database_id, b.database_account_id
  FROM destination a
@@ -100285,7 +100547,7 @@ END)::text, '')::text
    ) v
  ) r ON true
 )
-SELECT (SELECT count(*) FROM destination WHERE scope<>'')::bigint AS workload_count,
+SELECT (SELECT count(DISTINCT app_id) FROM destination WHERE scope<>'')::bigint AS workload_count,
  coalesce((SELECT jsonb_agg(jsonb_build_object(
     'app_id',app_id,'binding_id',binding_id,'database_id',database_id,
     'environment_key',environment_key,'state',binding_state) ORDER BY app_id,binding_id)
@@ -101450,6 +101712,8 @@ LEFT JOIN project_release_members member ON member.release_id = rs.id AND member
 WHERE a.id = $2::uuid AND a.status <> 'deleted' AND a.deleted_at IS NULL AND rs.environment_slug = $1::text
   AND (($3::uuid IS NULL AND rs.active)
        OR (rs.id = $3::uuid AND (rs.active OR rs.expires_at > now())))
+  AND (member.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 ORDER BY rs.created_at DESC LIMIT 2
 `
 
@@ -101537,6 +101801,9 @@ SELECT DISTINCT ON (a.id) a.id AS app_id, c.policy,
                  WHERE rs.project_id = a.project_id AND rs.environment_slug = 'production' AND rs.active), '')::text AS active_release_id
 FROM apps a JOIN project_release_canaries c ON c.project_id = a.project_id AND c.account_id = a.account_id
 WHERE a.id = ANY($1::uuid[]) AND c.status IN ('running', 'needs_operator')
+  AND NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
 ORDER BY a.id, (c.status = 'running') DESC, c.created_at DESC
 `
 
@@ -101690,6 +101957,8 @@ SELECT app_id, id, environment_slug, active, expires_at, deployment_id, target_l
     LEFT JOIN project_release_members member ON member.release_id = rs.id AND member.app_id = a.id
     WHERE a.id = ANY($2::uuid[]) AND a.status <> 'deleted' AND a.deleted_at IS NULL
       AND (rs.active OR rs.expires_at > now())
+      AND (member.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 ) ranked WHERE position <= $3::integer
 ORDER BY app_id, environment_slug, created_at DESC, id
 `
@@ -103364,6 +103633,13 @@ SELECT EXISTS (
     SELECT 1 FROM apps caller JOIN apps target ON target.project_id = caller.project_id
     JOIN project_release_sets rs ON rs.project_id = caller.project_id
     WHERE caller.id = $1::uuid AND target.id = $2::uuid AND rs.active
+      -- A pending member outside the production release is routed by its own weights.
+      AND NOT EXISTS (
+          SELECT 1 FROM project_pending_members pending
+          WHERE pending.project_id = caller.project_id AND pending.app_id IN (caller.id, target.id)
+            AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                            WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                              AND included.app_id = pending.app_id))
 )::boolean AS active
 `
 
@@ -109420,7 +109696,9 @@ func (q *Queries) ReleaseManagedPostgresComputeHold(ctx context.Context, db DBTX
 }
 
 const releaseManagedPostgresCutover = `-- name: ReleaseManagedPostgresCutover :execrows
-UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,last_error_code=$1::text,
+UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,
+attempt_count=CASE WHEN $1::text='credential_refused' AND last_error_code IS DISTINCT FROM 'credential_refused' THEN 1 ELSE attempt_count END,
+last_error_code=$1::text,
 retry_at=$2::timestamptz,updated_at=$3::timestamptz
 WHERE id=$4::text::uuid AND account_id=$5::text::uuid
 AND lease_token=$6::text AND lease_until>$3
@@ -109435,6 +109713,9 @@ type ReleaseManagedPostgresCutoverParams struct {
 	Token     string
 }
 
+// The first credential_refused after any other outcome restarts attempt_count
+// at 1, so while that code stands the count is of refusals in a row: a
+// database switch gives up after api.DatabaseSwitchCredentialRefusals of them.
 func (q *Queries) ReleaseManagedPostgresCutover(ctx context.Context, db DBTX, arg ReleaseManagedPostgresCutoverParams) (int64, error) {
 	result, err := db.Exec(ctx, releaseManagedPostgresCutover,
 		arg.Code,
@@ -113708,6 +113989,8 @@ LEFT JOIN project_release_members rm ON rm.release_id=rs.id AND rm.app_id=a.id
 WHERE a.id=$1::uuid AND a.status<>'deleted' AND rs.environment_slug=$2::text
 AND (($3::uuid IS NULL AND rs.active)
     OR (rs.id=$3::uuid AND (rs.active OR rs.expires_at>now())))
+AND (rm.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 `
 
 type ResolvePublicProjectReleaseParams struct {
@@ -113721,8 +114004,10 @@ type ResolvePublicProjectReleaseRow struct {
 	DeploymentID string
 }
 
-// Public release selectors retain their configured access window. Private
-// execution retention is resolved only through an owned operation/workload.
+// A project app added as a pending member that a production release does not
+// include resolves to no release: it serves its own weighted deployment
+// (ADR-20261219113705 amendment 4). ReadPublicRoutingRelease and
+// ReadPublicRoutingViewReleases apply the same rule.
 func (q *Queries) ResolvePublicProjectRelease(ctx context.Context, db DBTX, arg ResolvePublicProjectReleaseParams) (ResolvePublicProjectReleaseRow, error) {
 	row := db.QueryRow(ctx, resolvePublicProjectRelease, arg.AppID, arg.Scope, arg.ReleaseID)
 	var i ResolvePublicProjectReleaseRow
@@ -121081,7 +121366,7 @@ func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg
 
 const staticEgressAddressNodeIDs = `-- name: StaticEgressAddressNodeIDs :many
 SELECT node_id::text AS node_id FROM static_egress_addresses
-WHERE ip = $1::inet AND account_id = $2::uuid
+WHERE ip = $1::inet AND account_id = $2::uuid AND kind = 'app'
 `
 
 type StaticEgressAddressNodeIDsParams struct {
@@ -124801,14 +125086,16 @@ UPDATE static_egress_addresses
 SET node_id = $1::uuid,
     account_id = $2::uuid,
     note = $3::text,
+    kind = $4::text,
     updated_at = now()
-WHERE ip = $4::inet
+WHERE ip = $5::inet
 `
 
 type UpdateStaticEgressAddressParams struct {
 	NodeID    pgtype.UUID
 	AccountID pgtype.UUID
 	Note      string
+	Kind      string
 	Ip        netip.Addr
 }
 
@@ -124817,6 +125104,7 @@ func (q *Queries) UpdateStaticEgressAddress(ctx context.Context, db DBTX, arg Up
 		arg.NodeID,
 		arg.AccountID,
 		arg.Note,
+		arg.Kind,
 		arg.Ip,
 	)
 	if err != nil {

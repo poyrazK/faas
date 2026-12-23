@@ -70,6 +70,31 @@
       ]
     },
     {
+      "id": "agent-contexts",
+      "name": "Agent context packages",
+      "category": "runtime",
+      "description": "Version the instructions, knowledge, examples and skills an agent reads as packages with dependencies, and serve a pinned resolution to agents as an index, files and keyword search.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261218233807-agent-context-packages-inspector-evals",
+      "acceptance_test": "pkg/apid/agentcontexts/handler_test.go::TestHandlerLifecycle",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-context-bindings",
+        "/v1/agent-context-needs",
+        "/v1/agent-context-packages",
+        "/v1/agent-context-resolutions",
+        "/v1/agent-context-runs",
+        "/v1/agent-contexts"
+      ],
+      "cli": [
+        "agent-contexts"
+      ],
+      "consumers": [
+        "outboundd"
+      ]
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
@@ -89,6 +114,7 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
@@ -98,16 +124,20 @@
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
         "/v1/sandboxes",
-        "=/v1/sandboxes:batch_create"
+        "=/v1/sandboxes:batch_create",
+        "/v1/sandbox-job-definitions",
+        "/v1/sandbox-pipelines",
+        "/dashboard/agent-mcp"
       ],
       "cli": [
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-sdk",
         "sandbox-sessions",
-        "sandbox-templates",
-        "sandbox-egress-policy"
+        "sandbox-templates"
       ],
       "consumers": [
         "schedd"
@@ -177,7 +207,11 @@
         "/v1/apps/{}/ai-deployments",
         "/v1/outbound/integrations/{}/ai",
         "/v1/outbound/integrations/{}/ai-quality-alerts",
-        "/v1/outbound/integrations/{}/ai-traces"
+        "/v1/outbound/integrations/{}/ai-traces",
+        "/v1/apps/{}/ai-development",
+        "/v1/apps/{}/ai-rollouts",
+        "/v1/apps/{}/ai-task-studies",
+        "/v1/outbound/integrations/{}/ai-customer-limits"
       ],
       "cli": [
         "ai"
@@ -433,7 +467,12 @@
         "/v1/apps/{}/consumer-signups",
         "/v1/apps/{}/rate-cards",
         "/v1/consumer-billing",
-        "/v1/consumer-signup"
+        "/v1/consumer-signup",
+        "/v1/apps/{}/consumer-credential-fields",
+        "/v1/apps/{}/consumer-email",
+        "/v1/consumer-credentials",
+        "/v1/consumer-email",
+        "/v1/consumer-team"
       ]
     },
     {
@@ -548,6 +587,9 @@
       ],
       "cli": [
         "auth"
+      ],
+      "settings": [
+        "app.managed_kind=auth"
       ]
     },
     {
@@ -654,11 +696,22 @@
         "/v1/apps/{}/release-performance-snapshots/{}",
         "/v1/deployments/{}/retry",
         "/v1/deployments/{}/stages",
-        "/v1/deployments/{}/url"
+        "/v1/deployments/{}/url",
+        "/dashboard/apps/{}/deployment-check-policy",
+        "/v1/apps/{}/deployment-check-policy",
+        "/v1/apps/{}/environments/{}/stop",
+        "/v1/apps/{}/mcp-status",
+        "/v1/apps/{}/release-automation",
+        "/v1/apps/{}/replay-comparisons/{}/draft",
+        "/v1/apps/{}/replay-comparisons/{}/repair",
+        "/v1/deployments/{}/check-retries",
+        "/v1/deployments/{}/rebuilds",
+        "/v1/releases/rebuild-lookup"
       ],
       "cli": [
+        "app",
         "apps",
-        "app"
+        "release-stop"
       ]
     },
     {
@@ -1336,6 +1389,20 @@
       ]
     },
     {
+      "id": "customer-health",
+      "name": "Customer health score",
+      "category": "account",
+      "description": "Score each customer 0-100 every hour from usage, errors, issues, limits, margin and billing, with the reasons, and publish band changes and drops as events.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/health_score_test.go::TestScoreHealth",
+      "parent": "customer-360",
+      "routes": [
+        "/v1/platform-tenant-self/health"
+      ]
+    },
+    {
       "id": "customer-support",
       "name": "Customer support",
       "category": "account",
@@ -1406,7 +1473,8 @@
       "routes": [
         "/dashboard/apps/{}/data-api",
         "/v1/apps/{}/data-api",
-        "/v1/runtime/data-api"
+        "/v1/runtime/data-api",
+        "/v1/apps/{}/environments/{}/data-api/mcp"
       ],
       "cli": [
         "data-api"
@@ -1568,7 +1636,8 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_admin_obs_regression_test.go::TestObsRegressionFailedJob",
       "parent": "debug",
       "routes": [
-        "/v1/apps/{}/debug/regressions"
+        "/v1/apps/{}/debug/regressions",
+        "/v1/apps/{}/regression-incidents/{}/repair"
       ],
       "cli": [
         "debug regressions"
@@ -1804,6 +1873,26 @@
       ]
     },
     {
+      "id": "desktop-runs",
+      "name": "Desktop runs",
+      "category": "runtime",
+      "description": "Hand a desktop session a goal and let a hosted computer-use model work it with the account's Anthropic or OpenAI integration, with a limit on active runs per plan.",
+      "maturity": "beta",
+      "plans": [
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/desktop-runs",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
+      "parent": "agents",
+      "routes": [
+        "=/v1/sandboxes/{}/runs"
+      ],
+      "cli": [
+        "sandbox-desktop run"
+      ]
+    },
+    {
       "id": "dev-bridge",
       "name": "Gregale Dev Bridge",
       "category": "delivery",
@@ -1852,29 +1941,18 @@
       "name": "Disposable isolated runs",
       "category": "runtime",
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "https://gregale.dev/docs/executions",
+      "docs_url": "/docs/executions",
       "operator_flag": "FAAS_EXECUTION_API_ENABLED",
       "acceptance_test": "pkg/apid/apidserver/handlers_executions_test.go::TestCreateExecutionSealsPayloadAndReturnsQueuedProjection",
       "routes": [
-        "/dashboard/run-pipelines",
-        "/v1/apps/{}/run-artifact-deliveries",
         "/v1/execution-artifact-grants",
-        "/v1/execution-environments",
-        "/v1/execution-files",
-        "/v1/execution-pipelines",
-        "/v1/executions",
-        "/v1/run-controls",
-        "/v1/run-history",
-        "/v1/run-tasks",
-        "/v2/execution-pipelines",
-        "/v2/execution-workflows",
-        "/v2/executions"
+        "/v1/executions"
       ],
       "cli": [
         "run",
@@ -1900,7 +1978,8 @@
         "/acceptable-use",
         "/docs",
         "/privacy",
-        "/terms"
+        "/terms",
+        "=/v1/analytics/organic"
       ]
     },
     {
@@ -2377,6 +2456,7 @@
       "description": "Branch a project environment in one step: configuration is copied and each workload reuses the parent's build, activating on its first request.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
@@ -2745,9 +2825,14 @@
       "id": "feature-flags",
       "name": "Customer-aware feature flags",
       "category": "delivery",
-      "description": "Release deployed application behavior to selected platform customers with sticky rollout, decision explanations, and request cohort evidence.",
-      "maturity": "internal",
-      "plans": [],
+      "description": "Release deployed application behavior to selected customers without a deployment: boolean and variant flags, customer, user and attribute targeting, staged rollouts, a kill switch, edge routing and experiments, with Node, Python and Go runtime SDKs.",
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/flags",
       "operator_flag": "FAAS_FLAGS_ENABLED",
       "acceptance_test": "cmd/e2e/feature_flags_native_restore_metal_test.go::TestFeatureFlagsNativeParkRestoreMetal",
@@ -2789,8 +2874,13 @@
       "name": "Flag customers",
       "category": "delivery",
       "description": "Register the customers that feature flag rules and experiments target: create tenants, give them API consumer keys and require a verified customer on an app.",
-      "maturity": "internal",
-      "plans": [],
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/flags",
       "acceptance_test": "pkg/apid/apidserver/capability_gate_test.go::TestFlagCustomersFollowFeatureFlags",
       "parent": "feature-flags",
@@ -2829,9 +2919,14 @@
       "name": "Flag notifications",
       "category": "delivery",
       "description": "Send experiment decisions and problems, a weekly digest of flags that need a decision and flag expiries to notification channels.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261125085913-flag-notifications",
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/flags#get-notified-about-experiments-and-stale-flags",
       "acceptance_test": "pkg/flagnotify/flagnotify_test.go::TestRunner",
       "parent": "feature-flags",
       "routes": [
@@ -4291,6 +4386,7 @@
       "core": true,
       "routes": [
         "/v1/capabilities",
+        "=/v1/executions/capabilities",
         "/v1/openapi.json",
         "/v1/openapi.yaml"
       ]
@@ -4637,7 +4733,8 @@
         "/v1/apps/{}/webhooks/{}/deliveries",
         "/v1/apps/{}/webhooks/{}/health",
         "/v1/apps/{}/webhooks/{}/rotate-secret",
-        "=/v1/apps/{}/webhooks/{}/data-change-test"
+        "=/v1/apps/{}/webhooks/{}/data-change-test",
+        "/v1/apps/{}/webhooks/{}/rollout-outcomes"
       ],
       "cli": [
         "webhooks"
@@ -4684,10 +4781,17 @@
       "routes": [
         "/v1/account/platform-tenant-billing-policy",
         "/v1/account/platform-tenant-overdue-holds",
+        "/v1/account/platform-tenant-features",
         "/v1/account/platform-tenant-plans",
         "/v1/account/platform-tenants",
+        "/v1/apps/{}/tenant-feature-routes",
         "/v1/platform-tenant-self",
-        "=/v1/account/platform-tenants/apply"
+        "=/v1/account/platform-tenants/apply",
+        "=/v1/platform-tenant-upgrade",
+        "=/v1/platform-tenant-upgrade.css",
+        "=/v1/platform-tenant-upgrade.js",
+        "/v1/platform-tenant-upgrade/plan-changes",
+        "/v1/platform-tenant-upgrade/plans"
       ],
       "cli": [
         "platform-tenants"
@@ -4927,7 +5031,11 @@
         "/v1/previews/request-evidence",
         "/v1/previews/request-comparison",
         "/v1/previews/request-comparison/staged",
-        "/v1/unfinished"
+        "/v1/unfinished",
+        "/dashboard/apps/{}/preview-production",
+        "/dashboard/apps/{}/preview-request-comparisons",
+        "/dashboard/apps/{}/preview-requests",
+        "/v1/preview-review"
       ],
       "cli": [
         "preview",
@@ -5020,9 +5128,13 @@
       "name": "Product analytics",
       "category": "observability",
       "description": "Keep raw track() events and serve event series, funnels, retention, cohorts and request breakdowns by a flag's served value.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261117084505-product-analytics-events-funnels-retention",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/flags#analyze-product-events",
       "acceptance_test": "pkg/apid/insights/insights_test.go::TestFunnelOrderWindowAndFlagBreakdown",
       "parent": "feature-flags",
       "routes": [
@@ -5239,7 +5351,8 @@
         "/v1/projects/{}/environments/{}/secrets",
         "/v1/projects/{}/exclusions",
         "/v1/projects/{}/release-secrets",
-        "/v1/projects/{}/rollbacks"
+        "/v1/projects/{}/rollbacks",
+        "=/v1/projects/{}/apps"
       ],
       "cli": [
         "projects",
@@ -6009,6 +6122,41 @@
       ]
     },
     {
+      "id": "run-extensions",
+      "name": "Run extensions",
+      "category": "runtime",
+      "description": "Stored run files, dependency environments, the five-minute class, versioned tasks, pipelines, run controls and durable output delivery for disposable runs.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/run-extensions",
+      "acceptance_test": "pkg/apid/apidserver/agent_pipeline_files_test.go::TestAgentPipelineFileInputs",
+      "parent": "disposable-runs",
+      "routes": [
+        "/dashboard/run-pipelines",
+        "/v1/apps/{}/run-artifact-deliveries",
+        "/v1/execution-environments",
+        "/v1/execution-files",
+        "/v1/execution-pipelines",
+        "/v1/run-controls",
+        "/v1/run-history",
+        "/v1/run-tasks",
+        "/v2/execution-pipelines",
+        "/v2/execution-workflows",
+        "/v2/executions"
+      ],
+      "cli": [
+        "run controls",
+        "run deliveries",
+        "run environments",
+        "run history",
+        "run tasks"
+      ]
+    },
+    {
       "id": "runtime-binary",
       "name": "Static binary runtime",
       "category": "runtime",
@@ -6121,13 +6269,36 @@
       ]
     },
     {
+      "id": "sandbox-tools",
+      "name": "Sandbox tools",
+      "category": "runtime",
+      "description": "Publish a sandbox session's disk as a versioned tool other agents call, with JSON in and out and nothing running between calls. Needs apid's FAAS_SANDBOX_TOOLS and FAAS_SANDBOX_CHECKPOINTS switches as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261218142233-sandbox-session-tools",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
+      "parent": "agents",
+      "routes": [
+        "/v1/sandbox-tools",
+        "/v1/sandbox-tools-granted",
+        "/v1/sandbox-tool-statements"
+      ],
+      "cli": [
+        "sandbox-tools"
+      ]
+    },
+    {
       "id": "saved-insights",
       "name": "Saved insights",
       "category": "observability",
       "description": "Save analytics queries per environment, run and export them as CSV or JSON, and send their value to notification channels as daily or weekly digests and threshold alerts.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261122190000-saved-insights",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/flags#save-share-and-export-an-insight",
       "acceptance_test": "pkg/apid/insights/saved_test.go::TestRunSavedValues",
       "parent": "product-analytics",
       "routes": [
@@ -6213,6 +6384,28 @@
       "docs_url": "/docs/sdks",
       "acceptance_test": "sdk/go/preview/application_standard_assignments_test.go::TestApplicationStandardSDKAssignmentInventory",
       "always_on": true
+    },
+    {
+      "id": "secret-sync",
+      "name": "Secret sync",
+      "category": "runtime",
+      "description": "Keep app secrets in step with a Doppler config: changes, additions and removals apply on their own.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/secrets",
+      "acceptance_test": "pkg/apid/secretsync/runner_test.go::TestRunnerMirrorsTheSource",
+      "parent": "secrets",
+      "routes": [
+        "/v1/secret-syncs",
+        "/v1/orgs/{}/secret-syncs"
+      ],
+      "cli": [
+        "env sync"
+      ]
     },
     {
       "id": "secrets",
@@ -7079,7 +7272,8 @@
         "=/v1/jobs/{}",
         "/v1/jobs/{}/occurrences",
         "/v1/jobs/{}/registry-credentials",
-        "/v1/jobs/{}/runs"
+        "/v1/jobs/{}/runs",
+        "/v1/apps/{}/session-agents"
       ]
     },
     {

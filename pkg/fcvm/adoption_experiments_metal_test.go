@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -408,6 +409,9 @@ func adoptionRestartKeepsTheGuest(t *testing.T, evictBase bool, bootEnv, success
 	if result["adopted"] != true || result["same_pid"] != true || result["api_after_adoption"] != "Running" || result["destroyed"] != true {
 		t.Fatalf("restart did not keep and then cleanly tear down the guest: %v", result)
 	}
+	if result["channel_reply"] != instance {
+		t.Fatalf("a receiver registered after adoption does not serve the adopted guest: %v", result["channel_reply"])
+	}
 	adopted = true
 	if unix.PidfdSendSignal(pidfd, 0, nil, 0) == nil {
 		t.Fatal("guest still running after the successor's destroy")
@@ -475,6 +479,7 @@ func adoptionExperimentAdoptRole(t *testing.T, dir string) {
 	if mnt, err := resourceMountNamespace(); err == nil {
 		res["successor_mnt_ns_differs"] = mnt.Namespace != g.OldMntNS
 	}
+	res["channel_reply"] = adoptionExperimentChannel(ctx, m, vmm, g.Instance, rep.Verdicts)
 	if err := m.Destroy(ctx, g.Instance); err != nil {
 		res["destroy_error"] = err.Error()
 		return
@@ -483,6 +488,32 @@ func adoptionExperimentAdoptRole(t *testing.T, dir string) {
 	if _, ok, err := journal.lookup(g.Instance); err == nil {
 		res["record_retired"] = !ok
 	}
+}
+
+// adoptionExperimentChannel registers a guest receiver after adoption, as
+// vmmd does, opens the adopted guests' channels and returns what the guest's
+// socket answers.
+func adoptionExperimentChannel(ctx context.Context, m *Manager, vmm *JailerVMM, instance string, verdicts []AdoptionVerdict) string {
+	if err := vmm.RegisterGuestVsockStreamHandler(VsockWorkloadIdentityHostPort, func(instance string, conn net.Conn) (string, error) {
+		_, err := io.WriteString(conn, instance)
+		return "write", err
+	}); err != nil {
+		return "register: " + err.Error()
+	}
+	if opened, refused, err := m.OpenAdoptedGuestChannels(ctx, verdicts); err != nil || opened != 1 || refused != 0 {
+		return fmt.Sprintf("opened %d, refused %d: %v", opened, refused, err)
+	}
+	conn, err := net.Dial("unix", vmm.guestVsockUDSSock(instance, VsockWorkloadIdentityHostPort))
+	if err != nil {
+		return "dial: " + err.Error()
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	reply, err := io.ReadAll(conn)
+	if err != nil {
+		return "read: " + err.Error()
+	}
+	return string(reply)
 }
 
 func adoptionExperimentFDStore(t *testing.T, dir string) {

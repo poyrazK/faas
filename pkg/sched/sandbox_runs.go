@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +63,10 @@ type SandboxAdmission struct {
 	// Network is the session's network mode (ADR-20261027090013 §6); empty
 	// is none, what an agentd from before network modes sends.
 	Network string
+	// StaticEgress is "shared" or "dedicated" when the session leaves from a
+	// static address (ADR-20261220090000 §3): it runs only on the nodes
+	// holding that address.
+	StaticEgress string
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
@@ -86,6 +92,9 @@ type SandboxAdmission struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -221,6 +230,27 @@ type SandboxResume struct {
 	Fork bool
 	// ForkedFrom is the fork's source session, which its guest learns.
 	ForkedFrom string
+	// DiskOnly boots the capture's disk without its memory
+	// (ADR-20261218142233 §5).
+	DiskOnly bool
+	// WarmNodeIDs recently started sessions from the same checkpoint: their
+	// node caches likely hold the capture, so placement prefers them too
+	// (ADR-20261218142233 §8). Ignored with RequireNode.
+	WarmNodeIDs []string
+}
+
+// preferredNodes are the nodes whose cache likely holds the capture: its
+// own node and, unless the resume must run there, the warm nodes.
+func (r *SandboxResume) preferredNodes() []string {
+	nodes := []string{r.NodeID}
+	if !r.RequireNode {
+		for _, n := range r.WarmNodeIDs {
+			if n != "" && !slices.Contains(nodes, n) {
+				nodes = append(nodes, n)
+			}
+		}
+	}
+	return nodes
 }
 
 // SandboxForked is vmmd's answer to a fork: the published fork capture of
@@ -449,6 +479,10 @@ type SandboxSpec struct {
 	// credentials (ADR-20261208174206 §6).
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// DedicatedEgressIP is the account's dedicated egress address on the
+	// session's node (ADR-20261220090000 §5); invalid for every other
+	// session.
+	DedicatedEgressIP netip.Addr
 	// Locale is the browser's locale, timezone and location
 	// (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -458,6 +492,9 @@ type SandboxSpec struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -481,6 +518,8 @@ type SandboxSpec struct {
 	SessionCapture bool
 	// ForkedFrom is the source of a fork restored from its fork capture.
 	ForkedFrom string
+	// DiskOnly boots that capture's disk without its memory.
+	DiskOnly bool
 	// Volume is the session's workspace volume.
 	Volume SandboxVolume
 	// NamedVolumes are the session's named volumes.
@@ -781,7 +820,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		// the shared store (ADR-20261122132055 §2). A draining node still
 		// holds a node-only capture while it uploads: the resume waits for
 		// the upload rather than cold-booting (§7).
-		req.PreferredNodeIDs = []string{a.Resume.NodeID}
+		req.PreferredNodeIDs = a.Resume.preferredNodes()
 		if a.Resume.RequireNode && a.Resume.Fork {
 			if _, active := r.poolNodeState(ctx, a.Resume.NodeID); !active {
 				// A fork pinned to its capture's node has no capture
@@ -808,6 +847,10 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 	}
 	r.placeVolume(ctx, &a, &req)
+	dedicated, err := r.placeStaticEgress(ctx, &a, &req)
+	if err != nil {
+		return err
+	}
 	placement, release, err := r.admit(ctx, req)
 	if err != nil {
 		return err
@@ -842,20 +885,25 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a)}
+		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a),
+		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
 		if a.Resume.Fork {
-			spec.ForkedFrom = a.Resume.ForkedFrom
+			spec.ForkedFrom, spec.DiskOnly = a.Resume.ForkedFrom, a.Resume.DiskOnly
 		}
 		// A resumed session is never a warm capture's proof, and its capture
 		// is not the warm cache's to drop.
 		return r.runResumedSandbox(ctx, router, placement, spec, hooks, control)
 	}
 	shape := r.sandboxShape(placement.NodeID, spec)
-	if !a.PinnedTemplateBuild {
-		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+	// A warm snapshot has no volume drives, so vmmd cold-boots a session
+	// with one whatever snapshot it is given. Offering it the shape's
+	// snapshot would read that cold boot as a failed restore and drop a
+	// good snapshot for every other session.
+	if !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0 {
+		spec.Snapshot = r.useSandboxSnapshot(ctx, shape, spec)
 	}
 	var method string
 	booted := hooks.Booted
@@ -868,14 +916,14 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	err = r.runSandboxWatched(ctx, router, placement.NodeID, spec, hooks, control)
 	if spec.Snapshot != nil && method != "" && method != vmmdpb.WakeMethod_WAKE_RESTORE.String() {
-		r.dropSandboxSnapshot(shape, spec.Snapshot)
+		r.dropSandboxSnapshot(ctx, shape, spec.Snapshot)
 	}
 	if err != nil {
 		return fmt.Errorf("sched: sandbox %s on node %s: %w", a.SandboxID, placement.NodeID, err)
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
 	// its capture runs under the session's reservation, which it releases.
-	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
+	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(ctx, shape, spec) {
 		capturing = true
 		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, shape, release)
 	}
@@ -1044,15 +1092,17 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
 		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
+		DedicatedEgressIp:    addrString(spec.DedicatedEgressIP),
 		Locale:               sandboxLocaleToVMMProto(spec.Locale),
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
+		BrowserPaymentFrames: spec.Browser && spec.PaymentFrames,
 		BrowserDialogs:       sandboxDialogsForVMM(spec),
 		BrowserRequestRules:  sandboxRequestRulesForVMM(spec),
 		Docker:               spec.Docker,
 		Task:                 sandboxTaskToProto(spec.Task),
 		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
-		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
+		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
 		VolumeSourceSandboxId: spec.Volume.SourceSandboxID,

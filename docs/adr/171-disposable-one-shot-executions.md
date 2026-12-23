@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -58,7 +58,8 @@ native-recovery summary with `bare_metal_host=false` when the reviewed plan
 names that exception (`evidence_policy: "preview-virtualized"`) and the
 capability is `preview`; the check result records the exception. Beta or GA
 requires bare-metal evidence (`bare_metal_host=true`) from a production-class
-host, for example a drained compute node.
+host, for example a drained compute node. (Amendment 10 replaces this for the
+code-runs beta; it still holds for GA.)
 
 What nested KVM does not prove, and is therefore a known preview risk: timing
 and restore latency on production CPUs, CPU-template compatibility across the
@@ -224,3 +225,157 @@ This replaces amendment 4's "templates cover node24 only".
 3. **Not covered.** A template is captured before any interpreter starts, so
    it does not shorten interpreter startup, which is billed wall time
    (python312 about 340 ms at 1000 millicores). Other shapes still cold boot.
+
+## Amendment 6 (2026-12-20): a Run records its start path
+
+Whether a Run restored from a template or cold booted was visible only in
+schedd's `schedd_execution_restore_seconds{path}` histogram. The journey
+suite is black-box, so it passed either way: amendment 5 found that no
+default Run had ever restored from a template, and no test had noticed.
+
+**Decision (owner, 2026-12-20).** The Run receipt says how its VM started.
+
+1. **Field.** `ExecutionResponse.start_path` is `template` or `cold_boot`
+   (`api.ExecutionStartPath`), absent until the Run is running and on Runs
+   that never started. It is the same value the histogram's `path` label
+   counts: the claim resolver attached a template snapshot, or none.
+2. **Storage.** `executions.start_path` (nullable, CHECK), written by schedd
+   in the same compare-and-set that marks the Run running
+   (`MarkExecutionRunningVia`). Rows started by an older schedd stay null, and
+   an older apid ignores the column.
+3. **Not a promise.** A template only starts a Run sooner; cold boot stays the
+   fallback (ADR-005) and any Run may take it. The field explains start time
+   and carries no billing meaning.
+4. **Journey.** `TestDisposableCodeRuns` requires a default-shape Run in each
+   runtime to report `template`, retrying while a node captures its template,
+   and skips the check on a target that predates the field.
+
+## Amendment 7 (2026-12-21): a node's templates follow the base its vmmd boots
+
+schedd keyed template identity, for capture and for every Run's claim, by
+the runtime base's fleet-wide current producer
+(`base_image_producer_current`). That row names whichever node's imaged
+published or reused the base last. Each node's vmmd boots the base its own
+release pins (`FAAS_DEPLOY_BASE_REF_<RUNTIME>`, ADR-20261026181418), and the
+base embeds that release's guest-init. On production on 2026-12-21, with
+bhs-2 on rc.416 and bhs-3 on rc.415, the row named one node's node24 base:
+every minute the other node's capture failed vmmd's backing check
+(`snapshot backing images changed`), and its default Runs cold booted. The
+failing node swapped whenever the other imaged restarted. A phased rollout
+leaves the fleet mixed for hours.
+
+**Decision (owner, 2026-12-21).** A node's templates and claims use the base
+that node's vmmd boots.
+
+1. **RPC.** vmmd's `DescribeExecutionBase(base_key)` (schedd-only) adopts the
+   configured base generation as a code-run boot does, and returns the content
+   digest of the base file it attaches and the guest-init digest from the
+   base's digest sidecar.
+2. **schedd.** The standard-profile artifact catalog asks its own node's vmmd
+   and uses that answer for `BaseImageDigest` and `GuestExecutorDigest`; the
+   base, layer and kernel keys still come from the catalog. Answers, failures
+   included, are cached for 30 s, and one call waits at most 5 s.
+3. **Fallback.** When vmmd cannot answer (a release before this amendment, a
+   base not adopted yet, a malformed reply), the current producer's identity
+   stands, as before: capture may fail the backing check and Runs cold boot.
+   A Run never fails because its node could not name its base.
+4. **Unchanged.** vmmd's backing check at capture and restore still guards
+   every template (ADR-510); this changes only which identity schedd asks for.
+   Environment and non-standard-profile Runs keep their own pins.
+
+## Amendment 8 (2026-12-22): node concurrency, billing interrupted runs, unavailable profiles
+
+An end-to-end test of production (rc.416, 2026-12-21) found three gaps that
+the journeys did not cover:
+
+- Each compute node ran one code run at a time: schedd's worker pool defaults
+  to 1 and nothing set it. Two nodes gave every customer together two slots,
+  while Scale is offered 20 concurrent runs. Six 3 s runs submitted together
+  queued for 0.2, 3.5 and 6.8 s, and runs with a 4 s timeout expired queued.
+- Timed-out runs and runs cancelled while running recorded 0 ms, so they were
+  not billed, against amendment 1. The guest reports usage only when it ends
+  by itself.
+- `GET /v1/executions/capabilities` offered `python-data-v1`, but no node
+  stages its base, so every such run failed with `restore_failed`.
+
+**Decision.**
+
+1. **Concurrency.** `faas_code_runs_concurrency` (default 16) sets each
+   node's workers, 32 across two nodes. Idle workers take turns polling the
+   queue, so the pool size does not multiply the database's idle query rate.
+2. **Admission.** A run reserves its memory plus the VM overhead, its vCPUs
+   and its CPU quota in the node ledger (`KindExecution`) from before restore
+   until teardown, so invariant 2 covers code runs. They have no `instances`
+   row, so measured admission (ADR-909) charges the full reservation. A run
+   whose node has no memory free waits for it until its deadline.
+3. **Billing.** A run ended by its deadline or a cancellation bills from its
+   start until the deadline, the cancellation request or its last lease,
+   whichever came first. The time between a cancellation request and teardown
+   is not billed. A run whose scheduler died (`lease_expired`) bills nothing.
+4. **Profile.** `python-data-v1` is offered and admitted only with
+   `FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1` on apid. Requests for it, for the
+   extended class and for custom environments answer 501 `not_implemented`
+   while each is off, instead of failing later or reporting full capacity.
+
+## Amendment 9 (2026-12-22): runs report CPU time and peak memory
+
+Every production run recorded `cpu_time_ms` and `peak_memory_mb` as 0. The
+fields existed from the guest protocol to the ledger, but the guest executor
+filled only the wall time.
+
+**Decision.** The guest executor reports both from the interpreter's `wait4`
+resource usage, for every outcome the guest reports: success, program failure,
+output limit and out of memory. CPU time sums the interpreter and the
+subprocesses it waited for; peak memory is the largest single process.
+
+- They are measurements, not billing inputs. Runs still bill plan memory plus
+  overhead for each running second (amendment 1). `usage_minutes.cpu_usec` for
+  runs, a measurement on every workload, becomes nonzero.
+- A run ended by its deadline or a cancellation has no guest result, so both
+  stay 0.
+- Linux carries the launching process's peak over `exec`, so guest-init's own
+  peak is the least a run can report. A cgroup per run would remove that floor
+  and also count subprocesses left running, but `memory.peak` includes page
+  cache and the setup would add to every start.
+
+## Amendment 10 (2026-12-22): code runs reach beta; extensions stay preview
+
+**Decision.** `disposable-runs` becomes beta on Hobby, Pro and Scale and covers
+only what production serves: `/v1/executions`, artifact grants, `gregale run`
+and `gregale runs`. A new child capability, `run-extensions`, stays preview
+and owns what production keeps off: v2 admission (stored files, JSON Schema
+contracts, the five-minute class), dependency environments, versioned tasks,
+pipelines, run controls and history, and durable output delivery. Beta releases
+every route a capability owns to every entitled account, so without the split
+it would have advertised features that only answer errors.
+
+`docs/executions.md` is published. The extensions move to the unpublished
+`docs/run-extensions.md` and operator notes to `docs/ops/executions-operator-notes.md`.
+
+**Beta evidence (owner, 2026-12-22).** Amendment 1 required a bare-metal cohort
+for beta. The owner replaced that requirement, for this beta only, with:
+
+1. The `template-clones` cohort on the nested-KVM AWS test host, on source that
+   contains #9101, #9122 and #9138. Passed on 2026-12-22
+   ([evidence](../ops/evidence/20261222-run-template-clones-beta/README.md)).
+2. `TestDisposableCodeRuns` passing 15/15 on production, on a release that
+   contains those three changes. **Open.** On rc.417, which lacks #9138, it
+   passed 14/15. The owner merged the beta before this run: the first full
+   release after the merge carries both #9138 and the beta, and the journey is
+   checked on that release. If it does not pass, `disposable-runs` goes back to
+   preview until it does.
+
+Why: the acceptance runner refuses to start while any Gregale service or
+Firecracker process runs, so a bare-metal cohort means stopping a production
+node's services or renting a server. Production nodes are bare metal, so the
+journey runs the same path on the target hardware.
+
+**Accepted risk.** The journey is black-box. The cohort's internal checks
+(leakchecks, clone isolation, warm restore and OOM accounting) have run only
+under nested KVM, so the risks amendment 1 lists for the preview carry over to
+the beta. Cold boot stays the fallback.
+
+**Unchanged.** GA still requires `bare_metal_host=true`. Amendment 4's
+release-mode cohort still applies to the release that carries this change.
+`vmmd run-release preflight` still accepts `preview-virtualized` only for a
+preview; it gates native process recovery, which production keeps off.

@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -13,12 +14,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
+	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -33,7 +37,8 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
-		Log: s.log,
+		Log:         s.log,
+		StartStream: startSSEStream,
 	}
 	if pool != nil {
 		keys := agentpayload.Keys{
@@ -49,7 +54,16 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		}
 		s.agentSessions = &agentsessions.Store{Pool: pool}
 	}
+	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp}
+	if pool != nil {
+		s.agentContexts.Store = agentcontextstore.New(pool)
+		// ADR-20261218233807 §7.3: a suite may run a hosted agent.
+		s.agentContexts.SuiteAgent = h.SuiteAgent
+	}
 	s.configureAgentCallbacks(h)
+	s.configureObservations(h)
+	s.configureHostedApprovalInbox(h)
+	s.configureHostedMCP(pool, h)
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
@@ -93,6 +107,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		return submit.Submit(ctx, acct.ID, &principal, true, true, request)
 	}
 	h.TaskCallbacks, _ = s.store.(state.ExecutionTaskStore)
+	h.MCPConnections, _ = s.store.(agents.MCPConnectionCatalog)
 	h.TaskExecutions = s.store
 	h.TaskToolEnabled = s.executionTasksEnabled && s.executionAPIEnabled && s.executionV2Enabled
 	h.StartTask = func(ctx context.Context, acct state.Account, request api.InvokeExecutionTaskRequest, key string, callback *state.ExecutionTaskCallback) (state.Execution, bool, error) {
@@ -136,6 +151,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		}
 	}
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
+	// ADR-20261027090019 amendment 5: runs name contexts once every agent
+	// node attaches their drives.
+	h.RunContextsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunContexts, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -145,6 +163,15 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 			return false, err
 		}
 		return s.agentStepsAllowed(acct), nil
+	}
+	// ADR-20261027090016 amendment 4: a run's tool calls through the
+	// capability gateway, for accounts with the agents capability.
+	if runs, ok := h.Store.(agents.RunCallStore); ok {
+		h.RunCalls = runs
+	}
+	h.RunAccount = func(ctx context.Context, accountID string) (state.Account, bool) {
+		acct, err := s.store.AccountByID(ctx, accountID)
+		return acct, err == nil && s.agentStepsAllowed(acct)
 	}
 }
 
@@ -268,6 +295,12 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 	}
 }
 
+func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunEvents(w, r, acct)
+	}
+}
+
 // agentCallbackCallerRoute authenticates an issue or revoke request
 // (ADR-20261030125501 step 4). A JWT-shaped bearer is a gregale:agents
 // workload token from a live instance of an app, which reaches only that
@@ -277,7 +310,11 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 // misroutes a key.
 func (s *server) agentCallbackCallerRoute(next func(http.ResponseWriter, *http.Request, agents.CallbackCaller)) http.HandlerFunc {
 	keyed := s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		next(w, r, agents.CallbackCaller{Account: acct, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
+		keyID := ""
+		if p, ok := principalFrom(r); ok && p.Key != nil {
+			keyID = p.Key.ID
+		}
+		next(w, r, agents.CallbackCaller{Account: acct, KeyID: keyID, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
 			return s.authorizeCallbackEndpoint(r, acct, endpoint)
 		}, Issuer: func(endpoint state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
 			return s.callbackIssuer(r, acct, endpoint)
@@ -422,6 +459,28 @@ func (s *server) agentWebhookKey(w http.ResponseWriter, r *http.Request, caller 
 // bad one is refused as it is there; gregale_run requires one.
 func (s *server) agentToolInvokeRoute() http.HandlerFunc {
 	credentialed := s.agentCallbackCallerRoute(func(w http.ResponseWriter, r *http.Request, caller agents.CallbackCaller) {
+		caller.Observe = s.observationAccess(r, caller)
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && (s.agentAPI.Observations.InfrastructureEnabled || s.agentAPI.Observations.CostsEnabled) {
+			caller.Inventory = s.agentInventoryAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.PostgresEnabled {
+			caller.Postgres = s.agentPostgresAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations.StorageReady() {
+			caller.Storage = s.agentStorageAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.JobsEnabled {
+			caller.Jobs = s.hostedJobsAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.StoredWorkflowsEnabled {
+			caller.Workflows = s.agentWorkflowAccess(r, caller)
+		}
+		if h := s.agentAPI; h != nil {
+			o := h.Observations
+			if h.ApprovalInbox != nil || o != nil && (o.RecoveryEnabled || o.Changes != nil || o.PostgresMigrations || o.StorageWrites || o.JobRunsEnabled || o.WorkflowResumeEnabled) {
+				caller.Production = s.agentProductionAccess(r, caller)
+			}
+		}
 		s.invokeAgentTool(w, r, &caller)
 	})
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -447,6 +506,69 @@ func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	if s.agentAPI != nil {
 		s.agentAPI.RunRunCallbacks(ctx)
 	}
+}
+
+// agentRunToolRoute guards a host-to-host route of the capability gateway.
+// The run's lease is the credential, so a caller that is not the gateway
+// only ever sees 404s: off the host those are rate limited per address, as
+// the invoke route's are, so the route cannot be used to guess leases or
+// to load the database. The gateway on this host, which connects directly
+// over loopback, is not limited: a run that ended and a name apid does not
+// know are ordinary 404s for it, and they must not lock every run out.
+func (s *server) agentRunToolRoute(next http.HandlerFunc) http.Handler {
+	limited := middleware.AuthLimit(middleware.AuthLimitConfig{
+		Log:           s.log,
+		Window:        time.Minute,
+		MaxFailures:   api.AgentCallbackFailuresPerIPPerMinute,
+		CountStatuses: []int{http.StatusNotFound},
+	})(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if directLoopback(r) {
+			next(w, r)
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
+}
+
+// directLoopback reports whether r came straight from this host: its
+// connection is from loopback and it carries no forwarding header. A
+// request a local proxy relays is not direct, whatever address the
+// rate limiter would derive for it.
+func directLoopback(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if len(r.Header.Values(h)) > 0 {
+			return false
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// agentRunToolCall serves the capability gateway's request to admit one
+// tool call of an agent run (ADR-20261027090016 amendment 4). It carries no
+// account credential: the handler checks the run's lease.
+func (s *server) agentRunToolCall(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.RunCall(w, r)
+}
+
+// agentRunScreenshot serves the capability gateway the screenshot an
+// action of a run's gregale_desktop session kept. Like agentRunToolCall it
+// carries no account credential: the handler checks the run's lease.
+func (s *server) agentRunScreenshot(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.RunScreenshot(w, r)
 }
 
 func (s *server) closeAgentToolThread(w http.ResponseWriter, r *http.Request) {
@@ -500,4 +622,56 @@ func (s *server) deliverGitHubSubscriptions(ctx context.Context, accountID, deli
 		return nil
 	}
 	return s.agentAPI.DeliverGitHubEvent(ctx, accountID, deliveryID, event)
+}
+
+// agentContextRoute adapts an agent context handler method to an account
+// route. Without a configured handler it answers 503 through a nil Store.
+func (s *server) agentContextRoute(fn func(*agentcontextsapi.Handler, http.ResponseWriter, *http.Request, state.Account)) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		h := s.agentContexts
+		if h == nil {
+			h = &agentcontextsapi.Handler{Log: s.log}
+		}
+		fn(h, w, r, acct)
+	}
+}
+
+// Resolve resource-scoped results under the resolving key's app authority.
+// The owning live workload is the designated recipient of the original call.
+func (s *server) agentInboxAccess(r *http.Request, caller agents.CallbackCaller) func(context.Context, state.AgentInboxAccess) error {
+	return func(ctx context.Context, access state.AgentInboxAccess) error {
+		switch access.Scope {
+		case api.ScopeDataRead, api.ScopeManagedPostgresRead:
+			if caller.AppID != "" {
+				return nil
+			}
+			p, ok := principalFrom(r)
+			if !ok || p.Key != nil && !httpkit.APIKeyCarriesScope(*p.Key, api.ScopeAdmin) &&
+				!httpkit.APIKeyCarriesScope(*p.Key, access.Scope) {
+				return state.ErrNotFound
+			}
+			if access.AppID != "" {
+				return s.authorizeInboxSourceApp(r.WithContext(ctx), caller, access.AppID)
+			}
+			return nil // Legacy protected PostgreSQL results carry no source app.
+		case api.ScopeStorageRead:
+			return s.authorizeAgentDownloadLink(r.WithContext(ctx), caller, access)
+		default:
+			return state.ErrNotFound
+		}
+	}
+}
+
+func (s *server) authorizeInboxSourceApp(r *http.Request, c agents.CallbackCaller, appID string) error {
+	app, err := s.store.AppByID(r.Context(), appID)
+	if err != nil {
+		return err
+	}
+	if problem := s.authorizeNamedApp(r, c.Account, app); problem != nil {
+		if problem.Status < 500 {
+			return state.ErrNotFound
+		}
+		return problem
+	}
+	return nil
 }
