@@ -140,7 +140,7 @@ func (m *management) awaitCodeRun(ctx context.Context, run api.ExecutionResponse
 		}
 		run = current
 	}
-	return projectCodeRun(run), nil
+	return projectCodeRun(run), nil //nolint:nilerr // a failed read after admission answers with the pending run (see above)
 }
 
 func projectCodeRun(run api.ExecutionResponse) codeRunView {
