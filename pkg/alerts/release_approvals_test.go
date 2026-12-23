@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,7 +33,7 @@ func TestEvaluator_DeliversReleaseApprovalEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +72,7 @@ func TestEvaluator_DeliversReleaseApprovalEvents(t *testing.T) {
 	clock := now
 	channels := &recordingChannels{fail: map[string]error{"email": errors.New("mailbox full")}}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return ident }, Channels: channels,
+		Store: store, Identity: func() *agekey.Identity { return ident }, Channels: channels,
 		Now: func() time.Time { return clock }, Log: discardLog(),
 	})
 	stats, err := ev.RunOnce(ctx)

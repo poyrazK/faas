@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -34,7 +34,7 @@ import (
 // skipped native evidence. The runner supplies a private copy of a real Node
 // base patched with this source tree's guest-init; it never changes host bases.
 type runFixture struct {
-	webhookRecipient  *age.X25519Recipient
+	webhookRecipient  *agekey.Recipient
 	h                 *e2etest.Harness
 	client            *api.Client
 	accountID         string
@@ -143,11 +143,11 @@ func startRunFixtureWithServices(t *testing.T, templates bool, apidEnv []string,
 			t.Fatal(err)
 		}
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	fleetIdentity, err := age.GenerateX25519Identity()
+	fleetIdentity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,6 +338,11 @@ func stageRunFile(t *testing.T, source, target string) string {
 
 func stageRunLayer(t *testing.T, path, skeleton string) {
 	t.Helper()
+	stageRunLayerProfile(t, path, skeleton, api.ExecutionProfileStandard)
+}
+
+func stageRunLayerProfile(t *testing.T, path, skeleton string, profile api.ExecutionProfile) {
+	t.Helper()
 	marker := filepath.Join(skeleton, "upper", "etc", "faas", "execution.json")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
@@ -352,7 +357,7 @@ func stageRunLayer(t *testing.T, path, skeleton string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(marker, []byte(`{"kind":"execution","version":1,"profile":"standard"}`), 0o644); err != nil {
+	if err := os.WriteFile(marker, []byte(`{"kind":"execution","version":1,"profile":"`+string(profile)+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, command := range [][]string{{"truncate", "-s", "64M", path}, {"mkfs.ext4", "-q", "-O", "^has_journal", "-d", skeleton, "-L", "run-layer", "-F", path}} {

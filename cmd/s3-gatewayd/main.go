@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/daemonunit"
@@ -268,7 +268,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 // loadIdentities loads the fleet and host identities. With the storage
 // domain staged an unset path loads none: the seal_domains role unsets it
 // when it contracts the domain (ADR 20261022111812, step 4).
-func loadIdentities(getenv func(string) string, domainStaged bool) ([]*age.X25519Identity, error) {
+func loadIdentities(getenv func(string) string, domainStaged bool) ([]*agekey.Identity, error) {
 	currentPath := getenv("FAAS_HOST_AGE_IDENTITY_PATH")
 	if currentPath == "" {
 		if domainStaged {

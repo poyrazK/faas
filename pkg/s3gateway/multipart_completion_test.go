@@ -162,6 +162,56 @@ func TestGatewayConditionalMultipartRetryDoesNotRelistParts(t *testing.T) {
 	}
 }
 
+// A client that rebuilds its part list may drop or add the quotes around an
+// ETag. The first completion ignores them, so a retry has to as well.
+func TestGatewayMultipartRetryIgnoresETagQuotes(t *testing.T) {
+	c := api.ObjectWriteConditions{IfNoneMatch: "*"}
+	withETag := func(id, etag string) *awss3.CompleteMultipartUploadInput {
+		input := conditionalCompleteInput(id, c)
+		input.MultipartUpload.Parts[0].ETag = aws.String(etag)
+		return input
+	}
+	for _, test := range []struct{ name, first, retry string }{
+		{"quotes dropped", `"part"`, "part"},
+		{"quotes added", "part", `"part"`},
+	} {
+		t.Run(test.name+" after completion", func(t *testing.T) {
+			client, _, _, p, id := newConditionalGatewaySDK(t)
+			first, err := client.CompleteMultipartUpload(t.Context(), withETag(id, test.first))
+			if err != nil {
+				t.Fatal(err)
+			}
+			retry, err := client.CompleteMultipartUpload(t.Context(), withETag(id, test.retry))
+			if err != nil {
+				t.Fatal("retry of the same parts failed", err)
+			}
+			if aws.ToString(first.ETag) != aws.ToString(retry.ETag) || len(p.conditions) != 1 {
+				t.Fatal("retry changed the result or repeated the write", aws.ToString(first.ETag), aws.ToString(retry.ETag), p.conditions)
+			}
+			_, err = client.CompleteMultipartUpload(t.Context(), withETag(id, "other"))
+			assertMultipartSDKError(t, err, "InvalidPart")
+		})
+		t.Run(test.name+" while completing", func(t *testing.T) {
+			client, _, sessions, p, id := newConditionalGatewaySDK(t)
+			p.completeErr = objectstorage.ErrUnavailable
+			_, err := client.CompleteMultipartUpload(t.Context(), withETag(id, test.first))
+			assertMultipartSDKError(t, err, "ServiceUnavailable")
+			p.completeErr = nil
+			u := sessions.uploads[id]
+			u.RetryAt = time.Now().Add(-time.Second)
+			sessions.uploads[id] = u
+			if _, err = client.CompleteMultipartUpload(t.Context(), withETag(id, test.retry)); err != nil {
+				t.Fatal("retry of the same parts failed", err)
+			}
+			// The store refuses a claim whose parts differ from the saved
+			// intent, so the retry has to pass the saved ones on.
+			if got := sessions.uploads[id].Parts; len(got) != 1 || got[0].ETag != test.first {
+				t.Fatalf("retry replaced the saved parts: %+v", got)
+			}
+		})
+	}
+}
+
 func TestGatewayConditionalMultipartInvalidConditions(t *testing.T) {
 	client, _, sessions, p, id := newConditionalGatewaySDK(t)
 	_, err := client.CompleteMultipartUpload(t.Context(), conditionalCompleteInput(id, api.ObjectWriteConditions{IfMatch: `"old"`, IfNoneMatch: "*"}))

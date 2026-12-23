@@ -4,13 +4,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 func TestLoadBuildSealDomain(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,16 +38,16 @@ func TestLoadBuildSealDomain(t *testing.T) {
 }
 
 func TestRegistryReaders(t *testing.T) {
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 	build, fleet, host := newID(), newID(), newID()
-	got := registryReaders([]*age.X25519Identity{build}, []*age.X25519Identity{fleet, nil, host, fleet})
-	want := []*age.X25519Identity{build, fleet, host}
+	got := registryReaders([]*agekey.Identity{build}, []*agekey.Identity{fleet, nil, host, fleet})
+	want := []*agekey.Identity{build, fleet, host}
 	if len(got) != len(want) {
 		t.Fatalf("readers = %d, want %d", len(got), len(want))
 	}

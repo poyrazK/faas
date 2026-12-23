@@ -7,8 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -20,7 +19,7 @@ var ErrClusterKeySealed = errors.New("internalsvc: no identity opens the cluster
 // private key with identities, then refuses a row whose key_id or
 // public_key_pem disagrees with that key, so a minter never signs with a
 // key the gateways do not pin. It returns the key and its kid.
-func OpenClusterKey(sealedBlob []byte, publicKeyPEM, keyID string, identities []*age.X25519Identity) (ed25519.PrivateKey, string, error) {
+func OpenClusterKey(sealedBlob []byte, publicKeyPEM, keyID string, identities []*agekey.Identity) (ed25519.PrivateKey, string, error) {
 	plaintext, err := UnsealClusterKey(sealedBlob, identities)
 	if err != nil {
 		return nil, "", errors.Join(ErrClusterKeySealed, err)
@@ -44,7 +43,7 @@ func OpenClusterKey(sealedBlob []byte, publicKeyPEM, keyID string, identities []
 }
 
 // UnsealClusterKey opens the row's sealed blob with any of identities.
-func UnsealClusterKey(sealed []byte, identities []*age.X25519Identity) ([]byte, error) {
+func UnsealClusterKey(sealed []byte, identities []*agekey.Identity) ([]byte, error) {
 	if len(sealed) == 0 {
 		return nil, errors.New("empty sealed blob")
 	}

@@ -5,8 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -36,14 +35,14 @@ func (h realtimeHost) Ops() *wire.OpsMetrics { return h.s.ops }
 
 // SecretRecipients seal realtime credentials, account values (ADR
 // 20261022111812), with the fleet recipient as their legacy recipient.
-func (h realtimeHost) SecretRecipients() ([]*age.X25519Recipient, error) {
+func (h realtimeHost) SecretRecipients() ([]*agekey.Recipient, error) {
 	return accountRecipients(hostSecretRecipient())
 }
 
 // HostIdentitiesForUnseal opens realtime credentials: the account domain
 // first, then the host identities they were opened with before it.
-func (h realtimeHost) HostIdentitiesForUnseal(ctx context.Context) []*age.X25519Identity {
-	var legacy []*age.X25519Identity
+func (h realtimeHost) HostIdentitiesForUnseal(ctx context.Context) []*agekey.Identity {
+	var legacy []*agekey.Identity
 	if hostIdentitiesForUnseal != nil {
 		legacy = hostIdentitiesForUnseal(ctx)
 	}

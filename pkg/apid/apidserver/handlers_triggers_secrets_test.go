@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -16,18 +15,18 @@ import (
 	"github.com/onebox-faas/faas/pkg/triggerconfig"
 )
 
-func installTriggerSecretIdentity(t *testing.T) *age.X25519Identity {
+func installTriggerSecretIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
 	previousRecipient := (*apidserver.SetSecretRecipient)
 	previousIdentities := (*apidserver.MfaIdentities)
 	previousIdentity := (*apidserver.MfaIdentity)
-	(*apidserver.SetSecretRecipient) = func() *age.X25519Recipient { return identity.Recipient() }
-	(*apidserver.MfaIdentities) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
-	(*apidserver.MfaIdentity) = func() *age.X25519Identity { return identity }
+	(*apidserver.SetSecretRecipient) = func() *agekey.Recipient { return identity.Recipient() }
+	(*apidserver.MfaIdentities) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
+	(*apidserver.MfaIdentity) = func() *agekey.Identity { return identity }
 	t.Cleanup(func() {
 		(*apidserver.SetSecretRecipient) = previousRecipient
 		(*apidserver.MfaIdentities) = previousIdentities
@@ -92,7 +91,7 @@ func TestCreateTriggerSealsStoredCredentialsAndRedactsResponse(t *testing.T) {
 	if bytes.Contains(stored.Config, []byte("create-secret")) || !bytes.Contains(stored.Config, []byte("password_sealed")) {
 		t.Fatalf("stored config was not sealed: %s", stored.Config)
 	}
-	opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*age.X25519Identity{identity})
+	opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*agekey.Identity{identity})
 	if err != nil || !bytes.Contains(opened, []byte("create-secret")) {
 		t.Fatalf("Open stored config = %s, %v", opened, err)
 	}
@@ -100,7 +99,7 @@ func TestCreateTriggerSealsStoredCredentialsAndRedactsResponse(t *testing.T) {
 
 func TestCreateTriggerFailsClosedWithoutSecretRecipient(t *testing.T) {
 	previous := (*apidserver.SetSecretRecipient)
-	(*apidserver.SetSecretRecipient) = func() *age.X25519Recipient { return nil }
+	(*apidserver.SetSecretRecipient) = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { (*apidserver.SetSecretRecipient) = previous })
 	e := apidserver.Setup(t, api.PlanPro)
 	app, err := (*e.Store()).CreateApp(t.Context(), state.App{AccountID: (*e.Acct()).ID, Slug: "secret-app"})
@@ -189,7 +188,7 @@ func TestUpdateTriggerPreservesRotatesAndRemovesKafkaPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TriggerByID preserve: %v", err)
 	}
-	opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*age.X25519Identity{identity})
+	opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*agekey.Identity{identity})
 	if err != nil || !bytes.Contains(opened, []byte("old-secret")) || !bytes.Contains(opened, []byte("new-user")) {
 		t.Fatalf("preserved config = %s, %v", opened, err)
 	}
@@ -199,7 +198,7 @@ func TestUpdateTriggerPreservesRotatesAndRemovesKafkaPassword(t *testing.T) {
 		t.Fatalf("rotate status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	stored, _ = (*e.Store()).TriggerByID(t.Context(), trigger.ID)
-	opened, err = triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*age.X25519Identity{identity})
+	opened, err = triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*agekey.Identity{identity})
 	if err != nil || bytes.Contains(opened, []byte("old-secret")) || !bytes.Contains(opened, []byte("new-secret")) {
 		t.Fatalf("rotated config = %s, %v", opened, err)
 	}
@@ -210,7 +209,7 @@ func TestUpdateTriggerPreservesRotatesAndRemovesKafkaPassword(t *testing.T) {
 		t.Fatalf("remove status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	stored, _ = (*e.Store()).TriggerByID(t.Context(), trigger.ID)
-	opened, err = triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*age.X25519Identity{identity})
+	opened, err = triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*agekey.Identity{identity})
 	if err != nil || bytes.Contains(opened, []byte("sasl")) || bytes.Contains(opened, []byte("new-secret")) {
 		t.Fatalf("removed config = %s, %v", opened, err)
 	}
@@ -268,7 +267,7 @@ func TestUpdateTriggerRetryPolicyKeepsKafkaPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*age.X25519Identity{identity})
+	opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*agekey.Identity{identity})
 	if err != nil || !bytes.Contains(opened, []byte("kept-secret")) {
 		t.Fatalf("config after a retry policy update = %s, %v; want the password kept", opened, err)
 	}

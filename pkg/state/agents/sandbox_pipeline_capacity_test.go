@@ -192,7 +192,14 @@ func TestSandboxClaimKeepsAccountFIFO(t *testing.T) {
 		t.Fatalf("%s started ahead of the older %s", second.ID, first.ID)
 	}
 	_ = tx.Rollback(ctx)
-	claim, ok, err = s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
+	// The timed-out claim's backend may hold the account's lock a little
+	// longer, and a claim skips a locked account: claim until one is found.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		claim, ok, err = s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
+		if err != nil || ok || time.Now().After(deadline) {
+			break
+		}
+	}
 	if err != nil || !ok || claim.ID != first.ID {
 		t.Fatalf("want the older %s first, got %s (found %v): %v", first.ID, claim.ID, ok, err)
 	}

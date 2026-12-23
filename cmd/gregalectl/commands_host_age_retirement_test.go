@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -17,7 +17,7 @@ func TestHostAgeRetirementGuard(t *testing.T) {
 	for _, mode := range []string{"referenced", "database_failure", "dry_run", "retired"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
-			id, _ := age.GenerateX25519Identity()
+			id, _ := agekey.GenerateClassicIdentity()
 			path := filepath.Join(dir, "host.age.previous")
 			if err := secretbox.WriteHostKeyAtPath(path, id); err != nil {
 				t.Fatal(err)
@@ -60,7 +60,7 @@ func TestHostAgeRetirementGuard(t *testing.T) {
 
 func TestFleetSealReleaseKeyRetirementRejectsCurrentIdentity(t *testing.T) {
 	dir := t.TempDir()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,15 +80,15 @@ func TestFleetSealReleaseKeyRetirementRejectsCurrentIdentity(t *testing.T) {
 
 func TestHostAgeRetirementRefusesBrokenFleetOverlap(t *testing.T) {
 	dir := t.TempDir()
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := age.GenerateX25519Identity()
+	host, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, id := range map[string]*age.X25519Identity{"fleet.age": fleet, "fleet.age.previous": host, "host.age": host, "host.age.previous": fleet} {
+	for path, id := range map[string]*agekey.Identity{"fleet.age": fleet, "fleet.age.previous": host, "host.age": host, "host.age.previous": fleet} {
 		if err := secretbox.WriteHostKeyAtPath(filepath.Join(dir, path), id); err != nil {
 			t.Fatal(err)
 		}
