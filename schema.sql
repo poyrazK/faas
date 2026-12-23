@@ -13390,11 +13390,17 @@ $$;
 CREATE FUNCTION public.environment_runtime_inputs_fresh(target_app uuid, target_scope text, boundary timestamp with time zone, observed_variables jsonb, observed_secrets jsonb, observed_all_secrets boolean, observed_secret_refs jsonb, observed_sidecar_secrets jsonb) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
- WITH managed AS (SELECT environment_scoped_secret_refs(target_app,target_scope) AS refs),
- suppressed AS (SELECT environment_scoped_secret_suppressions(target_app,target_scope) AS keys),
+ WITH intent AS (
+  SELECT r.key,r.value,EXISTS (SELECT 1 FROM app_secrets s WHERE s.app_id=target_app AND s.scope=target_scope
+   AND s.secret_class='build' AND r.value=to_jsonb('secret:'||s.key)) AS withheld
+  FROM jsonb_each(environment_scoped_secret_refs(target_app,target_scope)) r
+ ),
+ managed AS (SELECT coalesce(jsonb_object_agg(i.key,i.value) FILTER (WHERE NOT i.withheld),'{}'::jsonb) AS refs FROM intent i),
+ suppressed AS (SELECT environment_scoped_secret_suppressions(target_app,target_scope)
+  ||coalesce(array_agg(i.key) FILTER (WHERE i.withheld),ARRAY[]::text[]) AS keys FROM intent i),
  eligible AS (
   SELECT s.key,s.scope,s.delivery_version FROM app_secrets s
-  WHERE s.app_id=target_app AND s.scope=target_scope AND
+  WHERE s.app_id=target_app AND s.scope=target_scope AND s.secret_class<>'build' AND
    (s.managed_postgres_binding_id IS NULL OR EXISTS (
     SELECT 1 FROM managed_postgres_bindings b WHERE b.id=s.managed_postgres_binding_id
      AND b.account_id=s.account_id AND b.app_id=s.app_id AND b.scope=s.scope

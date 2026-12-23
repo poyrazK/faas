@@ -55,6 +55,13 @@ from serving processes (managed PostgreSQL migration credentials).
    `app_secret_versions` checks widen to `('persistent','ephemeral','build')`,
    replaced online (`NOT VALID`, validate, drop the old check). Rolling the
    migration back refuses while a build-only secret exists.
+7. **Runtime freshness** (added 2026-12-23). A wake records the secrets it
+   delivered, and a snapshot is kept only while that record matches what the
+   app should receive. The check leaves build-only secrets out, and reads an
+   environment reference that names one as a suppressed key, because the wake
+   leaves that key unset. Before this the PostgreSQL check counted them as
+   missing: every new snapshot of such an app was discarded and its deploy
+   never finished.
 
 ## Consequences
 
