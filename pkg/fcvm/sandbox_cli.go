@@ -34,10 +34,13 @@ type sandboxCLIDeployments interface {
 type sandboxCLIIdentity struct {
 	sessionID string
 	requests  *rate.Limiter
+	// privateDials limits new private connections (ADR-20261223130000 §4).
+	privateDials *rate.Limiter
 }
 
 func newSandboxCLIIdentity(sessionID string) *sandboxCLIIdentity {
-	return &sandboxCLIIdentity{sessionID: sessionID, requests: rate.NewLimiter(api.SandboxCLIRequestsPerSecond, api.SandboxCLIRequestBurst)}
+	return &sandboxCLIIdentity{sessionID: sessionID, requests: rate.NewLimiter(api.SandboxCLIRequestsPerSecond, api.SandboxCLIRequestBurst),
+		privateDials: rate.NewLimiter(api.SandboxPrivateDialsPerSecond, api.SandboxPrivateDialBurst)}
 }
 
 // RegisterSandboxCLIReceiver ties requests to the Firecracker process that

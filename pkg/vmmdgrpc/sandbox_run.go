@@ -1281,6 +1281,12 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.Docker = true
 	}
+	if domains := start.GetPrivateDomains(); len(domains) > 0 {
+		if (sandboxproto.Request{Op: sandboxproto.OpPrivateStart, PrivateDomains: domains}).Validate() != nil {
+			return fcvm.SandboxWakeRequest{}, invalid("private_domains must be the session's private names")
+		}
+		wake.PrivateDomains = domains
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}

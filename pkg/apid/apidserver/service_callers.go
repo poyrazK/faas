@@ -67,3 +67,21 @@ func serviceCallScopesForPatch(raw json.RawMessage) (*api.ServiceCallerScopes, b
 	}
 	return &scopes, true, nil
 }
+
+// sandboxCallersForUpdate returns the scopes a create or PATCH opens to
+// sandbox sessions, nil for none.
+func sandboxCallersForUpdate(raw *[]string) ([]string, *api.Problem) {
+	if raw == nil || len(*raw) == 0 {
+		return nil, nil
+	}
+	return api.NormalizeSandboxCallerEnvironments(*raw)
+}
+
+// sandboxCallersView shows the default scope as production.
+func sandboxCallersView(scopes []string) []string {
+	out := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		out = append(out, api.SandboxPrivateEnvironmentName(scope))
+	}
+	return out
+}

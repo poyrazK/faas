@@ -1246,6 +1246,21 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+type SandboxPrivateApp struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateMember struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	GroupName string
+	Name      string
+}
+
 type SandboxRunningBillingNotice struct {
 	AccountID pgtype.UUID
 	LiveDate  pgtype.Date

@@ -2302,6 +2302,10 @@ type AppManifest struct {
 	// Nil preserves legacy same-account reachability; an explicit empty list
 	// denies all internal callers. Values are logical app names.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the deployment scopes that accept calls
+	// from sandbox sessions naming this app (ADR-20261223130000 §1). A project
+	// apply keeps them: they are set on the app, not in its source.
+	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2406,7 +2410,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
+	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&

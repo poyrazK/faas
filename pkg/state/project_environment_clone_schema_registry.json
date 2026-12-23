@@ -21066,6 +21066,27 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_apps",
+    "columns": [
+      "app_id",
+      "environment",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_members",
+    "columns": [
+      "account_id",
+      "group_name",
+      "name",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_ports",
     "columns": [
       "account_id",

@@ -509,6 +509,9 @@ type CreateSandboxRequest struct {
 	// (ADR-20261207161113 §1): images and containers live on the
 	// session's own disk, and the session needs SandboxDockerRAMMBMin.
 	Docker bool `json:"docker,omitempty"`
+	// Private lets the session call the account's internal apps by name and
+	// join a group of sessions that reach each other (ADR-20261223130000 §1).
+	Private *SandboxPrivate `json:"private,omitempty"`
 	// RegistryCredentials brokers a project's stored private-registry
 	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
 	// docker pull authenticates with placeholders the egress proxy swaps.
@@ -1206,6 +1209,9 @@ type Sandbox struct {
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
+	// Private is what the session may reach privately (ADR-20261223130000
+	// §1). Lists leave it out.
+	Private *SandboxPrivate `json:"private,omitempty"`
 	// Record says the browser session is recorded (ADR-20261201081510 §2),
 	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
 	// for the plan's.

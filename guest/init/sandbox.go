@@ -182,6 +182,8 @@ type sandboxServer struct {
 	ops      chan struct{}
 	now      func() time.Time
 	log      *slog.Logger
+	// private is the session's private access (ADR-20261223130000).
+	private privateAccess
 	// templateStarted is set once a template's commands ran, at boot or by
 	// template_start, so they never run twice.
 	templateStarted atomic.Bool
@@ -314,6 +316,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
 	case sandboxproto.OpEgressTrust:
 		return s.egressTrust(req)
+	case sandboxproto.OpPrivateStart:
+		return s.privateStart(req)
 	case sandboxproto.OpDockerStart:
 		return s.dockerStart(ctx, req)
 	case sandboxproto.OpSessionState:

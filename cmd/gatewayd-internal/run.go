@@ -5010,6 +5010,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		sessionDrains = append(sessionDrains, drainServiceTCP)
 	}
+	if guestServices != nil && deps.pool != nil && deps.nodeCache != nil {
+		drainSandboxCalls, err := startSandboxCalls(ctx, deps, guestServices, errc, log)
+		if err != nil {
+			return err
+		}
+		sessionDrains = append(sessionDrains, drainSandboxCalls)
+	}
 	if err := validateDatabaseRoute(cfg); err != nil {
 		return err
 	}

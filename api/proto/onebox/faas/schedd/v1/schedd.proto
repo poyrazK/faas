@@ -1593,6 +1593,10 @@ message SandboxRunStart {
   // a static egress address; schedd places it only on the nodes holding that
   // address. Empty (and an older agentd) places it anywhere.
   string static_egress = 48;
+  // ADR-20261223130000 §2: the private names the session's guest resolves
+  // (its apps' and its group's wildcard); empty for no private access. They
+  // grant nothing: gatewayd-internal checks each connection.
+  repeated string private_domains = 50;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches

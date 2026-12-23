@@ -141,6 +141,9 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 			return false, err
 		}
 	}
+	if err := srv.privateAtBoot("/"); err != nil {
+		return false, err
+	}
 	boot, docker, err := readSandboxDockerBoot("/")
 	if err != nil {
 		return false, err

@@ -330,6 +330,7 @@ func cmdApp(args []string) int {
 	preAuthRPS := fs.Int("pre-auth-rps", 0, "pre-auth requests per second per source")
 	preAuthBurst := fs.Int("pre-auth-burst", 0, "pre-auth burst per source")
 	releasePolicy := fs.String("release-policy", "", "default rollout for production releases: safe|fast|immediate")
+	sandboxCallers := fs.String("sandbox-callers", "", "environments whose deployments accept private calls from sandbox sessions, such as production,staging, or none")
 	releaseProbePaths := fs.String("release-probe-paths", "", "comma-separated GET paths (at most 3) the default rollout probe checks instead of /; empty restores /")
 	healthPath := fs.String("health-path", "", "monitor-facing health path (default /healthz)")
 	healthPathWakes := fs.Bool("health-path-wakes", false, "allow health probes to wake the app (Pro/Scale only)")
@@ -695,6 +696,13 @@ func cmdApp(args []string) int {
 			return printErr("Invalid --release-policy", fmt.Errorf("must be 'safe', 'fast' or 'immediate'; got %q", v))
 		}
 		req.ReleasePolicy = &v
+	}
+	if explicit["sandbox-callers"] {
+		environments, err := sandboxCallersFlag(*sandboxCallers)
+		if err != nil {
+			return printErr("Invalid --sandbox-callers", err)
+		}
+		req.SandboxCallerEnvironments = environments
 	}
 	if explicit["release-probe-paths"] {
 		paths := []string{}

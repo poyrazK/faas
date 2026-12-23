@@ -9442,6 +9442,64 @@ func (q *Queries) InsertSandboxNamedVolume(ctx context.Context, db DBTX, arg Ins
 	return id, err
 }
 
+const insertSandboxPrivateApp = `-- name: InsertSandboxPrivateApp :execrows
+INSERT INTO sandbox_private_apps (sandbox_id, app_id, environment, issuer_key_id, issued_by_account_session)
+SELECT $1::text::uuid, a.id, $2::text, nullif($3::text, '')::uuid,
+       $4::boolean
+  FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+ WHERE a.slug=$5::text AND a.account_id=$6::text::uuid
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+`
+
+type InsertSandboxPrivateAppParams struct {
+	SessionID              string
+	Environment            string
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+	Slug                   string
+	AccountID              string
+}
+
+// ADR-20261223130000 §1: an internal app the session may call, in one
+// environment. The app must be one cli_app could link.
+func (q *Queries) InsertSandboxPrivateApp(ctx context.Context, db DBTX, arg InsertSandboxPrivateAppParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxPrivateApp,
+		arg.SessionID,
+		arg.Environment,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+		arg.Slug,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxPrivateMember = `-- name: InsertSandboxPrivateMember :exec
+INSERT INTO sandbox_private_members (sandbox_id, account_id, group_name, name)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::text)
+`
+
+type InsertSandboxPrivateMemberParams struct {
+	SessionID string
+	AccountID string
+	GroupName string
+	Name      string
+}
+
+func (q *Queries) InsertSandboxPrivateMember(ctx context.Context, db DBTX, arg InsertSandboxPrivateMemberParams) error {
+	_, err := db.Exec(ctx, insertSandboxPrivateMember,
+		arg.SessionID,
+		arg.AccountID,
+		arg.GroupName,
+		arg.Name,
+	)
+	return err
+}
+
 const insertSandboxRequestRulesResync = `-- name: InsertSandboxRequestRulesResync :execrows
 INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
 SELECT $1::text::uuid, $2::text::uuid,
@@ -17528,6 +17586,97 @@ func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSan
 	return i, err
 }
 
+const resolveSandboxPrivate = `-- name: ResolveSandboxPrivate :one
+SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::text AS peer_id,
+       coalesce(peer.state, '')::text AS peer_state, coalesce(peer.node_id, '')::text AS peer_node_id,
+       coalesce(peer.instance_id, '')::text AS peer_instance_id
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  LEFT JOIN apps a ON a.slug=$1::text AND a.account_id=sb.account_id AND a.status <> 'deleted'
+   AND NOT a.sandbox_template
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND EXISTS (
+       SELECT 1 FROM sandbox_private_apps g
+        WHERE g.sandbox_id=sb.id AND g.app_id=a.id AND g.environment=$2::text
+          AND (g.issued_by_account_session OR EXISTS (
+              SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+               WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+                 AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+                 AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+                 AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+          ))
+   )
+   AND (a.org_id IS NULL OR EXISTS (
+       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
+         AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
+   ))
+  LEFT JOIN sandbox_private_members me ON me.sandbox_id=sb.id
+  LEFT JOIN LATERAL (
+      SELECT t.id, t.state, t.node_id, t.instance_id
+        FROM sandbox_private_members m JOIN sandbox_sessions t ON t.id=m.sandbox_id
+       WHERE m.account_id=sb.account_id AND m.group_name=me.group_name AND m.name=$3::text
+         AND t.account_id=sb.account_id AND t.tenant_id IS NOT DISTINCT FROM sb.tenant_id
+         -- A session holding app data opens itself only to its like.
+         AND (sb.requires_app_read OR NOT t.requires_app_read)
+         AND t.close_requested_at IS NULL AND t.state NOT IN ('closed', 'expired', 'failed')
+         AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+       LIMIT 1
+  ) peer ON true
+ WHERE sb.id=$4::text::uuid AND sb.account_id=$5::text::uuid
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=$6::text
+          AND sb.instance_id=$7::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$6::text
+          AND sb.placed_instance_id=$7::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+`
+
+type ResolveSandboxPrivateParams struct {
+	AppSlug     string
+	Environment string
+	PeerName    string
+	SessionID   string
+	AccountID   string
+	NodeID      string
+	InstanceID  string
+}
+
+type ResolveSandboxPrivateRow struct {
+	AppID          string
+	PeerID         string
+	PeerState      string
+	PeerNodeID     string
+	PeerInstanceID string
+}
+
+// ADR-20261223130000 §3: what a live session's private dial may reach. No
+// row means the instance on the node is not the session's. An empty app_id
+// or peer_id means it was not given that app or has no such peer. Keep the
+// placement, owner and issuer predicates in sync with ResolveSandboxCLI.
+func (q *Queries) ResolveSandboxPrivate(ctx context.Context, db DBTX, arg ResolveSandboxPrivateParams) (ResolveSandboxPrivateRow, error) {
+	row := db.QueryRow(ctx, resolveSandboxPrivate,
+		arg.AppSlug,
+		arg.Environment,
+		arg.PeerName,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	var i ResolveSandboxPrivateRow
+	err := row.Scan(
+		&i.AppID,
+		&i.PeerID,
+		&i.PeerState,
+		&i.PeerNodeID,
+		&i.PeerInstanceID,
+	)
+	return i, err
+}
+
 const resumeSandboxDesktopRun = `-- name: ResumeSandboxDesktopRun :execrows
 UPDATE sandbox_desktop_runs SET state = 'acting', updated_at = now()
  WHERE id = $1::text::uuid AND state = 'waiting_for_person' AND steps = $2::integer
@@ -19384,6 +19533,89 @@ func (q *Queries) SandboxPipelineSharedInput(ctx context.Context, db DBTX, arg S
 	var allowed bool
 	err := row.Scan(&allowed)
 	return allowed, err
+}
+
+const sandboxPrivateApps = `-- name: SandboxPrivateApps :many
+SELECT a.slug, p.environment
+  FROM sandbox_private_apps p JOIN apps a ON a.id=p.app_id
+ WHERE p.sandbox_id=$1::text::uuid AND a.status <> 'deleted'
+ ORDER BY a.slug, p.environment
+`
+
+type SandboxPrivateAppsRow struct {
+	Slug        string
+	Environment string
+}
+
+func (q *Queries) SandboxPrivateApps(ctx context.Context, db DBTX, sessionID string) ([]SandboxPrivateAppsRow, error) {
+	rows, err := db.Query(ctx, sandboxPrivateApps, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxPrivateAppsRow{}
+	for rows.Next() {
+		var i SandboxPrivateAppsRow
+		if err := rows.Scan(&i.Slug, &i.Environment); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxPrivateGroupUse = `-- name: SandboxPrivateGroupUse :one
+SELECT count(*)::integer AS members, coalesce(bool_or(m.name=$1::text), false)::boolean AS name_taken
+  FROM sandbox_private_members m JOIN sandbox_sessions sb ON sb.id=m.sandbox_id
+ WHERE m.account_id=$2::text::uuid AND m.group_name=$3::text
+   AND sb.tenant_id IS NOT DISTINCT FROM nullif($4::text, '')::uuid
+   AND sb.state NOT IN ('closed', 'expired', 'failed')
+`
+
+type SandboxPrivateGroupUseParams struct {
+	Name      string
+	AccountID string
+	GroupName string
+	TenantID  string
+}
+
+type SandboxPrivateGroupUseRow struct {
+	Members   int32
+	NameTaken bool
+}
+
+// The group's sessions that have not ended, and whether one holds the name.
+// The account's lock is held, so the answer stands until the insert. A
+// platform tenant's groups are its own.
+func (q *Queries) SandboxPrivateGroupUse(ctx context.Context, db DBTX, arg SandboxPrivateGroupUseParams) (SandboxPrivateGroupUseRow, error) {
+	row := db.QueryRow(ctx, sandboxPrivateGroupUse,
+		arg.Name,
+		arg.AccountID,
+		arg.GroupName,
+		arg.TenantID,
+	)
+	var i SandboxPrivateGroupUseRow
+	err := row.Scan(&i.Members, &i.NameTaken)
+	return i, err
+}
+
+const sandboxPrivateMember = `-- name: SandboxPrivateMember :one
+SELECT group_name, name FROM sandbox_private_members WHERE sandbox_id=$1::text::uuid
+`
+
+type SandboxPrivateMemberRow struct {
+	GroupName string
+	Name      string
+}
+
+func (q *Queries) SandboxPrivateMember(ctx context.Context, db DBTX, sessionID string) (SandboxPrivateMemberRow, error) {
+	row := db.QueryRow(ctx, sandboxPrivateMember, sessionID)
+	var i SandboxPrivateMemberRow
+	err := row.Scan(&i.GroupName, &i.Name)
+	return i, err
 }
 
 const sandboxResumeVolumeBehind = `-- name: SandboxResumeVolumeBehind :one

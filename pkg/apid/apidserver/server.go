@@ -8141,7 +8141,7 @@ func idempotencyResponseReplayable(status int, body []byte) bool {
 	}
 	if status == http.StatusUnprocessableEntity {
 		// These operator gates clear when the feature is enabled.
-		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled
+		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled && problem.Code != api.CodeSandboxPrivateDisabled
 	}
 	switch problem.Code {
 	case "data_connection_check_required", "data_connection_check_busy", api.CodeImageRunCacheFull, "bindings_check_failed", "bindings_check_changed", api.CodeBindingReleaseRequired, api.CodeBindingReleasePolicyChanged, api.CodeRouteRemovalRequired, api.CodeRouteRemovalPolicyChanged,

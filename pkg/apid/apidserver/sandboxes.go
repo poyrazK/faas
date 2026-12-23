@@ -66,6 +66,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// says the fleet routes tenant egress through its gateway.
 		WebNetwork: strings.TrimSpace(getenv("FAAS_SANDBOX_WEB_NETWORK")) == "1",
 		Docker:     strings.TrimSpace(getenv("FAAS_SANDBOX_DOCKER")) == "1",
+		// ADR-20261223130000 §5: private app calls and session groups, on
+		// once every node's vmmd and gatewayd-internal carry them.
+		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
+		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),

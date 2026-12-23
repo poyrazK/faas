@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"sync/atomic"
+	"syscall"
+
+	"github.com/onebox-faas/faas/pkg/forwardstream"
+	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
+	"github.com/onebox-faas/faas/pkg/sandboxprivate"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/wire"
+)
+
+// sandboxCallsSocketMode keeps the socket to this service's user and group.
+// vmmd is root; the server also checks the peer's uid.
+const sandboxCallsSocketMode = 0o600
+
+// startSandboxCalls serves sandbox sessions' private connections until ctx
+// ends (ADR-20261223130000 §3). It returns drain, which stops accepting and
+// waits, within its ctx, for the open ones.
+func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.ServiceProxy, errc chan<- error, log *slog.Logger) (func(context.Context) error, error) {
+	srv := &sandboxcalls.Server{
+		Resolve: agentstore.New(deps.pool).ResolveSandboxPrivate,
+		App:     newSandboxCallApp(deps.pgStore),
+		Call: func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call sandboxcalls.AppCall) {
+			services.ServeSandboxCall(w, r, caller, call.Target, call.DeploymentID)
+		},
+		Peer:    (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache}).ServeConn,
+		PeerUID: connPeerUID,
+		Log:     log,
+	}
+	ln, err := listenSandboxCalls(sandboxprivate.DefaultSocket)
+	if err != nil {
+		return nil, err
+	}
+	var draining atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := srv.Serve(ctx, ln); err != nil && ctx.Err() == nil && !draining.Load() {
+			errc <- err
+		}
+	}()
+	return func(drainCtx context.Context) error {
+		draining.Store(true)
+		_ = ln.Close()
+		select {
+		case <-done:
+			return nil
+		case <-drainCtx.Done():
+			return drainCtx.Err()
+		}
+	}, nil
+}
+
+// listenSandboxCalls opens the socket, or takes the one the previous
+// generation serves (ADR-1736).
+func listenSandboxCalls(path string) (net.Listener, error) {
+	if ln, ok, err := wire.InheritedListener("unix", path); err != nil {
+		return nil, fmt.Errorf("gatewayd: sandbox private socket: %w", err)
+	} else if ok {
+		return ln, nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("gatewayd: remove stale sandbox private socket: %w", err)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("gatewayd: sandbox private socket: %w", err)
+	}
+	if err := chmodSocket(path, sandboxCallsSocketMode); err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("gatewayd: sandbox private socket: %w", err)
+	}
+	wire.Share(ln)
+	return ln, nil
+}
+
+func connPeerUID(c net.Conn) (int, error) {
+	sc, ok := c.(syscall.Conn)
+	if !ok {
+		return 0, errors.New("connection has no peer credentials")
+	}
+	return forwardstream.PeerUID(sc)
+}
+
+// sandboxCallStore is what admitting a sandbox's call to an app reads.
+type sandboxCallStore interface {
+	AppByID(ctx context.Context, id string) (state.App, error)
+	LiveDeployments(ctx context.Context, appID string) ([]state.Deployment, error)
+}
+
+// newSandboxCallApp checks the app's side of a sandbox's call and picks the
+// deployment by traffic weight in the environment. stickyKey keeps a session
+// on one deployment of a split.
+func newSandboxCallApp(store state.Store) func(ctx context.Context, appID, accountID, environment, stickyKey string) (sandboxcalls.AppCall, error) {
+	return func(ctx context.Context, appID, accountID, environment, stickyKey string) (sandboxcalls.AppCall, error) {
+		app, deployment, err := sandboxCallTarget(ctx, store, appID, accountID, environment, stickyKey)
+		if err != nil {
+			return sandboxcalls.AppCall{}, err
+		}
+		resolved, routable, err := (pgRouter{store: store}).toAppWithDeployment(ctx, app, &deployment)
+		if err != nil {
+			return sandboxcalls.AppCall{}, fmt.Errorf("sandbox call: project app: %w", err)
+		}
+		// The public edge's lifecycle gate: past_due still serves.
+		if !routable || resolved.MaintenanceMode || resolved.SecurityQuarantined || resolved.EnvironmentNotReady || resolved.AccountAbuseHeld ||
+			resolved.AccountStatus == string(state.AccountSuspended) || resolved.AccountStatus == string(state.AccountDeletedPending) {
+			return sandboxcalls.AppCall{}, sandboxcalls.ErrAppUnavailable
+		}
+		target := serviceTargetFromApp(app, false)
+		target.Scope = deployment.Scope
+		return sandboxcalls.AppCall{Target: target, DeploymentID: deployment.ID}, nil
+	}
+}
+
+func sandboxCallTarget(ctx context.Context, store sandboxCallStore, appID, accountID, environment, stickyKey string) (state.App, state.Deployment, error) {
+	app, err := store.AppByID(ctx, appID)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable
+	}
+	if err != nil {
+		return state.App{}, state.Deployment{}, fmt.Errorf("sandbox call: load app: %w", err)
+	}
+	if app.Status == state.AppDeleted || app.AccountID != accountID || routeOnlyApp(app) || state.IsAPISandbox(app) {
+		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable
+	}
+	if !slices.Contains(app.Manifest.SandboxCallerEnvironments, environment) {
+		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppRefuses
+	}
+	live, err := store.LiveDeployments(ctx, app.ID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return state.App{}, state.Deployment{}, fmt.Errorf("sandbox call: live deployments: %w", err)
+	}
+	if state.IsProductionRoutingScope(environment) {
+		live = state.ProductionRoutingDeployments(live)
+	} else {
+		live = slices.DeleteFunc(slices.Clone(live), func(d state.Deployment) bool { return d.Scope != environment })
+	}
+	weights := make([]gateway.DeploymentWeightsRow, 0, len(live))
+	for _, d := range live {
+		weights = append(weights, gateway.DeploymentWeightsRow{ID: d.ID, TrafficPercent: d.TrafficPercent})
+	}
+	id, ok := gateway.AffinityDeploymentFromWeights(app.ID, stickyKey, weights)
+	i := slices.IndexFunc(live, func(d state.Deployment) bool { return d.ID == id })
+	if !ok || i < 0 {
+		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable
+	}
+	return app, live[i], nil
+}

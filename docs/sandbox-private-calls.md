@@ -1,0 +1,92 @@
+# Call apps and other sandboxes privately
+
+A sandbox session can call your internal apps, and sessions of a group can
+reach each other. The traffic stays inside Gregale and works in every network
+mode, `none` included. Neither side needs a public URL or a token.
+
+## Call an app from a sandbox
+
+Both sides agree first. The app lists the environments that take sandbox
+calls, and the session names the apps it calls.
+
+1. Let sandboxes call the app's staging environment:
+
+   ```sh
+   gregale app billing --sandbox-callers staging
+   ```
+
+   An app takes no sandbox calls until you do this. Use `production` for
+   production, a comma for more than one, and `none` to stop.
+
+2. Name the app when you create the session:
+
+   ```sh
+   gregale sandbox session create --private-app billing@staging
+   ```
+
+   Over HTTP that is `"private": {"apps": [{"app": "billing", "environment":
+   "staging"}]}` on `POST /v1/sandboxes`. Leave the environment out for
+   production.
+
+3. Call it from the session:
+
+   ```sh
+   curl http://billing.staging.internal/invoices
+   ```
+
+A production app is `http://billing.internal`. Call it over plain HTTP on port
+80; port 10081 works too, so a URL copied from another app works. A parked app
+wakes for the call. WebSockets and gRPC work when the app has them on.
+
+The app sees `X-Faas-Caller-Sandbox` with the session's ID. Gregale sets it and
+removes one that anybody else sends, so the app can trust it.
+
+During a traffic split, a session stays on one deployment.
+
+Your API key must be able to read apps (`apps:read`), and the apps must be in
+your personal account. A session created for a platform tenant cannot call
+apps.
+
+## Connect sandboxes to each other
+
+Give sessions the same group, and each its own name:
+
+```sh
+gregale sandbox session create --private-group eval-7 --private-name db
+gregale sandbox session create --private-group eval-7 --private-name worker
+```
+
+`worker` now reaches any TCP port of `db` at `db.sandbox.internal`:
+
+```sh
+psql -h db.sandbox.internal -U postgres
+```
+
+- A server can listen on `127.0.0.1` or on all addresses.
+- Sessions of a group can run on different machines.
+- A frozen session thaws when a member connects. A paused one does not resume:
+  the connection fails until you resume it.
+- A name is free again once its session ends.
+- A session that can call apps is reachable only from sessions that can call
+  apps too, so a group cannot be used to borrow that access.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Apps a session can name | 20 |
+| Sessions in a group | 32 |
+| Open private connections per session | 48 |
+| Open private connections per account on one machine | 512 |
+
+Only TCP is carried. When either side closes its half of a connection, the
+whole connection ends.
+
+## When a call fails
+
+| You see | Why |
+|---|---|
+| The name does not resolve | The session was not created with that app or group |
+| 403 `sandbox_private_denied` | The app does not list the environment, or the session has no access to it. The answer says which |
+| 503 `sandbox_private_denied` | The app has no deployment in that environment, or is in maintenance |
+| The connection closes at once | The group has no running session with that name, or nothing listens on the port |

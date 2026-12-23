@@ -16083,9 +16083,13 @@ type RunSandboxStart struct {
 	// disk_only: with session_capture and forked_from, boot the capture's
 	// drive1 cold without restoring its memory (ADR-20261218142233 §5). A
 	// vmmd from before it restores the memory; the booted method tells.
-	DiskOnly      bool `protobuf:"varint,49,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DiskOnly bool `protobuf:"varint,49,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	// ADR-20261223130000 §2: the private names the session's guest resolves;
+	// vmmd sends them with private_start before any command runs. They grant
+	// nothing: gatewayd-internal checks each connection.
+	PrivateDomains []string `protobuf:"bytes,51,rep,name=private_domains,json=privateDomains,proto3" json:"private_domains,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16438,6 +16442,13 @@ func (x *RunSandboxStart) GetDiskOnly() bool {
 		return x.DiskOnly
 	}
 	return false
+}
+
+func (x *RunSandboxStart) GetPrivateDomains() []string {
+	if x != nil {
+		return x.PrivateDomains
+	}
+	return nil
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -29796,7 +29807,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa7\x0f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd0\x0f\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29852,7 +29863,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\rnamed_volumes\x18( \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxNamedVolumeR\fnamedVolumes\x122\n" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12.\n" +
 	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\x12\x1b\n" +
-	"\tdisk_only\x181 \x01(\bR\bdiskOnly\"\xcb\x01\n" +
+	"\tdisk_only\x181 \x01(\bR\bdiskOnly\x12'\n" +
+	"\x0fprivate_domains\x183 \x03(\tR\x0eprivateDomains\"\xcb\x01\n" +
 	"\x15RunSandboxNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +

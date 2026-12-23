@@ -406,6 +406,10 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 - **Starting sessions and concurrent changes.** While a session's VM is starting or resuming, and when another change lands first, the call answers 409 `conflict` and nothing changes; retry once the session is ready, or after reading it again.
 - **History.** `GET /v1/sandboxes/{id}/egress` shows `revision`, `applied_revision` and `ipv6`, whether the running VM has IPv6 egress. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
 
+## Call internal apps and other sessions
+
+A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
+
 ## Reach your own hosts and ports
 
 On a paid plan, a `web` session's rules can open other TCP ports and public IPv4 ranges (ADR-20261211105334). Use them for your own database, SSH host or partner network:

@@ -1552,6 +1552,11 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 			return fmt.Errorf("vmm: stage sandbox docker boot: %w", err)
 		}
 	}
+	if len(l.SandboxPrivateBoot) > 0 {
+		if err := v.stageSandboxPrivateBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxPrivateBoot)); err != nil {
+			return fmt.Errorf("vmm: stage sandbox private access: %w", err)
+		}
+	}
 	if len(l.cacheExportManifest) > 0 {
 		if err := v.stageCacheExportRunForOwner(ctx, stagingOwner, l.Instance, []byte(l.cacheExportManifest)); err != nil {
 			return fmt.Errorf("vmm: stage cache export run: %w", err)
@@ -2898,7 +2903,7 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		receivers[port] = guestVsockStreamReceiver{handle: handler}
 	}
 	for port, receiver := range v.guestVsockLeaseHandlers {
-		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
+		if (port == sandboxproto.CLIHostPort || port == sandboxproto.PrivateHostPort) && l.sandboxCLI == nil {
 			continue
 		}
 		if port == sandboxproto.DockerMirrorHostPort && !l.sandboxDocker {

@@ -140,6 +140,9 @@ type Sandbox struct {
 	Credentials []api.SandboxCredentialView
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
+	// Private is what the session may reach privately (ADR-20261223130000
+	// §1), nil for nothing. A list leaves it out.
+	Private *api.SandboxPrivate
 	// Record says the browser session is recorded (ADR-20261201081510 §2).
 	Record bool
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
@@ -165,6 +168,9 @@ type SandboxAdmission struct {
 	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
 	// An empty ID denotes an authenticated account session.
 	CLIAppIssuerKeyID string
+	// Private is the session's private access (ADR-20261223130000 §1). Its
+	// apps follow CLIApp's rules, CLIAppIssuerKeyID included.
+	Private *api.SandboxPrivate
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
 	// TemplatePin is the template revision read by the admitting control plane.
@@ -338,11 +344,12 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
-	requiresAppRead := a.CLIApp != ""
-	if requiresAppRead {
-		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
-			return "", ErrSandboxCLIApp
-		}
+	callsApps := a.Private != nil && len(a.Private.Apps) > 0
+	requiresAppRead := a.CLIApp != "" || callsApps
+	if requiresAppRead && (a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID)) {
+		return "", ErrSandboxCLIApp
+	}
+	if a.CLIApp != "" {
 		active, err := s.q.SandboxCLIAppGrantsEnabled(ctx, tx)
 		if err != nil {
 			return "", fmt.Errorf("read sandbox CLI grant activation: %w", err)
@@ -486,6 +493,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", ErrSandboxCLIApp
 		}
 	}
+	if err := s.insertSandboxPrivate(ctx, tx, a, id); err != nil {
+		return "", err
+	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
@@ -552,7 +562,12 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("read sandbox session: %w", err)
 	}
-	return sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	sb, err := sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	if err != nil {
+		return Sandbox{}, err
+	}
+	sb.Private, err = s.sandboxPrivate(ctx, db, id)
+	return sb, err
 }
 
 // Sandboxes lists the account's sessions, newest first.

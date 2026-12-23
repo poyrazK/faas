@@ -249,6 +249,8 @@ These are built but switched off. Ask us if you need one.
   published list of addresses you can allowlist. `GET
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
   `registries` and does not combine with an egress proxy.
+- [Private calls](sandbox-private-calls.md) from a session to your internal
+  apps, and between the sessions of a group.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

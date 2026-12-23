@@ -3859,6 +3859,91 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS s
    -- that remains ready after a refused pause is still serving the session.
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
 
+-- name: InsertSandboxPrivateApp :execrows
+-- ADR-20261223130000 §1: an internal app the session may call, in one
+-- environment. The app must be one cli_app could link.
+INSERT INTO sandbox_private_apps (sandbox_id, app_id, environment, issuer_key_id, issued_by_account_session)
+SELECT sqlc.arg(session_id)::text::uuid, a.id, sqlc.arg(environment)::text, nullif(sqlc.arg(issuer_key_id)::text, '')::uuid,
+       sqlc.arg(issued_by_account_session)::boolean
+  FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+ WHERE a.slug=sqlc.arg(slug)::text AND a.account_id=sqlc.arg(account_id)::text::uuid
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending));
+
+-- name: SandboxPrivateGroupUse :one
+-- The group's sessions that have not ended, and whether one holds the name.
+-- The account's lock is held, so the answer stands until the insert. A
+-- platform tenant's groups are its own.
+SELECT count(*)::integer AS members, coalesce(bool_or(m.name=sqlc.arg(name)::text), false)::boolean AS name_taken
+  FROM sandbox_private_members m JOIN sandbox_sessions sb ON sb.id=m.sandbox_id
+ WHERE m.account_id=sqlc.arg(account_id)::text::uuid AND m.group_name=sqlc.arg(group_name)::text
+   AND sb.tenant_id IS NOT DISTINCT FROM nullif(sqlc.arg(tenant_id)::text, '')::uuid
+   AND sb.state NOT IN ('closed', 'expired', 'failed');
+
+-- name: InsertSandboxPrivateMember :exec
+INSERT INTO sandbox_private_members (sandbox_id, account_id, group_name, name)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(group_name)::text, sqlc.arg(name)::text);
+
+-- name: SandboxPrivateApps :many
+SELECT a.slug, p.environment
+  FROM sandbox_private_apps p JOIN apps a ON a.id=p.app_id
+ WHERE p.sandbox_id=sqlc.arg(session_id)::text::uuid AND a.status <> 'deleted'
+ ORDER BY a.slug, p.environment;
+
+-- name: SandboxPrivateMember :one
+SELECT group_name, name FROM sandbox_private_members WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: ResolveSandboxPrivate :one
+-- ADR-20261223130000 §3: what a live session's private dial may reach. No
+-- row means the instance on the node is not the session's. An empty app_id
+-- or peer_id means it was not given that app or has no such peer. Keep the
+-- placement, owner and issuer predicates in sync with ResolveSandboxCLI.
+SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::text AS peer_id,
+       coalesce(peer.state, '')::text AS peer_state, coalesce(peer.node_id, '')::text AS peer_node_id,
+       coalesce(peer.instance_id, '')::text AS peer_instance_id
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  LEFT JOIN apps a ON a.slug=sqlc.arg(app_slug)::text AND a.account_id=sb.account_id AND a.status <> 'deleted'
+   AND NOT a.sandbox_template
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND EXISTS (
+       SELECT 1 FROM sandbox_private_apps g
+        WHERE g.sandbox_id=sb.id AND g.app_id=a.id AND g.environment=sqlc.arg(environment)::text
+          AND (g.issued_by_account_session OR EXISTS (
+              SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+               WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+                 AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+                 AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+                 AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+          ))
+   )
+   AND (a.org_id IS NULL OR EXISTS (
+       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
+         AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
+   ))
+  LEFT JOIN sandbox_private_members me ON me.sandbox_id=sb.id
+  LEFT JOIN LATERAL (
+      SELECT t.id, t.state, t.node_id, t.instance_id
+        FROM sandbox_private_members m JOIN sandbox_sessions t ON t.id=m.sandbox_id
+       WHERE m.account_id=sb.account_id AND m.group_name=me.group_name AND m.name=sqlc.arg(peer_name)::text
+         AND t.account_id=sb.account_id AND t.tenant_id IS NOT DISTINCT FROM sb.tenant_id
+         -- A session holding app data opens itself only to its like.
+         AND (sb.requires_app_read OR NOT t.requires_app_read)
+         AND t.close_requested_at IS NULL AND t.state NOT IN ('closed', 'expired', 'failed')
+         AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+       LIMIT 1
+  ) peer ON true
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text
+          AND sb.instance_id=sqlc.arg(instance_id)::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=sqlc.arg(node_id)::text
+          AND sb.placed_instance_id=sqlc.arg(instance_id)::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
 -- name: SandboxCLIAppGrantsEnabled :one
 SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries

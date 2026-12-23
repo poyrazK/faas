@@ -136,3 +136,11 @@ faas_sandbox_browser_live: true
 # this in step with group_vars/compute_nodes/sandbox_previews.yml: apid mints
 # the URLs, every compute node's gatewayd-internal serves them.
 faas_sandbox_previews: true
+
+# ADR-20261223130000 §5: private.apps (sandboxes call internal apps that list
+# the environment in sandbox_caller_environments) and private.group (sandboxes
+# of a group reach each other at <name>.sandbox.internal). Turn on only after
+# every node's vmmd, schedd, agentd and gatewayd-internal run the release that
+# carries them: an older vmmd drops the field and the names do not resolve.
+faas_sandbox_private_apps: false
+faas_sandbox_private_groups: false

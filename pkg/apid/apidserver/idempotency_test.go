@@ -310,6 +310,7 @@ func TestIdempotencySandboxPreparationIsRetryable(t *testing.T) {
 	}{
 		{http.StatusConflict, api.CodeSandboxBootImageUnavailable, false},
 		{http.StatusUnprocessableEntity, api.CodeSandboxCLIAppGrantsDisabled, false},
+		{http.StatusUnprocessableEntity, api.CodeSandboxPrivateDisabled, false},
 		{http.StatusConflict, api.CodeConflict, true},
 		{http.StatusUnprocessableEntity, api.CodeSandboxUnsupported, true},
 	} {

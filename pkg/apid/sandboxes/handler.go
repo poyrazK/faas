@@ -138,6 +138,10 @@ type Handler struct {
 	// Docker is FAAS_SANDBOX_DOCKER: it admits docker: true
 	// (ADR-20261207161113 §1). Off, docker is sandbox_unsupported.
 	Docker bool
+	// PrivateApps is FAAS_SANDBOX_PRIVATE_APPS and PrivateGroups is
+	// FAAS_SANDBOX_PRIVATE_GROUPS: they admit private.apps and private.group
+	// (ADR-20261223130000 §5).
+	PrivateApps, PrivateGroups bool
 	// BrowserActions is FAAS_SANDBOX_BROWSER_ACTIONS_API: the HTTP browser
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
@@ -421,6 +425,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 			admission.CLIAppIssuerKeyID = key.ID
 		}
 	}
+	if prob == nil {
+		prob = h.privateAccess(r, body.Private, &admission)
+	}
 	if prob == nil && body.Template != "" {
 		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
 		prob = templateProblem
@@ -452,7 +459,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
 	}
 	if src.Pull == api.ImageRunPullAlways {
-		if a.CLIApp != "" {
+		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps) > 0 {
 			return protectedSandboxPullAlways()
 		}
 		if a.WorkspaceSnapshotID != "" {
@@ -821,6 +828,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials
 	out.Docker = sb.Docker
+	out.Private = privateView(sb.Private)
 	out.Record, out.MaxActions = sb.Record, sb.MaxActions
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
@@ -878,6 +886,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox ended", "the session closed, expired or failed")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case privateStoreProblem(err) != nil:
+		return privateStoreProblem(err)
 	case errors.Is(err, agentstore.ErrSandboxCLIApp):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Sandbox CLI app unavailable", "cli_app must name an app in your personal account")
 	case errors.Is(err, agentstore.ErrSandboxCLIAppGrantsDisabled):

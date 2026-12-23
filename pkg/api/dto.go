@@ -580,6 +580,10 @@ type CreateAppRequest struct {
 	// AllowedServiceCallers restricts internal callers to these logical app
 	// names. Omitted/null preserves same-account access; [] denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Omitted or empty accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes grants named callers a narrower method/path
 	// policy. When present, callers absent from the map are denied.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -1122,6 +1126,10 @@ type UpdateAppRequest struct {
 	// omitted (unchanged), null (same-account access), array (replace, with
 	// [] denying all). The handler validates and normalizes the array.
 	AllowedServiceCallers json.RawMessage `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Nil leaves them unchanged; [] accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is raw JSON so omitted leaves the current policy,
 	// null clears it, and an object (including {}) replaces it.
 	AllowedServiceCallScopes json.RawMessage `json:"allowed_service_call_scopes,omitempty"`
@@ -2302,6 +2310,10 @@ type AppResponse struct {
 	// AllowedServiceCallers is the target-side internal-service policy. Nil
 	// permits same-account callers; an empty non-nil list denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Absent accepts none.
+	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is the optional method/path policy for internal
 	// callers. When present, only callers with a matching scope are permitted.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`

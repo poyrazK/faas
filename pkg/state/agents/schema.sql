@@ -1232,6 +1232,22 @@ CREATE TABLE sandbox_cli_apps (
  issued_by_account_session boolean NOT NULL DEFAULT false
 );
 
+CREATE TABLE sandbox_private_apps (
+ sandbox_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ environment text NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, app_id, environment)
+);
+
+CREATE TABLE sandbox_private_members (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ group_name text NOT NULL,
+ name text NOT NULL
+);
+
 CREATE TABLE agent_event_webhooks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,

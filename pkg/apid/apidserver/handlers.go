@@ -728,6 +728,10 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	if callersProblem != nil {
 		return state.App{}, callersProblem
 	}
+	sandboxCallers, sandboxCallersProblem := sandboxCallersForUpdate(req.SandboxCallerEnvironments)
+	if sandboxCallersProblem != nil {
+		return state.App{}, sandboxCallersProblem
+	}
 	allowedCallScopes, callScopesProblem := serviceCallScopesForCreate(req.AllowedServiceCallScopes)
 	if callScopesProblem != nil {
 		return state.App{}, callScopesProblem
@@ -753,6 +757,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	}
 	appManifest := stateManifestFromAPI(lifecycle)
 	appManifest.AllowedServiceCallers = allowedCallers
+	appManifest.SandboxCallerEnvironments = sandboxCallers
 	appManifest.AllowedServiceCallScopes = allowedCallScopes
 	appManifest.ServiceBindings = bindings
 	appManifest.ServiceReliability = serviceReliability
@@ -1304,6 +1309,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		PreviewServiceCallsPolicy: a.Manifest.EffectivePreviewServiceCallsPolicy(),
 		AllowedServiceCallers:     allowedCallers,
 		AllowedServiceCallScopes:  allowedCallScopes,
+		SandboxCallerEnvironments: sandboxCallersView(a.Manifest.SandboxCallerEnvironments),
 		EgressAllowlist:           ea,
 		EgressPorts:               append([]int{}, a.EgressPorts...),
 		// Issue #169 / #172: per-app reactive scale-up trigger

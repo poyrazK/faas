@@ -24,6 +24,12 @@ func TestCmdAppReleaseFlagsPatch(t *testing.T) {
 		{"release policy", []string{"--release-policy", api.ReleasePolicyImmediate}, func(r api.UpdateAppRequest) bool {
 			return r.ReleasePolicy != nil && *r.ReleasePolicy == api.ReleasePolicyImmediate
 		}},
+		{"sandbox callers", []string{"--sandbox-callers", "production,staging"}, func(r api.UpdateAppRequest) bool {
+			return r.SandboxCallerEnvironments != nil && len(*r.SandboxCallerEnvironments) == 2
+		}},
+		{"no sandbox callers", []string{"--sandbox-callers", "none"}, func(r api.UpdateAppRequest) bool {
+			return r.SandboxCallerEnvironments != nil && len(*r.SandboxCallerEnvironments) == 0
+		}},
 		{"release probe paths", []string{"--release-probe-paths", "/a,/b"}, func(r api.UpdateAppRequest) bool {
 			return r.ReleaseProbePaths != nil && slices.Equal(*r.ReleaseProbePaths, []string{"/a", "/b"})
 		}},
