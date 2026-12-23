@@ -661,6 +661,31 @@ var routeExclude = map[string]bool{
 	"POST /v1/agents/{agent}/versions":                        true,
 	"GET /v1/agents/{agent}/versions/{version}":               true,
 	"POST /v1/agents/{agent}/runs":                            true,
+	"GET /v1/agent-missions":                                  true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"GET /v1/agent-missions/{id}":                             true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"GET /v1/agent-missions/{id}/events":                      true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"POST /v1/agent-missions/{id}/cancel":                     true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"POST /v1/agent-missions/{id}/budget":                     true, // ADR-20261218143724 slice 1c, dark behind agent_missions
+	"GET /v1/agent-missions/{id}/posts":                       true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"POST /v1/agent-listings":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-listings":                                  true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listings/{id}/revoke":                     true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-listing-offers":                            true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listing-offers/{id}/accept":               true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listing-offers/{id}/decline":              true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances":                   true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/orgs/{slug}/agent-allowances":                    true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances/{id}/revoke":       true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances/{id}/update":       true, // ADR-20261218143724 slice 3c, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-remotes":                      true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"GET /v1/orgs/{slug}/agent-remotes":                       true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"POST /v1/orgs/{slug}/agent-remotes/{id}/update":          true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"POST /v1/orgs/{slug}/agent-remotes/{id}/revoke":          true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"GET /v1/orgs/{slug}/agent-approvals":                     true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-approvals/{id}/approve":       true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-approvals/{id}/deny":          true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-directory":                                 true, // ADR-20261218143724 slice 2, dark behind agent_directory
+	"GET /v1/agent-directory/{app}":                           true, // ADR-20261218143724 slice 2, dark behind agent_directory
 	"GET /v1/agent-runs":                                      true,
 	"GET /v1/agent-runs/{id}":                                 true,
 	"DELETE /v1/agent-runs/{id}":                              true,
@@ -668,15 +693,15 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-runs/{id}/approvals/{approval_id}":        true,
 	"GET /v1/agent-runs/{id}/events":                          true,
 	"GET /v1/agent-runs/{id}/events/{seq}/content":            true,
-	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      true,
-	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     true,
-	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": true,
 	"GET /v1/agent-runs/{id}/outputs":                         true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":         true,
 	"GET /v1/agent-tools/pipelines/{id}/events":               true, // internal app/workload Agent progress
 	"GET /v1/agent-tools/pipelines/{id}":                      true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                           true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":   true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      true,
+	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": true,
 	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
 	"POST /v1/agent-contexts":                                                  true,
 	"GET /v1/agent-contexts":                                                   true,

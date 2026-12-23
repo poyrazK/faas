@@ -1,4 +1,4 @@
--- filename: 20261223182430300_agent_run_workspaces.sql
+-- filename: 20261223201003300_agent_run_workspaces.sql
 -- migration-compat: expand
 
 -- +goose Up

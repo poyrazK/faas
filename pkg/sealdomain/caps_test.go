@@ -26,6 +26,9 @@ const maxWidenedCap = 64<<10 + api.SealedHybridOverheadBytes
 var hostedToolBodies = map[string]int{
 	"agent_handoffs.request_body":            1280,
 	"agent_handoffs.result_body":             1280,
+	"agent_handoffs.a2a_question":            1280,
+	"agent_handoffs.a2a_answer":              1280,
+	"agent_a2a_push_configs.credentials":     1024,
 	"agent_human_inputs.definition":          1600,
 	"agent_human_inputs.answer":              1120,
 	"agent_queue_calls.receipt":              1024,
