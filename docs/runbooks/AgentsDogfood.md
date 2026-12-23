@@ -285,8 +285,7 @@ to the account as in step 6.
 2. Check the size of the part every call gets. `CLAUDE.md` is about 4,000
    tokens, and the account pays for them on each model call. If it is too much, commit a
    directory with a shorter `instructions/` and connect with `--path`.
-3. Bind it to an agent. The issue explainer of ADR-20261223090000, once
-   released, is named `gregale-issue-explainer-<first 8 of its integration ID>`:
+3. Bind it to an agent. The issue explainer of ADR-20261223090000 is named `gregale-issue-explainer-<first 8 of its integration ID>`:
 
    ```bash
    gregale agent context bind gregale@live --agent pr-triage
