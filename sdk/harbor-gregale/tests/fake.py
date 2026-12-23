@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import subprocess
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -39,6 +40,7 @@ class FakeGregale:
         self.created, self.deleted, self.execs, self.killed = [], 0, [], []
         self.cap_s = 3600
         self.refuse = None
+        self.start_delay_s = 0
         self.drop_polls = 0
         self.poll_extra = {}
         self.commands = {}
@@ -55,6 +57,7 @@ class FakeGregale:
         if body["timeout_ms"] > self.cap_s * 1000:
             detail = f"timeout_ms is {body['timeout_ms']}; the plan allows at most {self.cap_s * 1000}"
             return js(403, {"code": "agent_limit", "detail": detail, "limit": self.cap_s * 1000, "observed": body["timeout_ms"]})
+        time.sleep(self.start_delay_s)
         argv = body["cmd"]
         if argv[0] == "/bin/sh":  # as another user: this machine has none to switch to
             argv = ["/bin/bash", "-c", argv[5]]

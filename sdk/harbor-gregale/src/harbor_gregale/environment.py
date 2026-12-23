@@ -252,8 +252,14 @@ class GregaleEnvironment(BaseEnvironment):
         commands = self._session().commands
         while True:
             limit_s = min(timeout_sec or MAX_COMMAND_S, self._command_cap_s)
+            launch = asyncio.ensure_future(commands.run(argv, background=True, cwd=cwd, envs=env or None, user="root", timeout=limit_s))
             try:
-                return await commands.run(argv, background=True, cwd=cwd, envs=env or None, user="root", timeout=limit_s), limit_s
+                return await asyncio.shield(launch), limit_s
+            except asyncio.CancelledError:
+                # The command starts anyway, so stop it once it has a handle.
+                with contextlib.suppress(Exception):
+                    await (await launch).kill()
+                raise
             except RateLimitException as err:
                 cap = _timeout_cap(err)
                 if cap is None or cap >= limit_s:

@@ -141,6 +141,17 @@ class Case(unittest.IsolatedAsyncioTestCase):
                 await task
             self.assertEqual(self.fake.killed, [f"c{before}"])
 
+    async def test_a_command_cancelled_while_it_starts_is_killed(self):
+        async with self.started() as env:
+            before = len(self.fake.commands)
+            self.fake.start_delay_s = 0.2
+            task = asyncio.create_task(env.exec("exec sleep 60"))
+            await asyncio.wait({task}, timeout=0.05)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(self.fake.killed, [f"c{before}"])
+
     async def test_dropped_polls_are_retried_and_a_dead_session_is_not(self):
         async with self.started() as env:
             self.fake.drop_polls = 3
