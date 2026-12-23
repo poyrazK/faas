@@ -5916,7 +5916,7 @@ UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
 -- name: ListSandboxWarmSnapshots :many
 -- The warm session snapshots a session may restore, last used first.
 SELECT capture_id, slot_id, node_id::text AS node_id, coalesce(account_id::text, '')::text AS account_id, base_key, drive_id,
-  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
+  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, docker, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
   last_used_at
   FROM sandbox_warm_snapshots WHERE state='ready'
  ORDER BY last_used_at DESC, capture_id LIMIT sqlc.arg(max_rows)::integer;
@@ -5929,11 +5929,11 @@ UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
 -- name: BeginSandboxWarmSnapshot :execrows
 -- Claims a slot for one capture; no row when the slot already has a live one.
 INSERT INTO sandbox_warm_snapshots (capture_id, slot_id, state, node_id, account_id, base_key, drive_id, drive_key, vcpu, ram_mb,
-  cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key)
+  cpu_millicores, network, browser, docker, cpu_platform, storage_key, vmstate_storage_key)
 VALUES (sqlc.arg(capture_id)::text, sqlc.arg(slot_id)::text, 'capturing', sqlc.arg(node_id)::text::uuid,
   nullif(sqlc.arg(account_id)::text, '')::uuid, sqlc.arg(base_key)::text, sqlc.arg(drive_id)::text, sqlc.arg(drive_key)::text,
   sqlc.arg(vcpu)::integer, sqlc.arg(ram_mb)::integer, sqlc.arg(cpu_millicores)::integer, sqlc.arg(network)::text,
-  sqlc.arg(browser)::boolean, sqlc.arg(cpu_platform)::text, sqlc.arg(storage_key)::text, sqlc.arg(vmstate_storage_key)::text)
+  sqlc.arg(browser)::boolean, sqlc.arg(docker)::boolean, sqlc.arg(cpu_platform)::text, sqlc.arg(storage_key)::text, sqlc.arg(vmstate_storage_key)::text)
 ON CONFLICT (slot_id) WHERE state IN ('capturing', 'ready') DO NOTHING;
 
 -- name: FinishSandboxWarmSnapshot :execrows

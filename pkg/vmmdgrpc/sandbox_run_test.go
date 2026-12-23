@@ -645,6 +645,13 @@ func TestRunSandboxWarmSnapshots(t *testing.T) {
 	if w := vmm.lastWake(); w.ImageKey != image || w.StartCmd != "" || w.Snapshot != nil || w.QuietPauseAfter != 0 {
 		t.Fatalf("capture wake %+v", w)
 	}
+	if vmm.lastWake().Docker {
+		t.Fatal("a capture without docker woke with it")
+	}
+	req.Docker = true
+	if _, err := cli.CaptureSandboxSnapshot(context.Background(), req); err != nil || !vmm.lastWake().Docker {
+		t.Fatalf("a docker capture = %v, wake %+v", err, vmm.lastWake())
+	}
 	req.Namespace = "sandbox-preset"
 	if _, err := cli.CaptureSandboxSnapshot(context.Background(), req); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("a template capture into the preset namespace: %v", err)

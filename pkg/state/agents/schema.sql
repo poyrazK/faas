@@ -1677,7 +1677,8 @@ CREATE TABLE sandbox_warm_snapshots (
  fc_version text NOT NULL DEFAULT '',
  mem_bytes bigint NOT NULL DEFAULT 0,
  changed_at timestamptz NOT NULL DEFAULT now(),
- last_used_at timestamptz NOT NULL DEFAULT now()
+ last_used_at timestamptz NOT NULL DEFAULT now(),
+ docker boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id) WHERE state IN ('capturing', 'ready');
 

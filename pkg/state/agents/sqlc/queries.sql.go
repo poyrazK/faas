@@ -1301,11 +1301,11 @@ func (q *Queries) BeginSandboxSessionPause(ctx context.Context, db DBTX, arg Beg
 
 const beginSandboxWarmSnapshot = `-- name: BeginSandboxWarmSnapshot :execrows
 INSERT INTO sandbox_warm_snapshots (capture_id, slot_id, state, node_id, account_id, base_key, drive_id, drive_key, vcpu, ram_mb,
-  cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key)
+  cpu_millicores, network, browser, docker, cpu_platform, storage_key, vmstate_storage_key)
 VALUES ($1::text, $2::text, 'capturing', $3::text::uuid,
   nullif($4::text, '')::uuid, $5::text, $6::text, $7::text,
   $8::integer, $9::integer, $10::integer, $11::text,
-  $12::boolean, $13::text, $14::text, $15::text)
+  $12::boolean, $13::boolean, $14::text, $15::text, $16::text)
 ON CONFLICT (slot_id) WHERE state IN ('capturing', 'ready') DO NOTHING
 `
 
@@ -1322,6 +1322,7 @@ type BeginSandboxWarmSnapshotParams struct {
 	CpuMillicores     int32
 	Network           string
 	Browser           bool
+	Docker            bool
 	CpuPlatform       string
 	StorageKey        string
 	VmstateStorageKey string
@@ -1342,6 +1343,7 @@ func (q *Queries) BeginSandboxWarmSnapshot(ctx context.Context, db DBTX, arg Beg
 		arg.CpuMillicores,
 		arg.Network,
 		arg.Browser,
+		arg.Docker,
 		arg.CpuPlatform,
 		arg.StorageKey,
 		arg.VmstateStorageKey,
@@ -12717,7 +12719,7 @@ func (q *Queries) ListSandboxVolumeBackupIDs(ctx context.Context, db DBTX, sessi
 
 const listSandboxWarmSnapshots = `-- name: ListSandboxWarmSnapshots :many
 SELECT capture_id, slot_id, node_id::text AS node_id, coalesce(account_id::text, '')::text AS account_id, base_key, drive_id,
-  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
+  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, docker, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
   last_used_at
   FROM sandbox_warm_snapshots WHERE state='ready'
  ORDER BY last_used_at DESC, capture_id LIMIT $1::integer
@@ -12736,6 +12738,7 @@ type ListSandboxWarmSnapshotsRow struct {
 	CpuMillicores     int32
 	Network           string
 	Browser           bool
+	Docker            bool
 	CpuPlatform       string
 	StorageKey        string
 	VmstateStorageKey string
@@ -12767,6 +12770,7 @@ func (q *Queries) ListSandboxWarmSnapshots(ctx context.Context, db DBTX, maxRows
 			&i.CpuMillicores,
 			&i.Network,
 			&i.Browser,
+			&i.Docker,
 			&i.CpuPlatform,
 			&i.StorageKey,
 			&i.VmstateStorageKey,
