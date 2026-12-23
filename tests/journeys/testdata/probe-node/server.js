@@ -520,7 +520,9 @@ const server = http.createServer((req, res) => {
     case "/release":
       retained = [];
       collect();
-      return json(res, 200, { retained_mb: 0, vm_mb: vmMB(), version });
+      // buffers_mb is what the engine still holds, so a journey can tell
+      // freed memory from memory only dropped.
+      return json(res, 200, { retained_mb: 0, buffers_mb: Math.round(process.memoryUsage().arrayBuffers / (1024 * 1024)), vm_mb: vmMB(), version });
     case "/status": {
       // Answers with the requested status, so a release can fail its
       // requests while its health check passes (automatic 5xx rollback).
