@@ -31,10 +31,7 @@ func (s *server) getManagedPostgresRecoveryReport(w http.ResponseWriter, r *http
 	grant, _ := postgresaccess.From(r.Context())
 	for i := range report.Items {
 		db := &report.Items[i]
-		attachPostgresBackupAlertActions(db.Alerts, db.DatabaseID, grant.Org.Slug)
-		if backup := db.PortableBackup; backup != nil {
-			backup.Action = backup.ReadOnlyAction(db.DatabaseID, grant.Org.Slug)
-		}
+		attachPostgresRecoveryActions(db, grant.Org.Slug)
 	}
 	writeJSON(w, http.StatusOK, report)
 }
@@ -57,16 +54,27 @@ func (s *server) getManagedPostgresRecoveryStatus(w http.ResponseWriter, r *http
 	}
 	grant, _ := postgresaccess.From(r.Context())
 	status.Action = managedpostgres.RecoveryAction(status.Database, grant.Org.Slug)
-	attachPostgresBackupAlertActions(status.Database.Alerts, status.Database.DatabaseID, grant.Org.Slug)
-	if backup := status.Database.PortableBackup; backup != nil {
-		backup.Action = backup.ReadOnlyAction(status.Database.DatabaseID, grant.Org.Slug)
-	}
+	attachPostgresRecoveryActions(&status.Database, grant.Org.Slug)
 	writeJSON(w, http.StatusOK, status)
+}
+
+func attachPostgresRecoveryActions(db *api.ManagedPostgresRecoveryItem, org string) {
+	attachPostgresBackupAlertActions(db.Alerts, db.DatabaseID, org)
+	if backup := db.PortableBackup; backup != nil {
+		backup.Action = backup.ReadOnlyAction(db.DatabaseID, org)
+	}
+	if proof := db.ScheduledEvidence; proof != nil && db.NextAction == "inspect_restore_drill_schedule" {
+		proof.RunNowCommandArgs = proof.ScheduledRunNowArgs(org)
+	}
 }
 
 func attachPostgresBackupAlertActions(alerts []api.ManagedPostgresRecoveryAlert, database, org string) {
 	for i := range alerts {
-		alerts[i].Action = alerts[i].BackupReadAction(database, org)
+		if alerts[i].ScheduledChecks {
+			alerts[i].ScheduledAction = alerts[i].FollowUpAction(database, org)
+		} else {
+			alerts[i].Action = alerts[i].BackupReadAction(database, org)
+		}
 	}
 }
 

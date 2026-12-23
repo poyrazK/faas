@@ -100,8 +100,8 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 		status int
 		listed bool
 	}{
-		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false}],"hidden_capabilities":["agents","log-search","product-analytics","saved-insights","application-auth","native-postgres-operations"]}`, status: 200},
-		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true}]}`, status: 200, listed: true},
+		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false},{"key":"issues","enabled":false}],"hidden_capabilities":["agents","disposable-runs","log-search","product-analytics","saved-insights","application-auth","native-postgres-operations"]}`, status: 200},
+		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true},{"key":"issues","enabled":true}]}`, status: 200, listed: true},
 		"failed":   {status: 503, listed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -140,5 +140,70 @@ func TestFirstSentenceCutsOnARuneBoundary(t *testing.T) {
 	got := firstSentence(strings.Repeat("é", 200))
 	if !utf8.ValidString(got) || len(got) > 240 || !strings.HasSuffix(got, "...") {
 		t.Errorf("firstSentence = %d bytes, valid UTF-8 %v", len(got), utf8.ValidString(got))
+	}
+}
+
+// ADR-20261209094558: apid hides sandbox-checkpoints and
+// sandbox-named-volumes while their switch is off; each hides only its own
+// tools, and the rest of the sandbox toolset stays.
+func TestSandboxSubCapabilitiesHideOnlyTheirTools(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/capabilities" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["sandbox-checkpoints"]}`))
+	}))
+	defer backend.Close()
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, HideUnavailableCapabilities: true}, "2026-07-28")
+	catalog, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := toolNamesOf(catalog.Tools)
+	for _, tc := range []struct {
+		tool   string
+		listed bool
+	}{
+		{"gregale_create_sandbox_checkpoint", false},
+		{"gregale_start_sandbox_checkpoint", false},
+		{"gregale_list_sandbox_checkpoints", false},
+		{"gregale_create_sandbox_volume", true},
+		{"gregale_list_sandbox_volumes", true},
+		{"gregale_create_sandbox", true},
+	} {
+		if got := slices.Contains(names, tc.tool); got != tc.listed {
+			t.Errorf("%s listed = %t, want %t", tc.tool, got, tc.listed)
+		}
+	}
+}
+
+// ADR-20261215080439 amendment 4: starting a desktop run follows
+// desktop-runs, which apid hides while its flag or FAAS_SANDBOX_DESKTOP_RUNS
+// is off; reading and cancelling a run stay, as do the other desktop tools.
+func TestDesktopRunToolsFollowTheirCapability(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/capabilities" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["desktop-runs"]}`))
+	}))
+	defer backend.Close()
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, HideUnavailableCapabilities: true}, "2026-07-28")
+	catalog, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := toolNamesOf(catalog.Tools)
+	if slices.Contains(names, desktopRunStartTool) {
+		t.Errorf("%s listed while desktop-runs is hidden", desktopRunStartTool)
+	}
+	for _, tool := range []string{desktopRunGetTool, desktopRunCancelTool, "gregale_create_sandbox"} {
+		if !slices.Contains(names, tool) {
+			t.Errorf("%s hidden with desktop-runs", tool)
+		}
 	}
 }

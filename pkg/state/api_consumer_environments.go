@@ -151,6 +151,7 @@ func (m *MemStore) ConsumerKeyForEnvironment(_ context.Context, accountID, appID
 					return ConsumerKey{}, ErrNotFound
 				}
 			}
+			k.MemberID = m.keyMemberLocked(k)
 			return k, nil
 		}
 	}

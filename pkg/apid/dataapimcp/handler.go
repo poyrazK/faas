@@ -46,10 +46,16 @@ type Handler struct {
 	Seal   func(namespace string, key []byte) ([]byte, error)
 	Open   func(ctx context.Context, sealed []byte) (namespace string, key []byte, err error)
 	Client *http.Client
-	// AppURL is the app's platform HTTPS origin, never a custom domain.
+	// AppURL is the app's platform HTTPS origin, never a custom domain: in a
+	// stage, the stage's host.
 	AppURL func(slug string) string
-	Log    *slog.Logger
-	Audit  func(ctx context.Context, kind, accountID string, data map[string]any)
+	// Environment is the stage environment's ID, "" for production, and
+	// EnvironmentSlug its name (ADR-590 amendment 2026-12-18). Store is
+	// then that environment's view, and the key's namespace names it.
+	Environment     string
+	EnvironmentSlug string
+	Log             *slog.Logger
+	Audit           func(ctx context.Context, kind, accountID string, data map[string]any)
 	// Caller names the request's credential and whether it is an agent (an
 	// agent key, a hosted sign-in or an app agent). connections is the
 	// credential's id followed by the ids of the keys it was rotated from,
@@ -83,8 +89,26 @@ func (h Handler) liveConnections(r *http.Request, accountID string) map[string]b
 	return live
 }
 
-// Namespace is the seal namespace of an app's key.
+// Namespace is the seal namespace of an app's production key.
 func Namespace(appID string) string { return "data_api_mcp:" + appID }
+
+// EnvironmentNamespace is the seal namespace of an app's key in environment
+// environmentID; "" is production. A stage key never opens as production's.
+func EnvironmentNamespace(appID, environmentID string) string {
+	if environmentID == "" {
+		return Namespace(appID)
+	}
+	return Namespace(appID) + ":environment:" + environmentID
+}
+
+// configureHint is the command that turns the tools on for this app and
+// environment.
+func (h Handler) configureHint(app string) string {
+	if h.Environment == "" {
+		return "gregale data-api configure " + app + " --mcp on"
+	}
+	return "gregale data-api configure " + app + " --scope " + h.EnvironmentSlug + " --mcp on"
+}
 
 func (h Handler) available(w http.ResponseWriter) bool {
 	if h.Store == nil || h.Seal == nil || h.Open == nil {
@@ -99,7 +123,7 @@ func (h Handler) Settings(w http.ResponseWriter, r *http.Request, acct state.Acc
 	if !h.available(w) {
 		return
 	}
-	out := api.DataAPIMCPSettingsResponse{App: app.Slug}
+	out := api.DataAPIMCPSettingsResponse{App: app.Slug, Environment: h.EnvironmentSlug}
 	key, err := h.Store.Get(r.Context(), acct.ID, app.ID)
 	switch {
 	case errors.Is(err, keystore.ErrNotFound):
@@ -126,7 +150,7 @@ func (h Handler) Enable(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	sealed, err := h.Seal(Namespace(app.ID), []byte(req.Key))
+	sealed, err := h.Seal(EnvironmentNamespace(app.ID, h.Environment), []byte(req.Key))
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not seal the MCP data tool key"))
 		return
@@ -141,7 +165,7 @@ func (h Handler) Enable(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	h.audit(r.Context(), "data_api.mcp_enabled", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "read_only": req.ReadOnly, "subject_set": req.Subject != ""})
 	now := time.Now().UTC()
-	httpkit.WriteJSON(w, http.StatusOK, api.DataAPIMCPSettingsResponse{App: app.Slug, Enabled: true, Subject: req.Subject, ReadOnly: req.ReadOnly, UpdatedAt: &now})
+	httpkit.WriteJSON(w, http.StatusOK, api.DataAPIMCPSettingsResponse{App: app.Slug, Environment: h.EnvironmentSlug, Enabled: true, Subject: req.Subject, ReadOnly: req.ReadOnly, UpdatedAt: &now})
 }
 
 // Disable forgets the key.
@@ -416,7 +440,7 @@ func (h Handler) key(w http.ResponseWriter, r *http.Request, acct state.Account,
 	if errors.Is(err, keystore.ErrNotFound) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeDataAPIMCPDisabled, "MCP data tools are off for this Data API",
 			"the owner has not turned on MCP data tools for "+app.Slug).
-			WithHint("Ask the owner to run gregale data-api configure "+app.Slug+" --mcp on."))
+			WithHint("Ask the owner to run "+h.configureHint(app.Slug)+"."))
 		return openedKey{}, false
 	}
 	if err != nil {
@@ -424,9 +448,9 @@ func (h Handler) key(w http.ResponseWriter, r *http.Request, acct state.Account,
 		return openedKey{}, false
 	}
 	namespace, plain, err := h.Open(r.Context(), stored.Sealed)
-	if err != nil || namespace != Namespace(app.ID) {
-		httpkit.LogCustomerFailure(h.Log, "data api mcp key open", fmt.Errorf("app %s: namespace %q: %w", app.ID, namespace, err))
-		api.WriteProblem(w, api.ErrCapacity("could not open the MCP data tool key; run gregale data-api configure "+app.Slug+" --mcp on again"))
+	if err != nil || namespace != EnvironmentNamespace(app.ID, h.Environment) {
+		httpkit.LogCustomerFailure(h.Log, "data api mcp key open", fmt.Errorf("app %s environment %q: namespace %q: %w", app.ID, h.Environment, namespace, err))
+		api.WriteProblem(w, api.ErrCapacity("could not open the MCP data tool key; run "+h.configureHint(app.Slug)+" again"))
 		return openedKey{}, false
 	}
 	return openedKey{key: string(plain), subject: stored.Subject, readOnly: stored.ReadOnly, onlyListed: stored.AgentsOnlyListed}, true
@@ -501,7 +525,11 @@ func (h Handler) send(ctx context.Context, req api.DataAPIMCPRequest, target str
 }
 
 func (h Handler) audit(ctx context.Context, kind, accountID string, data map[string]any) {
-	if h.Audit != nil {
-		h.Audit(ctx, kind, accountID, data)
+	if h.Audit == nil {
+		return
 	}
+	if h.Environment != "" {
+		data["environment_id"], data["environment"] = h.Environment, h.EnvironmentSlug
+	}
+	h.Audit(ctx, kind, accountID, data)
 }

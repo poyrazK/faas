@@ -22,7 +22,10 @@ export type SandboxView = {
   token_expires_at?: string;
   snapshot_id?: string;
   paused_at?: string;
+  resume_requested_at?: string;
   forked_from?: string;
+  checkpoint_id?: string;
+  volumes?: { volume_id: string; name: string; mount_path: string; mode: 'rw' | 'ro'; version?: string }[];
 };
 
 /** An exposed port as the API shows it. */

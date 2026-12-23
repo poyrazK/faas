@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestPostgresDoctor(t *testing.T) {
@@ -116,6 +119,25 @@ func TestPostgresDoctor(t *testing.T) {
 					_, _ = w.Write([]byte(`{"items":[{"id":"` + databaseID + `","name":"orders"}]}`))
 				case databasePath + "/" + databaseID:
 					_, _ = w.Write([]byte(`{"id":"` + databaseID + `","name":"orders","state":"ready","hold":"` + tc.hold + `","scale_to_zero":true,"connection_url":"private-dsn","health":{"enabled":true,"fresh":true,"status":"healthy","compute_state":"suspended"}}`))
+				case databasePath + "/" + databaseID + "/restore-drill-runs/recovery-status":
+					if tc.bindingsStatus != 0 {
+						http.NotFound(w, req)
+						return
+					}
+					at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+					age := api.ManagedPostgresRecoveryDefaultMaxAge.Seconds()
+					command := []string{"gregale"}
+					if tc.org != "" {
+						command = append(command, "--org", tc.org)
+					}
+					command = append(command, "postgres", "restore-drill-plan", databaseID, "--json")
+					_ = json.NewEncoder(w).Encode(api.ManagedPostgresRecoveryBrief{
+						EvaluatedAt: at, MaxAgeSeconds: age,
+						Database: api.ManagedPostgresRecoveryItem{DatabaseID: databaseID, Status: "missing",
+							Code: "restore_drill_evidence_missing", NextAction: "plan_restore_drill",
+							Evidence: &api.ManagedPostgresRestoreDrillCheck{SourceDatabaseID: databaseID, EvaluatedAt: at, MaxAgeSeconds: age}},
+						Action: &api.ManagedPostgresRecoveryAction{DatabaseID: databaseID, Code: "plan_restore_drill", CommandArgs: command},
+					})
 				case databasePath + "/" + databaseID + "/bindings":
 					if tc.bindingsStatus != 0 {
 						w.WriteHeader(tc.bindingsStatus)
@@ -172,6 +194,14 @@ func TestPostgresDoctor(t *testing.T) {
 			if report.Healthy != tc.wantHealthy || report.Database.ID != databaseID || report.AppID != "app-1" || report.Scope != tc.scope || report.Organization != tc.org || len(report.Bindings) != tc.wantBindings {
 				t.Fatalf("unexpected report target or status: %+v", report)
 			}
+			if tc.bindingsStatus != 0 {
+				if report.Recovery == nil || report.Recovery.Code != "restore_recovery_status_unavailable" || report.Recovery.Action != nil {
+					t.Fatalf("unavailable recovery evidence changed or added a command: %+v", report.Recovery)
+				}
+			} else if report.Recovery == nil || report.Recovery.Code != "restore_drill_evidence_missing" ||
+				report.Recovery.Action == nil || report.Recovery.Action.DatabaseID != databaseID || report.Recovery.Action.Code != "plan_restore_drill" {
+				t.Fatalf("missing first-drill guidance: %+v", report.Recovery)
+			}
 			if report.DeploymentID != deploymentID || report.DeploymentStatus != tc.deploymentStatus ||
 				(report.ServingDeploymentIDs == nil) != (tc.serving == nil) || !slices.Equal(report.ServingDeploymentIDs, tc.serving) {
 				t.Fatalf("unexpected attempted or serving releases: %+v", report)
@@ -201,6 +231,8 @@ func TestPostgresDoctor(t *testing.T) {
 					"Latest attempted release " + deploymentID + " [failed] (release command failed)",
 					"Currently serving: " + servingID,
 					"Optional connection probes may wake the database.",
+					"Recovery status missing (restore_drill_evidence_missing)",
+					"gregale postgres restore-drill-plan " + databaseID + " --json",
 					"gregale app binding verify checkout --release " + servingID + " --postgres DATABASE_URL",
 				} {
 					if !strings.Contains(human.String(), want) {

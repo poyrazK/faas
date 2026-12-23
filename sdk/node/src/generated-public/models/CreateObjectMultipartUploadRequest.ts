@@ -11,6 +11,18 @@ export type CreateObjectMultipartUploadRequest = {
   key: string;
   size_bytes: number;
   content_type?: string;
+  cache_control?: string;
+  content_disposition?: string;
+  content_encoding?: string;
+  content_language?: string;
+  /**
+   * User metadata to store with the completed object. Supply keys without the x-amz-meta- prefix.
+   */
+  metadata?: Record<string, string>;
+  /**
+   * Object tags to store when the upload completes.
+   */
+  tags?: Record<string, string>;
   /**
    * Optional client file fingerprint. Retries must supply the same fingerprint to reuse an active upload.
    */

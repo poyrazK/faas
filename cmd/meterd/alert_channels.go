@@ -7,6 +7,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/agentapprovalnotify"
+	"github.com/onebox-faas/faas/pkg/agentpausenotify"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/flagnotify"
 	"github.com/onebox-faas/faas/pkg/mail"
@@ -93,10 +94,36 @@ func startAgentApprovalNotifications(ctx context.Context, store any, m mail.Send
 	go n.Run(ctx)
 }
 
+// startAgentPauseNotifications emails the person who connected an agent
+// when its failure breaker paused it (ADR-20261213183141 §4). Without a mail
+// transport the rows wait.
+func startAgentPauseNotifications(ctx context.Context, store any, m mail.Sender, reg prometheus.Registerer, log *slog.Logger) {
+	notifyStore, ok := store.(agentpausenotify.Store)
+	if !ok || m == nil {
+		log.Info("meterd: agent pause notifications off", "store", ok, "mail", m != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_agent_pause_notifications_total",
+		Help: "Agent pause emails by outcome: sent, skipped (no verified email), retry or failed. ADR-20261213183141.",
+	}, []string{"outcome"})
+	for _, o := range []string{agentpausenotify.OutcomeSent, agentpausenotify.OutcomeSkipped, agentpausenotify.OutcomeRetry, agentpausenotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &agentpausenotify.Notifier{
+		Store: notifyStore, Mail: meterdChannelMailer{m}, Log: log,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
+	}
+	go n.Run(ctx)
+}
+
 // startSavedInsights runs saved insights' digests and threshold alerts
 // (ADR-20261122190000) for accounts that still have saved insights and
 // product analytics.
-func startSavedInsights(ctx context.Context, store any, channels savedinsightnotify.ChannelSender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger) {
+func startSavedInsights(ctx context.Context, store any, channels savedinsightnotify.ChannelSender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger, dashboardURL string) {
 	runStore, ok := store.(savedinsightnotify.Store)
 	if !ok {
 		log.Info("meterd: saved insights off", "store", ok)
@@ -113,10 +140,14 @@ func startSavedInsights(ctx context.Context, store any, channels savedinsightnot
 		reg.MustRegister(c)
 	}
 	r := &savedinsightnotify.Runner{
-		Store: runStore, Channels: channels, Log: log,
+		Store: runStore, Channels: channels, Log: log, DashboardBaseURL: dashboardURL,
 		Released: release.savedInsights, Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
 	}
 	go r.Run(ctx)
+	go r.RunReleaseMonitors(ctx)
+	go r.RunReleaseRecoveryCloseouts(ctx)
+	go r.RunRetentionFollowUpCloseouts(ctx)
+	go r.RunRetentionFollowUpNotifications(ctx)
 }
 
 // startFlagNotifications delivers queued experiment decisions and problems,

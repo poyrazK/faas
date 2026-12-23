@@ -13,6 +13,7 @@ import (
 // MemoryStore is useful for unit tests and local wiring. Production adapters
 // should enforce the same transitions transactionally in PostgreSQL.
 type MemoryStore struct {
+	switchRecoveries          map[string]switchRecovery
 	resizes                   map[string]ResizeOperation
 	cutovers                  map[string]Cutover
 	fences                    map[string]CutoverAdmissionFence
@@ -37,6 +38,7 @@ type MemoryStore struct {
 	capEvents                 map[memoryCapEventKey]CapEvent
 	capEventsMailed           map[memoryCapEventKey]bool
 	egressHolds               map[memoryEgressHoldKey]CapEvent
+	historyLimits             map[memoryHistoryLimitKey]CapEvent
 	restoreSlotNotices        map[memoryRestoreSlotNoticeKey]RestoreSlotNotice
 	restoreSlotNoticesMailed  map[memoryRestoreSlotNoticeKey]bool
 	planExcessNotices         map[string]memoryPlanExcessNotice
@@ -74,6 +76,7 @@ func NewMemoryStore() *MemoryStore {
 		capEvents:                 map[memoryCapEventKey]CapEvent{},
 		capEventsMailed:           map[memoryCapEventKey]bool{},
 		egressHolds:               map[memoryEgressHoldKey]CapEvent{},
+		historyLimits:             map[memoryHistoryLimitKey]CapEvent{},
 		restoreSlotNotices:        map[memoryRestoreSlotNoticeKey]RestoreSlotNotice{},
 		restoreSlotNoticesMailed:  map[memoryRestoreSlotNoticeKey]bool{},
 		planExcessNotices:         map[string]memoryPlanExcessNotice{},
@@ -135,12 +138,7 @@ func (s *MemoryStore) Reserve(ctx context.Context, database Database, limit int)
 		// A short-lived branch takes a place in the branch allowance, never
 		// the database limit or the restore slot (ADR-20261106103654
 		// amendment 1).
-		held := 0
-		for _, existing := range s.databases {
-			if s.sameQuotaOwner(ctx, existing, database) && existing.CountsTowardLimit() && existing.InBranchAllowance() {
-				held++
-			}
-		}
+		held := s.branchAllowanceUsedLocked(ctx, database)
 		if allowance := branchLimit(ctx); allowance < 1 || held >= allowance {
 			return Database{}, false, ErrBranchLimit
 		}
@@ -179,6 +177,7 @@ func (s *MemoryStore) insertReservationLocked(ctx context.Context, database Data
 	s.databases[database.ID] = cloneDatabase(database)
 	s.billingSubjects[database.ID] = PolicySubject(ctx, database.AccountID)
 	s.names[databaseNameKey(database)] = database.ID
+	s.inheritCustomRolesLocked(database)
 	return cloneDatabase(database)
 }
 
@@ -211,6 +210,22 @@ func (s *MemoryStore) Get(ctx context.Context, accountID, databaseID string) (Da
 		return Database{}, ErrNotFound
 	}
 	return cloneDatabase(database), nil
+}
+
+func (s *MemoryStore) readBranchAllowanceUsed(ctx context.Context, source Database) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int64(s.branchAllowanceUsedLocked(ctx, source)), nil
+}
+
+func (s *MemoryStore) branchAllowanceUsedLocked(ctx context.Context, owner Database) int {
+	held := 0
+	for _, existing := range s.databases {
+		if s.sameQuotaOwner(ctx, existing, owner) && existing.CountsTowardLimit() && existing.InBranchAllowance() {
+			held++
+		}
+	}
+	return held
 }
 
 func (s *MemoryStore) List(ctx context.Context, accountID string) ([]Database, error) {

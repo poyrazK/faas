@@ -1,0 +1,105 @@
+name: Gregale PostgreSQL restore drill verification
+description: Verify a reviewed restore drill policy and publish receipts for the release gate
+author: Gregale
+
+inputs:
+  plan:
+    description: Path to the reviewed restore drill plan in the checkout
+    required: true
+  policy:
+    description: Path to the reviewed restore drill policy in the checkout
+    required: true
+  organization:
+    description: Organization slug for organization databases
+    required: false
+  max-new-drills:
+    description: Maximum drill admission requests for this attempt
+    required: true
+  artifact-key:
+    description: Stable key to distinguish repeated verification of the same reviewed files in one workflow run
+    required: false
+  concurrency:
+    description: Maximum concurrent database verifications from 1 to 8
+    required: false
+    default: '1'
+  dry-run:
+    description: Preview verification decisions and admission needs using read-only access
+    required: false
+    default: 'false'
+  api-key:
+    description: Gregale key with database access and postgres:manage when admitting new drills
+    required: true
+
+outputs:
+  status:
+    description: Verification or preflight verdict
+    value: ${{ steps.verify.outputs.status }}
+  code:
+    description: Machine-readable reason for the verdict
+    value: ${{ steps.verify.outputs.code }}
+  report-file:
+    description: Path to the JSON verification report in runner temporary storage
+    value: ${{ steps.verify.outputs.report-file }}
+  artifact-id:
+    description: ID of the uploaded passing evidence artifact
+    value: ${{ steps.evidence.outputs.artifact-id }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: '22'
+        package-manager-cache: false
+    - id: prepare
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_PLAN: ${{ inputs.plan }}
+        INPUT_POLICY: ${{ inputs.policy }}
+        INPUT_ORGANIZATION: ${{ inputs.organization }}
+        INPUT_MAX_NEW_DRILLS: ${{ inputs.max-new-drills }}
+        INPUT_ARTIFACT_KEY: ${{ inputs.artifact-key }}
+        INPUT_CONCURRENCY: ${{ inputs.concurrency }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+      run: node "$ACTION_PATH/src/verify.mjs" prepare
+    - id: download
+      name: Restore the previous attempt's checkpoints
+      if: steps.prepare.outputs.previous-checkpoint != ''
+      continue-on-error: true
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ${{ steps.prepare.outputs.previous-checkpoint }}
+        path: ${{ steps.prepare.outputs.work-directory }}/previous
+        github-token: ${{ github.token }}
+        run-id: ${{ github.run_id }}
+    - id: verify
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GREG_VERIFY_DIRECTORY: ${{ steps.prepare.outputs.work-directory }}
+        GREG_CHECKPOINT_DOWNLOAD: ${{ steps.download.outcome }}
+        INPUT_ORGANIZATION: ${{ inputs.organization }}
+        INPUT_MAX_NEW_DRILLS: ${{ inputs.max-new-drills }}
+        INPUT_ARTIFACT_KEY: ${{ inputs.artifact-key }}
+        INPUT_CONCURRENCY: ${{ inputs.concurrency }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+      run: node "$ACTION_PATH/src/verify.mjs" verify
+    - name: Save checkpoints and the verification report
+      if: ${{ !cancelled() && steps.verify.outputs.checkpoint-directory != '' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: ${{ steps.prepare.outputs.checkpoint-name }}
+        path: ${{ steps.verify.outputs.checkpoint-directory }}
+        if-no-files-found: error
+        include-hidden-files: true
+    - id: evidence
+      name: Publish verified restore drill evidence
+      if: steps.verify.outputs.status == 'passed'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: ${{ steps.prepare.outputs.evidence-name }}
+        path: ${{ steps.verify.outputs.checkpoint-directory }}/evidence
+        if-no-files-found: error
+        include-hidden-files: true

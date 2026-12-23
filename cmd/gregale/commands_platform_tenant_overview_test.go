@@ -21,8 +21,11 @@ func TestCmdPlatformTenantOverview(t *testing.T) {
 		PeriodStart: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), PeriodEnd: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		Billing: api.Customer360Billing{Currency: "USD", RevenueMillicents: 50_000},
 		Usage:   api.Customer360Usage{Requests: 15, Apps: []api.Customer360AppUsage{{AppID: "a1", AppName: "api", Requests: 15, CostMillicents: 13_000}}},
-		Cost:    api.Customer360Cost{Method: api.Customer360CostMethod, Currency: "USD", CostMillicents: 13_000, MarginMillicents: &margin},
-		Issues:  []api.Customer360Issue{{ID: "i1", AppName: "api", State: "open", Title: "TypeError in checkout", Events: 3}},
+		Cost: api.Customer360Cost{Method: api.Customer360CostMethod, Currency: "USD", CostMillicents: 13_000, MarginMillicents: &margin,
+			ComputeCostMillicents: 9_000, AICostMillicents: 4_000},
+		AI: api.Customer360AI{Currency: "USD", Requests: 2, Tokens: 300, CostMillicents: 4_000,
+			Usage: []api.Customer360AIUsage{{IntegrationID: "ai1", IntegrationName: "openai", AppID: "a1", AppName: "api", Requests: 2, Tokens: 300, CostMillicents: 4_000}}},
+		Issues: []api.Customer360Issue{{ID: "i1", AppName: "api", State: "open", Title: "TypeError in checkout", Events: 3}},
 	}
 	stdout := withConsumersTestAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.RequestURI())
@@ -43,7 +46,7 @@ func TestCmdPlatformTenantOverview(t *testing.T) {
 		t.Fatalf("paths = %v", paths)
 	}
 	out := stdout.String()
-	for _, want := range []string{"Customer 42", "Margin:", "TypeError in checkout", "api"} {
+	for _, want := range []string{"Customer 42", "Margin:", "TypeError in checkout", "api", "AI gateway: 2 requests, 300 tokens", "openai"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}

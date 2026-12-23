@@ -191,6 +191,9 @@ func (s *server) preflightProjectRollbackStart(r *http.Request, acct state.Accou
 	if problem == nil && plan.Status == "planned" && plan.Verify && !s.projectRollbackHealthAvailable() {
 		problem = api.ErrCapacity("project rollback health verification is unavailable")
 	}
+	if problem == nil {
+		problem = s.projectRollbackHoldProblem(r.Context(), plan, "a project rollback")
+	}
 	return plan, problem
 }
 

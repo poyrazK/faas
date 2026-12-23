@@ -25,8 +25,8 @@ type deploymentRebuildReviewArgs struct {
 
 type deploymentRebuildReceiptArgs struct {
 	App          string `json:"app" jsonschema:"Production app slug"`
-	DeploymentID string `json:"deployment_id" jsonschema:"Original GitHub deployment ID"`
-	RebuildID    string `json:"rebuild_id" jsonschema:"Saved rebuild review or receipt ID"`
+	DeploymentID string `json:"deployment_id" jsonschema:"Original deployment"`
+	RebuildID    string `json:"rebuild_id" jsonschema:"Review or receipt ID"`
 }
 
 type deploymentRebuildView struct {
@@ -39,13 +39,13 @@ type deploymentRebuildView struct {
 }
 
 func registerDeploymentRebuilds(s *mcp.Server, m *management) {
-	register(s, m, getDeploymentRebuildTool, "Watch a rebuild and its checks, rollback, private repair preview, and production proof.", m.getDeploymentRebuild)
+	register(s, m, getDeploymentRebuildTool, "Watch a GitHub rebuild, checks, rollback, private repair preview and production proof.", m.getDeploymentRebuild)
 	register(s, m, openReleaseTool, "Open a release URL or watch a preview by repo and commit_sha. Follow build_logs_next for build output.", m.openRelease)
 	if m.toolListed(getDeploymentRebuildTool) || m.toolListed(openReleaseTool) {
 		registerRebuildWatchResource(s)
 	}
 	if m.opts.AllowWrites {
-		registerTool(s, m, publishRepairDraftTool, "After approval, open or recover the draft PR using the exact checked repair review_id.", false, m.publishRepairDraft)
+		registerTool(s, m, publishRepairDraftTool, "After approval, open or recover a draft PR with the saved repair's production app slug, failed attempt and checked diff review ID.", false, m.publishRepairDraft)
 		register(s, m, planDeploymentRebuildTool, "Review a zero-traffic rebuild of an exact GitHub deployment. The plan pins the commit and root, records the cache mode, and names the checks the new deployment must pass.", m.planDeploymentRebuild)
 		registerTool(s, m, applyDeploymentRebuildTool, "After consent, stage one build of a reviewed GitHub commit at zero traffic. Reuse the same rebuild_id to resume an interrupted apply. Read the receipt to see the builder's cache outcome.", false, m.applyDeploymentRebuild)
 	}

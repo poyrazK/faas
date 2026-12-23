@@ -276,7 +276,13 @@ func extractLocalOCIBlob(tr *tar.Reader, hdr *tar.Header, target *localOCIBlobTa
 // trailer and bytes beyond tar's end marker. Hash before rootfs conversion or
 // layer filtering, so prefix decisions cannot trust invented config DiffIDs.
 // Each layer's bytes must also be compressed the way its descriptor says.
-func verifyLocalOCIDiffIDs(ctx context.Context, layers []oci.Descriptor, files []*os.File, diffIDs []string, maxBytes int64) error {
+//
+// A layer that is base's own blob is not decompressed: extraction already
+// matched its bytes to the digest the runner base's manifest pairs with that
+// DiffID. A shared-runtime build carries the whole gzip base below
+// its app layers, and reading it only to drop it was most of the load phase.
+// Such layers do not count toward maxBytes.
+func verifyLocalOCIDiffIDs(ctx context.Context, layers []oci.Descriptor, files []*os.File, diffIDs []string, base runnerBaseLayers, maxBytes int64) error {
 	var total int64
 	for i, file := range files {
 		if _, err := localOCIBlobName(diffIDs[i]); err != nil {
@@ -289,6 +295,9 @@ func verifyLocalOCIDiffIDs(ctx context.Context, layers []oci.Descriptor, files [
 		}
 		if got, want := rootfs.DetectLayerCompression(head[:headLen]), localOCILayerCompression(layers[i].MediaType); got != want {
 			return fmt.Errorf("OCI layer %d is not compressed as its media type %q says", i, layers[i].MediaType)
+		}
+		if base.holds(i, layers[i].Digest, diffIDs[i]) {
+			continue
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return err

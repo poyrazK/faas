@@ -284,7 +284,8 @@ func driverCode(code string) string {
 	return sandboxproto.CodeInternal
 }
 
-// codeRun runs code in a context, streaming its stdout and stderr.
+// codeRun runs code in a context, streaming its stdout and stderr and, for
+// code_run_stream, each rich output it keeps.
 func (s *sandboxServer) codeRun(ctx context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	res := sandboxproto.CodeRunResult{Results: []sandboxproto.CodeOutput{}}
 	done := false
@@ -304,6 +305,11 @@ func (s *sandboxServer) codeRun(ctx context.Context, req sandboxproto.Request, c
 			if encoded, err := json.Marshal(out); err == nil && resultBytes+len(encoded) <= sandboxCodeResultMaxBytes {
 				resultBytes += len(encoded)
 				res.Results = append(res.Results, out)
+				if req.Op == sandboxproto.OpCodeRunStream {
+					// The result lists it too; a host that lost the frame
+					// still has it there.
+					_ = call.CodeOutput(out)
+				}
 			} else {
 				res.OutputTruncated = true
 			}

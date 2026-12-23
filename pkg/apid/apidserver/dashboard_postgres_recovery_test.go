@@ -54,6 +54,11 @@ func TestDashboardPostgresRecoveryInbox(t *testing.T) {
 	}
 	// Legacy shared databases use the creator's storage namespace.
 	company := create(managedpostgres.WithOwnership(ctx, org.ID, org.ID), "company-database")
+	missing := e.DoSession(t, "", http.MethodGet, "/dashboard/postgres?recovery="+orders.ID, nil, nil)
+	if missing.Code != http.StatusOK || !strings.Contains(missing.Body.String(), "Plan the first restore drill") ||
+		!strings.Contains(missing.Body.String(), "gregale postgres restore-drill-plan "+orders.ID+" --json") {
+		t.Fatalf("missing first-drill recovery guidance: %d %s", missing.Code, missing.Body)
+	}
 	clock = clock.Add(20 * time.Second)
 	drill := func(dbID, table string) string {
 		t.Helper()

@@ -22,6 +22,7 @@ import (
 //
 // Skips where named volumes or checkpoints are off or the plan has none.
 func (j *sandboxJourney) checkpointsCLI(t *testing.T) {
+	j.skipStorageHidden(t, sandboxCheckpointsCapability, sandboxNamedVolumesCapability)
 	vol := j.label + "-cli"
 	res := j.tg.run(t, 2*time.Minute, "sandbox", "volume", "create", vol, "--size-gb", "1", "--label", "e2ej="+j.label, "--json")
 	j.skipCLIUnavailable(t, res, "named volumes", "SandboxNamedVolumesMax")

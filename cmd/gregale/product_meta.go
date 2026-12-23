@@ -46,6 +46,8 @@ func productCLIManifest() []cliSub {
 			{Name: "list", Short: "List one page of assigned customers", Flags: []cliFlag{app, {Name: "cursor", Value: "CURSOR", Short: "next page cursor"}}},
 			{Name: "overview", Short: "Observe readiness, activation and open work for assigned customers", Flags: []cliFlag{app, {Name: "cursor", Value: "UUID", Short: "next customer page cursor"}}},
 			{Name: "activity", Short: "Read a page of customer setup, plan, work and billing history", Flags: []cliFlag{app, {Name: "tenant", Value: "UUID", Req: true, Short: "customer platform tenant"}, {Name: "cursor", Value: "CURSOR", Short: "next activity page cursor"}}},
+			{Name: "keys", Short: "List a customer workspace's API keys", Flags: []cliFlag{app, {Name: "tenant", Value: "UUID", Req: true, Short: "customer platform tenant"}}},
+			{Name: "revoke-key", Short: "Revoke a customer API key at once", Flags: []cliFlag{app, {Name: "tenant", Value: "UUID", Req: true, Short: "customer platform tenant"}, {Name: "id", Value: "UUID", Req: true, Short: "API key UUID"}}},
 			{Name: "assign", Short: "Assign a revisioned plan or pause new starts", Flags: []cliFlag{app, revision, {Name: "tenant", Value: "UUID", Req: true, Short: "customer platform tenant"}, {Name: "plan", Value: "NAME", Req: true, Short: "product plan"}, {Name: "auth-org", Value: "UUID", Short: "Application Auth organization (empty unlinks login)"}, {Name: "suspended", Bool: true, Short: "pause new feature starts"}}},
 		}},
 		{Name: "quote", Short: "Read current customer price and allowance before confirming a run", Flags: []cliFlag{app, {Name: "feature", Value: "NAME", Req: true, Short: "assigned feature"}}},
@@ -99,5 +101,11 @@ func productBillingCLIManifest(app cliFlag) []cliSub {
 			{Name: "provider", Value: "NAME", Req: true, Short: "connected billing provider: stripe, paddle or lago"},
 			{Name: "customer", Value: "ID", Short: "provider customer ID (default the tenant's external reference)"}}},
 		{Name: "export-status", Short: "Read a statement's exported invoice and its payment status", Flags: []cliFlag{app, tenant, period, document}},
+		{Name: "export-credit", Short: "Issue a credit note in Stripe on its statement's exported invoice", Notes: []string{
+			"The statement must be exported to Stripe and its invoice sent or finalized.",
+			"Any part the customer already paid goes to their Stripe balance; nothing is refunded.",
+			"The Stripe credit note becomes the credit note's handoff."}, Flags: []cliFlag{app, tenant, period,
+			{Name: "document", Value: "UUID", Req: true, Short: "credit note"}}},
+		{Name: "export-credit-status", Short: "Read a credit note's Stripe credit note", Flags: []cliFlag{app, tenant, period, document}},
 	}
 }

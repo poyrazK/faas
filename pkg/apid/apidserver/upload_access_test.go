@@ -153,10 +153,24 @@ func TestSharedAppCollaboratorsUseUploadRoutes(t *testing.T) {
 	if rec, _ := startUploadAs(t, e, "team-upload-api", len(raw), foreignKey); rec.Code != http.StatusNotFound {
 		t.Fatalf("another organization's member opened an upload: %d %s", rec.Code, rec.Body.String())
 	}
+	plain, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateAPIKey(t.Context(), developer.ID, hash, "developer-personal", api.ScopesAdminOnly); err != nil {
+		t.Fatal(err)
+	}
+	personalKey := map[string]string{"Authorization": "Bearer " + plain}
 	if err := store.RemoveOrgMember(t.Context(), org.ID, developer.ID); err != nil {
 		t.Fatal(err)
 	}
-	if rec, id := startUploadAs(t, e, "team-upload-api", len(raw), developerKey); id != "" || rec.Code < 400 {
+	if rec, id := startUploadAs(t, e, "team-upload-api", len(raw), personalKey); id != "" || rec.Code < 400 {
 		t.Fatalf("removed member opened an upload: %d %s", rec.Code, rec.Body.String())
+	}
+	// An organization-owned key belongs to the organization and keeps working
+	// with its own role after its minter leaves, until an admin revokes it
+	// (ADR-20261129100000).
+	if rec, id := startUploadAs(t, e, "team-upload-api", len(raw), developerKey); id == "" {
+		t.Fatalf("organization key stopped working when its minter left: %d %s", rec.Code, rec.Body.String())
 	}
 }

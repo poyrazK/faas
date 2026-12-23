@@ -72,6 +72,18 @@ func (h *Handler) volumes(w http.ResponseWriter) (VolumeStore, bool) {
 
 func (h *Handler) namedVolumesOn() bool { return h.Persistent && h.NamedVolumes }
 
+// capabilityOn reports a product capability's flag for acct (on without a
+// gate).
+func (h *Handler) capabilityOn(acct state.Account, capability string) bool {
+	return h.CapabilityOn == nil || h.CapabilityOn(acct, capability)
+}
+
+// Product capabilities a create asks for (pkg/productcap).
+const (
+	checkpointsCapability  = "sandbox-checkpoints"
+	namedVolumesCapability = "sandbox-named-volumes"
+)
+
 func namedVolumesUnsupported() *api.Problem {
 	return api.ErrSandboxUnsupported("volumes", "named sandbox volumes are not available on this platform yet")
 }
@@ -243,11 +255,12 @@ func (h *Handler) DeleteVolume(w http.ResponseWriter, r *http.Request, acct stat
 
 // validVolumes checks a create's attachments: the flag, the plan's count,
 // each mode and mount path, and that no two nest or name one volume.
-func (h *Handler) validVolumes(plan api.Plan, a *agentstore.SandboxAdmission, in []api.SandboxVolumeAttach) *api.Problem {
+func (h *Handler) validVolumes(acct state.Account, a *agentstore.SandboxAdmission, in []api.SandboxVolumeAttach) *api.Problem {
 	if len(in) == 0 {
 		return nil
 	}
-	if !h.namedVolumesOn() {
+	plan := acct.Plan
+	if !h.namedVolumesOn() || !h.capabilityOn(acct, namedVolumesCapability) {
 		return namedVolumesUnsupported()
 	}
 	if maxN := api.SandboxVolumeAttachMax[plan.PlanIndex()]; len(in) > maxN {

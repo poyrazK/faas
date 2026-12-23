@@ -22,10 +22,17 @@ type GroupSealerConfig struct {
 	Target, CertPath, KeyPath, CAPath string
 }
 
+// SecretdSealers are the secretd seals sandbox sessions use, over one
+// connection.
+type SecretdSealers struct {
+	Group    GroupCredentialSealer
+	Registry RegistryCredentialSealer
+}
+
 // DialGroupSealer dials secretd with apid's sandbox-credentials leaf.
-// Without the leaf it returns nil, and sessions refuse secret group
-// credentials.
-func DialGroupSealer(ctx context.Context, cfg GroupSealerConfig) (GroupCredentialSealer, error) {
+// Without the leaf it returns nil, and sessions refuse secret group and
+// registry credentials.
+func DialGroupSealer(ctx context.Context, cfg GroupSealerConfig) (*SecretdSealers, error) {
 	if strings.TrimSpace(cfg.Target) == "" || strings.TrimSpace(cfg.CertPath) == "" {
 		return nil, nil
 	}
@@ -44,7 +51,8 @@ func DialGroupSealer(ctx context.Context, cfg GroupSealerConfig) (GroupCredentia
 	if err != nil {
 		return nil, err
 	}
-	return GRPCGroupSealer(secretdpb.NewSecretdClient(conn)), nil
+	client := secretdpb.NewSecretdClient(conn)
+	return &SecretdSealers{Group: GRPCGroupSealer(client), Registry: GRPCRegistrySealer(client)}, nil
 }
 
 // GRPCGroupSealer asks secretd's SealSandboxCredential.
@@ -66,5 +74,32 @@ func GRPCGroupSealer(client secretdpb.SecretdClient) GroupCredentialSealer {
 				status.Convert(err).Message()))
 		}
 		return nil, api.ErrCapacity("secret group credentials are unavailable right now; retry in a few seconds")
+	}
+}
+
+// RegistryCredentialSealer has secretd seal a project's stored registry
+// password to the fleet recipient in credential set set's namespace
+// (ADR-20261207161113 §12), and returns it with the username. apid never
+// holds the password.
+type RegistryCredentialSealer func(ctx context.Context, acct state.Account, projectID, registry, set, sessionBy string) ([]byte, string, *api.Problem)
+
+// GRPCRegistrySealer asks secretd's SealSandboxRegistryCredential.
+func GRPCRegistrySealer(client secretdpb.SecretdClient) RegistryCredentialSealer {
+	return func(ctx context.Context, acct state.Account, projectID, registry, set, sessionBy string) ([]byte, string, *api.Problem) {
+		resp, err := client.SealSandboxRegistryCredential(ctx, &secretdpb.SealSandboxRegistryCredentialRequest{AccountId: acct.ID,
+			ProjectId: projectID, Registry: registry, CredentialSet: set, CreatedBy: sessionBy})
+		if err == nil {
+			return resp.GetSealed(), resp.GetUsername(), nil
+		}
+		switch status.Code(err) {
+		case codes.NotFound:
+			return nil, "", api.ErrSandboxRegistryCredentialNotFound(registry)
+		case codes.InvalidArgument, codes.FailedPrecondition:
+			return nil, "", api.ErrValidation(fmt.Sprintf("registry credential %s cannot be used in a sandbox: %s", registry,
+				status.Convert(err).Message()))
+		case codes.Unimplemented:
+			return nil, "", api.ErrSandboxUnsupported("registry_credentials", "secretd does not broker registry credentials yet")
+		}
+		return nil, "", api.ErrCapacity("registry credentials are unavailable right now; retry in a few seconds")
 	}
 }

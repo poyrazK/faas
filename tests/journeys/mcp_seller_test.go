@@ -62,6 +62,10 @@ func TestMCPSeller(t *testing.T) {
 	s.step("tool_cap_refuses", j.toolCapRefuses)
 	s.check("customer_usage_metered", j.customerUsageMetered)
 	s.check("seller_stats", j.sellerStats)
+	// ADR-20261209184217: server status and consumer email.
+	s.check("server_uptime", j.serverUptime)
+	s.check("listing_status_opt_in", j.listingStatusOptIn)
+	s.check("consumer_email_toggled", j.consumerEmailToggled)
 	// ADR-20261206150000: per-customer upstream credentials.
 	s.step("credential_declared", j.credentialDeclared)
 	s.step("credential_required_elicits", j.credentialRequiredElicits)

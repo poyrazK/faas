@@ -228,7 +228,27 @@ func (w *BranchExpirySweeper) visit(ctx context.Context, database Database) (boo
 	if database.ExpiresAt.IsZero() || w.now().Before(database.ExpiresAt) || database.RestoreSourceDatabaseID == "" {
 		return false, nil
 	}
-	pending, err := revokeDatabaseBindings(ctx, w.bindings, database)
+	var pending bool
+	var err error
+	if bindings, ok := w.bindings.(*BindingService); ok && isRestoreDrillDatabase(database) {
+		// A private rehearsal copy can have one read-only binding. Its TTL
+		// is the cleanup backstop if the owning app lease never gets swept.
+		err = bindings.revokeOwnedAppRehearsalBindings(ctx, database, func(b Binding) bool {
+			return b.AccountID == database.AccountID && b.DatabaseAccountID == database.AccountID &&
+				b.AppID == database.ID && b.DatabaseID == database.ID && b.Scope == api.DefaultEnvScope &&
+				b.Access == CredentialReadOnly
+		})
+		if errors.Is(err, ErrConflict) {
+			// The copy holds a binding outside the rehearsal shape. Its TTL
+			// has passed, so revoke every binding as for any other branch
+			// instead of keeping the copy and its allowance slot forever.
+			w.logger.Warn("managed postgres restore drill copy has unexpected bindings; revoking all",
+				"database", database.ID, "source", database.RestoreSourceDatabaseID, "expires_at", database.ExpiresAt)
+			pending, err = revokeDatabaseBindings(ctx, w.bindings, database)
+		}
+	} else {
+		pending, err = revokeDatabaseBindings(ctx, w.bindings, database)
+	}
 	if err != nil {
 		return false, err
 	}

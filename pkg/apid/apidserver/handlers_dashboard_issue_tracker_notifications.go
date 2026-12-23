@@ -124,7 +124,7 @@ func (s *server) renderDashboardTrackerNotifications(w http.ResponseWriter, r *h
 		}
 	}
 	view := dashboard.IssueTrackerNotificationsView{EscalationPolicy: escalation, Teams: teams.Items, EscalationDelayMin: api.IssueTrackerEscalationDelayMinMinutes, EscalationDelayMax: api.IssueTrackerEscalationDelayMaxMinutes, EscalationSaved: r.URL.Query().Get("saved") == "escalation", AppSlug: app.Slug, CSRF: token, TeamFilter: team, InboxView: r.URL.Query().Get("view"), CanManage: s.dashboardCanManageTrackerNotifications(r, acct, app), Policy: policy, ReminderPolicy: reminderPolicy, ReminderIntervalMin: api.IssueTrackerReminderIntervalMinMinutes, ReminderIntervalMax: api.IssueTrackerReminderIntervalMaxMinutes, RemindersMax: api.IssueTrackerRemindersMax, ReminderSaved: r.URL.Query().Get("saved") == "reminders", Items: page.Items, Reasons: map[string]string{}, Saved: r.URL.Query().Get("saved") == "1", FailureThresholdMax: api.IssueTrackerSyncNotificationFailuresMax}
-	if !s.dashboardIssueSlackView(w, r, app, &view) {
+	if !s.dashboardIssueSlackView(w, r, acct, app, &view) {
 		return
 	}
 	for _, item := range page.Items {

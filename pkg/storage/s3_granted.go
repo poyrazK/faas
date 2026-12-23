@@ -43,7 +43,7 @@ func s3StatusError(resp *http.Response) error {
 		return fmt.Errorf("%w: the key changed since it was read (HTTP %d)", ErrArtifactExists, resp.StatusCode)
 	}
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return fmt.Errorf("storage: s3 grant request answered HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
+	return &backendError{fmt.Errorf("storage: s3 grant request answered HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))}
 }
 
 func s3MetadataFrom(h http.Header) map[string]string {
@@ -159,10 +159,10 @@ func (s *grantedS3Store) putMultipart(ctx context.Context, key, etag string, met
 	err = xml.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&created)
 	drain(resp)
 	if err != nil {
-		return fmt.Errorf("storage: s3 multipart upload of %q: decode upload id: %w", key, err)
+		return &backendError{fmt.Errorf("storage: s3 multipart upload of %q: decode upload id: %w", key, err)}
 	}
 	if created.UploadID == "" {
-		return fmt.Errorf("storage: s3 multipart upload of %q: no upload id", key)
+		return &backendError{fmt.Errorf("storage: s3 multipart upload of %q: no upload id", key)}
 	}
 	upload := created.UploadID
 	abort := func(cause error) error {
@@ -181,28 +181,24 @@ func (s *grantedS3Store) putMultipart(ctx context.Context, key, etag string, met
 		}
 		return cause
 	}
-	var parts []completePart
-	for part := int32(1); ; part++ {
-		if part > s3MaxParts {
-			return abort(fmt.Errorf("artifact exceeds %d parts of %d bytes", s3MaxParts, s3PartSize))
-		}
-		resp, err := s.do(ctx, storagegrant.Request{Key: key, Op: storagegrant.OpUploadPart, UploadID: upload, PartNumber: part}, buf[:n])
+	sent, err := uploadParts(ctx, body, buf, n, func(ctx context.Context, number int32, data []byte) (string, error) {
+		resp, err := s.do(ctx, storagegrant.Request{Key: key, Op: storagegrant.OpUploadPart, UploadID: upload, PartNumber: number}, data)
 		if err != nil {
-			return abort(err)
+			return "", err
 		}
 		if resp.StatusCode != http.StatusOK {
-			return abort(s3StatusError(resp))
+			return "", s3StatusError(resp)
 		}
-		parts = append(parts, completePart{PartNumber: part, ETag: resp.Header.Get("ETag")})
+		etag := resp.Header.Get("ETag")
 		drain(resp)
-		var rerr error
-		n, rerr = readPart(ctx, body, buf)
-		if errors.Is(rerr, io.EOF) && n == 0 {
-			break
-		}
-		if rerr != nil && !errors.Is(rerr, io.EOF) {
-			return abort(rerr)
-		}
+		return etag, nil
+	})
+	if err != nil {
+		return abort(err)
+	}
+	parts := make([]completePart, len(sent))
+	for i, p := range sent {
+		parts[i] = completePart{PartNumber: p.number, ETag: p.etag}
 	}
 	manifest, err := xml.Marshal(completeMultipartUpload{Parts: parts})
 	if err != nil {
@@ -219,7 +215,7 @@ func (s *grantedS3Store) putMultipart(ctx context.Context, key, etag string, met
 	tail, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	drain(resp)
 	if bytes.Contains(tail, []byte("<Error>")) {
-		return abort(fmt.Errorf("storage: s3 complete multipart upload of %q: %s", key, strings.TrimSpace(string(tail))))
+		return abort(&backendError{fmt.Errorf("storage: s3 complete multipart upload of %q: %s", key, strings.TrimSpace(string(tail)))})
 	}
 	return nil
 }

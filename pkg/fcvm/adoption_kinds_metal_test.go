@@ -41,12 +41,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/daemonunit"
 	"github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
@@ -127,6 +130,35 @@ func TestMetalAdoptionKinds(t *testing.T) {
 		if res["adopted"] != true || res["listed"] != true || res["api_after_adoption"] != "Running" || res["marker"] != adoptionSandboxMarker ||
 			res["destroyed"] != true {
 			t.Fatalf("registries sandbox session: %v", res)
+		}
+	})
+	// adr: 20261122132055 amendment 2026-12-20 — a session on the agent
+	// tunnel keeps its tunnel address across the restart: the successor
+	// registers it with the gateway before the session is live, renders its
+	// rules, and the session's traffic still leaves through the tunnel from
+	// that address.
+	t.Run("sandbox session on the agent tunnel adopted running", func(t *testing.T) {
+		if os.Getenv("FAAS_TEST_AGENT_RUN_BASE") == "" {
+			t.Skip("set FAAS_TEST_AGENT_RUN_BASE")
+		}
+		for _, bin := range []string{"ip", "nft", "wg", "python3", "conntrack"} {
+			if _, err := exec.LookPath(bin); err != nil {
+				t.Skipf("%s not on PATH", bin)
+			}
+		}
+		tunnelDir := t.TempDir()
+		agMetalHost(t, tunnelDir)
+		agMetalTunnel(t, tunnelDir)
+		peers := agMetalServe(t, tunnelDir)
+		res := runAdoptionKind(t, "sandbox-agent-tunnel")
+		ip, _ := res["agent_ip"].(string)
+		if res["adopted"] != true || res["listed"] != true || res["api_after_adoption"] != "Running" || res["marker"] != adoptionSandboxMarker ||
+			ip == "" || res["agent_ip_kept"] != true || res["registered_again"] != true || res["snat"] != true ||
+			res["probe"] != agMetalInet+" 443 open\n" || res["destroyed"] != true || res["unregistered"] != true {
+			t.Fatalf("agent tunnel sandbox session: %v", res)
+		}
+		if got := agEventually(peers, 1); len(got) != 1 || got[0] != ip {
+			t.Fatalf("the gateway saw %q, want one connection from the adopted session's %s", got, ip)
 		}
 	})
 	t.Run("job exit sent while no vmmd runs", func(t *testing.T) {
@@ -282,6 +314,16 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
 	case "sandbox-registries":
 		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkRegistries)
+	case "sandbox-agent-tunnel":
+		adoptionKindAgentEgress(t, m, dir)
+		if inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkWeb); err == nil {
+			if !inst.agentEgressIP.IsValid() {
+				t.Fatal("the session booted off the agent tunnel")
+			}
+			if err := os.WriteFile(filepath.Join(dir, "agent-ip"), []byte(inst.agentEgressIP.String()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	case "apptask":
 		inst, err = m.WakeAppTask(ctx, AppTaskWakeRequest{WakeRequest: WakeRequest{
 			Instance: instance, AccountID: "acct-adopt", AppID: "app-adopt", DeploymentID: "dep-adopt",
@@ -351,11 +393,17 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 	if strings.HasPrefix(kind, "sandbox") {
 		m.WithSandboxAdoption(true)
 	}
+	if kind == "sandbox-agent-tunnel" {
+		// As cmd/vmmd does: the gateway is on before adoption.
+		adoptionKindAgentEgress(t, m, dir)
+	}
 	rep, ok := adoptSurvivors(ctx, m, res)
 	if !ok {
 		return
 	}
 	switch kind {
+	case "sandbox-agent-tunnel":
+		adoptAgentTunnelSandbox(t, ctx, m, dir, g, rep, res)
 	case "sandbox", "sandbox-registries":
 		res["adopted"] = rep.Adopted == 1 && m.HasInstanceOwnership(g.Instance)
 		listed := m.AdoptedSandboxes()
@@ -797,4 +845,112 @@ func removeAdmittedArtifacts(dir string) {
 			_ = os.RemoveAll(p)
 		}
 	}
+}
+
+// fileProxy is the gateway proxy's registration API for the adoption roles:
+// both vmmds append their calls to one file the successor reads.
+type fileProxy struct {
+	mu   sync.Mutex
+	path string
+}
+
+func (p *fileProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
+	_ netip.Addr) error {
+	return p.append(fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))
+}
+
+func (p *fileProxy) Unregister(_ context.Context, addr netip.Addr) error {
+	return p.append("unregister " + addr.String())
+}
+
+func (p *fileProxy) append(line string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f, err := os.OpenFile(p.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, line)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+func (p *fileProxy) lines() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, _ := os.ReadFile(p.path)
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// adoptionKindAgentEgress turns the agent gateway the driver built on for a
+// role's vmmd, with the host policy, renderer and proxy that vmmd uses.
+func adoptionKindAgentEgress(t *testing.T, m *Manager, dir string) {
+	t.Helper()
+	agMetalPublicPolicy(t)
+	m.SetHostRenderer(nftRenderer{dir: dir, closed: &atomic.Bool{}})
+	m.WithSandboxWebNodeEgress(true)
+	if err := m.SetAgentEgress(AgentEgressConfig{Iface: agMetalIface, Slice: agMetalSlice, Table: agMetalTable,
+		HandshakeMaxAge: time.Duration(api.AgentEgressHandshakeMaxAgeSec) * time.Second,
+		Proxy:           &fileProxy{path: filepath.Join(dir, "proxy.log")}, ProxyRenewEvery: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// adoptAgentTunnelSandbox checks an adopted session on the agent tunnel:
+// the same address, registered again, rendered, used, and given back.
+func adoptAgentTunnelSandbox(t *testing.T, ctx context.Context, m *Manager, dir string, g adoptionExperimentGuest,
+	rep AdoptionDryRunReport, res map[string]any) {
+	before, err := os.ReadFile(filepath.Join(dir, "agent-ip"))
+	if err != nil {
+		res["error"] = "agent-ip: " + err.Error()
+		return
+	}
+	ip := strings.TrimSpace(string(before))
+	res["agent_ip"] = ip
+	res["adopted"] = rep.Adopted == 1 && m.HasInstanceOwnership(g.Instance)
+	listed := m.AdoptedSandboxes()
+	res["listed"] = len(listed) == 1 && listed[0].Instance == g.Instance && listed[0].SandboxID == adoptionSandboxID
+	res["api_after_adoption"] = apiState(ctx, g)
+	m.mu.Lock()
+	inst := m.live[g.Instance]
+	kept := inst != nil && inst.agentEgressIP.String() == ip
+	m.mu.Unlock()
+	res["agent_ip_kept"] = kept
+	if inst == nil {
+		return
+	}
+	proxy := &fileProxy{path: filepath.Join(dir, "proxy.log")}
+	register := fmt.Sprintf("register %s acct-adopt %s %q", ip, adoptionSandboxID, "")
+	n := 0
+	for _, l := range proxy.lines() {
+		if l == register {
+			n++
+		}
+	}
+	res["registered_again"] = n == 2
+	out, _ := exec.Command("nft", "list", "ruleset").CombinedOutput()
+	res["snat"] = strings.Contains(string(out), "snat ip to "+ip)
+	if out, code := rootExec(t, m, g.Instance, adoptionSandboxID, "cat /tmp/adoption-marker"); code == 0 {
+		res["marker"] = strings.TrimSpace(out)
+	}
+	if err := m.AllowResolvedEgressNamed(ctx, inst.Net.HostIP, resolvedOwner(t, m, inst.Net.HostIP), "gateway.example.net",
+		[]netip.Addr{netip.MustParseAddr(agMetalInet)}, time.Minute, 0); err != nil {
+		res["grant_error"] = err.Error()
+	} else {
+		probe, _ := rootExec(t, m, g.Instance, adoptionSandboxID, sandboxWebProbe+agMetalInet+":443")
+		res["probe"] = probe
+	}
+	if err := m.Destroy(ctx, g.Instance); err != nil {
+		res["destroy_error"] = err.Error()
+		return
+	}
+	res["destroyed"] = true
+	unregister := "unregister " + ip
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.Contains(proxy.lines(), unregister) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	res["unregistered"] = slices.Contains(proxy.lines(), unregister)
 }

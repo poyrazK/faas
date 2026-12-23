@@ -13,11 +13,13 @@ package fcvm
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,45 +48,7 @@ func TestMetalTenantIPv6WebSession(t *testing.T) {
 	m, base := newWebMetalManager(t)
 	m.WithTenantIPv6(true)
 	ctx := context.Background()
-	mustRun := func(args ...string) {
-		t.Helper()
-		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out)
-		}
-	}
-	bridge6 := netip.PrefixFrom(netns.TenantIPv6Addr(netns.DefaultHostBridgeIP), netns.TenantIPv6Prefix.Bits()).String()
-	const forwarding = "/proc/sys/net/ipv6/conf/all/forwarding"
-	if prior, err := os.ReadFile(forwarding); err == nil && strings.TrimSpace(string(prior)) != "1" {
-		mustRun("sysctl", "-qw", "net.ipv6.conf.all.forwarding=1")
-		t.Cleanup(func() { _ = os.WriteFile(forwarding, prior, 0o644) })
-	}
-	// vmmd's own start-up step, which ensureTenantIPv6Bridge relies on.
-	if err := m.PrepareTenantIPv6Bridge(ctx, netns.DefaultHostBridgeIP); err != nil {
-		t.Fatalf("prepare the bridge: %v", err)
-	}
-	t.Cleanup(func() { _ = exec.Command("ip", "-6", "addr", "del", bridge6, "dev", netns.TenantBridge).Run() })
-	mustRun("ip", "link", "add", ipv6MetalDummy, "type", "dummy")
-	t.Cleanup(func() { _ = exec.Command("ip", "link", "del", ipv6MetalDummy).Run() })
-	for _, a := range []string{ipv6MetalHost, ipv6MetalDenied} {
-		mustRun("ip", "-6", "addr", "add", a+"/128", "dev", ipv6MetalDummy, "nodad")
-	}
-	mustRun("ip", "link", "set", ipv6MetalDummy, "up")
-	for _, a := range []string{ipv6MetalHost, ipv6MetalDenied} {
-		ln, err := net.Listen("tcp6", "["+a+"]:443")
-		if err != nil {
-			t.Fatalf("listen on %s: %v", a, err)
-		}
-		t.Cleanup(func() { _ = ln.Close() })
-		go func() {
-			for {
-				c, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				_ = c.Close()
-			}
-		}()
-	}
+	prepareIPv6MetalHost(t, m)
 
 	req := webMetalWake(t, base, "sbx-ipv6")
 	req.EgressAllow = []string{"v6.example.com"}
@@ -153,4 +117,93 @@ except Exception:
 	if got := guardDrops(t, inst.Net.Netns); got <= drops {
 		t.Fatalf("the guard counted no spoofed IPv6 frame (%d)", got)
 	}
+}
+
+// ipv6MetalSources records the source address of every connection the
+// stand-in IPv6 hosts accept.
+type ipv6MetalSources struct {
+	mu   sync.Mutex
+	seen map[netip.Addr]int
+}
+
+// counts returns how many connections came from each source so far.
+func (s *ipv6MetalSources) counts() map[netip.Addr]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[netip.Addr]int, len(s.seen))
+	for a, n := range s.seen {
+		out[a] = n
+	}
+	return out
+}
+
+// waitFor waits until more than after connections came from src.
+func (s *ipv6MetalSources) waitFor(t *testing.T, src netip.Addr, after int, within time.Duration) {
+	t.Helper()
+	for deadline := time.Now().Add(within); ; time.Sleep(100 * time.Millisecond) {
+		s.mu.Lock()
+		n := s.seen[src]
+		all := fmt.Sprint(s.seen)
+		s.mu.Unlock()
+		if n > after {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no new IPv6 connection from %s within %s (had %d); sources seen: %s", src, within, after, all)
+		}
+	}
+}
+
+// prepareIPv6MetalHost readies the host for IPv6 egress as vmmd does at
+// start-up, and stands in for two internet hosts (ipv6MetalHost,
+// ipv6MetalDenied) listening on :443 on a dummy interface.
+func prepareIPv6MetalHost(t *testing.T, m *Manager) *ipv6MetalSources {
+	t.Helper()
+	ctx := context.Background()
+	mustRun := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	bridge6 := netip.PrefixFrom(netns.TenantIPv6Addr(netns.DefaultHostBridgeIP), netns.TenantIPv6Prefix.Bits()).String()
+	const forwarding = "/proc/sys/net/ipv6/conf/all/forwarding"
+	if prior, err := os.ReadFile(forwarding); err == nil && strings.TrimSpace(string(prior)) != "1" {
+		mustRun("sysctl", "-qw", "net.ipv6.conf.all.forwarding=1")
+		t.Cleanup(func() { _ = os.WriteFile(forwarding, prior, 0o644) })
+	}
+	// vmmd's own start-up step, which ensureTenantIPv6Bridge relies on.
+	if err := m.PrepareTenantIPv6Bridge(ctx, netns.DefaultHostBridgeIP); err != nil {
+		t.Fatalf("prepare the bridge: %v", err)
+	}
+	t.Cleanup(func() { _ = exec.Command("ip", "-6", "addr", "del", bridge6, "dev", netns.TenantBridge).Run() })
+	mustRun("ip", "link", "add", ipv6MetalDummy, "type", "dummy")
+	t.Cleanup(func() { _ = exec.Command("ip", "link", "del", ipv6MetalDummy).Run() })
+	for _, a := range []string{ipv6MetalHost, ipv6MetalDenied} {
+		mustRun("ip", "-6", "addr", "add", a+"/128", "dev", ipv6MetalDummy, "nodad")
+	}
+	mustRun("ip", "link", "set", ipv6MetalDummy, "up")
+	src := &ipv6MetalSources{seen: map[netip.Addr]int{}}
+	for _, a := range []string{ipv6MetalHost, ipv6MetalDenied} {
+		ln, err := net.Listen("tcp6", "["+a+"]:443")
+		if err != nil {
+			t.Fatalf("listen on %s: %v", a, err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil {
+					src.mu.Lock()
+					src.seen[ap.Addr().Unmap()]++
+					src.mu.Unlock()
+				}
+				_ = c.Close()
+			}
+		}()
+	}
+	return src
 }

@@ -304,6 +304,18 @@ func ApplyBillingEnvOverlay(cfg *RootBillingConfig, env func(string) string) *Ro
 	if v := env("FAAS_POLAR_MANAGED_POSTGRES_METER_ID"); v != "" {
 		cfg.Polar.ManagedPostgresMeterID = v
 	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE"); v != "" {
+		cfg.Polar.SandboxStorageBillingMode = v
+	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM"); v != "" {
+		cfg.Polar.SandboxStorageBillingFrom = v
+	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_USAGE_EVENT_NAME"); v != "" {
+		cfg.Polar.SandboxStorageUsageEventName = v
+	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_METER_ID"); v != "" {
+		cfg.Polar.SandboxStorageMeterID = v
+	}
 	if v := env("FAAS_POLAR_SUCCESS_URL"); v != "" {
 		cfg.Polar.SuccessURL = v
 	}

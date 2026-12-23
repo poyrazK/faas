@@ -106,6 +106,10 @@ type ObjectMultipartURLCapabilityStore interface {
 	BeginObjectURLMultipartPart(context.Context, string, string, api.ObjectStoragePolicy) error
 }
 
+type ReplicaRecoveryURLStore interface {
+	IssueReplicaRecoveryURL(context.Context, ObjectS3Credential, string, string, api.ObjectRecoveryReadProof, api.ObjectStoragePolicy) error
+}
+
 type ObjectURLCapabilityStore interface {
 	IssueObjectURLCredential(context.Context, ObjectS3Credential, ObjectUploadCompletion, api.ObjectStoragePolicy) (ObjectS3Credential, ObjectUploadCompletion, error)
 	// StartPostgresBackupURLUpload claims the prepared receipt for one
@@ -183,7 +187,7 @@ func validObjectURLRequest(r api.ObjectSignRequest) bool {
 		if !r.ValidSignedChecksumRead() {
 			return false
 		}
-	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut && !r.ValidSignedConditionalRead() {
 		return false
 	}
 	if r.ChecksumSHA256 != "" && (r.Method != http.MethodPut || !objectchecksum.ValidPart("SHA256", r.ChecksumSHA256)) {
@@ -236,7 +240,7 @@ func objectURLRequestJSON(u *ObjectURLCapability) ([]byte, error) {
 		return nil, ErrInvalidArgument
 	}
 	if u.JobArtifact != nil && (!u.JobArtifact.valid() || u.Request.Method != http.MethodGet ||
-		u.Multipart != nil || u.DownloadPart != nil || u.Request.ChecksumMode != "") {
+		u.Multipart != nil || u.DownloadPart != nil || u.Request.ChecksumMode != "" || u.Request.IfMatch != "") {
 		return nil, ErrInvalidArgument
 	}
 	b, err := json.Marshal(objectURLRequestEnvelope{

@@ -7,6 +7,10 @@
  */
 export type DataAPIMCPSettingsResponse = {
   app: string;
+  /**
+   * The stage environment the settings belong to; absent for production.
+   */
+  environment?: string;
   enabled: boolean;
   /**
    * JWT subject MCP data tools act as; absent for none.

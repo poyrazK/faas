@@ -1,10 +1,11 @@
 from typing import Literal
 
-InsightEventsQueryInterval = Literal["day", "hour"]
+InsightEventsQueryInterval = Literal["day", "hour", "week"]
 
 INSIGHT_EVENTS_QUERY_INTERVAL_VALUES: set[InsightEventsQueryInterval] = {
     "day",
     "hour",
+    "week",
 }
 
 

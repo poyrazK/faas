@@ -87,3 +87,55 @@ func TestRank(t *testing.T) {
 		t.Fatalf("t3 margin without revenue = %d", *rows[2].MarginMillicents)
 	}
 }
+
+// adr: 20261212122309 — AI gateway cost adds to a USD cost and moves the
+// cost and margin ranking.
+func TestRankIncludesAICost(t *testing.T) {
+	in := customers.RankInputs{
+		Tenants: []state.PlatformTenant{{ID: "t1", Name: "Alpha"}, {ID: "t2", Name: "Beta"}},
+		Usage: []state.Customer360TenantAppUsage{
+			{TenantID: "t1", Customer360AppUsage: state.Customer360AppUsage{AppID: "a1", ComputeMS: 500}},
+			{TenantID: "t2", Customer360AppUsage: state.Customer360AppUsage{AppID: "a1", ComputeMS: 100}},
+		},
+		AppTraffic:        map[string]state.Customer360AppTraffic{"a1": {RequestTimeMS: 1000}},
+		AppCostMillicents: map[string]int64{"a1": 10_000},
+		CostCurrency:      api.BillingCurrency,
+		AI:                map[string]state.Customer360AITotals{"t2": {Tokens: 900, CostMillicents: 8_000}, "gone": {CostMillicents: 1}},
+		Revenue: []state.Customer360TenantRevenue{{TenantID: "t1", Currency: "USD", AmountMillicents: 10_000},
+			{TenantID: "t2", Currency: "USD", AmountMillicents: 10_000}},
+		Sort: api.Customer360SortCost,
+	}
+	out := customers.Rank(in)
+	if len(out) != 2 || out[0].Customer.ID != "t2" || out[0].CostMillicents != 9_000 || out[0].AITokens != 900 ||
+		out[0].AICostMillicents != 8_000 || out[1].CostMillicents != 5_000 || out[1].AICostMillicents != 0 {
+		t.Fatalf("cost ranking = %+v", out)
+	}
+	in.Sort = api.Customer360SortMargin
+	if out := customers.Rank(in); out[0].Customer.ID != "t2" || *out[0].MarginMillicents != 1_000 || *out[1].MarginMillicents != 5_000 {
+		t.Fatalf("margin ranking = %+v", out)
+	}
+	in.CostCurrency = "EUR"
+	if out := customers.Rank(in); out[0].Customer.ID != "t1" || out[1].CostMillicents != 1_000 || out[1].AICostMillicents != 8_000 {
+		t.Fatalf("EUR ranking = %+v", out)
+	}
+}
+
+// adr: 20261220191127 — sort=health ranks the lowest score first; customers
+// without a score, or whose score is unknown, come last and carry none.
+func TestRankByHealth(t *testing.T) {
+	health := func(score int, band string) state.PlatformTenantHealth {
+		return state.PlatformTenantHealth{Owner: api.CustomerHealth{Score: score, Band: band}}
+	}
+	got := customers.Rank(customers.RankInputs{Sort: api.Customer360SortHealth,
+		Tenants: []state.PlatformTenant{{ID: "t1", Name: "Alpha"}, {ID: "t2", Name: "Beta"}, {ID: "t3", Name: "Gamma"}, {ID: "t4", Name: "Delta"}},
+		Health: map[string]state.PlatformTenantHealth{"t1": health(90, api.CustomerHealthHealthy), "t3": health(30, api.CustomerHealthCritical),
+			"t4": health(100, api.CustomerHealthUnknown)}})
+	var order []string
+	for _, c := range got {
+		order = append(order, c.Customer.ID)
+	}
+	if strings.Join(order, ",") != "t3,t1,t2,t4" || got[0].Health == nil || got[0].Health.Band != api.CustomerHealthCritical ||
+		got[2].Health != nil || got[3].Health != nil {
+		t.Fatalf("order = %v, entries %+v", order, got)
+	}
+}

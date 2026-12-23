@@ -71,15 +71,21 @@ type GithubWebhookSecretRow struct {
 }
 
 // Outbound credential envelope kinds: the integration's primary credential
-// and the extra keys of its pool (ADR-991).
+// and the extra keys of its pool (ADR-991), and a seller's OAuth client
+// secrets, its tenants' tokens and their sign-ins in progress
+// (ADR-20261027090017).
 const (
-	OutboundSealedCredentialPrimary = "primary"
-	OutboundSealedCredentialPoolKey = "pool"
+	OutboundSealedCredentialPrimary         = "primary"
+	OutboundSealedCredentialPoolKey         = "pool"
+	OutboundSealedCredentialTenantClient    = "tenant_client"
+	OutboundSealedCredentialTenantTokens    = "tenant_tokens"
+	OutboundSealedCredentialTenantExchanges = "tenant_exchange"
+	OutboundSealedCredentialTenantRevoked   = "tenant_revoked"
 )
 
 // OutboundSealedCredential is one sealed outbound provider credential,
 // listed for a seal-domain re-seal. ID is the integration ID for a primary
-// credential and the key ID for a pool key.
+// credential, the key ID for a pool key, and otherwise the row's own ID.
 type OutboundSealedCredential struct {
 	Kind   string
 	ID     string
@@ -99,6 +105,17 @@ func (s *PgStore) ListOutboundSealedCredentials(ctx context.Context, afterKind, 
 			UNION ALL
 			SELECT 'pool', id::text, authorization_sealed
 			  FROM outbound_integration_credential_keys
+			UNION ALL
+			SELECT 'tenant_client', id::text, client_secret_sealed
+			  FROM tenant_oauth_clients WHERE client_secret_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_tokens', id::text, tokens_sealed
+			  FROM tenant_connections WHERE tokens_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_exchange', connection_id::text, exchange_sealed
+			  FROM tenant_connection_attempts WHERE exchange_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_revoked', id::text, tokens_sealed FROM tenant_connection_revocations
 		) credential
 		 WHERE (kind, id) > ($1, $2)
 		 ORDER BY kind, id
@@ -138,6 +155,18 @@ func (s *PgStore) ResealOutboundCredential(ctx context.Context, c OutboundSealed
 	case OutboundSealedCredentialPoolKey:
 		query = `UPDATE outbound_integration_credential_keys SET authorization_sealed = $3
 		          WHERE id = $1::uuid AND authorization_sealed = $2`
+	case OutboundSealedCredentialTenantClient:
+		query = `UPDATE tenant_oauth_clients SET client_secret_sealed = $3
+		          WHERE id = $1::uuid AND client_secret_sealed = $2`
+	case OutboundSealedCredentialTenantTokens:
+		query = `UPDATE tenant_connections SET tokens_sealed = $3
+		          WHERE id = $1::uuid AND tokens_sealed = $2`
+	case OutboundSealedCredentialTenantExchanges:
+		query = `UPDATE tenant_connection_attempts SET exchange_sealed = $3
+		          WHERE connection_id = $1::uuid AND exchange_sealed = $2`
+	case OutboundSealedCredentialTenantRevoked:
+		query = `UPDATE tenant_connection_revocations SET tokens_sealed = $3
+		          WHERE id = $1::uuid AND tokens_sealed = $2`
 	default:
 		return false, fmt.Errorf("state: reseal outbound credential: unknown kind %q", c.Kind)
 	}
@@ -967,6 +996,10 @@ const (
 	AccountSealedRealtimeAuthPrevious = "realtime_auth_previous"
 	AccountSealedRealtimePushDevice   = "realtime_push_device"
 	AccountSealedRealtimePushProvider = "realtime_push_provider"
+	// Secret sync: a sync's provider token and its provider webhook
+	// signing secret (ADR-20261218082208).
+	AccountSealedSecretSyncToken   = "secret_sync_token"
+	AccountSealedSecretSyncWebhook = "secret_sync_webhook"
 )
 
 // AccountSealedValue is one sealed account value, listed for the account
@@ -1064,6 +1097,15 @@ func (s *PgStore) ListAccountSealedValues(ctx context.Context, kind, afterID str
 		query, after = `SELECT k, signing_secret_sealed, '' FROM (
 		           SELECT rule_id::text || '/' || destination AS k, signing_secret_sealed FROM mcp_readiness_pagerduty_acknowledgements
 		         ) a WHERE k > $1 ORDER BY k LIMIT $2`, afterID
+	case AccountSealedSecretSyncToken:
+		query, after = `SELECT k, token_sealed, '' FROM (
+		           SELECT id::text || '/' || account_id::text AS k, token_sealed FROM secret_syncs
+		         ) s WHERE k > $1 ORDER BY k LIMIT $2`, afterID
+	case AccountSealedSecretSyncWebhook:
+		query, after = `SELECT k, webhook_secret_sealed, '' FROM (
+		           SELECT id::text || '/' || account_id::text AS k, webhook_secret_sealed FROM secret_syncs
+		            WHERE octet_length(webhook_secret_sealed) > 0
+		         ) s WHERE k > $1 ORDER BY k LIMIT $2`, afterID
 	default:
 		return nil, fmt.Errorf("state: list account sealed values: unknown kind %q", kind)
 	}
@@ -1181,6 +1223,17 @@ func (s *PgStore) ResealAccountValue(ctx context.Context, v AccountSealedValue, 
 		}
 		tag, err = s.pool.Exec(ctx, `UPDATE mcp_readiness_pagerduty_acknowledgements SET signing_secret_sealed = $4
 		                             WHERE rule_id = $1::uuid AND destination = $2 AND signing_secret_sealed = $3`, rule, destination, v.Sealed, sealed)
+	case AccountSealedSecretSyncToken, AccountSealedSecretSyncWebhook:
+		syncID, _, ok := strings.Cut(v.ID, "/")
+		if !ok {
+			return false, fmt.Errorf("state: reseal secret sync value: malformed id %q", v.ID)
+		}
+		column := "token_sealed"
+		if v.Kind == AccountSealedSecretSyncWebhook {
+			column = "webhook_secret_sealed"
+		}
+		tag, err = s.pool.Exec(ctx, `UPDATE secret_syncs SET `+column+` = $3
+		                             WHERE id = $1::uuid AND `+column+` = $2`, syncID, v.Sealed, sealed)
 	default:
 		return false, fmt.Errorf("state: reseal account value: unknown kind %q", v.Kind)
 	}

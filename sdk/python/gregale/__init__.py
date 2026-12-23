@@ -178,6 +178,7 @@ from .pre_auth_target import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
 from .release_context import (
     GREGALE_ASYNC_HOP_HEADER,
     GREGALE_DEADLINE_MS_HEADER,
+    GREGALE_PLATFORM_TENANT_FEATURES_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,
     GREGALE_REVISION_HEADER,
@@ -185,9 +186,11 @@ from .release_context import (
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
     current_gregale_async_hop,
+    current_gregale_customer,
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,
+    tenant_has_feature,
     with_gregale_release,
     with_gregale_request_context,
 )
@@ -202,7 +205,7 @@ from .webhook import (
     verify_webhook,
 )
 
-__version__ = "0.1.2"
+__version__ = "0.1.13"
 
 # Generated model classes load on first use (PEP 562), so `import gregale`
 # does not import every generated model, and `gregale.preview` does not
@@ -332,6 +335,7 @@ __all__ = (
     "current_idempotency_key",
     "GREGALE_ASYNC_HOP_HEADER",
     "GREGALE_DEADLINE_MS_HEADER",
+    "GREGALE_PLATFORM_TENANT_FEATURES_HEADER",
     "GREGALE_RELEASE_HEADER",
     "GREGALE_REQUEST_DEADLINE_HEADER",
     "current_gregale_async_hop",
@@ -343,6 +347,8 @@ __all__ = (
     "GregaleReleaseTransport",
     "AsyncGregaleReleaseTransport",
     "current_gregale_release",
+    "current_gregale_customer",
+    "tenant_has_feature",
     "with_gregale_release",
     "verify_webhook",
     "VerifiedWebhook",

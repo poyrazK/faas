@@ -8,6 +8,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.platform_tenant_plan_assignment_response_source import (
+    PlatformTenantPlanAssignmentResponseSource,
+    check_platform_tenant_plan_assignment_response_source,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="PlatformTenantPlanAssignmentResponse")
@@ -24,6 +28,8 @@ class PlatformTenantPlanAssignmentResponse:
     effective_from: datetime.datetime
     created_at: datetime.datetime
     plan_name: str | Unset = UNSET
+    source: PlatformTenantPlanAssignmentResponseSource | Unset = UNSET
+    """Who made it: the owner, the tenant itself, or a tenant's downgrade falling due."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +47,10 @@ class PlatformTenantPlanAssignmentResponse:
 
         plan_name = self.plan_name
 
+        source: str | Unset = UNSET
+        if not isinstance(self.source, Unset):
+            source = self.source
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -55,6 +65,8 @@ class PlatformTenantPlanAssignmentResponse:
         )
         if plan_name is not UNSET:
             field_dict["plan_name"] = plan_name
+        if source is not UNSET:
+            field_dict["source"] = source
 
         return field_dict
 
@@ -75,6 +87,13 @@ class PlatformTenantPlanAssignmentResponse:
 
         plan_name = d.pop("plan_name", UNSET)
 
+        _source = d.pop("source", UNSET)
+        source: PlatformTenantPlanAssignmentResponseSource | Unset
+        if isinstance(_source, Unset):
+            source = UNSET
+        else:
+            source = check_platform_tenant_plan_assignment_response_source(_source)
+
         platform_tenant_plan_assignment_response = cls(
             id=id,
             tenant_id=tenant_id,
@@ -83,6 +102,7 @@ class PlatformTenantPlanAssignmentResponse:
             effective_from=effective_from,
             created_at=created_at,
             plan_name=plan_name,
+            source=source,
         )
 
         platform_tenant_plan_assignment_response.additional_properties = d

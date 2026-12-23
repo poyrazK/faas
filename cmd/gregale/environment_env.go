@@ -22,7 +22,8 @@ const environmentEnvUsage = "usage: gregale environment env list <project-slug> 
 	"       gregale environment env set <project-slug> <environment-slug> (KEY=VALUE ...|--from-stdin|--file PATH) [--plain]\n" +
 	"       gregale environment env push <project-slug> <environment-slug> --file PATH [--plain]\n" +
 	"       gregale environment env unset <project-slug> <environment-slug> KEY ... [--plain]\n" +
-	"       gregale environment env history <project-slug> <environment-slug> [--limit N]"
+	"       gregale environment env history <project-slug> <environment-slug> [--limit N]\n" +
+	"       gregale environment env version purge <project-slug> <environment-slug> KEY ... [--yes]"
 
 // environmentEnvRetries bounds how often a plain write re-reads the document
 // after someone else changed it.
@@ -44,6 +45,8 @@ func cmdEnvironmentEnv(args []string) int {
 		return environmentEnvUnset(args[1:])
 	case "history":
 		return environmentEnvHistory(args[1:])
+	case "purge-history":
+		return environmentEnvPurgeHistory(args[1:])
 	}
 	printCommandValidation(os.Stderr, "gregale environment env: unknown subcommand %q\n", args[0])
 	PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")

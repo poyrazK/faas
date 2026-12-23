@@ -15,6 +15,7 @@ func TestRouteInvestigationLeadUsesSampledSignals(t *testing.T) {
 	startup := RouteFailurePattern{Code: "startup_failure", Label: routeFailureLabels["startup_failure"], RequestCount: 3, Representative: first}
 	dependency := RouteFailurePattern{Code: "dependency_timeout", Label: routeFailureLabels["dependency_timeout"], RequestCount: 3, Representative: first}
 	pair := &RouteRequestComparison{
+		Status:     "available",
 		Failed:     &RouteComparedRequest{HTTPStatus: 503, GuestOutcome: "timeout", Inspect: first},
 		Successful: &RouteComparedRequest{HTTPStatus: 200, GuestOutcome: "ok"},
 		Dependencies: []RouteComparedDependency{{Kind: "https", Label: "HTTPS",

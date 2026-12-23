@@ -70,6 +70,12 @@ func TestIPv6SetupCommands(t *testing.T) {
 	if tap, addr := containsLine(lines, "ip tuntap add tap0"), containsLine(lines, "fd00:fa::1/126"); tap < 0 || addr < tap {
 		t.Errorf("tap at %d, its IPv6 address at %d", tap, addr)
 	}
+	// tap0 takes the fixed MAC before it comes up, so a guest restored from
+	// a snapshot still reaches its IPv6 gateway (TapIPv6MAC).
+	mac, up := containsLine(lines, "ip netns exec fc-i-1 ip link set dev tap0 address 06:00:0a:00:00:01"), containsLine(lines, "ip netns exec fc-i-1 ip link set tap0 up")
+	if tap := containsLine(lines, "ip tuntap add tap0"); mac < 0 || mac < tap || up < mac {
+		t.Errorf("tap created at %d, MAC set at %d, up at %d", tap, mac, up)
+	}
 	// vmmd runs a namespace's ip commands through `ip -batch`, where a line
 	// takes no global option: the family comes from the addresses.
 	for _, l := range lines {
@@ -78,7 +84,7 @@ func TestIPv6SetupCommands(t *testing.T) {
 		}
 	}
 	for _, l := range joined(ipv6TestConfig(false).SetupCommands()) {
-		if strings.Contains(l, "fd00:fa") || strings.Contains(l, "fd64:fa00") || strings.Contains(l, "ipv6") {
+		if strings.Contains(l, "fd00:fa") || strings.Contains(l, "fd64:fa00") || strings.Contains(l, "ipv6") || strings.Contains(l, TapIPv6MAC) {
 			t.Errorf("IPv4-only setup has %q", l)
 		}
 	}

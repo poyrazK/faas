@@ -34,7 +34,7 @@ make migrations-land # branch adds migrations and main moved: merge main, re-ver
 make native-m9-acceptance # guarded two-node failure-safe acceptance on native x86_64
 ```
 
-Go 1.26.11 (the version pinned by `go.mod`). One binary per `cmd/` dir. If a
+Go 1.26.12 (the version pinned by `go.mod`). One binary per `cmd/` dir. If a
 change touches VM lifecycle, run `test-metal` and `leakcheck` before calling it
 done. Metal and snapshot acceptance is supported only on the dedicated native
 x86_64 Linux KVM hosts; macOS and nested virtualization are not supported
@@ -225,3 +225,7 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
   fails a change that adds either kind; a fake that must keep an embedding, because it implements
   an optional interface a statetest wrapper would hide, marks the field
   `// teststorecheck:allow <reason>`.
+- No code, production included, may embed `state.Store` in an unnamed interface
+  (`s.store.(interface{ state.Store; ... })`): the compiler spells the full method list out in
+  every wrapper symbol, over 1 GB of archive each. List the methods needed or name the type;
+  `teststorecheck` fails new ones.

@@ -67,6 +67,11 @@ func cmdSandboxJobRun(args []string) int {
 	fs.StringVar(&req.SnapshotID, "snapshot", "", "use an existing workspace snapshot")
 	fs.StringVar(&req.Template, "template", "", "run in a named sandbox template build")
 	fs.BoolVar(&req.Docker, "docker", false, "start a Docker Engine in the job's sandbox before the command (at least 1024 MB)")
+	fs.Func("registry-credentials", "with --docker: docker pull with the project's stored registry credentials, brokered: PROJECT=REGISTRY[,REGISTRY]", func(raw string) error {
+		creds, err := sandboxRegistryCredentialsFlag(raw)
+		req.RegistryCredentials = creds
+		return err
+	})
 	network := fs.String("network", "", "egress mode (none, registries or web)")
 	var allowDomains, denyDomains, secrets stringList
 	fs.Var(&secrets, "secret", "bind ENV=PROJECT/ENVIRONMENT/KEY (repeatable)")

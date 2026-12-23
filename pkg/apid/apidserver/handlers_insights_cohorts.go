@@ -40,7 +40,7 @@ func cohortResponse(c state.AnalyticsCohort, plan api.Plan) api.InsightCohort {
 	d := c.Definition
 	out := api.InsightCohort{
 		InsightCohortRequest: api.InsightCohortRequest{Key: c.Key, Kind: d.Kind, Event: d.Event, Where: d.Where,
-			WithinDays: d.WithinDays, MinCount: d.MinCount, Window: d.Window},
+			WithinDays: d.WithinDays, MinCount: d.MinCount, Window: d.Window, Events: c.Events},
 		Members: c.Members, Truncated: c.Truncated, MaxMembers: plan.AnalyticsCohortMaxMembers(), RefreshedAt: c.RefreshedAt,
 		RefreshRequestedAt: c.RefreshRequestedAt, RefreshError: c.RefreshError, CreatedBy: c.CreatedBy, CreatedAt: c.CreatedAt,
 	}
@@ -102,12 +102,12 @@ func (s *server) createInsightCohort(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	c, err := store.CreateAnalyticsCohort(r.Context(), state.AnalyticsCohort{AccountID: acct.ID, EnvironmentID: sc.env.ID, Key: req.Key,
-		Definition: def, CreatedBy: acct.ID}, api.AnalyticsCohortsMaxPerEnvironment)
+		Definition: def, CreatedBy: acct.ID, Events: req.Events}, api.AnalyticsCohortsMaxPerEnvironment)
 	if err != nil {
 		writeCohortError(w, err)
 		return
 	}
-	s.audit.Emit(r.Context(), "insights.cohort_created", &acct.ID, map[string]any{"environment_id": sc.env.ID, "cohort": c.Key, "kind": def.Kind})
+	s.audit.Emit(r.Context(), "insights.cohort_created", &acct.ID, map[string]any{"environment_id": sc.env.ID, "cohort": c.Key, "kind": def.Kind, "events": c.Events})
 	s.wakeCohortRefresher()
 	writeJSON(w, http.StatusCreated, cohortResponse(c, api.Plan(acct.Plan)))
 }
@@ -122,6 +122,31 @@ func (s *server) getInsightCohort(w http.ResponseWriter, r *http.Request, acct s
 		writeCohortError(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, cohortResponse(c, api.Plan(acct.Plan)))
+}
+
+// updateInsightCohort turns a cohort's membership events on or off
+// (ADR-20261218100941 §2). Turning them on publishes nothing by itself: the
+// next refresh is compared with the members the cohort has.
+func (s *server) updateInsightCohort(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	sc, store, ok := s.cohortScope(w, r, acct)
+	if !ok {
+		return
+	}
+	var req api.InsightCohortUpdate
+	if !decodeJSONLimit(w, r, &req, 4<<10) {
+		return
+	}
+	if req.Events == nil {
+		api.WriteProblem(w, api.ErrValidation("events is required"))
+		return
+	}
+	c, err := store.SetAnalyticsCohortEvents(r.Context(), sc.env.ID, r.PathValue("key"), *req.Events)
+	if err != nil {
+		writeCohortError(w, err)
+		return
+	}
+	s.audit.Emit(r.Context(), "insights.cohort_updated", &acct.ID, map[string]any{"environment_id": sc.env.ID, "cohort": c.Key, "events": c.Events})
 	writeJSON(w, http.StatusOK, cohortResponse(c, api.Plan(acct.Plan)))
 }
 

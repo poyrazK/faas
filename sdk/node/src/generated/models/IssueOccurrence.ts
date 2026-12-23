@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { IssueEvent } from './IssueEvent.js';
 import type { IssueGroupingExplanation } from './IssueGroupingExplanation.js';
+import type { IssueRuntimeLogs } from './IssueRuntimeLogs.js';
 /**
  * Retained sanitized occurrence with verified platform attribution and optional debugger correlation.
  */
@@ -28,5 +29,6 @@ export type IssueOccurrence = (IssueEvent & {
   debug_request_id?: string;
   attribution: string;
   grouping_explanation?: IssueGroupingExplanation;
+  runtime_logs?: IssueRuntimeLogs;
 });
 

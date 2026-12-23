@@ -254,6 +254,13 @@ func (p *Platform) runAsyncWakeEvents() {
 // others. The wake lifecycle is the source of truth; the audit
 // row + counter + publish are observation.
 func (p *Platform) Emit(ctx context.Context, ev WakeEvent) {
+	// These observations precede teardown. The scheduler emits them only
+	// after teardown succeeds, which can be seconds after requests ended.
+	// Preserve the observed boundary just as we do for async wake events.
+	if ev != nil && (ev.Kind() == InstanceWorkloadOOMFailed || ev.Kind() == InstanceLivenessFailed) {
+		p.emitWake(ctx, ev, true)
+		return
+	}
 	p.emitWake(ctx, ev, false)
 }
 

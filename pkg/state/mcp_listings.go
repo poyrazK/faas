@@ -24,9 +24,12 @@ type MCPListing struct {
 	Tools        []MCPListingTool
 	RegistryName string
 	ShowUsage    bool
-	Version      int
-	PublishedAt  time.Time
-	UpdatedAt    time.Time
+	// ShowStatus shows the server's status from real calls on the public
+	// page (ADR-20261209184217).
+	ShowStatus  bool
+	Version     int
+	PublishedAt time.Time
+	UpdatedAt   time.Time
 	// Contract is the format-2 catalog contract published with the listing
 	// (ADR-20261127191645); nil for a listing published before the gate.
 	Contract       json.RawMessage
@@ -138,7 +141,7 @@ func (m *MemStore) CountOpenMCPListingCustomers(_ context.Context, accountID, ap
 
 func fromMCPListing(row sqlc.McpListing) (MCPListing, error) {
 	l := MCPListing{AccountID: pgUUIDString(row.AccountID), AppID: pgUUIDString(row.AppID), Title: row.Title, Summary: row.Summary,
-		Endpoint: row.Endpoint, RegistryName: row.RegistryName, ShowUsage: row.ShowUsage, Version: int(row.Version),
+		Endpoint: row.Endpoint, RegistryName: row.RegistryName, ShowUsage: row.ShowUsage, ShowStatus: row.ShowStatus, Version: int(row.Version),
 		PublishedAt: row.PublishedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(),
 		ContractSHA256: row.ContractSha256.String, ProbeSecret: row.ProbeSecret, ToolScanHigh: int(row.ToolScanHigh),
 		ToolScanReview: row.ToolScanReview, ToolScanReviewedBy: row.ToolScanReviewedBy, BehaviorChecksSHA256: row.BehaviorChecksSha256}
@@ -187,7 +190,7 @@ func (s *PgStore) PutMCPListing(ctx context.Context, l MCPListing) (MCPListing, 
 		Title: l.Title, Summary: l.Summary, Endpoint: l.Endpoint, Tools: tools, RegistryName: l.RegistryName, ShowUsage: l.ShowUsage,
 		Contract: []byte(l.Contract), ContractSha256: pgText(l.ContractSHA256), ProbeSecret: l.ProbeSecret,
 		ToolScan: []byte(l.ToolScan), ToolScanHigh: int32(l.ToolScanHigh), ToolScanReview: l.ToolScanReview,
-		ToolScanReviewedBy: l.ToolScanReviewedBy, BehaviorChecks: []byte(l.BehaviorChecks), BehaviorChecksSha256: l.BehaviorChecksSHA256})
+		ToolScanReviewedBy: l.ToolScanReviewedBy, BehaviorChecks: []byte(l.BehaviorChecks), BehaviorChecksSha256: l.BehaviorChecksSHA256, ShowStatus: l.ShowStatus})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The app's row belongs to another account.
 		return MCPListing{}, ErrNotFound

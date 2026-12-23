@@ -11,11 +11,15 @@ import (
 // admission, measured CPU admission, the CPU pressure backstop (amendments
 // of 2026-10-31) and proactive frozen compression are on by default;
 // schedd.toml can turn each one off, and its
-// FAAS_* variable overrides the file either way.
+// FAAS_* variable overrides the file either way. So is G7's inbound-only
+// switch (ADR-20261107122928 amendment 11).
 func TestLoadConfig_DensitySwitches(t *testing.T) {
 	cfg, err := LoadConfig(filepath.Join(t.TempDir(), "missing.toml"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !cfg.IdleInboundFlowsOnly {
+		t.Fatal("default idle_inbound_flows_only = false; want on (ADR-20261107122928 amendment 11)")
 	}
 	if !cfg.QuietPauseAdmission || !cfg.MeasuredCPUAdmission || !cfg.CPUPressureBackstop || !cfg.FrozenProactiveCompress {
 		t.Fatalf("defaults: quiet_pause_admission=%t measured_cpu_admission=%t cpu_pressure_backstop=%t frozen_proactive_compress=%t; want all on",
@@ -29,6 +33,7 @@ func TestLoadConfig_DensitySwitches(t *testing.T) {
 		{"measured_cpu_admission", "FAAS_MEASURED_CPU_ADMISSION", func(c *Config) bool { return c.MeasuredCPUAdmission }},
 		{"cpu_pressure_backstop", "FAAS_CPU_PRESSURE_BACKSTOP", func(c *Config) bool { return c.CPUPressureBackstop }},
 		{"frozen_proactive_compress", "FAAS_FROZEN_PROACTIVE_COMPRESS", func(c *Config) bool { return c.FrozenProactiveCompress }},
+		{"idle_inbound_flows_only", "FAAS_IDLE_INBOUND_FLOWS_ONLY", func(c *Config) bool { return c.IdleInboundFlowsOnly }},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			tomlPath := filepath.Join(t.TempDir(), "schedd.toml")

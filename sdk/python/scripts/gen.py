@@ -223,6 +223,8 @@ ROOT_WRAPPER_MODULES = (
     "async_secret_reload_runtime.py",
     "lifecycle_runtime.py",
     "workflows.py",
+    "workflow_agents.py",
+    "workflow_desktop.py",
     "functions.py",
     "functions_runtime.py",
     "_binding_client_runtime.py",
@@ -802,19 +804,23 @@ def _preserve_pagination_cursor_inputs(sdk_root: Path) -> None:
         for name in ("list_app_deployments.py", "list_deployments.py"):
             path = sdk_root / prefix / "api/deployments" / name
             text = path.read_text()
-            old = "    if not isinstance(before, Unset):\n        json_before = before.isoformat()"
+            # The API now describes before as an opaque string. Keep accepting
+            # datetime values from callers that still use timestamp boundaries.
+            old = '    params["before"] = before'
             new = (
+                "    json_before: str | Unset = UNSET\n"
                 "    if isinstance(before, str):\n        json_before = before\n"
-                "    elif not isinstance(before, Unset):\n        json_before = before.isoformat()"
+                "    elif not isinstance(before, Unset):\n        json_before = before.isoformat()\n"
+                '    params["before"] = json_before'
             )
             if text.count(old) + text.count(new) != 1:
                 raise ValueError(f"pagination cursor serialization needs review: {path}")
-            if text.count("before: datetime.datetime | Unset") not in (0, 5):
-                raise ValueError(f"pagination cursor signatures need review: {path}")
-            text = text.replace("before: datetime.datetime | Unset", "before: datetime.datetime | str | Unset")
+            if "import datetime\n" not in text:
+                text = "import datetime\n" + text
+            text = text.replace("before: str | Unset = UNSET,", "before: datetime.datetime | str | Unset = UNSET,")
             if text.count("before: datetime.datetime | str | Unset") != 5:
                 raise ValueError(f"pagination cursor signatures need review: {path}")
-            text = text.replace("before (datetime.datetime | Unset):", "before (datetime.datetime | str | Unset):")
+            text = text.replace("before (str | Unset):", "before (datetime.datetime | str | Unset):")
             path.write_text(text.replace(old, new))
 
 
@@ -1191,6 +1197,7 @@ from .pre_auth_target import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
 from .release_context import (
     GREGALE_ASYNC_HOP_HEADER,
     GREGALE_DEADLINE_MS_HEADER,
+    GREGALE_PLATFORM_TENANT_FEATURES_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,
     GREGALE_REVISION_HEADER,
@@ -1198,9 +1205,11 @@ from .release_context import (
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
     current_gregale_async_hop,
+    current_gregale_customer,
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,
+    tenant_has_feature,
     with_gregale_release,
     with_gregale_request_context,
 )
@@ -1215,7 +1224,7 @@ from .webhook import (
     verify_webhook,
 )
 
-__version__ = "0.1.2"
+__version__ = "0.1.13"
 
 # Generated model classes load on first use (PEP 562), so `import gregale`
 # does not import every generated model, and `gregale.preview` does not
@@ -1345,6 +1354,7 @@ __all__ = (
     "current_idempotency_key",
     "GREGALE_ASYNC_HOP_HEADER",
     "GREGALE_DEADLINE_MS_HEADER",
+    "GREGALE_PLATFORM_TENANT_FEATURES_HEADER",
     "GREGALE_RELEASE_HEADER",
     "GREGALE_REQUEST_DEADLINE_HEADER",
     "current_gregale_async_hop",
@@ -1356,6 +1366,8 @@ __all__ = (
     "GregaleReleaseTransport",
     "AsyncGregaleReleaseTransport",
     "current_gregale_release",
+    "current_gregale_customer",
+    "tenant_has_feature",
     "with_gregale_release",
     "verify_webhook",
     "VerifiedWebhook",
@@ -1761,6 +1773,7 @@ from .operations import (
 from .operations_runtime import GregaleOperations, OperationExecutionContext, OperationHTTPError
 from .ai_gateway import (
     AI_CALL_HEADER,
+    AI_CUSTOMER_HEADER,
     AI_PROMPT_VERSION_HEADER,
     AI_SESSION_HEADER,
     AI_TAGS_HEADER,
@@ -1773,6 +1786,7 @@ from .ai_gateway import (
     ai_gateway_headers,
     ai_gateway_url,
     ai_prompt,
+    is_valid_ai_customer,
     is_valid_ai_user_id,
     opaque_ai_user_id,
 )
@@ -2273,6 +2287,7 @@ __all__ = (
     'FILE_PIPELINE_SCHEMA', 'FileCreatedEvent', 'FileDelivery', 'FilePipeline', 'FilePipelineError', 'FilePipelineInput', 'FilePipelineIntent', 'FilePipelineOptions', 'FilePipelineOutcome', 'FilePipelineOwner', 'FilePipelineReceipt', 'FilePipelineScope', 'FilePipelineStore', 'NativeFileVerifier', 'PostgresFilePipelineStore', 'file_event_invocation_id', 'file_pipeline_identity', 'parse_file_created_event',
     *_PACKAGE_ALL,
     "AI_CALL_HEADER",
+    "AI_CUSTOMER_HEADER",
     "AI_PROMPT_VERSION_HEADER",
     "AI_SESSION_HEADER",
     "AI_TAGS_HEADER",
@@ -2285,6 +2300,7 @@ __all__ = (
     "AIPrompt",
     "AIPromptResult",
     "ai_prompt",
+    "is_valid_ai_customer",
     "is_valid_ai_user_id",
     "opaque_ai_user_id",
     "IssueReporter",

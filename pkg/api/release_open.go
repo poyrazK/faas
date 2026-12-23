@@ -104,8 +104,7 @@ func (p ReleasePreview) Matches(other ReleasePreview) bool {
 }
 
 func (p ReleasePreview) Valid() bool {
-	slug, err := PRPreviewSlug(p.ParentApp, p.PRNumber)
-	return err == nil && slug == p.PreviewApp && ValidDeploymentResponseCheckID(p.ParentAppID) &&
+	return validReleasePreviewApp(p.ParentApp, p.PreviewApp, p.PRNumber) && (p.PRNumber != 0 || p.PRHeadSHA == "") && ValidDeploymentResponseCheckID(p.ParentAppID) &&
 		ValidDeploymentResponseCheckID(p.PreviewAppID) && ValidDeploymentResponseCheckID(p.DeploymentID) &&
 		ValidSourceConfigurationCommit(p.CommitSHA) && ValidSourceConfigurationCommit(p.SelectedHead()) && p.Status != "" && p.validReadiness() &&
 		(p.BuildID == "" || ValidDeploymentResponseCheckID(p.BuildID)) &&
@@ -113,6 +112,14 @@ func (p ReleasePreview) Valid() bool {
 		(p.Verification == nil || p.Verification.Matches(p.PreviewApp, p.SelectedHead(), p.DeploymentID)) &&
 		(p.FailureRequest == nil || p.FailureRequest.Validate() == nil && p.Verification != nil && !p.Verification.Verified &&
 			p.FailureRequest.App == p.ParentApp && p.FailureRequest.WorkloadApp == p.ParentApp && p.FailureRequest.DeploymentID == p.DeploymentID)
+}
+
+func validReleasePreviewApp(parent, preview string, pr int) bool {
+	if pr == 0 {
+		return ValidAppSlug(parent) && ValidRepositoryPreviewSlug(preview) && parent != preview
+	}
+	slug, err := PRPreviewSlug(parent, pr)
+	return err == nil && slug == preview
 }
 
 // ResolveReleaseRebuild reads an exact dashboard preview or finds saved

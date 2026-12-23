@@ -67,7 +67,7 @@ for(const language of ['js','go'])test(`project workflow: virtual ${language} fi
   assert.ok(paused);assert.equal(requests,0);
   const saved=await loadSourceDeploymentState(statePath),archive=await readFile(join(home,`.gregale-deploy-${saved.workflow_id}.tar.gz`));
   const files=tarFiles(archive);assert.deepEqual(JSON.parse(files['gregale.yaml']!),{function:{runtime:language==='js'?'node22':'go124',handler:'handler.handler'}});
-  if(language==='go')assert.equal(files['go.mod'],'module gregale-function\n\ngo 1.26.11\n');
+  if(language==='go')assert.equal(files['go.mod'],'module gregale-function\n\ngo 1.26.12\n');
   await assert.rejects(readFile(join(source,'gregale.yaml')));await assert.rejects(readFile(join(source,'go.mod')));
   const changed=await inspectProject(root,{appSlug:'api',runtime:language==='js'?'node24':'go124-alpine'});
   await assert.rejects(client.deployments.resumeProjectDeployment(changed,{statePath,timeoutMs:5000}));assert.equal(requests,0);

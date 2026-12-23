@@ -21,12 +21,14 @@ import (
 // (one of a preset, the account's template or a public image; the first
 // preset when none is named), its network mode, RAM and lifetime.
 type ExecOpen struct {
-	Preset    string
-	Image     string
-	Template  string
-	Network   string
-	RAMMB     int
-	LifetimeS int
+	CheckpointID  string
+	WorkspaceFork bool
+	Preset        string
+	Image         string
+	Template      string
+	Network       string
+	RAMMB         int
+	LifetimeS     int
 	// Credentials are brokered secret group values (ADR-20261208174206 §8).
 	Credentials []api.SandboxCredential
 }
@@ -60,5 +62,6 @@ func (s *Store) CreateExecSession(ctx context.Context, a SandboxAdmission, call 
 	if a.Browser || a.DesktopResolution != "" || a.Task != nil {
 		return Sandbox{}, false, errors.New("create exec session: a browser, desktop or task session")
 	}
-	return s.createActionSession(ctx, a, api.SandboxExecActionFileList, SandboxActionArgs{Exec: &api.SandboxExecAction{}}, call)
+	args := SandboxActionArgs{Exec: &api.SandboxExecAction{}, CheckpointID: a.WorkspaceSnapshotID, WorkspaceFork: a.WorkspaceFork}
+	return s.createActionSession(ctx, a, api.SandboxExecActionFileList, args, call)
 }

@@ -76,9 +76,13 @@ func cmdDataAPICronRun(args []string) int {
 		return printErr("Could not run the job", err)
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(run))
+		if code := jsonOut(writeJSON(run)); code != 0 {
+			return code
+		}
+	} else {
+		_, _ = fmt.Fprint(osStdout, dataAPICronRunText(fs.Arg(0), fs.Arg(1), run))
 	}
-	_, _ = fmt.Fprint(osStdout, dataAPICronRunText(fs.Arg(0), fs.Arg(1), run))
+	// A finished run that did not succeed exits 1 in both output modes.
 	if run != nil && run.Outcome != api.CronRunSuccess && run.Outcome != api.CronRunRunning {
 		return 1
 	}

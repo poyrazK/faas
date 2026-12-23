@@ -12,7 +12,9 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.insight_funnel_breakdown import InsightFunnelBreakdown
+    from ..models.insight_funnel_cohort_comparison import InsightFunnelCohortComparison
     from ..models.insight_funnel_step import InsightFunnelStep
+    from ..models.insight_trend_cohort import InsightTrendCohort
 
 
 T = TypeVar("T", bound="InsightFunnel")
@@ -20,7 +22,7 @@ T = TypeVar("T", bound="InsightFunnel")
 
 @_attrs_define
 class InsightFunnel:
-    """A funnel result."""
+    """A funnel result with its optional live cohort comparison."""
 
     unit: InsightFunnelUnit
     window: str
@@ -28,9 +30,13 @@ class InsightFunnel:
     until: datetime.datetime
     steps: list[InsightFunnelStep]
     truncated: bool
-    """The query read AnalyticsQueryMaxUnits units and left the rest out."""
+    """The query or primary live cohort reached its account limit."""
     by: str | Unset = UNSET
     breakdowns: list[InsightFunnelBreakdown] | Unset = UNSET
+    cohort: InsightTrendCohort | Unset = UNSET
+    """Materialized live cohort membership used by the report."""
+    comparison: InsightFunnelCohortComparison | Unset = UNSET
+    """Funnel steps for the second live cohort."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +64,14 @@ class InsightFunnel:
                 breakdowns_item = breakdowns_item_data.to_dict()
                 breakdowns.append(breakdowns_item)
 
+        cohort: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.cohort, Unset):
+            cohort = self.cohort.to_dict()
+
+        comparison: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.comparison, Unset):
+            comparison = self.comparison.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -74,13 +88,19 @@ class InsightFunnel:
             field_dict["by"] = by
         if breakdowns is not UNSET:
             field_dict["breakdowns"] = breakdowns
+        if cohort is not UNSET:
+            field_dict["cohort"] = cohort
+        if comparison is not UNSET:
+            field_dict["comparison"] = comparison
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.insight_funnel_breakdown import InsightFunnelBreakdown
+        from ..models.insight_funnel_cohort_comparison import InsightFunnelCohortComparison
         from ..models.insight_funnel_step import InsightFunnelStep
+        from ..models.insight_trend_cohort import InsightTrendCohort
 
         d = dict(src_dict)
         unit = check_insight_funnel_unit(d.pop("unit"))
@@ -111,6 +131,20 @@ class InsightFunnel:
 
                 breakdowns.append(breakdowns_item)
 
+        _cohort = d.pop("cohort", UNSET)
+        cohort: InsightTrendCohort | Unset
+        if isinstance(_cohort, Unset):
+            cohort = UNSET
+        else:
+            cohort = InsightTrendCohort.from_dict(_cohort)
+
+        _comparison = d.pop("comparison", UNSET)
+        comparison: InsightFunnelCohortComparison | Unset
+        if isinstance(_comparison, Unset):
+            comparison = UNSET
+        else:
+            comparison = InsightFunnelCohortComparison.from_dict(_comparison)
+
         insight_funnel = cls(
             unit=unit,
             window=window,
@@ -120,6 +154,8 @@ class InsightFunnel:
             truncated=truncated,
             by=by,
             breakdowns=breakdowns,
+            cohort=cohort,
+            comparison=comparison,
         )
 
         insight_funnel.additional_properties = d

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -54,6 +55,8 @@ type AgentApproval struct {
 	// §4, §5). Neither is stored on the request.
 	ReviewURL string
 	AgentName string
+	// HostedOrigin is the trusted callback scope for a hosted proposal or dispatch.
+	HostedOrigin *HostedApprovalOrigin `json:"-"`
 }
 
 // AgentApprovalBinding is what an approval allows: one request of the key
@@ -156,6 +159,56 @@ func (s *PgStore) ConsumeAgentApproval(ctx context.Context, binding AgentApprova
 	return pgUUIDString(id), true, nil
 }
 
+// ConsumeHostedAgentApproval claims a reviewed write while holding the same
+// callback thread lock as revocation. The claim is the authorization point
+// for a native operation that cannot join the platform transaction.
+func (s *PgStore) ConsumeHostedAgentApproval(ctx context.Context, want AgentApproval, scope HostedApprovalScope) error {
+	if !scope.matchesApproval(want) {
+		return ErrInvalidArgument
+	}
+	binding := AgentApprovalBinding{KeyID: want.KeyID, Method: want.Method, Path: want.Path, BodySHA256: want.BodySHA256}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		row, err := sqlc.New().GetAgentApproval(ctx, tx, mustPgUUID(want.ID))
+		if err != nil {
+			return mapErr(err)
+		}
+		a := agentApprovalFromRow(row)
+		if !validHostedProductionDecision(a, want, binding) {
+			return ErrNotFound
+		}
+		return consumeHostedProductionDecision(ctx, tx, a, scope)
+	})
+}
+
+func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalBinding) bool {
+	return a.ID == want.ID && a.AccountID == want.AccountID && a.OrgID == want.OrgID && a.DecidedBy == want.AccountID &&
+		a.Category == api.AgentApprovalProduction && a.Status == api.AgentApprovalApproved && sameApprovalBinding(a, binding)
+}
+
+// Consume the exact decision while holding the live key through commit.
+func consumeHostedProductionDecision(ctx context.Context, tx pgx.Tx, approval AgentApproval, scope HostedApprovalScope) error {
+	q := sqlc.New()
+	keyID := mustPgUUID(approval.KeyID)
+	if _, err := q.LockLiveHostedApprovalKey(ctx, tx, sqlc.LockLiveHostedApprovalKeyParams{
+		KeyID: keyID, AccountID: mustPgUUID(approval.AccountID), OrgID: mustPgUUID(approval.OrgID),
+	}); err != nil {
+		return mapErr(err)
+	}
+	if err := scope.lockLiveCallback(ctx, tx); err != nil {
+		return err
+	}
+	rows, err := q.ConsumeLiveHostedApproval(ctx, tx, sqlc.ConsumeLiveHostedApprovalParams{
+		ApprovalID: mustPgUUID(approval.ID), CallbackExpiresAt: pgtype.Timestamptz{Time: scope.ExpiresAt, Valid: true},
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if rows != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *PgStore) RequestAgentApproval(ctx context.Context, request AgentApproval) (AgentApproval, error) {
 	var comparisonAdvance []byte
 	if request.ComparisonAdvance != nil {
@@ -211,6 +264,11 @@ func (s *PgStore) RequestAgentApproval(ctx context.Context, request AgentApprova
 		BudgetCostMillicents: budgetCostParam(request), ComparisonAdvance: comparisonAdvance,
 	}); err != nil {
 		return AgentApproval{}, mapErr(err)
+	}
+	if request.HostedOrigin != nil {
+		if err := bindHostedApproval(ctx, tx, request); err != nil {
+			return AgentApproval{}, err
+		}
 	}
 	request.Status = api.AgentApprovalPending
 	if err := enqueueAgentApprovalEvent(ctx, q, tx, api.AgentApprovalRequestedWebhookEvent, request.ID, request); err != nil {
@@ -444,6 +502,13 @@ func (m *MemStore) hasKeyLocked(keyID string) bool {
 	return false
 }
 
+func (m *MemStore) liveHostedApprovalKeyLocked(a AgentApproval, now time.Time) bool {
+	key, ok := m.keys[a.KeyID]
+	return ok && key.AccountID == a.AccountID && (key.OrgID == "" || key.OrgID == a.OrgID) &&
+		(key.Status == string(APIKeyStatusActive) || key.Status == string(APIKeyStatusGrace)) &&
+		key.RevokedAt == nil && (key.ExpiresAt == nil || now.Before(*key.ExpiresAt))
+}
+
 func sameApprovalBinding(a AgentApproval, b AgentApprovalBinding) bool {
 	return a.KeyID == b.KeyID && a.Method == b.Method && a.Path == b.Path && bytes.Equal(a.BodySHA256, b.BodySHA256) &&
 		(a.BodySHA256 == nil) == (b.BodySHA256 == nil)
@@ -471,6 +536,23 @@ func (m *MemStore) ConsumeAgentApproval(_ context.Context, binding AgentApproval
 	return found.ID, true, nil
 }
 
+func (m *MemStore) ConsumeHostedAgentApproval(_ context.Context, want AgentApproval, scope HostedApprovalScope) error {
+	if !scope.matchesApproval(want) {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.agentApprovals[want.ID]
+	now := time.Now()
+	binding := AgentApprovalBinding{KeyID: want.KeyID, Method: want.Method, Path: want.Path, BodySHA256: want.BodySHA256}
+	if !validHostedProductionDecision(a, want, binding) || !now.Before(a.ExpiresAt) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
+		return ErrNotFound
+	}
+	a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now
+	m.agentApprovals[a.ID] = a
+	return nil
+}
+
 func (m *MemStore) AgentApprovalUsedWithin(_ context.Context, binding AgentApprovalBinding, window time.Duration) (string, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -494,6 +576,7 @@ func (m *MemStore) AgentApprovalUsedWithin(_ context.Context, binding AgentAppro
 func (m *MemStore) RequestAgentApproval(_ context.Context, request AgentApproval) (AgentApproval, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	request.HostedOrigin = nil
 	if !m.hasKeyLocked(request.KeyID) {
 		return AgentApproval{}, ErrNotFound
 	}

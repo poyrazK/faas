@@ -17,9 +17,10 @@ import (
 )
 
 type sent struct {
-	event    string
-	channels []string
-	summary  string
+	event        string
+	channels     []string
+	summary      string
+	dashboardURL string
 }
 
 type fakeSender struct {
@@ -34,8 +35,81 @@ func (f *fakeSender) SendToChannels(_ context.Context, chans []state.Notificatio
 	for _, c := range chans {
 		kinds = append(kinds, c.Kind)
 	}
-	f.sent = append(f.sent, sent{event: msg.Event, channels: kinds, summary: msg.Summary})
+	f.sent = append(f.sent, sent{event: msg.Event, channels: kinds, summary: msg.Summary, dashboardURL: msg.DashboardURL})
 	return len(chans), len(chans)
+}
+
+func TestFunnelAlertLinksToSavedReport(t *testing.T) {
+	ctx := t.Context()
+	store := state.NewMemStore()
+	account, err := store.CreateAccount(ctx, "funnel@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := store.CreateSharedOrg(ctx, account.ID, "product-team", "Product Team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, OrgID: org.ID, Slug: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := store.CreateNotificationChannel(ctx, state.NotificationChannel{AccountID: account.ID, Name: "product", Kind: "slack"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, _, err := store.CreatePlatformTenant(ctx, account.ID, "tenant", "Tenant", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	track := func(event string, at time.Time) {
+		t.Helper()
+		_, err := store.IngestFlagEvents(ctx, state.FlagEventIngest{
+			Scope:     state.FeatureFlagScope{AccountID: account.ID, ProjectID: project.ID, EnvironmentID: env.ID},
+			Analytics: true, Quota: 1_000_000, MaxNames: 100, Now: now,
+			Events: []state.FlagConversionEvent{{CustomerID: tenant.ID, Name: event, At: at}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	track("signup", now.Add(-time.Hour))
+	req := api.SavedInsightRequest{Key: "activation", Name: "Activation", Kind: "funnel", RangeDays: 7,
+		Funnel: &api.InsightFunnelRequest{Window: "24h", Steps: []api.InsightStepRequest{{Event: "signup"}, {Event: "activated"}}},
+		Alert:  &api.SavedInsightAlert{Comparison: "lt", Threshold: 0.25}, ChannelIDs: []string{channel.ID}}
+	query, err := insights.NormalizeSaved(&req, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := now.Add(-time.Minute)
+	if _, err := store.CreateSavedInsight(ctx, state.SavedInsight{AccountID: account.ID, EnvironmentID: env.ID,
+		Key: req.Key, Name: req.Name, Kind: req.Kind, Query: query, RangeDays: req.RangeDays, AlertComparison: req.Alert.Comparison,
+		AlertThreshold: req.Alert.Threshold, ChannelIDs: req.ChannelIDs, NextCheckAt: &due}, 10); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	runner := &savedinsightnotify.Runner{Store: store, Channels: sender, DashboardBaseURL: "https://gregale.test",
+		Now: func() time.Time { return now }}
+	check := func(event string) {
+		t.Helper()
+		if n, err := runner.RunOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("scheduled runs = %d, %v", n, err)
+		}
+		got := sender.take()
+		const link = "https://gregale.test/dashboard/projects/shop?analyticsOrg=product-team&env=staging&report=activation&tab=analytics"
+		if len(got) != 1 || got[0].event != event || got[0].dashboardURL != link {
+			t.Fatalf("expected %s linking to the staging funnel, got %+v", event, got)
+		}
+	}
+	check(alertchannels.EventFire)
+	now = now.Add(api.SavedInsightAlertInterval)
+	track("activated", now.Add(-time.Minute))
+	check(alertchannels.EventResolve)
 }
 
 func (f *fakeSender) take() []sent {

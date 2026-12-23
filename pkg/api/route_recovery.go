@@ -62,12 +62,25 @@ type DebugRouteSuccessfulSample struct {
 type DebugRouteRecoveryOptions struct {
 	CompareRollout bool
 	CompareSuccess bool
+	IncludeRuntime bool
 	Signal         string
 	StartupGroup   string
 	WindowMinutes  int
 }
 
 const DebugRouteFailureSampleLimit = 5
+
+// DebugRouteRuntimeEvent is a terminal scheduler observation for an instance
+// represented in the route's bounded request sample. It contains no audit body.
+type DebugRouteRuntimeEvent struct {
+	At           time.Time `json:"at"`
+	Kind         string    `json:"kind"`
+	AppID        string    `json:"app_id"`
+	DeploymentID string    `json:"deployment_id"`
+	InstanceID   string    `json:"instance_id"`
+	PeakMB       int       `json:"peak_mb,omitempty"`
+	PlanMB       int       `json:"plan_mb,omitempty"`
+}
 
 // DebugRouteRecoveryMaxWindow bounds extended post-change observations.
 const DebugRouteRecoveryMaxWindow = 30 * time.Minute
@@ -112,28 +125,32 @@ func DebugRouteRolloutWindowBounds(started, completed time.Time) (beforeEnd, aft
 // DebugRouteRecoveryEvidence describes passive request telemetry for one route
 // and one closed window on the scope's serving releases.
 type DebugRouteRecoveryEvidence struct {
-	AppID                   string                           `json:"app_id"`
-	Scope                   string                           `json:"scope"`
-	ProjectID               string                           `json:"project_id,omitempty"`
-	EnvironmentID           string                           `json:"environment_id,omitempty"`
-	Route                   DebugRouteSelector               `json:"route"`
-	WindowStart             time.Time                        `json:"window_start"`
-	WindowEnd               time.Time                        `json:"window_end"`
-	ServingDeploymentIDs    []string                         `json:"serving_deployment_ids"`
-	Coverage                string                           `json:"coverage"`
-	Reason                  string                           `json:"reason,omitempty"`
-	RequestCount            int64                            `json:"request_count"`
-	ServerErrors            int64                            `json:"server_errors"`
-	Example                 *DebugRouteRecoveryExample       `json:"example,omitempty"`
-	FailureSamples          []DebugRouteRecoveryExample      `json:"failure_samples,omitempty"`
-	RolloutComparison       *DebugRouteRolloutComparison     `json:"rollout_comparison,omitempty"`
-	SuccessfulSample        *DebugRouteSuccessfulSample      `json:"successful_sample,omitempty"`
-	Latency                 *DebugRouteLatencyWindow         `json:"latency,omitempty"`
-	LatencySample           *DebugRouteLatencySample         `json:"latency_sample,omitempty"`
-	StartupBreakdown        *DebugRouteLatencyStartupWindow  `json:"startup_breakdown,omitempty"`
-	StartupSamples          *DebugRouteLatencyStartupSamples `json:"startup_samples,omitempty"`
-	StartupGroup            string                           `json:"startup_group,omitempty"`
-	StartupComparisonSample *DebugRouteLatencySample         `json:"startup_comparison_sample,omitempty"`
+	AppID                string                       `json:"app_id"`
+	Scope                string                       `json:"scope"`
+	ProjectID            string                       `json:"project_id,omitempty"`
+	EnvironmentID        string                       `json:"environment_id,omitempty"`
+	Route                DebugRouteSelector           `json:"route"`
+	WindowStart          time.Time                    `json:"window_start"`
+	WindowEnd            time.Time                    `json:"window_end"`
+	ServingDeploymentIDs []string                     `json:"serving_deployment_ids"`
+	Coverage             string                       `json:"coverage"`
+	Reason               string                       `json:"reason,omitempty"`
+	RequestCount         int64                        `json:"request_count"`
+	ServerErrors         int64                        `json:"server_errors"`
+	Example              *DebugRouteRecoveryExample   `json:"example,omitempty"`
+	FailureSamples       []DebugRouteRecoveryExample  `json:"failure_samples,omitempty"`
+	RolloutComparison    *DebugRouteRolloutComparison `json:"rollout_comparison,omitempty"`
+	SuccessfulSample     *DebugRouteSuccessfulSample  `json:"successful_sample,omitempty"`
+	RuntimeEvents        []DebugRouteRuntimeEvent     `json:"runtime_events,omitempty"`
+	// RuntimeEventsUnavailable is true when runtime events were requested
+	// but could not be read. An empty list then does not mean "none".
+	RuntimeEventsUnavailable bool                             `json:"runtime_events_unavailable,omitempty"`
+	Latency                  *DebugRouteLatencyWindow         `json:"latency,omitempty"`
+	LatencySample            *DebugRouteLatencySample         `json:"latency_sample,omitempty"`
+	StartupBreakdown         *DebugRouteLatencyStartupWindow  `json:"startup_breakdown,omitempty"`
+	StartupSamples           *DebugRouteLatencyStartupSamples `json:"startup_samples,omitempty"`
+	StartupGroup             string                           `json:"startup_group,omitempty"`
+	StartupComparisonSample  *DebugRouteLatencySample         `json:"startup_comparison_sample,omitempty"`
 }
 
 // DebugRouteLatencyStartupSamples holds individual requests from the slow tail of each startup group.
@@ -163,6 +180,9 @@ func (c *Client) GetAppDebugRouteRecoveryWithOptions(ctx context.Context, slug, 
 	}
 	if opts.CompareSuccess {
 		q.Set("compare_success", "true")
+	}
+	if opts.IncludeRuntime {
+		q.Set("include_runtime", "true")
 	}
 	if opts.Signal != "" {
 		q.Set("signal", opts.Signal)

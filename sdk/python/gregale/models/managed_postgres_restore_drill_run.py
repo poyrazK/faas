@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -17,6 +17,10 @@ from ..models.managed_postgres_restore_drill_run_step import (
     check_managed_postgres_restore_drill_run_step,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.managed_postgres_restore_drill_row_check_result import ManagedPostgresRestoreDrillRowCheckResult
+
 
 T = TypeVar("T", bound="ManagedPostgresRestoreDrillRun")
 
@@ -45,6 +49,10 @@ class ManagedPostgresRestoreDrillRun:
     """Elapsed time from admission to a successful SQL check."""
     matches_current_source: bool | Unset = UNSET
     """On history lists, true when the run used the current source data identity."""
+    check_results: list[ManagedPostgresRestoreDrillRowCheckResult] | Unset = UNSET
+    """Named verdicts in request order."""
+    schedule_revision: UUID | Unset = UNSET
+    """Schedule revision that admitted this run."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +86,17 @@ class ManagedPostgresRestoreDrillRun:
 
         matches_current_source = self.matches_current_source
 
+        check_results: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.check_results, Unset):
+            check_results = []
+            for check_results_item_data in self.check_results:
+                check_results_item = check_results_item_data.to_dict()
+                check_results.append(check_results_item)
+
+        schedule_revision: str | Unset = UNSET
+        if not isinstance(self.schedule_revision, Unset):
+            schedule_revision = str(self.schedule_revision)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -103,11 +122,17 @@ class ManagedPostgresRestoreDrillRun:
             field_dict["time_to_check_ms"] = time_to_check_ms
         if matches_current_source is not UNSET:
             field_dict["matches_current_source"] = matches_current_source
+        if check_results is not UNSET:
+            field_dict["check_results"] = check_results
+        if schedule_revision is not UNSET:
+            field_dict["schedule_revision"] = schedule_revision
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.managed_postgres_restore_drill_row_check_result import ManagedPostgresRestoreDrillRowCheckResult
+
         d = dict(src_dict)
         run_id = UUID(d.pop("run_id"))
 
@@ -145,6 +170,22 @@ class ManagedPostgresRestoreDrillRun:
 
         matches_current_source = d.pop("matches_current_source", UNSET)
 
+        _check_results = d.pop("check_results", UNSET)
+        check_results: list[ManagedPostgresRestoreDrillRowCheckResult] | Unset = UNSET
+        if _check_results is not UNSET:
+            check_results = []
+            for check_results_item_data in _check_results:
+                check_results_item = ManagedPostgresRestoreDrillRowCheckResult.from_dict(check_results_item_data)
+
+                check_results.append(check_results_item)
+
+        _schedule_revision = d.pop("schedule_revision", UNSET)
+        schedule_revision: UUID | Unset
+        if isinstance(_schedule_revision, Unset):
+            schedule_revision = UNSET
+        else:
+            schedule_revision = UUID(_schedule_revision)
+
         managed_postgres_restore_drill_run = cls(
             run_id=run_id,
             source_database_id=source_database_id,
@@ -159,6 +200,8 @@ class ManagedPostgresRestoreDrillRun:
             cleaned_at=cleaned_at,
             time_to_check_ms=time_to_check_ms,
             matches_current_source=matches_current_source,
+            check_results=check_results,
+            schedule_revision=schedule_revision,
         )
 
         managed_postgres_restore_drill_run.additional_properties = d

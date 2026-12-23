@@ -153,53 +153,55 @@ func (s *server) sendInlineDeletionNotice(ctx context.Context, account state.Acc
 // noticeManagedPostgresCap queues the compute cap email for one threshold
 // (ADR-20261025094915 decision 8). A personal subject is its account; an
 // organization subject has no account row and gets no email yet. With the
-// outbox off there is nothing to queue and nothing to retry.
+// outbox off it is mailed through the platform mailer while
+// managed_postgres_notice_email_enabled is on (amendment 2026-12-15,
+// managed_postgres_notice_mail.go).
 func (s *server) noticeManagedPostgresCap(ctx context.Context, event managedpostgres.CapEvent) error {
-	if s.deletionMailOutbox == nil {
-		return nil
+	if s.deletionMailOutbox != nil {
+		err := s.deletionMailOutbox.NoticeManagedPostgresCap(ctx, event.SubjectID, mailoutbox.ManagedPostgresCapEvent{
+			DatabaseID: event.DatabaseID, DatabaseName: event.DatabaseName, SubjectID: event.SubjectID, PeriodStart: event.PeriodStart, Threshold: event.Threshold, ReachedAt: event.ReachedAt,
+			Used: event.Used, Allowance: event.Allowance, Ceiling: event.Ceiling, Overage: event.Overage,
+		})
+		if !errors.Is(err, internalmail.ErrDisabled) {
+			return err
+		}
 	}
-	err := s.deletionMailOutbox.NoticeManagedPostgresCap(ctx, event.SubjectID, mailoutbox.ManagedPostgresCapEvent{
-		DatabaseID: event.DatabaseID, DatabaseName: event.DatabaseName, SubjectID: event.SubjectID, PeriodStart: event.PeriodStart, Threshold: event.Threshold, ReachedAt: event.ReachedAt,
-		Used: event.Used, Allowance: event.Allowance, Ceiling: event.Ceiling, Overage: event.Overage,
-	})
-	if errors.Is(err, internalmail.ErrDisabled) {
-		return nil
-	}
-	return err
+	return s.mailManagedPostgresCap(ctx, event)
 }
 
 // noticeManagedPostgresRestoreSlot queues the restore slot email for one
-// recorded notice (ADR-20261031123259) to the account that restored the copy.
-// With the outbox off there is nothing to queue and nothing to retry.
+// recorded notice (ADR-20261031123259) to the account that restored the copy,
+// or with the outbox off mails it through the platform mailer while
+// managed_postgres_notice_email_enabled is on.
 func (s *server) noticeManagedPostgresRestoreSlot(ctx context.Context, notice managedpostgres.RestoreSlotNotice) error {
-	if s.deletionMailOutbox == nil {
-		return nil
+	if s.deletionMailOutbox != nil {
+		err := s.deletionMailOutbox.NoticeManagedPostgresRestoreSlot(ctx, notice.AccountID, mailoutbox.ManagedPostgresRestoreSlotNotice{
+			DatabaseID: notice.DatabaseID, DatabaseName: notice.DatabaseName, Kind: notice.Kind, SlotUntil: notice.SlotUntil,
+			RestorableUntil: notice.RestorableUntil, RecordedAt: notice.RecordedAt,
+		})
+		if !errors.Is(err, internalmail.ErrDisabled) {
+			return err
+		}
 	}
-	err := s.deletionMailOutbox.NoticeManagedPostgresRestoreSlot(ctx, notice.AccountID, mailoutbox.ManagedPostgresRestoreSlotNotice{
-		DatabaseID: notice.DatabaseID, DatabaseName: notice.DatabaseName, Kind: notice.Kind, SlotUntil: notice.SlotUntil,
-		RestorableUntil: notice.RestorableUntil, RecordedAt: notice.RecordedAt,
-	})
-	if errors.Is(err, internalmail.ErrDisabled) {
-		return nil
-	}
-	return err
+	return s.mailManagedPostgresRestoreSlot(ctx, notice)
 }
 
 // noticeManagedPostgresPlanExcess queues the email for one database the cap
 // sweep suspended past its plan (ADR-20261102125208) to the account that owns
-// it. With the outbox off there is nothing to queue and nothing to retry.
+// it, or with the outbox off mails it through the platform mailer while
+// managed_postgres_notice_email_enabled is on. Either way the deletion date
+// is recorded only with an email that names it.
 func (s *server) noticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
-	if s.deletionMailOutbox == nil {
-		return nil
+	if s.deletionMailOutbox != nil {
+		err := s.deletionMailOutbox.NoticeManagedPostgresPlanExcess(ctx, notice.AccountID, mailoutbox.ManagedPostgresPlanExcessNotice{
+			DatabaseID: notice.DatabaseID, DatabaseName: notice.DatabaseName, ServiceClass: string(notice.ServiceClass),
+			Reason: notice.Reason, RecordedAt: notice.RecordedAt, DeleteAt: notice.DeleteAt, Reminder: notice.Reminder,
+		})
+		if !errors.Is(err, internalmail.ErrDisabled) {
+			return err
+		}
 	}
-	err := s.deletionMailOutbox.NoticeManagedPostgresPlanExcess(ctx, notice.AccountID, mailoutbox.ManagedPostgresPlanExcessNotice{
-		DatabaseID: notice.DatabaseID, DatabaseName: notice.DatabaseName, ServiceClass: string(notice.ServiceClass),
-		Reason: notice.Reason, RecordedAt: notice.RecordedAt, DeleteAt: notice.DeleteAt, Reminder: notice.Reminder,
-	})
-	if errors.Is(err, internalmail.ErrDisabled) {
-		return nil
-	}
-	return err
+	return s.mailManagedPostgresPlanExcess(ctx, notice)
 }
 
 // noticeManagedPostgresAwake queues the weekly awake email for one database

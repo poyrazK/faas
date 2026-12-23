@@ -155,6 +155,22 @@ func canonicalIntIn(s string, lo, hi int) (int, bool) {
 // database task's one credential under (ADR-20261204214006 §4).
 const PostgresDatabaseTaskEnvKey = "DATABASE_URL"
 
+// PostgresDatabaseTaskManifest is the app.json imaged bakes into the
+// platform database task layer (ADR-20261204214006 §5). guest-init's app task
+// mode loads an app manifest before it runs a command, and a database task VM
+// has no app. The entrypoint is never run: the layer also carries the app task
+// marker, so guest-init never starts an app, and schedd sends only the SQL
+// built-in. It sets no environment, so the task's credential is the only
+// value the built-in can read.
+func PostgresDatabaseTaskManifest() AppManifest {
+	return AppManifest{
+		Entrypoint: []string{"/bin/postgres-database-task-placeholder"},
+		Port:       DefaultAppPort,
+		Healthz:    "/healthz",
+		HealthPath: "/healthz",
+	}
+}
+
 // PostgresDatabaseTaskAuditAction is the audit action apid records for an
 // admitted database task.
 const PostgresDatabaseTaskAuditAction = "postgres.database_task"

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/mcpcatalog"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
@@ -21,7 +21,7 @@ import (
 // from configuration. Leases and bounded batches are shared across apid replicas.
 type MonitorRunner struct {
 	Handler    *Handler
-	Identities func(context.Context) []*age.X25519Identity
+	Identities func(context.Context) []*agekey.Identity
 	Log        *slog.Logger
 }
 

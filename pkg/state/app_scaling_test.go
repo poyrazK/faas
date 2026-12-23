@@ -14,6 +14,57 @@ import (
 
 func TestMemRecoverableAppScaling(t *testing.T) { testRecoverableAppScaling(t, state.NewMemStore()) }
 
+func TestMemScalingServingDeployment(t *testing.T) {
+	testScalingServingDeployment(t, state.NewMemStore())
+}
+
+func testScalingServingDeployment(t *testing.T, store state.Store) {
+	t.Helper()
+	ctx := t.Context()
+	app, old, current, _ := projectRollbackFixture(t, store, true)
+	scaling := store.(state.AppScalingStore)
+	before, err := scaling.AppScaling(ctx, app.AccountID, app.ID, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ram := 512
+	change := state.AppScalingChange{AccountID: app.AccountID, AppID: app.ID, Scope: "default",
+		Request: api.ApplyAppScalingRequest{ExpectedAppID: app.ID, RequestID: uuid.NewString(), ExpectedRevision: &before.Revision, RAMMB: &ram, ExpectedCurrentDeploymentID: current.ID}}
+	setTraffic := func(percent int) {
+		t.Helper()
+		if _, err := store.UpdateDeploymentTraffic(ctx, old.ID, percent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pct := range []int{50, 100} {
+		setTraffic(pct)
+		if _, err := scaling.ApplyAppScaling(ctx, change); !errors.Is(err, state.ErrTrafficServingChanged) {
+			t.Fatalf("accepted changed traffic at %d%%: %v", pct, err)
+		}
+		if got, err := scaling.AppScaling(ctx, app.AccountID, app.ID, "default"); err != nil || got != before {
+			t.Fatalf("refusal changed scaling: %+v %v", got, err)
+		}
+		if _, err := scaling.AppScalingReceipt(ctx, app.AccountID, app.ID, "default", change.Request.RequestID); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("unexpected receipt: %v", err)
+		}
+	}
+	if _, err := store.UpdateDeploymentTraffic(ctx, current.ID, 100); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := scaling.ApplyAppScaling(ctx, change)
+	if err != nil || receipt.Settings.RAMMB != ram {
+		t.Fatalf("apply: %+v %v", receipt, err)
+	}
+	setTraffic(100)
+	if replay, err := scaling.ApplyAppScaling(ctx, change); err != nil || !reflect.DeepEqual(replay, receipt) {
+		t.Fatalf("replay after rollout: %+v %v", replay, err)
+	}
+	change.Request.ExpectedCurrentDeploymentID = old.ID
+	if _, err := scaling.ApplyAppScaling(ctx, change); !errors.Is(err, state.ErrScalingRequestConflict) {
+		t.Fatalf("deployment missing from request fingerprint: %v", err)
+	}
+}
+
 func testRecoverableAppScaling(t *testing.T, store state.Store) {
 	t.Helper()
 	for _, variant := range []string{"default", "project-default", "staging"} {
@@ -75,6 +126,11 @@ func testRecoverableAppScaling(t *testing.T, store state.Store) {
 			}
 			ram := 512
 			change := state.AppScalingChange{AccountID: account.ID, AppID: app.ID, Scope: scope, Request: api.ApplyAppScalingRequest{ExpectedAppID: app.ID, RequestID: uuid.NewString(), ExpectedEnvironmentID: before.EnvironmentID, ExpectedRevision: &before.Revision, RAMMB: &ram}}
+			missing := change
+			missing.Request.ExpectedCurrentDeploymentID = uuid.NewString()
+			if _, err := scaling.ApplyAppScaling(ctx, missing); !errors.Is(err, state.ErrTrafficServingChanged) {
+				t.Fatalf("missing serving deployment accepted in %s: %v", scope, err)
+			}
 			refusal := errors.New("admission refused")
 			change.Validate = func(state.App) error { return refusal }
 			if _, err := scaling.ApplyAppScaling(ctx, change); !errors.Is(err, refusal) {

@@ -117,7 +117,7 @@ test('hosted SDK bundle must match the source and the exact SDK bytes', async t 
   const manifest = join(root, 'data-api-bundle.json')
   const sdk = Buffer.from('simulated-sdk')
   await writeFile(archive, sdk)
-  const bundle = {format:1,contract:1,source:{commit:env.FAAS_DATA_API_SOURCE_COMMIT,epoch:1},tools:{go:'go1.26.11',node:'22.0.0',npm:'10.0.0'},cli:{version:'v0.1.0',action_sha:'b'.repeat(40),archives:[{file:'gregale_0.1.0_linux_amd64.tar.gz',bytes:1,sha256:'c'.repeat(64),os:'linux',arch:'amd64'}]},sdk:{file:'gregale-data-0.1.0.tgz',bytes:sdk.length,sha256:createHash('sha256').update(sdk).digest('hex'),name:'@gregale/data',version:'0.1.0',integrity:'sha512-'+createHash('sha512').update(sdk).digest('base64')}}
+  const bundle = {format:1,contract:1,source:{commit:env.FAAS_DATA_API_SOURCE_COMMIT,epoch:1},tools:{go:'go1.26.12',node:'22.0.0',npm:'10.0.0'},cli:{version:'v0.1.0',action_sha:'b'.repeat(40),archives:[{file:'gregale_0.1.0_linux_amd64.tar.gz',bytes:1,sha256:'c'.repeat(64),os:'linux',arch:'amd64'}]},sdk:{file:'gregale-data-0.1.0.tgz',bytes:sdk.length,sha256:createHash('sha256').update(sdk).digest('hex'),name:'@gregale/data',version:'0.1.0',integrity:'sha512-'+createHash('sha512').update(sdk).digest('base64')}}
   await writeFile(manifest, JSON.stringify(bundle))
   runner.sdkBundle = manifest; runner.sdkTarball = archive
   assert.equal(await runner.verifiedHostedBundle(), manifest)

@@ -2,6 +2,7 @@ package vmmdgrpc
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
@@ -34,4 +35,25 @@ func (s *Server) CaptureExecutionTemplate(ctx context.Context, req *vmmdpb.Captu
 	return &vmmdpb.CaptureExecutionTemplateResponse{Snapshot: &vmmdpb.SnapshotRef{
 		StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey, FcVersion: snap.FCVersion, MemBytes: snap.MemBytes, Networkless: true,
 	}, VmstateBytes: info.VMStateBytes}, nil
+}
+
+// DescribeExecutionBase names the base this vmmd boots for a code run
+// (ADR-171 amendment 7). schedd-only, like CaptureExecutionTemplate.
+func (s *Server) DescribeExecutionBase(ctx context.Context, req *vmmdpb.DescribeExecutionBaseRequest) (_ *vmmdpb.DescribeExecutionBaseResponse, result error) {
+	started := time.Now()
+	defer func() { s.ops.Observe("DescribeExecutionBase", time.Since(started), result) }()
+	describer, ok := s.vmm.(interface {
+		ExecutionBaseIdentity(context.Context, string) (string, string, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "execution base identity unavailable")
+	}
+	base, guest, err := describer.ExecutionBaseIdentity(ctx, req.GetBaseKey())
+	if errors.Is(err, fcvm.ErrExecutionBaseUnidentified) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	if err != nil {
+		return nil, grpcerr.ToStatus(toProblem(err))
+	}
+	return &vmmdpb.DescribeExecutionBaseResponse{BaseDigest: base, GuestInitDigest: guest}, nil
 }

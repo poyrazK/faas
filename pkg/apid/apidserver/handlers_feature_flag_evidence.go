@@ -144,6 +144,10 @@ func (s *server) listFeatureFlagEvidence(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrPlanFeatureGated("debugger", acct.Plan))
 		return
 	}
+	r, ok = s.withFlagCustomerQuery(w, r, scope.AccountID)
+	if !ok {
+		return
+	}
 	p, c, err := flagEvidenceQuery(r, scope, time.Duration(limits.DebugTelemetryRetentionDays)*24*time.Hour)
 	if err != nil {
 		writeFeatureFlagError(w, err)
@@ -242,6 +246,10 @@ func (s *server) listFeatureFlagOutcomes(w http.ResponseWriter, r *http.Request,
 	limits := api.MustLimitsFor(acct.Plan)
 	if !limits.DebugTelemetryEnabled {
 		api.WriteProblem(w, api.ErrPlanFeatureGated("debugger", acct.Plan))
+		return
+	}
+	r, ok = s.withFlagCustomerQuery(w, r, scope.AccountID)
+	if !ok {
 		return
 	}
 	params, start, end, err := featureFlagOutcomeQuery(r, scope, time.Duration(limits.DebugTelemetryRetentionDays)*24*time.Hour)

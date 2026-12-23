@@ -17,7 +17,7 @@ import (
 
 func TestSourceGCSweepOnce_ProtectsLiveBuildsAndRemovesExpiredObjects(t *testing.T) {
 	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Millisecond)
+	now := time.Now().UTC().Truncate(time.Millisecond).Add(48 * time.Hour)
 	backend, err := storage.NewLocalStorageBackend(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewLocalStorageBackend: %v", err)
@@ -26,30 +26,33 @@ func TestSourceGCSweepOnce_ProtectsLiveBuildsAndRemovesExpiredObjects(t *testing
 
 	orphanOld := sourceIDAt(now.Add(-48 * time.Hour))
 	orphanFresh := sourceIDAt(now.Add(-2 * time.Hour))
+	resumable := sourceIDAt(now.Add(-24*time.Hour - 10*time.Minute))
+	legacyDone := uuid.NewSHA1(uuid.NameSpaceURL, []byte("finished workflow")).String()
 	queuedOld := sourceIDAt(now.Add(-48 * time.Hour))
 	terminalOld := sourceIDAt(now.Add(-48 * time.Hour))
 	legacy := uuid.NewString()
-	for _, id := range []string{orphanOld, orphanFresh, queuedOld, terminalOld, legacy} {
+	for _, id := range []string{orphanOld, orphanFresh, queuedOld, terminalOld, legacy, legacyDone, resumable} {
 		if err := backend.Put(ctx, sourceKey(id), strings.NewReader(id)); err != nil {
 			t.Fatalf("Put %s: %v", id, err)
 		}
 	}
 	seedSourceBuild(t, store, queuedOld, false)
 	seedSourceBuild(t, store, terminalOld, true)
+	seedSourceBuild(t, store, legacyDone, true)
 
 	deleted, err := SourceGCSweepOnce(ctx, backend, store, 24*time.Hour, now, quietLogger())
 	if err != nil {
 		t.Fatalf("SourceGCSweepOnce: %v", err)
 	}
-	if deleted != 2 {
-		t.Fatalf("deleted = %d, want 2", deleted)
+	if deleted != 3 {
+		t.Fatalf("deleted = %d, want 3", deleted)
 	}
-	for _, id := range []string{orphanOld, terminalOld} {
+	for _, id := range []string{orphanOld, terminalOld, legacyDone} {
 		if _, err := backend.Get(ctx, sourceKey(id)); !storage.IsNotFound(err) {
 			t.Errorf("expired source %s still exists: err=%v", id, err)
 		}
 	}
-	for _, id := range []string{orphanFresh, queuedOld, legacy} {
+	for _, id := range []string{orphanFresh, queuedOld, legacy, resumable} {
 		if rc, err := backend.Get(ctx, sourceKey(id)); err != nil {
 			t.Errorf("protected source %s missing: %v", id, err)
 		} else {

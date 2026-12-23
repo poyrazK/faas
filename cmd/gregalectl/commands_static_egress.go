@@ -84,6 +84,8 @@ func cmdStaticEgressIPsSet(args []string) int {
 	node := fs.String("node", "", "compute node name the provider routes the address to")
 	account := fs.String("account-id", "", "account UUID the address is assigned to; omit to leave it unassigned")
 	note := fs.String("note", "", "free text, e.g. the provider's order reference (at most 200 bytes)")
+	kind := fs.String("kind", "app", "app (an app pins it), sandbox_pool (the node's own address in the published sandbox pool; no --account-id) "+
+		"or sandbox_dedicated (an account's sandbox address); ADR-20261220090000")
 	traceIDFlag := fs.String("trace-id", "", "OTel 32-char-hex trace id (auto-generated when empty)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -92,7 +94,8 @@ func cmdStaticEgressIPsSet(args []string) int {
 	if !ok {
 		return 2
 	}
-	req := api.ObsPutStaticEgressAddressRequest{Node: strings.TrimSpace(*node), AccountID: strings.TrimSpace(*account), Note: *note}
+	req := api.ObsPutStaticEgressAddressRequest{Node: strings.TrimSpace(*node), AccountID: strings.TrimSpace(*account), Note: *note,
+		Kind: strings.TrimSpace(*kind)}
 	if req.Node == "" {
 		_, _ = fmt.Fprintln(osStderr, "gregalectl static-egress-ips set: --node is required")
 		return 2
@@ -172,7 +175,7 @@ func cmdStaticEgressIPsMove(args []string) int {
 		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips move: %s is already on %s\n", addr, target)
 		return 2
 	}
-	req := api.ObsPutStaticEgressAddressRequest{Node: target, AccountID: current.AccountID, Note: current.Note}
+	req := api.ObsPutStaticEgressAddressRequest{Node: target, AccountID: current.AccountID, Note: current.Note, Kind: current.Kind}
 	var response api.ObsStaticEgressAddress
 	if code := staticEgressMutate("move", http.MethodPut, staticEgressAdminPath+"/"+url.PathEscape(addr.String()), req, &response, traceID); code != 0 {
 		return code
@@ -269,5 +272,9 @@ func printStaticEgressAddress(a api.ObsStaticEgressAddress) {
 	if pinned == "" {
 		pinned = "-"
 	}
-	_, _ = fmt.Fprintf(osStdout, "ip=%s node=%s account_id=%s pinned_app_id=%s note=%q\n", a.IP, a.Node, account, pinned, a.Note)
+	line := fmt.Sprintf("ip=%s node=%s account_id=%s pinned_app_id=%s note=%q", a.IP, a.Node, account, pinned, a.Note)
+	if a.Kind != "" && a.Kind != "app" {
+		line += " kind=" + a.Kind
+	}
+	_, _ = fmt.Fprintln(osStdout, line)
 }

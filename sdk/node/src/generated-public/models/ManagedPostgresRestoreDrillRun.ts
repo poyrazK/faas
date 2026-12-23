@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ManagedPostgresRestoreDrillRowCheckResult } from './ManagedPostgresRestoreDrillRowCheckResult.js';
 /**
  * Recorded progress and outcome of one restore drill.
  */
@@ -40,5 +41,13 @@ export type ManagedPostgresRestoreDrillRun = {
    * On history lists, true when the run used the current source data identity.
    */
   matches_current_source?: boolean;
+  /**
+   * Named verdicts in request order.
+   */
+  check_results?: Array<ManagedPostgresRestoreDrillRowCheckResult>;
+  /**
+   * Schedule revision that admitted this run.
+   */
+  schedule_revision?: string;
 };
 

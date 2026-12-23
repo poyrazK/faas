@@ -39,11 +39,16 @@ investigation there.
 
 ## 3. Errors and output
 
+- `gregale_list_issues` and `gregale_get_issue`: grouped exceptions and
+  crashes, then one issue's stack trace, crash logs and first release
+  (`gregale --non-interactive --json debug issue list --app <app>`). Compare its
+  `first_release` with `previous_release` before blaming a release.
 - `gregale_list_error_groups`: which errors recur, and since when.
 - `gregale_get_logs`: the app's output, filtered by severity, deployment or
   text.
-  For a Compose project, if `gregale_list_project_services` is available, use it
-  with the project slug, then call `gregale_get_logs` with `project` and one
+- For a Compose project, use `gregale_list_project_services` with the project
+  slug on a "Diagnose and recover" connection. If the tool is unavailable,
+  ask for the service name. Call `gregale_get_logs` with `project` and one
   `service` instead of `app`. Keep the exact deployment ID when required by
   the connection.
 - `gregale_get_metrics`: the app's recent metrics. Check its `source`

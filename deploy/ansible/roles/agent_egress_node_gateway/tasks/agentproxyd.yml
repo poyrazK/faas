@@ -19,7 +19,7 @@
 
 - name: agentproxyd — create the config directory
   ansible.builtin.file:
-    path: /etc/faas/agentproxyd
+    path: /etc/faas-agentproxyd
     state: directory
     owner: root
     group: faas-agentproxyd
@@ -28,7 +28,7 @@
 - name: agentproxyd — install the blocklist
   ansible.builtin.copy:
     src: "{{ role_path }}/../agent_egress_gateway/files/blocklist.txt"
-    dest: /etc/faas/agentproxyd/blocklist.txt
+    dest: /etc/faas-agentproxyd/blocklist.txt
     owner: root
     group: faas-agentproxyd
     mode: "0640"

@@ -241,6 +241,11 @@ func convergeControlPlane(ctx context.Context, opts deployConvergeControlPlaneOp
 		// candidate release had already fixed. Release drift is verified
 		// after activation; node_join.yml skips this doctor pass the same way.
 		"faas_verify_run_doctor": false,
+		// The sandbox preset images the release was built with, when its
+		// manifest pins them; empty leaves group_vars' pins in force
+		// (group_vars/control_plane/sandbox_presets.yml).
+		"faas_release_sandbox_code_interpreter_image": releaseImageRef("sandbox-code-interpreter", m.Release.SandboxCodeInterpreterDigest),
+		"faas_release_sandbox_ubuntu_image":           releaseImageRef("sandbox-ubuntu", m.Release.SandboxUbuntuDigest),
 	}
 	if len(opts.Roles) > 0 {
 		convergeVars["faas_cp_converge_roles_requested"] = opts.Roles

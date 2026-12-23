@@ -142,18 +142,53 @@ func productStatement(review api.ProductBillingReview, now time.Time) api.Produc
 }
 
 func validateProductCredit(req api.ProductCreditRequest) error {
-	if !validProductUUID(req.ID) || !validProductUUID(req.OperationID) || req.AmountMillicents <= 0 || req.AmountMillicents > api.ProductControlMaxUnitPriceMillicents || !validProductBillingText(req.Reason, api.ProductControlBillingReasonMaxBytes) {
+	if !validProductUUID(req.ID) || req.AmountMillicents <= 0 || !validProductBillingText(req.Reason, api.ProductControlBillingReasonMaxBytes) {
+		return ErrInvalidArgument
+	}
+	switch req.CreditTarget() {
+	case api.ProductCreditTargetRun:
+		if !validProductUUID(req.OperationID) || req.AmountMillicents > api.ProductControlMaxRunChargeMillicents {
+			return ErrInvalidArgument
+		}
+	case api.ProductCreditTargetFee:
+		// A fee credit names no run (ADR-20261215162338 amendment 1).
+		if req.OperationID != "" || req.AmountMillicents > api.ProductControlMaxMonthlyFeeMillicents {
+			return ErrInvalidArgument
+		}
+	default:
 		return ErrInvalidArgument
 	}
 	return nil
 }
 
 func productCreditMatches(doc api.ProductBillingDocument, scope ProductBillingScope, req api.ProductCreditRequest) bool {
-	return doc.Kind == "credit_note" && doc.TenantID == scope.TenantID && doc.Period == scope.Period && doc.OperationID == req.OperationID && doc.AmountMillicents == -req.AmountMillicents && doc.Reason == req.Reason
+	return doc.Kind == "credit_note" && doc.TenantID == scope.TenantID && doc.Period == scope.Period && doc.OperationID == req.OperationID &&
+		productDocumentCreditTarget(doc) == req.CreditTarget() && doc.AmountMillicents == -req.AmountMillicents && doc.Reason == req.Reason
+}
+
+// productDocumentCreditTarget is a credit note's target; credit notes
+// recorded before fee credits are run credits.
+func productDocumentCreditTarget(doc api.ProductBillingDocument) string {
+	if doc.CreditTarget == "" {
+		return api.ProductCreditTargetRun
+	}
+	return doc.CreditTarget
 }
 
 func newProductCredit(statement api.ProductBillingDocument, req api.ProductCreditRequest, now time.Time) api.ProductBillingDocument {
-	return api.ProductBillingDocument{ID: req.ID, Kind: "credit_note", TenantID: statement.TenantID, Period: statement.Period, Currency: statement.Currency, StatementID: statement.ID, OperationID: req.OperationID, AmountMillicents: -req.AmountMillicents, Reason: req.Reason, CreatedAt: now.Truncate(time.Microsecond)}
+	return api.ProductBillingDocument{ID: req.ID, Kind: "credit_note", TenantID: statement.TenantID, Period: statement.Period, Currency: statement.Currency, StatementID: statement.ID, OperationID: req.OperationID, CreditTarget: req.CreditTarget(), AmountMillicents: -req.AmountMillicents, Reason: req.Reason, CreatedAt: now.Truncate(time.Microsecond)}
+}
+
+// productStatementFeeMillicents is what a statement charged in plan fees,
+// the most its fee credits can add up to.
+func productStatementFeeMillicents(statement api.ProductBillingDocument) int64 {
+	var total int64
+	if statement.Snapshot != nil {
+		for _, fee := range statement.Snapshot.Fees {
+			total += fee.AmountMillicents
+		}
+	}
+	return total
 }
 
 func cloneProductBilling[T any](value T) T {

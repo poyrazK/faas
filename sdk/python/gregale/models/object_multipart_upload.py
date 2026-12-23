@@ -17,6 +17,8 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.object_encryption import ObjectEncryption
+    from ..models.object_multipart_upload_metadata import ObjectMultipartUploadMetadata
+    from ..models.object_multipart_upload_tags import ObjectMultipartUploadTags
 
 
 T = TypeVar("T", bound="ObjectMultipartUpload")
@@ -35,6 +37,14 @@ class ObjectMultipartUpload:
     state: ObjectMultipartUploadState
     expires_at: datetime.datetime
     created_at: datetime.datetime
+    cache_control: str | Unset = UNSET
+    content_disposition: str | Unset = UNSET
+    content_encoding: str | Unset = UNSET
+    content_language: str | Unset = UNSET
+    metadata: ObjectMultipartUploadMetadata | Unset = UNSET
+    """User metadata bound at initiation with lowercase keys."""
+    tags: ObjectMultipartUploadTags | Unset = UNSET
+    """Object tags bound at initiation."""
     resume_fingerprint: str | Unset = UNSET
     """File fingerprint bound at session creation."""
     checksum_algorithm: str | Unset = UNSET
@@ -76,6 +86,22 @@ class ObjectMultipartUpload:
 
         created_at = self.created_at.isoformat()
 
+        cache_control = self.cache_control
+
+        content_disposition = self.content_disposition
+
+        content_encoding = self.content_encoding
+
+        content_language = self.content_language
+
+        metadata: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.metadata, Unset):
+            metadata = self.metadata.to_dict()
+
+        tags: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = self.tags.to_dict()
+
         resume_fingerprint = self.resume_fingerprint
 
         checksum_algorithm = self.checksum_algorithm
@@ -113,6 +139,18 @@ class ObjectMultipartUpload:
                 "created_at": created_at,
             }
         )
+        if cache_control is not UNSET:
+            field_dict["cache_control"] = cache_control
+        if content_disposition is not UNSET:
+            field_dict["content_disposition"] = content_disposition
+        if content_encoding is not UNSET:
+            field_dict["content_encoding"] = content_encoding
+        if content_language is not UNSET:
+            field_dict["content_language"] = content_language
+        if metadata is not UNSET:
+            field_dict["metadata"] = metadata
+        if tags is not UNSET:
+            field_dict["tags"] = tags
         if resume_fingerprint is not UNSET:
             field_dict["resume_fingerprint"] = resume_fingerprint
         if checksum_algorithm is not UNSET:
@@ -137,6 +175,8 @@ class ObjectMultipartUpload:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.object_encryption import ObjectEncryption
+        from ..models.object_multipart_upload_metadata import ObjectMultipartUploadMetadata
+        from ..models.object_multipart_upload_tags import ObjectMultipartUploadTags
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -156,6 +196,28 @@ class ObjectMultipartUpload:
         expires_at = datetime.datetime.fromisoformat(d.pop("expires_at"))
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        cache_control = d.pop("cache_control", UNSET)
+
+        content_disposition = d.pop("content_disposition", UNSET)
+
+        content_encoding = d.pop("content_encoding", UNSET)
+
+        content_language = d.pop("content_language", UNSET)
+
+        _metadata = d.pop("metadata", UNSET)
+        metadata: ObjectMultipartUploadMetadata | Unset
+        if isinstance(_metadata, Unset):
+            metadata = UNSET
+        else:
+            metadata = ObjectMultipartUploadMetadata.from_dict(_metadata)
+
+        _tags = d.pop("tags", UNSET)
+        tags: ObjectMultipartUploadTags | Unset
+        if isinstance(_tags, Unset):
+            tags = UNSET
+        else:
+            tags = ObjectMultipartUploadTags.from_dict(_tags)
 
         resume_fingerprint = d.pop("resume_fingerprint", UNSET)
 
@@ -195,6 +257,12 @@ class ObjectMultipartUpload:
             state=state,
             expires_at=expires_at,
             created_at=created_at,
+            cache_control=cache_control,
+            content_disposition=content_disposition,
+            content_encoding=content_encoding,
+            content_language=content_language,
+            metadata=metadata,
+            tags=tags,
             resume_fingerprint=resume_fingerprint,
             checksum_algorithm=checksum_algorithm,
             checksum_sha256=checksum_sha256,

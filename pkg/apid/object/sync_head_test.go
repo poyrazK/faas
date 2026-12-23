@@ -2,7 +2,10 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -61,6 +64,25 @@ func TestBatchBucketObjectSyncHead(t *testing.T) {
 			}
 			w.Header().Set("ETag", `"`+key+`"`)
 			w.Header().Set("Content-Length", "7")
+			if key == "retained" {
+				w.Header().Set("X-Amz-Meta-Owner", "platform")
+				w.Header().Set("X-Goog-Meta-Empty", "")
+				w.Header().Set("X-Amz-Meta-"+objectstorage.ReservedUploadReceiptMetadataKey, "opaque-receipt")
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Add("Content-Encoding", "gzip")
+				w.Header().Add("Content-Encoding", "br")
+				w.Header().Add("Content-Language", "en-US")
+				w.Header().Add("Content-Language", "fr")
+				w.Header().Add("Cache-Control", "private")
+				w.Header().Add("Cache-Control", "max-age=60")
+				w.Header().Set("Content-Disposition", `inline; filename="retained.html"`)
+			}
+			if key == "changed" {
+				w.Header().Set("X-Amz-Meta-Owner", "one")
+				w.Header().Set("X-Goog-Meta-Owner", "two")
+				w.Header().Add("Content-Disposition", "inline")
+				w.Header().Add("Content-Disposition", "attachment")
+			}
 			if key == "empty" {
 				w.Header().Set("Content-Length", "0")
 			}
@@ -150,8 +172,13 @@ func TestBatchBucketObjectSyncHead(t *testing.T) {
 	}
 
 	out := call(targets, nil, http.StatusOK)
+	if out.TagsSupported {
+		// An unscoped batch reads no tags, so it cannot vouch that a nil
+		// tag set means "no tags" even on a tagging provider.
+		t.Fatal("an unscoped batch claimed tag support")
+	}
 	wantStatuses := []string{"observed", "observed", "missing", "observed", "unverified", "unverified", "unverified", "missing"}
-	if len(out.Entries) != len(targets) {
+	if !out.HTTPMetadataSupported || !out.UserMetadataSupported || !out.EncodingAndLanguageSupported || len(out.Entries) != len(targets) {
 		t.Fatalf("unexpected result %+v", out)
 	}
 	for i, row := range out.Entries {
@@ -166,6 +193,33 @@ func TestBatchBucketObjectSyncHead(t *testing.T) {
 			if row.ETag != `"`+keys[i]+`"` || row.SizeBytes == nil || *row.SizeBytes != wantSize {
 				t.Errorf("invalid metadata for %q %+v", row.Key, row)
 			}
+			switch row.Key {
+			case "retained":
+				if !maps.Equal(row.UserMetadata, map[string]string{"owner": "platform", "empty": ""}) {
+					t.Errorf("unexpected stored user metadata: %v", row.UserMetadata)
+				}
+				want := api.ObjectHTTPMetadata{ContentType: "text/html", CacheControl: "private, max-age=60",
+					ContentDisposition: `inline; filename="retained.html"`, ContentEncoding: "gzip, br", ContentLanguage: "en-US, fr"}
+				if row.HTTPMetadata == nil || *row.HTTPMetadata != want {
+					t.Errorf("retained metadata was transformed or lost: %+v", row.HTTPMetadata)
+				}
+			case "empty":
+				if row.UserMetadata == nil || len(row.UserMetadata) != 0 {
+					t.Errorf("empty user metadata should be verified: %v", row.UserMetadata)
+				}
+				if row.HTTPMetadata == nil || *row.HTTPMetadata != (api.ObjectHTTPMetadata{}) {
+					t.Errorf("absent headers must be a verified empty result: %+v", row.HTTPMetadata)
+				}
+			case "changed":
+				if row.UserMetadata != nil {
+					t.Errorf("duplicate metadata should be unavailable: %v", row.UserMetadata)
+				}
+				if row.HTTPMetadata != nil {
+					t.Errorf("ambiguous provider headers must be unavailable: %+v", row.HTTPMetadata)
+				}
+			}
+		} else if row.HTTPMetadata != nil || row.UserMetadata != nil {
+			t.Errorf("unverified object returned HTTP metadata: %+v", row)
 		}
 	}
 	out = call(targets[1:2], nil, http.StatusOK)
@@ -186,5 +240,94 @@ func TestBatchBucketObjectSyncHead(t *testing.T) {
 	call(targets, nil, http.StatusNotImplemented)
 	if requests.Load() != 7 {
 		t.Fatal("overlay batch contacted the provider")
+	}
+}
+
+func TestSyncHeadUserMetadataRejectsIncompleteProviderResponse(t *testing.T) {
+	headers := http.Header{}
+	headers.Set("X-Amz-Meta-Owner", "platform")
+	headers.Set("X-Amz-Missing-Meta", "1")
+	if metadata := syncHeadUserMetadata(headers); metadata != nil {
+		t.Fatalf("incomplete user metadata was accepted: %v", metadata)
+	}
+}
+
+func TestSyncHeadReadsTagsForSelectedVersion(t *testing.T) {
+	const native = "retained-version"
+	for _, tc := range []struct {
+		name, headVersion, responseVersion string
+		scope                              api.ObjectSyncHeadTagScope
+		requests                           int
+		want                               map[string]string
+		unverified, unsupported, replaced  bool
+		tagsUnknown                        bool
+	}{
+		{name: "versioned source", headVersion: native, responseVersion: native, scope: api.ObjectSyncHeadVersionedTags, requests: 2, want: map[string]string{"Team": ""}},
+		{name: "mutable source", headVersion: "null", scope: api.ObjectSyncHeadVersionedTags, requests: 1, tagsUnknown: true},
+		{name: "unversioned replacement", scope: api.ObjectSyncHeadCurrentTags, requests: 3, want: map[string]string{}},
+		{name: "unversioned overwritten during tag read", scope: api.ObjectSyncHeadCurrentTags, requests: 3, replaced: true, unverified: true},
+		{name: "unsupported provider tags", headVersion: native, scope: api.ObjectSyncHeadVersionedTags, requests: 2, unsupported: true},
+		{name: "unsupported current tags", scope: api.ObjectSyncHeadCurrentTags, requests: 2, unsupported: true},
+		{name: "mismatched returned version", headVersion: native, responseVersion: "other", scope: api.ObjectSyncHeadVersionedTags, requests: 2, unverified: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			heads := 0
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodHead:
+					heads++
+					w.Header().Set("Content-Length", "7")
+					w.Header().Set("ETag", "\"etag\"")
+					if tc.replaced && heads > 1 {
+						w.Header().Set("ETag", "\"replacement\"")
+					}
+					if tc.headVersion != "" {
+						w.Header().Set("X-Amz-Version-Id", tc.headVersion)
+					}
+				case r.Method == http.MethodGet && r.URL.Query().Has("tagging"):
+					if got := r.URL.Query().Get("versionId"); got != tc.headVersion {
+						t.Errorf("tag lookup selected version %q, want %q", got, tc.headVersion)
+					}
+					if tc.responseVersion != "" {
+						w.Header().Set("X-Amz-Version-Id", tc.responseVersion)
+					}
+					w.Header().Set("Content-Type", "application/xml")
+					if tc.unsupported {
+						w.WriteHeader(http.StatusNotImplemented)
+						_, _ = io.WriteString(w, "<Error><Code>NotImplemented</Code></Error>")
+						return
+					}
+					body := "<Tagging><TagSet></TagSet></Tagging>"
+					if tc.headVersion != "" {
+						body = "<Tagging><TagSet><Tag><Key>Team</Key><Value></Value></Tag></TagSet></Tagging>"
+					}
+					_, _ = io.WriteString(w, body)
+				default:
+					t.Errorf("unexpected provider request %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			t.Cleanup(provider.Close)
+			_, registry, bucket, _ := receiptRecoveryFixture(t, provider.URL)
+			backend, err := registry.Default("us-east-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tagger := backend.Provider.(objectstorage.ObjectVersionTagger)
+			requests := 0
+			var unsupported atomic.Bool
+			row := (&Service{}).readSyncHead(t.Context(), bucket, backend.Provider, api.ObjectSyncHeadTarget{Key: "object"},
+				func(context.Context) error { requests++; return nil }, tagger, tc.scope, &unsupported)
+			wantStatus := api.ObjectSyncHeadObserved
+			if tc.unverified {
+				wantStatus = api.ObjectSyncHeadUnverified
+			}
+			if want := tc.unsupported || tc.tagsUnknown; unsupported.Load() != want {
+				t.Fatalf("tag support signal = %t, want %t", unsupported.Load(), want)
+			}
+			if row.Status != wantStatus || requests != tc.requests || (row.Tags == nil) != (tc.want == nil) || !maps.Equal(row.Tags, tc.want) {
+				t.Fatalf("unexpected result %+v after %d metered provider requests", row, requests)
+			}
+		})
 	}
 }

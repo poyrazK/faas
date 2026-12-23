@@ -59,11 +59,11 @@ func WorkflowAgentEventName(runID, stepName string, attempt int) string {
 		[]byte("gregale-workflow-agent\x00"+runID+"\x00"+stepName+"\x00"+strconv.Itoa(attempt))).String()
 }
 
-// WorkflowUsesAgentSteps reports whether a definition runs any agent, so the
+// WorkflowUsesAgentSteps reports whether a definition runs agents or sandbox jobs, so the
 // agents capability can be enforced where definitions are accepted.
 func WorkflowUsesAgentSteps(spec WorkflowSpec) bool {
 	for _, step := range spec.Steps {
-		if step.Agent != "" {
+		if step.Agent != "" || step.Sandbox != nil {
 			return true
 		}
 	}

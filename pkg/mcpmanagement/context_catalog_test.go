@@ -41,7 +41,7 @@ func TestContextCatalogReadOnlyResourcesAndPrompts(t *testing.T) {
 		t.Fatalf("verification contract = %+v %v", verification, err)
 	}
 	templates, err := cs.ListResourceTemplates(ctx, nil)
-	if err != nil || len(templates.ResourceTemplates) != 11 {
+	if err != nil || len(templates.ResourceTemplates) != 13 {
 		t.Fatalf("templates=%+v %v", templates, err)
 	}
 	prompts, err := cs.ListPrompts(ctx, nil)

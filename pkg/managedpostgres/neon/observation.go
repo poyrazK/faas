@@ -103,7 +103,8 @@ func (p *Provider) Observe(ctx context.Context, providerResourceID string) (mana
 // counts it as ready, the way suspended compute is healthy: whether Neon
 // accepts resize, restore, maintenance or suspend-timeout changes on an
 // archived branch is unverified, so selectBranch keeps those paths waiting on
-// "ready".
+// "ready". A restore wakes an archived source first (wakeArchivedSource) and
+// still maps and forks only once Neon reports it ready again.
 func archivedAndServable(selected branch, primary endpoint) bool {
 	return selected.CurrentState == "archived" && (primary.CurrentState == "idle" || primary.CurrentState == "active")
 }

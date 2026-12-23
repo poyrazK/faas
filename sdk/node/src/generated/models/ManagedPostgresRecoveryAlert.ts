@@ -16,7 +16,23 @@ export type ManagedPostgresRecoveryAlert = {
    * Archive associated with a portable backup alert.
    */
   archive_id?: string;
+  /**
+   * Indicates that this alert uses scheduled row-check evidence.
+   */
+  scheduled_checks?: boolean;
+  /**
+   * Schedule revision evaluated for this alert.
+   */
+  schedule_revision?: string;
+  /**
+   * Names of failed row checks recorded for the drill.
+   */
+  failed_check_names?: Array<string>;
   action?: ManagedPostgresRecoveryAction;
+  /**
+   * CLI follow-up for a scheduled row-check alert. Starting a drill requires manage access.
+   */
+  scheduled_action?: ManagedPostgresRecoveryAction;
   last_success_at?: string;
   opened_at: string;
   resolved_at?: string;

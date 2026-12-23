@@ -346,3 +346,21 @@ gregale env exec --app api --env staging -- python manage.py shell
   recorded under `default` are read with `--env default`, not merged into
   `production`, because those values no longer serve production and a
   restore there would change nothing production reads.
+
+## Amendment (2026-12-15, per-key purge of project environment secrets)
+
+- The 2026-12-07 amendment left project environment shared secrets with only
+  the whole-environment purge. A shared key now purges on its own:
+  `DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions`
+  (`gregale environment env version purge PROJECT ENV KEY...`) deletes every
+  retained earlier value of the key in `project_environment_secret_versions`
+  and keeps the current value. A key already unset still purges: its retained
+  values outlive it.
+- Like the app and group purges it changes no configuration (no revision,
+  guard, approval or restart), needs `secrets:write` and the organization
+  action `manage_project_secrets`, is audited as
+  `project.secret.history_purged` with the count, and answers
+  `SecretHistoryPurgeResponse` with `project` and `environment` set. The CLI
+  asks for confirmation unless `--yes`.
+- The app purge's `project_environment` warning now names this command
+  instead of saying no purge exists.

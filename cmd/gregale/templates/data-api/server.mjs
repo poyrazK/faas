@@ -26,12 +26,23 @@ import { createUsage, addResponseBytes, accessReport } from './usage.mjs'
 import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor, isSignedObjectRequest, serveSignedObject, objectURL } from './storage.mjs'
 import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
+import { createEngineBatching, engineBatchingReport, engineBatchingSupported } from './engine-batching.mjs'
 import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
 import { uploadTable } from './storage-sessions.mjs'
 import { isAuthProxyRequest, proxyAuth } from './auth-proxy.mjs'
+
+// At each cold boot guest-init asks an app, on loopback and without a
+// credential, whether it serves an OpenAPI document (guest/init
+// characterize_linux.go). The answer is a 401 the customer never asked for,
+// so it is neither usage nor a failed sign-in in the request log.
+// Requests through the gateway never arrive from loopback.
+function isBootProbe(req) {
+  return req.method === 'GET' && req.url === '/openapi.json' && !req.headers.authorization && !req.headers.apikey &&
+    ['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(req.socket.remoteAddress)
+}
 
 export function createServer(config, verify, upstreamPort = 3000, readyPort = 3001, log) {
   const servingFingerprint = config.fingerprint
@@ -61,7 +72,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
   const server = http.createServer(async (req, res) => {
     const guarded = /^\/__gregale\/contract\/([a-f0-9]{64})(\/rest\/v1\/.*)$/.exec(req.url)
     if (guarded) req.url = guarded[2]
-    traceRequest(req, res, log)
+    const bootProbe = isBootProbe(req)
+    traceRequest(req, res, bootProbe ? () => {} : log)
     normalizeCredentials(req, config.publishableKey); normalizeProfile(req, config.schemas)
     const origin = req.headers.origin
     if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS' && !isAuthProxyRequest(req.url)) {
@@ -134,8 +146,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       if (!config.authProxy) return problem(res, 404, 'not_found')
       return proxyAuth(req, res, config.authProxy, problem, fetch, config.authForwardSecret)
     }
-    // Health checks and preflights are not usage.
-    const counted = usage?.start(res)
+    // Health checks, preflights and the platform's boot probe are not usage.
+    const counted = bootProbe ? undefined : usage?.start(res)
     // A storage-js signed URL carries its own authority to the bucket.
     if (!config.storageUnavailable && isSignedObjectRequest(req, config.storage)) return serveSignedObject(req, res, config.storage, problem, objectURL)
     // Keep the access gate current with the owner's migrations (amendment 1).
@@ -210,7 +222,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     // Owner caps are checked before admission, against month-to-date totals.
     const cap = usage?.capReached(access)
     if (cap) {
-      counted.capped = true
+      if (counted) counted.capped = true
       res.setHeader('Retry-After', String(cap.retryAfter))
       return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api-reference#usage-and-monthly-caps' })
     }
@@ -653,6 +665,13 @@ export async function main(env = process.env) {
   // Avoid inheriting arbitrary PGRST_* overrides from application secrets.
   const childEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('PGRST_')))
   let server, stopping = false
+  // With engine batching the engine reaches the database through a loopback
+  // proxy that sends a request's transaction in one round trip (ADR-20261220183129).
+  const batching = config.engineBatching && engineBatchingSupported(config.connection) ? createEngineBatching({ connection: config.connection, env }) : null
+  if (batching) config.postgrestEnv.PGRST_DB_URI = await batching.listen()
+  // Readiness reports whether requests are batched, and the proxy's counts.
+  config.engineBatchingStatus = batching ? () => engineBatchingReport(batching.counts())
+    : () => (config.engineBatching ? { state: 'direct', reason: 'unsupported_connection' } : { state: 'off' })
   // An engine that exits on its own ends the server; a stopped one does not.
   const engine = createEngine({ bin: env.DATA_API_POSTGREST_BIN || '/usr/local/bin/postgrest', env: { ...childEnv, ...config.postgrestEnv }, readyPort: 3001,
     onExit({ error, code }) {
@@ -676,7 +695,7 @@ export async function main(env = process.env) {
     // check, so it is reported before the snapshot, within the hook's budget;
     // a report still in flight keeps its id and is applied once.
     // The snapshot carries no health answer: the engine it described stops here.
-    beforeCheckpoint: () => { server?.invalidateHealth(); return Promise.all([engine.stop(), refresh?.release(), server?.usage?.flush(checkpointFlushMs)]) },
+    beforeCheckpoint: () => { server?.invalidateHealth(); return Promise.all([engine.stop().then(() => batching?.closeConnections()), refresh?.release(), server?.usage?.flush(checkpointFlushMs)]) },
     afterRestore: () => { server?.invalidateHealth(); void engine.restart(); config.accessSafety.restored() },
   }
   engine.start()
@@ -685,6 +704,7 @@ export async function main(env = process.env) {
   const stopReporting = startConnectionReporter(config)
   server.on('close', stopReporting)
   server.on('close', () => { void refresh?.close() })
+  server.on('close', () => { void batching?.close() })
   // Uploads stream for up to a transfer's timeout after the request deadline.
   server.requestTimeout = (config.storage ? limits.storageTransferMs : limits.queryMs) + 5000
   server.headersTimeout = 10000

@@ -8,13 +8,22 @@ import {
   RateLimitError,
   SandboxError,
   SandboxNotFoundError,
+  SyncConflictError,
   TimeoutError,
   UnsupportedError,
+  VolumeVersionBehindError,
 } from './errors.js';
 
 export const DEFAULT_API_BASE = 'https://api.gregale.dev';
 
-export type Problem = { title?: string; status?: number; detail?: string; code?: string };
+export type Problem = {
+  title?: string;
+  status?: number;
+  detail?: string;
+  code?: string;
+  /** A sync conflict's paths (ADR-20261218140941). */
+  sync_conflicts?: { path: string; local: string; remote: string; base: string }[];
+};
 
 /** The API's answer to a refused request. */
 export class ApiError extends Error {
@@ -43,6 +52,10 @@ export function toSandboxError(err: unknown, what: string): unknown {
       return new SandboxNotFoundError(detail);
     case err.code === 'sandbox_entry_not_found' || err.status === 404:
       return new NotFoundError(detail);
+    case err.code === 'sandbox_volume_version_behind':
+      return new VolumeVersionBehindError(detail);
+    case err.code === 'sandbox_sync_conflict':
+      return new SyncConflictError(detail, err.problem.sync_conflicts ?? []);
     case err.code === 'sandbox_unsupported':
       return new UnsupportedError(what, err.message);
     case err.status === 429 || err.code === 'agent_limit':
@@ -90,6 +103,12 @@ export class Api {
   async control<T>(method: string, path: string, args: RequestArgs = {}): Promise<T> {
     const res = await this.send(method, path, this.#apiKey, args);
     return (res.status === 204 ? undefined : await res.json()) as T;
+  }
+
+  /** A control-plane call whose answer is bytes, such as an action's kept screenshot or PDF. */
+  async controlBytes(method: string, path: string, args: RequestArgs = {}): Promise<Uint8Array> {
+    const res = await this.send(method, path, this.#apiKey, { accept: '*/*', ...args });
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   async data(method: string, path: string, token: string, args: RequestArgs = {}): Promise<Response> {

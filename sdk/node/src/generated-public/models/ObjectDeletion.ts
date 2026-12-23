@@ -20,9 +20,9 @@ export type ObjectDeletion = {
   version_id?: string;
   delete_marker: boolean;
   /**
-   * object_protected defers a lifecycle target under retention or a hold until a later scan.
+   * object_protected defers a lifecycle target under retention or a hold until a later scan. precondition_failed means expected_current_version_id did not match the current version.
    */
-  last_error_code?: 'provider_uncertain' | 'configuration' | 'preparation_failed' | 'preparation_expired' | 'provider_rejected' | 'object_protected';
+  last_error_code?: 'provider_uncertain' | 'configuration' | 'preparation_failed' | 'preparation_expired' | 'provider_rejected' | 'object_protected' | 'precondition_failed';
   created_at: string;
   updated_at: string;
 };

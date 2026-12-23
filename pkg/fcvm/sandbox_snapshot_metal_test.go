@@ -125,7 +125,9 @@ func TestMetalSandboxWarmSnapshot(t *testing.T) {
 				t.Fatalf("%s shares netns %s with %s", id, inst.Net.Netns, other)
 			}
 			seen[inst.Net.Netns] = id
-			if out, _ := rootExec(t, m, id, id+"-session", "ip -4 -o addr show eth0; ping -c 2 -W 1 "+netns.GuestGateway+" >/dev/null 2>&1 && echo answered"); !strings.Contains(out, netns.GuestIP+"/") || !strings.Contains(out, "answered") {
+			// The gateway refuses a closed TCP port at once; it answers no
+			// ping, for a cold boot neither.
+			if out, _ := rootExec(t, m, id, id+"-session", "ip -4 -o addr show eth0; python3 -c 'import socket; print(\"answered\" if socket.socket().connect_ex((\""+netns.GuestGateway+"\", 9)) == 111 else \"silent\")'"); !strings.Contains(out, netns.GuestIP+"/") || !strings.Contains(out, "answered") {
 				t.Fatalf("%s: no network after the restore:\n%s", id, out)
 			}
 			public := netip.MustParseAddr("1.1.1.1")

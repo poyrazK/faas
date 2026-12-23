@@ -4,7 +4,9 @@
 // store (~3,000 for *state.MemStore or *state.PgStore, ~80 MB of compiler heap)
 // and for every method of every interface a package declares and converts to
 // (~10 MB for a Store-sized one), so a few of them regrow a test compile by
-// gigabytes. Only additions fail: each changed test file is compared with its
+// gigabytes. In production code it fails an unnamed interface embedding
+// state.Store: the compiler spells the whole method list out in every wrapper
+// symbol, so two of them made apidserver's archive 2.5 GB. Only additions fail: each changed file is compared with its
 // version at -base, so the fakes that keep an embedding need no list. A field
 // marked "teststorecheck:allow <reason>" is skipped.
 package main
@@ -28,7 +30,7 @@ const (
 )
 
 type finding struct {
-	kind  string // "embed": a type embeds a store; "iface": an interface embeds state.Store
+	kind  string // "embed": a type embeds a store; "iface": an interface embeds state.Store; "literal": an unnamed one in production code
 	owner string // the declared type, or the function holding a literal type
 	store string // Store, MemStore or PgStore
 	pos   token.Position
@@ -84,6 +86,9 @@ func main() {
 }
 
 func message(f finding) string {
+	if f.kind == "literal" {
+		return fmt.Sprintf("%s: %s is an unnamed interface embedding state.Store; the compiler spells its full method list out in every wrapper symbol, adding over 1 GB to the package archive. List the state.Store methods it needs, or name the interface type.", f.pos, f.owner)
+	}
 	if f.kind == "iface" {
 		return fmt.Sprintf("%s: %s embeds state.Store; the compiler generates a wrapper per method for each interface a package declares and converts to (~10 MB for a Store-sized one). List the methods it needs, or in pkg/state alias the shared one (type fooTestStore = contractTestStore).", f.pos, f.owner)
 	}
@@ -100,7 +105,7 @@ func storeType(s string) string {
 
 type changed struct{ path, basePath string }
 
-// changedFiles lists the test files that differ from base (renames keep their
+// changedFiles lists the Go files that differ from base (renames keep their
 // old path for the comparison) plus untracked ones.
 func changedFiles(base string) ([]changed, error) {
 	out, err := exec.Command("git", "diff", "--name-status", "-M", "--diff-filter=AMR", base).Output()
@@ -135,13 +140,15 @@ func changedFiles(base string) ([]changed, error) {
 	return scoped, nil
 }
 
-// inScope reports whether p is test code: a _test.go file, or a Go file of a
-// test-helper package (a directory named *test). statetest embeds each store
-// once on purpose.
+// inScope reports whether p is checked: any Go file but testdata and statetest,
+// which embeds each store once on purpose.
 func inScope(p string) bool {
-	if !strings.HasSuffix(p, ".go") || strings.Contains(p, "/testdata/") || strings.HasPrefix(p, "pkg/state/statetest/") {
-		return false
-	}
+	return strings.HasSuffix(p, ".go") && !strings.Contains(p, "/testdata/") && !strings.HasPrefix(p, "pkg/state/statetest/")
+}
+
+// isTestCode reports whether p is a _test.go file, or a Go file of a
+// test-helper package (a directory named *test).
+func isTestCode(p string) bool {
 	return strings.HasSuffix(p, "_test.go") || strings.HasSuffix(path.Dir(p), "test")
 }
 
@@ -168,7 +175,8 @@ func newFindings(base, head []finding) []finding {
 	return out
 }
 
-// findings parses one file and reports its store embeddings.
+// findings parses one file and reports its store embeddings. Production code may
+// embed a store; only an unnamed interface that does is reported there.
 func findings(filename string, src []byte) ([]finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, filename, src, parser.ParseComments|parser.SkipObjectResolution)
@@ -202,6 +210,7 @@ func findings(filename string, src []byte) ([]finding, error) {
 		}
 		return ""
 	}
+	testCode := isTestCode(filename)
 	var out []finding
 	names := map[ast.Node]string{}
 	for _, decl := range file.Decls {
@@ -215,14 +224,21 @@ func findings(filename string, src []byte) ([]finding, error) {
 				names[n.Type] = n.Name.Name
 			case *ast.StructType:
 				for _, field := range n.Fields.List {
-					if s := isStore(field.Type); len(field.Names) == 0 && s != "" && !allowed(field) {
+					if s := isStore(field.Type); testCode && len(field.Names) == 0 && s != "" && !allowed(field) {
 						out = append(out, finding{"embed", ownerOf(names, n, owner), s, fset.Position(field.Pos())})
 					}
 				}
 			case *ast.InterfaceType:
 				for _, field := range n.Methods.List {
 					if len(field.Names) == 0 && isStore(field.Type) == "Store" && !allowed(field) {
-						out = append(out, finding{"iface", ownerOf(names, n, owner), "Store", fset.Position(field.Pos())})
+						kind := "iface"
+						if !testCode {
+							if _, named := names[n]; named {
+								continue
+							}
+							kind = "literal"
+						}
+						out = append(out, finding{kind, ownerOf(names, n, owner), "Store", fset.Position(field.Pos())})
 					}
 				}
 			}

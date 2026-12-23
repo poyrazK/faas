@@ -244,6 +244,49 @@ native receipts on ordinary wakes: only vmmd can change a published runtime
 snapshot. GCS-backed nodes are unaffected; GCS deletion (decision 5) remains
 the prerequisite there.
 
+## Amendment 2 (2026-12-18): resolving the native tree under vmmd's unit
+
+**Finding.** The tree's exclusive writer, its startup check, publication
+journal and snapshot-memory cgroup inspection open every path with
+openat2(2) (`RESOLVE_NO_SYMLINKS`, `RESOLVE_NO_MAGICLINKS`, and beneath a
+directory descriptor `RESOLVE_BENEATH` and `RESOLVE_NO_XDEV`).
+`faas-vmmd.service` sets `RestrictSUIDSGID=yes`. systemd's seccomp filter for
+that option cannot inspect the mode inside `struct open_how`, so it answers
+every openat2 call with ENOSYS (confirmed on systemd 255 on bhs-2;
+`DynamicUser=yes` implies the same filter). Tests and the metal lanes ran
+outside the unit and never saw it. When rc.411 configured
+`native_runtime_snapshot_root` for code-run templates, vmmd on bhs-2 failed
+its startup check ("open private root /srv/fc/native-snap: function not
+implemented") and never became ready. Templates were switched off (#8980).
+
+**Decision.**
+
+1. Every openat2 call goes through `pkg/openat2.Open`, and a forbidigo rule
+   forbids `unix.Openat2` elsewhere. `Open` tries the syscall and, after the
+   first ENOSYS, walks the path itself: each component is opened with
+   `O_PATH|O_NOFOLLOW` relative to a descriptor the walk already holds and
+   inspected through the new descriptor (statx type, inode, mount id). A
+   symlink is refused with ELOOP, a non-directory with ENOTDIR, another
+   mount under `RESOLVE_NO_XDEV` with EXDEV, and `..` above the starting
+   directory under `RESOLVE_BENEATH` with EXDEV. The final component is
+   inspected through `O_PATH` before it is opened with the caller's flags
+   plus `O_NOFOLLOW`, and the opened descriptor must be the inspected object.
+2. The walk implements only those four resolve flags, and only with
+   `RESOLVE_NO_SYMLINKS` set; anything else (following symlinks,
+   `RESOLVE_IN_ROOT`, `O_CREAT`, `O_TMPFILE`, `O_PATH`) fails with ENOSYS
+   rather than resolving more loosely than the kernel.
+3. `RestrictSUIDSGID=yes` stays on vmmd. Under the production unit the walk
+   is the path that runs, so it is the boundary this ADR relies on, and its
+   tests run every case through both the walk and the kernel's openat2 and
+   require the same answer. The package's own Linux tests (storage, fcvm)
+   also run again with the syscall forced off.
+
+**Consequences.** Templates and native runtime capture can be turned back on
+once a release carries this and the gate runs vmmd under its unit's sandbox
+(follow-up). Each open now costs one statx per component on the walk path;
+these opens happen during publication, retirement and startup checks, not
+on the wake path.
+
 ## Rejected alternatives
 
 - **Remove the refusal and keep the ordinary capture under native recovery.**

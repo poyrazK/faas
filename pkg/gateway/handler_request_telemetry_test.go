@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -605,5 +606,34 @@ func TestHandlerJournalsPublicRequestIDAndNeverFailsTheRequest(t *testing.T) {
 				t.Fatalf("status=%d proxied=%t, want successful proxy", w.Code, proxied)
 			}
 		})
+	}
+}
+
+// TestHandlerObserveCountsRecordedAndUnrecordedRequests pins the counters
+// FaasRequestTelemetryUnaccounted reads: a request with its account and app
+// counts as recorded; one counted for an app without them counts as
+// unrecorded; an unresolved host (app "-") and a route probe count as neither.
+func TestHandlerObserveCountsRecordedAndUnrecordedRequests(t *testing.T) {
+	m := NewMetrics()
+	h := &Handler{requestTelemetry: makeTestRecorder(), metrics: m}
+	acct, app := uuid.New(), uuid.New()
+
+	h.observe(withAppAndAccount(httptest.NewRequest(http.MethodGet, "/", nil), acct, app), 200, app.String(), string(api.PlanPro), false, Target{})
+	h.observe(httptest.NewRequest(http.MethodGet, "/", nil), 200, app.String(), string(api.PlanPro), false, Target{})
+	h.observe(httptest.NewRequest(http.MethodGet, "/", nil), 404, "", "", false, Target{})
+
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		"gateway_request_telemetry_recorded_total 1",
+		"gateway_request_telemetry_unrecorded_total 1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics body missing %q", want)
+		}
+	}
+	if got := h.requestTelemetry.PendingCount(); got != 1 {
+		t.Fatalf("pending rows = %d, want 1", got)
 	}
 }

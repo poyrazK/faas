@@ -39,7 +39,7 @@ func TestSecretsSetWarnsThatPlatformOwnedKeysAreIgnored(t *testing.T) {
 		t.Fatalf("exit = %d: %s%s", code, stdout.String(), stderr.String())
 	}
 	got := stderr.String()
-	for _, want := range []string{"PORT is ignored", "FAAS_APP_ID is ignored"} {
+	for _, want := range []string{"PORT is saved but ignored", "FAAS_APP_ID is saved but ignored"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("stderr missing %q:\n%s", want, got)
 		}

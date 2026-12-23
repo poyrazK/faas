@@ -57,6 +57,8 @@
           - faas_agent_egress_node_underlay_gateway | length > 0
           - faas_agent_egress_node_uplink_host | length > 0
           - faas_agent_egress_node_uplink_gateway | length > 0
+          - not (faas_agent_egress_ipv6 | default(false) | bool) or (faas_agent_egress_node_uplink_gateway6 | length > 0
+            and faas_agent_egress_node_gateway_tunnel_address6 | length > 0 and faas_agent_egress_node_slice6 | length > 0)
         fail_msg: >-
           This host places the agent gateway but its host_vars are incomplete.
           Regenerate them with `make manifest-ansible` from a manifest that sets
@@ -167,6 +169,7 @@
         faas_agent_egress_gateway_public_iface: "{{ faas_agent_egress_node_uplink_peer_iface }}"
         faas_agent_egress_addresses:
           - "{{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}"
+        faas_agent_egress_address6: "{{ faas_agent_egress_node_uplink_gateway6 | regex_replace('/.*$', '') }}"
       notify: restart the agent node gateway firewall
 
     - name: agent_egress_node_gateway — start the namespace, firewall and tunnel

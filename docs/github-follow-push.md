@@ -14,6 +14,7 @@ branch:
 
 ```sh
 gregale release follow
+gregale release follow --verify
 gregale release follow --app api --commit FULL_SHA --branch main
 gregale --json release follow --app api --commit FULL_SHA --no-wait
 ```
@@ -21,12 +22,16 @@ gregale --json release follow --app api --commit FULL_SHA --no-wait
 The watch can start before the webhook arrives. Once Gregale finds a
 deployment, it follows that deployment and build through completion. A
 verified result includes the exact deployment ID, checked path, and HTTP
-status recorded by the platform.
+status recorded by the platform. Add `--verify` to send a GET to the canonical
+public production URL and confirm that the selected deployment returned the
+response. This check can wake the app. The watch also shows the deployment
+assigned production traffic when a different push fails.
 
 - `--deployment ID` resumes with that release, or selects one when the same
   branch and SHA were pushed more than once.
 - The command waits up to 10 minutes by default. Use `--timeout` to change the
-  deadline or `--no-wait` to get one snapshot.
+  deadline or `--no-wait` to get one snapshot. With `--verify`, the snapshot
+  exits successfully only when it contains proof from the selected release.
 
 The watch reports webhook skips and delivery failures, so a push that deployed
 nothing says why. Gregale prunes completed webhook receipts after seven days.
@@ -77,6 +82,10 @@ Hosted MCP provides the same snapshot through
 `branch` and `deployment_id` when present. For an Actions run, also send its
 `id` as `run_id` and its `attempt` as `run_attempt`. Use `ci_run` when
 present, which selects the upstream CI attempt.
+
+With deploy access and the Release toolset, choose **Verify production
+response** on the release card or call `gregale_verify_github_push_release`
+with the same selectors and exact deployment ID.
 
 ## Pull requests
 

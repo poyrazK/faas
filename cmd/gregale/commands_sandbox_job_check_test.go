@@ -80,3 +80,31 @@ func TestSandboxJobCLICheckSendsMetadataWithoutUploading(t *testing.T) {
 		t.Fatalf("preflight touched the artifact destination: %v", err)
 	}
 }
+
+// adr: 20261207161113 §12 — job run --registry-credentials sends the
+// project and registries with the Docker job.
+func TestSandboxJobCLIRegistryCredentials(t *testing.T) {
+	const snapshot = "5d0f6b8e-3f43-4c43-9f5e-0b8f0c1d2e3f"
+	var got api.SandboxJobCheckRequest
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/sandbox-jobs/check" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.SandboxJobCheck{})
+	})
+	code := main.Run([]string{"--json", "sandbox", "job", "run", "--check", "--snapshot", snapshot, "--docker",
+		"--registry-credentials", "shop=ghcr.io,docker.io", "--", "docker", "pull", "ghcr.io/octo/private"})
+	rc := got.RegistryCredentials
+	if code != 0 || !got.Docker || rc == nil || rc.Project != "shop" || !slices.Equal(rc.Registries, []string{"ghcr.io", "docker.io"}) {
+		t.Fatalf("exit %d, request %+v: %s %s", code, got, stdout, stderr)
+	}
+	if code := main.Run([]string{"sandbox", "job", "run", "--check", "--snapshot", snapshot, "--docker", "--registry-credentials", "shop", "--", "true"}); code == 0 {
+		t.Fatal("a registry-credentials value without registries was accepted")
+	}
+}

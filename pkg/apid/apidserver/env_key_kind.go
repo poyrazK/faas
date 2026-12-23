@@ -80,6 +80,10 @@ func (s *server) allowSecretWrite(w http.ResponseWriter, r *http.Request, acct s
 // replacing a sealed value revokes it) when it may not.
 func (s *server) plainWriteKindPlan(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, scope, key string) (replace, ok bool) {
 	replace, prob := envvars.KindCheck(r.Context(), s.store, app, scope, key, true, replaceKindRequested(r))
+	if prob == nil && replace {
+		// Replacing the sealed value would remove a synced key by hand.
+		prob = s.secretSyncedKeyProblem(r.Context(), app, scope, key)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return false, false

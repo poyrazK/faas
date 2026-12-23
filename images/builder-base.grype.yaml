@@ -1,0 +1,118 @@
+# Accepted Alpine findings for builder-base (ADR 20261024132405).
+#
+# scan-oci-image.sh applies this file to the publication gate pass and
+# scan-published-images.sh to the nightly CVE monitor (ADR-131); the full
+# image report stays unfiltered.
+#
+# Reviewed 2026-12-17. Alpine 3.23 fixed CVE-2026-38753 and CVE-2026-38754
+# in busybox 1.37.0-r33, which x86_64 has carried since 2026-12-16 23:03Z.
+# Reviewed again 2026-12-18. The Grype DB now also reports CVE-2026-38755
+# and CVE-2026-124747 against r31, fixed in 1.37.0-r34, which x86_64 has
+# carried since 2026-12-18 09:11Z. The aarch64 repository has not been
+# rebuilt since 2026-12-15 12:54Z and still serves 1.37.0-r31, so only the
+# linux/arm64 child matches. Production builders are x86_64. Each rule pins
+# r31 and lapses when the arm64 child picks up r34, at which point this
+# file can be deleted.
+ignore:
+  - vulnerability: CVE-2026-38753
+    reason: >-
+      Use-after-free in busybox awk. Only the arm64 child still ships r31,
+      and production builders run x86_64; awk runs only on build input the
+      customer already controls inside its own builder microVM.
+    package:
+      name: busybox
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38753
+    reason: >-
+      Same busybox awk use-after-free, reported against the busybox-binsh
+      subpackage of the arm64-only r31 build.
+    package:
+      name: busybox-binsh
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38753
+    reason: >-
+      Same busybox awk use-after-free, reported against the ssl_client
+      subpackage of the arm64-only r31 build.
+    package:
+      name: ssl_client
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38754
+    reason: >-
+      Out-of-bounds read in busybox ash. Only the arm64 child still ships
+      r31, and production builders run x86_64; ash runs only build scripts
+      the customer already controls inside its own builder microVM.
+    package:
+      name: busybox
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38754
+    reason: >-
+      Same busybox ash out-of-bounds read, reported against the
+      busybox-binsh subpackage of the arm64-only r31 build.
+    package:
+      name: busybox-binsh
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38754
+    reason: >-
+      Same busybox ash out-of-bounds read, reported against the ssl_client
+      subpackage of the arm64-only r31 build.
+    package:
+      name: ssl_client
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38755
+    reason: >-
+      Heap overflow in busybox ash evalcommand (local, denial of service).
+      Only the arm64 child still ships r31, and production builders run
+      x86_64; ash runs only build scripts the customer already controls
+      inside its own builder microVM.
+    package:
+      name: busybox
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38755
+    reason: >-
+      Same busybox ash evalcommand heap overflow, reported against the busybox-binsh
+      subpackage of the arm64-only r31 build.
+    package:
+      name: busybox-binsh
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-38755
+    reason: >-
+      Same busybox ash evalcommand heap overflow, reported against the ssl_client
+      subpackage of the arm64-only r31 build.
+    package:
+      name: ssl_client
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-124747
+    reason: >-
+      Heap overflow in busybox wget when resuming an FTP download against a
+      crafted size reply. Only the arm64 child still ships r31, and
+      production builders run x86_64; builds fetch over HTTPS through the
+      builder egress, and the builder microVM only holds customer input.
+    package:
+      name: busybox
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-124747
+    reason: >-
+      Same busybox wget FTP-resume heap overflow, reported against the busybox-binsh
+      subpackage of the arm64-only r31 build.
+    package:
+      name: busybox-binsh
+      version: 1.37.0-r31
+      type: apk
+  - vulnerability: CVE-2026-124747
+    reason: >-
+      Same busybox wget FTP-resume heap overflow, reported against the ssl_client
+      subpackage of the arm64-only r31 build.
+    package:
+      name: ssl_client
+      version: 1.37.0-r31
+      type: apk

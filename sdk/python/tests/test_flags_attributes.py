@@ -11,6 +11,7 @@ from gregale.flags import (
     GREGALE_CLIENT_UA_FAMILY_HEADER,
     GREGALE_FLAG_CONTEXT_HEADER,
     GREGALE_FLAG_KILLS_HEADER,
+    GREGALE_FLAG_TENANT_PLAN_HEADER,
     GregaleFlags,
     evaluate_flag,
     evaluate_variant,
@@ -95,6 +96,15 @@ async def test_gateway_and_application_attributes_feed_rules():
 
         async with flags.run_request({GREGALE_FLAG_CONTEXT_HEADER: TENANT, GREGALE_CLIENT_COUNTRY_HEADER: "de"}):
             assert flags.boolean("eu-checkout", False).value is False
+
+        # ADR-20261217171317 §1: the gateway's tenant plan header is gregale.tenant_plan.
+        assert "tenant-plan-targeting-v1" in seen["capabilities"]
+        async with flags.run_request({GREGALE_FLAG_CONTEXT_HEADER: TENANT, GREGALE_FLAG_TENANT_PLAN_HEADER: "pro"}):
+            assert flags.boolean("plan-tools", False).rule_id == "paid"
+        async with flags.run_request({GREGALE_FLAG_CONTEXT_HEADER: TENANT, GREGALE_FLAG_TENANT_PLAN_HEADER: "-"}):
+            assert flags.boolean("plan-tools", True).rule_id == "unplanned"
+        async with flags.run_request({GREGALE_FLAG_CONTEXT_HEADER: TENANT, GREGALE_FLAG_TENANT_PLAN_HEADER: "Not A Plan"}):
+            assert flags.boolean("plan-tools", False).reason == "default"
 
         headers = {GREGALE_FLAG_CONTEXT_HEADER: TENANT, GREGALE_CLIENT_UA_FAMILY_HEADER: "chrome"}
         async with flags.run_request(headers):

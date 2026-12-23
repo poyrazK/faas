@@ -22,7 +22,11 @@ func (s *server) undoAppSecret(w http.ResponseWriter, r *http.Request, acct stat
 	if !ok {
 		return
 	}
-	if problem := protectedEnvironmentConfigProblem(r.Context(), s.store, app.AccountID, app.ProjectID, scope); problem != nil {
+	problem := protectedEnvironmentConfigProblem(r.Context(), s.store, app.AccountID, app.ProjectID, scope)
+	if problem == nil {
+		problem = s.secretSyncedKeyProblem(r.Context(), app, scope, key)
+	}
+	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}

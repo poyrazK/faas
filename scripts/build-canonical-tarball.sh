@@ -128,6 +128,15 @@ if [[ -n "${SIGSTORE_TRUSTED_ROOT_FILE:-}" ]]; then
   }
   install -m 0644 "$SIGSTORE_TRUSTED_ROOT_FILE" "$work_root/$git_sha/bin/sigstore-trusted-root.json"
 fi
+# ADR-20261027090013 §12 amendment 2026-12-17: the sandbox SDK package files
+# apid serves to beta accounts, one support file (make sandbox-sdk-pack).
+if [[ -n "${SANDBOX_SDK_FILE:-}" ]]; then
+  [[ -s "$SANDBOX_SDK_FILE" ]] || {
+    echo "SANDBOX_SDK_FILE is missing or empty: $SANDBOX_SDK_FILE" >&2
+    exit 2
+  }
+  install -m 0644 "$SANDBOX_SDK_FILE" "$work_root/$git_sha/bin/sandbox-sdk.tar"
+fi
 install -m 0644 "$repo_root/images/base-provenance-legacy.txt" "$work_root/$git_sha/bin/base-provenance-legacy.txt"
 
 go -C "$repo_root" run ./cmd/release-artifact \

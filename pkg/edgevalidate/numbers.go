@@ -9,10 +9,10 @@ import (
 
 var errNumberWork = errors.New("number exceeds validation precision or exponent bounds")
 
-// The schema library converts json.Number to big.Rat. Bound the textual
-// representation before that conversion: even a short token can request an
-// enormous numerator/denominator through its exponent.
-func checkNumberWork(value any, budget int) error {
+// CheckNumberWork bounds the cost of converting json.Number to big.Rat.
+// A short token can request an enormous numerator or denominator through
+// its exponent. Check the decoded numbers before schema compilation or validation.
+func CheckNumberWork(value any, budget int) error {
 	return checkNumberWorkRemaining(value, &budget)
 }
 

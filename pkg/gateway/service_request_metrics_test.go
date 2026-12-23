@@ -111,3 +111,35 @@ func TestServiceRequestRecordsRequestMetrics(t *testing.T) {
 		}
 	}
 }
+
+// A service call that records a telemetry row counts in
+// gateway_request_telemetry_recorded_total like a public request; one counted
+// for its app but too incomplete to record counts as unrecorded. Before this,
+// service rows skipped the counter and prod read 230 shipped against 82
+// recorded in an hour (2026-12-20).
+func TestServiceRequestCountsRecordedAndUnrecordedTelemetry(t *testing.T) {
+	m := NewMetrics()
+	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
+	handler := &Handler{requestTelemetry: recorder, metrics: m}
+	appID := "44444444-4444-4444-8444-444444444444"
+	r := httptest.NewRequest(http.MethodGet, "/health", nil)
+	complete := ServiceRequestObservation{AccountID: "55555555-5555-4555-8555-555555555555",
+		Target: Target{AppID: appID, InstanceID: "i-1"}, ReceivedAt: time.Now(), Status: http.StatusOK}
+	handler.RecordServiceRequest(r, complete)
+	incomplete := complete
+	incomplete.Target.InstanceID = ""
+	handler.RecordServiceRequest(r, incomplete)
+
+	if got := recorder.PendingCount(); got != 1 {
+		t.Fatalf("pending rows = %d, want 1", got)
+	}
+	for counter, want := range map[prometheus.Counter]float64{m.requestTelemetryRecorded: 1, m.requestTelemetryUnrecorded: 1} {
+		metric := &dto.Metric{}
+		if err := counter.Write(metric); err != nil {
+			t.Fatal(err)
+		}
+		if got := metric.GetCounter().GetValue(); got != want {
+			t.Errorf("%s = %v, want %v", counter.Desc(), got, want)
+		}
+	}
+}

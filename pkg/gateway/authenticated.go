@@ -69,6 +69,11 @@ type Authenticated struct {
 	// consumer key was accepted for the request.
 	ConsumerID string
 
+	// ConsumerMemberID is the consumer's team member the request is
+	// attributed to (ADR-20261209184216 §3): the key's or OAuth identity's
+	// member, else the owner. Empty for a consumer without a team.
+	ConsumerMemberID string
+
 	// StageConsumer marks a consumer that belongs to a stage. A stage's
 	// consumers are not billed or metered against consumer plans: their
 	// usage carries no consumer and plan admission skips them

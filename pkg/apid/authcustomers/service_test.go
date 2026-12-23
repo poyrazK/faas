@@ -62,7 +62,7 @@ type fakeHost struct {
 func (h *fakeHost) Store() (state.AuthCustomerStore, bool) { return h.store, true }
 func (h *fakeHost) Log() *slog.Logger                      { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 func (h *fakeHost) TenantsAllowed(w http.ResponseWriter, acct state.Account) bool {
-	if acct.Plan.ConsumerKeysPerApp() > 0 {
+	if acct.Plan.APIProductsAllowed() {
 		return true
 	}
 	api.WriteProblem(w, api.ErrConsumerKeysNotAllowed(acct.Plan))

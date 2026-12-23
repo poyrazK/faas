@@ -33,6 +33,9 @@ type aiLogExportLine struct {
 	RouteTarget       int    `json:"route_target,omitempty"`
 	Canary            bool   `json:"canary,omitempty"`
 	EndUser           string `json:"end_user,omitempty"`
+	// PlatformTenantID is the customer the call served
+	// (ADR-20261212122309).
+	PlatformTenantID string `json:"platform_tenant_id,omitempty"`
 	// Tags are the call's usage tags by key (ADR-1436).
 	Tags map[string]string `json:"tags,omitempty"`
 	// TraceID is the call's AI trace and ToolCalls the tools its response
@@ -67,7 +70,7 @@ func aiLogExportFor(integration Integration, record AIUsageRecord, settlement ai
 		Outcome: string(record.Outcome), InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens,
 		CacheWriteTokens: usage.CacheWriteTokens, OutputTokens: usage.OutputTokens, CostMillicents: record.CostMillicents,
 		DurationMS: max(now.Sub(settlement.started).Milliseconds(), 0), Attempts: settlement.attempts,
-		RouteID: settlement.route.routeID, EndUser: record.EndUser, TraceID: record.TraceID, ToolCalls: record.ToolCalls,
+		RouteID: settlement.route.routeID, EndUser: record.EndUser, PlatformTenantID: record.PlatformTenantID, TraceID: record.TraceID, ToolCalls: record.ToolCalls,
 		CallID: record.CallID, QualityFlags: record.QualityFlags,
 		Moderation: settlement.moderation.result, ModerationCategories: settlement.moderation.categories,
 	}

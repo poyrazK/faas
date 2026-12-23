@@ -38,6 +38,9 @@ type Deps struct {
 	// Undo plans and applies undos of an agent's changes
 	// (ADR-20261112080601).
 	Undo Undoer
+	// ForgetGuard drops what apid's agent guard cached for a connection
+	// after a person changed its limits or resumed it (ADR-20261213183141).
+	ForgetGuard func(keyID string)
 }
 
 // Kind reports how a key connects an agent, or "" for any other key. An

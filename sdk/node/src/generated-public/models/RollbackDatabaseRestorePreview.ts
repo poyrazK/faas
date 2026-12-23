@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ManagedPostgresRestoreReadiness } from './ManagedPostgresRestoreReadiness.js';
 import type { ReleaseDatabaseRef } from './ReleaseDatabaseRef.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 /**
@@ -20,5 +21,38 @@ export type RollbackDatabaseRestorePreview = {
    */
   restore_point: string;
   undone_releases: Array<RollbackCrossedRelease>;
+  /**
+   * Pass this hash as restore_plan_hash when confirming this restore.
+   */
+  restore_plan_hash?: string;
+  /**
+   * Ready permanent copy to reuse instead of creating a database.
+   */
+  reused_database_id?: string;
+  restore_readiness?: ManagedPostgresRestoreReadiness;
+  /**
+   * Databases counted against the plan when checking a new copy.
+   */
+  databases_used?: number;
+  /**
+   * Permanent database limit when checking a new copy.
+   */
+  database_limit?: number;
+  /**
+   * Approval reserves a plan slot (plan), admits one extra copy (replacement) or pins an existing copy (reuse).
+   */
+  capacity_mode?: string;
+  /**
+   * Plan-limit grace for the original database after replacement.
+   */
+  source_grace_seconds?: number;
+  /**
+   * Latest recorded drill outcome for this source.
+   */
+  latest_drill_status?: string;
+  /**
+   * Last successful drill check for this source.
+   */
+  last_successful_drill_at?: string;
 };
 

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 // RequestIDLookupHub holds the lookup streams of the gateways that keep the
@@ -55,7 +56,7 @@ func RegisterRequestIDLookups(s *grpc.Server, hub *RequestIDLookupHub) {
 // Serve registers a gateway once its first message names its node, then
 // routes its answers to the lookups waiting for them until the stream ends.
 func (h *RequestIDLookupHub) Serve(stream apidpb.RequestIDLookups_ServeServer) error {
-	hello, err := stream.Recv()
+	hello, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
 	if err != nil {
 		return err
 	}
@@ -73,7 +74,7 @@ func (h *RequestIDLookupHub) Serve(stream apidpb.RequestIDLookups_ServeServer) e
 		gateway.close()
 	}()
 	for {
-		answer, err := stream.Recv()
+		answer, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
 		if err != nil {
 			return nil //nolint:nilerr // a gateway leaving ends its stream; the lookups it owed see a missing answer
 		}

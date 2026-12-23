@@ -73,6 +73,7 @@ func TestProductControlOwnerBillingQueue(t *testing.T) {
 	invoices := newOwnerInvoiceTestService(t, store, account.ID, provider)
 	var view dashboard.ProductControlData
 	svc := Service{
+		Released:        releaseAll,
 		ReviewInvoice:   invoices.ReviewProductStatementExport,
 		ConfirmInvoice:  invoices.ConfirmProductStatementExport,
 		DocumentInvoice: invoices.ProductStatementInvoice,

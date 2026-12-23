@@ -33,7 +33,7 @@ func TestAnsibleToolchainPinnedIdenticallyAcrossCIAndCD(t *testing.T) {
 	if len(versions) > 1 {
 		t.Errorf("ansible-core pins differ across workflows: %v", pins)
 	}
-	// The pull-request deploy-config gates lint with the nightly's ansible-lint.
+	// The dispatched deploy-config gates lint with the nightly's ansible-lint.
 	lintPin := regexp.MustCompile(`'ansible-lint==([0-9][^']*)'`)
 	nightly := lintPin.FindStringSubmatch(readWorkflow(t, "ci.yml"))
 	pr := lintPin.FindStringSubmatch(readWorkflow(t, "deploy-config.yml"))

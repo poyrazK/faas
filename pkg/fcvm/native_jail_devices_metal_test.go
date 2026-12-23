@@ -169,18 +169,16 @@ func nativeMetalJailDeviceFixture(t *testing.T, crash bool) {
 	if crash {
 		nativeMetalJailCrashRecovery(t, ctx, root, owner, helpers, helper)
 	} else {
-		command, err := newNativeJailDeviceCommand(helper)
+		v := nativeJailTimingVMM(t, helpers, owner, helper)
+		timing, err := v.prepareRestoreJailDevices(ctx, owner, jailRoot, lease, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var output nativeHostHelperOutput
-		command.Stdout, command.Stderr = &output, &output
-		if err := helpers.run(ctx, owner, command, 10*time.Second); err != nil {
-			t.Fatalf("native device handoff: %v %s", err, output.Bytes())
+		if !timing.Native || timing.NativeSetup == (nativeSetupTimes{}) {
+			t.Fatalf("expected a measured native handoff: %+v", timing)
 		}
-		if err := helpers.confirmDeviceReceipt(ctx, owner, output.Bytes()); err != nil {
-			t.Fatal(err)
-		}
+		t.Logf("jail_device_native=%t jail_device_networkless=%t helper=%s checks_us=%d mntns_ms=%d chroot_ms=%d setup=%+v",
+			timing.Native, lease.Networkless, filepath.Base(helper), timing.JournalChecks.Microseconds(), timing.WaitMntnsMs, timing.WaitChrootMs, timing.NativeSetup)
 		if err := helpers.requireDeviceReady(owner); err != nil {
 			t.Fatal(err)
 		}

@@ -120,7 +120,8 @@ checked before a build starts:
   provider keys, private keys, Gregale deploy tokens) refuses the deploy with
   the file and line. Heuristic high-entropy values and test-mode keys do not
   block; they are listed on the deployment
-  (`gregale deployment ID --show-secret-scan`). Subresource Integrity digests
+  (`gregale deployment ID --show-secret-scan`; see
+  [deployment scans](deploy-scans.md)). Subresource Integrity digests
   are never flagged. To keep a deliberately committed value, such as a test
   fixture or a documented example key, add `gregale:allow-secret` to its line
   in a comment.
@@ -441,7 +442,12 @@ too.
 ## Cancel
 
 `gregale release cancel <id>` stops a deployment that is still pending,
-building, imaging or snapshotting. A live deployment cannot be cancelled
+building, imaging or snapshotting. The release that is live keeps serving: a
+`gregale deploy` waiting on the cancelled deployment reports that it was
+cancelled before it went live and exits with status 2. Over the API, send
+`POST /v1/apps/{slug}/deployments/{id}/cancel`.
+
+A live deployment cannot be cancelled
 (`deployment_cancel_live_forbidden`); roll back to an earlier one with
 `gregale deploys rollback` instead.
 

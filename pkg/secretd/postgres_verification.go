@@ -8,6 +8,7 @@ import (
 	"time"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/pki"
@@ -64,6 +65,14 @@ func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.Verif
 			reason = ReasonNotAuthorized
 		}
 		s.metrics.refuse(rpcVerifyPostgresCutover, reason)
+		// The refusal messages are fixed strings; the IDs locate the cutover.
+		// Without this line a refused migration credential left no trace in
+		// secretd (prod 2026-12-20).
+		if s.log != nil {
+			s.log.Warn("secretd: refused PostgreSQL cutover verification", "code", status.Code(resultErr).String(),
+				"reason", status.Convert(resultErr).Message(), "account_id", logsanitize.Field(req.GetAccountId()),
+				"cutover_id", logsanitize.Field(req.GetCutoverId()), "credential_id", logsanitize.Field(req.GetCredentialId()))
+		}
 	}()
 	name, err := s.peerNode(ctx)
 	if err != nil || name != pki.ApidPostgresVerifierClient {
@@ -78,7 +87,10 @@ func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.Verif
 	}
 	credential, err := store.PostgresCutoverCredential(ctx, req.AccountId, req.CutoverId, req.CredentialId, req.LeaseToken)
 	if errors.Is(err, ErrUnknownPostgresCredential) {
-		return nil, rpcErr(codes.FailedPrecondition, "staged credential lease or target is no longer current")
+		// Aborted, not FailedPrecondition: the caller's lease moved on, which
+		// says nothing about the credential. apid counts FailedPrecondition
+		// as a refusal and fails the switch after a few of them.
+		return nil, rpcErr(codes.Aborted, "staged credential lease or target is no longer current")
 	}
 	if err != nil {
 		return nil, rpcErr(codes.Unavailable, "could not read staged credential")
@@ -104,7 +116,8 @@ func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.Verif
 		}
 	}
 	if !matched {
-		return nil, rpcErr(codes.FailedPrecondition, "staged credential key is unavailable")
+		// The key may not be rotated in here yet; a later attempt can pass.
+		return nil, rpcErr(codes.Unavailable, "staged credential key is unavailable")
 	}
 	values, binding, err := secretbox.OpenMultiBound(s.identities, credential.Ciphertext)
 	if err != nil || binding.Check(credential.AccountID) != nil || len(values) != 1 {
@@ -126,7 +139,17 @@ func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.Verif
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := s.postgresProbe(probe, value, managedpostgres.CredentialAccess(credential.Access).Privileges(), credential.Major); err != nil {
-		return nil, rpcErr(codes.FailedPrecondition, "staged credential SQL verification failed")
+		// Only a probe that connected and found the session wrong is a
+		// refusal. A copy that cannot be reached yet, or a probe that ran out
+		// of time, is retried by apid for the whole verifying phase.
+		switch {
+		case errors.Is(err, managedpostgres.ErrConflict), errors.Is(err, managedpostgres.ErrInvalid):
+			return nil, rpcErr(codes.FailedPrecondition, "staged credential SQL verification failed")
+		case probe.Err() != nil:
+			return nil, rpcErr(codes.DeadlineExceeded, "staged credential SQL verification timed out")
+		default:
+			return nil, rpcErr(codes.Unavailable, "staged credential SQL verification could not reach the database")
+		}
 	}
 	if err := probe.Err(); err != nil {
 		return nil, rpcErr(codes.DeadlineExceeded, "staged credential SQL verification timed out")

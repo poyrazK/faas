@@ -94,6 +94,9 @@ type Sandbox struct {
 	// was admitted under (ADR-20261117091026 §2); empty is none.
 	EgressAllow []string
 	EgressDeny  []string
+	// StaticEgress is "shared" or "dedicated" when the session leaves from a
+	// static address (ADR-20261220090000 §1).
+	StaticEgress string
 	// Persistent sessions (ADR-20261122132055): the shape and volume asked
 	// for (0: the defaults), the pending pause and resume requests, when the
 	// session paused, where its capture is (node or remote), whether its
@@ -121,19 +124,39 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames says the browser session's agents may type into
+	// payment providers' frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
+	// RequestRules are the browser session's stored request rules, their
+	// revision and the one its guest runs (ADR-20261214102716 §3).
+	RequestRules                api.SandboxBrowserRequestRules
+	RequestRulesRevision        int64
+	RequestRulesAppliedRevision int64
 	// Credentials are the session's brokered credentials as GET shows
 	// them, never a value (ADR-20261208174206 §1).
 	Credentials []api.SandboxCredentialView
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
+	// Record says the browser session is recorded (ADR-20261201081510 §2).
+	Record bool
+	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
+	// 0 is the plan's.
+	MaxActions int
+	// EgressProxy names the account egress proxy a web session leaves
+	// through (ADR-20261202083459 §1); "" for none.
+	EgressProxy string
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// Caps bounds the creating agent connection's and keyless run's open
+	// sessions (ADR-20261213183141); Caps.RunTokenID is recorded on the
+	// session.
+	Caps CreatorCaps
 	// CreatedByKeyID is the API key creating the session; empty for a
 	// sign-in (ADR-20261209153953 §1).
 	CreatedByKeyID string
@@ -149,6 +172,10 @@ type SandboxAdmission struct {
 	// EgressProxyID is the customer egress proxy a web session leaves
 	// through (ADR-20261202083459 §1).
 	EgressProxyID string
+	// StaticEgress is "shared" or "dedicated" when the session asked for a
+	// static source address (ADR-20261220090000 §1); schedd then places it
+	// only on the nodes holding that address.
+	StaticEgress string
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
 	// 0 is the plan's.
 	MaxActions int
@@ -161,9 +188,15 @@ type SandboxAdmission struct {
 	// CaptureBodies keeps bodies in a browser session's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets a browser session's agents type into payment
+	// providers' frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is a browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
+	// RequestRules are a browser session's request rules from its first
+	// page (ADR-20261214102716 §3); apid checked them.
+	RequestRules api.SandboxBrowserRequestRules
 	// CredentialsSealed, CredentialsSet and Credentials are the session's
 	// brokered credentials (ADR-20261208174206 §6): sealed by apid to the
 	// fleet recipient bound to the set, and the display fields.
@@ -185,6 +218,7 @@ type SandboxAdmission struct {
 	// WorkspaceSnapshotID starts the session from a persisted workspace,
 	// which must be the account's and ready.
 	WorkspaceSnapshotID string
+	WorkspaceFork       bool
 	// ImageRef and ImageJobID boot the session from a seller image: the
 	// normalized reference and the image-run runner job caching it
 	// (ADR-1161). agentd claims the session once the image is ready.
@@ -359,6 +393,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if queued := int(runs + sessions); queued >= a.QueuedMax {
 		return "", &LimitError{Limit: "AgentRunQueuedPerAccount", Max: a.QueuedMax, Observed: queued}
 	}
+	if err := s.checkCreatorCaps(ctx, tx, a.CreatedByKeyID, a.Caps, 1); err != nil {
+		return "", err
+	}
 	if a.Kind == SandboxPersistent {
 		persistent, err := s.q.CountPersistentSandboxSessions(ctx, tx, a.AccountID)
 		if err != nil {
@@ -373,9 +410,17 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, WorkspaceSnapshotID: optText(a.WorkspaceSnapshotID),
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
-		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
-		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID)}
+		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
+		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID)}
+	if !a.RequestRules.Empty() {
+		rules, err := json.Marshal(a.RequestRules)
+		if err != nil {
+			return "", fmt.Errorf("encode sandbox request rules: %w", err)
+		}
+		params.BrowserRequestRules = rules
+	}
 	if len(a.CredentialsSealed) > 0 {
 		views, err := json.Marshal(a.Credentials)
 		if err != nil {
@@ -721,9 +766,14 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker}
+		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied, StaticEgress: row.StaticEgress,
+		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
+	}
+	if err := json.Unmarshal(row.BrowserRequestRules, &sb.RequestRules); err != nil {
+		return Sandbox{}, fmt.Errorf("decode sandbox request rules: %w", err)
 	}
 	if len(row.Credentials) > 0 && string(row.Credentials) != "[]" {
 		if err := json.Unmarshal(row.Credentials, &sb.Credentials); err != nil {

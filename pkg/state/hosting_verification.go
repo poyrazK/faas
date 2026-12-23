@@ -34,6 +34,24 @@ type HostingVerificationProgress struct {
 	CompletedAt     *time.Time                       `json:"completed_at,omitempty"`
 }
 
+// HostingVerificationPending reports whether imaged has begun the public
+// hosting smoke for this deployment and not finished it. While it is pending
+// the candidate is being verified: schedd must not start another prime for
+// it (ADR-20261219120000).
+func (s StageState) HostingVerificationPending() bool {
+	return s.HostingVerification != nil && s.HostingVerification.CompletedAt == nil
+}
+
+// DeploymentHostingVerificationPending is HostingVerificationPending for a
+// deployment row; an unreadable stage state counts as not pending.
+func DeploymentHostingVerificationPending(d Deployment) bool {
+	if len(d.StageState) == 0 {
+		return false
+	}
+	var stage StageState
+	return json.Unmarshal(d.StageState, &stage) == nil && stage.HostingVerificationPending()
+}
+
 type HostingVerificationAction string
 
 const (

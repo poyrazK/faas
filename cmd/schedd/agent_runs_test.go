@@ -15,13 +15,13 @@ func TestAgentRunnerFromEnv(t *testing.T) {
 	}
 	router := sched.NewVMMRouter(nil, nil, nil)
 	env := func(values map[string]string) func(string) string { return func(k string) string { return values[k] } }
-	if runner, err := agentRunnerFromEnv(engine, router, env(nil)); runner != nil || err != nil {
+	if runner, err := agentRunnerFromEnv(engine, router, nil, env(nil)); runner != nil || err != nil {
 		t.Fatalf("off by default: %v %v", runner, err)
 	}
-	if _, err := agentRunnerFromEnv(engine, router, env(map[string]string{"FAAS_SCHEDD_AGENT_RUNS": "1"})); err == nil {
+	if _, err := agentRunnerFromEnv(engine, router, nil, env(map[string]string{"FAAS_SCHEDD_AGENT_RUNS": "1"})); err == nil {
 		t.Fatal("a configuration without agent nodes started")
 	}
-	runner, err := agentRunnerFromEnv(engine, router, env(map[string]string{"FAAS_SCHEDD_AGENT_RUNS": "1",
+	runner, err := agentRunnerFromEnv(engine, router, nil, env(map[string]string{"FAAS_SCHEDD_AGENT_RUNS": "1",
 		"FAAS_SCHEDD_AGENT_RUN_NODES": "agents-1, agents-2"}))
 	if err != nil || runner == nil {
 		t.Fatalf("configured: %v %v", runner, err)

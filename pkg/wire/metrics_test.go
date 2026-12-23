@@ -645,7 +645,7 @@ func TestOpsMetrics_ObserveScaleUpClosedSet(t *testing.T) {
 
 // TestOpsMetrics_ObserveWakePhase (ADR-097, P1B) — the schedd-side
 // wake-phase histogram vector is pre-instantiated at boot with the
-// closed 4-phase label set under the empty-app sentinel so the §12
+// closed phase label set under the empty-app sentinel so the §12
 // wake-latency-decomposition panel surfaces zero rows from an idle
 // daemon (the PR #826 closed-set contract). WakeRPCDuration accessor
 // returns a real prometheus.Observer for each (app, phase) pair so
@@ -672,8 +672,7 @@ func TestOpsMetrics_ObserveWakePhase(t *testing.T) {
 		`schedd_wake_rpc_duration_seconds_count{app="app-1",phase="rpc_to_running"} 1`,
 		`schedd_wake_rpc_duration_seconds_count{app="app-1",phase="resume"} 1`,
 		// Pre-instantiated empty-app sentinel rows for the closed set.
-		// P1B / ADR-097: the closed set is {admit_to_rpc, rpc_call,
-		// rpc_to_running, resume}; every value must surface from boot so the
+		// P1B / ADR-097: every value must surface from boot so the
 		// dashboard panel has zero rows at idle (PR #826 precedent).
 		// Metric name is *_wake_rpc_duration_seconds (not the
 		// existing *_wake_phase_duration_seconds owned by the
@@ -687,6 +686,8 @@ func TestOpsMetrics_ObserveWakePhase(t *testing.T) {
 		`schedd_wake_rpc_duration_seconds_count{app="",phase="pre_wake_environment"} 0`,
 		`schedd_wake_rpc_duration_seconds_count{app="",phase="pre_wake_coordinate"} 0`,
 		`schedd_wake_rpc_duration_seconds_count{app="",phase="pre_wake_transition"} 0`,
+		`schedd_wake_rpc_duration_seconds_count{app="",phase="post_wake_verify"} 0`,
+		`schedd_wake_rpc_duration_seconds_count{app="",phase="post_wake_complete"} 0`,
 		// The pre-RPC split of the work before admit_to_rpc.
 		`schedd_wake_rpc_duration_seconds_count{app="",phase="before_admission"} 0`,
 		`schedd_wake_rpc_duration_seconds_count{app="",phase="lock_wait"} 0`,

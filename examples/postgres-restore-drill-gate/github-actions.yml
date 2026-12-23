@@ -1,0 +1,69 @@
+# Copy to .github/workflows/postgres-restore-drill-gate.yml in the release repository.
+name: PostgreSQL restore evidence gate
+
+on:
+  workflow_call:
+    inputs:
+      database:
+        description: Gregale PostgreSQL database UUID for a single-database check
+        type: string
+        required: false
+      organization:
+        description: Gregale organization slug
+        type: string
+        required: false
+      max-age:
+        description: Maximum live evidence age for a single-database check, such as 48h
+        type: string
+        required: false
+      policy:
+        description: Reviewed multi-database policy file relative to the downloaded artifact
+        type: string
+        required: false
+      verification-artifact-id:
+        description: Exact evidence artifact ID from the verification job
+        type: string
+        required: false
+    secrets:
+      postgres-read-token:
+        description: Gregale key with postgres:read and database access
+        required: true
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate the verification artifact ID
+        shell: bash
+        env:
+          VERIFICATION_ARTIFACT_ID: ${{ inputs.verification-artifact-id }}
+        run: |
+          if [[ -n "$VERIFICATION_ARTIFACT_ID" && ! "$VERIFICATION_ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::verification-artifact-id must be a single decimal artifact ID"
+            exit 1
+          fi
+      - name: Download the reviewed verification receipt
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ inputs.verification-artifact-id }}
+          name: ${{ !inputs.verification-artifact-id && 'postgres-drill-verification' || '' }}
+          path: recovery-evidence
+          merge-multiple: true
+      - name: Check PostgreSQL restore drill evidence
+        id: drill
+        uses: poyrazK/faas/.github/actions/postgres-restore-drill-check@PINNED_RELEASE_COMMIT_SHA
+        with:
+          database: ${{ inputs.database }}
+          organization: ${{ inputs.organization }}
+          max-age: ${{ inputs.max-age }}
+          verification-receipt: ${{ !inputs.policy && 'recovery-evidence/verification.json' || '' }}
+          policy: ${{ inputs.policy && format('recovery-evidence/{0}', inputs.policy) || '' }}
+          api-key: ${{ secrets.postgres-read-token }}
+      - name: Upload the gate report
+        if: ${{ !cancelled() && steps.drill.outputs.report-file != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: postgres-restore-drill-report-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.verification-artifact-id && format('-{0}', inputs.verification-artifact-id) || '' }}-${{ steps.drill.outputs.report-id }}
+          path: ${{ steps.drill.outputs.report-file }}

@@ -6,6 +6,8 @@ import type { AccountAbuseHoldAction } from '../models/AccountAbuseHoldAction.js
 import type { AccountAbuseHoldActionResponse } from '../models/AccountAbuseHoldActionResponse.js';
 import type { AccountCreditResponse } from '../models/AccountCreditResponse.js';
 import type { AccountRiskResponse } from '../models/AccountRiskResponse.js';
+import type { AccountSandboxCloseAction } from '../models/AccountSandboxCloseAction.js';
+import type { AccountSandboxCloseResponse } from '../models/AccountSandboxCloseResponse.js';
 import type { AdminRefundResponse } from '../models/AdminRefundResponse.js';
 import type { AdminSetGithubWebhookSecretRequest } from '../models/AdminSetGithubWebhookSecretRequest.js';
 import type { AdminSetGithubWebhookSecretResponse } from '../models/AdminSetGithubWebhookSecretResponse.js';
@@ -433,6 +435,38 @@ export class AdminService {
         401: `code: unauthorized`,
         403: `code: admin_required — releasing a hold needs an operator session with MFA and recent step-up.`,
         404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Close every sandbox session of an account (operator-only).
+   * @returns AccountSandboxCloseResponse The sessions closed, or asked to close. A session asked before is not listed again.
+   * @throws ApiError
+   */
+  public static closeAccountSandboxSessions({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Account UUID whose sandbox sessions close.
+     */
+    id: string,
+    requestBody: AccountSandboxCloseAction,
+  }): CancelablePromise<AccountSandboxCloseResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/admin/accounts/{id}/sandbox-sessions/close',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: admin_required — closing the sessions of another account needs an operator session with MFA and recent step-up.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — sandbox sessions are not configured on this apid.`,
       },
     });
   }

@@ -52,6 +52,7 @@ func TestProductControlOwnerPlanSchedule(t *testing.T) {
 	}
 	var view dashboard.ProductControlData
 	svc := Service{
+		Released:      releaseAll,
 		Host:          customerTestHost{store},
 		OwnerSessions: func() *session.Manager { return manager },
 		OwnerRender: func(w http.ResponseWriter, _ *http.Request, _ state.Account, data dashboard.ProductControlData) {

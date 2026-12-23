@@ -59,7 +59,7 @@ func TestProductTrialConversion(t *testing.T) {
 	host := &overdueTestHost{customerTestHost: customerTestHost{store: store}}
 	card := &api.ProductPaymentMethod{Provider: "stripe", Brand: "visa", Last4: "4242", ExpMonth: 4, ExpYear: 2030}
 	onFile := card
-	s := &Service{Host: host, EmailOrigin: "https://gregale.example",
+	s := &Service{Host: host, Released: releaseAll, EmailOrigin: "https://gregale.example",
 		PaymentMethod: func(context.Context, state.Account, string) (*api.ProductPaymentMethod, *api.Problem) {
 			return onFile, nil
 		},

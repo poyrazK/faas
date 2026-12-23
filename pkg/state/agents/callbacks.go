@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -16,11 +17,19 @@ import (
 // (ADR-20261030125501 §3) and returns when. apid refuses a callback whose
 // token was issued at or before that time.
 func (s *Store) RevokeCallbacks(ctx context.Context, accountID, endpointID, threadID string) (time.Time, error) {
-	at, err := s.q.RevokeAgentCallbacks(ctx, s.pool, sqlc.RevokeAgentCallbacksParams{EndpointID: endpointID, ThreadID: threadID, AccountID: accountID})
+	var at time.Time
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := state.LockAgentCallbackThread(ctx, tx, endpointID, threadID); err != nil {
+			return err
+		}
+		row, err := s.q.RevokeAgentCallbacks(ctx, tx, sqlc.RevokeAgentCallbacksParams{EndpointID: endpointID, ThreadID: threadID, AccountID: accountID})
+		at = row.Time
+		return err
+	})
 	if err != nil {
 		return time.Time{}, fmt.Errorf("revoke callbacks: %w", err)
 	}
-	return at.Time, nil
+	return at, nil
 }
 
 // CallbacksRevokedAt is a thread's latest revocation; found is false when

@@ -3822,6 +3822,7 @@ type ManagedPostgresRecoveryInbox struct {
 	Path               string
 	Bindings           map[string]ManagedPostgresRecoveryBindings
 	Selected           *api.ManagedPostgresRecoveryItem
+	AppRehearsals      []api.PostgresAppRehearsal
 	FollowUp           string
 	BackupFollowUp     string
 	HasPortableBackups bool

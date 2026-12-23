@@ -32,7 +32,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 WORKFLOW_CODE_PROTOCOL = "gregale.workflow.code/v1"
 
@@ -536,3 +536,55 @@ async def run_workflow_locally(
         if not response["ops"]:
             return LocalRunResult("failed", error="workflow made no progress", journal=journal, invocations=invocation)
     return LocalRunResult("failed", error=f"workflow did not finish within {max_invocations} invocations", journal=journal, invocations=max_invocations)
+
+
+# The durable agent loop (ADR-20261211080000) builds on the primitives above.
+# Its names load on first use: .workflow_agents imports this module, so an
+# eager import here would fail when user code imports .workflow_agents first.
+_AGENT_NAMES = frozenset({
+    "Agent",
+    "AgentResult",
+    "AgentUsage",
+    "ApprovalPolicy",
+    "ApprovalRequest",
+    "ModelAdapter",
+    "ModelRequest",
+    "Tool",
+    "ToolCall",
+    "ToolResult",
+    "anthropic",
+    "custom_model",
+    "openai",
+    "run_agent",
+})
+
+if TYPE_CHECKING:
+    from .workflow_agents import (  # noqa: F401 - re-exported
+        Agent,
+        AgentResult,
+        AgentUsage,
+        ApprovalPolicy,
+        ApprovalRequest,
+        ModelAdapter,
+        ModelRequest,
+        Tool,
+        ToolCall,
+        ToolResult,
+        anthropic,
+        custom_model,
+        openai,
+        run_agent,
+    )
+    from .workflow_desktop import desktop_tool  # noqa: F401 - re-exported
+
+
+def __getattr__(name: str) -> Any:
+    if name in _AGENT_NAMES:
+        from . import workflow_agents
+
+        return getattr(workflow_agents, name)
+    if name == "desktop_tool":
+        from .workflow_desktop import desktop_tool
+
+        return desktop_tool
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

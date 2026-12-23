@@ -47,11 +47,11 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/caddyserver/certmagic"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/miekg/dns"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/proto"
@@ -516,6 +516,9 @@ type synthAdapter struct {
 	// requestObserver records each delivered invocation in request metrics
 	// and telemetry (invocation_telemetry.go); nil records nothing.
 	requestObserver *invocationRequestObserver
+	// tenantFeatures returns the plan features header of an account's
+	// customer (ADR-20261221215854 §6), or "".
+	tenantFeatures func(ctx context.Context, accountID, tenantID string) string
 	// answerWriters bounds the background writes that record which
 	// deployment answered an event delivery; nil records inline. answers
 	// tracks them so shutdown can wait for them (waitExecutionAnswers);
@@ -1098,6 +1101,9 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	identity := target.PlatformIdentity("", inv.ID)
 	identity.AppID = inv.AppID
 	identity.PlatformTenantID = inv.PlatformTenantID
+	if a.tenantFeatures != nil {
+		identity.PlatformTenantFeatures = a.tenantFeatures(ctx, inv.AccountID, inv.PlatformTenantID)
+	}
 	flagContextValues := req.Header.Values(api.FlagContextHeader)
 	identity.ApplyGuestHeaders(req.Header)
 	// PlatformIdentity clears reserved guest headers. Reattach only a canonical
@@ -1319,6 +1325,12 @@ type runDeps struct {
 	accountTools gateway.MCPAccountToolAnswerer
 	// upgradeLinks adds apid's upgrade links to plan-limit refusals.
 	upgradeLinks gateway.ConsumerUpgradeLinker
+	// tenantUpgradeLinks adds tenants' plan page links to budget refusals
+	// (ADR-20261219084814 §5).
+	tenantUpgradeLinks gateway.TenantUpgradeLinker
+	// tenantFeatures caches feature routes and customers' plan features
+	// (ADR-20261221215854).
+	tenantFeatures *gateway.TenantFeatures
 	// credentialLinks adds apid's credentials page to missing-credential
 	// refusals (ADR-20261206150000).
 	credentialLinks gateway.ConsumerCredentialLinker
@@ -1529,7 +1541,7 @@ type runDeps struct {
 	// edgeIdentities open app basic-auth credentials and log drain
 	// headers: the edge seal-domain identity first once staged, then the
 	// fleet and host identities (ADR 20261022111812).
-	edgeIdentities []*age.X25519Identity
+	edgeIdentities []*agekey.Identity
 	// audit is the *pkg/audit.Auditor that emits the auth.mfa_gate_hit
 	// / auth.session.stolen rows. nil in tests.
 	audit *audit.Auditor
@@ -2037,6 +2049,9 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		WithEdgeFlagLoader(pgStore.FeatureFlagEdgeForApp).
 		// ADR 20261119102741 §4: stamp each verified customer's cohorts.
 		WithFlagCohortLoader(pgStore.AnalyticsCohortsForDeploymentCustomer).
+		WithFlagEdgeCohortLoader(pgStore.AnalyticsCohortsForAppEnvironmentCustomer).
+		// ADR-20261217171317 §1: stamp each verified customer's tenant plan.
+		WithFlagTenantPlanLoader(pgStore.FlagTenantPlanForCustomer).
 		// ADR-733: a 5xx asks for a crash capture; the store applies opt-in,
 		// one-in-flight and cooldown. Off unless FAAS_CRASH_SNAPSHOTS=1.
 		WithCrashCaptureRequester(crashCaptureRequester(pgStore, os.Getenv("FAAS_CRASH_SNAPSHOTS"), crashCaptureRequests)).
@@ -2120,8 +2135,12 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// stream (spec §4.1): an instance state change evicts the app's cached
 	// target so the next request re-resolves via an idempotent wake; an app or
 	// domain change flushes the host→app routes.
+	deps.trafficSession, err = newTrafficRuntimeSession(ctx, pgStore, cfg.NodeName)
+	if err != nil {
+		return err
+	}
 	invalidationsReady := make(chan struct{})
-	go watchInvalidations(ctx, pool, backend, log, invalidationsReady, osGetenv("FAAS_NODE_NAME"))
+	go watchInvalidations(ctx, pool, backend, log, invalidationsReady, cfg.NodeName, deps.trafficSession)
 	deps.invalidationsReady = invalidationsReady
 
 	if runtimeGatewaySession != "" {
@@ -2152,7 +2171,9 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// longer dial the legacy single schedd.
 	var synth *synthAdapter
 	deps.invocationObserver = &invocationRequestObserver{}
+	deps.tenantFeatures = gateway.NewTenantFeatures(tenantFeatureStore{store: pgStore}, log)
 	synth = &synthAdapter{
+		tenantFeatures:  deps.invocationTenantFeatures,
 		backend:         backend,
 		store:           pgStore,
 		log:             log,
@@ -2631,6 +2652,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// verified MCP OAuth caller as the app's consumer.
 	deps.oauthConsumers = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.upgradeLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.tenantUpgradeLinks = apidgrpc.TenantUpgradeLinks{Auth: credentialAuth}
 	deps.credentialLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.oauthLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.accountTools = apidgrpc.OAuthConsumers{Auth: credentialAuth}
@@ -2670,10 +2692,6 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// matcher here (rather than leaving a typed-nil interface in PGBackend),
 	// then start the durable repair loop alongside LISTEN/NOTIFY.
 	backend.WithEdgeRules(deps.edgeRulesMatcher)
-	deps.trafficSession, err = newTrafficRuntimeSession(ctx, pgStore, cfg.NodeName)
-	if err != nil {
-		return err
-	}
 	repairStore := &gatewayPolicyRepairStore{PgStore: pgStore, session: deps.trafficSession}
 	go watchDurableEdgeRuleChanges(ctx, repairStore, backend, log, cfg.NodeName)
 	go watchDurableCorsPresetChanges(ctx, repairStore, backend, log, cfg.NodeName)
@@ -2765,7 +2783,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		return err
 	}
 	sealdomain.RegisterLoaded(gatewayOps.Registry(), sealdomain.Edge, len(edgeDomainIdentities) > 0)
-	var legacyIdentities []*age.X25519Identity
+	var legacyIdentities []*agekey.Identity
 	if deps.hostKeyDir != "" {
 		if identities, loadErr := secretbox.LoadFleetAndHostKeys(deps.hostKeyDir); loadErr != nil {
 			log.Warn("gatewayd-internal: LoadHostKeys (rotation overlap) failed; edge credentials sealed to the fleet key will not open until next boot",
@@ -2777,7 +2795,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	deps.edgeIdentities = edgeReaders(edgeDomainIdentities, legacyIdentities)
 	if len(deps.edgeIdentities) > 0 {
 		identities := deps.edgeIdentities
-		deps.publicAuthUnsealer = newPublicAuthUnsealer(func() []*age.X25519Identity { return identities })
+		deps.publicAuthUnsealer = newPublicAuthUnsealer(func() []*agekey.Identity { return identities })
 		if deps.edgeRulesMatcher != nil {
 			deps.edgeRulesMatcher.headerSecretOpener = newEdgeRuleHeaderSecretOpener(identities)
 		}
@@ -3347,6 +3365,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.oauthLinks != nil {
 		handler.WithOAuthConsumerLinks(deps.oauthLinks)
+	}
+	if deps.tenantUpgradeLinks != nil {
+		handler.WithTenantUpgradeLinks(deps.tenantUpgradeLinks)
+	}
+	if deps.tenantFeatures != nil {
+		handler.WithTenantFeatures(deps.tenantFeatures)
 	}
 	if deps.upgradeLinks != nil {
 		handler.WithUpgradeLinks(deps.upgradeLinks)
@@ -5201,6 +5225,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.pgStore != nil && servingListenerReady {
 		managedHTTP := guestServiceProxy != nil && serviceProxyAddr != ""
+		_, progressiveRollback := deps.backend.(*gateway.PGBackend)
 		// A hand-off's successor registers its own process; the old
 		// generation stops reporting so it cannot contest that registration.
 		stopTrafficObserver := startTrafficRuntimeObserver(handoffCtx, deps.trafficSession, state.GatewayTrafficFeatures{
@@ -5213,6 +5238,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			// gateway reports that it opens them (ADR-20261108110000).
 			EdgeHeaderSecrets: deps.edgeRulesMatcher != nil &&
 				(deps.edgeRulesMatcher.headerSecretOpener != nil || deps.edgeRulesMatcher.headerSecretsInject),
+			ProgressiveRollback: progressiveRollback,
 		}, readyProbe.ReadyFunc(), log)
 		defer stopTrafficObserver()
 	}

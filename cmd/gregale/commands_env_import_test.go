@@ -3,6 +3,7 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -250,16 +251,44 @@ func TestEnvImportDryRunShowsPlanDespiteInvalidKey(t *testing.T) {
 	}
 }
 
+// PORT is saved but never reaches the app; the plan says so before the write
+// (a dry run too) and the JSON receipt names it, instead of a warning printed
+// only after the key was stored.
 func TestEnvImportWarnsAboutPlatformOwnedKeys(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		t.Run(fmt.Sprintf("dry_run=%v", dryRun), func(t *testing.T) {
+			importServer(t, 25, 1)
+			useImportRunner(t, `{"PORT":"8080","A":"1"}`)
+			args := []string{"env", "import", "doppler:shop/prd", "--app", "hello"}
+			if dryRun {
+				args = append(args, "--dry-run")
+			}
+			stdout, _, restore := main.SwapIO(t)
+			defer restore()
+			if code := main.Run(args); code != 0 {
+				t.Fatalf("exit = %d", code)
+			}
+			out := stdout.String()
+			if !strings.Contains(out, "PORT (saved, but Gregale sets it at runtime)") || strings.Contains(out, "A (saved") {
+				t.Fatalf("stdout = %q", out)
+			}
+		})
+	}
 	importServer(t, 25, 1)
 	useImportRunner(t, `{"PORT":"8080"}`)
-	_, stderr, restore := main.SwapIO(t)
+	stdout, _, restore := main.SwapIO(t)
 	defer restore()
-	if code := main.Run([]string{"env", "import", "doppler:shop/prd", "--app", "hello"}); code != 0 {
+	if code := main.Run([]string{"--json", "env", "import", "doppler:shop/prd", "--app", "hello", "--dry-run"}); code != 0 {
 		t.Fatalf("exit = %d", code)
 	}
-	if !strings.Contains(stderr(), "PORT is ignored") {
-		t.Fatalf("stderr = %q", stderr())
+	var receipt struct {
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if len(receipt.Warnings) != 1 || !strings.HasPrefix(receipt.Warnings[0], "PORT is saved but ignored") {
+		t.Fatalf("warnings = %q", receipt.Warnings)
 	}
 }
 

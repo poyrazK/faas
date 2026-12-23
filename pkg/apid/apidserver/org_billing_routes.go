@@ -49,6 +49,9 @@ func (s *server) orgFinancialBudgetRoute(write bool, next accountHandler) http.H
 }
 
 func (s *server) changeOrgPlan(w http.ResponseWriter, r *http.Request, target state.Account) {
+	if !s.requirePersonCredential(w, r, "Changing the organization's plan") {
+		return
+	}
 	actor, _, _, ok := authmw.PrincipalFrom(r)
 	if !ok || !actor.EmailVerified() {
 		api.WriteProblem(w, api.ErrEmailVerificationRequired())
@@ -89,6 +92,9 @@ func (s *server) refuseOrgPlanThatDoesNotFit(w http.ResponseWriter, r *http.Requ
 //
 // Mounted at PUT /v1/orgs/{slug}/billing/email.
 func (s *server) putOrgBillingEmail(w http.ResponseWriter, r *http.Request, target state.Account) {
+	if !s.requirePersonCredential(w, r, "Moving the organization's billing email") {
+		return
+	}
 	var req api.OrgBillingEmailRequest
 	if err := decodeJSON(r, &req); err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))

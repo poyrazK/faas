@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/onebox-faas/faas/pkg/openat2"
 )
 
 // CheckPrivateExclusiveRoot reports whether root can hold objects that only
@@ -19,7 +21,7 @@ import (
 // bit and no access at all for others, on a filesystem the exclusive writer
 // supports. Group read is allowed so collectors can inspect the tree.
 func CheckPrivateExclusiveRoot(root string) error {
-	fd, err := unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
+	fd, err := openat2.Open(unix.AT_FDCWD, root, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
 	})
@@ -84,7 +86,7 @@ func (l *LocalStorageBackend) exclusiveExistingParent(ctx context.Context, key s
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	root, err := unix.Openat2(unix.AT_FDCWD, l.root, &unix.OpenHow{
+	root, err := openat2.Open(unix.AT_FDCWD, l.root, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
 	})

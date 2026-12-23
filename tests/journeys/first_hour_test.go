@@ -25,7 +25,7 @@ func TestFirstHourCLI(t *testing.T) {
 	}
 	tg := needs(t, tierFull, true)
 	tg.acquireAppSlot(t)
-	t.Cleanup(func() { <-tg.appSlots })
+	t.Cleanup(func() { tg.appSlots.release(t.Name()) })
 	slug := tg.slug("fh-" + randomHex(t, 6))
 	initial := tg.run(t, time.Minute, "app", "get", slug)
 	if initial.exit == 0 || initial.problemCode() != "not_found" {

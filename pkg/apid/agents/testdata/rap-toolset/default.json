@@ -1,0 +1,562 @@
+{
+  "name": "gregale",
+  "description": "Gregale platform tools for stateless agents. Each result arrives at the call's callback URL.",
+  "endpoint": "https://api.example.test/v1/agent-tools/invoke",
+  "tools": [
+    {
+      "name": "gregale_sleep",
+      "description": "Wake this thread later, after a number of seconds or at a time, at most 30 days ahead. The wake-up arrives as this tool's result. Nothing runs while the thread sleeps.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the thread sleeps",
+            "type": "string"
+          },
+          "seconds": {
+            "description": "Seconds to sleep",
+            "maximum": 2592000,
+            "minimum": 1,
+            "type": "number"
+          },
+          "until": {
+            "description": "RFC 3339 time to wake at, instead of seconds",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "displayScript": "if args.until != () { \"Sleeping until \" + args.until } else { \"Sleeping \" + args.seconds + \"s\" }"
+    },
+    {
+      "name": "gregale_run",
+      "description": "Start an agent run, a harness in its own microVM, and wake this thread when it ends. The result arrives as this tool's result: the run's state, outcome and, if it succeeded, its result. The invocation needs the app's credential.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "description": "The agent to run, by name",
+            "type": "string"
+          },
+          "inputs": {
+            "description": "The run's inputs",
+            "type": "object"
+          },
+          "prompt": {
+            "description": "The run's prompt",
+            "type": "string"
+          },
+          "tenant": {
+            "description": "A platform tenant ID, for a run on a tenant's behalf",
+            "type": "string"
+          },
+          "version": {
+            "description": "The agent version; the latest when omitted",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "type": "object"
+      },
+      "displayScript": "\"Running agent \" + args.agent"
+    },
+    {
+      "name": "gregale_github_subscribe",
+      "description": "Subscribe this thread to a GitHub repository's pull request events, for at most 30 days. Each event arrives later as a subscription event of this call, with the pull request's number, title, state, refs and URL. The repository must be in one of the account's GitHub installations. The invocation needs the app's credential.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "description": "The pull_request actions to receive; all of them when omitted",
+            "items": {
+              "enum": [
+                "opened",
+                "reopened",
+                "synchronize",
+                "ready_for_review",
+                "closed"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repository": {
+            "description": "The repository, as owner/name",
+            "type": "string"
+          },
+          "until": {
+            "description": "RFC 3339 time the subscription ends; 30 days ahead when omitted",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "type": "object"
+      },
+      "displayScript": "\"Watching \" + args.repository"
+    },
+    {
+      "name": "gregale_browse",
+      "description": "Load a public web page in a headless browser and wake this thread with its title and text. Long pages are shortened in the result; result_url reads the whole fetch. The invocation needs the app's credential.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "max_chars": {
+            "description": "The most page text to keep; 20000 when omitted",
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The http or https URL to load",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "displayScript": "\"Browsing \" + args.url"
+    },
+    {
+      "name": "gregale_browser",
+      "description": "Drive a headless browser on public web pages, one action per call; each result is the page's snapshot: url, title, its visible interactive elements with refs, its tabs and its text. open starts a session on a url and returns its session_id; navigate, click (ref), hover (ref), type (ref, text, optional submit), select (ref, values), press (key), scroll (direction), wait (wait_for: text or url_contains with text, ref_gone with ref, load, or ms with wait_ms), back, snapshot, tab_open (url), tab_switch (tab) and tab_close (tab) act on that session; close ends it. network (requests: status, timing, redacted headers; limit, after, url_contains, errors_only), console (console messages and uncaught errors; limit, after, level) and network_body (entry, a request's seq; needs open's capture_bodies) read what the session's pages did, without touching them. pdf prints the active tab to a PDF (pdf: Playwright's page.pdf() options in snake case); the result's pdf_url serves it for a day after the session ends. The session answers JavaScript dialogs itself (OK on alerts, Cancel on questions; open's dialogs changes that) and the result's dialogs says what was asked and answered; a page action's dialog ({accept, text}) answers the tab's open dialog or the next one the action opens, and a result with dialog_open has no snapshot until one does. A page that opens a new tab makes it the active one. A ref is valid until the next action. Results are shortened; result_url reads one in full. The session closes by itself when idle. The invocation needs the app's credential.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "open",
+              "navigate",
+              "click",
+              "hover",
+              "type",
+              "select",
+              "press",
+              "scroll",
+              "wait",
+              "back",
+              "snapshot",
+              "tab_open",
+              "tab_switch",
+              "tab_close",
+              "network",
+              "console",
+              "network_body",
+              "pdf",
+              "close"
+            ],
+            "type": "string"
+          },
+          "after": {
+            "description": "network and console continue after the last read's next_after; network lists a request read while pending again once it ends",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "block_resource_types": {
+            "description": "open's session blocks these resource types, e.g. image, media, font, to read pages faster",
+            "items": {
+              "enum": [
+                "document",
+                "stylesheet",
+                "image",
+                "media",
+                "font",
+                "script",
+                "xhr",
+                "fetch",
+                "websocket",
+                "manifest",
+                "other"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "capture_bodies": {
+            "description": "open's session also keeps response and request bodies, for network_body",
+            "type": "boolean"
+          },
+          "device": {
+            "description": "open's session renders as this device: its size, scale, touch and user agent; 1280x800 desktop when omitted",
+            "enum": [
+              "desktop",
+              "desktop-hd",
+              "laptop-hidpi",
+              "iphone-15",
+              "iphone-se",
+              "pixel-8",
+              "galaxy-s24",
+              "ipad"
+            ],
+            "type": "string"
+          },
+          "dialog": {
+            "additionalProperties": false,
+            "description": "A page action's answer to the tab's open JavaScript dialog, or to the first one the action opens",
+            "properties": {
+              "accept": {
+                "description": "OK (true) or Cancel (false)",
+                "type": "boolean"
+              },
+              "text": {
+                "description": "With accept: a prompt's answer",
+                "maxLength": 1000,
+                "type": "string"
+              }
+            },
+            "required": [
+              "accept"
+            ],
+            "type": "object"
+          },
+          "dialogs": {
+            "description": "How open's session answers JavaScript dialogs: accept all, dismiss all, or leave them for actions; OK on alerts and Cancel on questions when omitted",
+            "enum": [
+              "accept",
+              "dismiss",
+              "leave"
+            ],
+            "type": "string"
+          },
+          "direction": {
+            "description": "scroll's direction",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "type": "string"
+          },
+          "egress_proxy": {
+            "description": "open's session leaves the internet through the account's egress proxy of this name",
+            "maxLength": 63,
+            "type": "string"
+          },
+          "entry": {
+            "description": "network_body's request, by its seq from network",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "errors_only": {
+            "description": "network lists only failed requests and statuses of 400 or more",
+            "type": "boolean"
+          },
+          "full_page": {
+            "description": "With screenshot: capture the whole page, not the viewport (each side at most 16384 px)",
+            "type": "boolean"
+          },
+          "geolocation": {
+            "additionalProperties": false,
+            "description": "open's session's location, which pages that ask for it get",
+            "properties": {
+              "accuracy": {
+                "description": "Metres; 100 when omitted",
+                "maximum": 100000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "latitude": {
+                "maximum": 90,
+                "minimum": -90,
+                "type": "number"
+              },
+              "longitude": {
+                "maximum": 180,
+                "minimum": -180,
+                "type": "number"
+              }
+            },
+            "required": [
+              "latitude",
+              "longitude"
+            ],
+            "type": "object"
+          },
+          "key": {
+            "description": "press's key",
+            "enum": [
+              "Enter",
+              "Tab",
+              "Escape",
+              "Backspace",
+              "ArrowUp",
+              "ArrowDown",
+              "ArrowLeft",
+              "ArrowRight",
+              "PageUp",
+              "PageDown",
+              "Home",
+              "End"
+            ],
+            "type": "string"
+          },
+          "level": {
+            "description": "console's least level; all when omitted",
+            "enum": [
+              "all",
+              "warning",
+              "error"
+            ],
+            "type": "string"
+          },
+          "lifetime_s": {
+            "description": "open's session ends after this many seconds; the plan's longest session when omitted",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "limit": {
+            "description": "network's and console's most entries; 100 when omitted",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "locale": {
+            "description": "open's session's language, a BCP 47 tag such as de-DE; the egress proxy's country's, else en-US, when omitted",
+            "maxLength": 35,
+            "type": "string"
+          },
+          "max_actions": {
+            "description": "open's session runs at most this many actions; the plan's SandboxBrowserActionsMax when omitted",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_chars": {
+            "description": "The most page text the snapshot keeps; 4000 when omitted",
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pdf": {
+            "additionalProperties": false,
+            "description": "pdf's print options; Letter, portrait, no margins when omitted",
+            "properties": {
+              "display_header_footer": {
+                "type": "boolean"
+              },
+              "footer_template": {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              "format": {
+                "enum": [
+                  "Letter",
+                  "Legal",
+                  "Tabloid",
+                  "Ledger",
+                  "A0",
+                  "A1",
+                  "A2",
+                  "A3",
+                  "A4",
+                  "A5",
+                  "A6"
+                ],
+                "type": "string"
+              },
+              "header_template": {
+                "description": "HTML; elements with class date, title, url, pageNumber or totalPages are filled in",
+                "maxLength": 16384,
+                "type": "string"
+              },
+              "height": {
+                "description": "A CSS length such as 1cm, 0.5in, 10mm or 20px",
+                "maxLength": 12,
+                "type": "string"
+              },
+              "landscape": {
+                "type": "boolean"
+              },
+              "margin": {
+                "additionalProperties": false,
+                "properties": {
+                  "bottom": {
+                    "description": "A CSS length such as 1cm, 0.5in, 10mm or 20px",
+                    "maxLength": 12,
+                    "type": "string"
+                  },
+                  "left": {
+                    "description": "A CSS length such as 1cm, 0.5in, 10mm or 20px",
+                    "maxLength": 12,
+                    "type": "string"
+                  },
+                  "right": {
+                    "description": "A CSS length such as 1cm, 0.5in, 10mm or 20px",
+                    "maxLength": 12,
+                    "type": "string"
+                  },
+                  "top": {
+                    "description": "A CSS length such as 1cm, 0.5in, 10mm or 20px",
+                    "maxLength": 12,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "outline": {
+                "description": "Add bookmarks from the headings",
+                "type": "boolean"
+              },
+              "page_ranges": {
+                "description": "Such as 1-5, 8, 11-13",
+                "maxLength": 200,
+                "type": "string"
+              },
+              "prefer_css_page_size": {
+                "type": "boolean"
+              },
+              "print_background": {
+                "description": "Print background colours and images",
+                "type": "boolean"
+              },
+              "scale": {
+                "maximum": 2,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "tagged": {
+                "description": "An accessible (tagged) PDF",
+                "type": "boolean"
+              },
+              "width": {
+                "description": "A CSS length such as 1cm, 0.5in, 10mm or 20px",
+                "maxLength": 12,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "record": {
+            "description": "open records the session: its frames and a timeline of its actions; close returns recording_url, a replay page",
+            "type": "boolean"
+          },
+          "ref": {
+            "description": "click's, hover's, type's, select's and wait ref_gone's element, from the last snapshot",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "request_rules": {
+            "description": "open's request rules, matched in order: {id, url (glob: ** anything, * anything but /), resource_types, methods, action: block|modify|mock, set_headers, remove_headers, redirect_url (modify), status, headers, body (mock)}. A mock answers only hosts the session may reach",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "screenshot": {
+            "description": "Also capture the viewport as a JPEG; the result's screenshot_url serves it for a day after the session ends",
+            "type": "boolean"
+          },
+          "session_id": {
+            "description": "The session open returned; every action but open needs it",
+            "type": "string"
+          },
+          "submit": {
+            "description": "type presses Enter after the text",
+            "type": "boolean"
+          },
+          "tab": {
+            "description": "tab_switch's and tab_close's tab, from the snapshot's tabs",
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "text": {
+            "description": "What type enters, replacing the element's value; or what wait looks for (text, url_contains)",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "timezone": {
+            "description": "open's session's IANA timezone such as Europe/Berlin; the egress proxy's country's, else UTC, when omitted",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "url": {
+            "description": "open's, navigate's and tab_open's http or https URL",
+            "format": "uri",
+            "type": "string"
+          },
+          "url_contains": {
+            "description": "network lists only requests whose URL contains this",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "user_agent": {
+            "description": "open's session's user agent, over the device's; {chrome} is the browser's version",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "values": {
+            "description": "select's options, by value or visible label",
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "viewport": {
+            "additionalProperties": false,
+            "description": "open's session's explicit viewport, in place of device",
+            "properties": {
+              "height": {
+                "maximum": 2160,
+                "minimum": 240,
+                "type": "integer"
+              },
+              "mobile": {
+                "description": "A mobile layout with touch",
+                "type": "boolean"
+              },
+              "scale": {
+                "description": "Device pixel ratio; 1 when omitted",
+                "maximum": 4,
+                "minimum": 1,
+                "type": "number"
+              },
+              "width": {
+                "maximum": 3840,
+                "minimum": 240,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "wait_for": {
+            "description": "wait's condition",
+            "enum": [
+              "text",
+              "ref_gone",
+              "url_contains",
+              "load",
+              "ms"
+            ],
+            "type": "string"
+          },
+          "wait_ms": {
+            "description": "wait ms's milliseconds, within the action's timeout",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "displayScript": "if args.action == \"open\" || args.action == \"navigate\" { \"Browsing \" + args.url } else { \"Browser: \" + args.action }"
+    }
+  ]
+}

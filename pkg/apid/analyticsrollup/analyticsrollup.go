@@ -225,9 +225,12 @@ type Query struct {
 	GroupBy string
 	// Route and Method filter route rows; GroupBy must be route or status.
 	Route, Method string
-	Limit         int
-	Hourly        bool
-	BucketMinutes int32 // 0 uses hourly buckets and can read the hourly tier
+	// StatusMin and StatusMax keep the route rows whose HTTP status is in
+	// the range; both 0 for no filter. GroupBy must be route or status.
+	StatusMin, StatusMax int32
+	Limit                int
+	Hourly               bool
+	BucketMinutes        int32 // 0 uses hourly buckets and can read the hourly tier
 }
 
 // SupportsFilter reports whether the rollups can answer groupBy with the
@@ -236,6 +239,12 @@ func SupportsFilter(groupBy, route, method string) bool {
 	if route == "" && method == "" {
 		return true
 	}
+	return groupBy == "" || groupBy == "route" || groupBy == "status"
+}
+
+// SupportsStatusFilter reports whether the rollups can answer groupBy with
+// a status filter: only route rows carry a status.
+func SupportsStatusFilter(groupBy string) bool {
 	return groupBy == "" || groupBy == "route" || groupBy == "status"
 }
 
@@ -286,6 +295,8 @@ func Read(ctx context.Context, reader Reader, q Query) ([]Group, error) {
 		HoursUntil:    hoursUntil,
 		Route:         q.Route,
 		Method:        q.Method,
+		StatusMin:     q.StatusMin,
+		StatusMax:     q.StatusMax,
 		GroupLimit:    int32(q.Limit),
 	})
 	if err != nil {

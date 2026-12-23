@@ -36,16 +36,17 @@ const (
 // one to open the form. Tickets sealed before ActorID existed name the
 // creator in both roles.
 type secretEntryTicket struct {
-	Purpose      string
-	ExchangeHash string
-	AccountID    string
-	ActorID      string `json:",omitempty"`
-	AppID        string
-	App          string
-	Scope        string
-	Key          string
-	Reason       string
-	ExpiresAt    time.Time
+	Purpose         string
+	ExchangeHash    string
+	AccountID       string
+	ActorID         string `json:",omitempty"`
+	AppID           string
+	App             string
+	Scope           string
+	Key             string
+	Reason          string
+	ExpiresAt       time.Time
+	FirstGitPreview *firstGitPreviewSecretSource `json:",omitempty"`
 	// KeyID and KeyAccountID name the API key that asked, shown on the form
 	// so the owner can tell which credential is behind the reason it
 	// carries (bug hunt 2026-10-28 H54). Empty for a browser session.
@@ -97,7 +98,7 @@ func (s *server) secretEntryApp(r *http.Request, actor state.Account, ticket sec
 	}
 	gate := r.WithContext(middleware.WithPrincipal(r.Context(), actor, nil, nil))
 	owner, problem := appaccess.AuthorizeRoute(gate, s.store, loadOrgAuditFrom(s.audit), actor, app, secretEntryRoute)
-	if problem != nil || owner.ID != ticket.AccountID {
+	if problem != nil || owner.ID != ticket.AccountID || !s.firstGitPreviewSecretTarget(gate, app, ticket) {
 		return state.App{}, state.Account{}, r, false
 	}
 	return app, owner, gate, true
@@ -119,7 +120,7 @@ func (s *server) requestSecretEntry(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	_, key, _, _ := middleware.PrincipalFrom(r)
-	response, err := s.mintSecretEntry(r.Context(), acct, actorAccount(r, acct), key, app, scope, input)
+	response, err := s.mintSecretEntry(r.Context(), acct, actorAccount(r, acct), key, app, scope, input, nil)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not start secret entry"))
 		return
@@ -144,14 +145,18 @@ func secretEntryScope(input api.SecretEntryRequest) (string, *api.Problem) {
 	return input.Scope, nil
 }
 
-func (s *server) mintSecretEntry(ctx context.Context, acct, actor state.Account, key *state.APIKey, app state.App, scope string, input api.SecretEntryRequest) (api.SecretEntryResponse, error) {
+func (s *server) mintSecretEntry(ctx context.Context, acct, actor state.Account, key *state.APIKey, app state.App, scope string, input api.SecretEntryRequest, preview *firstGitPreviewSecretSource) (api.SecretEntryResponse, error) {
 	entropy := make([]byte, 32)
 	if _, err := rand.Read(entropy); err != nil {
 		return api.SecretEntryResponse{}, err
 	}
 	code := base64.RawURLEncoding.EncodeToString(entropy)
 	hash := secretEntryCodeHash(code)
-	ticket := secretEntryTicket{Purpose: secretEntryPurpose, ExchangeHash: hex.EncodeToString(hash), AccountID: acct.ID, ActorID: actor.ID, AppID: app.ID, App: app.Slug, Scope: scope, Key: input.Key, Reason: input.Reason, ExpiresAt: time.Now().UTC().Add(secretEntryTTL)}
+	expires := time.Now().UTC().Add(secretEntryTTL)
+	if preview != nil && preview.ReviewExpires.Before(expires) {
+		expires = preview.ReviewExpires
+	}
+	ticket := secretEntryTicket{Purpose: secretEntryPurpose, ExchangeHash: hex.EncodeToString(hash), AccountID: acct.ID, ActorID: actor.ID, AppID: app.ID, App: app.Slug, Scope: scope, Key: input.Key, Reason: input.Reason, ExpiresAt: expires, FirstGitPreview: preview}
 	if key != nil {
 		ticket.KeyID, ticket.KeyAccountID = key.ID, key.AccountID
 	}

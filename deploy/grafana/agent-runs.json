@@ -1139,7 +1139,7 @@
           "sort": "desc"
         }
       },
-      "description": "ADR-20261122132055 §2: paused sessions that resumed by cold boot and lost their memory state, by reason: no_capture or restore_failed."
+      "description": "ADR-20261122132055 §2: paused sessions that resumed by cold boot and lost their memory state, by reason: no_capture, restore_failed, or older_volume_accepted (the owner accepted an older named volume version, ADR-20261209094558 amendment 1)."
     },
     {
       "type": "timeseries",
@@ -1411,6 +1411,11 @@
           "expr": "sum(increase(sandbox_desktop_help_requests_total[1h])) by (reason)",
           "legendFormat": "desktop help: {{reason}}",
           "refId": "B"
+        },
+        {
+          "expr": "sum(increase(sandbox_desktop_run_actions_total[1h])) by (result)",
+          "legendFormat": "computer-use run actions: {{result}}",
+          "refId": "C"
         }
       ],
       "fieldConfig": {
@@ -1573,6 +1578,326 @@
         }
       },
       "description": "ADR-20261209094558 §1: sandbox checkpoints by outcome: captured, refused (a final vmmd refusal such as session_env_set) or orphaned (the source ended or the checkpoint timed out)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox checkpoint starts (per hour)",
+      "id": 31,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 95
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_checkpoint_starts_total[1h])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261218142233 §8: sessions started from a sandbox checkpoint by how they found its capture: node (the capture's node), warm (a node that lately started the same checkpoint), remote (another node, from the shared store) or cold. Warm against remote shows how often warm placement pays."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox writers waiting on an older volume version",
+      "id": 30,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 103
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "max(sandbox_sessions_volume_behind{job=\"agentd\"})",
+          "legendFormat": "paused writers refused",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(increase(sandbox_resume_refusals_total[1h])) by (code)",
+          "legendFormat": "agentd refusals/h {{code}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261209094558 amendment 1: paused writers whose resume is refused with sandbox_volume_version_behind (their pause node has been gone for 30 min), and resumes agentd refused at claim time. Runbook FaasSandboxSessionsVolumeBehind."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox tool publishes (per hour)",
+      "id": 32,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 103
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_tool_publishes_total{job=\"apid\"}[1h])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261218142233: sandbox tool versions that finished publishing, by outcome: ready, or the error code. source_checkpoint_failed and example_failed are usually the publisher's; clean_boot_failed, ready_checkpoint_failed, publish_timeout, start_failed and dispatch_failed (an example we could not run) are ours; plan_limit is the owner's own limit. Runbook FaasSandboxToolsFailing."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox tool calls (per hour)",
+      "id": 33,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 111
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_tool_calls_total{job=\"apid\"}[1h])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(increase(sandbox_tool_worker_errors_total{job=\"apid\"}[1h])) by (worker)",
+          "legendFormat": "worker errors: {{worker}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261218142233: finished sandbox tool calls by outcome. tool_error is the tool's own failure; start_failed, dispatch_failed, call_timeout and files_failed are the platform's; plan_limit is the owner's own limit. Worker errors are steps that failed and are retried. Runbook FaasSandboxToolsFailing."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox tool times (p50 and p95 seconds)",
+      "id": 34,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 111
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sandbox_tool_publish_seconds_bucket[1h])) by (le))",
+          "legendFormat": "publish p95",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.5, sum(rate(sandbox_tool_call_seconds_bucket[1h])) by (le))",
+          "legendFormat": "call p50",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sandbox_tool_call_seconds_bucket[1h])) by (le))",
+          "legendFormat": "call p95",
+          "refId": "C"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sandbox_tool_call_queue_seconds_bucket[1h])) by (le))",
+          "legendFormat": "call wait for a worker p95",
+          "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261218142233: publish to ready version, call to result (succeeded calls), and how long a call waited for one of apid's call workers to start its session. A rising wait means the workers are busy."
     }
   ]
 }

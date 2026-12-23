@@ -58,3 +58,32 @@ func TestObjectStorageHeadroomReportsPlacementPools(t *testing.T) {
 		t.Fatalf("full regions = %#v, error %v", full, err)
 	}
 }
+
+// adr: 20261220081023
+func TestObjectStorageHeadroomReportsTheVersionedPool(t *testing.T) {
+	backend := func(id, versioning string, limit int64) objectstorage.BackendConfig {
+		return objectstorage.BackendConfig{ID: id, Region: "us-east-1", Driver: "s3", Namespace: "project",
+			Endpoint: "https://s3.example.test", S3Region: "us-east-1", AccessKeyEnv: "KEY", SecretKeyEnv: "SECRET", Versioning: versioning, MaxBuckets: limit}
+	}
+	registry, err := objectstorage.NewRegistry(objectstorage.Config{
+		DefaultRegion:  "us-east-1",
+		Defaults:       map[string]string{"us-east-1": "ovh"},
+		VersionedPools: map[string][]string{"us-east-1": {"ovh-versioned"}},
+		Backends:       []objectstorage.BackendConfig{backend("ovh", objectstorage.BackendVersioningUnsupported, 750), backend("ovh-versioned", objectstorage.BackendVersioningAlways, 200)},
+	}, func(string) string { return "value" }, map[string]objectstorage.Factory{"s3": objectstorage.NewS3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := readObjectStorageHeadroom(t.Context(), registry, bucketCounts{"ovh": {Buckets: 17}, "ovh-versioned": {Buckets: 200}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, versioned, zero, left := int64(750), int64(200), int64(0), int64(733)
+	want := []objectStorageHeadroom{
+		{Region: "us-east-1", Backends: []objectBackendHeadroom{{ID: "ovh", Used: 17, Limit: &plain, Remaining: &left}}},
+		{Region: "us-east-1", Pool: "versioned", Full: true, Backends: []objectBackendHeadroom{{ID: "ovh-versioned", Used: 200, Limit: &versioned, Remaining: &zero}}},
+	}
+	if !reflect.DeepEqual(report, want) {
+		t.Fatalf("headroom = %#v, want %#v", report, want)
+	}
+}

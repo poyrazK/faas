@@ -64,6 +64,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Problem.from_dict(response.json())
 
@@ -107,6 +112,7 @@ def sync_detailed(
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
+    Two live cohorts use a single range and cutoff.
 
     Args:
         slug (str):
@@ -145,6 +151,7 @@ def sync(
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
+    Two live cohorts use a single range and cutoff.
 
     Args:
         slug (str):
@@ -178,6 +185,7 @@ async def asyncio_detailed(
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
+    Two live cohorts use a single range and cutoff.
 
     Args:
         slug (str):
@@ -214,6 +222,7 @@ async def asyncio(
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
+    Two live cohorts use a single range and cutoff.
 
     Args:
         slug (str):

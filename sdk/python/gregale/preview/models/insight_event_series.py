@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -13,6 +13,8 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.insight_event_point import InsightEventPoint
+    from ..models.insight_event_property_series import InsightEventPropertySeries
+    from ..models.insight_trend_cohort import InsightTrendCohort
 
 
 T = TypeVar("T", bound="InsightEventSeries")
@@ -29,6 +31,12 @@ class InsightEventSeries:
     until: datetime.datetime
     points: list[InsightEventPoint]
     by: str | Unset = UNSET
+    property_keys: list[str] | Unset = UNSET
+    property_series: list[InsightEventPropertySeries] | Unset = UNSET
+    """Literal property value series. The points field still counts all matching events and distinct units
+    independently."""
+    cohort: InsightTrendCohort | Unset = UNSET
+    """Materialized live cohort membership used by the report."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -49,6 +57,21 @@ class InsightEventSeries:
 
         by = self.by
 
+        property_keys: list[str] | Unset = UNSET
+        if not isinstance(self.property_keys, Unset):
+            property_keys = self.property_keys
+
+        property_series: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.property_series, Unset):
+            property_series = []
+            for property_series_item_data in self.property_series:
+                property_series_item = property_series_item_data.to_dict()
+                property_series.append(property_series_item)
+
+        cohort: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.cohort, Unset):
+            cohort = self.cohort.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -63,12 +86,20 @@ class InsightEventSeries:
         )
         if by is not UNSET:
             field_dict["by"] = by
+        if property_keys is not UNSET:
+            field_dict["property_keys"] = property_keys
+        if property_series is not UNSET:
+            field_dict["property_series"] = property_series
+        if cohort is not UNSET:
+            field_dict["cohort"] = cohort
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.insight_event_point import InsightEventPoint
+        from ..models.insight_event_property_series import InsightEventPropertySeries
+        from ..models.insight_trend_cohort import InsightTrendCohort
 
         d = dict(src_dict)
         event = d.pop("event")
@@ -90,6 +121,24 @@ class InsightEventSeries:
 
         by = d.pop("by", UNSET)
 
+        property_keys = cast(list[str], d.pop("property_keys", UNSET))
+
+        _property_series = d.pop("property_series", UNSET)
+        property_series: list[InsightEventPropertySeries] | Unset = UNSET
+        if _property_series is not UNSET:
+            property_series = []
+            for property_series_item_data in _property_series:
+                property_series_item = InsightEventPropertySeries.from_dict(property_series_item_data)
+
+                property_series.append(property_series_item)
+
+        _cohort = d.pop("cohort", UNSET)
+        cohort: InsightTrendCohort | Unset
+        if isinstance(_cohort, Unset):
+            cohort = UNSET
+        else:
+            cohort = InsightTrendCohort.from_dict(_cohort)
+
         insight_event_series = cls(
             event=event,
             unit=unit,
@@ -98,6 +147,9 @@ class InsightEventSeries:
             until=until,
             points=points,
             by=by,
+            property_keys=property_keys,
+            property_series=property_series,
+            cohort=cohort,
         )
 
         insight_event_series.additional_properties = d

@@ -299,7 +299,16 @@ func (j *nativeHostHelperJournal) launch(ctx context.Context, expected nativeLau
 	}
 	// An unfinished command may still produce effects. Do not layer another
 	// policy or cleanup operation over uncertain retirement.
-	if err := j.requireRemoved(owner); err != nil {
+	// This launch holds the original VM lock through descriptor handoff.
+	// Use one validated set of helper frames for all three checks.
+	helpers, err := j.records(owner)
+	if err != nil {
+		return record, false, err
+	}
+	if err := checkNativeHelperRetirement(helpers); err != nil {
+		return record, false, err
+	}
+	if err := j.checkGroupsRemoved(helpers); err != nil {
 		return record, false, err
 	}
 	loops := nativeLoopMountJournal{owner: j.owner, backend: j.owner.loopMounts}
@@ -320,14 +329,15 @@ func (j *nativeHostHelperJournal) launch(ctx context.Context, expected nativeLau
 		return record, false, errors.New("native snapshot handoff: held physical and output owners required")
 	}
 	tun := nativeTunBindJournal{owner: j.owner, backend: j.owner.tunBinds}
-	if err := tun.require(owner, owner.Revoked); err != nil {
+	binding, err := tun.checkedBinding(owner, owner.Revoked)
+	if err != nil {
 		return record, false, err
 	}
 	var deviceInputs nativeJailDeviceInputs
 	var snapshotInputs *nativeSnapshotOutputInputs
 	if deviceCommand {
 		prepareStart := time.Now()
-		deviceInputs, err = j.prepareDeviceInputs(ctx, owner)
+		deviceInputs, err = j.prepareDeviceInputs(ctx, owner, helpers, binding)
 		j.deviceTimings.notePrepare(prepareStart, deviceInputs)
 		if deviceInputs != nil {
 			defer func() { err = errors.Join(err, deviceInputs.Close()) }()
@@ -429,8 +439,14 @@ func (j *nativeHostHelperJournal) launch(ctx context.Context, expected nativeLau
 	if err := ctx.Err(); err != nil {
 		return record, false, err
 	}
+	if j.deviceTimings != nil {
+		j.deviceTimings.startCall = time.Now()
+	}
 	if err := cmd.Start(); err != nil {
 		return record, false, err
+	}
+	if j.deviceTimings != nil {
+		j.deviceTimings.startDone = time.Now()
 	}
 	started = true
 	if err := reader.Close(); err != nil {
@@ -465,6 +481,9 @@ func (j *nativeHostHelperJournal) launch(ctx context.Context, expected nativeLau
 	}
 	if _, err := writer.Write([]byte{1}); err != nil {
 		return record, true, fmt.Errorf("native helper: release execution gate: %w", err)
+	}
+	if j.deviceTimings != nil {
+		j.deviceTimings.gateReleased = time.Now()
 	}
 	return record, true, nil
 }
@@ -548,6 +567,10 @@ func (j *nativeHostHelperJournal) requireRetired(owner nativeLaunchRecord) error
 	if err != nil {
 		return err
 	}
+	return checkNativeHelperRetirement(records)
+}
+
+func checkNativeHelperRetirement(records []nativeHostHelperRecord) error {
 	for _, record := range records {
 		if !record.Launch.Revoked || !record.Launch.ExitConfirmed || !record.Launch.ResourcesRemoved {
 			return errors.New("native helper: command retirement remains uncertain")
@@ -564,6 +587,10 @@ func (j *nativeHostHelperJournal) requireRemoved(owner nativeLaunchRecord) error
 	if err != nil {
 		return err
 	}
+	return j.checkGroupsRemoved(records)
+}
+
+func (j *nativeHostHelperJournal) checkGroupsRemoved(records []nativeHostHelperRecord) error {
 	for _, record := range records {
 		if j.groups == nil {
 			return errors.New("native helper: kernel resource proof is unavailable")
@@ -689,6 +716,9 @@ func (j *nativeHostHelperJournal) run(ctx context.Context, owner nativeLaunchRec
 	if started && launchErr == nil {
 		select {
 		case waitErr = <-done:
+			if j.deviceTimings != nil {
+				j.deviceTimings.waitDone = time.Now()
+			}
 			done = nil
 		case <-ctx.Done():
 			waitErr = ctx.Err()

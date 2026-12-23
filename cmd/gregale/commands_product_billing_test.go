@@ -27,10 +27,13 @@ func TestProductBillingCommandContract(t *testing.T) {
 		{"finalize", []string{"--review-hash", hash}, "POST", "statements/finalize", map[string]any{"tenant_id": tenant, "period": "2026-09", "expected_review_hash": hash}},
 		{"waive", []string{"--operation", operation, "--reason", "lost exporter outcome"}, "POST", "receipts/" + operation + "/waive", map[string]any{"tenant_id": tenant, "reason": "lost exporter outcome"}},
 		{"credit", []string{"--id", credit, "--operation", operation, "--amount-millicents", "5000", "--reason", "service credit"}, "POST", "credits", map[string]any{"id": credit, "tenant_id": tenant, "operation_id": operation, "amount_millicents": json.Number("5000"), "reason": "service credit"}},
+		{"credit", []string{"--id", credit, "--fee", "--amount-millicents", "290000", "--reason", "goodwill"}, "POST", "credits", map[string]any{"id": credit, "tenant_id": tenant, "target": "fee", "amount_millicents": json.Number("290000"), "reason": "goodwill"}},
 		{"handoff", []string{"--document", document, "--invoice-id", "invoice 1/owner"}, "POST", "documents/" + document + "/handoff", map[string]any{"tenant_id": tenant, "external_invoice_id": "invoice 1/owner"}},
 		{"handoff-status", []string{"--document", document}, "GET", "documents/" + document + "/handoff", nil},
 		{"export", []string{"--document", document, "--provider", "paddle", "--customer", "ctm_01acme"}, "POST", "documents/" + document + "/invoice", map[string]any{"tenant_id": tenant, "provider": "paddle", "customer": "ctm_01acme"}},
 		{"export-status", []string{"--document", document}, "GET", "documents/" + document + "/invoice", nil},
+		{"export-credit", []string{"--document", document}, "POST", "documents/" + document + "/credit-note", map[string]any{"tenant_id": tenant}},
+		{"export-credit-status", []string{"--document", document}, "GET", "documents/" + document + "/credit-note", nil},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
 			calls := 0
@@ -71,7 +74,8 @@ func TestProductBillingCommandContract(t *testing.T) {
 		})
 	}
 	for _, flags := range [][]string{{"finalize"}, {"credit", "--id", credit, "--operation", operation, "--amount-millicents", "-1", "--reason", "credit"}, {"credit", "--operation", operation, "--amount-millicents", "5000", "--reason", "credit"}, {"waive", "--operation", operation}, {"handoff", "--document", document},
-		{"export", "--document", document}, {"export", "--document", document, "--provider", "chargebee"}, {"export", "--provider", "stripe"}} {
+		{"export", "--document", document}, {"export", "--document", document, "--provider", "chargebee"}, {"export", "--provider", "stripe"}, {"export-credit"}, {"export-credit-status"},
+		{"credit", "--id", credit, "--fee", "--operation", operation, "--amount-millicents", "1", "--reason", "x"}} {
 		args := append([]string{"statements", flags[0], "--app", "exports", "--tenant", tenant}, flags[1:]...)
 		if _, err := main.ParseProductCommand(args); err == nil {
 			t.Errorf("accepted unsafe billing command: %q", args)

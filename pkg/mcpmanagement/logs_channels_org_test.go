@@ -3,6 +3,7 @@ package mcpmanagement
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,10 +17,12 @@ import (
 // operation fixture.
 type logsFixture struct {
 	*operationFixture
-	lmu        sync.Mutex
-	logQueries []string
-	tests      int
-	orgReads   []string
+	lmu            sync.Mutex
+	logQueries     []string
+	tests          int
+	orgReads       []string
+	drain          api.AppLogDrainResponse
+	afterAnalytics api.AppLogDrainResponse
 }
 
 func newLogsFixture(t *testing.T, org string) (*management, *logsFixture) {
@@ -46,6 +49,13 @@ func (f *logsFixture) serve(w http.ResponseWriter, r *http.Request) {
 		encode(api.LogEventsResponse{})
 	case path == "/v1/apps/alpha/log-drains":
 		encode([]api.AppLogDrainResponse{{ID: "d-1", AppID: appID, Kind: "http", TargetURL: "https://logs.example.com/ingest?api_key=SECRET", Enabled: true}})
+	case path == "/v1/apps/alpha/log-drains/d-1":
+		encode(f.drain)
+	case path == "/v1/apps/alpha/log-drains/d-1/health":
+		encode(api.AppLogDrainHealthResponse{LogDrainID: "d-1"})
+	case path == "/v1/apps/alpha/log-drains/d-1/analytics":
+		f.drain = f.afterAnalytics
+		encode(api.AppLogDrainAnalyticsResponse{LogDrainID: "d-1", Window: "24h"})
 	case path == "/v1/apps/alpha/log-drains/d-other":
 		encode(api.AppLogDrainResponse{ID: "d-other", AppID: "another-app"})
 	case path == "/v1/notification-channels":
@@ -72,19 +82,21 @@ func (f *logsFixture) serve(w http.ResponseWriter, r *http.Request) {
 
 func TestLogSearchBoundsFilters(t *testing.T) {
 	m, f := newLogsFixture(t, "")
-	if _, err := m.searchLogs(t.Context(), logSearchArgs{App: "alpha", Level: "error", Status: "5xx", Query: "timeout"}); err != nil {
+	if _, err := m.searchLogs(t.Context(), logSearchArgs{logFilterArgs: logFilterArgs{App: "alpha", Level: "error", Status: "5xx", Query: "timeout"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.logQueries) != 1 || !strings.Contains(f.logQueries[0], "since=1h") || !strings.Contains(f.logQueries[0], "q=timeout") {
 		t.Fatalf("queries = %v", f.logQueries)
 	}
-	for _, a := range []logSearchArgs{{App: "alpha", Query: "a\nb"}, {App: "alpha", Query: strings.Repeat("x", 257)}, {App: "alpha", Limit: 101}} {
+	for _, a := range []logSearchArgs{
+		{logFilterArgs: logFilterArgs{App: "alpha", Query: "a\nb"}},
+		{logFilterArgs: logFilterArgs{App: "alpha", Query: strings.Repeat("x", 257)}},
+		{logFilterArgs: logFilterArgs{App: "alpha"}, Limit: 101},
+		{logFilterArgs: logFilterArgs{App: "alpha"}, Cursor: "a\nb"},
+	} {
 		if _, err := m.searchLogs(t.Context(), a); err == nil {
 			t.Errorf("accepted %+v", a)
 		}
-	}
-	if _, err := m.getLogFacets(t.Context(), logSearchArgs{App: "alpha", Cursor: "c"}); err == nil {
-		t.Fatal("facets accepted a cursor")
 	}
 }
 
@@ -105,6 +117,43 @@ func TestDestinationsHideCredentials(t *testing.T) {
 	}
 	if _, err := m.getLogDrainHealth(t.Context(), logDrainArgs{App: "alpha", Drain: "d-other"}); err == nil {
 		t.Fatal("another app's drain accepted")
+	}
+}
+
+func TestLogDrainHealthRechecksAfterAnalytics(t *testing.T) {
+	m, f := newLogsFixture(t, "")
+	enabled := true
+	args := logDrainArgs{App: "alpha", Drain: "d-1", ExpectedEnabled: &enabled, ExpectedDestination: "https://logs.example.com"}
+	for _, tc := range []struct {
+		name   string
+		change func(*api.AppLogDrainResponse)
+	}{
+		{"unchanged", nil},
+		{"destination", func(d *api.AppLogDrainResponse) { d.TargetURL = "https://other.example.com/SECRET" }},
+		{"same host", func(d *api.AppLogDrainResponse) { d.TargetURL = "https://logs.example.com/SECRET" }},
+		{"disabled", func(d *api.AppLogDrainResponse) { d.Enabled = false }},
+		{"app", func(d *api.AppLogDrainResponse) { d.AppID = "other" }},
+		{"drain", func(d *api.AppLogDrainResponse) { d.ID = "other" }},
+		{"revision", func(d *api.AppLogDrainResponse) { d.UpdatedAt = "2026-12-17T12:01:00Z" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.lmu.Lock()
+			f.drain = api.AppLogDrainResponse{ID: "d-1", AppID: f.base.app.ID, TargetURL: "https://logs.example.com/ingest", Enabled: true, UpdatedAt: "2026-12-17T12:00:00Z"}
+			f.afterAnalytics = f.drain
+			if tc.change != nil {
+				tc.change(&f.afterAnalytics)
+			}
+			f.lmu.Unlock()
+			out, err := m.getLogDrainHealth(t.Context(), args)
+			var e *inputError
+			if tc.change == nil {
+				if out == nil || err != nil {
+					t.Fatalf("stable drain: %v", err)
+				}
+			} else if !errors.As(err, &e) || e.code != "log_drain_changed" || strings.Contains(e.message, "SECRET") || out != nil {
+				t.Fatalf("expected a safe drain change error without metrics, got %v", err)
+			}
+		})
 	}
 }
 
@@ -143,5 +192,20 @@ func TestOrgMembersStayInTheConnectionsOrg(t *testing.T) {
 	}
 	if len(f.orgReads) != 2 {
 		t.Fatalf("personal reads = %v", f.orgReads)
+	}
+}
+
+// A personal connection's key cannot read a company organization
+// (ADR-20261129100000 amendment 1); the agent is told why instead of getting
+// apid's raw 403. Other refusals pass through.
+func TestPersonalConnectionRefusedExplainsTheBoundKey(t *testing.T) {
+	bound := &api.APIError{Problem: api.Problem{Status: http.StatusForbidden, Code: api.CodeOrgRoleForbidden,
+		Detail: "this API key is bound to another application or organization; sign in with `gregale login`, or use a key minted in this organization"}}
+	if err := personalConnectionRefused(bound, "acme"); err == nil || !strings.Contains(err.Error(), "key minted in acme") {
+		t.Fatalf("bound-key refusal = %v", err)
+	}
+	role := &api.APIError{Problem: api.Problem{Status: http.StatusForbidden, Code: api.CodeOrgRoleForbidden, Detail: "your role does not allow x"}}
+	if err := personalConnectionRefused(role, "acme"); !errors.Is(err, role) {
+		t.Fatalf("role refusal = %v, want it unchanged", err)
 	}
 }

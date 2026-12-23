@@ -21,7 +21,7 @@ func checkPostgresBackupScheduleFirstRun(ctx context.Context, client *api.Client
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
-		status, err = readPostgresBackupWithRetry(ctx, interval, read)
+		status, err = readPostgresOperationWithRetry(ctx, interval, read)
 	} else {
 		status, err = read(ctx)
 	}

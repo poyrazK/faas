@@ -755,6 +755,9 @@ func (b *callCountingBuilder) BuildBase(ctx context.Context, in rootfs.BaseBuild
 		// Mimic BuildBase's behaviour: produce a (small) placeholder and
 		// Put it to the storage key so the storage backend's byte stream
 		// is non-empty (skipping the empty-byte rejection in LocalStorageBackend).
+		if err := beforeBasePublish(ctx, in); err != nil {
+			return rootfs.BaseBuildResult{}, err
+		}
 		_ = in.Storage.Put(ctx, in.StorageKey, bytes.NewReader([]byte("fake ext4")))
 	}
 	return rootfs.BaseBuildResult{ImageKey: in.StorageKey}, nil
@@ -775,6 +778,9 @@ func (b *callCountingBuilder) BuildBaseFromStaging(ctx context.Context, staging 
 	b.fromStagingCalls++
 	b.fromStagingArgs = append(b.fromStagingArgs, staging)
 	if in.Storage != nil && in.StorageKey != "" {
+		if err := beforeBasePublish(ctx, in); err != nil {
+			return rootfs.BaseBuildResult{}, err
+		}
 		_ = in.Storage.Put(ctx, in.StorageKey, bytes.NewReader([]byte("fake ext4 parent-ref")))
 	}
 	return rootfs.BaseBuildResult{ImageKey: in.StorageKey}, nil

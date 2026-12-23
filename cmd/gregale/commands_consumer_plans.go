@@ -93,6 +93,12 @@ func updatePlanLimits(ctx context.Context, client *Client, slug string, f consum
 		if limits := applyRouteLimitEdits(plan.RouteLimits, edits); limits != nil {
 			req.RouteLimits = &limits
 		}
+		if f.members != 0 {
+			if f.members < 1 || f.members > api.ConsumerTeamMembersMax {
+				return nil, fmt.Errorf("--members must be 1 to %d", api.ConsumerTeamMembersMax)
+			}
+			req.MaxMembers = &f.members
+		}
 		return client.UpdateAPIConsumerPlanLimits(ctx, slug, plan.ID, req)
 	}
 	return nil, fmt.Errorf("no consumer plan named %q", f.plan)

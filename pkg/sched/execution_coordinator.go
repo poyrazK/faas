@@ -146,6 +146,7 @@ type ExecutionCoordinator struct {
 	fairMu           sync.Mutex
 	fairCursor       string
 	fairClassCursors map[api.ExecutionClass]string
+	admitter         ExecutionAdmitter
 }
 
 // ExecutionClaimRequestResolver supplies the trusted machine envelope for a
@@ -246,6 +247,7 @@ func (c *ExecutionCoordinator) Run(ctx context.Context) error {
 	}
 	c.observeQueuePressure(ctx)
 
+	turn, extendedTurn := newClaimTurn(), newClaimTurn()
 	var workers sync.WaitGroup
 	workers.Add(c.config.MaxConcurrent + c.config.ExtendedConcurrent + 1)
 	for i := 0; i < c.config.MaxConcurrent; i++ {
@@ -255,11 +257,11 @@ func (c *ExecutionCoordinator) Run(ctx context.Context) error {
 			if c.config.ExtendedConcurrent > 0 {
 				class = api.ExecutionClassStandard
 			}
-			c.runWorker(ctx, class)
+			c.runWorker(ctx, class, turn)
 		}()
 	}
 	for i := 0; i < c.config.ExtendedConcurrent; i++ {
-		go func() { defer workers.Done(); c.runWorker(ctx, api.ExecutionClassExtended) }()
+		go func() { defer workers.Done(); c.runWorker(ctx, api.ExecutionClassExtended, extendedTurn) }()
 	}
 	go func() {
 		defer workers.Done()
@@ -279,17 +281,27 @@ func (c *ExecutionCoordinator) processNextForClass(ctx context.Context, class ap
 	if c == nil || c.store == nil || c.backend == nil {
 		return false, ErrExecutionCoordinatorNotWired
 	}
-	claim, err := c.claimNextForClass(ctx, class)
-	if errors.Is(err, state.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("sched: claim execution: %w", err)
-	}
-	if claim.LeaseToken == nil || *claim.LeaseToken == "" {
-		return true, fmt.Errorf("sched: claimed execution %s without lease token", claim.ID)
+	claim, claimed, err := c.claimForClass(ctx, class)
+	if err != nil || !claimed {
+		return claimed, err
 	}
 	return true, c.processClaim(ctx, claim)
+}
+
+// claimForClass claims the next queued run; false without an error means the
+// queue has none.
+func (c *ExecutionCoordinator) claimForClass(ctx context.Context, class api.ExecutionClass) (state.ExecutionClaim, bool, error) {
+	claim, err := c.claimNextForClass(ctx, class)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.ExecutionClaim{}, false, nil
+	}
+	if err != nil {
+		return state.ExecutionClaim{}, false, fmt.Errorf("sched: claim execution: %w", err)
+	}
+	if claim.LeaseToken == nil || *claim.LeaseToken == "" {
+		return state.ExecutionClaim{}, true, fmt.Errorf("sched: claimed execution %s without lease token", claim.ID)
+	}
+	return claim, true, nil
 }
 
 // claimNextForClass spreads concurrent workers across accounts when the durable store
@@ -487,6 +499,21 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 			"restore_failed", "execution environment could not be prepared",
 		), c.now().UTC())
 	}
+	release, admitErr := c.admitExecution(workCtx, request)
+	if admitErr != nil {
+		c.observeExecutionPhase(claim.Runtime, "restore", restoreStarted)
+		c.recordExecutionFailure(claim.Runtime, "restore")
+		signal := stopLeaseMonitor()
+		if handled, err := c.finishInterrupted(parent, workCtx, claim, signal); handled {
+			return err
+		}
+		c.log.Warn("schedd: execution admission failed", "execution_id", claim.ID, "error_class", executionErrorClass(admitErr))
+		return c.complete(parent, claim, executionFailure(
+			"restore_failed", "execution environment could not be prepared",
+		), c.now().UTC())
+	}
+	defer release()
+	restoreStarted = c.now()
 	session, restoreErr := c.backend.Restore(workCtx, request)
 	c.observeExecutionPhase(claim.Runtime, "restore", restoreStarted)
 	if restoreErr != nil || session == nil {
@@ -503,9 +530,11 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 			"restore_failed", "execution environment could not be prepared",
 		), c.now().UTC())
 	}
+	startPath := executionStartPath(request)
+	c.observeExecutionRestore(claim.Runtime, startPath, restoreStarted)
 
 	markAt := c.now().UTC()
-	_, markErr := c.store.MarkExecutionRunning(parent, claim.ID, *claim.LeaseToken, markAt)
+	_, markErr := c.store.MarkExecutionRunningVia(parent, claim.ID, *claim.LeaseToken, startPath, markAt)
 	if markErr != nil {
 		destroyErr := c.destroy(parent, claim.ID, claim.Runtime, session)
 		signal := stopLeaseMonitor()
@@ -737,21 +766,6 @@ func stringPointer(value string) *string {
 	return &copy
 }
 
-func (c *ExecutionCoordinator) runWorker(ctx context.Context, class api.ExecutionClass) {
-	for ctx.Err() == nil {
-		processed, err := c.processNextForClass(ctx, class)
-		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, state.ErrExecutionLeaseLost) {
-			c.log.Warn("schedd: execution worker failed", "error_class", executionErrorClass(err))
-		}
-		if processed && err == nil {
-			continue
-		}
-		if !waitExecutionInterval(ctx, c.config.PollInterval) {
-			return
-		}
-	}
-}
-
 func (c *ExecutionCoordinator) runSweeper(ctx context.Context) {
 	ticker := time.NewTicker(c.config.SweepInterval)
 	defer ticker.Stop()
@@ -786,6 +800,24 @@ func (c *ExecutionCoordinator) observeExecutionPhase(runtime api.ExecutionRuntim
 	c.metrics.ObserveExecutionPhase(string(runtime), phase, c.now().Sub(started))
 }
 
+// executionStartPath is the start path a restore request takes: the claim
+// resolver attaches a template snapshot, or none for a cold boot. The Run
+// records it (ADR-171 amendment 6) and the restore histogram is labelled by it.
+func executionStartPath(request ExecutionRestoreRequest) api.ExecutionStartPath {
+	if request.Snapshot.StorageKey != "" {
+		return api.ExecutionStartPathTemplate
+	}
+	return api.ExecutionStartPathColdBoot
+}
+
+// observeExecutionRestore records which start path a successful restore took.
+func (c *ExecutionCoordinator) observeExecutionRestore(runtime api.ExecutionRuntime, path api.ExecutionStartPath, started time.Time) {
+	if c == nil || c.metrics == nil {
+		return
+	}
+	c.metrics.ObserveExecutionRestore(string(runtime), string(path), c.now().Sub(started))
+}
+
 func (c *ExecutionCoordinator) recordExecutionFailure(runtime api.ExecutionRuntime, reason string) {
 	if c == nil || c.metrics == nil {
 		return
@@ -817,6 +849,8 @@ func executionErrorClass(err error) string {
 		return "timeout"
 	case errors.Is(err, state.ErrExecutionLeaseLost):
 		return "lease_lost"
+	case errors.Is(err, ErrExecutionRuntimeArtifactsUnavailable):
+		return "artifacts_unavailable"
 	default:
 		return "internal"
 	}

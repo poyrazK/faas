@@ -33,19 +33,19 @@ func environmentBranchVisible() bool {
 	return false
 }
 
-// Branches are dark: the CLI hides `environment branch` from discovery and
-// dispatch until FAAS_ENVIRONMENT_BRANCHES_ENABLED is set.
-func TestEnvironmentBranchCLIHiddenUntilEnabled(t *testing.T) {
-	t.Setenv("FAAS_ENVIRONMENT_BRANCHES_ENABLED", "")
+// Branches are in beta: the CLI shows `environment branch` by default, and
+// FAAS_ENVIRONMENT_BRANCHES_ENABLED=0 hides it from discovery and dispatch.
+func TestEnvironmentBranchCLIShownUnlessSwitchedOff(t *testing.T) {
+	t.Setenv("FAAS_ENVIRONMENT_BRANCHES_ENABLED", "0")
 	if environmentBranchVisible() {
 		t.Fatal("hidden environment branch surfaced")
 	}
 	if code := main.CmdProjectsEnvironments([]string{"branch", "shop", "pr-1"}); code == 0 {
 		t.Fatal("hidden environment branch dispatched")
 	}
-	t.Setenv("FAAS_ENVIRONMENT_BRANCHES_ENABLED", "1")
+	t.Setenv("FAAS_ENVIRONMENT_BRANCHES_ENABLED", "")
 	if !environmentBranchVisible() {
-		t.Fatal("enabled environment branch hidden")
+		t.Fatal("released environment branch hidden")
 	}
 }
 

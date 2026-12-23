@@ -47,9 +47,10 @@ type Host interface {
 	FinalizeTenantStatement(ctx context.Context, acct state.Account, tenantID, statementID string) (state.PlatformTenantStatement, *api.Problem)
 	ExportTenantStatement(ctx context.Context, acct state.Account, tenant state.PlatformTenant, statement state.PlatformTenantStatement, provider string) (state.StatementInvoiceExport, *api.Problem)
 
-	// ProductControlEnabled reports FAAS_PRODUCT_CONTROL_ENABLED; runs bill
-	// Product Control customers only while it is on (ADR-20261018212918).
-	ProductControlEnabled() bool
+	// ProductControlEnabled reports whether Product Control is released to
+	// an account (the product_control platform flag, ADR-20261215133653);
+	// runs bill its customers only while it is (ADR-20261018212918).
+	ProductControlEnabled(accountID string) bool
 	FinalizeProductStatement(ctx context.Context, acct state.Account, scope state.ProductBillingScope, reviewHash string) (api.ProductBillingDocument, *api.Problem)
 	ExportProductStatement(ctx context.Context, acct state.Account, scope state.ProductBillingScope, documentID, provider string) (api.StatementInvoiceExportResponse, *api.Problem)
 	// SendEmail sends a plain-text notification (ADR-1504); messageID is the
@@ -141,8 +142,8 @@ func runOptions(sources []string, finalize *bool, export string, holdOnGaps *boo
 
 // requireProductControl rejects the product_customers source while Product
 // Control is disabled (ADR-20261018212918).
-func (s *Service) requireProductControl(opts state.BillingRunOptions) *api.Problem {
-	if opts.Includes(state.BillingRunSourceProductCustomers) && !s.Host.ProductControlEnabled() {
+func (s *Service) requireProductControl(acct state.Account, opts state.BillingRunOptions) *api.Problem {
+	if opts.Includes(state.BillingRunSourceProductCustomers) && !s.Host.ProductControlEnabled(acct.ID) {
 		return validationProblem("Product Control is disabled", "the product_customers source needs Product Control to be enabled")
 	}
 	return nil
@@ -198,7 +199,7 @@ func (s *Service) requestedRun(ctx context.Context, acct state.Account, req api.
 	if problem != nil {
 		return state.BillingRun{}, problem
 	}
-	if problem := s.requireProductControl(opts); problem != nil {
+	if problem := s.requireProductControl(acct, opts); problem != nil {
 		return state.BillingRun{}, problem
 	}
 	if problem := s.requireExportTarget(ctx, acct, opts); problem != nil {

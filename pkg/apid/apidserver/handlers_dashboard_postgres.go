@@ -49,7 +49,7 @@ func (s *server) renderManagedPostgres(w http.ResponseWriter, r *http.Request, l
 					}
 				}
 			}
-			attachDashboardDatabasePlanExcess(data.Databases, s.managedPostgresPlanExcess(databases, acct.Plan))
+			attachDashboardDatabasePlanExcess(data.Databases, s.managedPostgresPlanExcess(ctx, acct, databases))
 			attachDashboardDatabaseLabels(data.Databases, s.dashboardResourceLabels(r, acct, state.LabelKindDatabase, dashboardDatabaseIDs(data.Databases)))
 			s.attachManagedPostgresBindings(r, log, acct.ID, &data)
 		}

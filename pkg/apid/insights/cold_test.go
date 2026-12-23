@@ -70,6 +70,8 @@ func TestSeriesReadsArchivedDaySummaries(t *testing.T) {
 
 	for name, q := range map[string]insights.SeriesQuery{
 		"hourly":    {Interval: "hour", Range: insights.Range{From: hot.Add(-time.Hour), Until: hot.Add(time.Hour)}},
+		"weekly":    {Interval: "week", Range: rng},
+		"property":  {Property: "plan", Range: rng},
 		"breakdown": {By: "property:plan", Range: rng},
 		"filter":    {Where: map[string]string{"plan": "pro"}, Range: rng},
 	} {

@@ -22,6 +22,8 @@ type dataAPIMCPOptions struct {
 	readOnly bool
 }
 
+// validate checks the options. A scope other than the default names a stage
+// environment, which keeps its own key (ADR-590 amendment 2026-12-18).
 func (o dataAPIMCPOptions) validate(scope string) error {
 	if !dataAPIDiagnosticAllowed(o.mode, "", "on", "off") {
 		return errors.New("--mcp takes on or off")
@@ -29,8 +31,8 @@ func (o dataAPIMCPOptions) validate(scope string) error {
 	if o.mode != "on" && (o.subject != "" || o.readOnly) {
 		return errors.New("--mcp-subject and --mcp-read-only need --mcp on")
 	}
-	if o.mode != "" && scope != api.DefaultEnvScope {
-		return errors.New("MCP data tools follow the app's platform URL; configure them on the default scope")
+	if o.mode != "" && scope == api.PreviewEnvScope {
+		return errors.New("MCP data tools do not run on PR previews; configure them on the default scope or a stage environment")
 	}
 	return api.ValidateDataAPIMCPSubject(o.subject)
 }
@@ -43,7 +45,7 @@ func (o dataAPIMCPOptions) validate(scope string) error {
 // the index inventory. A refused hand-off leaves apid holding a key whose
 // hash is gone, so MCP is turned off entirely rather than left broken.
 // Off: apid forgets the key before the slot is cleared.
-func configureDataAPIMCP(ctx context.Context, client *api.Client, app string, o dataAPIMCPOptions, receipt *dataAPIConfigureReceipt) error {
+func configureDataAPIMCP(ctx context.Context, client *api.Client, app, scope string, o dataAPIMCPOptions, receipt *dataAPIConfigureReceipt) error {
 	permissionsKey := dataAPIServerKeyPermissionsKey(api.DataAPIMCPServerKeySlot)
 	switch o.mode {
 	case "on":
@@ -51,36 +53,36 @@ func configureDataAPIMCP(ctx context.Context, client *api.Client, app string, o 
 		if err != nil {
 			return fmt.Errorf("generate the MCP key: %w", err)
 		}
-		if err = unsetDataAPISetting(ctx, client, app, permissionsKey, api.DefaultEnvScope); err != nil {
+		if err = unsetDataAPISetting(ctx, client, app, permissionsKey, scope); err != nil {
 			return fmt.Errorf("clear the MCP key permissions: %w", err)
 		}
-		if err = client.SetSecretWithScope(ctx, app, dataAPIMCPKeySetting, hash, api.DefaultEnvScope); err != nil {
+		if err = client.SetSecretWithScope(ctx, app, dataAPIMCPKeySetting, hash, scope); err != nil {
 			return fmt.Errorf("store the MCP key hash: %w", err)
 		}
-		settings, err := client.EnableDataAPIMCP(ctx, app, api.DataAPIMCPSettingsRequest{Key: key, Subject: o.subject, ReadOnly: o.readOnly})
+		settings, err := client.EnableDataAPIMCPIn(ctx, app, scope, api.DataAPIMCPSettingsRequest{Key: key, Subject: o.subject, ReadOnly: o.readOnly})
 		if err != nil {
 			// apid may still hold a previous key, which no longer matches the
 			// stored hash: forget it too so status says off, not enabled.
-			if undo := client.DisableDataAPIMCP(ctx, app); undo != nil {
+			if undo := client.DisableDataAPIMCPIn(ctx, app, scope); undo != nil {
 				err = errors.Join(err, fmt.Errorf("turn MCP data tools off: %w", undo))
 			}
-			if undo := unsetDataAPISetting(ctx, client, app, dataAPIMCPKeySetting, api.DefaultEnvScope); undo != nil {
+			if undo := unsetDataAPISetting(ctx, client, app, dataAPIMCPKeySetting, scope); undo != nil {
 				err = errors.Join(err, fmt.Errorf("remove the unused MCP key hash: %w", undo))
 			}
 			return fmt.Errorf("hand the MCP key to the platform; MCP data tools are off, run the command again: %w", err)
 		}
 		receipt.MCP = &settings
 	case "off":
-		if err := client.DisableDataAPIMCP(ctx, app); err != nil {
+		if err := client.DisableDataAPIMCPIn(ctx, app, scope); err != nil {
 			return fmt.Errorf("turn MCP data tools off: %w", err)
 		}
-		if err := unsetDataAPISetting(ctx, client, app, dataAPIMCPKeySetting, api.DefaultEnvScope); err != nil {
+		if err := unsetDataAPISetting(ctx, client, app, dataAPIMCPKeySetting, scope); err != nil {
 			return fmt.Errorf("remove the MCP key hash: %w", err)
 		}
-		if err := unsetDataAPISetting(ctx, client, app, permissionsKey, api.DefaultEnvScope); err != nil {
+		if err := unsetDataAPISetting(ctx, client, app, permissionsKey, scope); err != nil {
 			return fmt.Errorf("remove the MCP key permissions: %w", err)
 		}
-		receipt.MCP = &api.DataAPIMCPSettingsResponse{App: app}
+		receipt.MCP = &api.DataAPIMCPSettingsResponse{App: app, Environment: dataAPIMCPEnvironment(scope)}
 	default:
 		return nil
 	}
@@ -106,4 +108,12 @@ func printDataAPIMCPNote(o dataAPIMCPOptions, app string, restarted bool) {
 	case "off":
 		_, _ = fmt.Fprintf(osStdout, "MCP data tools are off for %s.\n", app)
 	}
+}
+
+// dataAPIMCPEnvironment is the stage a scope names, "" for production.
+func dataAPIMCPEnvironment(scope string) string {
+	if scope == "" || scope == api.DefaultEnvScope || scope == "production" {
+		return ""
+	}
+	return scope
 }

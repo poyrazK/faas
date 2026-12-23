@@ -47,6 +47,11 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 		return nil, nil, 0, err
 	}
 	plan := api.Plan(target.Plan)
+	if opts.hosted != nil {
+		if err := lockHostedWorkflowApp(ctx, tx, opts); err != nil {
+			return nil, nil, 0, err
+		}
+	}
 	if !plan.WorkflowsAllowed() || (target.AccountStatus != "active" && target.AccountStatus != "past_due") || target.AbuseHoldAt.Valid || target.AppStatus == string(AppDeleted) || target.MaintenanceMode {
 		return nil, nil, 0, ErrWorkflowResumeUnavailable
 	}
@@ -73,6 +78,11 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 		return nil, nil, 0, ErrWorkflowResumeUnavailable
 	}
 	run := WorkflowRun{ID: opts.RunID, AppID: opts.AppID, DeploymentID: pgUUIDString(row.DeploymentID), PlatformTenantID: pgUUIDString(row.PlatformTenantID), WorkflowName: row.WorkflowName, Status: row.Status, CurrentStep: workflowResumeTextPtr(row.CurrentStep), Input: row.Input, Output: row.Output, DefinitionSnapshot: row.DefinitionSnapshot, ScheduledFor: row.ScheduledFor.Time, StartedAt: workflowResumeTimePtr(row.StartedAt), FinishedAt: workflowResumeTimePtr(row.FinishedAt), LastError: workflowResumeTextPtr(row.LastError), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, ResumeCount: int(row.ResumeCount), CancelledAt: workflowResumeTimePtr(row.CancelledAt)}
+	if opts.hosted != nil {
+		if err := hostedWorkflowDefaultDeployment(ctx, tx, run); err != nil {
+			return nil, nil, 0, err
+		}
+	}
 	targetSnapshot, err := q.GetWorkflowRecoveryTarget(ctx, tx, sqlc.GetWorkflowRecoveryTargetParams{RunID: mustPgUUID(run.ID), StaleMs: int64(WorkflowRunStaleAfter / time.Millisecond)})
 	if err != nil {
 		return nil, nil, 0, err
@@ -86,11 +96,16 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 	}
 	steps := make(map[string]WorkflowStep, len(rows))
 	for _, step := range rows {
-		steps[step.StepName] = WorkflowStep{RunID: run.ID, StepName: step.StepName, Status: step.Status, Attempt: int(step.Attempt), Input: step.Input, Output: step.Output, SkipReason: workflowResumeTextPtr(step.SkipReason), ForEachParent: workflowResumeTextPtr(step.ForeachParent), ForEachIndex: workflowResumeIntPtr(step.ForeachIndex), ForEachCount: workflowResumeIntPtr(step.ForeachCount), RetryBase: int(step.RetryBase)}
+		steps[step.StepName] = WorkflowStep{RunID: run.ID, StepName: step.StepName, StartedAt: workflowResumeTimePtr(step.StartedAt), Status: step.Status, Attempt: int(step.Attempt), Input: step.Input, Output: step.Output, SkipReason: workflowResumeTextPtr(step.SkipReason), ForEachParent: workflowResumeTextPtr(step.ForeachParent), ForEachIndex: workflowResumeIntPtr(step.ForeachIndex), ForEachCount: workflowResumeIntPtr(step.ForeachCount), RetryBase: int(step.RetryBase)}
 	}
 	spec, names, err := workflowResumePlan(run, steps, opts.ExpectedResumeCount, plan)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if opts.hosted != nil {
+		if err := opts.hosted.check(run, steps, names); err != nil {
+			return nil, nil, 0, err
+		}
 	}
 	running, err := q.WorkflowResumeHasRunningAttempts(ctx, tx, mustPgUUID(run.ID))
 	if err != nil {
@@ -114,7 +129,7 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 	}
 	record := WorkflowResume{RunID: run.ID, ResumeNumber: run.ResumeCount + 1, AccountID: opts.AccountID, PreviousStatus: run.Status, PreviousError: run.LastError, ResumedSteps: names}
 	for _, name := range names {
-		if err := q.ResetWorkflowResumeStep(ctx, tx, sqlc.ResetWorkflowResumeStepParams{RunID: mustPgUUID(run.ID), StepName: name}); err != nil {
+		if err := q.ResetWorkflowResumeStep(ctx, tx, sqlc.ResetWorkflowResumeStepParams{ResetWait: len(spec.Steps) > 0 && spec.Steps[0].Sandbox != nil, RunID: mustPgUUID(run.ID), StepName: name}); err != nil {
 			return nil, nil, 0, err
 		}
 	}

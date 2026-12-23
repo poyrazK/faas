@@ -106,6 +106,31 @@ func TestBrowserPrewarmRunsAPlainExec(t *testing.T) {
 	}
 }
 
+// adr: 20261207161113 §13 — a Docker capture reads the engine's binaries with
+// a plain exec and starts none of them, after the browser's own prewarm.
+func TestCapturePrewarmsDocker(t *testing.T) {
+	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}}
+	m := newTestManager(&fakeInputRunner{}, vmm)
+	wake := browserWake("sbx-capture")
+	wake.Browser, wake.Docker = false, true
+	if err := m.prewarmCapture(t.Context(), wake); err != nil {
+		t.Fatalf("prewarm: %v", err)
+	}
+	ops := vmm.ops()
+	if len(ops) != 1 || ops[0].Op != sandboxproto.OpExec || !slices.Equal(ops[0].Argv, []string{"/bin/sh", "-c", sandboxDockerPrewarm}) {
+		t.Fatalf("docker prewarm ran %+v; want one exec that reads the engine", ops)
+	}
+	wake.Browser = true
+	if err := m.prewarmCapture(t.Context(), wake); err != nil || len(vmm.ops()) != 3 || vmm.ops()[1].Argv[0] != sandboxBrowserStartCmd {
+		t.Fatalf("a browser and Docker capture ran %+v, %v; want both prewarms", vmm.ops(), err)
+	}
+	vmm.exitCode = 1
+	wake.Browser = false
+	if err := m.prewarmCapture(t.Context(), wake); err == nil {
+		t.Fatal("a failed Docker prewarm was accepted")
+	}
+}
+
 // adr: 20261124075005 §3b, amendments 2 and 5 — a capture of the desktop
 // base runs gregale-desktop prewarm as the session's user, then drops the
 // guest's page cache as root; other bases' captures run no prewarm.
@@ -252,5 +277,18 @@ func TestBrowserStartCommandCarriesCaptureBodies(t *testing.T) {
 	}
 	if got := sandboxCaptureEnv(api.PlanFree, true); got != "" {
 		t.Errorf("a plan without a body budget keeps bodies: %q", got)
+	}
+}
+
+// adr: 20261128180713 §4 — a session that lets agents type into payment
+// frames says so in the start command's environment; one that does not
+// adds nothing.
+func TestBrowserStartCommandCarriesPaymentFrames(t *testing.T) {
+	req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true, PaymentFrames: true})
+	if !strings.HasPrefix(req.StartCmd, "GREGALE_BROWSER_PAYMENT_FRAMES=1 GREGALE_BROWSER_DOWNLOAD_MAX_MB=") {
+		t.Errorf("start command %q does not allow payment frames", req.StartCmd)
+	}
+	if req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true}); strings.Contains(req.StartCmd, "PAYMENT") {
+		t.Errorf("a session that does not allow payment frames allows them: %q", req.StartCmd)
 	}
 }

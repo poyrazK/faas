@@ -1,52 +1,27 @@
-# deploy-config.yml — the deploy-configuration gates on the pull request that
-# changes the configuration.
+# deploy-config.yml — the deploy-configuration gates: playbook syntax,
+# ansible-lint at the production profile, Prometheus rules and rendered
+# config, Alertmanager routes, the notification drill, the nftables renderers.
 #
-# The control plane converges deploy/ansible during every release
-# (cd-controlplane, ADR-580), and the release is cut from main whenever the
-# owner ships, several times a day. These gates (playbook syntax, ansible-lint
-# at the production profile, Prometheus rules and rendered config,
-# Alertmanager routes, the nftables renderers) ran only in the nightly checks
-# job, so a change that broke one could reach a release before any of them ran.
-# They run here only when a pull request touches their inputs; the nightly job
-# keeps running them on main. Both call scripts/ci/deploy_config_gates.sh and
-# the same make targets.
+#
+# Nightly (ci.yml calls it as its own job) and on dispatch, not on pull
+# requests: 372 passes and no failure there from 2026-12-15 to 2026-12-22
+# (ADR-20261029121500, amendment 1). ci.yml's checks and lint jobs hold the
+# same gates, but behind steps that failed every night that week, so they
+# were skipped; this job does not depend on them. The control plane converges
+# deploy/ansible during every release, and a release can be cut before the
+# next nightly run: dispatch this workflow on the branch when changing
+# deploy/ansible, the Prometheus rules or the nftables renderers.
 name: deploy-config
 
 on:
-  pull_request:
-    paths:
-      - "deploy/ansible/**"
-      - "deploy/grafana/runtime-diagnostics.json"
-      - "deploy/systemd/**"
-      - "deploy/scripts/**"
-      - "pkg/promqlrules/**"
-      - "pkg/netns/**"
-      - "cmd/faas-nft-render/**"
-      - "examples/event-acknowledgment-monitoring/**"
-      - "docs/runbooks/**"
-      - "scripts/ci/deploy_config_gates.sh"
-      - "scripts/ci/check_alertmanager_config.sh"
-      - "scripts/ci/check_prometheus_alert_metadata.sh"
-      - "scripts/ci/ensure-ansible-toolchain.sh"
-      - "scripts/ops/obs_gate.py"
-      - "scripts/ops/obs_gate_test.py"
-      - "scripts/ops/faas_serving_probe_test.py"
-      - "scripts/ops/serving_probe_coverage_test.py"
-      - "scripts/ops/runtime_diagnostics_dashboard_test.py"
-      - "scripts/ops/notification_drill.py"
-      - "scripts/ops/notification_drill_test.py"
-      - "scripts/ops/notification_receiver_metrics_test.py"
-      - "scripts/ops/notification_receiver_config_test.py"
-      - "scripts/ops/notification_receiver_rules_test.py"
-      - "scripts/ci/check_notification_delivery.sh"
-      - "scripts/egress-render-cross-check.sh"
-      - "Makefile"
-      - ".github/workflows/deploy-config.yml"
+  # Nightly: ci.yml calls this workflow.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
   group: deploy-config-${{ github.ref }}
-  cancel-in-progress: true
+  # A dispatch on main must not cancel the nightly run.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -111,7 +86,8 @@ jobs:
       - name: Notification drill evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: notification-drill
+          # ci.yml's checks job uploads `notification-drill` in the same run.
+          name: notification-drill-deploy-config
           path: ${{ runner.temp }}/notification-drill.json
           if-no-files-found: error
           retention-days: 7

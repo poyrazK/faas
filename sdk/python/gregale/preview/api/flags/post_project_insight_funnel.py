@@ -64,6 +64,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Problem.from_dict(response.json())
 
@@ -107,6 +112,7 @@ def sync_detailed(
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end.
 
     Args:
         slug (str):
@@ -145,6 +151,7 @@ def sync(
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end.
 
     Args:
         slug (str):
@@ -178,6 +185,7 @@ async def asyncio_detailed(
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end.
 
     Args:
         slug (str):
@@ -214,6 +222,7 @@ async def asyncio(
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end.
 
     Args:
         slug (str):

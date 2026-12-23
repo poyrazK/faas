@@ -27,6 +27,7 @@ import (
 // idempotency key returns the first message, or ErrConflict when the data
 // or metadata differ, as state.PgStore does.
 type fakeInbox struct {
+	lookupErr error
 	mu        sync.Mutex
 	endpoints map[string]state.ManagedRealtimeEndpoint
 	messages  []state.ManagedRealtimeChannelMessage
@@ -35,6 +36,9 @@ type fakeInbox struct {
 func (f *fakeInbox) ManagedRealtimeEndpointByID(_ context.Context, id string) (state.ManagedRealtimeEndpoint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lookupErr != nil {
+		return state.ManagedRealtimeEndpoint{}, f.lookupErr
+	}
 	e, ok := f.endpoints[id]
 	if !ok {
 		return state.ManagedRealtimeEndpoint{}, state.ErrNotFound
@@ -106,7 +110,7 @@ func newCallbackFixture(t *testing.T) *callbackFixture {
 	}}, now: time.Unix(1_800_000_000, 0), enabled: map[string]bool{callbackAccount: true, otherAccount: true}}
 	clock := func() time.Time { return f.now }
 	f.h = &agents.Handler{Callbacks: signer, Inbox: f.inbox, CallbackBaseURL: "https://api.example.test",
-		AgentsEnabled: func(_ context.Context, id string) bool { return f.enabled[id] }, Now: clock,
+		AgentsEnabled: func(_ context.Context, id string) (bool, error) { return f.enabled[id], nil }, Now: clock,
 		Revocations: &fakeRevocations{now: clock, at: map[string]time.Time{}}}
 	return f
 }
@@ -157,6 +161,29 @@ func (f *callbackFixture) post(t *testing.T, token string, post api.AgentCallbac
 
 func toolResult(id string, data string) api.AgentCallbackPost {
 	return api.AgentCallbackPost{MessageID: id, Kind: api.AgentCallbackKindToolResult, Data: json.RawMessage(data)}
+}
+
+func TestCallbackEndpointLookupRetries(t *testing.T) {
+	f := newCallbackFixture(t)
+	request := api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "thread-7"}
+	f.inbox.lookupErr = context.DeadlineExceeded
+	if _, status := f.issue(t, callbackAccount, request); status != http.StatusServiceUnavailable {
+		t.Fatalf("issue during outage = %d", status)
+	}
+	f.inbox.lookupErr = nil
+	token, status := f.issue(t, callbackAccount, request)
+	if status != http.StatusCreated {
+		t.Fatalf("issue after recovery = %d", status)
+	}
+	f.inbox.lookupErr = context.DeadlineExceeded
+	post := toolResult("call-1", "{}")
+	if status, _ := f.post(t, token, post); status != http.StatusServiceUnavailable || len(f.inbox.messages) != 0 {
+		t.Fatalf("post during outage = %d", status)
+	}
+	f.inbox.lookupErr = nil
+	if status, _ := f.post(t, token, post); status != http.StatusAccepted || len(f.inbox.messages) != 1 {
+		t.Fatalf("retry = %d", status)
+	}
 }
 
 func TestCallbackPublishesIntoItsThread(t *testing.T) {

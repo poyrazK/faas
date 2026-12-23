@@ -120,7 +120,7 @@ app tasks on your plan), then point the app's migrations at
 
 An app that keeps SQLite on a Fly volume needs a new home for that data:
 Gregale gives instances no persistent disk, so move it to managed
-PostgreSQL or [object storage](object-storage.md).
+PostgreSQL or [object storage](object-storage.md). For Django, [move SQLite rows to PostgreSQL while preserving IDs](https://gregale.dev/docs/migrate-django-sqlite-to-postgres).
 
 ## Process groups and scheduled tasks
 

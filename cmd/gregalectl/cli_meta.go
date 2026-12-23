@@ -904,6 +904,15 @@ var cliCommands = []cliCommand{
 				},
 			},
 			{
+				Name:  "close-sandboxes",
+				Short: "Close every sandbox session of an account, paused ones included",
+				Flags: []cliFlag{
+					{Name: "account-id", Short: "account id (uuid)", Req: true},
+					{Name: "note", Short: "audit note (3..500 chars)", Req: true},
+					{Name: "yes", Short: "acknowledge closing every sandbox session of the account", Req: true},
+				},
+			},
+			{
 				Name:  "egress-flows",
 				Short: "Search the egress flow log: which account connected to (or was blocked from) an address, and when",
 				Flags: []cliFlag{

@@ -156,7 +156,7 @@ func TestOperatorRecoverySubmissionRejectsChangedInputsAndReauthenticates(t *tes
 	if _, err := store.CreateSession(t.Context(), sid, actor.ID, "192.0.2.10", "stale-step-up"); err != nil {
 		t.Fatal(err)
 	}
-	staleToken, err := (*srv.Sessions()).IssueWithSessionAndBindingHashAndStepUp(sid, actor.ID, "", time.Now().Add(-10*time.Minute), false)
+	staleToken, err := (*srv.Sessions()).IssueWithSessionAndBindingHashAndStepUp(sid, actor.ID, "", time.Now().Add(-3*time.Hour), false)
 	if err != nil {
 		t.Fatal(err)
 	}

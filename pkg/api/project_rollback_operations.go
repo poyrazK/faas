@@ -108,6 +108,11 @@ type ProjectRollbackRequest struct {
 }
 
 func ValidProjectRollbackPlanHash(value string) bool {
+	return ValidRollbackPlanHash(value)
+}
+
+// ValidRollbackPlanHash checks the lowercase SHA-256 digest used for reviewed rollbacks.
+func ValidRollbackPlanHash(value string) bool {
 	if len(value) != sha256.Size*2 {
 		return false
 	}

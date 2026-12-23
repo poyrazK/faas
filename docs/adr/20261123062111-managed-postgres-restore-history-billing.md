@@ -1,6 +1,6 @@
 # ADR-20261123062111: Managed PostgreSQL restore history is billed at the provider's price plus 5%
 
-- **Status:** accepted (owner, 2026-11-23: option B, with D1–D3 as recommended). Charging is implemented; D2 (the shorter restore window for accounts with overage off) is implemented behind `FAAS_MANAGED_POSTGRES_HISTORY_LIMIT` (default shadow), without its email.
+- **Status:** accepted (owner, 2026-11-23: option B, with D1–D3 as recommended). Charging is implemented; D2 (the shorter restore window for accounts with overage off) is implemented behind `FAAS_MANAGED_POSTGRES_HISTORY_LIMIT` (default shadow), with its email since 2026-12-20.
 - **Date:** 2026-11-23
 - **Owner:** apid (managed PostgreSQL) and billing maintainers
 - **Closes:** the open item "The restore-history cap is undecided" in
@@ -145,7 +145,7 @@ Pro, overage on, one month: average restore history 12 GB, snapshots 1 GB.
   - **Restores.** `Service.RestoreWithResult` reads the source's provider window and refuses a point older than the limited one before reserving a target, naming the limit and the way back.
   - **Usage.** `history_state` is `limited` or `normal`, present only while the mode is `on`; `gregale postgres usage` prints it.
   - **Rollout.** `FAAS_MANAGED_POSTGRES_HISTORY_LIMIT` is off, shadow (the default) or on. Turn it on only after the `postgres-overage` capability is released, because overage on is a limited customer's way back.
-  - **Not built.** The once-a-month email: production has no internal mail on the control plane. Until it ships, a limited customer learns of it from `usage` and from a refused restore.
+  - **Email (2026-12-20).** The first sweep in `on` that shortens one of a subject's windows records the month's row in its own table, `managed_postgres_history_limit_notices` (Used: restore history plus snapshots, Allowance: the included history, Ceiling: the limit, all byte-seconds) and mails it once through the compute cap path: the platform mailer behind `managed_postgres_notice_email_enabled` (ADR-20261025094915 amendment 2026-12-15), retried each sweep for a day. It names when the window was shortened, that restore points before 24 hours earlier are gone, the 1st the window grows back from, and `gregale postgres overage set on`. A limit that shortens no window (a spec window of 24 hours or less) records nothing. The notice is not a cap event: a release before it ranks every cap event but `egress_held` as a compute threshold, so a history row there would hide that month's compute email from it.
 
 ## Consequences
 

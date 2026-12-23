@@ -38,6 +38,9 @@ type CreateObjectBucketRequest struct {
 	ServeAt string `json:"serve_at,omitempty"`
 	// ObjectLock creates the bucket with Object Lock (ADR-20261119065000).
 	ObjectLock bool `json:"object_lock,omitempty"`
+	// Versioning creates the bucket on its region's always-versioned backend,
+	// versioned from creation and never suspendable (ADR-20261220081023).
+	Versioning bool `json:"versioning,omitempty"`
 }
 
 // BucketObject is one item from the upstream object listing, not a usage bill.
@@ -189,8 +192,18 @@ func (c *Client) getBucketObjectSyncChecksum(ctx context.Context, slug, bucket s
 
 // BatchBucketObjectSyncHead reads metadata without issuing transfer capabilities.
 func (c *Client) BatchBucketObjectSyncHead(ctx context.Context, slug, bucket string, req ObjectSyncHeadBatchRequest) (ObjectSyncHeadBatch, error) {
+	return c.BatchBucketObjectSyncHeadWithTags(ctx, slug, bucket, req, "")
+}
+
+// BatchBucketObjectSyncHeadWithTags optionally reads the tag set from the
+// observed provider revision. Older servers ignore the query parameter.
+func (c *Client) BatchBucketObjectSyncHeadWithTags(ctx context.Context, slug, bucket string, req ObjectSyncHeadBatchRequest, scope ObjectSyncHeadTagScope) (ObjectSyncHeadBatch, error) {
 	var out ObjectSyncHeadBatch
-	err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/objects/sync-head", req, &out)
+	path := "/v1/apps/" + url.PathEscape(slug) + "/buckets/" + url.PathEscape(bucket) + "/objects/sync-head"
+	if scope != "" {
+		path += "?" + url.Values{"tag_scope": {string(scope)}}.Encode()
+	}
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, req, &out)
 	return out, err
 }
 

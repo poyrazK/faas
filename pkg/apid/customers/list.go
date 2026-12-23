@@ -25,10 +25,17 @@ type RankInputs struct {
 	AppTraffic        map[string]state.Customer360AppTraffic
 	AppCostMillicents map[string]int64
 	CostCurrency      string
-	Revenue           []state.Customer360TenantRevenue
-	Issues            map[string]state.Customer360IssueCount
-	Sort              string
-	Limit             int
+	// AI is each tenant's AI gateway tokens and USD cost
+	// (ADR-20261212122309).
+	AI      map[string]state.Customer360AITotals
+	Revenue []state.Customer360TenantRevenue
+	Issues  map[string]state.Customer360IssueCount
+	// Health is each scored tenant's stored health, read when HealthOn
+	// (ADR-20261220191127 §4).
+	Health   map[string]state.PlatformTenantHealth
+	HealthOn bool
+	Sort     string
+	Limit    int
 }
 
 // Rank orders the customers by Sort, most first, and keeps Limit of them.
@@ -45,6 +52,9 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		byTenant[out[i].Customer.ID] = &out[i]
 		c := in.Issues[out[i].Customer.ID]
 		out[i].Issues, out[i].OpenIssues = c.Issues, c.OpenIssues
+		if h, ok := in.Health[out[i].Customer.ID]; ok && h.Owner.Band != api.CustomerHealthUnknown {
+			out[i].Health = &api.CustomerHealthSummary{Score: h.Owner.Score, Band: h.Owner.Band}
+		}
 	}
 	for _, u := range in.Usage {
 		e := byTenant[u.TenantID]
@@ -55,6 +65,16 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		e.Errors += u.Errors
 		e.ComputeMS += u.ComputeMS
 		e.CostMillicents += CostShare(in.AppCostMillicents[u.AppID], u.ComputeMS, in.AppTraffic[u.AppID].RequestTimeMS)
+	}
+	for id, totals := range in.AI {
+		e := byTenant[id]
+		if e == nil {
+			continue
+		}
+		e.AITokens, e.AICostMillicents = totals.Tokens, totals.CostMillicents
+		if e.CostCurrency == api.BillingCurrency {
+			e.CostMillicents += totals.CostMillicents
+		}
 	}
 	for _, r := range in.Revenue {
 		e := byTenant[r.TenantID]
@@ -94,6 +114,16 @@ func compareBy(sort string, a, b api.Customer360ListEntry) int {
 		return cmp.Compare(b.RevenueMillicents, a.RevenueMillicents)
 	case api.Customer360SortRequests:
 		return cmp.Compare(b.Requests, a.Requests)
+	case api.Customer360SortHealth:
+		switch {
+		case a.Health == nil && b.Health == nil:
+			return 0
+		case a.Health == nil:
+			return 1
+		case b.Health == nil:
+			return -1
+		}
+		return cmp.Compare(a.Health.Score, b.Health.Score)
 	case api.Customer360SortMargin:
 		switch {
 		case a.MarginMillicents == nil && b.MarginMillicents == nil:
@@ -121,28 +151,47 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		return
 	}
 	in, problem := rankQuery(r.URL.Query())
+	if problem == nil {
+		in.HealthOn = s.Host.HealthEnabled(r, acct)
+		if in.Sort == api.Customer360SortHealth && !in.HealthOn {
+			problem = api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
+		}
+	}
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
-	out := api.Customer360ListResponse{PeriodStart: start, PeriodEnd: end, AsOf: now, Sort: in.Sort, CostMethod: api.Customer360CostMethod}
-	l := lister{s: s, ctx: r.Context(), acct: acct, in: &in, out: &out, start: start, end: end}
-	if !l.tenants() {
+	out, ok := s.Ranking(r.Context(), acct, start, end, now, in)
+	if !ok {
 		api.WriteProblem(w, api.ErrInternal("could not list customers"))
 		return
 	}
-	l.usage()
-	l.revenue()
-	l.issues()
-	out.Customers = Rank(in)
-	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(out.Unavailable)))
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
+// Ranking ranks the account's customers for the period [start, end) as of
+// now. It is false when the customers cannot be listed; a part it could not
+// read is named in Unavailable.
+func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, now time.Time, in RankInputs) (api.Customer360ListResponse, bool) {
+	out := api.Customer360ListResponse{PeriodStart: start, PeriodEnd: end, AsOf: now, Sort: in.Sort, CostMethod: api.Customer360CostMethod}
+	l := lister{s: s, ctx: ctx, acct: acct, in: &in, out: &out, start: start, end: end}
+	if !l.tenants() {
+		return out, false
+	}
+	l.usage()
+	l.ai()
+	l.revenue()
+	l.issues()
+	l.health()
+	out.Customers = Rank(in)
+	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(out.Unavailable)))
+	return out, true
+}
+
 func rankQuery(q url.Values) (RankInputs, *api.Problem) {
 	in := RankInputs{Sort: cmp.Or(q.Get("sort"), api.Customer360SortImpact), Limit: api.Customer360ListDefault}
-	if !slices.Contains(sorts, in.Sort) {
+	if !slices.Contains(sorts, in.Sort) && in.Sort != api.Customer360SortHealth {
 		return in, api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
 	}
 	if raw := q.Get("limit"); raw != "" {
@@ -217,9 +266,27 @@ func (l *lister) usage() {
 		l.missing(PartCost, err)
 		return
 	}
-	if l.in.AppCostMillicents, l.in.CostCurrency, err = l.s.Host.AppCosts(l.ctx, l.acct, l.start, l.end); err != nil {
+	costs, err := l.s.Host.AppCosts(l.ctx, l.acct, l.start, l.end)
+	if err != nil {
 		l.missing(PartCost, err)
+		return
 	}
+	l.in.AppCostMillicents, l.in.CostCurrency = costs.Millicents, costs.Currency
+}
+
+// ai reads every tenant's AI gateway spend; a store without AI reads
+// leaves it out.
+func (l *lister) ai() {
+	store, ok := l.s.Host.Store().(state.Customer360AIStore)
+	if !ok {
+		return
+	}
+	totals, err := store.Customer360AccountAIUsage(l.ctx, l.acct.ID, l.start, l.end)
+	if err != nil {
+		l.missing(PartAI, err)
+		return
+	}
+	l.in.AI = totals
 }
 
 func (l *lister) revenue() {
@@ -254,4 +321,18 @@ func (l *lister) issues() {
 	if l.in.Issues, err = store.Customer360AccountIssueCounts(l.ctx, l.acct.ID, ids, l.start, l.end); err != nil {
 		l.missing(PartIssues, err)
 	}
+}
+
+// health reads every stored score of the account when the capability is on.
+func (l *lister) health() {
+	store, ok := l.s.Host.Store().(state.PlatformTenantHealthStore)
+	if !ok || !l.in.HealthOn {
+		return
+	}
+	health, err := store.AccountPlatformTenantHealth(l.ctx, l.acct.ID)
+	if err != nil {
+		l.missing(PartHealthScore, err)
+		return
+	}
+	l.in.Health = health
 }

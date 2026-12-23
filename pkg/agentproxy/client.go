@@ -49,20 +49,26 @@ var ErrUpstreamIgnored = errors.New("agent proxy registered the VM without its e
 // credential broker: one from before ADR-20261208174206.
 var ErrBrokerIgnored = errors.New("agent proxy registered the VM without its credential broker")
 
+// ErrEgressIgnored is a gateway that registered a VM without its dedicated
+// egress address (one from before ADR-20261220090000): the VM would leave
+// from a shared address, so the boot fails closed.
+var ErrEgressIgnored = errors.New("agent proxy registered the VM without its dedicated egress address")
+
 // Register adds or renews addr's registration. With an upstream or a
 // broker, the gateway must echo it, or the registration fails closed.
-func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *BrokerSpec) error {
+func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *BrokerSpec,
+	egress netip.Addr) error {
 	// Unescaped, a value's encoding is at most twice its length
 	// (registrationBodyMax).
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker}); err != nil {
+	if err := enc.Encode(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker, Egress: egressString(egress)}); err != nil {
 		return fmt.Errorf("encode registration: %w", err)
 	}
 	body := buf.Bytes()
 	resp, err := c.do(ctx, http.MethodPut, addr, body, http.StatusOK)
-	if err != nil || (upstream == "" && broker == nil) {
+	if err != nil || (upstream == "" && broker == nil && !egress.IsValid()) {
 		return err
 	}
 	var got RegistrationResponse
@@ -72,6 +78,8 @@ func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandb
 		err = ErrUpstreamIgnored
 	case broker != nil && (err != nil || got.Brokered != len(broker.Credentials)):
 		err = ErrBrokerIgnored
+	case egress.IsValid() && (err != nil || got.Egress != egress.String()):
+		err = ErrEgressIgnored
 	default:
 		return nil
 	}
@@ -106,4 +114,12 @@ func (c *Client) do(ctx context.Context, method string, addr netip.Addr, body []
 	}
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	return out, nil
+}
+
+// egressString is egress for the request body; invalid is none.
+func egressString(egress netip.Addr) string {
+	if !egress.IsValid() {
+		return ""
+	}
+	return egress.String()
 }

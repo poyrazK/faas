@@ -22,8 +22,10 @@ from .errors import (
     RateLimitException,
     SandboxException,
     SandboxNotFoundException,
+    SyncConflictException,
     TimeoutException,
     UnsupportedException,
+    VolumeVersionBehindException,
 )
 
 DEFAULT_API_BASE = "https://api.gregale.dev"
@@ -92,6 +94,14 @@ def to_sandbox_error(err: BaseException, what: str) -> BaseException:
         return SandboxNotFoundException(detail)
     if err.code == "sandbox_entry_not_found" or err.status == 404:
         return NotFoundException(detail)
+    if err.code == "sandbox_volume_version_behind":
+        return VolumeVersionBehindException(detail)
+    if err.code == "sandbox_sync_conflict":
+        from .wsync import Conflict
+
+        raw = err.problem.get("sync_conflicts") or []
+        conflicts = [Conflict(str(c.get("path", "")), str(c.get("local", "")), str(c.get("remote", "")), str(c.get("base", ""))) for c in raw if isinstance(c, dict)]
+        return SyncConflictException(detail, conflicts)
     if err.code == "sandbox_unsupported":
         return UnsupportedException(what, str(err))
     if err.status == 507:

@@ -3,8 +3,10 @@ package outbound
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +20,29 @@ type executionAuthorizerStub struct {
 	identity    ExecutionIdentity
 	integration string
 	calls       int
+}
+
+func TestRunMCPRejectsCredentialEchoes(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"result":"safe"}`, 200},
+		{`{"text":"provider-secret"}`, 502},
+		{`{"name":"host-assertion"}`, 502},
+		{strings.Repeat("a", 129), 502},
+	} {
+		res := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}
+		res.Header.Set("Content-Type", "application/json")
+		res.Header.Set("Set-Cookie", "private")
+		res.Header.Set("Retry-After", "provider-secret")
+		w := httptest.NewRecorder()
+		writeBoundedOutboundResponse(w, res, "Bearer provider-secret", "host-assertion", 128)
+		if w.Code != tc.status || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Retry-After") != "" ||
+			strings.Contains(w.Body.String(), "provider-secret") || strings.Contains(w.Body.String(), "host-assertion") {
+			t.Fatal("unexpected provider response", w.Code)
+		}
+	}
 }
 
 func (a *executionAuthorizerStub) AuthorizeExecution(_ context.Context, identity ExecutionIdentity, integrationID string) (bool, error) {

@@ -204,3 +204,25 @@ its specific threat model.
   dashboard delete. Each 403s without fresh TOTP, then succeeds
   with one. Confirm `/v1/audit-events?kind_prefix=auth.step_up`
   shows both `required` and `verified` rows during the sweep.
+
+## Amendment 2026-12-18 · 2-hour window for operator step-up
+
+**Why.** Operators work in gregalectl sessions of many commands; a 5-minute
+window forced a fresh TOTP every few commands. The owner chose a 2-hour
+window for every operator session, browser console included.
+
+**What.** `operatorStepUpTTL = 2h` (`pkg/apid/apidserver/auth_facade.go`)
+now covers:
+
+- provider-admin mutations (`requireAdminMutationPolicy`), including hosting
+  automation credentials and OIDC trusts;
+- support-access writes under a customer grant (`supportStepUpTTL`);
+- support staff writes: ticket replies, portal submits, attention
+  dismiss/contact.
+
+gregalectl mirrors the value (`cmd/gregalectl/commands_auth.go`). The gate
+stays strict (no bearer bypass), MFA-bound, operator- or roster-only and
+same-origin. Customer step-up stays at 5 minutes.
+
+**Trade-off accepted.** A stolen operator cookie can perform these writes
+for up to 2 hours after the last step-up, not 5 minutes.

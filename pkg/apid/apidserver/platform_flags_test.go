@@ -54,6 +54,19 @@ func decodeBody[T any](t *testing.T, code int, body []byte, want int) T {
 	return out
 }
 
+// bootOnPlatformFlags are the hand-written flags released to every account
+// before an operator writes them.
+var bootOnPlatformFlags = map[string]bool{
+	platformflags.TrafficRevocationFence: true, // ADR-570 kill switch
+	platformflags.PostgresCustomRoles:    true, // beta, ADR-20261125232048
+	platformflags.CustomerFlags:          true, // flags and analytics beta, ADR-20261210122852 amendment 4
+	platformflags.ProductAnalytics:       true,
+	platformflags.EdgeFlags:              true,
+	platformflags.FlagNotifications:      true,
+	platformflags.SavedInsights:          true,
+	platformflags.IssueRuntimeFailures:   true, // ADR-20261215205834
+}
+
 func TestPlatformFlagsAdminLifecycle(t *testing.T) {
 	e := apidserver.NewObsEnv(t, []string{"admin"}, "ops@faas.dev", "ops@faas.dev")
 	(*e.S()).EnableRuntimeConfigReceipts("apid")
@@ -65,15 +78,14 @@ func TestPlatformFlagsAdminLifecycle(t *testing.T) {
 		t.Fatalf("items = %d, want every catalogued flag", len(initial.Items))
 	}
 	for _, item := range initial.Items {
-		// Hand-written flags boot off, except the ADR-570 kill switch and
-		// postgres_custom_roles, whose beta (ADR-20261125232048) boots on;
+		// Hand-written flags boot off, except those in bootOnPlatformFlags;
 		// generated capability flags boot at their tier default
 		// (ADR-20261023115741).
 		spec, _ := platformflags.Lookup(item.Key)
 		if item.Source != "default_or_environment" || item.Definition.Enabled != spec.Default.Enabled || item.Definition.Default != spec.Default.Default || item.ConfigKey != platformflags.ConfigKey(item.Key) {
 			t.Fatalf("fresh flag = %+v, want its declared bootstrap value %+v", item, spec.Default)
 		}
-		if !spec.Generated && item.Definition.Enabled && item.Key != platformflags.TrafficRevocationFence && item.Key != platformflags.PostgresCustomRoles {
+		if !spec.Generated && item.Definition.Enabled && !bootOnPlatformFlags[item.Key] {
 			t.Fatalf("hand-written flag %s must boot off", item.Key)
 		}
 	}
@@ -201,6 +213,12 @@ func TestCustomerFlagsReleasedPerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/v1/projects/released/environments/production/flags"
+	// Beta (ADR-20261210122852 amendment 4): released until an operator writes
+	// the flag, whose kill switch and account rules still decide after that.
+	if res := e.Do(t, http.MethodGet, path, nil, nil); res.Code != http.StatusOK {
+		t.Fatalf("customer flags must boot on: %d %s", res.Code, res.Body.String())
+	}
+	(*e.S()).SeedPlatformFlag(platformflags.CustomerFlags, platformflags.Definition{})
 	off := e.Do(t, http.MethodGet, path, nil, nil)
 	apidserver.AssertProblem(t, off, http.StatusForbidden, api.CodeForbidden)
 	other := platformflags.Definition{Enabled: true, Rules: []platformflags.Rule{

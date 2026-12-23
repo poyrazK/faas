@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Read-only CLI follow-up scoped to the database and organization.
+ * CLI follow-up scoped to the database and organization.
  */
 export type ManagedPostgresRecoveryAction = {
   code: string;

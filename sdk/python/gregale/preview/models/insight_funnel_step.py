@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.insight_funnel_step_timing import InsightFunnelStepTiming
+
 
 T = TypeVar("T", bound="InsightFunnelStep")
 
@@ -17,6 +23,8 @@ class InsightFunnelStep:
     units: int
     conversion_from_first: float
     conversion_from_previous: float
+    timing: InsightFunnelStepTiming | Unset = UNSET
+    """Elapsed time from the preceding matched step among units that completed both steps."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -28,6 +36,10 @@ class InsightFunnelStep:
 
         conversion_from_previous = self.conversion_from_previous
 
+        timing: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.timing, Unset):
+            timing = self.timing.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -38,11 +50,15 @@ class InsightFunnelStep:
                 "conversion_from_previous": conversion_from_previous,
             }
         )
+        if timing is not UNSET:
+            field_dict["timing"] = timing
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.insight_funnel_step_timing import InsightFunnelStepTiming
+
         d = dict(src_dict)
         event = d.pop("event")
 
@@ -52,11 +68,19 @@ class InsightFunnelStep:
 
         conversion_from_previous = d.pop("conversion_from_previous")
 
+        _timing = d.pop("timing", UNSET)
+        timing: InsightFunnelStepTiming | Unset
+        if isinstance(_timing, Unset):
+            timing = UNSET
+        else:
+            timing = InsightFunnelStepTiming.from_dict(_timing)
+
         insight_funnel_step = cls(
             event=event,
             units=units,
             conversion_from_first=conversion_from_first,
             conversion_from_previous=conversion_from_previous,
+            timing=timing,
         )
 
         insight_funnel_step.additional_properties = d

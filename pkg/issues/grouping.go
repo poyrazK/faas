@@ -35,10 +35,19 @@ const (
 	// on each event; split rules separate a route that really differs.
 	HTTPStatusStrategy        = "http-status-v1"
 	HTTPStatusGroupingVersion = 4
+	// RuntimeStrategy groups platform-observed runtime failures (an OOM kill,
+	// a failed boot, a liveness failure, a restart-loop park) by kind only:
+	// one issue per app and kind across deployments, so a failure that comes
+	// back in a later release regresses (ADR-20261215205834).
+	RuntimeStrategy        = "runtime-v1"
+	RuntimeGroupingVersion = 5
 )
 
 // GroupingVersionFor must be called with a successfully normalized event.
 func GroupingVersionFor(in api.IssueEvent) int {
+	if in.GroupingStrategy == RuntimeStrategy {
+		return RuntimeGroupingVersion
+	}
 	if in.GroupingStrategy == HTTPStatusStrategy {
 		return HTTPStatusGroupingVersion
 	}
@@ -115,6 +124,10 @@ func normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits, groupin
 	case HTTPStatusStrategy:
 		if in.SourceKind != "http" || in.HTTPStatus < 500 || in.HTTPStatus > 599 {
 			return in, "", "", errors.New("http-status-v1 requires source_kind http and a 5xx http_status")
+		}
+	case RuntimeStrategy:
+		if in.SourceKind != "runtime" || !IsRuntimeFailureType(in.ExceptionType) {
+			return in, "", "", errors.New("runtime-v1 requires source_kind runtime and a runtime failure exception_type")
 		}
 	default:
 		return in, "", "", errors.New("invalid grouping_strategy")
@@ -256,6 +269,9 @@ func groupingResult(in api.IssueEvent) (string, string) {
 	}
 	if in.SourceKind == "http" && in.HTTPStatus != 0 {
 		title = httpIssueTitle(in)
+	}
+	if in.GroupingStrategy == RuntimeStrategy {
+		title = runtimeIssueTitle(in)
 	}
 	title, _ = redact.New(api.IssueMessageMaxBytes).Apply(singleLine(title))
 	// Redaction and its truncation marker can expand the output past the

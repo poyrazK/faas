@@ -22,6 +22,8 @@ latency.
 - [Reconnect after a wake](scale-to-zero-reconnect-after-wake.md)
 - [Run code before a snapshot](scale-to-zero-before-snapshot.md)
 - [Wake the services an app calls](service-wake-ahead.md)
+- [What browsers see while an app wakes](scale-to-zero-wake-page.md)
+- [Read the wake timeline](wake-timeline.md)
 
 ## Refresh application state after restore
 

@@ -23,6 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -92,8 +93,20 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 		}()
 		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil,
-			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach)
+			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns)
 	}
+	// ADR-20261027090019 §3: attach context drives to runs that name a
+	// context. Off until the runtime release whose guest-init mounts them
+	// has reached every agent node.
+	if os.Getenv("FAAS_AGENTD_RUN_CONTEXTS") == "1" {
+		replica.WithRunContexts(agentcontexts.New(pool))
+		log.Info("agentd: run contexts enabled")
+	}
+	closeContexts, err := startContextBuilds(ctx, os.Getenv, pool, cfg.Owner, log)
+	if err != nil {
+		return err
+	}
+	defer closeContexts()
 	log.Info("agentd: running agent runs", "owner", cfg.Owner, "schedd", target, "concurrency", cfg.Concurrency)
 	return replica.Run(ctx)
 }
@@ -213,6 +226,12 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	// ADR-20261122132055 amendment "adoption across a vmmd restart", step 3:
 	// ephemeral sessions survive a lost stream, off unless asked.
 	scfg.EphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
+	// ADR-20261215080439: hosted computer-use runs, off unless their switch is on.
+	scfg.DesktopRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUNS")) == "1"
+	// Amendment 1: a turn's actions in one call, and the screen after it.
+	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
+	// Amendment 5: a wait between them no longer ends the group.
+	scfg.DesktopRunWaitSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS")) == "1"
 	return scfg, nil
 }
 

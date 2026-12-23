@@ -460,10 +460,12 @@ type ListWorkflowRunsOpts struct {
 	Status           string
 	WorkflowName     string
 	PlatformTenantID string
-	CreatedAfter     *time.Time
-	CreatedBefore    *time.Time
-	Limit            int
-	Offset           int
+	// ProductionOnly selects standalone account runs pinned to the default environment.
+	ProductionOnly bool
+	CreatedAfter   *time.Time
+	CreatedBefore  *time.Time
+	Limit          int
+	Offset         int
 }
 
 // WorkflowStore defines the storage operations for durable workflows.

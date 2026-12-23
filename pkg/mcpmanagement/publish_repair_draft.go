@@ -11,9 +11,9 @@ import (
 const publishRepairDraftTool = "gregale_publish_repair_draft"
 
 type publishRepairDraftArgs struct {
-	App                string `json:"app" jsonschema:"Production app slug from the saved repair review"`
-	PromotionAttemptID string `json:"promotion_attempt_id" jsonschema:"Original failed promotion attempt"`
-	ReviewID           string `json:"review_id" jsonschema:"Exact checked fix and diff review ID"`
+	App                string `json:"app"`
+	PromotionAttemptID string `json:"promotion_attempt_id"`
+	ReviewID           string `json:"review_id"`
 }
 
 func (m *management) publishRepairDraft(ctx context.Context, a publishRepairDraftArgs) (any, error) {

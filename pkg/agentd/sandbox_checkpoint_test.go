@@ -156,6 +156,64 @@ func TestSandboxCheckpoint(t *testing.T) {
 		t.Fatalf("the checkpoint capture is %s after sessions from it ended", st)
 	}
 
+	// adr: 20261218142233 §1 — a session from the account's checkpoint keeps
+	// the source's brokered credentials; one from a tool version's never
+	// does, even credentials added to the source after the publish.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET credentials_sealed='\x01', credentials_set=gen_random_uuid(),
+		credentials='[]'::jsonb WHERE id=$1`, src); err != nil {
+		t.Fatal(err)
+	}
+	hasCredentials := func(id string) bool {
+		t.Helper()
+		var has bool
+		if err := pool.QueryRow(ctx, `SELECT credentials_sealed IS NOT NULL OR credentials_set IS NOT NULL OR credentials IS NOT NULL
+			FROM sandbox_sessions WHERE id=$1`, id).Scan(&has); err != nil {
+			t.Fatal(err)
+		}
+		return has
+	}
+	own, err := startCheckpoint(ctx, store, "warm", 1)
+	if err != nil || len(own) != 1 || !hasCredentials(own[0].ID) {
+		t.Fatalf("a session from the account's checkpoint dropped the credentials: %v %v", own, err)
+	}
+	toolVersion := "33333333-3333-3333-3333-333333333333"
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_checkpoints SET tool_version_id=$2 WHERE id=$1`, k.ID, toolVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CloseSandbox(ctx, account, own[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	reserved := "44444444-4444-4444-8444-444444444444"
+	toolStart := agentstore.SandboxCheckpointStart{AccountID: account, Ref: k.ID, Count: 1, SessionID: reserved, DiskOnly: true,
+		Kind: "ephemeral", ToolVersionID: toolVersion, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100}
+	tool, err := store.StartSandboxCheckpoint(ctx, toolStart)
+	if err != nil || len(tool) != 1 || hasCredentials(tool[0].ID) {
+		t.Fatalf("a session from a tool version's checkpoint kept the credentials: %v %v", tool, err)
+	}
+	// A reserved id starts one session: starting it again returns that one.
+	again, err := store.StartSandboxCheckpoint(ctx, toolStart)
+	if err != nil || len(again) != 1 || tool[0].ID != reserved || again[0].ID != reserved {
+		t.Fatalf("reserved session started as %v, then %v: %v", tool, again, err)
+	}
+	// schedd is asked to boot it disk only (ADR-20261218142233 §5).
+	toolDone := holdSandbox(t, sbx)
+	waitFor(t, "the disk-only start", func() bool { return sandboxState(t, store, reserved).State != agentstore.SandboxQueued })
+	waitFor(t, "schedd's start frame", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.starts[len(fake.starts)-1].GetSandboxId() == reserved
+	})
+	if r := lastStart(t, fake, reserved).GetResume(); !r.GetFork() || !r.GetDiskOnly() {
+		t.Fatalf("disk-only session's resume = %v", r)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_checkpoints SET tool_version_id=NULL WHERE id=$1`, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CloseSandbox(ctx, account, reserved); err != nil {
+		t.Fatal(err)
+	}
+	<-toolDone
+
 	// Deleting the checkpoint frees the name and lets the sweep take its
 	// capture.
 	if err := store.DeleteSandboxCheckpoint(ctx, account, "warm"); err != nil {

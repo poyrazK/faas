@@ -6,7 +6,9 @@
 #
 # Needs, from the Dockerfile's ARGs: DOCKER_VERSION, DOCKER_SHA256,
 # DOCKER_COMPOSE_VERSION, DOCKER_COMPOSE_SHA256, DOCKER_BUILDX_VERSION,
-# DOCKER_BUILDX_SHA256, CONTAINERD_VERSION, CONTAINERD_SHA256. The distribution's iptables (with its legacy
+# DOCKER_BUILDX_SHA256, CONTAINERD_VERSION, CONTAINERD_SHA256 and RUNC_VERSION,
+# plus a runc built from source at /tmp/runc (the Dockerfile's runc-build
+# stage). The distribution's iptables (with its legacy
 # backend) must already be installed: the guest kernel has the legacy
 # MASQUERADE target but not NFT_MASQ, so dockerd's iptables is pointed at the
 # legacy one.
@@ -16,6 +18,9 @@ set -eu
 : "${DOCKER_COMPOSE_VERSION:?}" "${DOCKER_COMPOSE_SHA256:?}"
 : "${DOCKER_BUILDX_VERSION:?}" "${DOCKER_BUILDX_SHA256:?}"
 : "${CONTAINERD_VERSION:?}" "${CONTAINERD_SHA256:?}"
+: "${RUNC_VERSION:?}"
+runc_src=${RUNC_BIN:-/tmp/runc}
+test -x "$runc_src" || { echo "install-docker-engine: no runc at $runc_src" >&2; exit 1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -46,6 +51,12 @@ tar -xzf "$tmp/containerd.tgz" -C "$tmp/containerd"
 for bin in containerd containerd-shim-runc-v2 ctr; do
   install -m 0755 "$tmp/containerd/bin/$bin" "/usr/local/bin/$bin"
 done
+
+# runc built from pinned source by the Dockerfile, over the bundle's: Docker
+# 29.10.1 bundles runc 1.5.3, which has CVE-2026-151720 (HIGH, fixed in
+# 1.5.4), and the official release binary embeds an older golang.org/x/net.
+install -m 0755 "$runc_src" /usr/local/bin/runc
+rm -f "$runc_src"
 
 # The compose and buildx CLI plugins, checked against their releases'
 # published checksums.
@@ -83,5 +94,6 @@ fi
 /usr/local/bin/dockerd --version
 /usr/local/bin/docker --version
 /usr/local/bin/containerd --version
+/usr/local/bin/runc --version | grep -q "^runc version ${RUNC_VERSION}$"
 /usr/local/bin/docker compose version
 /usr/local/bin/docker buildx version

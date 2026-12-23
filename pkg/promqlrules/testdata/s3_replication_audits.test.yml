@@ -1,0 +1,58 @@
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a scheduled audit alerts on confirmed drift with idle work and repair queues
+    interval: 1m
+    input_series:
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="drift",job="s3-replication",instance="localhost:9416"}', values: '1+0x7'}
+      - {series: 'faas_s3_replication_audit_schedule_enabled{policy_id="drift",job="s3-replication",instance="localhost:9416"}', values: '1+0x7'}
+      - {series: 'faas_s3_replication_queue_items{policy_id="drift",job="s3-replication",instance="localhost:9416",origin="live",state="ready"}', values: '0+0x7'}
+      - {series: 'faas_s3_replication_repair_queue_items{policy_id="drift",job="s3-replication",instance="localhost:9416",state="ready"}', values: '0+0x7'}
+      - {series: 'faas_s3_replication_audit_findings{policy_id="drift",job="s3-replication",instance="localhost:9416",source_backend="source",target_backend="target",finding="missing"}', values: '0+0x1 1+0x2 0+0x2'}
+      - {series: 'faas_s3_replication_audit_findings{policy_id="drift",job="s3-replication",instance="localhost:9416",source_backend="source",target_backend="target",finding="unverified"}', values: '5+0x7'}
+      - {series: 'faas_s3_replication_audit_findings{policy_id="drift",job="s3-replication",instance="localhost:9416",source_backend="source",target_backend="target",finding="deferred"}', values: '2+0x7'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="paused"}', values: '0+0x7'}
+      - {series: 'faas_s3_replication_audit_schedule_enabled{policy_id="paused"}', values: '1+0x7'}
+      - {series: 'faas_s3_replication_audit_findings{policy_id="paused",finding="head_changed"}', values: '1+0x7'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="manual"}', values: '1+0x7'}
+      - {series: 'faas_s3_replication_audit_schedule_enabled{policy_id="manual"}', values: '0+0x7'}
+      - {series: 'faas_s3_replication_audit_findings{policy_id="manual",finding="head_changed"}', values: '1+0x7'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: FaasS3ReplicationAuditDrift, exp_alerts: []}
+      - eval_time: 4m
+        alertname: FaasS3ReplicationAuditDrift
+        exp_alerts:
+          - exp_labels: {policy_id: drift, job: s3-replication, instance: 'localhost:9416', source_backend: source, target_backend: target, severity: warn, component: s3-bucket-replicator, family: s3_replication}
+            exp_annotations:
+              summary: "S3 replication audit found destination drift for policy drift"
+              description: "The latest completed audit found a missing replica or a changed head. Review the saved report before applying repairs."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-replica-audits"
+      - {eval_time: 5m, alertname: FaasS3ReplicationAuditDrift, exp_alerts: []}
+
+  - name: scheduled audit freshness expires even when an unfinished scan is active
+    interval: 1m
+    input_series:
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="late"}', values: '1+0x22'}
+      - {series: 'faas_s3_replication_audit_schedule_enabled{policy_id="late"}', values: '1+0x22'}
+      - {series: 'faas_s3_replication_audit_active{policy_id="late"}', values: '1+0x18 0+0x3'}
+      - {series: 'faas_s3_replication_audit_freshness_deadline_timestamp_seconds{policy_id="late"}', values: '120+0x18 3720+0x3'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="paused"}', values: '0+0x22'}
+      - {series: 'faas_s3_replication_audit_schedule_enabled{policy_id="paused"}', values: '1+0x22'}
+      - {series: 'faas_s3_replication_audit_freshness_deadline_timestamp_seconds{policy_id="paused"}', values: '120+0x22'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="manual"}', values: '1+0x22'}
+      - {series: 'faas_s3_replication_audit_schedule_enabled{policy_id="manual"}', values: '0+0x22'}
+      - {series: 'faas_s3_replication_audit_freshness_deadline_timestamp_seconds{policy_id="manual"}', values: '0+0x22'}
+    alert_rule_test:
+      - {eval_time: 17m, alertname: FaasS3ReplicationAuditOverdue, exp_alerts: []}
+      - eval_time: 18m
+        alertname: FaasS3ReplicationAuditOverdue
+        exp_alerts:
+          - exp_labels: {policy_id: late, severity: warn, component: s3-bucket-replicator, family: s3_replication}
+            exp_annotations:
+              summary: "S3 replication audit is overdue for policy late"
+              description: "A scheduled audit has missed its freshness deadline. Check the scheduler and the policy's audit progress."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-replica-audits"
+      - {eval_time: 19m, alertname: FaasS3ReplicationAuditOverdue, exp_alerts: []}

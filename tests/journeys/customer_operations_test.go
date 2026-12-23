@@ -42,6 +42,12 @@ func TestCustomerOperations(t *testing.T) {
 	if os.Getenv("GREGALE_JOURNEY_REQUIRE_OPERATIONS") != "1" {
 		requireCapabilities(t, tg, "operations")
 	}
+	// The run's shared probe receives every kind's completion webhook, so the
+	// journey holds no app slot of its own for it. The Operations apps require
+	// a verified platform tenant: the gateway answers a delivery to them with
+	// 403 and the delivery goes dead.
+	_, hookBase := tg.sharedProbe(t)
+	hook := hookBase + customerOperationHookPath
 	for _, kind := range []customerOperationKind{
 		{name: "http", template: "customer-operation-export"},
 		{name: "workflow", template: "customer-operation-workflow-export"},
@@ -49,7 +55,7 @@ func TestCustomerOperations(t *testing.T) {
 	} {
 		t.Run(kind.name, func(t *testing.T) {
 			t.Parallel()
-			testCustomerOperationKind(t, tg, kind)
+			testCustomerOperationKind(t, tg, kind, hook)
 		})
 	}
 }
@@ -61,20 +67,20 @@ type customerOperationRun struct {
 	slug, jobName, boundedJob string
 	webhookID                 string
 	definitionID, boundedID   string
-	tenantToken               string
+	tenantID, tenantToken     string
 }
 
-func testCustomerOperationKind(t *testing.T, tg *target, kind customerOperationKind) {
+func testCustomerOperationKind(t *testing.T, tg *target, kind customerOperationKind, hook string) {
 	r := &customerOperationRun{tg: tg, kind: kind, slug: tg.app(t, "ops-"+kind.name)}
 	s := newStory(t)
 
 	s.step("reserve_app", func(t *testing.T) {
-		tg.ok(t, 2*time.Minute, "deploy", "--name", r.slug, "--create-only", "--yes", "--no-require-authn")
+		tg.ok(t, 2*time.Minute, "deploy", "--name", r.slug, "--create-only", "--app", "--no-require-authn")
 		tg.ok(t, 5*time.Minute, "env", "set", "--app", r.slug, "GREGALE_API_URL="+tg.api, "GREGALE_EXPORT_SCOPE=default", "HOST=0.0.0.0")
 	})
 	s.step("completion_webhook", func(t *testing.T) {
 		doc := object(t, tg.ok(t, time.Minute, "webhook", "create", "--app", r.slug,
-			"--target-url", tg.appURL(r.slug)+customerOperationHookPath, "--event", "operation.finished").stdout)
+			"--target-url", hook, "--event", "operation.finished").stdout)
 		if r.webhookID = str(doc, "id"); r.webhookID == "" {
 			t.Fatalf("webhook create printed no id: %s", compact(doc))
 		}
@@ -101,8 +107,9 @@ func testCustomerOperationKind(t *testing.T, tg *target, kind customerOperationK
 	s.check("deadline_recovery_decision", r.deadlineRecovery)
 }
 
-// customerOperationHookPath receives the completion webhook on the starter.
-const customerOperationHookPath = "/journey/completion"
+// customerOperationHookPath is a probe route that answers any method with
+// 200 and keeps no state another journey reads.
+const customerOperationHookPath = "/outbound-echo/operations-completion"
 
 // customerOperationJobSource is the journey's Job: the starter's export over
 // the published SDK runtime, with the hold the other kinds get by patching.
@@ -125,8 +132,10 @@ await runJobOperation({apiURL: process.env.GREGALE_API_URL, env: process.env, fe
 
 // customerOperationJobCommand installs the published SDK into the public
 // Node image and runs the Job source from the environment, so the journey
-// needs no image pipeline.
+// needs no image pipeline. A Job does not get the image's ENV (only an
+// image run does, ADR-1790), so the command names the image's PATH itself.
 const customerOperationJobCommand = `set -e
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 mkdir -p /tmp/job && cd /tmp/job
 printf '{"type":"module","private":true}' > package.json
 npm install --silent --no-audit --no-fund --ignore-scripts @gregale/sdk-node@0.1.0
@@ -184,11 +193,11 @@ func (r *customerOperationRun) mintTenantToken(t *testing.T) {
 	tg := r.tg
 	ref := tg.slug("ops-" + r.kind.name)
 	tenant := object(t, tg.ok(t, time.Minute, "api", "tenant", "create", "--external-ref", ref, "--name", "Operations journey "+r.kind.name).stdout)
-	tenantID := str(tenant, "id")
-	if tenantID == "" {
+	r.tenantID = str(tenant, "id")
+	if r.tenantID == "" {
 		t.Fatalf("tenant create printed no id: %s", compact(tenant))
 	}
-	res := tg.apiCall(http.MethodPost, "/v1/account/platform-tenants/"+tenantID+"/access-tokens", map[string]any{
+	res := tg.apiCall(http.MethodPost, "/v1/account/platform-tenants/"+r.tenantID+"/access-tokens", map[string]any{
 		"name":   "operations-journey",
 		"scopes": []string{"platform_tenant:operations:read", "platform_tenant:operations:manage"},
 	}, tg.token)
@@ -376,15 +385,11 @@ func generation(t *testing.T, op map[string]any) int {
 }
 
 // patchCustomerOperationStarter adds what the journey needs and a developer
-// does not: a route that accepts the completion webhook, a held export for
+// does not: the completion webhook on its operation, a held export for
 // cancellation and the deadline, a bounded copy of the definition, the
 // workflow's payment wait, and the journey's own Job.
 func patchCustomerOperationStarter(t *testing.T, dir string, kind customerOperationKind, webhookID, jobName, boundedJob string) {
 	t.Helper()
-	const notFound = `res.statusCode = 404; res.end('Not found');`
-	replaceInStarter(t, dir, "server.mjs", notFound,
-		`if (req.method === 'POST' && path === '`+customerOperationHookPath+`') { for await (const _ of req) {} res.statusCode = 204; res.end(); return; }
-      `+notFound)
 	const hold = `await new Promise((resolve, reject) => { const timer = setTimeout(resolve, 600000); scope.signal.addEventListener('abort', () => { clearTimeout(timer); reject(scope.signal.reason); }, {once: true}); });`
 	switch kind.name {
 	case "http":

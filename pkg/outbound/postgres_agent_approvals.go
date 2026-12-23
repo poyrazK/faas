@@ -28,10 +28,17 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 	}
 	var out ToolApproval
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
+		var used int
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO agent_run_capability_summaries AS s (run_id, account_id) VALUES ($1::uuid, $2::uuid)
-			ON CONFLICT (run_id) DO UPDATE SET last_call_at = now()`, run.RunID, run.AccountID); err != nil {
+			ON CONFLICT (run_id) DO UPDATE SET last_call_at = now()
+			RETURNING tool_calls`, run.RunID, run.AccountID).Scan(&used); err != nil {
 			return fmt.Errorf("lock agent run approvals: %w", err)
+		}
+		// This row also serializes ReserveToolCall. Avoid queuing an approval
+		// that is already over budget, but keep the atomic check after the wait.
+		if req.ToolCallBudget != nil && used >= *req.ToolCallBudget {
+			return errApprovalBudget
 		}
 		err := tx.QueryRow(ctx, `
 			WITH bound AS (
@@ -45,13 +52,13 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 				         WHERE p.run_id = run.id AND p.expires_at > now()
 				           AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id = p.id)) < $8::int
 			)
-			INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, arguments_summary, expires_at)
-			SELECT $1::uuid, $2::uuid, $3, $4, $9, bound.expires_at FROM bound
+			INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, arguments_summary, reason, expires_at)
+			SELECT $1::uuid, $2::uuid, $3, $4, $9, $11, bound.expires_at FROM bound
 			 WHERE bound.expires_at > now() + interval '1 second'
 			RETURNING id::text, expires_at`,
 			run.RunID, run.AccountID, req.Tool, req.ArgumentsSHA256, api.AgentRunApprovalTimeoutSec,
 			api.AgentRunApprovalDeadlineMarginSec, run.LeaseToken, api.AgentRunApprovalsPendingMax, req.ArgumentsSummary,
-			agentrunproto.MaxTimeoutSec,
+			agentrunproto.MaxTimeoutSec, req.Reason,
 		).Scan(&out.ID, &out.ExpiresAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrApprovalRefused
@@ -61,7 +68,7 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 		}
 		payload, err := json.Marshal(api.AgentRunApprovalRequestedWebhookPayload{ApprovalID: out.ID, RunID: run.RunID,
 			AgentID: run.AgentID, Tenant: run.TenantID, Tool: req.Tool, ArgumentsSHA256: req.ArgumentsSHA256,
-			ArgumentsSummary: req.ArgumentsSummary, ExpiresAt: out.ExpiresAt.UTC()})
+			ArgumentsSummary: req.ArgumentsSummary, Reason: req.Reason, ExpiresAt: out.ExpiresAt.UTC()})
 		if err != nil {
 			return fmt.Errorf("encode approval webhook: %w", err)
 		}

@@ -16,8 +16,8 @@ def _get_kwargs(
     slug: str,
     commit_sha: str,
     *,
-    branch: str | Unset = UNSET,
     deployment_id: UUID | Unset = UNSET,
+    branch: str | Unset = UNSET,
     run_id: str | Unset = UNSET,
     run_attempt: str | Unset = UNSET,
     deploy_run_id: str | Unset = UNSET,
@@ -26,12 +26,12 @@ def _get_kwargs(
 
     params: dict[str, Any] = {}
 
-    params["branch"] = branch
-
     json_deployment_id: str | Unset = UNSET
     if not isinstance(deployment_id, Unset):
         json_deployment_id = str(deployment_id)
     params["deployment_id"] = json_deployment_id
+
+    params["branch"] = branch
 
     params["run_id"] = run_id
 
@@ -110,8 +110,8 @@ def sync_detailed(
     commit_sha: str,
     *,
     client: AuthenticatedClient,
-    branch: str | Unset = UNSET,
     deployment_id: UUID | Unset = UNSET,
+    branch: str | Unset = UNSET,
     run_id: str | Unset = UNSET,
     run_attempt: str | Unset = UNSET,
     deploy_run_id: str | Unset = UNSET,
@@ -121,7 +121,8 @@ def sync_detailed(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and
@@ -130,8 +131,8 @@ def sync_detailed(
     Args:
         slug (str):
         commit_sha (str):
-        branch (str | Unset):
         deployment_id (UUID | Unset):
+        branch (str | Unset):
         run_id (str | Unset):
         run_attempt (str | Unset):
         deploy_run_id (str | Unset):
@@ -148,8 +149,8 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         commit_sha=commit_sha,
-        branch=branch,
         deployment_id=deployment_id,
+        branch=branch,
         run_id=run_id,
         run_attempt=run_attempt,
         deploy_run_id=deploy_run_id,
@@ -168,8 +169,8 @@ def sync(
     commit_sha: str,
     *,
     client: AuthenticatedClient,
-    branch: str | Unset = UNSET,
     deployment_id: UUID | Unset = UNSET,
+    branch: str | Unset = UNSET,
     run_id: str | Unset = UNSET,
     run_attempt: str | Unset = UNSET,
     deploy_run_id: str | Unset = UNSET,
@@ -179,7 +180,8 @@ def sync(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and
@@ -188,8 +190,8 @@ def sync(
     Args:
         slug (str):
         commit_sha (str):
-        branch (str | Unset):
         deployment_id (UUID | Unset):
+        branch (str | Unset):
         run_id (str | Unset):
         run_attempt (str | Unset):
         deploy_run_id (str | Unset):
@@ -207,8 +209,8 @@ def sync(
         slug=slug,
         commit_sha=commit_sha,
         client=client,
-        branch=branch,
         deployment_id=deployment_id,
+        branch=branch,
         run_id=run_id,
         run_attempt=run_attempt,
         deploy_run_id=deploy_run_id,
@@ -221,8 +223,8 @@ async def asyncio_detailed(
     commit_sha: str,
     *,
     client: AuthenticatedClient,
-    branch: str | Unset = UNSET,
     deployment_id: UUID | Unset = UNSET,
+    branch: str | Unset = UNSET,
     run_id: str | Unset = UNSET,
     run_attempt: str | Unset = UNSET,
     deploy_run_id: str | Unset = UNSET,
@@ -232,7 +234,8 @@ async def asyncio_detailed(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and
@@ -241,8 +244,8 @@ async def asyncio_detailed(
     Args:
         slug (str):
         commit_sha (str):
-        branch (str | Unset):
         deployment_id (UUID | Unset):
+        branch (str | Unset):
         run_id (str | Unset):
         run_attempt (str | Unset):
         deploy_run_id (str | Unset):
@@ -259,8 +262,8 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         commit_sha=commit_sha,
-        branch=branch,
         deployment_id=deployment_id,
+        branch=branch,
         run_id=run_id,
         run_attempt=run_attempt,
         deploy_run_id=deploy_run_id,
@@ -277,8 +280,8 @@ async def asyncio(
     commit_sha: str,
     *,
     client: AuthenticatedClient,
-    branch: str | Unset = UNSET,
     deployment_id: UUID | Unset = UNSET,
+    branch: str | Unset = UNSET,
     run_id: str | Unset = UNSET,
     run_attempt: str | Unset = UNSET,
     deploy_run_id: str | Unset = UNSET,
@@ -288,7 +291,8 @@ async def asyncio(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and
@@ -297,8 +301,8 @@ async def asyncio(
     Args:
         slug (str):
         commit_sha (str):
-        branch (str | Unset):
         deployment_id (UUID | Unset):
+        branch (str | Unset):
         run_id (str | Unset):
         run_attempt (str | Unset):
         deploy_run_id (str | Unset):
@@ -317,8 +321,8 @@ async def asyncio(
             slug=slug,
             commit_sha=commit_sha,
             client=client,
-            branch=branch,
             deployment_id=deployment_id,
+            branch=branch,
             run_id=run_id,
             run_attempt=run_attempt,
             deploy_run_id=deploy_run_id,

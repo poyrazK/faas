@@ -90,6 +90,11 @@ func (m *management) authorizeToolArgs(ctx context.Context, args any, write bool
 	if preview, ok := args.(previewRequestArgs); ok {
 		args = appArgs{App: preview.App}
 	}
+	if history, ok := args.(appDeploymentsArgs); ok && !write {
+		// The history handler pins the app and checks deployment scope
+		// grants before querying a named environment and before returning.
+		args = appArgs{App: history.App}
+	}
 	if writer, ok := args.(postgresWriterEvidenceArgs); ok {
 		// The handler checks the selected app in both environments without requiring whole-project consent.
 		args = appArgs{App: writer.App}

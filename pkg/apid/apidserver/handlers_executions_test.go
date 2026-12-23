@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -224,17 +224,17 @@ func TestExecutionWorkflowSummariesRespectKeyFamilyBoundaries(t *testing.T) {
 	}
 }
 
-func enableExecutionAPIForTest(t *testing.T, e *testEnv) *age.X25519Identity {
+func enableExecutionAPIForTest(t *testing.T, e *testEnv) *agekey.Identity {
 	t.Helper()
 	previousHMAC := hostHMACKey
 	hostHMACKey = func() []byte { return []byte("execution-admission-test-host-key") }
 	t.Cleanup(func() { hostHMACKey = previousHMAC })
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	e.s.WithExecutionAPIEnabled(true)
 	return identity
@@ -277,6 +277,18 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	identity := enableExecutionAPIForTest(t, &e)
 	req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimePython313, Profile: api.ExecutionProfilePythonDataV1, Source: "def main(input, context): return input"}
+	// ADR-171 amendment 8: without the profile's base the API neither offers
+	// nor admits it; production listed it and failed every run.
+	if rec := e.do(t, http.MethodPost, "/v1/executions", req, nil); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("admission without the profile=%d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), string(req.Profile)) {
+		t.Fatalf("capabilities without the profile=%d: %s", rec.Code, rec.Body.String())
+	}
+	(*e.S()).WithPythonDataProfileEnabled(true)
+	if rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil); !strings.Contains(rec.Body.String(), string(req.Profile)) {
+		t.Fatalf("capabilities with the profile: %s", rec.Body.String())
+	}
 	rec := e.do(t, http.MethodPost, "/v1/executions", req, nil)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("admission=%d: %s", rec.Code, rec.Body.String())
@@ -293,7 +305,7 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil || decoded.Profile != req.Profile {
 		t.Fatalf("sealed profile=%q, %v", decoded.Profile, err)
 	}
@@ -301,7 +313,10 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	if _, err := e.store.PinExecutionRuntime(ctx, claim.ID, *claim.LeaseToken, digest, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.MarkExecutionRunning(ctx, claim.ID, *claim.LeaseToken, time.Now().UTC()); err != nil {
+	if response.StartPath != "" || strings.Contains(rec.Body.String(), "start_path") {
+		t.Fatalf("a Run that has not started reports start_path: %s", rec.Body.String())
+	}
+	if _, err := e.store.MarkExecutionRunningVia(ctx, claim.ID, *claim.LeaseToken, api.ExecutionStartPathTemplate, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.store.CompleteExecution(ctx, state.CompleteExecutionParams{ID: claim.ID, LeaseToken: *claim.LeaseToken, Status: api.ExecutionStatusSucceeded, Result: json.RawMessage("null"), FinishedAt: time.Now().UTC()}); err != nil {
@@ -316,6 +331,10 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	}
 	if response.RuntimeImageDigest != digest || response.Profile != req.Profile || response.Packages["pandas"] == "" {
 		t.Fatalf("terminal provenance=%+v", response)
+	}
+	// ADR-171 amendment 6: the receipt says how the VM started.
+	if response.StartPath != api.ExecutionStartPathTemplate {
+		t.Fatalf("start_path = %q, want template: %s", response.StartPath, rec.Body.String())
 	}
 }
 
@@ -363,7 +382,7 @@ func TestCreateExecutionKeepsIntegrationAllowlistOutOfGuestPayload(t *testing.T)
 	if len(claim.OutboundIntegrationIDs) != 1 || claim.OutboundIntegrationIDs[0] != offer.ID {
 		t.Fatalf("scheduler claim integration IDs = %v, want [%s]", claim.OutboundIntegrationIDs, offer.ID)
 	}
-	resolved, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	resolved, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatalf("DecodeRequest: %v", err)
 	}
@@ -423,7 +442,7 @@ func TestCreateExecutionSealsPayloadAndReturnsQueuedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClaimExecution: %v", err)
 	}
-	source, input, err := executionpayload.Decode(context.Background(), []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	source, input, err := executionpayload.Decode(context.Background(), []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatalf("Decode sealed claim: %v", err)
 	}
@@ -436,7 +455,7 @@ func TestCreateExecutionFreePlanRejectedBeforeSealing(t *testing.T) {
 	e := setup(t, api.PlanFree)
 	e.s.WithExecutionAPIEnabled(true)
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeExecutionsNotAllowed) {
@@ -448,7 +467,7 @@ func TestCreateExecutionFailsClosedWithoutHostRecipient(t *testing.T) {
 	e := setup(t, api.PlanHobby)
 	e.s.WithExecutionAPIEnabled(true)
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), api.CodeCapacity) {

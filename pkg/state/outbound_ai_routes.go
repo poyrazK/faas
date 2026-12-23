@@ -50,20 +50,24 @@ type OutboundAIRoute struct {
 // Position first. outboundd rolls it back; apid starts, promotes and stops
 // it (ADR-1340).
 type OutboundAIRouteCanary struct {
-	Position                  int
-	Percent                   int
-	MaxErrorRateIncrease      int
-	MaxLatencyIncreasePercent *int
-	MinCalls                  int
-	WindowMinutes             int
-	State                     string
-	Reason                    string
-	StartedAt                 time.Time
-	DecidedAt                 *time.Time
+	// ComparisonID is a write precondition for the playground only.
+	ComparisonID                                   string
+	MaxCostIncreasePercent, MaxFlaggedRateIncrease *int
+	Position                                       int
+	Percent                                        int
+	MaxErrorRateIncrease                           int
+	MaxLatencyIncreasePercent                      *int
+	MinCalls                                       int
+	WindowMinutes                                  int
+	State                                          string
+	Reason                                         string
+	StartedAt                                      time.Time
+	DecidedAt                                      *time.Time
 }
 
 // OutboundAIRouteTargetStats sums one target's settled attempts.
 type OutboundAIRouteTargetStats struct {
+	FlaggedCalls   int64
 	Position       int
 	Calls          int64
 	Errors         int64
@@ -117,7 +121,7 @@ type OutboundAIRouteStore interface {
 func validOutboundAIRouteCanary(canary OutboundAIRouteCanary, targets int) bool {
 	request := api.PutOutboundAIRouteCanaryRequest{
 		Target: canary.Position, Percent: canary.Percent, MaxErrorRateIncrease: &canary.MaxErrorRateIncrease,
-		MaxLatencyIncreasePercent: canary.MaxLatencyIncreasePercent, MinCalls: &canary.MinCalls, WindowMinutes: &canary.WindowMinutes,
+		MaxCostIncreasePercent: canary.MaxCostIncreasePercent, MaxFlaggedRateIncrease: canary.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: canary.MaxLatencyIncreasePercent, MinCalls: &canary.MinCalls, WindowMinutes: &canary.WindowMinutes,
 	}
 	return request.Valid() && canary.Position <= targets
 }

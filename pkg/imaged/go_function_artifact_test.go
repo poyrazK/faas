@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/rootfs"
 )
@@ -43,33 +44,64 @@ func goArtifactFixture(t *testing.T, source string, config map[string]any) strin
 	return buildLocalOCIArchive(t, map[string][]byte{"index.json": minimalIndexBytes(manifest), blobPath(md): manifest, blobPath(cd): raw, blobPath(ld): compressed})
 }
 
+// railpackImageConfig is the process metadata Railpack's BuildKit frontend
+// writes into the image it exports (buildkit/convert.go): the plan's start
+// command run by bash -c in /app. A railpack.json deploy.startCommand
+// replaces the Go provider's ./out there, and guest-init sets one for every
+// function build (api.FunctionBuildStartCommand).
+func railpackImageConfig(startCommand string) map[string]any {
+	return map[string]any{"Entrypoint": []string{"/bin/bash", "-c"}, "Cmd": []string{startCommand}, "WorkingDir": "/app"}
+}
+
 func TestGoFunctionArtifactUsesRailpackCommand(t *testing.T) {
-	for _, runtime := range []string{RuntimeGo124, RuntimeGo124Alpine} {
-		t.Run(runtime, func(t *testing.T) {
-			// Captured from the actual Railpack 0.38 export: its only compiled
-			// executable is /app/out, launched through bash -c ./out.
-			archive := goArtifactFixture(t, "app/out", map[string]any{"Cmd": []string{"./out"}, "Entrypoint": []string{"/bin/bash", "-c"}, "WorkingDir": "/app"})
-			h := &Handler{}
-			layers, source, cleanup, err := h.functionBuildArtifact(context.Background(), runtime, archive)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer cleanup()
-			if source != "/app/server" || len(layers) != 1 {
-				t.Fatalf("source=%s layers=%d", source, len(layers))
-			}
-			target := t.TempDir()
-			if err := rootfs.ApplyLayerGz(target, layers[0]); err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(filepath.Join(target, "app", "server"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(data) != "compiled-go-handler" {
-				t.Fatalf("wrong normalized artifact: %q", data)
-			}
-		})
+	for _, tc := range []struct {
+		name   string
+		config map[string]any
+	}{
+		// Railpack's Go provider alone: its only compiled executable is
+		// /app/out, launched through bash -c ./out.
+		{"provider start command", railpackImageConfig("./out")},
+		// Every function build since guest-init started writing the
+		// placeholder start command (prod: all go124 deploys failed with
+		// "compiled function executable must be inside /app: \"/bin/true\"").
+		{"guest-init placeholder", railpackImageConfig(api.FunctionBuildStartCommand)},
+	} {
+		for _, runtime := range []string{RuntimeGo124, RuntimeGo124Alpine} {
+			t.Run(tc.name+"/"+runtime, func(t *testing.T) {
+				archive := goArtifactFixture(t, "app/out", tc.config)
+				h := &Handler{}
+				layers, source, cleanup, err := h.functionBuildArtifact(context.Background(), runtime, archive)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer cleanup()
+				if source != "/app/server" || len(layers) != 1 {
+					t.Fatalf("source=%s layers=%d", source, len(layers))
+				}
+				target := t.TempDir()
+				if err := rootfs.ApplyLayerGz(target, layers[0]); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(filepath.Join(target, "app", "server"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(data) != "compiled-go-handler" {
+					t.Fatalf("wrong normalized artifact: %q", data)
+				}
+			})
+		}
+	}
+}
+
+// The placeholder stands for Railpack's build output, so an image without
+// /app/out still fails instead of shipping a function with no handler.
+func TestGoFunctionArtifactPlaceholderNeedsBuildOutput(t *testing.T) {
+	archive := goArtifactFixture(t, "app/server", railpackImageConfig(api.FunctionBuildStartCommand))
+	h := &Handler{}
+	if _, _, cleanup, err := h.functionBuildArtifact(context.Background(), RuntimeGo124, archive); err == nil {
+		cleanup()
+		t.Fatal("an image without /app/out was accepted for the placeholder start command")
 	}
 }
 
@@ -102,26 +134,39 @@ func TestBinaryFunctionArtifactUsesDockerfileEntrypoint(t *testing.T) {
 }
 
 func TestGoFunctionExecutableCommandContract(t *testing.T) {
+	placeholder := oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{api.FunctionBuildStartCommand}, WorkingDir: "/app"}
 	for _, tc := range []struct {
-		name   string
-		config oci.Config
-		want   string
+		name    string
+		runtime string
+		config  oci.Config
+		want    string
 	}{
-		{"legacy", oci.Config{}, "/app/server"},
-		{"railpack", oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{"./out"}, WorkingDir: "/app"}, "/app/out"},
-		{"direct", oci.Config{Entrypoint: []string{"/app/custom"}}, "/app/custom"},
-		{"relative", oci.Config{Cmd: []string{"bin/function"}, WorkingDir: "/app"}, "/app/bin/function"},
-		{"shell expression", oci.Config{Entrypoint: []string{"/bin/sh", "-c"}, Cmd: []string{"./out; cat /etc/passwd"}}, ""},
-		{"shell substitution", oci.Config{Cmd: []string{"$(touch_pwned)"}}, ""},
-		{"shell missing command", oci.Config{Entrypoint: []string{"/bin/bash", "-c"}}, ""},
-		{"shell extra command", oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{"./out", "extra"}}, ""},
-		{"outside app", oci.Config{Cmd: []string{"/etc/secret"}}, ""},
-		{"traversal", oci.Config{Cmd: []string{"../../host"}, WorkingDir: "/app"}, ""},
-		{"relative working directory", oci.Config{Cmd: []string{"./out"}, WorkingDir: "relative"}, ""},
-		{"empty program", oci.Config{Cmd: []string{""}}, ""},
+		{"legacy", RuntimeGo124, oci.Config{}, "/app/server"},
+		{"railpack", RuntimeGo124, oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{"./out"}, WorkingDir: "/app"}, "/app/out"},
+		{"railpack placeholder go124", RuntimeGo124, placeholder, "/app/out"},
+		{"railpack placeholder go124-alpine", RuntimeGo124Alpine, placeholder, "/app/out"},
+		{"placeholder as entrypoint", RuntimeGo124, oci.Config{Entrypoint: []string{api.FunctionBuildStartCommand}}, "/app/out"},
+		{"direct", RuntimeGo124, oci.Config{Entrypoint: []string{"/app/custom"}}, "/app/custom"},
+		{"relative", RuntimeGo124, oci.Config{Cmd: []string{"bin/function"}, WorkingDir: "/app"}, "/app/bin/function"},
+		{"binary dockerfile entrypoint", RuntimeBinary, oci.Config{Entrypoint: []string{"/app/handler"}}, "/app/handler"},
+		// A Dockerfile names its own executable; the placeholder means
+		// nothing there.
+		{"binary placeholder", RuntimeBinary, placeholder, ""},
+		{"binary placeholder entrypoint", RuntimeBinary, oci.Config{Entrypoint: []string{api.FunctionBuildStartCommand}}, ""},
+		{"other host executable", RuntimeGo124, oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{"/bin/false"}}, ""},
+		{"placeholder shell expression", RuntimeGo124, oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{api.FunctionBuildStartCommand + "; ./out"}}, ""},
+		{"placeholder extra command", RuntimeGo124, oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{api.FunctionBuildStartCommand, "./out"}}, ""},
+		{"shell expression", RuntimeGo124, oci.Config{Entrypoint: []string{"/bin/sh", "-c"}, Cmd: []string{"./out; cat /etc/passwd"}}, ""},
+		{"shell substitution", RuntimeGo124, oci.Config{Cmd: []string{"$(touch_pwned)"}}, ""},
+		{"shell missing command", RuntimeGo124, oci.Config{Entrypoint: []string{"/bin/bash", "-c"}}, ""},
+		{"shell extra command", RuntimeGo124, oci.Config{Entrypoint: []string{"/bin/bash", "-c"}, Cmd: []string{"./out", "extra"}}, ""},
+		{"outside app", RuntimeGo124, oci.Config{Cmd: []string{"/etc/secret"}}, ""},
+		{"traversal", RuntimeGo124, oci.Config{Cmd: []string{"../../host"}, WorkingDir: "/app"}, ""},
+		{"relative working directory", RuntimeGo124, oci.Config{Cmd: []string{"./out"}, WorkingDir: "relative"}, ""},
+		{"empty program", RuntimeGo124, oci.Config{Cmd: []string{""}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := goFunctionExecutable(tc.config)
+			got, err := goFunctionExecutable(tc.runtime, tc.config)
 			if tc.want == "" {
 				if err == nil {
 					t.Fatalf("accepted unsupported command as %q", got)

@@ -30,7 +30,7 @@ func (s *Service) CreateEvaluation(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 	var req api.CreateOutboundAIEvaluationRequest
-	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil || !req.Valid() {
+	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil || !req.Valid() || (req.Canary != nil && (req.Canary.ComparisonID != "" || req.Canary.MaxCostIncreasePercent != nil || req.Canary.MaxFlaggedRateIncrease != nil)) {
 		problem(w, http.StatusBadRequest, api.CodeValidation, evaluationInvalidDetail)
 		return
 	}

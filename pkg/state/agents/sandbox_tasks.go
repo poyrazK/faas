@@ -41,11 +41,35 @@ type SandboxTaskCall struct {
 // linked returns its session with existing set, so a retried invocation
 // admits nothing more.
 func (s *Store) CreateSandboxTask(ctx context.Context, a SandboxAdmission, call SandboxTaskCall) (sb Sandbox, existing bool, err error) {
-	if a.Task == nil || a.Task.Kind == "" || a.Task.URL == "" || a.Task.MaxChars < 1 {
-		return Sandbox{}, false, errors.New("create sandbox task: incomplete task")
-	}
 	if !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" {
 		return Sandbox{}, false, errors.New("create sandbox task: incomplete call")
+	}
+	return s.createLinkedSandboxTask(ctx, a, sandboxTaskLink{
+		find: func(tx pgx.Tx) (string, error) {
+			return s.q.SandboxTaskCallByCall(ctx, tx, sqlc.SandboxTaskCallByCallParams{EndpointID: call.EndpointID,
+				ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
+		},
+		insert: func(tx pgx.Tx, id string) error {
+			return s.q.InsertSandboxTaskCall(ctx, tx, sqlc.InsertSandboxTaskCallParams{SandboxID: id, AccountID: a.AccountID,
+				EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
+				IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}})
+		},
+	})
+}
+
+// sandboxTaskLink ties a task session to the call it answers: find reads
+// the session a call already admitted (pgx.ErrNoRows when none), and insert
+// links a new one.
+type sandboxTaskLink struct {
+	find   func(pgx.Tx) (string, error)
+	insert func(tx pgx.Tx, sandboxID string) error
+}
+
+// createLinkedSandboxTask admits a task session and links it in one
+// transaction, under the account's admission lock.
+func (s *Store) createLinkedSandboxTask(ctx context.Context, a SandboxAdmission, link sandboxTaskLink) (sb Sandbox, existing bool, err error) {
+	if a.Task == nil || a.Task.Kind == "" || a.Task.URL == "" || a.Task.MaxChars < 1 {
+		return Sandbox{}, false, errors.New("create sandbox task: incomplete task")
 	}
 	labels, err := json.Marshal(nonNilLabels(a.Labels))
 	if err != nil {
@@ -53,8 +77,7 @@ func (s *Store) CreateSandboxTask(ctx context.Context, a SandboxAdmission, call 
 	}
 	var id string
 	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
-		found, err := s.q.SandboxTaskCallByCall(ctx, tx, sqlc.SandboxTaskCallByCallParams{EndpointID: call.EndpointID,
-			ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
+		found, err := link.find(tx)
 		if err == nil {
 			id, existing = found, true
 			return nil
@@ -65,9 +88,7 @@ func (s *Store) CreateSandboxTask(ctx context.Context, a SandboxAdmission, call 
 		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
 			return err
 		}
-		if err := s.q.InsertSandboxTaskCall(ctx, tx, sqlc.InsertSandboxTaskCallParams{SandboxID: id, AccountID: a.AccountID,
-			EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
-			IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}}); err != nil {
+		if err := link.insert(tx, id); err != nil {
 			return fmt.Errorf("insert sandbox task call: %w", err)
 		}
 		return nil

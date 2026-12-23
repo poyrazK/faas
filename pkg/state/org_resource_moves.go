@@ -137,7 +137,7 @@ func (e *OrgResourceMovePlanError) Unwrap() error { return e.Err }
 
 // ErrOrgResourceMoveNotAdmin refuses a move whose actor is no longer an
 // owner or admin of the source organization when the move takes its locks.
-var ErrOrgResourceMoveNotAdmin = errors.New("state: not an owner or admin of the source organization")
+var ErrOrgResourceMoveNotAdmin = errors.New("state: not an owner or admin of both organizations")
 
 // ErrOrgResourceMoveSourceUnavailable refuses a move out of an organization
 // that is suspended, past due or being deleted: it keeps what it holds.
@@ -400,7 +400,10 @@ func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, req OrgResour
 	if target == nil || source == nil {
 		return orgResourceMoveSubjects{}, ErrNotFound
 	}
-	if err := checkOrgResourceMoveActorTx(ctx, tx, req, source); err != nil {
+	if err := checkOrgResourceMoveActorTx(ctx, tx, req.ActorAccountID, fromOrgID, source); err != nil {
+		return orgResourceMoveSubjects{}, err
+	}
+	if err := checkOrgResourceMoveActorTx(ctx, tx, req.ActorAccountID, toOrgID, target); err != nil {
 		return orgResourceMoveSubjects{}, err
 	}
 	out := orgResourceMoveSubjects{adopted: target.Adopted, changes: target.Adopted || source.Adopted}
@@ -422,18 +425,21 @@ func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, req OrgResour
 	return out, nil
 }
 
-// checkOrgResourceMoveActorTx refuses a move whose actor no longer
-// administers the locked source: the owner of a personal organization, or a
-// live owner or admin member, whose membership row stays locked to commit.
-func checkOrgResourceMoveActorTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, source *movesql.LockMoveOrgsRow) error {
-	if source.PersonalOrg {
-		if pgUUIDString(source.PersonalOwnerAccountID) != req.ActorAccountID {
+// checkOrgResourceMoveActorTx refuses a move whose actor does not
+// administer the locked organization, the source and the target alike: the
+// owner of a personal organization, or a live owner or admin member, whose
+// membership row stays locked to commit. The target is checked here too, not
+// only by the handler, so no request shape can move into an organization the
+// actor merely belongs to (org review 2026-12-19).
+func checkOrgResourceMoveActorTx(ctx context.Context, tx pgx.Tx, actorID, orgID string, org *movesql.LockMoveOrgsRow) error {
+	if org.PersonalOrg {
+		if pgUUIDString(org.PersonalOwnerAccountID) != actorID {
 			return ErrOrgResourceMoveNotAdmin
 		}
 		return nil
 	}
 	role, err := movesql.New().LockMoveActorRole(ctx, tx, movesql.LockMoveActorRoleParams{
-		OrgID: mustPgUUID(req.FromOrgID), AccountID: mustPgUUID(req.ActorAccountID),
+		OrgID: mustPgUUID(orgID), AccountID: mustPgUUID(actorID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrOrgResourceMoveNotAdmin

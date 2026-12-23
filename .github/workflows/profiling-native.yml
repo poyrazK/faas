@@ -1,19 +1,5 @@
 name: Profiling native acceptance
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkg/profiling/**"
-      - "pkg/guestprofiling/**"
-      - "pkg/profileproto/**"
-      - "pkg/api/profile*.go"
-      - "pkg/sched/**"
-      - "guest/init/**"
-      - "tests/profiling/deployment/**"
-      - "scripts/ci/profile*"
-      - "scripts/ci/profilefixtures/**"
-      - "scripts/ci/run-native-profiling-acceptance.sh"
-      - ".github/workflows/profiling-native.yml"
   workflow_dispatch:
   workflow_call:
     secrets:
@@ -44,7 +30,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
       - name: Deploy fixtures and qualify profiling
         run: bash scripts/ci/run-native-profiling-acceptance.sh

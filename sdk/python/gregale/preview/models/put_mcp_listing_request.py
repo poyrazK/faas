@@ -31,6 +31,9 @@ class PutMCPListingRequest:
     """MCP registry name, such as io.github.<user>/<server>; enables server.json."""
     show_usage: bool | Unset = UNSET
     """Show the open customer count on the page."""
+    show_status: bool | Unset = UNSET
+    """Show availability, errors and latency from real calls on the page (needs the server status release to turn
+    on)."""
     contract: PutMCPListingRequestContract | Unset = UNSET
     """The live server's format-2 MCP catalog contract, at most 1,000,000 bytes. Production deploys are then held
     to it. Without it a republish keeps the contract production deploys are held to now, and its probe_secret,
@@ -71,6 +74,8 @@ class PutMCPListingRequest:
 
         show_usage = self.show_usage
 
+        show_status = self.show_status
+
         contract: dict[str, Any] | Unset = UNSET
         if not isinstance(self.contract, Unset):
             contract = self.contract.to_dict()
@@ -102,6 +107,8 @@ class PutMCPListingRequest:
             field_dict["registry_name"] = registry_name
         if show_usage is not UNSET:
             field_dict["show_usage"] = show_usage
+        if show_status is not UNSET:
+            field_dict["show_status"] = show_status
         if contract is not UNSET:
             field_dict["contract"] = contract
         if drop_contract is not UNSET:
@@ -141,6 +148,8 @@ class PutMCPListingRequest:
 
         show_usage = d.pop("show_usage", UNSET)
 
+        show_status = d.pop("show_status", UNSET)
+
         _contract = d.pop("contract", UNSET)
         contract: PutMCPListingRequestContract | Unset
         if isinstance(_contract, Unset):
@@ -170,6 +179,7 @@ class PutMCPListingRequest:
             summary=summary,
             registry_name=registry_name,
             show_usage=show_usage,
+            show_status=show_status,
             contract=contract,
             drop_contract=drop_contract,
             probe_secret=probe_secret,

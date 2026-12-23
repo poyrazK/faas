@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -42,8 +42,16 @@ class ManagedPostgresRecoveryAlert:
     run_id: UUID | Unset = UNSET
     archive_id: UUID | Unset = UNSET
     """Archive associated with a portable backup alert."""
+    scheduled_checks: bool | Unset = UNSET
+    """Indicates that this alert uses scheduled row-check evidence."""
+    schedule_revision: UUID | Unset = UNSET
+    """Schedule revision evaluated for this alert."""
+    failed_check_names: list[str] | Unset = UNSET
+    """Names of failed row checks recorded for the drill."""
     action: ManagedPostgresRecoveryAction | Unset = UNSET
-    """Read-only CLI follow-up scoped to the database and organization."""
+    """CLI follow-up scoped to the database and organization."""
+    scheduled_action: ManagedPostgresRecoveryAction | Unset = UNSET
+    """CLI follow-up scoped to the database and organization."""
     last_success_at: datetime.datetime | Unset = UNSET
     resolved_at: datetime.datetime | Unset = UNSET
     resolution: ManagedPostgresRecoveryAlertResolution | Unset = UNSET
@@ -70,9 +78,23 @@ class ManagedPostgresRecoveryAlert:
         if not isinstance(self.archive_id, Unset):
             archive_id = str(self.archive_id)
 
+        scheduled_checks = self.scheduled_checks
+
+        schedule_revision: str | Unset = UNSET
+        if not isinstance(self.schedule_revision, Unset):
+            schedule_revision = str(self.schedule_revision)
+
+        failed_check_names: list[str] | Unset = UNSET
+        if not isinstance(self.failed_check_names, Unset):
+            failed_check_names = self.failed_check_names
+
         action: dict[str, Any] | Unset = UNSET
         if not isinstance(self.action, Unset):
             action = self.action.to_dict()
+
+        scheduled_action: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.scheduled_action, Unset):
+            scheduled_action = self.scheduled_action.to_dict()
 
         last_success_at: str | Unset = UNSET
         if not isinstance(self.last_success_at, Unset):
@@ -102,8 +124,16 @@ class ManagedPostgresRecoveryAlert:
             field_dict["run_id"] = run_id
         if archive_id is not UNSET:
             field_dict["archive_id"] = archive_id
+        if scheduled_checks is not UNSET:
+            field_dict["scheduled_checks"] = scheduled_checks
+        if schedule_revision is not UNSET:
+            field_dict["schedule_revision"] = schedule_revision
+        if failed_check_names is not UNSET:
+            field_dict["failed_check_names"] = failed_check_names
         if action is not UNSET:
             field_dict["action"] = action
+        if scheduled_action is not UNSET:
+            field_dict["scheduled_action"] = scheduled_action
         if last_success_at is not UNSET:
             field_dict["last_success_at"] = last_success_at
         if resolved_at is not UNSET:
@@ -144,12 +174,30 @@ class ManagedPostgresRecoveryAlert:
         else:
             archive_id = UUID(_archive_id)
 
+        scheduled_checks = d.pop("scheduled_checks", UNSET)
+
+        _schedule_revision = d.pop("schedule_revision", UNSET)
+        schedule_revision: UUID | Unset
+        if isinstance(_schedule_revision, Unset):
+            schedule_revision = UNSET
+        else:
+            schedule_revision = UUID(_schedule_revision)
+
+        failed_check_names = cast(list[str], d.pop("failed_check_names", UNSET))
+
         _action = d.pop("action", UNSET)
         action: ManagedPostgresRecoveryAction | Unset
         if isinstance(_action, Unset):
             action = UNSET
         else:
             action = ManagedPostgresRecoveryAction.from_dict(_action)
+
+        _scheduled_action = d.pop("scheduled_action", UNSET)
+        scheduled_action: ManagedPostgresRecoveryAction | Unset
+        if isinstance(_scheduled_action, Unset):
+            scheduled_action = UNSET
+        else:
+            scheduled_action = ManagedPostgresRecoveryAction.from_dict(_scheduled_action)
 
         _last_success_at = d.pop("last_success_at", UNSET)
         last_success_at: datetime.datetime | Unset
@@ -181,7 +229,11 @@ class ManagedPostgresRecoveryAlert:
             email_status=email_status,
             run_id=run_id,
             archive_id=archive_id,
+            scheduled_checks=scheduled_checks,
+            schedule_revision=schedule_revision,
+            failed_check_names=failed_check_names,
             action=action,
+            scheduled_action=scheduled_action,
             last_success_at=last_success_at,
             resolved_at=resolved_at,
             resolution=resolution,

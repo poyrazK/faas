@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -86,7 +85,7 @@ func (s *server) registerCustomerSupportRoutes(mux *http.ServeMux) {
 // origin.
 func (s *server) registerSupportStaffRoutes(mux *http.ServeMux) {
 	write := func(endpoint string) http.HandlerFunc {
-		h := s.requireSameOrigin(s.requireStepUpStrict(5 * time.Minute)(s.customerSupportHandler(endpoint, true)))
+		h := s.requireSameOrigin(s.requireStepUpStrict(operatorStepUpTTL)(s.customerSupportHandler(endpoint, true)))
 		return s.authLimited(s.requireSessionPrincipal(h))
 	}
 	mux.HandleFunc("GET /v1/admin/support/tickets", s.authLimited(s.requireSessionPrincipal(s.customerSupportHandler("list", true))))

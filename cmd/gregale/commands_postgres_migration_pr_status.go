@@ -95,7 +95,7 @@ func observePostgresMigrationPRStatus(ctx context.Context, read func(context.Con
 	if wait {
 		readOnce := read
 		read = func(ctx context.Context) (postgresMigrationPRStatusResult, error) {
-			return readPostgresBackupWithRetry(ctx, postgresMigrationPRPollInterval, readOnce)
+			return readPostgresOperationWithRetry(ctx, postgresMigrationPRPollInterval, readOnce)
 		}
 	}
 	var last postgresMigrationPRStatusResult

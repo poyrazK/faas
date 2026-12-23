@@ -18,14 +18,31 @@ import (
 // integration row is locked for the short transaction, so twenty gateway
 // processes still consume one token bucket and one lease set.
 type PostgresBackend struct {
-	pool *pgxpool.Pool
+	// ComparisonEnabled reads the live operator release gate for an
+	// account and its plan. It must not touch the database: settlement calls
+	// it while holding the integration row lock. Nil keeps all extensions dark.
+	ComparisonEnabled func(accountID string, plan api.Plan) bool
+	pool              *pgxpool.Pool
+	plans             *AccountPlans
+}
+
+// comparisonEnabled decides the comparison extensions for a plan the
+// caller already read.
+func (b *PostgresBackend) comparisonEnabled(accountID string, plan api.Plan) bool {
+	return b.ComparisonEnabled != nil && b.ComparisonEnabled(accountID, plan)
+}
+
+// comparisonEnabledFor looks the account's plan up first. Only callers that
+// hold no row lock or transaction use it.
+func (b *PostgresBackend) comparisonEnabledFor(ctx context.Context, accountID string) bool {
+	return b.ComparisonEnabled != nil && b.comparisonEnabled(accountID, b.plans.Plan(ctx, accountID))
 }
 
 func NewPostgresBackend(pool *pgxpool.Pool) (*PostgresBackend, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("outbound postgres pool is required")
 	}
-	return &PostgresBackend{pool: pool}, nil
+	return &PostgresBackend{pool: pool, plans: NewAccountPlans(pool)}, nil
 }
 
 // Admit decides one call in three pipelined round trips inside one
@@ -97,6 +114,11 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		limit := min(policy.bindingDailyRequestLimit, maximum)
 		bindingDailyRequestLimit = &limit
 	}
+	// readAdmissionPolicy holds FOR SHARE until commit. A removed limit
+	// cannot turn a previously bounded search into an unlimited request.
+	if spec.RequireDailyLimit && policy.dailyRequestLimit <= 0 {
+		return Decision{Reason: ReasonMissingDailyLimit}, nil
+	}
 	var dailyRequestLimit *int64
 	if policy.dailyRequestLimit > 0 {
 		maximum, ok := api.OutboundRequestsPerDayMaxForPlan(api.Plan(policy.plan))
@@ -124,13 +146,27 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	today := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC)
 	thisMonth := time.Date(utcNow.Year(), utcNow.Month(), 1, 0, 0, 0, 0, time.UTC)
 	userLimited := spec.AIEndUser != "" && (policy.userTokenLimit > 0 || policy.userCostLimit > 0)
+	var customer uuid.UUID
+	if spec.AICustomer != "" {
+		if customer, err = uuid.Parse(spec.AICustomer); err != nil {
+			return Decision{}, fmt.Errorf("%w: AI customer must be a UUID", ErrInvalidIntegration)
+		}
+	}
 	state, err := lockAdmissionState(ctx, tx, admissionLock{
-		integrationID: integrationID, now: now, burst: spec.Burst, bindingAppID: bindingAppID,
-		today: today, minuteWindow: utcNow.Truncate(time.Minute), endUser: spec.AIEndUser, userLimited: userLimited,
+		integrationID: integrationID, now: now, burst: spec.Burst, bindingAppID: bindingAppID, search: spec.RequireDailyLimit,
+		today: today, minuteWindow: utcNow.Truncate(time.Minute), endUser: spec.AIEndUser, userLimited: userLimited, customer: customer,
 		tags: spec.AITags, traceID: tracedForLimits(spec.AITraceID, policy.traceLimits),
 	})
 	if err != nil {
 		return Decision{}, err
+	}
+	// Search has no app or AI sub-budgets. Use the same post-lock instant
+	// for lease counts, retry hints, day boundaries and the cooldown gate.
+	if spec.RequireDailyLimit {
+		now = state.checkedAt
+		utcNow = now.UTC()
+		today = utcNow.Truncate(24 * time.Hour)
+		thisMonth = time.Date(utcNow.Year(), utcNow.Month(), 1, 0, 0, 0, 0, time.UTC)
 	}
 	if state.circuitPolicyThreshold != spec.CircuitBreakerFailureThreshold || state.circuitPolicyOpenSeconds != spec.CircuitBreakerOpenSeconds {
 		state.circuitFailureCount = 0
@@ -155,6 +191,21 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if state.retryBudgetTokens > float64(spec.RetryBudgetPerMinute) {
 		state.retryBudgetTokens = float64(spec.RetryBudgetPerMinute)
 	}
+	// Admissions read the clock at different moments (a transaction's now()
+	// before a lock wait, search's clock_timestamp() after it). Around UTC
+	// midnight a writer with an earlier clock must not roll the shared day or
+	// month back, which would reset the counters a second time.
+	if stored := state.usageDate.UTC().Truncate(24 * time.Hour); stored.After(today) {
+		// Treat this admission as at the start of the stored day, so
+		// retry hints measure to the end of that day, not a day later.
+		today = stored
+		if utcNow.Before(today) {
+			utcNow = today
+		}
+	}
+	if stored := state.usageMonth.UTC(); stored.After(thisMonth) {
+		thisMonth = stored
+	}
 	if !state.usageDate.UTC().Truncate(24 * time.Hour).Equal(today) {
 		state.dailyRequestCount = 0
 		state.dailyAITokenCount = 0
@@ -171,7 +222,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		state.tokens = float64(spec.Burst)
 	}
 	reserve := aiReservationFromSpec(spec)
-	reason, retry, left := admissionRejection(utcNow, today, ttl, spec, state, admissionLimits{
+	reason, retry, left, customerRefusal := admissionRejection(utcNow, today, ttl, spec, state, admissionLimits{
 		daily: dailyRequestLimit, bindingDaily: bindingDailyRequestLimit, ai: aiBudgetLimits{
 			dailyTokens: positiveLimit(policy.dailyAITokenLimit), bindingTokens: positiveLimit(policy.bindingAITokenLimit),
 			dailyCost: positiveLimit(policy.dailyAICostLimit), monthlyCost: positiveLimit(policy.monthlyAICostLimit),
@@ -185,6 +236,15 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		reason = aiTraceRejection(state.trace, policy.traceLimits, reserve)
 	}
 	write := admissionWrite{integrationID: integrationID, today: today, thisMonth: thisMonth, state: state}
+	if customerRefusal != nil {
+		// ADR-20261212122309: the customer's first refused call of the day
+		// publishes ai.customer_limit_reached, through the marker's trigger.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO outbound_ai_customer_limit_events (integration_id, platform_tenant_id, usage_date, limit_kind, event)
+			VALUES ($1, $2, $3::date, $4, 'reached') ON CONFLICT DO NOTHING`, integrationID, customer, today, customerRefusal.Kind); err != nil {
+			return Decision{}, err
+		}
+	}
 	if reason != "" {
 		// Persist refill progress even when the request is rejected. This
 		// prevents repeated callers from repeatedly receiving a stale
@@ -195,12 +255,19 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		if err := tx.Commit(ctx); err != nil {
 			return Decision{}, err
 		}
-		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left}, nil
+		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left, AICustomerLimit: customerRefusal}, nil
 	}
 	write.state.tokens--
 	write.state.dailyRequestCount++
 	write.lease = &admissionLease{id: uuid.New(), expiresAt: now.Add(ttl), bindingAppID: bindingAppID,
-		reserve: reserve, endUser: spec.AIEndUser, tags: spec.AITags, traceID: spec.AITraceID}
+		reserve: reserve, endUser: spec.AIEndUser, customer: customer, tags: spec.AITags, traceID: spec.AITraceID}
+	var deadline time.Time
+	if spec.RequireDailyLimit {
+		// Start the search lease after lock waits. Starting the local timer
+		// before the INSERT keeps it conservative even with DB clock skew.
+		write.lease.searchTTL = ttl
+		deadline = time.Now().Add(ttl)
+	}
 	if err := writeAdmission(ctx, tx, write); err != nil {
 		return Decision{}, err
 	}
@@ -208,7 +275,8 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		return Decision{}, err
 	}
 	decision := Decision{
-		Granted: true, LeaseID: write.lease.id.String(), RequestTimeout: ttl,
+		LeaseDeadline: deadline,
+		Granted:       true, LeaseID: write.lease.id.String(), RequestTimeout: ttl,
 		CircuitBreakerFailureThreshold: spec.CircuitBreakerFailureThreshold,
 		CircuitBreakerOpenSeconds:      spec.CircuitBreakerOpenSeconds,
 		RetryBudgetPerMinute:           spec.RetryBudgetPerMinute,
@@ -324,6 +392,7 @@ func scanAdmissionPolicy(results pgx.BatchResults, bindingAppID uuid.UUID, unbou
 
 // admissionLock names what the locked read needs.
 type admissionLock struct {
+	search        bool
 	integrationID uuid.UUID
 	now           time.Time
 	burst         int
@@ -332,6 +401,9 @@ type admissionLock struct {
 	minuteWindow  time.Time
 	endUser       string
 	userLimited   bool
+	// customer is the call's platform tenant, whose limits and day
+	// admission reads (ADR-20261212122309).
+	customer uuid.UUID
 	// tags are the call's usage tags, whose limits admission reads
 	// (ADR-1436).
 	tags []string
@@ -344,6 +416,7 @@ type admissionLock struct {
 // it locked, with the app's binding counters, the live leases and, for an
 // end user with limits, that user's day.
 type lockedAdmission struct {
+	checkedAt                                           time.Time
 	tokens                                              float64
 	lastRefill, usageDate, usageMonth                   time.Time
 	dailyRequestCount, dailyAITokenCount, dailyAICost   int64
@@ -364,6 +437,7 @@ type lockedAdmission struct {
 	inflightTokens, inflightBindingTokens, inflightCost int64
 	probeLeaseLive                                      bool
 	user                                                aiBudgetState
+	customer                                            aiCustomerState
 	tags                                                []aiTagState
 	trace                                               aiTraceState
 }
@@ -416,9 +490,12 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 	// query sees the leases as of the statement start, so it filters out the
 	// expired ones itself.
 	batch.Queue(`
-		WITH expired AS (
-		    DELETE FROM outbound_admission_leases WHERE integration_id = $1 AND expires_at <= $2 RETURNING lease_id)
-		SELECT count(*)::int, COALESCE(min(expires_at), $2),
+		WITH cutoff AS MATERIALIZED (
+		    SELECT CASE WHEN $4::boolean THEN clock_timestamp() ELSE $2::timestamptz END AS checked_at
+		), expired AS (
+		    DELETE FROM outbound_admission_leases
+		     WHERE integration_id = $1 AND expires_at <= (SELECT checked_at FROM cutoff) RETURNING lease_id)
+		SELECT (SELECT checked_at FROM cutoff), count(*)::int, COALESCE(min(expires_at), (SELECT checked_at FROM cutoff)),
 		       -- ADR-1431: a created batch's reservation counts until it settles.
 		       (COALESCE(sum(ai_reserved_tokens), 0) +
 		        (SELECT COALESCE(sum(reserved_tokens), 0) FROM outbound_ai_batches
@@ -432,9 +509,12 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 		       COALESCE(bool_or(lease_id = (SELECT circuit_probe_lease_id FROM outbound_admission_state
 		                                     WHERE integration_id = $1)), false)
 		  FROM outbound_admission_leases
-		 WHERE integration_id = $1 AND expires_at > $2`, lock.integrationID, lock.now, lock.bindingAppID)
+		 WHERE integration_id = $1 AND expires_at > (SELECT checked_at FROM cutoff)`, lock.integrationID, lock.now, lock.bindingAppID, lock.search)
 	if lock.userLimited {
 		queueAIUserState(batch, lock.integrationID, lock.today, lock.endUser)
+	}
+	if lock.customer != uuid.Nil {
+		queueAICustomerState(batch, lock.integrationID, lock.today, lock.now, lock.customer)
 	}
 	if len(lock.tags) > 0 {
 		queueAITagState(batch, lock.integrationID, lock.today, lock.now, lock.tags)
@@ -469,7 +549,7 @@ func scanLockedAdmission(results pgx.BatchResults, lock admissionLock) (lockedAd
 			return state, err
 		}
 	}
-	if err := results.QueryRow().Scan(&state.inFlight, &state.earliestExpiry, &state.inflightTokens,
+	if err := results.QueryRow().Scan(&state.checkedAt, &state.inFlight, &state.earliestExpiry, &state.inflightTokens,
 		&state.inflightBindingTokens, &state.inflightCost, &state.probeLeaseLive); err != nil {
 		return state, err
 	}
@@ -480,6 +560,13 @@ func scanLockedAdmission(results pgx.BatchResults, lock admissionLock) (lockedAd
 			return state, err
 		}
 		state.user = user
+	}
+	if lock.customer != uuid.Nil {
+		customer, err := scanAICustomerState(results)
+		if err != nil {
+			return state, err
+		}
+		state.customer = customer
 	}
 	if len(lock.tags) > 0 {
 		tags, err := scanAITagState(results)
@@ -509,7 +596,7 @@ type admissionLimits struct {
 // to retry, or an empty reason when the call is admitted. A refusal by the
 // call's own AI reservation also returns the room the AI budgets leave.
 func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec AdmissionSpec, state lockedAdmission,
-	limits admissionLimits, userLimited bool, policy admissionPolicy, reserve aiReservation, bound bool) (string, time.Duration, *AIBudgetLeft) {
+	limits admissionLimits, userLimited bool, policy admissionPolicy, reserve aiReservation, bound bool) (string, time.Duration, *AIBudgetLeft, *AICustomerLimitRefusal) {
 	untilTomorrow := max(today.Add(24*time.Hour).Sub(utcNow), time.Millisecond)
 	switch {
 	case state.inFlight >= spec.MaxInFlight:
@@ -517,13 +604,13 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		if now := utcNow; state.earliestExpiry.After(now) && state.earliestExpiry.Sub(now) < retry {
 			retry = state.earliestExpiry.Sub(now)
 		}
-		return ReasonConcurrency, max(retry, time.Millisecond), nil
+		return ReasonConcurrency, max(retry, time.Millisecond), nil, nil
 	case state.tokens < 1:
-		return ReasonRate, max(time.Duration((1-state.tokens)/spec.RatePerSecond*float64(time.Second)), time.Millisecond), nil
+		return ReasonRate, max(time.Duration((1-state.tokens)/spec.RatePerSecond*float64(time.Second)), time.Millisecond), nil, nil
 	case limits.daily != nil && state.dailyRequestCount >= *limits.daily:
-		return ReasonDailyLimit, untilTomorrow, nil
+		return ReasonDailyLimit, untilTomorrow, nil, nil
 	case limits.bindingDaily != nil && state.bindingDailyRequestCount >= *limits.bindingDaily:
-		return ReasonDailyLimit, untilTomorrow, nil
+		return ReasonDailyLimit, untilTomorrow, nil, nil
 	}
 	// Tokens and cost settle after each response (ADR-988, ADR-990); live
 	// reservations make the stored limits hard caps (ADR-991).
@@ -532,7 +619,7 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		// ADR-994: the end user's settled day and live reservations.
 		ai.userTokens, ai.userCost = positiveLimit(policy.userTokenLimit), positiveLimit(policy.userCostLimit)
 	}
-	if reason, retry, left, limited := aiBudgetFit(utcNow, aiBudgetState{
+	budget := aiBudgetState{
 		dailyTokens: state.dailyAITokenCount, bindingTokens: state.bindingAITokenCount,
 		dailyCost: state.dailyAICost, monthlyCost: state.monthlyAICost,
 		inflightTokens: state.inflightTokens, inflightBindingTokens: state.inflightBindingTokens, inflightCost: state.inflightCost,
@@ -540,25 +627,31 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		inflightUserTokens: state.user.inflightUserTokens, inflightUserCost: state.user.inflightUserCost,
 		userUntracked: state.user.userUntracked,
 		tags:          state.tags,
-	}, ai, reserve); limited {
-		return reason, retry, left
+	}
+	if spec.AICustomer != "" {
+		state.customer.applyCustomer(&budget, &ai)
+	}
+	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, ai, reserve); limited {
+		return reason, retry, left, aiCustomerRefusal(reason, budget, ai)
 	}
 	if bound {
 		if reason, retry, limited := aiMinuteExhausted(utcNow, state.minute, limits.bindingRequestsPerMinute,
 			limits.bindingTokensPerMinute, reserve); limited {
-			return reason, retry, nil
+			return reason, retry, nil, nil
 		}
 	}
-	return "", 0, nil
+	return "", 0, nil, nil
 }
 
 // admissionLease is the lease a granted admission inserts.
 type admissionLease struct {
 	id           uuid.UUID
 	expiresAt    time.Time
+	searchTTL    time.Duration
 	bindingAppID uuid.UUID
 	reserve      aiReservation
 	endUser      string
+	customer     uuid.UUID
 	tags         []string
 	traceID      string
 }
@@ -591,16 +684,21 @@ func writeAdmission(ctx context.Context, tx pgx.Tx, write admissionWrite) error 
 		state.dailyAITokenCount, state.dailyAICost, write.thisMonth, state.monthlyAICost)
 	lease := write.lease
 	if lease != nil {
-		var leaseBindingApp *uuid.UUID
+		var leaseBindingApp, leaseCustomer *uuid.UUID
 		if lease.bindingAppID != uuid.Nil {
 			leaseBindingApp = &lease.bindingAppID
+		}
+		if lease.customer != uuid.Nil {
+			leaseCustomer = &lease.customer
 		}
 		batch.Queue(`
 			INSERT INTO outbound_admission_leases
 			    (lease_id, integration_id, expires_at, binding_app_id, ai_reserved_tokens, ai_reserved_cost_millicents, ai_end_user,
-			     ai_tags, ai_trace_id)
-			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''))`, lease.id, write.integrationID, lease.expiresAt,
-			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID)
+			     ai_tags, ai_trace_id, ai_platform_tenant_id)
+			VALUES ($1, $2, CASE WHEN $11::bigint > 0 THEN clock_timestamp() + $11 * interval '1 microsecond'
+			                     ELSE $3::timestamptz END,
+			        $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''), $10)`, lease.id, write.integrationID, lease.expiresAt,
+			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID, leaseCustomer, lease.searchTTL.Microseconds())
 		if lease.bindingAppID != uuid.Nil {
 			batch.Queue(`UPDATE outbound_app_binding_usage
 				SET daily_request_count = daily_request_count + 1, minute_request_count = minute_request_count + 1
@@ -708,14 +806,19 @@ func (b *PostgresBackend) AllowProviderRequest(ctx context.Context, integrationI
 		return ProviderCooldownDecision{}, fmt.Errorf("%w: integration id must be a UUID", ErrInvalidIntegration)
 	}
 	for range 3 {
-		var now time.Time
+		var now, updatedAt time.Time
 		var cooldownUntil pgtype.Timestamptz
 		var storedRevision int64
 		if err := b.pool.QueryRow(ctx, `
-			SELECT now(), provider_cooldown_until, provider_cooldown_policy_revision
-			  FROM outbound_admission_state
-			 WHERE integration_id = $1`, integrationUUID).Scan(&now, &cooldownUntil, &storedRevision); err != nil {
+			SELECT now(), s.provider_cooldown_until, s.provider_cooldown_policy_revision, i.updated_at
+			  FROM outbound_admission_state s JOIN outbound_integrations i ON i.id = s.integration_id
+			 WHERE s.integration_id = $1`, integrationUUID).Scan(&now, &cooldownUntil, &storedRevision, &updatedAt); err != nil {
 			return ProviderCooldownDecision{}, err
+		}
+		// updated_at is a transaction timestamp, not a commit sequence.
+		// A later commit can legitimately have a smaller revision.
+		if updatedAt.UnixNano() != policyRevision {
+			return ProviderCooldownDecision{}, staleCooldownPolicyError{current: updatedAt.UnixNano()}
 		}
 		if storedRevision == policyRevision {
 			if cooldownUntil.Valid && cooldownUntil.Time.After(now) {
@@ -729,8 +832,10 @@ func (b *PostgresBackend) AllowProviderRequest(ctx context.Context, integrationI
 			UPDATE outbound_admission_state
 			   SET provider_cooldown_until = NULL,
 			       provider_cooldown_policy_revision = $2
-			 WHERE integration_id = $1 AND provider_cooldown_policy_revision = $3
-			RETURNING now(), provider_cooldown_until`, integrationUUID, policyRevision, storedRevision).Scan(&now, &cooldownUntil)
+			 WHERE integration_id = (SELECT id FROM outbound_integrations
+			                          WHERE id = $1 AND updated_at = $4 FOR SHARE)
+			   AND provider_cooldown_policy_revision = $3
+			RETURNING now(), provider_cooldown_until`, integrationUUID, policyRevision, storedRevision, updatedAt).Scan(&now, &cooldownUntil)
 		if err == nil {
 			return ProviderCooldownDecision{Allowed: true}, nil
 		}
@@ -761,12 +866,18 @@ func (b *PostgresBackend) RecordProviderCooldown(ctx context.Context, integratio
 		       ELSE now() + ($3::bigint * interval '1 microsecond')
 		   END,
 		       provider_cooldown_policy_revision = $2
-		 WHERE integration_id = $1`, integrationUUID, policyRevision, delay.Microseconds())
+		 WHERE integration_id = (SELECT id FROM outbound_integrations
+		                          WHERE id = $1 AND updated_at = $4 FOR SHARE)`,
+		integrationUUID, policyRevision, delay.Microseconds(), time.Unix(0, policyRevision))
 	if err != nil {
 		return err
 	}
 	if result.RowsAffected() != 1 {
-		return fmt.Errorf("outbound admission state is missing")
+		var current time.Time
+		if err := b.pool.QueryRow(ctx, `SELECT updated_at FROM outbound_integrations WHERE id = $1`, integrationUUID).Scan(&current); err != nil {
+			return errStaleCooldownPolicy
+		}
+		return staleCooldownPolicyError{current: current.UnixNano()}
 	}
 	return nil
 }

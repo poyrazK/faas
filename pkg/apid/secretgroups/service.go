@@ -56,6 +56,26 @@ type SealedKeyGate interface {
 	SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem
 }
 
+// SyncedKeyGuard is the optional Host seam that refuses a hand edit of a key
+// a secret sync owns in the group (ADR-20261218082208 §4).
+type SyncedKeyGuard interface {
+	SyncedKeyProblem(ctx context.Context, ownerID, group, key string) *api.Problem
+}
+
+// SyncedKeyLister is the optional Host seam that names the keys secret
+// syncs own in a group, each with its sync's source, for synced_by.
+type SyncedKeyLister interface {
+	SyncedKeys(ctx context.Context, groupID string) map[string]string
+}
+
+// syncedKeyProblem asks the SyncedKeyGuard, if the Host has one.
+func (s Service) syncedKeyProblem(ctx context.Context, owner Owner, group, key string) *api.Problem {
+	if guard, ok := s.Host.(SyncedKeyGuard); ok {
+		return guard.SyncedKeyProblem(ctx, owner.ID, group, key)
+	}
+	return nil
+}
+
 // Service is the secret groups surface.
 type Service struct{ Host Host }
 
@@ -132,9 +152,15 @@ func (s Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account)
 		writeStoreProblem(w, err, name, "")
 		return
 	}
+	var synced map[string]string
+	if lister, ok := s.Host.(SyncedKeyLister); ok {
+		synced = lister.SyncedKeys(r.Context(), group.ID)
+	}
 	out := make([]api.SecretGroupValue, 0, len(values))
 	for _, value := range values {
-		out = append(out, s.valueToAPI(owner, value))
+		item := s.valueToAPI(owner, value)
+		item.SyncedBy = synced[value.Key]
+		out = append(out, item)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, api.SecretGroupResponse{
 		Group: groupToAPI(group), Values: out, KeyLimit: owner.Limits.SecretGroupKeyCountMax,
@@ -188,6 +214,10 @@ func (s Service) write(w http.ResponseWriter, r *http.Request, owner Owner, rota
 	}
 	exists := func(ctx context.Context) (bool, error) { return keyExists(ctx, groups, owner, name, key) }
 	if !s.admitKey(w, r, groups, owner, exists, name, key, rotate) {
+		return
+	}
+	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	sealed, problem := s.Host.Seal(owner.ID, key, req.Value, owner.Limits.SecretValueMaxBytes)
@@ -259,6 +289,10 @@ func (s Service) DeleteValue(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	groups, ok := s.store(w)
 	if !ok {
+		return
+	}
+	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	purge := r.URL.Query().Get("purge_history") == "true"

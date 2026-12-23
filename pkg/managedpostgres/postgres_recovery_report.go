@@ -79,8 +79,17 @@ func (s *PostgresStore) readRecoveryReportSnapshot(ctx context.Context, accountI
 			id := report[i].source.ID
 			report[i].restoreDrillSummaryEvidence = evidence[id]
 			report[i].schedule = schedules[id]
-			report[i].alerts = alerts[id]
+			view := alerts[id]
+			report[i].alerts = view.ManagedPostgresRecoveryAlerts
+			report[i].policyEnabledAt = view.enabledAt
 			report[i].backup = backups[id]
+			if view.Policy != nil && view.Policy.RequiresScheduledChecks() {
+				report[i].scheduled, report[i].scheduleRevision, report[i].scheduledErr =
+					readCheckedScheduleEvidence(ctx, tx, report[i].source, schedules[id])
+				if err := report[i].scheduledErr; err != nil && !errors.Is(err, ErrConflict) {
+					return err
+				}
+			}
 		}
 		return nil
 	})

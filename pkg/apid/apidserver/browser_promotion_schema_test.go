@@ -237,6 +237,11 @@ func TestMCPBrowserPromotionApprovalChecksReviewedSchema(t *testing.T) {
 
 func newBrowserReviewSchemaDatabase(t *testing.T, provider *restoreDrillAPIProvider, orgID, accountID, appID, scope string) (*managedpostgres.Service, *managedpostgres.BindingService, string, func()) {
 	t.Helper()
+	return newBoundSchemaDatabase(t, provider, orgID, accountID, appID, scope, managedpostgres.CredentialReadWrite)
+}
+
+func newBoundSchemaDatabase(t *testing.T, provider managedpostgres.Provider, orgID, accountID, appID, scope string, access managedpostgres.CredentialAccess) (*managedpostgres.Service, *managedpostgres.BindingService, string, func()) {
+	t.Helper()
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "fixture"}, MaxDatabasesPerAccount: 3,
 		Backends: []managedpostgres.BackendConfig{{ID: "fixture", Driver: "fixture", Region: "us-east-1", Namespace: "test"}},
@@ -263,7 +268,7 @@ func newBrowserReviewSchemaDatabase(t *testing.T, provider *restoreDrillAPIProvi
 	now := time.Now().UTC()
 	binding := managedpostgres.Binding{
 		ID: uuid.NewString(), AccountID: accountID, AppID: appID, DatabaseID: database.ID, Scope: scope,
-		EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialReadWrite, State: managedpostgres.BindingStateProvisioning,
+		EnvironmentKey: "DATABASE_URL", Access: access, State: managedpostgres.BindingStateProvisioning,
 		CredentialGeneration: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	if _, _, err := catalog.ReserveBinding(ctx, binding); err != nil {

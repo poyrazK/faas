@@ -180,6 +180,7 @@ func browserAuthCredential(raw string) (string, []string, time.Duration) {
 // beyond inspection.
 func mcpCapabilities(raw string) []string {
 	described := map[string]string{
+		api.ScopeGithubManage:          "manage GitHub repository bindings and deployment policies",
 		api.ScopeDeployWrite:           "deploy, promote, roll back, restart and scale apps, and add, change or remove custom domains and crons",
 		api.ScopeSecretsRequest:        "ask you to enter secrets on a Gregale page; it never sees their values",
 		api.ScopeStorageManage:         "create object storage buckets and bind them to apps",

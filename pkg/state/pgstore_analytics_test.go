@@ -33,6 +33,11 @@ func TestPg_AnalyticsEventsAndPrimitives(t *testing.T) {
 		t.Fatalf("ingest = %+v, %v", res, err)
 	}
 	match := state.AnalyticsMatch{EnvironmentID: f.env, Name: "signup", From: now.Add(-24 * h), Until: now}
+	catalog, err := s.AnalyticsEventCatalog(ctx, f.env, now.Add(-5*h), now)
+	if err != nil || len(catalog) != 2 || catalog[0].Name != "signup" ||
+		!catalog[0].LastSeen.Equal(now.Add(-3*h)) || catalog[1].Name != "checkout" {
+		t.Fatalf("catalog = %+v, %v; want only the most recent signup and checkout in range", catalog, err)
+	}
 
 	rows, err := s.AnalyticsEventSeries(ctx, state.AnalyticsSeriesQuery{AnalyticsMatch: match, Bucket: 24 * h, ByKind: "property", ByKey: "source", Unit: state.AnalyticsUnitCustomer})
 	if err != nil {
@@ -99,6 +104,15 @@ func TestPg_AnalyticsEventsAndPrimitives(t *testing.T) {
 	for _, r := range reqs {
 		if (r.Value == "new" && r.Errors != 1) || (r.Value == "legacy" && r.Errors != 0) {
 			t.Fatalf("requests by flag = %+v", reqs)
+		}
+	}
+	for _, version := range []int64{1, 2} {
+		rows, err := s.AnalyticsRequestsByFlag(ctx, state.AnalyticsRequestsQuery{
+			AccountID: f.acct, ProjectID: f.project, EnvironmentSlug: "production",
+			Flag: "checkout", ConfigVersion: version, From: now.Add(-h), Until: now.Add(h),
+		})
+		if err != nil || version == 1 && len(rows) != 2 || version == 2 && len(rows) != 0 {
+			t.Fatalf("requests for config version %d = %+v, %v", version, rows, err)
 		}
 	}
 

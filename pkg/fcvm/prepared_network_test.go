@@ -36,7 +36,7 @@ func testPreparedPool(t *testing.T, capacity int) (*Manager, *preparedNetworkPoo
 
 func fillTestPreparedPool(t *testing.T, m *Manager, p *preparedNetworkPool, rate int) preparedNetworkPolicy {
 	t.Helper()
-	policy, ok := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: rate})
+	policy, ok := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: rate})
 	if !ok {
 		t.Fatal("default policy excluded")
 	}
@@ -128,14 +128,14 @@ func TestPreparedNetworkPolicyAndExpiry(t *testing.T) {
 		{Plan: "scale", EgressAllowlist: []string{"1.2.3.4/32"}}, {Plan: "scale", Port: -1},
 		{Plan: "scale", Port: 65536}, {Plan: "invalid"},
 	} {
-		if _, ok := m.preparedPolicy(req); ok {
+		if _, ok := m.preparedPolicy(context.Background(), req); ok {
 			t.Fatalf("unsupported policy eligible: %+v", req)
 		}
 	}
 	// The guest port is not part of the policy: every app port shares one pool.
-	want, _ := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: 250})
+	want, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: 250})
 	for _, port := range []int{0, netns.AppPort, 3000, 8000, 65535} {
-		if got, ok := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: 250, Port: port}); !ok || got != want {
+		if got, ok := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: 250, Port: port}); !ok || got != want {
 			t.Fatalf("port %d: policy=%+v ok=%v, want %+v", port, got, ok, want)
 		}
 	}
@@ -403,7 +403,7 @@ func TestPreparedNetworkClaimFailureFallsBack(t *testing.T) {
 	m, p := testPreparedPool(t, 1)
 	fillTestPreparedPool(t, m, p, 250)
 	p.move = func(string, string) error { return errors.New("bind failure") }
-	lease, entry, err := m.acquireWakeNetwork(WakeRequest{Instance: "fallback", Plan: "scale", EgressMbit: 250}, false)
+	lease, entry, err := m.acquireWakeNetwork(context.Background(), WakeRequest{Instance: "fallback", Plan: "scale", EgressMbit: 250}, false)
 	if err != nil || entry != nil {
 		t.Fatalf("ordinary acquisition failed: %v", err)
 	}
@@ -416,7 +416,7 @@ func TestPreparedNetworkClaimFailureFallsBack(t *testing.T) {
 func TestPreparedNetworkStrictEgressBypassesPool(t *testing.T) {
 	m, p := testPreparedPool(t, 1)
 	fillTestPreparedPool(t, m, p, 250)
-	lease, entry, err := m.acquireWakeNetwork(WakeRequest{Instance: "strict-egress", Plan: "scale", EgressMbit: 250}, true)
+	lease, entry, err := m.acquireWakeNetwork(context.Background(), WakeRequest{Instance: "strict-egress", Plan: "scale", EgressMbit: 250}, true)
 	if err != nil || entry != nil {
 		t.Fatalf("strict egress claimed a prepared namespace: entry=%v err=%v", entry, err)
 	}
@@ -447,7 +447,7 @@ func TestPreparedNetworkWakeRefillSettlesFirst(t *testing.T) {
 	p.refillDelay = 200 * time.Millisecond
 	p.done = make(chan struct{})
 	go p.run()
-	policy, _ := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: 250})
+	policy, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: 250})
 	start := time.Now()
 	p.observe(policy)
 	ready := func() int {
@@ -477,7 +477,7 @@ func TestPreparedNetworkShutdownDrainsWorker(t *testing.T) {
 	m, p := testPreparedPool(t, 2)
 	p.done = make(chan struct{})
 	go p.run()
-	policy, _ := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: 250})
+	policy, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: 250})
 	p.observe(policy)
 	deadline := time.Now().Add(time.Second)
 	for {

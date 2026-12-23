@@ -19,5 +19,13 @@ export type InsightFunnelRequest = {
    * flag:KEY or property:KEY.
    */
   by?: string;
+  /**
+   * Live cohort key for an account funnel without a breakdown.
+   */
+  cohort?: string;
+  /**
+   * A second live cohort evaluated with the same settings as cohort.
+   */
+  comparison_cohort?: string;
 };
 

@@ -347,3 +347,115 @@ delete the app, so nothing clears the mark. Splits made before this
 amendment are not backfilled (none were live on prod when it shipped). Raw
 TCP/UDP ports and service-to-service calls by service name are outside the
 HTTP gateway path and are not covered.
+
+## Amendment 7 (2026-12-15): raw ports and service calls
+
+Amendment 6 left two ways to the route's app: a public raw TCP or UDP port,
+and a call from another app by service name or service address. Both now
+see the mark:
+
+- **Public TCP and UDP.** `ingressroute.CheckApp`, the public access gate
+  every raw session passes (tcpd and udpd, on each target resolution),
+  refuses a marked app. apid refuses creating a TCP or UDP listener on it
+  with 409 `route_split_route_app`, so the customer learns why instead of
+  getting a port that never answers. The gate, not the refusal, is the
+  enforcement: the split marks the app only after creating it, and a
+  listener made in between, or by an apid older than this amendment, stays
+  closed.
+- **Service calls.** gatewayd-internal's service resolvers treat a marked
+  app as no service: the name resolver behind HTTP service calls, service
+  DNS and the pinned service policy (global names, project aliases, PR
+  preview siblings, scenario test members, preview-set peers), the GitOps
+  and project binding resolver (the binding is denied, as for a deleted
+  target), and the service TCP address resolver. That holds for the source
+  app too: it reaches its route only through its own route rule, like any
+  client.
+
+The route rule itself resolves its target by slug in the edge backend, not
+through these resolvers, so routed requests are unaffected. Outbound calls
+from the route's app (its copied bindings) are unaffected.
+
+## Amendment 8 (2026-12-17): beta on Hobby, Pro and Scale
+
+Route resource peaks and route splits move from internal to **beta** on the
+Hobby, Pro and Scale plans (owner decision, 2026-12-17). Free stays out: a
+split creates a second app, which the Free plan's one-app limit cannot hold.
+
+- **Catalog.** `route-resource-peaks` becomes `beta` with plans hobby, pro
+  and scale, and its docs move from this ADR to the customer page
+  `docs/route-splits.md`, published at `/docs/route-splits`. Its routes join
+  the public API description and the generated SDKs.
+- **Flag.** `route_resource_peaks` stays the one switch. After the release
+  carrying this amendment, an operator adds a plan rule for hobby, pro and
+  scale (`gregalectl flags`), confirmed by the owner at the time. The flag's
+  default stays off, so Free and any plan added later stay out until chosen.
+- **Recording volume.** With the flag on, every running instance of an
+  included app writes one resource row per minute, and the gateway one row per
+  route it served in that minute, at most
+  `api.RouteResourceRoutesPerInstanceMinuteMax` (64) before the rest fold into
+  `__other__`. Rows go in batches of at most 500, a node holds at most 20,000
+  pending rows and drops the rest (logged), and meterd sweeps rows older than
+  14 days. The write cost grows with running instance-minutes, not requests.
+  Before the plan rule, the owner checks prod write capacity against the
+  current running instance-minutes; the rule can be removed at any time,
+  which stops recording on the next flag read.
+- **Evidence.** The prod journey `TestRouteSplit` (tests/journeys) passed
+  9/9 on 2026-12-15 against rc.406: peaks seen, the heavy route suggested,
+  the split applied, the route served by the route's app and not directly,
+  the other paths kept, the split undone and the route's app deleted.
+  Amendment 7's blocks (raw ports, service calls) are covered by unit tests
+  and ship in the same or a later release.
+
+## Amendment 9 (2026-12-22): peaks that start before the first sample; undo waits for the size
+
+Two faults seen on production with an app whose `/report` route holds about
+600 MB for 20 seconds.
+
+### Where a minute's memory starts
+
+Four runs of the route counted as one peak, so no split was suggested. A
+quiet-paused guest closes the slot it paused in when a request resumes it.
+That slot's peak is from before the pause, so it belongs to an earlier
+minute, and the next slot's first sample can already have the request's
+memory in it. The minute then starts high and shows no rise.
+
+`Analyze` now starts a minute from the lower of its own first sample and the
+last sample of the same instance's previous minute, when that is at most 15
+minutes old (`RouteResourceSlotPeakAgeMax`, the longest pause a slot spans).
+A guest sends no slots while paused or idle, so its memory is where the last
+one left it. Nothing stored changes, so minutes already recorded are read the
+new way too.
+
+After a counted peak the earlier minute is not used again until memory has
+come down from its top by the counting rise. A climb over a minute boundary
+is one peak, and an app that keeps its memory is not a new peak every minute.
+An instance's first recorded minute has no earlier one, so a request that
+boots or restores an instance can still go uncounted. If a batch of minutes
+is lost while memory rises, the rise is counted in the next recorded minute.
+
+### Undo replaces the app's instances before the route moves back
+
+A resize applies to instances that start after it. Undo resized the app and
+removed the route rules within a second, so the route went to an instance
+still running at the split's smaller size and failed there.
+
+Undo now resizes the app, then checks its live instances. With none smaller
+than the size it gets back (draining ones take no new requests), it finishes
+in the request as before. Otherwise it records `route_splits.undo_requested_at`
+and queues the rolling refresh behind `POST /v1/apps/{slug}/restart?fresh=true`:
+schedd, the only writer of `instances`, boots replacements at the current size
+before it drains the old ones. The split worker removes the rules and deletes
+the route's app once no smaller instance is left, so the route's app serves
+the route until then. The worker asks for no second refresh while one is
+queued or running.
+
+The split stays in phase `done` with `undo_requested_at` in the response,
+instead of a new phase, because released SDKs refuse phases they do not know.
+A repeated undo returns the same split, and a new split of the app is refused
+with `route_split_in_flight` meanwhile. An undo not finished after 15 minutes
+(`RouteSplitUndoTimeout`, for example because replacements do not start) is
+dropped with a warning: the app has its earlier size, the route stays on its
+own app, and undo can be asked for again.
+
+A CPU split never resized the app, so its undo does not wait. Any other
+scale-up still applies only to instances started after it.

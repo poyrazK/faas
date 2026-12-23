@@ -20,6 +20,7 @@ type memoryLease struct {
 	// lease lives (ADR-991).
 	bindingApp     string
 	endUser        string
+	customer       string
 	tags           []string
 	traceID        string
 	reservedTokens int64
@@ -60,13 +61,19 @@ type memoryState struct {
 	aiCostFractions map[memoryAIUsageKey]int64
 	// userUsage is today's per-end-user rollup (ADR-994), and tagUsage the
 	// per-tag one, with the tags the latest admissions limited (ADR-1436).
-	userUsage      map[string]AIUserUsageTotals
-	tagUsage       map[string]AIUserUsageTotals
+	userUsage map[string]AIUserUsageTotals
+	tagUsage  map[string]AIUserUsageTotals
+	// customerUsage is the UTC day per platform tenant
+	// (ADR-20261212122309).
+	customerUsage  map[string]AIUserUsageTotals
 	tagLimits      map[string]int64
 	bindingMinutes map[string]memoryMinute
 	// The limits of the latest admission, used to detect budget alerts at
 	// settlement (ADR-991), and the alerts and request log recorded.
-	aiLimits           aiBudgetLimits
+	aiLimits aiBudgetLimits
+	// customerDefaults are the integration's per-customer limits as the
+	// last admission named them, for the threshold events at settlement.
+	customerDefaults   memoryCustomerLimit
 	bindingTokenLimits map[string]*int64
 	aiAlerts           []AIBudgetAlert
 	aiRequestLog       []AIUsageRecord
@@ -132,6 +139,18 @@ type MemoryBackend struct {
 	promptAttempts []AIPromptAttemptRecord
 	// promptPrefixes are shared prompt-prefix sightings (ADR 20261019132139).
 	promptPrefixes map[memoryPromptPrefixKey]time.Time
+	// aiCustomers are the active platform tenants ResolveAICustomer knows
+	// (ADR-20261212122309), set with SetAICustomer.
+	aiCustomers map[aiCustomerKey]string
+	// aiCustomerLimits are customers' own limits by integration/tenant
+	// (ADR-20261212122309).
+	aiCustomerLimits map[string]memoryCustomerLimit
+	// aiCustomerPlanLimits are customers' tenant plan AI limits by tenant ID
+	// (ADR-20261218203421).
+	aiCustomerPlanLimits map[string]memoryCustomerLimit
+	// aiCustomerEvents are the customer limit events published, once per
+	// integration, customer, day, kind and event (ADR-20261212122309).
+	aiCustomerEvents []AICustomerLimitEvent
 }
 
 func NewMemoryBackend() *MemoryBackend {
@@ -141,12 +160,21 @@ func NewMemoryBackend() *MemoryBackend {
 // SetClock is intended for deterministic tests.
 func (b *MemoryBackend) SetClock(now func() time.Time) { b.mu.Lock(); defer b.mu.Unlock(); b.now = now }
 
+func (b *MemoryBackend) leaseNow() time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.now()
+}
+
 func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision, error) {
 	if err := ctx.Err(); err != nil {
 		return Decision{}, err
 	}
 	if spec.IntegrationID == "" || math.IsNaN(spec.RatePerSecond) || math.IsInf(spec.RatePerSecond, 0) || spec.RatePerSecond <= 0 || spec.Burst < 1 || spec.MaxInFlight < 1 {
 		return Decision{}, fmt.Errorf("%w: invalid admission spec", ErrInvalidIntegration)
+	}
+	if spec.RequireDailyLimit && spec.DailyRequestLimit == nil {
+		return Decision{Reason: ReasonMissingDailyLimit}, nil
 	}
 	if spec.DailyRequestLimit != nil && (*spec.DailyRequestLimit < 1 || *spec.DailyRequestLimit > api.MaxOutboundRequestsPerDay) {
 		return Decision{}, fmt.Errorf("%w: daily request limit is outside the supported range", ErrInvalidIntegration)
@@ -266,10 +294,10 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 		}
 		state.bindingTokenLimits[spec.BindingAppID] = copyInt64Pointer(spec.BindingDailyAITokenLimit)
 	}
-	inflight := state.inflightReservations(spec.BindingAppID, spec.AIEndUser)
+	inflight := state.inflightReservations(spec.BindingAppID, spec.AIEndUser, spec.AICustomer)
 	reserve := aiReservationFromSpec(spec)
 	user, tracked := state.userUsage[spec.AIEndUser]
-	if reason, retry, left, limited := aiBudgetFit(utcNow, aiBudgetState{
+	budget := aiBudgetState{
 		dailyTokens: state.dailyAITokenCount, bindingTokens: state.bindingAITokenCounts[spec.BindingAppID],
 		dailyCost: state.dailyAICost, monthlyCost: state.monthlyAICost,
 		inflightTokens: inflight.tokens, inflightBindingTokens: inflight.bindingTokens, inflightCost: inflight.cost,
@@ -278,8 +306,20 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 		userUntracked: spec.AIEndUser != "" && !tracked && len(state.userUsage) >= api.OutboundAIUsersPerDay,
 		// The call's limited tags are cost budgets like the rest.
 		tags: state.tagStates(spec),
-	}, aiBudgetLimitsFromSpec(spec), reserve); limited {
-		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left}, nil
+	}
+	limits := aiBudgetLimitsFromSpec(spec)
+	if spec.AICustomer != "" {
+		state.customerDefaults = memoryCustomerLimit{tokens: copyInt64Pointer(spec.CustomerDailyAITokenLimit),
+			cost: copyInt64Pointer(spec.CustomerDailyAICostLimit)}
+		b.customerState(state, spec, inflight).applyCustomer(&budget, &limits)
+	}
+	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, limits, reserve); limited {
+		refusal := aiCustomerRefusal(reason, budget, limits)
+		if refusal != nil {
+			b.publishCustomerLimitEvent(AICustomerLimitEvent{IntegrationID: spec.IntegrationID, TenantID: spec.AICustomer,
+				UsageDate: utcNow.Format("2006-01-02"), Limit: refusal.Kind, Type: api.AIEventCustomerLimitReached})
+		}
+		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left, AICustomerLimit: refusal}, nil
 	}
 	if spec.AITraceID != "" {
 		trace := state.traceState(spec.AITraceID, today, now)
@@ -305,9 +345,9 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 	}
 	id := uuid.NewString()
 	state.leases[id] = memoryLease{expiresAt: now.Add(ttl), bindingApp: spec.BindingAppID, endUser: spec.AIEndUser,
-		tags: append([]string(nil), spec.AITags...), traceID: spec.AITraceID, reservedTokens: reserve.tokens, reservedCost: reserve.cost}
+		customer: spec.AICustomer, tags: append([]string(nil), spec.AITags...), traceID: spec.AITraceID, reservedTokens: reserve.tokens, reservedCost: reserve.cost}
 	decision := Decision{
-		Granted: true, LeaseID: id, RequestTimeout: ttl,
+		Granted: true, LeaseID: id, RequestTimeout: ttl, LeaseDeadline: now.Add(ttl),
 		CircuitBreakerFailureThreshold: spec.CircuitBreakerFailureThreshold,
 		CircuitBreakerOpenSeconds:      spec.CircuitBreakerOpenSeconds,
 		RetryBudgetPerMinute:           spec.RetryBudgetPerMinute,
@@ -365,6 +405,9 @@ func (b *MemoryBackend) AllowProviderRequest(ctx context.Context, integrationID 
 	if state == nil {
 		return ProviderCooldownDecision{}, fmt.Errorf("outbound admission state is missing")
 	}
+	if state.providerCooldownRevision > policyRevision {
+		return ProviderCooldownDecision{}, staleCooldownPolicyError{current: state.providerCooldownRevision}
+	}
 	now := b.now()
 	if state.providerCooldownRevision != policyRevision {
 		state.providerCooldownUntil = time.Time{}
@@ -389,6 +432,9 @@ func (b *MemoryBackend) RecordProviderCooldown(ctx context.Context, integrationI
 	state := b.states[integrationID]
 	if state == nil {
 		return fmt.Errorf("outbound admission state is missing")
+	}
+	if state.providerCooldownRevision > policyRevision {
+		return staleCooldownPolicyError{current: state.providerCooldownRevision}
 	}
 	if state.providerCooldownRevision != policyRevision {
 		state.providerCooldownUntil = time.Time{}
@@ -531,11 +577,14 @@ func validUUID(value string) bool {
 	return err == nil
 }
 
-type memoryInflight struct{ tokens, bindingTokens, cost, userTokens, userCost int64 }
+type memoryInflight struct {
+	tokens, bindingTokens, cost, userTokens, userCost int64
+	customerTokens, customerCost                      int64
+}
 
 // inflightReservations sums live leases' reservations; expired leases were
 // already removed by the caller.
-func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInflight {
+func (s *memoryState) inflightReservations(bindingApp, endUser, customer string) memoryInflight {
 	var out memoryInflight
 	for _, lease := range s.leases {
 		out.tokens += lease.reservedTokens
@@ -547,6 +596,10 @@ func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInf
 			out.userTokens += lease.reservedTokens
 			out.userCost += lease.reservedCost
 		}
+		if customer != "" && lease.customer == customer {
+			out.customerTokens += lease.reservedTokens
+			out.customerCost += lease.reservedCost
+		}
 	}
 	for _, batch := range s.batches {
 		if batch.settled {
@@ -556,6 +609,10 @@ func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInf
 		out.cost += batch.batch.ReservedCostMillicents
 		if bindingApp != "" && batch.batch.BindingAppID == bindingApp {
 			out.bindingTokens += batch.batch.ReservedTokens
+		}
+		if customer != "" && batch.batch.PlatformTenantID == customer {
+			out.customerTokens += batch.batch.ReservedTokens
+			out.customerCost += batch.batch.ReservedCostMillicents
 		}
 	}
 	return out
@@ -591,6 +648,7 @@ func (s *memoryState) rollDay(today string) {
 		s.aiCostFractions = nil
 		s.userUsage = make(map[string]AIUserUsageTotals)
 		s.tagUsage = make(map[string]AIUserUsageTotals)
+		s.customerUsage = nil
 		s.contentCaptures = 0
 		s.settledLeases = nil
 		return
@@ -702,6 +760,10 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 	var tagDays []aiTagDay
 	for _, tag := range record.Tags {
 		tagDays = append(tagDays, state.recordTagUsage(tag, record))
+	}
+	if record.PlatformTenantID != "" {
+		state.recordCustomerUsage(record)
+		b.publishCustomerThresholdEvents(state, record.IntegrationID, record.PlatformTenantID, utcNow)
 	}
 	if record.EndUser != "" {
 		endUser, totals := state.recordUserUsage(record)

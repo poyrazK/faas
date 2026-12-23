@@ -16,14 +16,28 @@ import (
 // list or read) with exit code 0. Exit code -1 is an action that could not
 // run, its output the reason.
 const (
-	SandboxExecActionExec      = "exec"
-	SandboxExecActionFileRead  = "file_read"
-	SandboxExecActionFileWrite = "file_write"
-	SandboxExecActionFileList  = "file_list"
+	SandboxExecActionExec           = "exec"
+	SandboxExecActionFileRead       = "file_read"
+	SandboxExecActionFileWrite      = "file_write"
+	SandboxExecActionFileList       = "file_list"
+	SandboxExecActionCheckpoint     = "workspace_checkpoint"
+	SandboxExecActionArtifactSave   = "artifact_save"
+	SandboxExecActionArtifactImport = "artifact_import"
 )
 
 // SandboxExecActionKinds are the exec session's action kinds.
-var SandboxExecActionKinds = []string{SandboxExecActionExec, SandboxExecActionFileRead, SandboxExecActionFileWrite, SandboxExecActionFileList}
+var SandboxExecActionKinds = []string{SandboxExecActionExec, SandboxExecActionFileRead, SandboxExecActionFileWrite, SandboxExecActionFileList, SandboxExecActionCheckpoint,
+	SandboxExecActionArtifactSave, SandboxExecActionArtifactImport}
+
+func IsArtifactTransfer(kind string) bool {
+	return kind == SandboxExecActionArtifactSave || kind == SandboxExecActionArtifactImport
+}
+
+// AgentArtifactReceipt is the full transfer result. File bytes never enter the action row.
+type AgentArtifactReceipt struct {
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
 
 // IsSandboxExecActionKind reports whether kind is an exec session's action.
 func IsSandboxExecActionKind(kind string) bool { return slices.Contains(SandboxExecActionKinds, kind) }
@@ -104,6 +118,16 @@ func ValidateSandboxExecAction(plan Plan, kind string, a SandboxExecAction) stri
 	}
 	execOnly := len(a.Argv) > 0 || a.Shell != "" || a.Workdir != "" || len(a.Env) > 0 || a.TimeoutS != 0
 	switch kind {
+	case SandboxExecActionArtifactSave, SandboxExecActionArtifactImport:
+		if execOnly || len(a.Content) > 0 || a.Mode != 0 || a.Depth != 0 {
+			return "an artifact transfer takes one workspace path"
+		}
+		return path(true)
+	case SandboxExecActionCheckpoint:
+		if execOnly || a.Path != "" || len(a.Content) > 0 || a.Mode != 0 || a.Depth != 0 {
+			return "checkpoint takes only session_id"
+		}
+		return ""
 	case SandboxExecActionExec:
 		if a.Path != "" || len(a.Content) > 0 || a.Mode != 0 || a.Depth != 0 {
 			return "exec takes argv or shell, and workdir, env and timeout_s"
@@ -169,6 +193,12 @@ func ValidateSandboxExecAction(plan Plan, kind string, a SandboxExecAction) stri
 // timeout_s, else the plan's SandboxExecActionTimeoutSec; file actions the
 // browser's action timeout.
 func SandboxExecTimeout(plan Plan, kind string, timeoutS int) int {
+	if IsArtifactTransfer(kind) {
+		return AgentArtifactTransferSeconds
+	}
+	if kind == SandboxExecActionCheckpoint {
+		return SandboxPersistTimeoutSec
+	}
 	limit := SandboxExecActionTimeoutSec[plan.PlanIndex()]
 	if kind != SandboxExecActionExec {
 		return min(SandboxBrowserActionTimeoutSec[plan.PlanIndex()], limit)

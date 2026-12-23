@@ -36,6 +36,12 @@ type fakeStore struct {
 	audits    []string
 	approvals []agentstore.Approval
 	decided   []string
+	// events is the run's timeline; onRead runs after each read of it.
+	events []agentstore.RunEvent
+	onRead func()
+	totals agentstore.RunTotals
+	// latest is the agent's latest version, as Agent answers it.
+	latest agentstore.VersionSpec
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
@@ -63,7 +69,7 @@ func (f *fakeStore) AddVersion(_ context.Context, _, name string, spec agentstor
 }
 
 func (f *fakeStore) Agent(_ context.Context, _, name string) (agentstore.Agent, agentstore.Version, error) {
-	return agentstore.Agent{ID: "a1", Name: name, LatestVersion: 1}, agentstore.Version{Version: 1}, f.err
+	return agentstore.Agent{ID: "a1", Name: name, LatestVersion: 1}, agentstore.Version{Version: 1, VersionSpec: f.latest}, f.err
 }
 
 func (f *fakeStore) Version(_ context.Context, _, _ string, version int) (agentstore.Version, error) {
@@ -270,6 +276,7 @@ func TestStoreErrorsMapToProblems(t *testing.T) {
 		{&agentstore.LimitError{Limit: "AgentRunsPerDay", Max: 500, Observed: 500}, http.StatusTooManyRequests, api.CodeAgentLimit},
 		{&agentstore.LimitError{Limit: "AgentRunQueuedPerAccount", Max: 20, Observed: 20}, http.StatusTooManyRequests, api.CodeAgentLimit},
 		{agentstore.ErrCheckoutUnavailable, http.StatusUnprocessableEntity, api.CodeAgentCheckoutUnavailable},
+		{agentstore.ErrContextUnavailable, http.StatusUnprocessableEntity, api.CodeAgentRunContextUnavailable},
 		{agentstore.ErrGitHubUnavailable, http.StatusUnprocessableEntity, api.CodeAgentGitHubUnavailable},
 		{agentstore.ErrDeliveryTargetMissing, http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing},
 		{agentstore.ErrBucketNotFound, http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound},
@@ -324,6 +331,27 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("checkout run: %d %+v", rec.Code, store.admission.Checkout)
 	}
 
+	// adr: 20261027090019 amendment 5 — until agent_run_contexts is on, a
+	// run that names a context is refused rather than started by an agent
+	// node that would leave out its drives.
+	store = &fakeStore{}
+	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"context":"shop"}`, path); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "agent_run_contexts_unavailable") || store.admission.Context != nil {
+		t.Fatalf("context run with the flag off: %d %s", rec.Code, rec.Body.String())
+	}
+	for body, want := range map[string]agentstore.RunContext{
+		`{"context":"shop"}`:   {Name: "shop"},
+		`{"context":"shop@3"}`: {Name: "shop", Version: 3},
+	} {
+		store = &fakeStore{}
+		h := newHandler(store)
+		h.RunContextsEnabled = func(state.Account) bool { return true }
+		if rec := serve(h.CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", body, path); rec.Code != http.StatusAccepted ||
+			store.admission.Context == nil || *store.admission.Context != want {
+			t.Fatalf("context run %s: %d %+v", body, rec.Code, store.admission.Context)
+		}
+	}
+
 	store = &fakeStore{}
 	target := `{"github":{"repository":"acme/app","number":7}}`
 	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", target, path); rec.Code != http.StatusAccepted ||
@@ -338,6 +366,9 @@ func TestCreateRun(t *testing.T) {
 
 	for name, body := range map[string]string{
 		"bad tenant":       `{"tenant":"acme"}`,
+		"bad context":      `{"context":"Shop"}`,
+		"context version":  `{"context":"shop@0"}`,
+		"context checkout": `{"context":"shop","checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":42}}`,
 		"negative version": `{"version":-1}`,
 		"spaced key":       `{"dedupe_key":"pr 7"}`,
 		"long key":         `{"dedupe_key":"` + strings.Repeat("k", 201) + `"}`,
@@ -375,6 +406,10 @@ func TestListPaging(t *testing.T) {
 	if f := store.filter; f.Agent != "triage" || f.State != "queued" || f.TenantID == "" || f.Before == nil || f.Before.ID != runID || f.Limit != 3 {
 		t.Fatalf("filter %+v", f)
 	}
+	rec = serve(newHandler(store).ListRuns, api.PlanPro, http.MethodGet, "/v1/agent-runs?state=awaiting_approval", "", nil)
+	if rec.Code != http.StatusOK || !store.filter.AwaitingApproval || store.filter.State != agentstore.StateRunning {
+		t.Fatalf("approval inbox: %d %+v", rec.Code, store.filter)
+	}
 	for _, target := range []string{"/v1/agent-runs?limit=0", "/v1/agent-runs?limit=101", "/v1/agent-runs?state=paused", "/v1/agent-runs?tenant=x"} {
 		if rec := serve(newHandler(&fakeStore{}).ListRuns, api.PlanPro, http.MethodGet, target, "", nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", target, rec.Code)
@@ -395,7 +430,11 @@ func TestGetVersionRejectsBadNumbers(t *testing.T) {
 func TestIsAgentPath(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/v1/agents": true, "/v1/agents/triage/runs": true, "/v1/agent-runs/" + runID: true,
+		"/v1/oauth-clients": true, "/v1/tenant-connections/" + runID: true, "/v1/tenant-connectionsx": false,
 		"/v1/agentsx": false, "/v1/agent-runsy": false, "/v1/apps": false,
+		"/v1/apps/shop/session-agents": true, "/v1/apps/shop/session-agentsx": false,
+		"/v1/apps/shop/workflows/review/agent-sessions/id": true, "/v1/apps/shop/workflows/review/runs": false,
+		"/v1/apps/reports/agent-artifacts/id": true, "/v1/apps/reports/agent-artifacts-other/id": false,
 	} {
 		if got := agents.IsAgentPath(path); got != want {
 			t.Errorf("IsAgentPath(%s) = %v", path, got)

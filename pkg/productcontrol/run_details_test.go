@@ -93,3 +93,27 @@ func TestProductControlRunDetailsValidation(t *testing.T) {
 		t.Fatal("legacy viewer outcome rejected", err)
 	}
 }
+
+// adr: 20261216100339 — a usage run's charge is its run price and its
+// units, and a credit can cover both.
+func TestProductControlRunDetailsUsageCharge(t *testing.T) {
+	p := api.ProductPermissions{ViewWork: true, ViewBilling: true}
+	d := runDetailsFixture()
+	c := d.Charge
+	c.UnitPriceMillicents, c.Unit, c.MaxUnits, c.Units, c.UnitsReported, c.UsageAmountMillicents = 1000, "row", 100, 50, true, 500
+	amount, net := int64(1500), int64(1500)
+	c.AmountMillicents, c.NetAmountMillicents = &amount, &net
+	if err := ValidateRunDetails(d, p); err != nil {
+		t.Fatalf("usage charge: %v", err)
+	}
+	wrong := int64(1000)
+	c.AmountMillicents = &wrong
+	if err := ValidateRunDetails(d, p); err == nil {
+		t.Fatal("a usage charge without its units was accepted")
+	}
+	c.AmountMillicents = &amount
+	c.Units = 101
+	if err := ValidateRunDetails(d, p); err == nil {
+		t.Fatal("units beyond max_units were accepted")
+	}
+}

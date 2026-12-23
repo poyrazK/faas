@@ -83,13 +83,21 @@ func (s *server) sendManagedPostgresRecoveryAlert(ctx context.Context, notice ma
 	if notice.LastSuccessAt != nil {
 		lastPass = "Last passing drill: " + notice.LastSuccessAt.UTC().Format(time.RFC3339)
 	}
-	if followUp := notice.BackupReadAction(notice.DatabaseID, notice.Organization); followUp != nil {
+	if followUp := notice.FollowUpAction(notice.DatabaseID, notice.Organization); followUp != nil {
 		command, action = strings.Join(followUp.CommandArgs, " "), ""
+	}
+	if notice.ArchiveID != "" {
 		lastPass = "No passing portable backup verification is recorded."
 		if notice.LastSuccessAt != nil {
 			lastPass = "Last passing portable backup verification: " + notice.LastSuccessAt.UTC().Format(time.RFC3339)
 		}
 		lastPass = "Archive: " + notice.ArchiveID + "\n" + lastPass
+	}
+	if notice.ScheduleRevision != "" {
+		lastPass += "\nSchedule revision: " + notice.ScheduleRevision
+	}
+	if len(notice.FailedCheckNames) > 0 {
+		lastPass += "\nFailed checks: " + strings.Join(notice.FailedCheckNames, ", ")
 	}
 	body := fmt.Sprintf("%s for PostgreSQL database %s.\n\nReason: %s\n%s\n\nReview in Gregale:\n%s%s",
 		title, notice.DatabaseName, notice.Code, lastPass, command, action)

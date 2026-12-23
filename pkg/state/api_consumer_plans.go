@@ -102,6 +102,21 @@ type APIConsumerPlanPolicy struct {
 	// OverdueDueAt is that invoice's due date.
 	OverdueBlocked bool
 	OverdueDueAt   time.Time
+	// Members are the consumer's active team members by ID; nil when the
+	// consumer has no team (ADR-20261209184216 §5).
+	Members map[string]APIConsumerPolicyMember
+	// MemberID and MemberMonthlyUnitCap are one request's member and that
+	// member's monthly unit cap (0 = none), set per request by the gateway.
+	MemberID             string
+	MemberMonthlyUnitCap int64
+}
+
+// APIConsumerPolicyMember is an active team member as admission sees it.
+type APIConsumerPolicyMember struct {
+	MonthlyUnitCap int64
+	// Manager is an owner or admin, the only members a plan refusal offers
+	// the team's upgrade link.
+	Manager bool
 }
 
 func (p *APIConsumerPlanPolicy) attachSpendCap(c APIConsumerSpendCap, at time.Time) {
@@ -117,7 +132,11 @@ func (p *APIConsumerPlanPolicy) attachSpendCap(c APIConsumerSpendCap, at time.Ti
 
 // Limited reports whether admission must consult the counter.
 func (p APIConsumerPlanPolicy) Limited() bool {
-	return p.MaxRequestsPerMinute > 0 || p.MaxUnitsPerMonth > 0 || len(p.RouteLimits) > 0
+	return p.MaxRequestsPerMinute > 0 || p.MaxUnitsPerMonth > 0 || len(p.RouteLimits) > 0 || p.memberCapped()
+}
+
+func (p APIConsumerPlanPolicy) memberCapped() bool {
+	return p.MemberID != "" && p.MemberMonthlyUnitCap > 0
 }
 
 // Units returns the weighted units one request on route consumes.
@@ -128,8 +147,9 @@ func (p APIConsumerPlanPolicy) Units(route string) int64 {
 	return 1
 }
 
-// APIConsumerPlanDecision is one admission outcome. Scope is "minute" or
-// "month" when a limit denied the request.
+// APIConsumerPlanDecision is one admission outcome. Scope is "minute",
+// "month", "route_minute", "route_month" or "member_month" (a team
+// member's own cap, ADR-20261209184216 §5) when a limit denied the request.
 type APIConsumerPlanDecision struct {
 	Allowed           bool
 	Scope             string
@@ -271,6 +291,23 @@ func decideRouteAdmission(counter planAdmissionCounter, limit APIConsumerPlanRou
 	return counter, APIConsumerPlanDecision{Allowed: true}
 }
 
+// decideMemberAdmission applies one request of units to a team member's
+// monthly cap at now, like decidePlanAdmission: the expired month resets,
+// a request past the cap is denied ("member_month") without consuming.
+func decideMemberAdmission(counter planAdmissionCounter, limit, units int64, now time.Time) (planAdmissionCounter, APIConsumerPlanDecision) {
+	now = now.UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if !counter.MonthStart.Equal(month) {
+		counter.MonthStart, counter.MonthUsed = month, 0
+	}
+	if counter.MonthUsed+units > limit {
+		return counter, APIConsumerPlanDecision{Scope: "member_month", Limit: limit, Observed: counter.MonthUsed,
+			RetryAfterSeconds: max(1, int64(month.AddDate(0, 1, 0).Sub(now).Seconds()))}
+	}
+	counter.MonthUsed += units
+	return counter, APIConsumerPlanDecision{Allowed: true}
+}
+
 // --- MemStore ---
 
 func (m *MemStore) CreateAPIConsumerPlan(_ context.Context, plan APIConsumerPlan) (APIConsumerPlan, error) {
@@ -399,6 +436,15 @@ func (m *MemStore) GetAPIConsumerPlanPolicy(_ context.Context, accountID, appID,
 	if hold, ok := m.apiConsumerOverdueHold(consumerID); ok && hold.AccountID == accountID {
 		policy.OverdueBlocked, policy.OverdueDueAt = true, hold.DueAt
 	}
+	for _, mem := range m.apiConsumerMembers {
+		if mem.AccountID == accountID && mem.ConsumerID == consumerID && mem.Status == APIConsumerMemberActive {
+			if policy.Members == nil {
+				policy.Members = map[string]APIConsumerPolicyMember{}
+			}
+			policy.Members[mem.ID] = APIConsumerPolicyMember{MonthlyUnitCap: mem.MonthlyUnitCap,
+				Manager: mem.Role == APIConsumerMemberOwner || mem.Role == APIConsumerMemberAdmin}
+		}
+	}
 	plan, ok := m.apiConsumerPlans[planID]
 	if planID == "" || !ok {
 		return policy, nil
@@ -434,10 +480,24 @@ func (m *MemStore) AdmitAPIConsumerPlanRequest(_ context.Context, accountID, con
 		}
 	}
 	counter, decision, crossed := decidePlanAdmission(m.apiConsumerPlanAdmissions[consumerID], policy, units, now)
+	var memberCounter planAdmissionCounter
+	if decision.Allowed && policy.memberCapped() {
+		var memberDecision APIConsumerPlanDecision
+		memberCounter, memberDecision = decideMemberAdmission(m.apiConsumerMemberAdmissions[policy.MemberID], policy.MemberMonthlyUnitCap, units, now)
+		if !memberDecision.Allowed {
+			return memberDecision, nil
+		}
+	}
 	if decision.Allowed {
 		m.apiConsumerPlanAdmissions[consumerID] = counter
 		if routeLimited {
 			m.apiConsumerPlanRouteAdmissions[routeKey] = routeCounter
+		}
+		if policy.memberCapped() {
+			if m.apiConsumerMemberAdmissions == nil {
+				m.apiConsumerMemberAdmissions = map[string]planAdmissionCounter{}
+			}
+			m.apiConsumerMemberAdmissions[policy.MemberID] = memberCounter
 		}
 	}
 	if len(crossed) > 0 {

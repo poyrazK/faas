@@ -66,6 +66,9 @@ type FlagExperiment struct {
 	// decisions and problems go to; empty uses the environment's
 	// (ADR-20261125085913).
 	NotifyChannelIDs []string
+	// SpendThrough is the last minute of AI use and issue events folded
+	// into the units, exclusive (ADR-20261215190241).
+	SpendThrough *time.Time
 }
 
 // SubjectUnits reports whether the experiment counts subjects; its units
@@ -184,6 +187,10 @@ func flagExperimentFromRow(r sqlc.FlagExperiment) FlagExperiment {
 	if r.ValueThroughDay.Valid {
 		d := r.ValueThroughDay.Time
 		x.ValueThroughDay = &d
+	}
+	if r.SpendThrough.Valid {
+		t := r.SpendThrough.Time.UTC()
+		x.SpendThrough = &t
 	}
 	if r.TelemetryCursor.Valid {
 		x.TelemetryCursor = r.TelemetryCursor.Time
@@ -329,6 +336,10 @@ func (s *PgStore) FlagExperimentArms(ctx context.Context, x FlagExperiment, minU
 	if err != nil {
 		return nil, 0, flagExperimentErr("arms", err)
 	}
+	if x.MetricKind == flags.ExperimentMetricAICost {
+		arms, err := s.flagExperimentAICostArms(ctx, x, minUnits)
+		return arms, crossed, err
+	}
 	if x.MetricKind == flags.ExperimentMetricMean {
 		rows, err := q.FlagExperimentMeanArms(ctx, s.pool, sqlc.FlagExperimentMeanArmsParams{
 			EnvironmentID: uuidToPgtype(x.EnvironmentID), EventName: x.MetricEvent,
@@ -469,7 +480,7 @@ func (s *PgStore) ListRunningFlagExperiments(ctx context.Context, afterID string
 			ValueThroughDay: r.ValueThroughDay, MetricDefinition: r.MetricDefinition, Cuped: r.Cuped, MinCupedPValues: r.MinCupedPValues,
 			Unit: r.Unit, Layer: r.Layer, Traffic: r.Traffic, LayerFrom: r.LayerFrom, LayerTo: r.LayerTo, Allocation: r.Allocation,
 			Bandit: r.Bandit, BanditWeightedAt: r.BanditWeightedAt, DenominatorEvent: r.DenominatorEvent, Percentile: r.Percentile,
-			NotifyChannelIds: r.NotifyChannelIds,
+			NotifyChannelIds: r.NotifyChannelIds, SpendThrough: r.SpendThrough,
 		})
 		x.EnvironmentSlug, x.Plan = r.EnvironmentSlug, r.Plan
 		out = append(out, x)
@@ -675,6 +686,9 @@ func (s *PgStore) FlagExperimentCupedArms(ctx context.Context, x FlagExperiment,
 	q := sqlc.New()
 	var arms []flags.CupedArm
 	var pending int64
+	if x.MetricKind == flags.ExperimentMetricAICost {
+		return s.flagExperimentAICostCupedArms(ctx, x, minUnits)
+	}
 	if x.MetricKind == flags.ExperimentMetricMean {
 		rows, err := q.FlagExperimentMeanCupedArms(ctx, s.pool, sqlc.FlagExperimentMeanCupedArmsParams{
 			EnvironmentID: uuidToPgtype(x.EnvironmentID), EventName: x.MetricEvent,

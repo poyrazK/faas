@@ -2,7 +2,7 @@
 
 Verify that a pull request proposes the exact digest manifest from a reviewed
 PostgreSQL candidate. The check reads both Git commits and uses local evidence
-with the bundled Gregale CLI. [Prepare and adopt a candidate](../../../docs/environment-promotion.md#check-destination-postgresql-schema-during-preflight).
+with the bundled Gregale CLI. [Prepare and adopt a candidate](../../../docs/environment-promotion-postgres-checks.md#check-destination-postgresql-schema-during-preflight).
 
 Pin the Action to a release bundle commit that contains it. Run it on a
 trusted Linux x64 runner with Git and jq. Before the step, fetch both commit

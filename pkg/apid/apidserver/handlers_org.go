@@ -75,14 +75,14 @@ func (s *server) createSharedOrg(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	slug := strings.TrimSpace(req.Slug)
-	name := strings.TrimSpace(req.Name)
 	if reason := api.ValidateOrgSlug(slug); reason != "" {
 		api.WriteProblem(w, api.ErrOrgSlugInvalid(reason))
 		return
 	}
-	if name == "" {
+	name, reason := api.ValidateOrgName(req.Name)
+	if reason != "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity,
-			api.CodeValidation, "Name required", "name must be a non-empty string"))
+			api.CodeValidation, "Invalid name", reason))
 		return
 	}
 	creation, ok := s.store.(state.SharedOrgCreationStore)
@@ -175,11 +175,10 @@ func (s *server) patchOrg(w http.ResponseWriter, r *http.Request, _ state.Accoun
 			"organization plans cannot be changed directly; use a provider-backed billing flow"))
 		return
 	}
-	newName := strings.TrimSpace(*req.Name)
-	if newName == "" {
+	newName, reason := api.ValidateOrgName(*req.Name)
+	if reason != "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity,
-			api.CodeValidation, "Name required",
-			"name must be a non-empty string when supplied"))
+			api.CodeValidation, "Invalid name", reason))
 		return
 	}
 	org, ok := s.loadMutableOrgByMembership(r.Context(), w, mem)

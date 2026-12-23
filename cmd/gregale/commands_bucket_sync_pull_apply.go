@@ -758,7 +758,12 @@ func (w *bucketSyncPullWriter) Write(data []byte) (int, error) {
 }
 
 func downloadBucketSyncPull(ctx context.Context, c bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry, file io.Writer, progress *bucketSyncFileProgress) (string, error) {
-	request := bucketSyncPullRequest(entry)
+	return downloadBucketSyncPullRequest(ctx, c, plan, entry, bucketSyncPullRequest(entry), file, progress)
+}
+
+func downloadBucketSyncPullRequest(ctx context.Context, c bucketTransferClient, plan bucketSyncPlan, entry bucketSyncEntry,
+	request api.ObjectSignRequest, file io.Writer, progress *bucketSyncFileProgress,
+) (string, error) {
 	o := bucketTransferOptions{app: plan.App, bucket: plan.Bucket}
 	signed, err := signBucketDownload(ctx, c, o, request)
 	if err != nil {

@@ -138,9 +138,10 @@ export class CodeInterpreter {
       language: opts.language,
       timeout_ms: opts.timeoutMs || undefined,
     };
-    const streaming = opts.onStdout || opts.onStderr;
-    const exec = streaming ? await this.#stream(body, opts) : execution(await this.#conn.json<WireExecution>('POST', '/code', { json: body, signal: opts.signal }));
-    for (const r of exec.results) await opts.onResult?.(r);
+    // With callbacks the run streams: output as it comes, and each result
+    // as the kernel sends it.
+    if (opts.onStdout || opts.onStderr || opts.onResult) return this.#stream(body, opts);
+    const exec = execution(await this.#conn.json<WireExecution>('POST', '/code', { json: body, signal: opts.signal }));
     if (exec.error) await opts.onError?.(exec.error);
     return exec;
   }
@@ -149,6 +150,9 @@ export class CodeInterpreter {
     const res = await this.#conn.call('POST', '/code', { json: body, signal: opts.signal, accept: 'text/event-stream' });
     const logs: Logs = { stdout: [], stderr: [] };
     let final: WireExecution | undefined;
+    // Results that came as "output" events; the execution lists them again,
+    // first. An older session image sends none, so they all come at the end.
+    let streamed = 0;
     const decoder = new TextDecoder();
     let buffer = '';
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
@@ -165,6 +169,10 @@ export class CodeInterpreter {
           logs[event].push(value as string);
           const msg: OutputMessage = { line: value as string, timestamp: Date.now() * 1000, error: event === 'stderr' };
           await (event === 'stdout' ? opts.onStdout : opts.onStderr)?.(msg);
+        } else if (event === 'output') {
+          const out = value as WireOutput;
+          streamed++;
+          await opts.onResult?.(new Result(out.data, out.is_main_result ?? false));
         } else if (event === 'result') {
           final = value as WireExecution;
         } else if (event === 'error') {
@@ -173,7 +181,10 @@ export class CodeInterpreter {
       }
     }
     if (!final) throw new Error('the run ended without a result');
-    return execution(final, logs);
+    const exec = execution(final, logs);
+    for (const r of exec.results.slice(streamed)) await opts.onResult?.(r);
+    if (exec.error) await opts.onError?.(exec.error);
+    return exec;
   }
 
   async createCodeContext(opts: { cwd?: string; language?: string; signal?: AbortSignal } = {}): Promise<Context> {

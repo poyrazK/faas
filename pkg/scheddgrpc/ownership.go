@@ -173,6 +173,21 @@ func (s *Server) relayForeignFailure(ctx context.Context, authErr error, r sched
 	return true, nil
 }
 
+// hostsForeignInstance reports whether an ownership rejection is only that
+// another schedd owns the instance's app while this schedd's node hosts the
+// instance, the same test relayForeignFailure applies. A report naming a
+// different source node is refused.
+func (s *Server) hostsForeignInstance(ctx context.Context, authErr error, instanceID, sourceNodeID string) bool {
+	if s.resolver == nil || status.Code(authErr) != codes.FailedPrecondition {
+		return false
+	}
+	ins, err := s.resolver.InstanceByID(ctx, instanceID)
+	if err != nil || ins.NodeID == "" || ins.NodeID != string(s.owner) {
+		return false
+	}
+	return sourceNodeID == "" || sourceNodeID == ins.NodeID
+}
+
 // Acknowledgements retire an observation, not a fleet drain receipt. Only these
 // cold states supersede it; resident transitions, missing rows and read failures
 // keep the vmmd outbox pending. In particular an account-deletion marker can be

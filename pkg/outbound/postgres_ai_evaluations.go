@@ -134,7 +134,7 @@ func (b *PostgresBackend) FinishAIEvaluation(ctx context.Context, job AIEvaluati
 	if err != nil {
 		return AIEvaluationVerdict{}, err
 	}
-	verdict := JudgeAIEvaluation(items, job.MaxLossRate)
+	verdict, errorCode := b.evaluationDecision(ctx, job.AccountID, items, job.MaxLossRate, errorCode)
 	if errorCode != "" && !replayErrorCode.MatchString(errorCode) {
 		errorCode = "outbound_ai_evaluation_failed"
 	}

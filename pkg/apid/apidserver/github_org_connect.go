@@ -8,6 +8,8 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -53,13 +55,11 @@ func githubInstallOwner(org state.Org) (string, *api.Problem) {
 // when the flow starts and again at the OAuth callback, so a member removed or
 // demoted in between cannot complete it.
 func (s *server) githubOrgAdmin(ctx context.Context, acct state.Account, org state.Org) (string, *api.Problem) {
-	member, err := s.store.OrgMemberByAccount(ctx, org.ID, acct.ID)
+	role, problem := s.admittedOrgRole(ctx, org.ID, acct.ID)
 	switch {
-	case errors.Is(err, state.ErrNotFound) || err == nil && member.RemovedAt != nil:
-		return "", api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such organization")
-	case err != nil:
-		return "", api.ErrCapacity("could not check the organization membership")
-	case member.Role != state.OrgRoleOwner && member.Role != state.OrgRoleAdmin:
+	case problem != nil:
+		return "", problem
+	case role != state.OrgRoleOwner && role != state.OrgRoleAdmin:
 		return "", api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Owner or admin required",
 			"only an organization owner or admin can connect the organization's GitHub").WithDocs(githubOrgInstallDocs)
 	}
@@ -149,19 +149,25 @@ func (s *server) sharedScanInstallationProblem(r *http.Request, installID int64)
 // the organization's projects see them; tokens never leave the server.
 func (s *server) listOrgGitHubInstallations(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	org, err := s.store.OrgBySlug(r.Context(), r.PathValue("organization"))
-	if err == nil {
-		var member state.OrgMembership
-		member, err = s.store.OrgMemberByAccount(r.Context(), org.ID, acct.ID)
-		if err == nil && member.RemovedAt != nil {
-			err = state.ErrNotFound
-		}
-	}
-	if errors.Is(err, state.ErrNotFound) {
+	_, key, _ := authmw.AccountFromContext(r)
+	// A key addresses the organization as every org route lets it: bound
+	// to it, an account key, or the key `gregale login` saves (#8983).
+	foreignKey := err == nil && key != nil && (key.AppID != "" ||
+		key.OrgID != "" && key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), s.store, key, acct.ID))
+	if errors.Is(err, state.ErrNotFound) || foreignKey {
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such organization"))
 		return
 	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not load the organization"))
+		return
+	}
+	role, problem := s.admittedOrgRole(r.Context(), org.ID, acct.ID)
+	if problem == nil && !authz.Can(role, authz.OrgActionReadProject) {
+		problem = api.ErrOrgRoleForbidden("list the organization's GitHub installations")
+	}
+	if problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	out := []api.GitHubInstallationSummary{}

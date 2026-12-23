@@ -1,11 +1,13 @@
 -- name: InsertChange :one
 INSERT INTO environment_changes (
     id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary,
-    requested_by_account_id, requested_by_principal, expires_at, created_at
+    requested_by_account_id, requested_by_principal, expires_at, created_at, rollback_deployment_id,
+    request_fingerprint
 ) VALUES (
     sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(project_id), sqlc.arg(environment_id), sqlc.arg(kind),
     sqlc.narg(app_id), sqlc.narg(deployment_id), sqlc.arg(summary), sqlc.narg(requested_by_account_id),
-    sqlc.arg(requested_by_principal), sqlc.arg(expires_at), sqlc.arg(created_at)
+    sqlc.arg(requested_by_principal), sqlc.arg(expires_at), sqlc.arg(created_at), sqlc.narg(rollback_deployment_id),
+    sqlc.arg(request_fingerprint)
 )
 RETURNING *;
 
@@ -17,6 +19,45 @@ SET state = 'superseded', decided_at = sqlc.arg(now)::timestamptz
 WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_id)::uuid
   AND kind = 'deploy' AND state = 'pending'
 RETURNING id;
+
+-- name: SupersedePendingRollbacks :many
+-- A newer held rollback of the same app and environment replaces the older
+-- pending one.
+UPDATE environment_changes
+SET state = 'superseded', decided_at = sqlc.arg(now)::timestamptz
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_id)::uuid
+  AND kind = 'rollback' AND state = 'pending'
+RETURNING id;
+
+-- name: ApprovedRollback :one
+-- The latest approved rollback of an app in an environment to one release.
+SELECT * FROM environment_changes
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_id)::uuid
+  AND rollback_deployment_id = sqlc.arg(rollback_deployment_id)::uuid
+  AND kind = 'rollback' AND state = 'approved'
+ORDER BY decided_at DESC, id DESC
+LIMIT 1;
+
+-- name: LatestRequestChange :one
+-- The latest held request one requester made with one fingerprint in an
+-- environment.
+SELECT * FROM environment_changes
+WHERE environment_id = sqlc.arg(environment_id)::uuid
+  AND requested_by_account_id = sqlc.arg(requested_by_account_id)::uuid
+  AND request_fingerprint = sqlc.arg(request_fingerprint)::text AND request_fingerprint <> ''
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: UseApprovedChange :one
+-- An approved held request or rollback is used once.
+UPDATE environment_changes SET applied_at = sqlc.arg(now)::timestamptz
+WHERE id = sqlc.arg(id)::uuid AND state = 'approved' AND kind <> 'deploy' AND applied_at IS NULL
+RETURNING *;
+
+-- name: ReleaseApprovedChange :execrows
+-- A use whose change did not apply gives the approval back.
+UPDATE environment_changes SET applied_at = NULL
+WHERE id = sqlc.arg(id)::uuid AND applied_at = sqlc.arg(applied_at)::timestamptz;
 
 -- name: ChangeByID :one
 SELECT * FROM environment_changes WHERE id = $1;

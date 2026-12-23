@@ -27,13 +27,13 @@ func TestNativePostgresOperationsRequireOptInForDiscovery(t *testing.T) {
 		if !ok {
 			t.Fatal("the existing restore command is missing")
 		}
-		for _, name := range []string{"name", "point-in-time"} {
+		for _, name := range []string{"name", "point-in-time", "plan"} {
 			i := slices.IndexFunc(restore.Flags, func(f cliFlag) bool { return f.Name == name })
 			if i < 0 {
 				t.Fatalf("postgres restore --%s is missing", name)
 			}
-			if got := restore.Flags[i].Req; got != !tc.enabled {
-				t.Errorf("postgres restore --%s required = %v, want %v", name, got, !tc.enabled)
+			if restore.Flags[i].Req {
+				t.Errorf("postgres restore --%s is required in every mode", name)
 			}
 		}
 		for _, name := range preview {

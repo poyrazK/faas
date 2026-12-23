@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -138,6 +139,9 @@ func prepareDockerVolumeStorage(log *slog.Logger) error {
 // guest boots without it (only app and builder guests mount it), and dockerd
 // needs it. The guest is its own kernel, so its root cgroup is the VM's.
 func ensureCgroup2(root string) error {
+	// Docker and limited commands can race to mount the same hierarchy.
+	cgroupMountMu.Lock()
+	defer cgroupMountMu.Unlock()
 	var st unix.Statfs_t
 	if err := unix.Statfs(root, &st); err == nil && int64(st.Type) == cgroup2Magic {
 		return nil
@@ -151,6 +155,8 @@ func ensureCgroup2(root string) error {
 	}
 	return nil
 }
+
+var cgroupMountMu sync.Mutex
 
 // startDockerMirrorRelay relays 127.0.0.1:guestPort to the host's vsock
 // port, as builders reach their registry mirrors

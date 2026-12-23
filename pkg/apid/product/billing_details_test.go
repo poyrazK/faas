@@ -47,7 +47,7 @@ func TestProductCustomerBillingDetails(t *testing.T) {
 	var changed []string
 	var problem *api.Problem
 	stored := api.ProductBillingDetails{Provider: "paddle"}
-	s := &Service{Host: host,
+	s := &Service{Host: host, Released: releaseAll,
 		BillingDetails: func(_ context.Context, acct state.Account, customer string) (api.ProductBillingDetails, *api.Problem) {
 			customers = append(customers, acct.ID+"/"+customer)
 			return stored, problem

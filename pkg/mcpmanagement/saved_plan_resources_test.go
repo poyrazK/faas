@@ -114,7 +114,7 @@ func TestSavedRecoveryResourceMCPRecipes(t *testing.T) {
 					t.Fatal("resource differs from guarded prompt workflow")
 				}
 				templates, err := cs.ListResourceTemplates(ctx, nil)
-				if err != nil || len(templates.ResourceTemplates) != 11 {
+				if err != nil || len(templates.ResourceTemplates) != 13 {
 					t.Fatal("recovery templates not discoverable")
 				}
 				template := savedDefaultPlanTemplate

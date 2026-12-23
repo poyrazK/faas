@@ -16,6 +16,7 @@ import (
 // retention and CUPED options of `gregale flag experiment create`.
 func TestInsightCohortAndExperimentMetricCommands(t *testing.T) {
 	var cohortReq api.InsightCohortRequest
+	var updateReq api.InsightCohortUpdate
 	var experimentReqs []api.FlagExperimentCreateRequest
 	refreshed := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +31,11 @@ func TestInsightCohortAndExperimentMetricCommands(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.InsightCohort{InsightCohortRequest: cohortReq, MaxMembers: 1000})
 		case "GET " + base + "/cohorts":
 			_ = json.NewEncoder(w).Encode(api.InsightCohortList{Cohorts: []api.InsightCohort{cohort}})
+		case "PATCH " + base + "/cohorts/power-buyers":
+			updateReq = api.InsightCohortUpdate{}
+			_ = json.NewDecoder(r.Body).Decode(&updateReq)
+			cohort.Events = *updateReq.Events
+			_ = json.NewEncoder(w).Encode(cohort)
 		case "DELETE " + base + "/cohorts/power-buyers":
 			w.WriteHeader(http.StatusNoContent)
 		case "POST " + base + "/experiments":
@@ -65,6 +71,20 @@ func TestInsightCohortAndExperimentMetricCommands(t *testing.T) {
 	}
 	if code, out, _ = run("insights", "cohorts", "delete", "power-buyers", "--project", "shop"); code != 0 || !strings.Contains(out, "Deleted cohort power-buyers") {
 		t.Fatalf("legacy cohort delete = %d %q", code, out)
+	}
+	// ADR-20261218100941 §2: update needs an explicit --events=VALUE; the
+	// space-separated form is a bool-flag trap and is named, not sent.
+	if code, out, errOut = run("insight", "cohort", "update", "power-buyers", "--project", "shop", "--events=false"); code != 0 ||
+		updateReq.Events == nil || *updateReq.Events || !strings.Contains(out, "Events: off") {
+		t.Fatalf("update --events=false = %d %q %q; request %+v", code, out, errOut, updateReq)
+	}
+	updateReq = api.InsightCohortUpdate{}
+	if code, _, errOut = run("insight", "cohort", "update", "power-buyers", "--project", "shop", "--events", "false"); code == 0 ||
+		!strings.Contains(errOut, "--events=false") || updateReq.Events != nil {
+		t.Fatalf("update --events false = %d %q; request %+v (must not be sent)", code, errOut, updateReq)
+	}
+	if code, _, errOut = run("insight", "cohort", "update", "power-buyers", "--project", "shop"); code == 0 || !strings.Contains(errOut, "--events=true or --events=false") {
+		t.Fatalf("update without --events = %d %q", code, errOut)
 	}
 	if code, _, errOut = run("insight", "cohort", "create", "x", "--project", "shop", "--where", "nocolon"); code == 0 || !strings.Contains(errOut, "KEY:VALUE") {
 		t.Fatalf("bad --where = %d %q", code, errOut)

@@ -27,9 +27,9 @@ export type FlagExperimentCreateRequest = {
    */
   metric_event?: string;
   /**
-   * conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap).
+   * conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap); ai_cost compares the mean AI gateway cost per exposed customer in millicents, lower is better, takes no metric_event and is in preview.
    */
-  metric_kind?: 'conversion' | 'mean' | 'funnel' | 'retention' | 'ratio' | 'percentile';
+  metric_kind?: 'conversion' | 'mean' | 'funnel' | 'retention' | 'ratio' | 'percentile' | 'ai_cost';
   funnel?: FlagExperimentFunnel;
   retention?: FlagExperimentRetention;
   /**

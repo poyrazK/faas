@@ -77,7 +77,8 @@ session in its own storage.
 ## Storage (`supabase.storage`)
 
 Files live in buckets bound to the app (`gregale data-api storage enable
-NAME --bucket BUCKET`; see [File storage](data-api-reference.md#file-storage)). The rows in
+NAME --bucket BUCKET`; see
+[Store files with a Data API](data-api-file-storage.md)). The rows in
 `storage_objects` and their RLS policies decide every upload, download, list
 and removal, as on Supabase.
 
@@ -106,7 +107,7 @@ stable code for the same error is in `gregale_code`.
 ## Not covered here
 
 - Realtime (`supabase.channel`) uses its own endpoint; see
-  [Live reads](data-api-reference.md#live-reads).
+  [Keep Data API results live](data-api-live-reads.md).
 - Edge Functions run as Gregale functions or apps, not under `/functions/v1`.
 - Moving an existing Supabase database, with its policies, is
   `gregale data-api move supabase`; see

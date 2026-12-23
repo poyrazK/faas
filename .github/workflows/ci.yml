@@ -49,10 +49,10 @@ permissions:
 env:
   # Pinned to a patch (not a minor) so the govulncheck supply-chain gate
   # and the go.mod toolchain directive resolve to the same Go runtime.
-  # Go 1.26.11 fixes the reachable stdlib advisories reported by the
-  # supply-chain gate (latest: GO-2026-6859, net/http MaxBytesReader race).
+  # Go 1.26.12 fixes the reachable stdlib advisories reported by the
+  # supply-chain gate (latest: GO-2026-7052, net/http/httputil ReverseProxy trailers).
   # Keep all runtime/build pins aligned with the go.mod toolchain directive.
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
   # Bound cold CLI compilation just as the apid compiler guard below does.
   GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
   # vacuum is the OpenAPI ruleset linter used by `make spec-check`.
@@ -155,6 +155,21 @@ jobs:
       contents: read
   service-binding-contract:
     uses: ./.github/workflows/service-binding-contract.yml
+    permissions:
+      contents: read
+  # Off pull requests, or narrowed there (ADR-20261029121500, amendment 1).
+  # guest-init-stability.yml has its own nightly schedule. deploy-config is
+  # its own job because the checks job below stops at its first failing step.
+  deploy-config:
+    uses: ./.github/workflows/deploy-config.yml
+    permissions:
+      contents: read
+  edge-store:
+    uses: ./.github/workflows/edge-store.yml
+    permissions:
+      contents: read
+  internal-hosting-worker:
+    uses: ./.github/workflows/internal-hosting-worker.yml
     permissions:
       contents: read
   function-backends:
@@ -574,6 +589,11 @@ jobs:
       # a baseline that only shrinks.
       - name: seal domain scope gate
         run: make seal-domain-scope-check
+
+      # Post-quantum readiness (ADR-20261203090749): age keys go through
+      # pkg/agekey and TLS keeps X25519MLKEM768.
+      - name: post-quantum crypto gate
+        run: make pq-crypto-check
 
       # +incompatible direct-dep gate (release blocker B1). Today this
       # flags github.com/stripe/stripe-go v70.15.0+incompatible (go.mod:25)
@@ -1990,6 +2010,8 @@ jobs:
         run: make postgres-schema-baseline-action-check
       - name: Gregale PostgreSQL migration Action contract
         run: make postgres-migration-action-check
+      - name: Gregale PostgreSQL restore drill Action contract
+        run: make postgres-restore-drill-action-check
       - name: Gregale PostgreSQL promotion verification Action contract
         run: python3 scripts/ci/postgres_promotion_verify_action_test.py
       - name: synthetic-canary alert payload tests
@@ -2182,6 +2204,10 @@ jobs:
         # correct install location for the local-dev `go install` path.
         run: make spec-check
       # ---- former job `sdk-go`: Go SDK build + vet + test ----
+      - name: Go SDK wsync copy matches pkg/wsync
+        # sdk/go is a leaf module, so its sandbox sync uses a copy of
+        # pkg/wsync (ADR-20261218140941 slice 6).
+        run: python3 scripts/sync_wsync_sdk.py --check
       - name: go build
         working-directory: sdk/go
         run: go build ./...

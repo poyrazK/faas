@@ -51,9 +51,7 @@ Changing the policy starts a new counter namespace. During a rolling policy
 change, replicas with different policies use separate counters; complete the
 fresh restart before relying on the new fleet-wide limit.
 
-The feature needs the shared-budget migration and updated control plane before
-the runtime is deployed. It enables usage reporting to obtain the platform
-origin. The CLI requires `--shared-budget off` before reporting can be disabled;
-manually removing the origin while a shared policy remains makes startup fail.
-This is an owner-selected guardrail, not a billing quota or enforcement against
-an owner who modifies their runtime. See [connection-capacity observations](../runbooks/DataAPIConnectionCapacity.md).
+A shared budget turns on usage reporting, and `--shared-budget off` must come
+before usage reporting can be turned off; removing the reporting origin by hand
+while a shared policy remains makes startup fail. A shared budget is a
+guardrail you choose, not a billing quota.

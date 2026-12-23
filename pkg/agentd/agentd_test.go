@@ -26,6 +26,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -47,6 +48,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 			UNIQUE (account_id, id));
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
+		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
+		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
+			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
@@ -92,8 +96,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261117075028100_sandbox_sessions_browser.sql", "20261117075028200_sandbox_tasks.sql",
 		"20261117075028300_sandbox_actions.sql", "20261117084816832_sandbox_action_screenshots.sql",
 		"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
-		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119171603970_agent_run_approvals.sql",
-		"20261120021243382_agent_run_approval_deadline_credit.sql"} {
+		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
+		"20261120021243382_agent_run_approval_deadline_credit.sql",
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -172,7 +177,29 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
 		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
 		// ADR-20261211201414: drag and check (kind CHECK v14).
-		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql"} {
+		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
+		// ADR-20261214102716: browser request rules (kind CHECK v15).
+		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql",
+		// ADR-20261213183141: the run token creating a session.
+		"20261216064421100_agent_runaway_guardrails.sql",
+		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
+		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
+		"20261219140324100_sandbox_network_ipv6.sql",
+		// ADR-20261206154100: session claims share dispatch turns with workflow stages.
+		"20261219195938030_sandbox_job_waiters.sql",
+		"20261219195938040_sandbox_workflow_stages.sql",
+		"20261219195938110_sandbox_pipeline_capacity.sql",
+		"20261220145917100_sandbox_static_egress.sql",
+		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
+		"20261221110913100_agent_run_sandbox_task_calls.sql",
+		// Amendment 4, rollout step 5: the sessions a run opens.
+		"20261221110913200_agent_run_sandbox_sessions.sql",
+		// ADR-20261218142233: sandbox tools; disk-only checkpoint boots.
+		"20261221232534100_sandbox_tools.sql",
+		// ADR-20261128180713 §4: a session's agents may type into payment frames.
+		"20261222073826100_sandbox_browser_payment_frames.sql",
+	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -589,6 +616,182 @@ func TestRunWithCheckout(t *testing.T) {
 	}
 	if !agentrunproto.ValidInputKey(fake.start.GetInputKey(), account) || fake.run.Checkout == nil || fake.run.Checkout.Bytes < 1 {
 		t.Fatalf("start %+v checkout %+v", fake.start, fake.run.Checkout)
+	}
+}
+
+// An explanation whose source can never be fetched goes on with the issue's
+// evidence; one whose issue was deleted while it waited never boots.
+func TestIssueExplanationWithoutSourceOrIssue(t *testing.T) {
+	const app, issue, erased = "a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002"
+	pool, store := openStore(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
+		INSERT INTO apps (id, account_id, slug) VALUES ('`+app+`', '`+account+`', 'shop');
+		INSERT INTO app_issues (id, app_id) VALUES ('`+issue+`', '`+app+`'), ('`+erased+`', '`+app+`');`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
+		PromptTemplate: "Explain", RAMMB: 1024, TimeoutSec: 60}
+	if _, _, err := store.CreateAgent(ctx, account, "explainer", "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(issueID string) string {
+		run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: account, Agent: "explainer", Trigger: "api",
+			Inputs:   json.RawMessage(`{"title":"boom","source_commit":"` + commit + `","omitted":["previous_release"]}`),
+			Checkout: &agentstore.Checkout{Repository: "acme/app", Commit: commit},
+			Issue:    &agentstore.IssueLink{AppID: app, IssueID: issueID, PerDay: 10},
+			Limits:   agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.ID
+	}
+	claim := func(fake *fakeSchedd, source *fakeSource) {
+		c, _ := checkouts(t, source)
+		if claimed, err := newAgentd(t, store, fake).WithCheckouts(c).ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %v %v", claimed, err)
+		}
+	}
+
+	fake := &fakeSchedd{}
+	id := admit(issue)
+	claim(fake, &fakeSource{err: status.Error(codes.NotFound, "no such commit")})
+	if run := runState(t, store, id); run.State != agentstore.StateSucceeded || run.Checkout != nil || strings.Contains(string(run.Inputs), commit) ||
+		!strings.Contains(string(run.Inputs), `"source"`) || !strings.Contains(string(run.Inputs), "previous_release") {
+		t.Fatalf("without its source: %+v inputs %s", run, run.Inputs)
+	}
+	if fake.start.GetInputKey() != "" || fake.run.Checkout != nil {
+		t.Fatalf("start %+v checkout %+v", fake.start, fake.run.Checkout)
+	}
+	for _, f := range fake.run.Files {
+		if strings.Contains(string(f.Content), commit) {
+			t.Fatalf("%s still names the commit: %s", f.Path, f.Content)
+		}
+	}
+
+	fake, source := &fakeSchedd{}, &fakeSource{archive: repoArchive(t)}
+	id = admit(erased)
+	if _, err := pool.Exec(ctx, `DELETE FROM app_issues WHERE id=$1`, erased); err != nil {
+		t.Fatal(err)
+	}
+	claim(fake, source)
+	if run := runState(t, store, id); run.State != agentstore.StateCancelled || fake.start != nil || source.calls != 0 {
+		t.Fatalf("issue deleted while queued: %s, started %v, %d fetches", run.State, fake.start != nil, source.calls)
+	}
+}
+
+// fakeRunContexts pins every run to one version's images, or fails.
+type fakeRunContexts struct {
+	images agentcontexts.RunImages
+	err    error
+	runs   []string
+}
+
+func (f *fakeRunContexts) PinRunContext(_ context.Context, _, runID string) (agentcontexts.RunImages, error) {
+	f.runs = append(f.runs, runID)
+	return f.images, f.err
+}
+
+// queueContextRun admits a run of a new agent named script that names the
+// shop context.
+func queueContextRun(t *testing.T, pool *pgxpool.Pool, s *agentstore.Store, script string) string {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_contexts (account_id, name)
+		SELECT $1, 'shop' WHERE NOT EXISTS (SELECT 1 FROM agent_contexts WHERE name = 'shop')`, account); err != nil {
+		t.Fatal(err)
+	}
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{script, "{prompt}"}},
+		PromptTemplate: "{{prompt}}", RAMMB: 1024, TimeoutSec: 60}
+	if _, _, err := s.CreateAgent(ctx, account, script, "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "be brief"
+	run, _, err := s.AdmitRun(ctx, agentstore.Admission{AccountID: account, Agent: script, Trigger: "api", Prompt: &prompt,
+		Context: &agentstore.RunContext{Name: "shop"},
+		Limits:  agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run.ID
+}
+
+// A run that names a context starts with the pinned version's image keys
+// and the guest's context request; it fails at once when this replica does
+// not attach contexts or the context has no ready version, and is queued
+// again when the pin could not be read.
+func TestRunWithContext(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	src := agentrunproto.ContextImageKey(account, agentrunproto.ContextImageSource, strings.Repeat("a", 64))
+	deps := agentrunproto.ContextImageKey(account, agentrunproto.ContextImageDeps, strings.Repeat("b", 64))
+
+	off := queueContextRun(t, pool, store, "ok")
+	if claimed, err := newAgentd(t, store, &fakeSchedd{}).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, off); run.State != agentstore.StateFailed || run.OutcomeCode != "context_unavailable" {
+		t.Fatalf("run on a replica without contexts %+v", run)
+	}
+
+	unready := queueContextRun(t, pool, store, "ok-unready")
+	none := &fakeRunContexts{err: agentcontexts.ErrRunContextUnavailable}
+	if claimed, err := newAgentd(t, store, &fakeSchedd{}).WithRunContexts(none).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, unready); run.State != agentstore.StateFailed || run.OutcomeCode != "context_unavailable" || !strings.Contains(run.OutcomeMessage, "shop") {
+		t.Fatalf("run of an unbuilt context %+v", run)
+	}
+
+	fake := &fakeSchedd{}
+	pins := &fakeRunContexts{images: agentcontexts.RunImages{Version: 2, SrcKey: src, DepsKey: deps}}
+	id := queueContextRun(t, pool, store, "ok-context")
+	if claimed, err := newAgentd(t, store, fake).WithRunContexts(pins).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, id); run.State != agentstore.StateSucceeded || run.Context == nil || run.Context.Name != "shop" {
+		t.Fatalf("run %+v", run)
+	}
+	if len(pins.runs) != 1 || pins.runs[0] != id || fake.start.GetContextSrcKey() != src || fake.start.GetContextDepsKey() != deps ||
+		fake.start.GetInputKey() != "" || fake.run.Context == nil || !fake.run.Context.Deps || fake.run.Checkout != nil {
+		t.Fatalf("pins %v start %+v context %+v", pins.runs, fake.start, fake.run.Context)
+	}
+
+	if fake.start.GetContextPkgKey() != "" || fake.run.Context.Packages {
+		t.Fatalf("a version without packages sent %q %+v", fake.start.GetContextPkgKey(), fake.run.Context)
+	}
+
+	// A version with a package image and no deps sends the package key
+	// (ADR-20261218233807 §2) and no deps key.
+	fake = &fakeSchedd{}
+	queueContextRun(t, pool, store, "ok-src-only")
+	pkg := agentrunproto.ContextImageKey(account, agentrunproto.ContextImagePackages, strings.Repeat("c", 64))
+	srcOnly := &fakeRunContexts{images: agentcontexts.RunImages{Version: 1, SrcKey: src, PkgKey: pkg}}
+	if claimed, err := newAgentd(t, store, fake).WithRunContexts(srcOnly).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if fake.start.GetContextDepsKey() != "" || fake.start.GetContextPkgKey() != pkg || fake.run.Context == nil || fake.run.Context.Deps || !fake.run.Context.Packages {
+		t.Fatalf("source-and-packages start %+v context %+v", fake.start, fake.run.Context)
+	}
+
+	// A failed read is transient: the run goes back to the queue.
+	again := queueContextRun(t, pool, store, "ok-requeue")
+	down := &fakeRunContexts{err: errors.New("database is down")}
+	if claimed, err := newAgentd(t, store, &fakeSchedd{}).WithRunContexts(down).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, again); run.State != agentstore.StateQueued {
+		t.Fatalf("run after a failed pin read %+v", run)
 	}
 }
 

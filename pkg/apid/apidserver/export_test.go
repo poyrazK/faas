@@ -15,12 +15,14 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
@@ -30,11 +32,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -398,7 +400,7 @@ var OpenGitLabTokens = openGitLabTokens
 var OpenIssueSlackToken = openIssueSlackToken
 
 // RealtimeHostKeys exposes the keys apid gives managed realtime.
-func RealtimeHostKeys() (func() ([]*age.X25519Recipient, error), func(context.Context) []*age.X25519Identity) {
+func RealtimeHostKeys() (func() ([]*agekey.Recipient, error), func(context.Context) []*agekey.Identity) {
 	h := realtimeHost{}
 	return h.SecretRecipients, h.HostIdentitiesForUnseal
 }
@@ -423,6 +425,7 @@ var TxtLookupFunc = &txtLookupFunc
 
 // Package-level funcs
 var LoadSealDomains = loadSealDomains
+var CheckAccountRecipients = checkAccountRecipients
 var SealOutboundCredential = sealOutboundCredential
 var AccountAbuseHoldView = accountAbuseHoldView
 var ActivatedAPIDListener = activatedAPIDListener
@@ -690,9 +693,9 @@ var MustSeedEdgeRuleApp = mustSeedEdgeRuleApp
 var NearestRunningTelemetryRow = nearestRunningTelemetryRow
 var NewAppSecretCredentialSink = newAppSecretCredentialSink
 
-func NewPostgresCutoverVerifierFixture(identity *age.X25519Identity, key []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error, client secretdpb.SecretdClient) managedpostgres.CutoverCredentialVerifier {
+func NewPostgresCutoverVerifierFixture(identity *agekey.Identity, key []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error, client secretdpb.SecretdClient) managedpostgres.CutoverCredentialVerifier {
 	return &appSecretCredentialSink{
-		identities:   func() []*age.X25519Identity { return []*age.X25519Identity{identity} },
+		identities:   func() []*agekey.Identity { return []*agekey.Identity{identity} },
 		hmacKey:      func() []byte { return key },
 		probe:        probe,
 		cutoverProbe: postgresRemoteVerifier(client),
@@ -1004,7 +1007,7 @@ func (r *accountMetricsSnapshot) RequestsErr() *error  { return &r.requestsErr }
 func (r *adminAllowlist) Emails() *map[string]struct{} { return &r.emails }
 
 // Members of appSecretCredentialSink
-func (r *appSecretCredentialSink) Identities() *func() []*age.X25519Identity { return &r.identities }
+func (r *appSecretCredentialSink) Identities() *func() []*agekey.Identity { return &r.identities }
 func (r *appSecretCredentialSink) Probe() *func(context.Context, string, managedpostgres.CredentialAccess, int) error {
 	return &r.probe
 }
@@ -2136,6 +2139,12 @@ func (s *server) ConfigureLiveQueriesForTest(getenv func(string) string) error {
 // capacity_unavailable.
 func (s *server) ConfigureAgentsForTest() { s.configureAgents(nil) }
 
+// ConfigureAgentsForTest uses production wiring with the fixture's isolated database.
+func (e pgHandlerEnv) ConfigureAgentsForTest(t *testing.T) {
+	e.s.configureAgents(e.pool)
+	t.Cleanup(e.s.stopPrivateTools)
+}
+
 // LiveRoutesForTest lists an app's live routes; accounts outside the rollout
 // get none before the store is read.
 func (s *server) LiveRoutesForTest(ctx context.Context, accountID, appID string) ([]realtime.LiveRoute, error) {
@@ -2215,9 +2224,9 @@ func VerifyCandidatePostgresCredentialsForTest(ctx context.Context, intent state
 
 // VerifyCandidatePostgresCredentialForTest runs the production verifier's
 // sealed-credential checks with explicit host material and probe.
-func VerifyCandidatePostgresCredentialForTest(ctx context.Context, c state.EnvironmentQualificationPostgresCheck, identities []*age.X25519Identity,
+func VerifyCandidatePostgresCredentialForTest(ctx context.Context, c state.EnvironmentQualificationPostgresCheck, identities []*agekey.Identity,
 	hmacKey []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error) error {
-	sink := &appSecretCredentialSink{hmacKey: func() []byte { return hmacKey }, identities: func() []*age.X25519Identity { return identities }, probe: probe}
+	sink := &appSecretCredentialSink{hmacKey: func() []byte { return hmacKey }, identities: func() []*agekey.Identity { return identities }, probe: probe}
 	return verifyCandidatePostgresCredentialWith(ctx, sink, c)
 }
 
@@ -2231,12 +2240,12 @@ func VerifyCandidateObjectStorageCredentialsForTest(ctx context.Context, intent 
 
 // VerifyCandidateObjectStorageCredentialForTest runs the production verifier
 // with explicit host material and an injected bucket canary.
-func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*agekey.Identity,
 	hmacKey []byte, canary func(context.Context, string, string, func(string) string) api.ObjectStorageBindingProbeReport) error {
 	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, nil, c)
 }
 
-func VerifyCandidateRestoredObjectCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+func VerifyCandidateRestoredObjectCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*agekey.Identity,
 	hmacKey []byte, read func(context.Context, objectreadprobe.Spec, func(string) string) api.ObjectStorageReadProbeReport) error {
 	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, nil, read, c)
 }
@@ -2966,14 +2975,17 @@ const StatusAPIAvailabilityQuery = statusAPIAvailabilityQuery
 // Claim exposes the claimable-deploys service (ADR-20261124080000).
 func (r *server) Claim() *claim.Service { return &r.claim }
 
-// StageSourceDeploymentManifest exposes the source deploy manifest staging
-// (ADR-20261124090000 amendment 1 applies access there).
+// StageSourceDeploymentManifest exposes source deploy manifest staging.
 func (r *server) StageSourceDeploymentManifest(p0 *http.Request, p1 state.Account, p2 state.App, p3 *gregalemanifest.Manifest, p4 state.Deployment, p5 bool) (sourceRefManifestStaged, *api.Problem) {
 	return r.stageSourceDeploymentManifest(p0, p1, p2, p3, p4, p5)
 }
 
 // SourceRefManifestStaged is the staged manifest a rollback undoes.
 type SourceRefManifestStaged = sourceRefManifestStaged
+
+func (staged sourceRefManifestStaged) BuildContext(ctx context.Context) context.Context {
+	return staged.buildContext(ctx)
+}
 
 // PlanWorkloadReleaseCommand exposes the dry-run's release command for a
 // project workload, read from the scan directory.
@@ -3044,6 +3056,30 @@ func RunAnalyticsArchivePass(s *server, now time.Time) {
 	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
 }
 
+// WithJobPrefixMetrics counts prefix listings and task requests on reg
+// (ADR-20261215090000).
+func (r *server) WithJobPrefixMetrics(reg prometheus.Registerer) {
+	r.jobPrefixMetrics = newJobPrefixMetrics(reg, "apid")
+}
+
+// Prefix task request results (ADR-20261215090000).
+var (
+	JobPrefixFailureResult = jobPrefixFailureResult
+)
+
+// JobPrefixListingRetry reports whether a listing error is retried (not
+// terminal) and the result its attempt counts as.
+func JobPrefixListingRetry(err error) (bool, string) {
+	var terminal errJobPrefixTerminal
+	return !errors.As(jobPrefixSelectError(err), &terminal), jobPrefixRetryResult(err, "retrying")
+}
+
+// JobPrefixIssueResultFor writes the credential problem for err, as the
+// runtime handlers do, and names its result.
+func JobPrefixIssueResultFor(r *http.Request, err error) string {
+	return jobPrefixIssueResult(r, err, jobPrefixCredentialProblem(httptest.NewRecorder(), err))
+}
+
 // Workload credential metrics (ADR-20261210085843).
 var WorkloadCredentialResult = workloadCredentialResult
 
@@ -3081,3 +3117,116 @@ func (m *recordingMailer) SetSendErr(err error) {
 
 // SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
 var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}
+
+// RefuseCheckpointDirectOnlyPostgresLoginsForTest runs the checkpoint path's
+// refusal of migration logins (ADR-590 amendment 2026-12-15).
+func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Context, op state.ProjectEnvironmentCloneOperation) error {
+	return s.refuseCheckpointDirectOnlyPostgresLogins(ctx, op)
+}
+
+// ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
+var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
+
+// CloneCoordinatorErrorCode is the stable failure category a clone records.
+var CloneCoordinatorErrorCode = cloneCoordinatorErrorCode
+
+// DirectCloneFailure is the failure code a directly compensable clone ends
+// with, or "" while it may still finish.
+var DirectCloneFailure = directCloneFailure
+
+// CloneDatabaseRefusal wraps a restore refusal as the clone worker does.
+var CloneDatabaseRefusal = cloneDatabaseRefusal
+
+// ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
+// linker, and managed_postgres_notice_email_enabled on when enabled.
+func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
+	t.Helper()
+	srv, mailer := DigestMailHarness(store)
+	srv.managedPostgresNoticeLinker = linker
+	srv.runtimeConfig = newRuntimeConfigManager(nil)
+	if err := srv.runtimeConfig.apply(runtimeConfigManagedPostgresNoticeEmail, json.RawMessage(strconv.FormatBool(enabled))); err != nil {
+		t.Fatal(err)
+	}
+	return srv, mailer
+}
+
+// NoticeManagedPostgresCap runs the cap sweep's notify hook.
+func (s *server) NoticeManagedPostgresCap(ctx context.Context, event managedpostgres.CapEvent) error {
+	return s.noticeManagedPostgresCap(ctx, event)
+}
+
+// NoticeManagedPostgresRestoreSlot runs the restore slot sweep's notify hook.
+func (s *server) NoticeManagedPostgresRestoreSlot(ctx context.Context, notice managedpostgres.RestoreSlotNotice) error {
+	return s.noticeManagedPostgresRestoreSlot(ctx, notice)
+}
+
+// NoticeManagedPostgresPlanExcess runs the plan excess sweep's notify hook.
+func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
+	return s.noticeManagedPostgresPlanExcess(ctx, notice)
+}
+
+// ValidateSandboxRunningBillingModeForTest checks a sandbox_running_billing_mode
+// value (ADR-20261214155209 amendment 1).
+func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingMode(value)
+}
+
+// CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
+// account with apid's persistent-session, checkpoint and named-volume
+// switches set (ADR-20261209094558).
+func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes, Tools: tools}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
+// CapabilitiesWithDesktopRuns answers GET /v1/capabilities for a Pro
+// account with apid's FAAS_SANDBOX_DESKTOP_RUNS switch as given.
+func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{DesktopRuns: on}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
+// Sandbox running-time billing, slice 2 (ADR-20261214155209 amendment 1).
+const (
+	RuntimeConfigSandboxRunningBillingModeKey     = runtimeConfigSandboxRunningBillingMode
+	RuntimeConfigSandboxRunningBillingLiveDateKey = runtimeConfigSandboxRunningBillingLiveDate
+)
+
+// ValidateSandboxRunningBillingLiveDateForTest checks a live date value.
+func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingLiveDate(value)
+}
+
+// SetSandboxBillingForTest swaps the sandbox billing store.
+func (s *server) SetSandboxBillingForTest(st sandboxBillingStore) { s.sandboxBilling = st }
+
+// SandboxUsageChargeForTest prices a session's billed MB-seconds.
+func (s *server) SandboxUsageChargeForTest(ctx context.Context, acct state.Account, mbSeconds int64) (api.SandboxUsageCharge, error) {
+	return s.sandboxUsageCharge(ctx, acct, mbSeconds)
+}
+
+// MailSandboxRunningBillingNoticesForTest runs one notice pass.
+func (s *server) MailSandboxRunningBillingNoticesForTest(ctx context.Context) {
+	s.mailSandboxRunningBillingNotices(ctx)
+}
+
+// ResetSandboxNoticeClockForTest lets the next notice pass run at once.
+func (s *server) ResetSandboxNoticeClockForTest() { s.sandboxNoticeAt.Store(0) }
+
+// EnvironmentBranchDataStatusForTest is the data error a failed copy attempt
+// leaves on a branch.
+func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) string {
+	return environmentBranchDataStatus(err, attempts, failed)
+}
+
+// ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
+// limit a branch copy reports at once.
+var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit
+
+// DirectLoopback exposes directLoopback, the capability gateway's exemption
+// from the run-call routes' rate limit.
+var DirectLoopback = directLoopback

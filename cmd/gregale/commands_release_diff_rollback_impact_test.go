@@ -56,8 +56,13 @@ func TestReleaseDiffRollbackImpactReadsTheExactPair(t *testing.T) {
 func TestReleaseDiffRollbackImpactPreviewsTheDatabaseRestore(t *testing.T) {
 	diff := api.ReleaseDiff{App: "shop", To: api.ReleaseDiffSide{DeploymentID: "current", Revision: 42},
 		From: &api.ReleaseDiffSide{DeploymentID: "target", Revision: 41}}
+	used := int64(2)
 	preview := api.RollbackDatabaseRestorePreview{CurrentDeploymentID: "current", TargetDeploymentID: "target",
-		SourceDatabase: api.ReleaseDatabaseRef{ID: "db-1", Name: "orders"}, TargetName: "orders-before-v42",
+		DatabasesUsed: &used, DatabaseLimit: 3,
+		RestoreReadiness: &api.ManagedPostgresRestoreReadiness{Status: "available", Range: &api.ManagedPostgresRestoreRange{
+			Earliest: "2026-12-01T10:00:00Z", Latest: "2026-12-01T12:00:00Z"}},
+		RestorePlanHash: strings.Repeat("a", 64),
+		SourceDatabase:  api.ReleaseDatabaseRef{ID: "db-1", Name: "orders"}, TargetName: "orders-before-v42",
 		RestorePoint: "2026-12-01T11:59:59Z", UndoneReleases: []api.RollbackCrossedRelease{
 			{DeploymentID: "current", Revision: 42, Status: "succeeded", StartedAt: "2026-12-01T12:00:00Z"},
 		}}
@@ -94,7 +99,7 @@ func TestReleaseDiffRollbackImpactPreviewsTheDatabaseRestore(t *testing.T) {
 				t.Fatalf("restore impact output = %q", lines)
 			}
 			if tc.problem == nil {
-				for _, want := range []string{"orders (db-1)", preview.TargetName, preview.RestorePoint, "v42 · succeeded"} {
+				for _, want := range []string{"orders (db-1)", preview.TargetName, preview.RestorePoint, "v42 · succeeded", "Restore plan hash: " + preview.RestorePlanHash} {
 					if !strings.Contains(lines, want) {
 						t.Errorf("restore impact output lacks %q", want)
 					}

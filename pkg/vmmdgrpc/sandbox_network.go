@@ -36,6 +36,19 @@ type sandboxCredentialUpdater interface {
 	SandboxCredentialUpdates(instance string) bool
 }
 
+// sandboxIPv6Reporter reports whether a running session has IPv6 egress;
+// *fcvm.Manager implements it.
+type sandboxIPv6Reporter interface {
+	SandboxIPv6(instance string) bool
+}
+
+// sandboxIPv6 reports whether the session on instance has IPv6 egress
+// (ADR-20261213134629 §7), for its booted frame.
+func (s *Server) sandboxIPv6(instance string) bool {
+	r, ok := s.vmm.(sandboxIPv6Reporter)
+	return ok && r.SandboxIPv6(instance)
+}
+
 // credentialUpdates reports whether a network frame can give the session on
 // instance brokered credentials.
 func (s *Server) credentialUpdates(instance string) bool {

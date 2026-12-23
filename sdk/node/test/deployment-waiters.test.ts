@@ -336,8 +336,7 @@ test('typed waiter exports retain required budgets, generated results and existi
     helpers.waitForDeployment({}, { timeoutMs: 1000 });
     // @ts-expect-error limits are numeric
     helpers.waitForBuild({ id: 'build' }, { timeoutMs: 1000, maxPolls: '2' });
-    // @ts-expect-error preview-only flag management is excluded from the public client.
-    client.flags.getProjectFlags;
+    void client.flags.getProjectFlags;
     // @ts-expect-error preview surface remains excluded
     client.queues;
   }

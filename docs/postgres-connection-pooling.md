@@ -16,6 +16,7 @@ break, often silently:
 | `LISTEN` and `NOTIFY` | A queue, or a `session` binding |
 | Session-level advisory locks (`pg_advisory_lock`) | Transaction-level locks (`pg_advisory_xact_lock`, `pg_try_advisory_xact_lock`) |
 | SQL-level `PREPARE` and `EXECUTE` | Your driver's prepared statements, which work |
+| Cursors kept across transactions (`DECLARE ... WITH HOLD`, Django's `.iterator()`) | A cursor inside one transaction; in Django, `DISABLE_SERVER_SIDE_CURSORS = True` |
 | Temporary tables kept across transactions | A real table, or a `session` binding |
 
 A quick test with one client can make these look fine: with no other
@@ -66,5 +67,7 @@ the code that needs it, and send ordinary queries through the pooled
 ## Next
 
 - [Connect an app](postgres-connect-app.md)
+- [Fix "prepared statement does not exist" behind PgBouncer](pgbouncer-prepared-statements.md),
+  if you also run your own pooler
 - [Run database migrations on deploy](postgres-migrations.md)
 - [Troubleshoot managed PostgreSQL](postgres-troubleshooting.md)

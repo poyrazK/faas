@@ -22,7 +22,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-// Managed PostgreSQL compute cap warnings (ADR-20261025094915 decision 8).
+// Managed PostgreSQL compute cap warnings (ADR-20261025094915 decision 8),
+// egress holds, and the restore history limit (ADR-20261123062111 D2).
 // The cap sweep records a threshold once per subject and UTC month; this
 // queues its email in the same transaction that links it to the event, so a
 // threshold is mailed at most once.
@@ -116,7 +117,8 @@ func (s *Service) NoticeManagedPostgresCap(ctx context.Context, accountID string
 		return nil
 	}
 	perDatabase := event.DatabaseID != ""
-	if !validID(accountID) || !validID(event.SubjectID) || perDatabase && (!validID(event.DatabaseID) || event.Threshold != mail.ManagedPostgresCapEgressHeld) {
+	historyLimit := event.Threshold == mail.ManagedPostgresCapHistoryLimited
+	if !validID(accountID) || !validID(event.SubjectID) || perDatabase && (historyLimit || !validID(event.DatabaseID) || event.Threshold != mail.ManagedPostgresCapEgressHeld) {
 		return internalmail.ErrInvalid
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -149,7 +151,10 @@ func (s *Service) NoticeManagedPostgresCap(ctx context.Context, accountID string
 		return err
 	}
 	var linked int64
-	if perDatabase {
+	if historyLimit {
+		linked, err = s.queries.LinkManagedPostgresHistoryLimitNotice(ctx, tx, q.LinkManagedPostgresHistoryLimitNoticeParams{IntentID: intent.ID,
+			SubjectID: pgID(event.SubjectID), PeriodStart: pgtype.Timestamptz{Time: payload.PeriodStart, Valid: true}})
+	} else if perDatabase {
 		linked, err = s.queries.LinkManagedPostgresEgressHoldNotice(ctx, tx, q.LinkManagedPostgresEgressHoldNoticeParams{IntentID: intent.ID,
 			DatabaseID: pgID(event.DatabaseID), PeriodStart: pgtype.Timestamptz{Time: payload.PeriodStart, Valid: true}, SubjectID: pgID(event.SubjectID)})
 	} else {

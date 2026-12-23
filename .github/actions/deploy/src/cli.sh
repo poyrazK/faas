@@ -56,3 +56,17 @@ gregale_cli_sha256() {
 		shasum -a 256 "$1" | cut -d' ' -f1
 	fi
 }
+
+# Verify even when the binary was supplied uncompressed or cached by the runner.
+gregale_verified_cli() {
+	local action="$1"
+	local sums="$action/../../../SHA256SUMS"
+	local expected cli actual
+	[[ -r "$sums" ]] || return 1
+	expected="$(awk '$2 == "gregale" || $2 == "*gregale" { print $1; exit }' "$sums")" || return 1
+	[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+	cli="$(gregale_cli "$action")" || return 1
+	actual="$(gregale_cli_sha256 "$cli")" || return 1
+	[[ "$actual" == "$expected" ]] || return 1
+	printf '%s\n' "$cli"
+}

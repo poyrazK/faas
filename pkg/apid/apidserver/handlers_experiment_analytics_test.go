@@ -158,6 +158,23 @@ func TestInsightCohortsLifecycle(t *testing.T) {
 	if res := e.Do(t, http.MethodGet, base, nil, nil); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"key":"signed-up"`) {
 		t.Fatalf("list = %d %s", res.Code, res.Body.String())
 	}
+	// ADR-20261218100941 §2: membership events are opt-in per cohort.
+	if c.Events {
+		t.Fatal("events on by default")
+	}
+	if res := e.Do(t, http.MethodPatch, base+"/signed-up", map[string]any{}, nil); res.Code != http.StatusBadRequest {
+		t.Fatalf("patch without events = %d %s; want 400", res.Code, res.Body.String())
+	}
+	if res := e.Do(t, http.MethodPatch, base+"/missing", map[string]any{"events": true}, nil); res.Code != http.StatusNotFound {
+		t.Fatalf("patch missing cohort = %d %s; want 404", res.Code, res.Body.String())
+	}
+	res = e.Do(t, http.MethodPatch, base+"/signed-up", map[string]any{"events": true}, nil)
+	if err := json.Unmarshal(res.Body.Bytes(), &c); res.Code != http.StatusOK || err != nil || !c.Events || c.Members != 1 {
+		t.Fatalf("events on = %d %s", res.Code, res.Body.String())
+	}
+	if res := e.Do(t, http.MethodGet, base+"/signed-up", nil, nil); !strings.Contains(res.Body.String(), `"events":true`) {
+		t.Fatalf("get after events on = %s", res.Body.String())
+	}
 	if res := e.Do(t, http.MethodPost, base+"/signed-up/refresh", nil, nil); res.Code != http.StatusAccepted {
 		t.Fatalf("refresh = %d %s", res.Code, res.Body.String())
 	}

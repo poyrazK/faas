@@ -1,0 +1,14 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Writes the energy/performance preference to every cpufreq policy and fails
+# if any policy refuses it, so a partly applied preference fails the unit.
+pref="${1:-{{ faas_cpu_energy_performance_preference }}}"
+rc=0
+for f in /sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference; do
+  [ -e "$f" ] || continue
+  if ! echo "$pref" > "$f"; then
+    echo "faas-cpu-energy-performance: cannot write $pref to $f" >&2
+    rc=1
+  fi
+done
+exit "$rc"

@@ -114,6 +114,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricRouteInsightsDetected,
 	AlertMetricRouteMonitorIncidents, AlertMetricRouteHealthHolds,
 	AlertMetricAIBudgetAlerts,
+	AlertMetricNegativeMarginCustomers,
 	AlertMetricOOMKills,
 	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
 	AlertMetricCacheMemoryUsedPct, AlertMetricCacheEvictedKeys, AlertMetricCacheResets,
@@ -770,6 +771,9 @@ func ValidateRouteAlert(metric, windowSpec, appID string) *Problem {
 	if metric == AlertMetricAIBudgetAlerts {
 		return ValidateAIBudgetAlert(metric, windowSpec, appID)
 	}
+	if metric == AlertMetricNegativeMarginCustomers {
+		return ValidateNegativeMarginAlert(windowSpec)
+	}
 	if !IsRouteAlertMetric(metric) && !IsCacheAlertMetric(metric) {
 		return nil
 	}
@@ -837,6 +841,25 @@ func IsCacheAlertMetric(metric string) bool {
 
 // AIBudgetAlertNotes caps how many crossings one notification lists.
 const AIBudgetAlertNotes = 5
+
+// AlertMetricNegativeMarginCustomers counts the account's customers whose
+// month-to-date USD margin is below zero, from apid's hourly margin check
+// (ADR-20261209093623 amendment 1). Customers belong to the account, so a
+// rule on any app counts them all, like job_failures. Webhook action only.
+const AlertMetricNegativeMarginCustomers = "negative_margin_customers"
+
+// NegativeMarginAlertWindowSpecs are the windows a negative margin rule
+// accepts: the check runs hourly, so a shorter window says nothing more.
+var NegativeMarginAlertWindowSpecs = []string{"1h", "6h", "24h"}
+
+// ValidateNegativeMarginAlert checks a negative_margin_customers rule's
+// window. Mirrors alert_rules_negative_margin_customers_chk.
+func ValidateNegativeMarginAlert(windowSpec string) *Problem {
+	if !containsString(NegativeMarginAlertWindowSpecs, windowSpec) {
+		return ErrAlertRuleInvalid(AlertMetricNegativeMarginCustomers + " alerts use window_spec " + strings.Join(NegativeMarginAlertWindowSpecs, ", "))
+	}
+	return nil
+}
 
 // ValidateAIBudgetAlert checks an ai_budget_alerts rule: an app scope and a
 // route alert window. Mirrors the alert_rules_ai_budget_alerts_chk

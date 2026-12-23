@@ -76,7 +76,9 @@
       <div class="stage" id="deployment-choices-row" hidden>
         <dt id="deployment-choices-label">Follow deployment</dt><dd><ul id="deployment-choices"></ul></dd>
       </div>
-      <div class="stage" id="http-row" hidden><dt>HTTP check</dt><dd id="http"></dd></div>
+      <div class="stage" id="http-row" hidden><dt>Deployment check</dt><dd id="http"></dd></div>
+      <div class="stage" id="production-row" hidden><dt>Production traffic</dt><dd id="production"></dd></div>
+      <div class="stage" id="proof-row" hidden><dt>Production response</dt><dd id="proof"></dd></div>
     </dl>
   </section>
   <details id="build-logs" hidden>
@@ -112,6 +114,7 @@
   <footer>
     <a id="open-release" target="_blank" rel="noopener noreferrer" hidden>Open exact release</a>
     <button id="copy" type="button" hidden>Copy CLI resume command</button>
+    <button id="verify-production" type="button" title="Send a GET to the canonical production URL. This may wake the app." hidden>Verify production response</button>
     <button id="refresh" type="button" hidden>Refresh</button>
   </footer>
   <p id="feedback" role="status" hidden></p>
@@ -256,7 +259,7 @@
     clearTimeout(timer);
     node("phase").textContent = "Status unavailable";
     node("phase").dataset.tone = "";
-    for (const id of ["details", "open-release", "copy", "command"]) node(id).hidden = true;
+    for (const id of ["details", "open-release", "copy", "command", "verify-production"]) node(id).hidden = true;
     resetBuildLogs();
     node("build-logs").hidden = true;
     clearTimeout(rebuildTimer);
@@ -504,6 +507,39 @@
     return ids.size > 0;
   }
 
+  function renderProduction() {
+    const {current_production: serving, production_proof: proof, deployment_id: deploymentID} = selected;
+    const servingID = isID(serving?.deployment_id) ? serving.deployment_id : "";
+    const sameDeployment = servingID && normalizedID(servingID) === normalizedID(deploymentID);
+    const source = matches(/^[a-f0-9]{40}$/, serving?.commit_sha) ? serving.commit_sha : servingID;
+    field("production", servingID ? (sameDeployment ? "This deployment" : source) + " · 100%" : "");
+    if (servingID && !sameDeployment && dashboard) {
+      node("production").append(externalLink("https://" + dashboard + "/dashboard/releases/" + encodeURIComponent(servingID), "Open serving release"));
+    }
+    const exact = isID(deploymentID) && isID(proof?.expected_deployment_id) &&
+      normalizedID(proof.expected_deployment_id) === normalizedID(deploymentID);
+    let result = "";
+    if (exact && ["verified", "failed", "pending", "unavailable", "superseded"].includes(proof.status)) {
+      const attributed = isID(proof.observed_deployment_id) &&
+        normalizedID(proof.observed_deployment_id) === normalizedID(deploymentID) &&
+        Number.isInteger(proof.http_status) && proof.http_status >= 100 && proof.http_status <= 599;
+      if (proof.status === "verified") {
+        if (sameDeployment && attributed && proof.http_status >= 200 && proof.http_status < 300) {
+          result = "Verified · HTTP " + proof.http_status + " · " + proof.url + " · " + proof.observed_deployment_id;
+        }
+      } else if (proof.status === "failed" && attributed) {
+        result = "HTTP " + proof.http_status + " · " + proof.url + " · " + proof.observed_deployment_id;
+      } else {
+        result = {pending: "Waiting for the selected release to answer", unavailable: "Verification unavailable",
+          superseded: "Production changed during verification"}[proof.status] || "";
+      }
+      if (result && Number.isFinite(Date.parse(proof.checked_at))) result += " · " + new Date(proof.checked_at).toLocaleString();
+    }
+    field("proof", result);
+    node("verify-production").hidden = !(sameDeployment && selected.verify_production_tool === "gregale_verify_github_push_release" &&
+      selected.production_check_available === true && capabilities.serverTools);
+  }
+
   function render() {
     const labels = {
       awaiting_ci: "Waiting for CI", ci_queued: "CI queued", ci_running: "CI running", ci_failed: "CI failed",
@@ -530,6 +566,7 @@
     const confirmed = releaseID && check?.deployment_id === releaseID && typeof check.path === "string" &&
       check.path.startsWith("/") && Number.isInteger(check.http_status) && check.http_status >= 200 && check.http_status < 300;
     field("http", confirmed ? "GET " + check.path + " · HTTP " + check.http_status : "");
+    renderProduction();
     feedback(confirmed && status === "verified" ? "" : selected.message, "notice");
     const link = node("open-release");
     link.hidden = !releaseID || !dashboard;
@@ -551,26 +588,32 @@
     }
   }
 
-  async function refresh() {
-    if (!connected || !selected || refreshing || !capabilities.serverTools) return;
+  async function refresh(verify = false) {
+    if (!connected || !selected || refreshing || !capabilities.serverTools || (verify && node("verify-production").hidden)) return;
     clearTimeout(timer);
-    refreshing = node("refresh").disabled = true;
+    refreshing = node("refresh").disabled = node("verify-production").disabled = true;
+    if (verify) feedback("Checking the canonical production response…");
     node("deployment-choices").inert = true;
     try {
       const args = resumeArgs(selected);
       if (pendingDeployment) args.deployment_id = pendingDeployment;
-      const result = await request("tools/call", {name: "gregale_get_github_push_release", arguments: args});
-      if (connected) receive(result);
+      const result = await nestedTool(verify ? "gregale_verify_github_push_release" : "gregale_get_github_push_release", args);
+      if (connected) {
+        if (verify && result?.isError) feedback("Could not verify the production response. Try again.");
+        else receive(result);
+      }
     } catch (error) {
       if (!connected) return;
-      if (error instanceof HostTimeoutError && available) {
+      if (verify && available) {
+        feedback("Could not verify the production response. Try again.");
+      } else if (error instanceof HostTimeoutError && available) {
         feedback(followingRelease() && node("command").hidden ? "The host timed out. Retrying the selected release…" :
           "The host timed out. Refresh to try again.", "notice");
       } else {
         pause("Could not refresh the selected release.");
       }
     } finally {
-      refreshing = node("refresh").disabled = false;
+      refreshing = node("refresh").disabled = node("verify-production").disabled = false;
       node("deployment-choices").inert = false;
       schedule();
     }
@@ -642,11 +685,12 @@
   node("review-rebuild").addEventListener("click", () => updateRebuild("review"));
   node("start-rebuild").addEventListener("click", () => updateRebuild("apply"));
   node("refresh-rebuild").addEventListener("click", () => updateRebuild("read"));
-  node("refresh").addEventListener("click", refresh);
+  node("refresh").addEventListener("click", () => refresh());
+  node("verify-production").addEventListener("click", () => refresh(true));
   node("copy").addEventListener("click", async () => {
     if (!available || node("copy").hidden) return;
     const current = selected;
-    const command = resumeCommand(resumeArgs(current));
+    const command = resumeCommand(resumeArgs(current)) + (current.production_proof ? " --verify" : "");
     try {
       await navigator.clipboard.writeText(command);
       if (available && selected === current) feedback("CLI resume command copied.");

@@ -13,10 +13,10 @@
 # source mounted at /tmp/src; the build itself targets /srv/fc/base.
 set -euo pipefail
 
-FC_KERNEL_VERSION="${FC_KERNEL_VERSION:-6.18.54}"
+FC_KERNEL_VERSION="${FC_KERNEL_VERSION:-6.18.69}"
 FC_RELEASE_VERSION="${FC_RELEASE_VERSION:-1.17.0}"
 FC_KERNEL_TAR_URL="${FC_KERNEL_TAR_URL:-https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${FC_KERNEL_VERSION}.tar.xz}"
-FC_KERNEL_TAR_SHA256="${FC_KERNEL_TAR_SHA256:-9df30b02dd8102bbd0be52556288ef6889ddbe7f1ddb96fbf847d0becf3eacac}"
+FC_KERNEL_TAR_SHA256="${FC_KERNEL_TAR_SHA256:-c69bc4aeda5eb41d8b150b2a019b9fdddffb6286c772ff6631a88c1f42c93a04}"
 FC_KERNEL_CONFIG_URL="${FC_KERNEL_CONFIG_URL:-https://raw.githubusercontent.com/firecracker-microvm/firecracker/v1.17.0/resources/guest_configs/microvm-kernel-ci-x86_64-6.18.config}"
 
 BASE_DIR="/srv/fc/base"

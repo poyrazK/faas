@@ -78,6 +78,10 @@ var cliTreeFlagFolds = []cliTreeFlagFold{
 	{New: "realtime send", Flag: "principal", Keep: true, Old: "realtime send-principal", Short: "send to every connection of one principal"},
 	{New: "alert slo list", Flag: "account", Old: "account slo", Short: "show the account-wide SLO panel"},
 	{New: "alert incident update", Flag: "note", Append: true, Only: true, Old: "incidents note", Short: "add a note to the incident; notes cannot be edited"},
+	// ADR-20261209184216 consumer teams: `mcp server team update MEMBER
+	// --role admin` runs `mcp team role MEMBER admin`; --cap N runs `cap`.
+	{New: "mcp server team update", Flag: "role", Append: true, Only: true, Old: "mcp team role", Short: "admin or member"},
+	{New: "mcp server team update", Flag: "cap", Append: true, Only: true, Old: "mcp team cap", Short: "units per month inside the shared pool (0 for none)"},
 	{New: "billing budgets create", Flag: "dry-run", Old: "billing budget-preview", Short: "show the budget's cost and workload consequences without writing"},
 	{New: "workflow stored failure resume", Flag: "dry-run", Old: "stored-workflows failure-recovery-plan", Short: "preview the failure and save a reviewed first recovery plan"},
 	{New: "environment release-sets rollback", Flag: "prepare", Old: "projects environments release-sets prepare-rollback", Short: "select a retained graph and freeze current routing and policies"},

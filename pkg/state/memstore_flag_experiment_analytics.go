@@ -103,6 +103,8 @@ func (m *MemStore) FlagExperimentCupedArms(_ context.Context, x FlagExperiment, 
 		}
 		var y float64
 		switch {
+		case x.MetricKind == flags.ExperimentMetricAICost:
+			y = float64(u.aiCost)
 		case x.MetricKind == flags.ExperimentMetricMean:
 			y = float64(u.valueSum)
 		case u.converted:

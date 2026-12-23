@@ -71,7 +71,7 @@ func (l *NodeLedger) idleLadderDiscountMB_locked(nodeID string, ceiling int) int
 	mb := 0
 	for id := range ids {
 		e := l.entries[id]
-		if e == nil || e.nodeID != nodeID || e.frozen || e.agentRun || e.admittedAt.After(asOf) {
+		if e == nil || e.nodeID != nodeID || e.frozen || e.agentRun || e.execution || e.admittedAt.After(asOf) {
 			continue
 		}
 		mb += e.admissionMB

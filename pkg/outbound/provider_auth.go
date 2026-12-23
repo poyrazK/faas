@@ -26,6 +26,9 @@ import (
 
 var errProviderCredential = errors.New("outbound provider credential is unusable")
 
+// anthropicAPIVersion is the anthropic-version sent when a caller names none.
+const anthropicAPIVersion = "2023-06-01"
+
 // applyProviderCredential places a managed credential on an upstream
 // request in the provider's own scheme (ADR-991). body is the exact body
 // sent, needed for AWS signing. The credential is never logged or returned.
@@ -34,6 +37,14 @@ func (h *Handler) applyProviderCredential(ctx context.Context, req *http.Request
 	case api.OutboundAIProviderAnthropic:
 		req.Header.Del("Authorization")
 		req.Header.Set("X-Api-Key", strings.TrimPrefix(credential, "Bearer "))
+		// Anthropic refuses a request without anthropic-version. Callers
+		// that never speak Anthropic's API themselves (translated chat
+		// completions, outboundd's own calls such as hosted desktop runs)
+		// send none, so the gateway names the stable version; a caller's
+		// own version is kept.
+		if req.Header.Get("Anthropic-Version") == "" {
+			req.Header.Set("Anthropic-Version", anthropicAPIVersion)
+		}
 	case api.OutboundAIProviderGemini:
 		req.Header.Del("Authorization")
 		req.Header.Set("X-Goog-Api-Key", strings.TrimPrefix(credential, "Bearer "))

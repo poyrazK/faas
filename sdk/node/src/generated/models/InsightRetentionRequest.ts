@@ -18,5 +18,17 @@ export type InsightRetentionRequest = {
    * Split cohorts by flag:KEY or property:KEY.
    */
   by?: string;
+  /**
+   * Restrict account retention to a saved cohort in this environment.
+   */
+  cohort_id?: string;
+  /**
+   * Environment live cohort key for account retention without a saved cohort or breakdown.
+   */
+  cohort?: string;
+  /**
+   * A distinct live cohort evaluated with the same events and completed-period cutoff.
+   */
+  comparison_cohort?: string;
 };
 

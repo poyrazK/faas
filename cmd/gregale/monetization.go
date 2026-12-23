@@ -66,11 +66,13 @@ var monetizationVerbs = map[string][]string{
 		"statement-finalize", "statement-handoff", "statement-export", "plans", "plan-create", "plan-update",
 		"set-plan", "plan-history", "trial", "trial-set", "trial-end", "billing-policy", "billing-policy-set",
 		"billing-policy-delete", "overdue-holds", "credits", "credit-grant", "credit-void", "spend-cap", "spend-cap-set",
-		"spend-cap-delete"},
+		"spend-cap-delete", "upgrade-link", "features", "feature-create", "feature-rename", "feature-delete",
+		"feature-routes", "feature-route-create", "feature-route-delete", "feature-show", "feature-grant", "feature-revoke"},
 	"account": {"billing-connection", "billing-run", "invoices"},
 	// Seller stats, the listing and its tool contract are API monetization
-	// surfaces (ADR-20261126082046, ADR-20261126175800, ADR-20261127191645).
-	"mcp": {"stats", "listing", "contract"},
+	// surfaces (ADR-20261126082046, ADR-20261126175800, ADR-20261127191645),
+	// and so are a sold server's uptime and consumer email (ADR-20261209184217).
+	"mcp": {"stats", "uptime", "email", "listing", "contract"},
 }
 
 // monetizationFlags are monetization flags of released verbs, keyed by

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"testing"
+	"time"
 )
 
 type flagDecisionVectors struct {
@@ -109,5 +110,31 @@ func TestFlagRequestAttributesFromGatewayAndApplication(t *testing.T) {
 	ctx, _ = f.WithAttributes(request("", "chrome"), map[string]string{"plan": "pro\n"})
 	if d, _ := f.Boolean(ctx, "pro-only", false); d.Value != false {
 		t.Fatalf("invalid value matched: %+v", d)
+	}
+}
+
+// ADR-20261217171317 §1: the gateway's tenant plan header is
+// gregale.tenant_plan; a malformed value is dropped rather than matched.
+func TestFlagTenantPlanHeaderFeedsRules(t *testing.T) {
+	_, bundle := loadFlagDecisionVectors(t)
+	f := &GregaleFlags{bundle: bundle, now: time.Now}
+	tenant := "00000000-0000-4000-8000-000000000001"
+	for _, c := range []struct {
+		plan, rule, reason string
+		fallback           bool
+	}{
+		{"pro", "paid", "rule_match", false},
+		{"-", "unplanned", "rule_match", true},
+		{"Not A Plan", "", "default", false},
+	} {
+		h := http.Header{}
+		h.Set(GregaleFlagCustomerHeader, tenant)
+		h.Set(GregaleFlagTenantPlanHeader, c.plan)
+		state := f.newRequestState(h)
+		state.fresh = true
+		ctx := context.WithValue(context.Background(), flagRequestContextKey{}, state)
+		if d, err := f.Boolean(ctx, "plan-tools", c.fallback); err != nil || d.RuleID != c.rule || d.Reason != c.reason {
+			t.Errorf("plan %q: %+v %v; want rule %q reason %s", c.plan, d, err, c.rule, c.reason)
+		}
 	}
 }

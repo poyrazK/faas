@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 )
 
 // fakeS3 is a minimal path-style S3 server: enough of the protocol for the
@@ -24,11 +25,13 @@ import (
 // head, delete) and strict about Content-MD5, so the real SDK client is
 // exercised on the wire.
 type fakeS3 struct {
-	mu       sync.Mutex
-	objects  map[string]fakeS3Object
-	uploads  map[string]map[int][]byte
-	aborted  int
-	failPart int // UploadPart with this number is refused (403)
+	mu      sync.Mutex
+	objects map[string]fakeS3Object
+	uploads map[string]map[int][]byte
+	// timeoutParts is how many part uploads answer RequestTimeout first.
+	timeoutParts int
+	aborted      int
+	failPart     int // UploadPart with this number is refused (403)
 	// CompleteMultipartUpload is refused with 409 this many times, as OVH
 	// refuses a complete that races another writer of the same key.
 	conflictCompletes int
@@ -99,6 +102,11 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}{Bucket: bucket, Key: key, UploadId: id})
 	case r.Method == http.MethodPut && q.Has("uploadId"):
 		number, _ := strconv.Atoi(q.Get("partNumber"))
+		if f.timeoutParts > 0 {
+			f.timeoutParts--
+			s3Error(w, http.StatusBadRequest, "RequestTimeout")
+			return
+		}
 		if number == f.failPart {
 			s3Error(w, http.StatusForbidden, "AccessDenied")
 			return
@@ -527,5 +535,40 @@ func TestS3ArchiveRangeFallsBackWhenEndpointReturnsWholeObject(t *testing.T) {
 	got, err := io.ReadAll(body)
 	if err != nil || string(got) != archive {
 		t.Fatalf("range fallback = %q, %v", got, err)
+	}
+}
+
+// Production 2026-12-21: three RequestTimeout answers on one part of an app
+// layer failed a deployment whose build had succeeded.
+func TestS3PutSurvivesRepeatedPartTimeouts(t *testing.T) {
+	fake, srv := newFakeS3(t)
+	be := newTestS3Backend(t, srv.URL, "")
+	fake.timeoutParts = 3
+	want := bytes.Repeat([]byte("x"), s3PartSize+1)
+	if err := be.Put(t.Context(), "layers/a", bytes.NewReader(want)); err != nil {
+		t.Fatalf("Put after three part timeouts: %v", err)
+	}
+	if fake.timeoutParts != 0 {
+		t.Fatalf("%d part timeouts were never served", fake.timeoutParts)
+	}
+	if got := readAllAndClose(t, mustGet(t, be, "layers/a")); !bytes.Equal(got, want) {
+		t.Fatal("object differs after the retries")
+	}
+}
+
+func TestIsBackendErrorSeparatesTheStoreFromTheArtifact(t *testing.T) {
+	fake, srv := newFakeS3(t)
+	be := newTestS3Backend(t, srv.URL, "")
+	fake.failPart = 1
+	err := be.Put(t.Context(), "layers/a", bytes.NewReader(make([]byte, s3PartSize+1)))
+	if !IsBackendError(fmt.Errorf("rootfs: publish: %w", err)) {
+		t.Fatalf("a refused part is not a backend error: %v", err)
+	}
+	reset := &storeBody{io.NopCloser(iotest.ErrReader(errors.New("read tcp 10.0.0.1: connection reset by peer")))}
+	if _, err := io.ReadAll(reset); !IsBackendError(fmt.Errorf("stage: %w", err)) {
+		t.Fatalf("a download that broke off is not a backend error: %v", err)
+	}
+	if IsBackendError(nil) || IsBackendError(ErrInvalidKey) {
+		t.Fatal("an invalid key counted as a backend error")
 	}
 }

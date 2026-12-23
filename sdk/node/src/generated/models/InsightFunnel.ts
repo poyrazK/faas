@@ -3,9 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightFunnelBreakdown } from './InsightFunnelBreakdown.js';
+import type { InsightFunnelCohortComparison } from './InsightFunnelCohortComparison.js';
 import type { InsightFunnelStep } from './InsightFunnelStep.js';
+import type { InsightTrendCohort } from './InsightTrendCohort.js';
 /**
- * A funnel result.
+ * A funnel result with its optional live cohort comparison.
  */
 export type InsightFunnel = {
   unit: 'customer' | 'subject';
@@ -16,8 +18,10 @@ export type InsightFunnel = {
   steps: Array<InsightFunnelStep>;
   breakdowns?: Array<InsightFunnelBreakdown>;
   /**
-   * The query read AnalyticsQueryMaxUnits units and left the rest out.
+   * The query or primary live cohort reached its account limit.
    */
   truncated: boolean;
+  cohort?: InsightTrendCohort;
+  comparison?: InsightFunnelCohortComparison;
 };
 

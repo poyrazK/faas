@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.insight_event_series import InsightEventSeries
     from ..models.insight_funnel import InsightFunnel
     from ..models.insight_retention import InsightRetention
+    from ..models.insight_trend_period_comparison import InsightTrendPeriodComparison
 
 
 T = TypeVar("T", bound="SavedInsightResult")
@@ -28,13 +29,18 @@ class SavedInsightResult:
     from_: datetime.datetime
     until: datetime.datetime
     value: float | Unset = UNSET
-    """Absent when there is no data: a funnel without entrants, or retention before a period has ended."""
+    """For event ratios, the first event total divided by the second over the effective lookback. Absent for a zero
+    denominator, a funnel without entrants, or retention before a period has ended."""
     events: InsightEventSeries | Unset = UNSET
     """A product analytics event series."""
+    comparison_events: InsightEventSeries | Unset = UNSET
+    """A product analytics event series."""
     funnel: InsightFunnel | Unset = UNSET
-    """A funnel result."""
+    """A funnel result with its optional live cohort comparison."""
     retention: InsightRetention | Unset = UNSET
     """A retention result."""
+    period_comparison: InsightTrendPeriodComparison | Unset = UNSET
+    """Insight trend period comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -52,6 +58,10 @@ class SavedInsightResult:
         if not isinstance(self.events, Unset):
             events = self.events.to_dict()
 
+        comparison_events: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.comparison_events, Unset):
+            comparison_events = self.comparison_events.to_dict()
+
         funnel: dict[str, Any] | Unset = UNSET
         if not isinstance(self.funnel, Unset):
             funnel = self.funnel.to_dict()
@@ -59,6 +69,10 @@ class SavedInsightResult:
         retention: dict[str, Any] | Unset = UNSET
         if not isinstance(self.retention, Unset):
             retention = self.retention.to_dict()
+
+        period_comparison: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.period_comparison, Unset):
+            period_comparison = self.period_comparison.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -74,10 +88,14 @@ class SavedInsightResult:
             field_dict["value"] = value
         if events is not UNSET:
             field_dict["events"] = events
+        if comparison_events is not UNSET:
+            field_dict["comparison_events"] = comparison_events
         if funnel is not UNSET:
             field_dict["funnel"] = funnel
         if retention is not UNSET:
             field_dict["retention"] = retention
+        if period_comparison is not UNSET:
+            field_dict["period_comparison"] = period_comparison
 
         return field_dict
 
@@ -86,6 +104,7 @@ class SavedInsightResult:
         from ..models.insight_event_series import InsightEventSeries
         from ..models.insight_funnel import InsightFunnel
         from ..models.insight_retention import InsightRetention
+        from ..models.insight_trend_period_comparison import InsightTrendPeriodComparison
 
         d = dict(src_dict)
         key = d.pop("key")
@@ -105,6 +124,13 @@ class SavedInsightResult:
         else:
             events = InsightEventSeries.from_dict(_events)
 
+        _comparison_events = d.pop("comparison_events", UNSET)
+        comparison_events: InsightEventSeries | Unset
+        if isinstance(_comparison_events, Unset):
+            comparison_events = UNSET
+        else:
+            comparison_events = InsightEventSeries.from_dict(_comparison_events)
+
         _funnel = d.pop("funnel", UNSET)
         funnel: InsightFunnel | Unset
         if isinstance(_funnel, Unset):
@@ -119,6 +145,13 @@ class SavedInsightResult:
         else:
             retention = InsightRetention.from_dict(_retention)
 
+        _period_comparison = d.pop("period_comparison", UNSET)
+        period_comparison: InsightTrendPeriodComparison | Unset
+        if isinstance(_period_comparison, Unset):
+            period_comparison = UNSET
+        else:
+            period_comparison = InsightTrendPeriodComparison.from_dict(_period_comparison)
+
         saved_insight_result = cls(
             key=key,
             kind=kind,
@@ -126,8 +159,10 @@ class SavedInsightResult:
             until=until,
             value=value,
             events=events,
+            comparison_events=comparison_events,
             funnel=funnel,
             retention=retention,
+            period_comparison=period_comparison,
         )
 
         saved_insight_result.additional_properties = d

@@ -3,8 +3,9 @@ package apidserver
 import (
 	"context"
 	"crypto/subtle"
-	"filippo.io/age"
+	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -17,9 +18,9 @@ type managedPostgresSecretStore = credentialdelivery.SecretStore
 
 type appSecretCredentialSink struct {
 	delivery     *credentialdelivery.Sink
-	recipient    func() *age.X25519Recipient
+	recipient    func() *agekey.Recipient
 	hmacKey      func() []byte
-	identities   func() []*age.X25519Identity
+	identities   func() []*agekey.Identity
 	probe        func(context.Context, string, managedpostgres.CredentialAccess, int) error
 	cutoverProbe func(context.Context, managedpostgres.Cutover, managedpostgres.CutoverCredential, managedpostgres.Database) error
 }
@@ -68,7 +69,7 @@ func (s *appSecretCredentialSink) CanVerifyCutoverCredentials() bool {
 	return false
 }
 
-func newAppSecretCredentialSink(store managedPostgresSecretStore, recipient func() *age.X25519Recipient, hmacKey func() []byte) (*appSecretCredentialSink, error) {
+func newAppSecretCredentialSink(store managedPostgresSecretStore, recipient func() *agekey.Recipient, hmacKey func() []byte) (*appSecretCredentialSink, error) {
 	delivery, err := credentialdelivery.New(store, recipient, hmacKey)
 	if err != nil {
 		return nil, err
@@ -124,7 +125,7 @@ func (s *appSecretCredentialSink) VerifyCredential(ctx context.Context, binding 
 	if s.identities == nil || s.probe == nil {
 		return fmt.Errorf("%w: credential verifier is not configured", managedpostgres.ErrUnavailable)
 	}
-	var identities []*age.X25519Identity
+	var identities []*agekey.Identity
 	for _, identity := range s.identities() {
 		if identity != nil && identity.Recipient().String() == sealed.Kid {
 			identities = append(identities, identity)
@@ -147,6 +148,11 @@ func (s *appSecretCredentialSink) VerifyCredential(ctx context.Context, binding 
 	}
 	// A session login has read_write privileges; only its endpoint differs.
 	if err := s.probe(ctx, value, binding.Access.Privileges(), target.Spec.PostgresMajor); err != nil {
+		// The probe connected and found the privileges wrong (or the
+		// credential unusable): the same envelope cannot pass on retry.
+		if errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrInvalid) {
+			return fmt.Errorf("probe staged credential on the target: %w (%w)", managedpostgres.ErrCredentialRefused, err)
+		}
 		return fmt.Errorf("probe staged credential on the target: %w", err)
 	}
 	return nil

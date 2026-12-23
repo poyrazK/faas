@@ -19,12 +19,12 @@
 # static BusyBox (root:root 0555) with applet links, at /usr/lib/gregale/debug.
 # guest-init mounts it only into a debug session's private mount namespace; it
 # is not on any PATH. Every runtime base carries the same BusyBox.
-FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools
+FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools
 RUN set -eu; mkdir -p /out/bin; cp /bin/busybox /out/busybox; \
     for applet in $(/bin/busybox --list); do ln -s ../busybox "/out/bin/$applet"; done; \
     chmod 0555 /out/busybox
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6
 # Issue #197 B3.6 (extension): mutable tag pinned via images/Dockerfile.lock.
 # tzdata: Wolfi's Python has no system zoneinfo database, and apps such as
 # Django (USE_TZ) fail with ZoneInfoNotFoundError("UTC") without it. The

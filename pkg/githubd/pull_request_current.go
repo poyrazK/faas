@@ -18,6 +18,9 @@ type PullRequestSnapshot struct {
 	State            string
 	HeadSHA          string
 	HeadRepoFullName string
+	HeadRepositoryID int64
+	BaseRepositoryID int64
+	BaseBranch       string
 	Draft            bool
 }
 
@@ -80,10 +83,17 @@ func (c *httpCurrentPullRequests) CurrentPullRequest(ctx context.Context, instal
 		Number int    `json:"number"`
 		State  string `json:"state"`
 		Draft  bool   `json:"draft"`
-		Head   struct {
+		Base   struct {
+			Ref  string `json:"ref"`
+			Repo struct {
+				ID int64 `json:"id"`
+			} `json:"repo"`
+		} `json:"base"`
+		Head struct {
 			SHA  string `json:"sha"`
 			Repo struct {
 				FullName string `json:"full_name"`
+				ID       int64  `json:"id"`
 			} `json:"repo"`
 		} `json:"head"`
 	}
@@ -95,7 +105,8 @@ func (c *httpCurrentPullRequests) CurrentPullRequest(ctx context.Context, instal
 		return PullRequestSnapshot{}, fmt.Errorf("%w: invalid response", ErrPullRequestUnavailable)
 	}
 	return PullRequestSnapshot{State: payload.State, HeadSHA: payload.Head.SHA,
-		HeadRepoFullName: payload.Head.Repo.FullName, Draft: payload.Draft}, nil
+		HeadRepoFullName: payload.Head.Repo.FullName, Draft: payload.Draft,
+		HeadRepositoryID: payload.Head.Repo.ID, BaseRepositoryID: payload.Base.Repo.ID, BaseBranch: payload.Base.Ref}, nil
 }
 
 // currentPullRequestDelivery reports whether ev still describes the PR. A
@@ -104,6 +115,9 @@ func (c *httpCurrentPullRequests) CurrentPullRequest(ctx context.Context, instal
 // PR that is now ready for review.
 func (s *Service) currentPullRequestDelivery(ctx context.Context, installationID int64, ev *PullRequestEvent) (bool, error) {
 	if s.PullRequests == nil {
+		if ev.requireRepositoryIdentity {
+			return false, ErrPullRequestUnavailable
+		}
 		return true, nil // legacy test rigs; production wires a fail-closed client
 	}
 	current, err := s.PullRequests.CurrentPullRequest(ctx, installationID, ev.Repository.FullName, ev.Number)
@@ -115,6 +129,10 @@ func (s *Service) currentPullRequestDelivery(ctx context.Context, installationID
 		stale = current.State != "open" ||
 			!strings.EqualFold(current.HeadSHA, ev.PullRequest.HeadSHA) ||
 			!strings.EqualFold(current.HeadRepoFullName, ev.Repository.FullName)
+		if ev.requireRepositoryIdentity {
+			stale = stale || current.BaseBranch != ev.PullRequest.Base.Ref ||
+				current.HeadRepositoryID != ev.Repository.ID || current.BaseRepositoryID != ev.Repository.ID
+		}
 	}
 	if stale {
 		s.Log.Info("githubd: ignore superseded PR delivery", "repo", ev.Repository.FullName,

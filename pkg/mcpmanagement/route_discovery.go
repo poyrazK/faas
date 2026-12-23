@@ -20,6 +20,7 @@ type DebugRouteFinding struct {
 // DebugRouteFindings is the route section of scoped health inspection.
 type DebugRouteFindings struct {
 	Status                string              `json:"status"`
+	CaptureStatus         string              `json:"capture_status,omitempty"`
 	Reason                string              `json:"reason,omitempty"`
 	Summary               string              `json:"summary"`
 	Coverage              string              `json:"coverage,omitempty"`

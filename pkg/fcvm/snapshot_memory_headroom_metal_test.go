@@ -181,7 +181,7 @@ func TestMetalSnapshotMemoryHeadroom(t *testing.T) {
 		}
 
 		t.Setenv("PATH", variant.binDir+":/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-		policy, _ := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: api.MustLimitsFor("scale").EgressMbit})
+		policy, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: api.MustLimitsFor("scale").EgressMbit})
 		m.preparedNetworks.observe(policy)
 		limit := time.Now().Add(5 * time.Second)
 		for {

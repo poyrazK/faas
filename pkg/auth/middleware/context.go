@@ -25,6 +25,11 @@ import (
 type ProductCustomerIdentity struct {
 	TenantID, OrganizationID, AuthApp, AuthAppID, ProductSlug string
 	Access                                                    api.ProductCustomerAccess
+	// KeyID is set when a customer API key, not a session, made the call;
+	// KeyFeatures is then its feature list, empty for every feature
+	// (ADR-20261216185411).
+	KeyID       string
+	KeyFeatures []string
 }
 type productCustomerContextKey struct{}
 

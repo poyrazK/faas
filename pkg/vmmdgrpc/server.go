@@ -44,6 +44,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/vmmdmount"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"go.opentelemetry.io/otel/attribute"
@@ -329,8 +330,16 @@ type Server struct {
 	// sandboxFreezeReclaim squeezes and compresses an idle sandbox session
 	// on its freeze (ADR-20261205174347 §5: off by default).
 	sandboxFreezeReclaim bool
-	fcVer                string
-	log                  *slog.Logger
+	// sandboxReclaimWatermarkPct gates that reclaim on the tenant slice's
+	// charged memory reaching this share of sandboxReclaimCeilingBytes
+	// (ADR-20261205174347 amendment 3); 0 reclaims on every freeze.
+	sandboxReclaimWatermarkPct int
+	// sandboxFreezeDropCaches drops a session guest's page cache before
+	// that squeeze (ADR-20261205174347 amendment 5: off by default).
+	sandboxFreezeDropCaches    bool
+	sandboxReclaimCeilingBytes int64
+	fcVer                      string
+	log                        *slog.Logger
 	// baseReadiness answers Ping's base generation report (ADR-20261022184531).
 	baseReadiness *CachedBaseGenerationReadiness
 	// diverged (ADR-740) lists instances that were served a developer live
@@ -425,6 +434,10 @@ type Server struct {
 	migrationAdmissionAfter string // owned by LeaseExpiryLoop
 	migrationSources        state.MigrationSourceStore
 	migrationSourceAfter    string // owned by LeaseExpiryLoop
+	// dedicatedEgressCheck confirms a session's dedicated egress address is
+	// its account's on this node (ADR-20261220090000 §5); nil refuses
+	// every dedicated session.
+	dedicatedEgressCheck func(ctx context.Context, accountID string, ip netip.Addr) error
 	// nodeID is this vmmd's registered compute-node identity. Lease
 	// expiry uses it to distinguish a source VM that still belongs
 	// here from a row already committed to a peer; without that
@@ -1216,7 +1229,8 @@ func (s *Server) PauseAndSnapshot(ctx context.Context, req *vmmdpb.PauseAndSnaps
 	info, err := s.vmm.Park(ctx, req.GetInstance(), spec)
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
-		return nil, grpcerr.ToStatus(toProblem(err))
+		s.log.Error("vmmd: snapshot failed", "instance", req.GetInstance(), "err", err.Error())
+		return nil, grpcerr.ToStatus(storageSafeProblem(err))
 	}
 	s.forgetForwarding(ctx, req.GetInstance())
 	return &vmmdpb.SnapshotResponse{
@@ -1315,7 +1329,8 @@ func (s *Server) WarmSnapshot(ctx context.Context, req *vmmdpb.WarmSnapshotReque
 	info, err := s.vmm.WarmSnapshot(ctx, req.GetInstance(), spec)
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
-		return nil, grpcerr.ToStatus(toProblem(err))
+		s.log.Error("vmmd: warm snapshot failed", "instance", req.GetInstance(), "err", err.Error())
+		return nil, grpcerr.ToStatus(storageSafeProblem(err))
 	}
 	return &vmmdpb.SnapshotResponse{
 		MemBytes:     info.MemBytes,
@@ -1705,7 +1720,8 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	}
 	s.setCPUPressureReadings(resp, time.Now())
 
-	resident, ok := leakcheck.ResidentBytes()
+	// ADR-20261205174347 §4: charge is guest memory without host page cache.
+	resident, charge, ok := leakcheck.TenantMemory()
 	if !ok {
 		// Non-Linux host (dev). Unset rather than zero — DistinctValue
 		// semantics let dashboards distinguish "no data" from "0".
@@ -1717,8 +1733,6 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	flowTelemetry := s.flowTelemetry(ctx)
 	openConns := flowTelemetry.openConns
 	emitFlowSummarySpan(ctx, flowTelemetry.summaries)
-	// ADR-20261205174347 §4: guest memory without host page cache.
-	charge, _ := leakcheck.ChargeBytes()
 	resp.Instances = make([]*vmmdpb.InstanceStats, 0, len(resident))
 	for inst, b := range resident {
 		total += b
@@ -2664,9 +2678,20 @@ func ParseSeccompLines(r io.Reader) (string, int32, error) {
 // unchanged.
 func wakeStatus(err error) error {
 	if errors.Is(err, fcvm.ErrWakeNotStarted) {
-		return grpcerr.ToStatusWithMetadata(toProblem(err), map[string]string{grpcerr.MetadataWakeStage: grpcerr.WakeStagePreStart})
+		return grpcerr.ToStatusWithMetadata(storageSafeProblem(err), map[string]string{grpcerr.MetadataWakeStage: grpcerr.WakeStagePreStart})
 	}
-	return grpcerr.ToStatus(toProblem(err))
+	return grpcerr.ToStatus(storageSafeProblem(err))
+}
+
+// storageSafeProblem is toProblem without an object store's own error text,
+// which schedd stores on the deployment the customer reads. The code stays
+// the catch-all one, so schedd retries and places as before; callers log err.
+func storageSafeProblem(err error) *api.Problem {
+	p := toProblem(err)
+	if p != nil && p.Code == "internal" && storage.IsBackendError(err) {
+		return api.NewProblem(p.Status, p.Code, p.Title, whycopy.ArtifactStorageFailedDetail)
+	}
+	return p
 }
 
 // toProblem lifts a plain error to *api.Problem if it isn't one already.
@@ -2693,6 +2718,10 @@ func toProblem(err error) *api.Problem {
 	}
 	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
 		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
+	if errors.Is(err, fcvm.ErrDedicatedEgressUnavailable) {
+		return api.NewProblem(503, api.CodeCapacity,
+			"Dedicated egress unavailable", "the node could not send the session from its dedicated egress address")
 	}
 	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
 		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,

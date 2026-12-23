@@ -581,6 +581,38 @@ the endpoint as idle, reconnects, records wake latency, and only then allows
 the backend fingerprint to be approved. Configuration inspection alone is not
 sufficient evidence for a scale-to-zero promise.
 
+## Application recovery rehearsal qualification
+
+With PostgreSQL 16 binaries on PATH, run the portable witness.
+
+```sh
+scripts/test-native-postgres-restore-timeline.sh
+```
+
+The script creates disposable clusters on private Unix sockets, promotes a
+standby and restores two distinct points from the same backup and WAL. The same
+compiled HTTP fixture runs against each restored copy. Its only database access
+uses a fixture reader and a read-only transaction. The check verifies the rows
+expected at the selected point and rejects the rows expected at the other
+point. It also checks the unavailable-SQL response and removes the HTTP socket
+after each run. The script destroys the test clusters on exit.
+
+The native database-node journey, `TestManagedPostgresDatabaseNodeMetal`,
+adds the managed API, an expiring restore copy and a freshly issued read-only
+binding for a separate fixture app. Its private HTTP check observes the row
+from before the restore point. The run records the point, copy, expiry,
+elapsed time and confirmed purge. Set `FAAS_DBNODE_E2E_WORKDIR`,
+`FAAS_GUEST_INIT` and `FAAS_E2E_BIN_DIR` on the qualified x86_64 Linux/KVM
+host before running the test as root.
+
+```sh
+go test -json -tags metal ./cmd/e2e -run '^TestManagedPostgresDatabaseNodeMetal$' -count=1
+```
+
+These exercises qualify the disposable HTTP fixture. A hosted rehearsal for
+customer releases needs a runtime that can pin the release, inject only the
+copy credential and fence the app's other side effects.
+
 ## Native backend configuration
 
 The native backend (driver `firecracker`, ADR-1027) runs each database in
@@ -1445,8 +1477,18 @@ For a subject with overage off, the cap sweep bounds it instead (D2):
 
 Before `on`: release the `postgres-overage` capability, because turning
 overage on is a limited customer's way back, and read a month of shadow
-logs. The once-a-month email to a limited account is not built yet: it
-needs internal mail on the control plane.
+logs.
+
+The first sweep in `on` that shortens one of a subject's windows records the
+month's row in `managed_postgres_history_limit_notices` and emails the
+account once that month, through the same path as the compute cap emails:
+the platform mailer while the runtime flag
+`managed_postgres_notice_email_enabled` is on, retried each sweep for a day
+until sent. It names the time the window was shortened, the
+restore points before it that are gone, the 1st on which the window grows
+back, and `gregale postgres overage set on`. A subject whose spec window is
+already 24 hours or less loses nothing and gets no email; an organization
+subject gets none yet, like the other cap emails.
 
 ### Databases past a lowered plan
 

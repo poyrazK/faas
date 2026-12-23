@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const ManagedPostgresRecoveryDefaultMaxAge = 7 * 24 * time.Hour
@@ -21,18 +23,32 @@ type ManagedPostgresRecoveryReport struct {
 }
 
 type ManagedPostgresRecoveryItem struct {
-	DatabaseID     string                              `json:"database_id"`
-	Name           string                              `json:"name"`
-	DatabaseState  string                              `json:"database_state"`
-	NeedsAttention bool                                `json:"needs_attention"`
-	Status         string                              `json:"status"`
-	Code           string                              `json:"code"`
-	NextAction     string                              `json:"next_action"`
-	Evidence       *ManagedPostgresRestoreDrillCheck   `json:"evidence,omitempty"`
-	PortableBackup *ManagedPostgresRecoveryBackup      `json:"portable_backup,omitempty"`
-	Schedule       *ManagedPostgresRecoverySchedule    `json:"schedule,omitempty"`
-	AlertPolicy    *ManagedPostgresRecoveryAlertPolicy `json:"alert_policy,omitempty"`
-	Alerts         []ManagedPostgresRecoveryAlert      `json:"alerts,omitempty"`
+	DatabaseID          string                              `json:"database_id"`
+	Name                string                              `json:"name"`
+	DatabaseState       string                              `json:"database_state"`
+	NeedsAttention      bool                                `json:"needs_attention"`
+	Status              string                              `json:"status"`
+	Code                string                              `json:"code"`
+	NextAction          string                              `json:"next_action"`
+	Evidence            *ManagedPostgresRestoreDrillCheck   `json:"evidence,omitempty"`
+	ScheduledEvidence   *ManagedPostgresRestoreDrillCheck   `json:"scheduled_evidence,omitempty"`
+	ScheduledGraceUntil *time.Time                          `json:"scheduled_grace_until,omitempty"`
+	PortableBackup      *ManagedPostgresRecoveryBackup      `json:"portable_backup,omitempty"`
+	Schedule            *ManagedPostgresRecoverySchedule    `json:"schedule,omitempty"`
+	AlertPolicy         *ManagedPostgresRecoveryAlertPolicy `json:"alert_policy,omitempty"`
+	Alerts              []ManagedPostgresRecoveryAlert      `json:"alerts,omitempty"`
+}
+
+// EffectiveEvidence returns the receipt used to assess recovery readiness.
+func (d ManagedPostgresRecoveryItem) EffectiveEvidence() *ManagedPostgresRestoreDrillCheck {
+	if d.ScheduledEvidence != nil {
+		return d.ScheduledEvidence
+	}
+	return d.Evidence
+}
+
+func (p ManagedPostgresRecoveryAlertPolicy) RequiresScheduledChecks() bool {
+	return p.RequireScheduledChecks != nil && *p.RequireScheduledChecks
 }
 
 // ManagedPostgresRecoveryBackup describes recorded portable backup evidence
@@ -166,12 +182,44 @@ type ManagedPostgresRecoveryBrief struct {
 	Action        *ManagedPostgresRecoveryAction `json:"action,omitempty"`
 }
 
-// ManagedPostgresRecoveryAction describes a read-only follow-up.
+// ManagedPostgresRecoveryAction describes a CLI follow-up.
 type ManagedPostgresRecoveryAction struct {
 	Code        string   `json:"code"`
 	DatabaseID  string   `json:"database_id"`
 	RunID       string   `json:"run_id,omitempty"`
 	CommandArgs []string `json:"command_args"`
+}
+
+func (d ManagedPostgresRecoveryItem) validScheduledEvidence(organization string, at time.Time, maxAge float64) bool {
+	proof := d.ScheduledEvidence
+	if d.AlertPolicy == nil || !d.AlertPolicy.RequiresScheduledChecks() {
+		return proof == nil && d.ScheduledGraceUntil == nil
+	}
+	if proof == nil || !proof.RequireScheduledChecks || !strings.EqualFold(proof.SourceDatabaseID, d.DatabaseID) ||
+		!proof.EvaluatedAt.Equal(at) || proof.MaxAgeSeconds != min(maxAge, float64(d.AlertPolicy.MaxAgeSeconds)) ||
+		proof.Passed != (proof.Status == "passed") || (d.Status == "passed" && !proof.Passed) {
+		return false
+	}
+	if proof.ScheduleRevision != "" {
+		revision, err := uuid.Parse(proof.ScheduleRevision)
+		if err != nil || revision == uuid.Nil || revision.String() != proof.ScheduleRevision {
+			return false
+		}
+	}
+	for _, run := range []*ManagedPostgresRestoreDrillRun{proof.LatestAttempt, proof.LastSuccess} {
+		if run != nil && (!strings.EqualFold(run.SourceDatabaseID, d.DatabaseID) || proof.ScheduleRevision == "" ||
+			run.ScheduleRevision != proof.ScheduleRevision || !run.RestoreDrillRowChecksConsistent()) {
+			return false
+		}
+	}
+	if d.ScheduledGraceUntil != nil && (proof.Status != "missing" || proof.ScheduleRevision == "" || !at.Before(*d.ScheduledGraceUntil)) {
+		return false
+	}
+	if len(proof.RunNowCommandArgs) != 0 {
+		org, ok := backupReadActionOrganization(&ManagedPostgresRecoveryAction{CommandArgs: proof.RunNowCommandArgs}, organization)
+		return ok && d.NextAction == "inspect_restore_drill_schedule" && slices.Equal(proof.RunNowCommandArgs, proof.ScheduledRunNowArgs(org))
+	}
+	return true
 }
 
 func (c *Client) GetManagedPostgresRecoveryReport(ctx context.Context, organization string, maxAge time.Duration) (ManagedPostgresRecoveryReport, error) {
@@ -195,6 +243,9 @@ func (c *Client) GetManagedPostgresRecoveryReport(ctx context.Context, organizat
 		return ManagedPostgresRecoveryReport{}, ErrValidation("invalid PostgreSQL recovery report")
 	}
 	for _, item := range report.Items {
+		if !item.validScheduledEvidence(organization, report.EvaluatedAt, report.MaxAgeSeconds) {
+			return ManagedPostgresRecoveryReport{}, ErrValidation("scheduled evidence did not match the recovery report")
+		}
 		if !item.PortableBackup.validFor(item.DatabaseID, organization) || !validRecoveryAlertActions(item.Alerts, item.DatabaseID, organization) {
 			return ManagedPostgresRecoveryReport{}, ErrValidation("portable backup evidence did not match the recovery report")
 		}
@@ -223,6 +274,9 @@ func (c *Client) GetManagedPostgresRecoveryStatus(ctx context.Context, organizat
 		if run != nil && !strings.EqualFold(run.SourceDatabaseID, databaseID) {
 			return ManagedPostgresRecoveryBrief{}, ErrValidation("restore drill belongs to another database")
 		}
+	}
+	if !db.validScheduledEvidence(organization, status.EvaluatedAt, status.MaxAgeSeconds) {
+		return ManagedPostgresRecoveryBrief{}, ErrValidation("scheduled evidence did not match the requested database")
 	}
 	if action := status.Action; action != nil {
 		if action.Code != db.NextAction || action.Code == "none" ||

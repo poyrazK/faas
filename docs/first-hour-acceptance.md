@@ -115,6 +115,36 @@ The separate workflow uses `workflow_run` because releases created using
 `GITHUB_TOKEN` do not start another `release: published` workflow. See
 [GitHub's workflow trigger rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 
+### Private GitHub preview qualification
+
+The release workflow installs the selected tag through the public shell
+installer and the corresponding npm channel (`rc` for prereleases, `latest`
+for stable releases). Both binaries must match the published archive's
+digest, report its tag and commit, and expose GitHub start, recovery and promotion.
+The two channels run on a separate runner from credentialed checks.
+
+In the protected `first-hour-acceptance` environment, use an isolated
+personal account and a dedicated connected FastAPI repository that returns
+HTTP 200 on `/ready`. Set `GREGALE_PREVIEW_ACCOUNT_ID`,
+`GREGALE_PREVIEW_REPOSITORY` (full HTTPS URL) and `GREGALE_PREVIEW_COMMIT`
+(full immutable default-branch SHA). These values explicitly authorize a
+private preview of that exact fixture. Provide a current, deploy-enabled
+hosted OAuth access token as `GREGALE_PREVIEW_OAUTH_TOKEN`. A missing
+fixture blocks qualification. Reauthorize an expired grant before rerunning.
+The check starts two MCP clients with that grant. It checks tool discovery
+and published docs for planning, listing and continuing. It recovers the
+review and requires exactly one deployment in the private app's history.
+The summary reports `fresh_submission` separately from `recovered_existing`
+and `saved_proof_recovered`. Every run must obtain a new GET through
+`fresh_probe`, including when the first check is already saved. Missing
+or mismatched live evidence fails qualification. The test never stages or activates production.
+Preview leases expire normally. The fixture's parent app uses one app slot.
+The job summary omits credentials, private source details, response bodies
+and operation IDs.
+
+Run `python3 scripts/first-hour/qualify_git_preview_test.py` offline to
+exercise the qualification contract without deployment credentials.
+
 ## Coding-agent lane
 
 The existing harness now has `first-hour-private` and `first-hour-edit` tasks.

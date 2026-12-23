@@ -91,3 +91,7 @@ drill blocks the gate even when an older one passed. The result codes are:
 
 See [Monitor PostgreSQL recovery](postgres-recovery-monitoring.md) for
 scheduled drills, alert emails and a fleet-wide report.
+[Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md)
+covers row checks, schedule changes and a CI gate for every database a
+release requires. To prove your app recovers on a restored copy, see
+[Rehearse app recovery from a PostgreSQL restore](postgres-recovery-rehearsals.md).

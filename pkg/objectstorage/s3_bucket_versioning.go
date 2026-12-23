@@ -39,6 +39,9 @@ func (p *S3) PutBucketVersioning(ctx context.Context, bucket, status string) err
 		// history no listing could tell apart (ADR-20261121150000).
 		return ErrUnsupported
 	}
+	if p.alwaysVersioned && status != "Enabled" {
+		return ErrVersioningPermanent
+	}
 	_, err := p.client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{Bucket: aws.String(bucket), VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatus(status)}}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	return normalizeVersionHistoryError(err)
 }

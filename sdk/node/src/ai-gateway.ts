@@ -1,4 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
+import { AI_CUSTOMER_HEADER, currentGregaleCustomer } from './release-context.js';
+
+export { AI_CUSTOMER_HEADER };
 
 /** Header naming the end user of an AI gateway call; it attributes and limits the call (ADR-994). */
 export const AI_USER_HEADER = 'X-Gregale-AI-User';
@@ -27,6 +30,17 @@ export class AIGatewayError extends Error {
     super(`ai-gateway: ${message}`);
     this.name = 'AIGatewayError';
   }
+}
+
+const AI_CUSTOMER_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Whether a value is accepted as an X-Gregale-AI-Customer: a customer (platform tenant) UUID or `ref:EXTERNAL_REF`. */
+export function isValidAICustomer(value: string): boolean {
+  if (value.startsWith('ref:')) {
+    const bytes = new TextEncoder().encode(value.slice(4)).length;
+    return bytes >= 1 && bytes <= 256 && !/[\r\n]/.test(value);
+  }
+  return AI_CUSTOMER_UUID_PATTERN.test(value) && value !== '00000000-0000-0000-0000-000000000000';
 }
 
 /** Whether a value is accepted as an X-Gregale-AI-User or X-Gregale-AI-Session ID. */
@@ -64,6 +78,12 @@ export interface AIGatewayCaller {
   tags?: Record<string, string>;
   /** The agent task the call belongs to; calls of one trace are seen and limited together. */
   trace?: string;
+  /**
+   * The customer (platform tenant) the call serves: its UUID or
+   * `ref:EXTERNAL_REF`. Defaults to the verified customer of the request
+   * being handled.
+   */
+  customer?: string;
 }
 
 /** Headers naming a call's end user, conversation, tags and trace. Throws on a value the gateway would reject. */
@@ -75,6 +95,10 @@ export function aiGatewayHeaders(caller: AIGatewayCaller): Record<string, string
       throw new AIGatewayError(`${name} must be 1 to 64 letters, digits or . _ : @ + = / | -; use opaqueAIUserId for raw identifiers`);
     }
     headers[name] = value;
+  }
+  if (caller.customer !== undefined) {
+    if (!isValidAICustomer(caller.customer)) throw new AIGatewayError(`${AI_CUSTOMER_HEADER} must be a customer UUID or ref:EXTERNAL_REF of 1 to 256 bytes`);
+    headers[AI_CUSTOMER_HEADER] = caller.customer;
   }
   if (caller.trace !== undefined) {
     if (!AI_ID_PATTERN.test(caller.trace)) throw new AIGatewayError(`${AI_TRACE_HEADER} must be 1 to 64 letters, digits or . _ : @ + = / | -`);
@@ -105,12 +129,18 @@ export function opaqueAIUserId(raw: string, secret?: string): string {
   return `u_${digest.digest('base64url')}`;
 }
 
-/** Wrap fetch so every call carries the caller's AI gateway headers, e.g. as an OpenAI client's `fetch`. */
-export function withAIGatewayHeaders(fetchImpl: typeof fetch, caller: AIGatewayCaller): typeof fetch {
+/**
+ * Wrap fetch so every call carries the caller's AI gateway headers, e.g. as an
+ * OpenAI client's `fetch`. A call made while handling a verified customer's
+ * request names that customer unless the caller or the call names one.
+ */
+export function withAIGatewayHeaders(fetchImpl: typeof fetch, caller: AIGatewayCaller = {}): typeof fetch {
   const fixed = aiGatewayHeaders(caller);
   return (input, init) => {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     for (const [name, value] of Object.entries(fixed)) headers.set(name, value);
+    const customer = currentGregaleCustomer();
+    if (customer && !headers.has(AI_CUSTOMER_HEADER)) headers.set(AI_CUSTOMER_HEADER, customer);
     return fetchImpl(input, { ...init, headers });
   };
 }

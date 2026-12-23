@@ -4,16 +4,62 @@
 package state_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestPgFrozenThawGuards(t *testing.T) {
 	store, _, _ := pgWithPool(t)
 	testFrozenThawGuards(t, store)
+}
+
+// A cold capability probe must not acquire a second connection while a
+// thaw holds the only one. Cover both the ticket and the ordinary fence.
+func TestPgThawWithOneConnection(t *testing.T) {
+	for _, path := range []string{"ticket", "fence"} {
+		t.Run(path, func(t *testing.T) {
+			store, ctx, pool := pgWithPool(t)
+			_, thaw := seedFrozenThaw(t, store, runtimeSecretNodeForTest(t, store))
+			frozen, err := store.InstanceByID(ctx, thaw.InstanceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			until := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
+			if err := store.SetInstanceStartupCPUBoostUntil(ctx, thaw.InstanceID, &until); err != nil {
+				t.Fatal(err)
+			}
+			cfg := pool.Config()
+			cfg.MaxConns, cfg.MinConns = 1, 0
+			single, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer single.Close()
+			cold := state.NewPgStore(single)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var got state.Instance
+			if path == "ticket" {
+				got, err = cold.ThawFrozenInstance(ctx, thaw)
+			} else {
+				got, err = cold.PublishOwnedInstanceRuntime(ctx, state.RuntimeInstancePublication{
+					AccountID: thaw.AccountID, AppID: thaw.AppID, InstanceID: thaw.InstanceID,
+					NodeID: thaw.NodeID, WakeID: thaw.WakeID, ExpectedState: string(state.StateFrozen),
+					Fence: thaw.Fence.SecretFence, ConfigFence: thaw.Fence,
+					Netns: frozen.Netns, HostIP: frozen.HostIP, GuestUID: frozen.GuestUID,
+				})
+			}
+			if err != nil || got.State != string(state.StateRunning) {
+				t.Fatalf("thaw with a single connection = %+v, %v", got, err)
+			}
+			assertReturnedBoost(t, got, until)
+		})
+	}
 }
 
 func TestPgFrozenThawSelectionAgreesWithWake(t *testing.T) {

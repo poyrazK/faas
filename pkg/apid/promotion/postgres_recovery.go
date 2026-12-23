@@ -65,7 +65,7 @@ func ReadPostgresRecovery(ctx context.Context, target PostgresRecoveryTarget, st
 			item := brief.Database
 			row.Status, row.Code, row.NeedsAttention = item.Status, item.Code, item.NeedsAttention
 			row.Action = managedpostgres.RecoveryAction(item, target.OrganizationSlug)
-			if evidence := item.Evidence; evidence != nil {
+			if evidence := item.EffectiveEvidence(); evidence != nil {
 				if attempt := evidence.LatestAttempt; attempt != nil {
 					row.LatestRunID = attempt.RunID
 				}

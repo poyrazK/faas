@@ -18,6 +18,7 @@ class PreviewReleaseChoice:
     app_id: UUID
     preview_app: str
     pr_number: int
+    """Zero for a repository preview without a pull request."""
     deployment_id: UUID
     status: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

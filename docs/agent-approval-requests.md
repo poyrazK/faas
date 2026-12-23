@@ -60,6 +60,9 @@ stop and ask you. `GET /v1/agent-approvals/{id}` shows a request's status.
 
 ## Get notified when nobody is watching
 
+Hosted inbox threads can also [read approval status and watch for a decision](agent-approval-inbox.md)
+on a job run or stored workflow continuation they requested.
+
 Subscribe an account webhook to `agent.approval.requested`,
 `agent.approval.approved` and `agent.approval.denied`:
 

@@ -36,6 +36,13 @@ func TestManagedPostgresCapBodyV1(t *testing.T) {
 			n.Threshold, n.UsedSeconds = mail.ManagedPostgresCapSuspended, 90000
 			return n
 		}, "suspended until next month", []string{"2026-10-20 09:30 UTC", "data, backups and connection settings are kept", "resume on 2026-11-01"}, []string{"deleted"}},
+		{"history limited", func(n mail.ManagedPostgresCapNotice) mail.ManagedPostgresCapNotice {
+			// 2 GB-months used against 1 GB-month included and a 2 GB-month limit.
+			n.Threshold, n.UsedSeconds, n.Allowance, n.Ceiling = mail.ManagedPostgresCapHistoryLimited, 2*1e9*2678400, 1e9*2678400, 2*1e9*2678400
+			return n
+		}, "keep 24 hours of restore history", []string{"2.00 GB-months, twice the 1.00 GB-months", "shortened to 24 hours at 2026-10-20 09:30 UTC",
+			"before 2026-10-19 09:30 UTC, were dropped", "growing back on 2026-11-01", "gregale postgres overage set on", "Writes, reads and data are not affected"},
+			[]string{"compute-unit", "suspended"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			subject, body, ok := mail.ManagedPostgresCapBodyV1("owner@example.com", tc.notice(base))

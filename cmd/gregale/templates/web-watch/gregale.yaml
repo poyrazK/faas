@@ -1,0 +1,6 @@
+hosting:
+  start: node server.js
+  port: 8080
+  health: /healthz
+release:
+  command: node migrate.js

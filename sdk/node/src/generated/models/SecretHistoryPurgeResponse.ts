@@ -16,13 +16,22 @@ export type SecretHistoryPurgeResponse = {
    */
   group?: string;
   /**
+   * Project of a shared project environment secret; absent otherwise.
+   */
+  project?: string;
+  /**
+   * Project environment of a shared project environment secret; absent otherwise.
+   */
+  environment?: string;
+  /**
    * Number of retained earlier values destroyed.
    */
   purged: number;
   /**
    * The app's project environment when it also shares the key. Its
    * earlier values are retained apart and this purge does not reach
-   * them; absent otherwise.
+   * them (purge them with purgeProjectEnvironmentSecretHistory);
+   * absent otherwise.
    *
    */
   project_environment?: string;

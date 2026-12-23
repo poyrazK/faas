@@ -37,7 +37,8 @@ type GatewayTrafficFeatures struct {
 	// EdgeHeaderSecrets: the gateway opens sealed edge-rule request header
 	// values (ADR-20261108110000). It counts only for the boot that reported
 	// it, so a gateway rolled back to an older release stops counting.
-	EdgeHeaderSecrets bool
+	EdgeHeaderSecrets   bool
+	ProgressiveRollback bool
 }
 
 type ServingGatewayTrafficRuntime struct {
@@ -118,7 +119,7 @@ func (s *PgStore) ReportGatewayTrafficRuntime(ctx context.Context, epoch Gateway
 		RetryEnabled: f.RetryEnabled, RateCounterMode: f.RateCounterMode, RetryCounterMode: f.RetryCounterMode,
 		RetryBackendID: f.RetryBackendID, DeadlineSigning: f.DeadlineSigning, PolicySnapshot: f.PolicySnapshot,
 		SecurityRevocation: f.SecurityRevocation, ManagedHttp: f.ManagedHTTP, ManagedCircuit: f.ManagedCircuit,
-		EdgeHeaderSecrets: f.EdgeHeaderSecrets,
+		EdgeHeaderSecrets: f.EdgeHeaderSecrets, ProgressiveRollback: f.ProgressiveRollback,
 	})
 	return gatewayTrafficWriteResult(n, err)
 }

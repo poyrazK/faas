@@ -108,11 +108,14 @@ func TestMetalSandboxEgressTrust(t *testing.T) {
 	}
 
 	const host, placeholder = "api.github.com", "gregale_ph_abcdefghijklmnopqrstuvwxyz234567"
-	caPEM, caKeyPEM, err := agentproxy.NewSessionCA(sandboxID, []string{host}, time.Now(), time.Hour)
+	// ADR-20261207161113 §12: one registry login rides the same operation.
+	const registry, registryUser, registryPlaceholder = "ghcr.io", "octo", "gregale_ph_234567abcdefghijklmnopqrstuvwxyz"
+	caPEM, caKeyPEM, err := agentproxy.NewSessionCA(sandboxID, []string{host, registry}, time.Now(), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	creds := &sandboxCredentials{caPEM: caPEM, env: map[string]string{"GH_TOKEN": placeholder}}
+	creds := &sandboxCredentials{caPEM: caPEM, env: map[string]string{"GH_TOKEN": placeholder},
+		dockerAuths: []sandboxproto.DockerAuth{{Registry: registry, Username: registryUser, Placeholder: registryPlaceholder, Hosts: []string{registry}}}}
 	// Twice, as a restore does: the bundle holds the CA once.
 	for range 2 {
 		if err := installSandboxEgressTrust(ctx, dialer, instance, creds); err != nil {
@@ -166,5 +169,17 @@ grep -c '`+caLine+`' "$SSL_CERT_FILE"`)
 	// The CA is name-constrained to its hosts: it cannot vouch for any other.
 	if got := tls("evil.example.org"); !strings.HasPrefix(got, "refused") {
 		t.Fatalf("a leaf for another host: %s", got)
+	}
+
+	// The registry login: the session user's and root's Docker configs hold
+	// username:placeholder, Docker's certs.d trusts the session CA for the
+	// registry, and no command's environment carries the placeholder.
+	const readAuth = `python3 -c 'import base64,json,os;print(base64.b64decode(json.load(open(os.path.expanduser("~/.docker/config.json")))["auths"]["` + registry + `"]["auth"]).decode())'`
+	want := registryUser + ":" + registryPlaceholder
+	if out, code := userExec(t, m, instance, sandboxID, readAuth+`; env | grep -c `+registryPlaceholder+` || true`); code != 0 || strings.TrimSpace(out) != want+"\n0" {
+		t.Fatalf("the session user's Docker login (exit %d): %q, want %q and no variable", code, out, want)
+	}
+	if out, code := rootExec(t, m, instance, sandboxID, readAuth+` && cmp /etc/docker/certs.d/`+registry+`/ca.crt /etc/gregale/egress-ca.pem && echo same`); code != 0 || strings.TrimSpace(out) != want+"\nsame" {
+		t.Fatalf("root's Docker login and certs.d (exit %d): %q", code, out)
 	}
 }

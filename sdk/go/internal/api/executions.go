@@ -262,7 +262,9 @@ type ExecutionResponse struct {
 	Failure            *ExecutionFailure          `json:"failure,omitempty"`
 	CreatedAt          string                     `json:"created_at"`
 	StartedAt          *string                    `json:"started_at,omitempty"`
-	FinishedAt         *string                    `json:"finished_at,omitempty"`
+	// StartPath is "template" or "cold_boot" once the Run's VM has started.
+	StartPath  string  `json:"start_path,omitempty"`
+	FinishedAt *string `json:"finished_at,omitempty"`
 }
 
 type ExecutionWorkflowStatusCounts struct {

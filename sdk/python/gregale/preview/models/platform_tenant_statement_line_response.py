@@ -21,11 +21,11 @@ class PlatformTenantStatementLineResponse:
     surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free
     allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant
     allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total
-    never is.
+    never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is
+    their provider cost with the tenant card's markup, at price 0.
 
     """
 
-    app_id: UUID
     window_start: datetime.datetime
     window_end: datetime.datetime
     """Exclusive end after the latest included UTC minute; gaps inside the interval may have no usage."""
@@ -33,9 +33,13 @@ class PlatformTenantStatementLineResponse:
     """Units on this line; negative only in a re-priced month adjustment."""
     amount_millicents: int
     """billable_units × price_millicents_per_unit; negative only in a re-priced month adjustment."""
+    app_id: UUID | Unset = UNSET
+    """Absent only on an AI line for a caller outside Gregale."""
     consumer_id: UUID | Unset = UNSET
     surface_id: UUID | Unset = UNSET
     jwt_authorization_rule_id: UUID | Unset = UNSET
+    ai_integration_id: UUID | Unset = UNSET
+    """The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id."""
     rate_card_id: UUID | Unset = UNSET
     platform_tenant_rate_card_id: UUID | Unset = UNSET
     """Tenant-wide price source; mutually exclusive with rate_card_id."""
@@ -44,8 +48,6 @@ class PlatformTenantStatementLineResponse:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        app_id = str(self.app_id)
-
         window_start = self.window_start.isoformat()
 
         window_end = self.window_end.isoformat()
@@ -53,6 +55,10 @@ class PlatformTenantStatementLineResponse:
         billable_units = self.billable_units
 
         amount_millicents = self.amount_millicents
+
+        app_id: str | Unset = UNSET
+        if not isinstance(self.app_id, Unset):
+            app_id = str(self.app_id)
 
         consumer_id: str | Unset = UNSET
         if not isinstance(self.consumer_id, Unset):
@@ -65,6 +71,10 @@ class PlatformTenantStatementLineResponse:
         jwt_authorization_rule_id: str | Unset = UNSET
         if not isinstance(self.jwt_authorization_rule_id, Unset):
             jwt_authorization_rule_id = str(self.jwt_authorization_rule_id)
+
+        ai_integration_id: str | Unset = UNSET
+        if not isinstance(self.ai_integration_id, Unset):
+            ai_integration_id = str(self.ai_integration_id)
 
         rate_card_id: str | Unset = UNSET
         if not isinstance(self.rate_card_id, Unset):
@@ -82,19 +92,22 @@ class PlatformTenantStatementLineResponse:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "app_id": app_id,
                 "window_start": window_start,
                 "window_end": window_end,
                 "billable_units": billable_units,
                 "amount_millicents": amount_millicents,
             }
         )
+        if app_id is not UNSET:
+            field_dict["app_id"] = app_id
         if consumer_id is not UNSET:
             field_dict["consumer_id"] = consumer_id
         if surface_id is not UNSET:
             field_dict["surface_id"] = surface_id
         if jwt_authorization_rule_id is not UNSET:
             field_dict["jwt_authorization_rule_id"] = jwt_authorization_rule_id
+        if ai_integration_id is not UNSET:
+            field_dict["ai_integration_id"] = ai_integration_id
         if rate_card_id is not UNSET:
             field_dict["rate_card_id"] = rate_card_id
         if platform_tenant_rate_card_id is not UNSET:
@@ -109,8 +122,6 @@ class PlatformTenantStatementLineResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        app_id = UUID(d.pop("app_id"))
-
         window_start = datetime.datetime.fromisoformat(d.pop("window_start"))
 
         window_end = datetime.datetime.fromisoformat(d.pop("window_end"))
@@ -118,6 +129,13 @@ class PlatformTenantStatementLineResponse:
         billable_units = d.pop("billable_units")
 
         amount_millicents = d.pop("amount_millicents")
+
+        _app_id = d.pop("app_id", UNSET)
+        app_id: UUID | Unset
+        if isinstance(_app_id, Unset):
+            app_id = UNSET
+        else:
+            app_id = UUID(_app_id)
 
         _consumer_id = d.pop("consumer_id", UNSET)
         consumer_id: UUID | Unset
@@ -140,6 +158,13 @@ class PlatformTenantStatementLineResponse:
         else:
             jwt_authorization_rule_id = UUID(_jwt_authorization_rule_id)
 
+        _ai_integration_id = d.pop("ai_integration_id", UNSET)
+        ai_integration_id: UUID | Unset
+        if isinstance(_ai_integration_id, Unset):
+            ai_integration_id = UNSET
+        else:
+            ai_integration_id = UUID(_ai_integration_id)
+
         _rate_card_id = d.pop("rate_card_id", UNSET)
         rate_card_id: UUID | Unset
         if isinstance(_rate_card_id, Unset):
@@ -159,14 +184,15 @@ class PlatformTenantStatementLineResponse:
         price_millicents_per_unit = d.pop("price_millicents_per_unit", UNSET)
 
         platform_tenant_statement_line_response = cls(
-            app_id=app_id,
             window_start=window_start,
             window_end=window_end,
             billable_units=billable_units,
             amount_millicents=amount_millicents,
+            app_id=app_id,
             consumer_id=consumer_id,
             surface_id=surface_id,
             jwt_authorization_rule_id=jwt_authorization_rule_id,
+            ai_integration_id=ai_integration_id,
             rate_card_id=rate_card_id,
             platform_tenant_rate_card_id=platform_tenant_rate_card_id,
             currency=currency,

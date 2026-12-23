@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -62,6 +64,9 @@ func (s *server) cloneCommonCheckpointPlan(ctx context.Context, lease state.Proj
 	}
 	databases, err := s.capturedProjectEnvironmentDatabasePlans(ctx, lease.Operation)
 	if err != nil {
+		return zero, nil, nil, err
+	}
+	if err := s.refuseCheckpointDirectOnlyPostgresLogins(ctx, lease.Operation); err != nil {
 		return zero, nil, nil, err
 	}
 	objects, err := s.capturedProjectEnvironmentObjectPlans(ctx, lease.Operation)
@@ -314,4 +319,30 @@ func validCloneCommonCheckpointJournalShape(resources []state.ProjectEnvironment
 func validCloneCheckpointSHA(value string) bool {
 	decoded, err := hex.DecodeString(value)
 	return err == nil && len(decoded) == sha256.Size && strings.ToLower(value) == value
+}
+
+// refuseCheckpointDirectOnlyPostgresLogins keeps migration and session logins
+// off the checkpoint path: it gives each stage login the one endpoint the
+// provider assigned, with no direct-endpoint guarantee, and those logins must
+// bypass the transaction pooler (ADR-590 amendments 2026-12-15, 2026-12-17).
+// A replica-only login needs the replica endpoint, which that path cannot
+// promise either. The restore path issues them through the provider, which
+// honours both.
+func (s *server) refuseCheckpointDirectOnlyPostgresLogins(ctx context.Context, op state.ProjectEnvironmentCloneOperation) error {
+	bindings, ok := s.store.(state.ProjectEnvironmentCloneBindingCaptureStore)
+	if !ok {
+		return state.ErrProjectEnvironmentCloneBindingCaptureUnavailable
+	}
+	catalogue, err := bindings.ProjectEnvironmentCloneBindings(ctx, op.AccountID, op.ProjectID, op.ID)
+	if err != nil {
+		return err
+	}
+	for _, definitions := range catalogue {
+		for _, binding := range definitions.Postgres {
+			if access := managedpostgres.CredentialAccess(binding.Access); access.DirectOnly() || access == managedpostgres.CredentialReplicaOnly {
+				return fmt.Errorf("checkpoint clone of %s access binding %s: %w", binding.Access, binding.ID, errCloneCheckpointUnavailable)
+			}
+		}
+	}
+	return nil
 }

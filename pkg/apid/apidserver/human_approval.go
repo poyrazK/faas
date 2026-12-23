@@ -8,6 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/claim"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // humanApprovalKeyLabels name the keys an interactive sign-in mints for a
@@ -63,4 +64,22 @@ func reservedKeyLabelProblem(label string) *api.Problem {
 			"the label "+claim.KeyLabel+" is reserved for the key an anonymous deploy creates; choose another label")
 	}
 	return nil
+}
+
+// refuseSignInKeyRotation answers 403 when a request rotates an interactive
+// sign-in key (signup, cli-login, mcp-login) through any other key.
+// Rotation keeps the label, and a signup or cli-login key acts as its holder
+// in company organizations (ADR-20261129100000 amendment 1), so a confined
+// key (an agent's mcp-login key, a personal CI key) must not mint one. The
+// key itself and a browser session may still rotate it.
+func refuseSignInKeyRotation(w http.ResponseWriter, r *http.Request, target state.APIKey) bool {
+	if !interactiveSignInKeyLabels[target.Label] {
+		return false
+	}
+	if _, caller, _ := middleware.AccountFromContext(r); caller == nil || caller.ID == target.ID {
+		return false
+	}
+	api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Sign-in key rotation refused",
+		"a sign-in key can be rotated only by itself or from the dashboard; sign in again to get a new one"))
+	return true
 }

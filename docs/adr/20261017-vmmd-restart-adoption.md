@@ -1385,3 +1385,24 @@ leaves the guest alone) and `TestMetalAdoptionRestartKillsARefusedGuest`
 (a real guest whose record the crash left marked with egress circuits passes
 the proof, is refused `egress_circuit` and is gone once the successor has
 started).
+
+### Adopted guests lost their channels to vmmd (2026-12-22)
+
+On production every adopted guest had stale `v.sock_<port>` sockets with no
+listener behind them (`ss -xl`: 5 of 5 adopted guests on two nodes, 0 of 5 new
+ones). Its workload identity, runtime config, outbound relay, trace, profile
+and crash streams were refused until it was replaced, so for example the flags
+SDK served stale configuration once its cached token expired.
+
+Adoption bound a guest's channels itself, for the receivers registered at that
+moment. vmmd adopts before it registers any, so it bound none. The tests used a
+fake VMM or never opened a channel and did not notice.
+
+`Manager.OpenAdoptedGuestChannels` now binds them in one pass, after every
+receiver is registered and configured and before vmmd serves its RPCs or the
+adoption report. A guest whose channels cannot be bound is destroyed and
+reported `adopt_incomplete`, as before. The metal restart test registers a
+receiver after adoption and reads its answer through the guest's socket.
+An adopted sandbox session's lease also gets its guest CLI identity back, which
+its CLI port needs.
+Guests adopted by an older vmmd get their channels back at the next restart.

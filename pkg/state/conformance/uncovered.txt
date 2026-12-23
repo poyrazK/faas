@@ -182,7 +182,6 @@ FailBuild
 FailCrashCapture
 FailOrphanedAppForkExecs
 FailRunningInstanceOnDeadNode
-FailSourceDeployment
 FailStaleCrashCaptures
 FinalizeServiceRollout
 FindGdprRequestByRequestID
@@ -295,6 +294,7 @@ ListAppSecretsForRekey
 ListAppSecretsInScope
 ListAppTrustedSigners
 ListAppTrustedSignersForApp
+ListAppWAFEmergencyExclusions
 ListAppWebhookDeliveries
 ListAppWebhooksForAccount
 ListAppWebhooksForApp
@@ -375,6 +375,7 @@ ListOwnedCronsByNodeID
 ListPendingTenantHostnames
 ListProjectsForAccount
 ListRecentEventsForAccount
+ListReleaseCompareTraceSamples
 ListRequestTelemetryByAccountTrace
 ListRequestTelemetryByApp
 ListRequestTelemetryByPlatformTenant
@@ -521,7 +522,6 @@ SetAppMinInstances
 SetAppWorkloadClass
 SetComputeNodeRole
 SetCrashSnapshotSettings
-SetDeploymentFailedEx
 SetDeploymentParked
 SetDeploymentSourceURL
 SetInstanceFrameworkReadyAt
@@ -572,6 +572,7 @@ UpdateProjectEnvironmentPromotionRollbackWorkload
 UpdateProjectEnvironmentPromotionVerification
 UpdateProjectEnvironmentPromotionVerificationWorkload
 UpdateProjectEnvironmentPromotionWorkload
+UpdateProjectEnvironmentProtectionSettings
 UpdateSessionBinding
 UpdateSpansSummary
 UpdateTenantSurfaceCert

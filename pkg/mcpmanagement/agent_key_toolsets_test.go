@@ -141,6 +141,13 @@ func TestAgentKeyCatalogSelectionSharesPlans(t *testing.T) {
 			if string(ctxInfo["toolsets"]) != `["core"]` {
 				t.Fatalf("context reported %s", ctxInfo["toolsets"])
 			}
+			compact := callTool(t, coreCtx, core, "gregale_context", contextArgs{Compact: true}, false)
+			for _, name := range decodeField[map[string]string](t, compact, "workflow_tools") {
+				if !coreTools[name] {
+					t.Fatalf("core advertised %s outside its selected tools", name)
+				}
+			}
+			callTool(t, coreCtx, core, "gregale_get_docs_page", docsPageArgs{Page: toolDocsPrefix + "gregale_plan_scale"}, true)
 			handler, err := NewHTTPHandler(f.opts)
 			if err != nil {
 				t.Fatal(err)

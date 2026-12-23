@@ -145,7 +145,7 @@ func (m *MemStore) publishStandardRuntimeWithConfig(ctx context.Context, expecte
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.publishStandardRuntimeLocked(ctx, expectedState, next, receipt, wakeID, inputs)
+	return m.publishStandardRuntimeLocked(ctx, expectedState, next, receipt, wakeID, inputs, time.Time{})
 }
 
 func (m *MemStore) prepareStandardRuntimeLocked(ctx context.Context, expectedState string, receipt runtimeadmission.Receipt) (Instance, instanceStandardBoot, error) {
@@ -180,13 +180,14 @@ func (m *MemStore) prepareStandardRuntimeLocked(ctx context.Context, expectedSta
 	return ins, boot, nil
 }
 
-func (m *MemStore) publishStandardRuntimeLocked(ctx context.Context, expectedState string, next State, receipt runtimeadmission.Receipt, wakeID string, inputs *RuntimeConfigInputs) (Instance, error) {
+func (m *MemStore) publishStandardRuntimeLocked(ctx context.Context, expectedState string, next State, receipt runtimeadmission.Receipt, wakeID string, inputs *RuntimeConfigInputs, boostUntil time.Time) (Instance, error) {
 	ins, boot, err := m.prepareStandardRuntimeLocked(ctx, expectedState, receipt)
 	if err != nil {
 		return Instance{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	published := ins
+	published.applyStartupCPUBoostUntil(boostUntil)
 	published.Netns, published.HostIP, published.GuestUID, published.State, published.StartedAt = receipt.Netns, receipt.HostIP, int(receipt.LeaseUID), string(next), now
 	if inputs != nil {
 		if err := m.checkInstanceRuntimeConfigReceiptLocked(published, wakeID, *inputs); err != nil {

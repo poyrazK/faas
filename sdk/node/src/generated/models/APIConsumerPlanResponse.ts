@@ -20,6 +20,10 @@ export type APIConsumerPlanResponse = {
    * The plan's per-route caps keyed by route label; empty means none.
    */
   route_limits: Record<string, APIConsumerPlanRouteLimit>;
+  /**
+   * Seats per consumer team; omitted means 1, a single user.
+   */
+  max_members?: number;
   created_at: string;
   updated_at: string;
 };

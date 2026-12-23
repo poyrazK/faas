@@ -60,6 +60,21 @@ type ToolOAuthConnectionStatus struct {
 	RecoveryAction string     `json:"recovery_action,omitempty"`
 }
 
+// AgentMCPOAuthBinding delegates an authorized OAuth connection's named tools
+// to one hosted agent inbox.
+type AgentMCPOAuthBinding struct {
+	EndpointID    string   `json:"endpoint_id"`
+	BindingSHA256 string   `json:"binding_sha256"`
+	Tools         []string `json:"tools"`
+}
+
+// BindHostedAgentMCPOAuth binds a guided execution OAuth connection to a hosted inbox.
+func (c *Client) BindHostedAgentMCPOAuth(ctx context.Context, id string, in AgentMCPOAuthBinding) (AgentMCPOAuthBinding, error) {
+	var out AgentMCPOAuthBinding
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodPut, "/v1/agent-tools/mcp/connections/"+url.PathEscape(id), in, &out)
+	return out, err
+}
+
 func (c *Client) PutToolOAuthConnection(ctx context.Context, id string, in ToolOAuthConnectionIntent) (ToolOAuthConnectionRecord, error) {
 	var out ToolOAuthConnectionRecord
 	err := c.doWithoutIdempotencyKey(ctx, http.MethodPut, "/v1/tool-oauth-connections/"+url.PathEscape(id), in, &out)

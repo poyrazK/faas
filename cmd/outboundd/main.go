@@ -12,8 +12,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/aidev"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
+	"github.com/onebox-faas/faas/pkg/capflags"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/gateway"
@@ -21,6 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -239,9 +242,36 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("outboundd: register capability metrics: %w", err)
 		}
-		capabilities, err := outbound.NewCapabilityGateway(agentRuns, capabilityTools(log), capabilityMetrics)
+		tools, err := capabilityTools(os.Getenv, pool, log)
 		if err != nil {
 			return err
+		}
+		// The zero value is disabled. Keep its name for rollback decisions
+		// without registering metrics or touching any search integration.
+		search := &outbound.WebSearch{}
+		if webSearchEnabled() {
+			search, err = outbound.NewWebSearch(handler, agentRuns, ops.Registry())
+			if err != nil {
+				return fmt.Errorf("outboundd: web search: %w", err)
+			}
+		}
+		tools = append(tools, search)
+		capabilities, err := outbound.NewCapabilityGateway(agentRuns, tools, capabilityMetrics)
+		if err != nil {
+			return err
+		}
+		if agentConnectionsEnabled() {
+			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			signIns, err := startTenantSignIns(ctx, pool, domainPath, fleetPath, log)
+			if err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			if signIns != nil {
+				capabilities.Connections.Grants = signIns
+			}
+			log.Info("capability gateway: connections are on")
 		}
 		handler.Capabilities = capabilities
 	}
@@ -259,8 +289,36 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.Metrics = outboundMetrics
 	handler.Log = log
 	handler.MaxBodyBytes = cfg.MaxBodyBytes
+	// ADR-20261219084814 §5: a customer refused by an AI limit its tenant
+	// plan set gets its plan page link, minted by apid's Auth service.
+	// Dialing never blocks; without apid the field is left out.
+	if authClient, dialErr := apidgrpc.DialAuth(ctx, outboundAuthTarget(os.Getenv), nil); dialErr != nil {
+		log.Warn("outboundd: tenant upgrade links off", "err", dialErr)
+	} else {
+		defer func() { _ = authClient.Close() }()
+		handler.TenantUpgradeLinks = apidgrpc.TenantUpgradeLinks{Auth: authClient}
+	}
 	// ADR-1700: the gate and rollout are the live ai_gateway platform flag.
 	handler.AIGatewayFlags = aiGatewayFlags
+	// ADR-20261218233807 §4–5: AI calls of context runs become turns while
+	// the agent-contexts capability is on for the account.
+	capabilityFlags, err := capflags.Load(aiGatewayFlags.Snapshot)
+	if err != nil {
+		return fmt.Errorf("outboundd: load capability catalog: %w", err)
+	}
+	contextStore := agentcontextstore.New(pool)
+	handler.AgentContextTurns = contextStore
+	handler.AgentContextPins = contextStore
+	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
+		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+	}
+	handler.Development = aidev.New(pool)
+	// The subject carries the plan, as apid's check does, so a flag rule
+	// targeted by plan decides the same way in both daemons. Callers read
+	// the plan with their own rows; this never queries.
+	backend.ComparisonEnabled = func(account string, plan api.Plan) bool {
+		return aiGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: account, Plan: string(plan)})
+	}
 	_, flagVersion, _ := aiGatewayFlags.Snapshot().Definition(platformflags.AIGateway)
 	log.Info("outbound AI gateway release gate", "enabled", aiGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGateway),
 		"platform_flag_version", flagVersion)
@@ -296,6 +354,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if sandboxExtractEnabled(os.Getenv) {
 		startSandboxExtractWorker(ctx, pool, handler, log)
 	}
+	if sandboxDesktopRunEnabled(os.Getenv) {
+		startSandboxDesktopRunWorker(ctx, pool, handler, log)
+	}
 	// ADR-1340: model canaries are judged here and rolled back when they do
 	// worse than their route's first target.
 	canaryEvaluator := &outbound.AIRouteCanaryEvaluator{Store: backend, Prompts: backend, Metrics: outboundMetrics, Log: log}
@@ -306,6 +367,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	go batchWorker.Run(ctx)
 	evaluationWorker := &outbound.AIEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go evaluationWorker.Run(ctx)
+	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
+	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
+	go draftWorker.Run(ctx)
+	// ADR-20261218233807 §7.1: replay evaluations of context versions.
+	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
+	go contextEvaluationWorker.Run(ctx)
+	go backend.RunComparisons(ctx, handler)
+	go backend.RunAgentTrials(ctx, handler)
 	promptEvaluationWorker := &outbound.AIPromptEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go promptEvaluationWorker.Run(ctx)
 	// ADR 20261021171712: sampled calls are scored by the integration's
@@ -467,6 +536,17 @@ func runAIUsagePrune(ctx context.Context, pruner aiUsagePruner, log *slog.Logger
 		case <-ticker.C:
 		}
 	}
+}
+
+// outboundAuthTarget is apid's Auth socket, which FAAS_APID_AUTH_SOCKET
+// overrides as for the gateways.
+func outboundAuthTarget(getenv func(string) string) string {
+	if getenv != nil {
+		if target := getenv("FAAS_APID_AUTH_SOCKET"); target != "" {
+			return target
+		}
+	}
+	return "/run/faas/auth.sock"
 }
 
 func outboundSpansWriterTarget(getenv func(string) string) string {

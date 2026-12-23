@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -55,15 +56,27 @@ type AnalyticsMatch struct {
 	Name          string
 	From, Until   time.Time
 	Properties    map[string]string
+	// LiveCohortID restricts event series and event account pages to the
+	// materialized members of a cohort resolved in this environment.
+	LiveCohortID string
 }
 
-// AnalyticsSeriesQuery is an event series: Bucket is the bucket width, ByKind
-// is "property", "flag" or "", and Unit is a unit kind.
+// AnalyticsSeriesQuery is an event series. Origin aligns buckets independently
+// of the requested range and defaults to From. ByKind is "property", "flag"
+// or "", and Unit is a unit kind.
 type AnalyticsSeriesQuery struct {
 	AnalyticsMatch
 	Bucket        time.Duration
+	Origin        time.Time
 	ByKind, ByKey string
 	Unit          string
+}
+
+func (q AnalyticsSeriesQuery) bucketOrigin() time.Time {
+	if q.Origin.IsZero() {
+		return q.From
+	}
+	return q.Origin
 }
 
 // AnalyticsSeriesRow is one bucket and breakdown value.
@@ -122,12 +135,14 @@ type AnalyticsRequestRow struct {
 type AnalyticsRequestsQuery struct {
 	AccountID, ProjectID, EnvironmentSlug string
 	Flag                                  string
+	ConfigVersion                         int64
 	From, Until                           time.Time
 }
 
 // AnalyticsStore stores raw events and answers the bounded primitives that
 // series, funnels and retention are built from.
 type AnalyticsStore interface {
+	AnalyticsEventCatalog(ctx context.Context, environmentID string, from, until time.Time) ([]api.InsightEventName, error)
 	AnalyticsEventSeries(ctx context.Context, q AnalyticsSeriesQuery) ([]AnalyticsSeriesRow, error)
 	// AnalyticsEntries returns each unit's first matching event, at most
 	// maxUnits units.
@@ -238,6 +253,21 @@ func analyticsPropertyKeys(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, env 
 	return set, nil
 }
 
+// AnalyticsEventCatalog implements AnalyticsStore.
+func (s *PgStore) AnalyticsEventCatalog(ctx context.Context, environmentID string, from, until time.Time) ([]api.InsightEventName, error) {
+	rows, err := sqlc.New().AnalyticsEventCatalog(ctx, s.pool, sqlc.AnalyticsEventCatalogParams{
+		EnvironmentID: uuidToPgtype(environmentID), RangeFrom: pgTimestamptzUTC(from), RangeUntil: pgTimestamptzUTC(until),
+	})
+	if err != nil {
+		return nil, err
+	}
+	events := make([]api.InsightEventName, 0, len(rows))
+	for _, row := range rows {
+		events = append(events, api.InsightEventName{Name: row.Name, LastSeen: row.LastSeen.Time.UTC()})
+	}
+	return events, nil
+}
+
 // AnalyticsEventSeries implements AnalyticsStore.
 func (s *PgStore) AnalyticsEventSeries(ctx context.Context, in AnalyticsSeriesQuery) ([]AnalyticsSeriesRow, error) {
 	filter, err := analyticsFilter(in.Properties)
@@ -245,9 +275,9 @@ func (s *PgStore) AnalyticsEventSeries(ctx context.Context, in AnalyticsSeriesQu
 		return nil, err
 	}
 	rows, err := sqlc.New().AnalyticsEventSeries(ctx, s.pool, sqlc.AnalyticsEventSeriesParams{
-		BucketSeconds: in.Bucket.Seconds(), Origin: pgTimestamptzUTC(in.From), ByKind: in.ByKind, ByKey: in.ByKey, Unit: in.Unit,
+		BucketSeconds: in.Bucket.Seconds(), Origin: pgTimestamptzUTC(in.bucketOrigin()), ByKind: in.ByKind, ByKey: in.ByKey, Unit: in.Unit,
 		EnvironmentID: uuidToPgtype(in.EnvironmentID), Name: in.Name, RangeFrom: pgTimestamptzUTC(in.From),
-		RangeUntil: pgTimestamptzUTC(in.Until), Filter: filter})
+		RangeUntil: pgTimestamptzUTC(in.Until), Filter: filter, CohortID: uuidToPgtype(in.LiveCohortID)})
 	if err != nil {
 		return nil, fmt.Errorf("analytics series: %w", err)
 	}
@@ -432,7 +462,8 @@ func (s *PgStore) AnalyticsReturns(ctx context.Context, m AnalyticsMatch, unit s
 func (s *PgStore) AnalyticsRequestsByFlag(ctx context.Context, in AnalyticsRequestsQuery) ([]AnalyticsRequestRow, error) {
 	rows, err := sqlc.New().AnalyticsRequestsByFlag(ctx, s.pool, sqlc.AnalyticsRequestsByFlagParams{
 		AccountID: uuidToPgtype(in.AccountID), ProjectID: uuidToPgtype(in.ProjectID), EnvironmentSlug: in.EnvironmentSlug,
-		ReceivedFrom: pgTimestamptzUTC(in.From), ReceivedUntil: pgTimestamptzUTC(in.Until), Flag: in.Flag})
+		ReceivedFrom: pgTimestamptzUTC(in.From), ReceivedUntil: pgTimestamptzUTC(in.Until), Flag: in.Flag,
+		ConfigVersion: in.ConfigVersion})
 	if err != nil {
 		return nil, fmt.Errorf("analytics requests by flag: %w", err)
 	}

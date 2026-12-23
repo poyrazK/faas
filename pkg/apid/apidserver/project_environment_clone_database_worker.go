@@ -256,11 +256,26 @@ func (s *server) restoreCapturedProjectEnvironmentDatabase(ctx context.Context, 
 // unsupported spec). Retrying until the deadline would only keep the copies
 // already restored running and billed, then report the wrong cause.
 func cloneDatabaseRefusal(err error) error {
-	if errors.Is(err, managedpostgres.ErrQuotaExceeded) || errors.Is(err, state.ErrQuotaExceeded) ||
-		errors.Is(err, managedpostgres.ErrProvisioningClosed) || errors.Is(err, managedpostgres.ErrUnsupported) {
+	if cloneDatabaseRefusalCode(err) != "" {
 		return fmt.Errorf("%w: %w", errCloneTargetDatabaseFailed, err)
 	}
 	return err
+}
+
+// cloneDatabaseRefusalCode names a restore the account or provider refused
+// outright, or returns "" (ADR-20261024224230 amendment 2026-12-16). The
+// clone records it instead of the generic target_database_failed, so the
+// customer sees which limit or setting stopped the copy.
+func cloneDatabaseRefusalCode(err error) string {
+	switch {
+	case errors.Is(err, managedpostgres.ErrQuotaExceeded), errors.Is(err, state.ErrQuotaExceeded):
+		return state.CloneFailureDatabaseQuota
+	case errors.Is(err, managedpostgres.ErrProvisioningClosed):
+		return state.CloneFailureDatabaseProvisioning
+	case errors.Is(err, managedpostgres.ErrUnsupported):
+		return state.CloneFailureDatabaseUnsupported
+	}
+	return ""
 }
 
 func verifyCapturedProjectEnvironmentDatabaseTarget(plan capturedProjectEnvironmentDatabasePlan, point time.Time, resource state.ProjectEnvironmentCloneResource, target managedpostgres.Database) error {

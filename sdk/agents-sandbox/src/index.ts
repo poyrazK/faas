@@ -1,4 +1,5 @@
 export { GregaleSandboxClient, type GregaleBrowserProfile, type GregaleSandboxClientOptions, type GregaleSandboxCredential } from './client.js';
+export { VOLUME_VERSION_BEHIND, type GregaleCheckpoint, type GregaleVolume, type GregaleVolumeAttach, type GregaleVolumeVersion } from './storage.js';
 export { type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 export {
   BROWSER_CDP_PORT,
@@ -7,6 +8,8 @@ export {
   type GregaleBrowser,
   type GregaleBrowserAction,
   type GregaleBrowserDialog,
+  type GregaleRequestRule,
+  type GregaleRequestRules,
   type GregaleStorageState,
   type GregalePdf,
   type GregalePdfOptions,
@@ -17,6 +20,7 @@ export {
   type GregaleLiveView,
   type GregaleFileLink,
   type GregaleSessionStats,
+  type GregaleSessionCharge,
   type GregaleSessionUsage,
   type GregaleStatsSample,
   type GregaleTcpPort,
@@ -24,4 +28,12 @@ export {
   type GregaleSessionOptions,
   type GregaleWorkspaceSnapshot,
 } from './session.js';
+export {
+  DesktopRuns,
+  desktopRunEnded,
+  type GregaleDesktopRun,
+  type GregaleDesktopRunAction,
+  type GregaleDesktopRunOptions,
+  type GregaleDesktopRunState,
+} from './desktop-runs.js';
 export { DEFAULT_API_BASE, GregaleApiError, type ApiOptions, type Problem, type SandboxPortView, type SandboxView } from './api.js';

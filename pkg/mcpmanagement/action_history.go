@@ -16,23 +16,41 @@ import (
 )
 
 type listActionsArgs struct {
-	App         string `json:"app" jsonschema:"App slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
-	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"1 to 50 (default 20)"`
-	Before      string `json:"before,omitempty" jsonschema:"next_before for this app and scope"`
+	App         string `json:"app"`
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"1–50 (default 20)"`
+	Before      string `json:"before,omitempty" jsonschema:"next_before for same app and scope"`
 }
 
 type getActionArgs struct {
-	App         string `json:"app" jsonschema:"App slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
-	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
-	PlanID      string `json:"plan_id" jsonschema:"ID from this connection"`
+	App         string `json:"app"`
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project"`
+	PlanID      string `json:"plan_id"`
+}
+
+// A retained history entry can outlive the proposal. Only a known expiry
+// makes the stop definitive. An unavailable plan alone is insufficient.
+type actionPlanStop struct {
+	Code        string `json:"code"`
+	Instruction string `json:"instruction"`
+}
+
+func expiredPlanStop(now, expiry time.Time) *actionPlanStop {
+	if expiry.IsZero() || now.Before(expiry) {
+		return nil
+	}
+	return &actionPlanStop{
+		Code:        "plan_expired",
+		Instruction: "Stop here. This plan expired. Saved review, eligibility checks and apply are unavailable. Inspect native state before any separately approved replacement.",
+	}
 }
 
 type actionView struct {
 	Review   *savedPlanReference  `json:"review,omitempty"`
 	Recovery *actionRecoveryLinks `json:"recovery,omitempty"`
+	PlanStop *actionPlanStop      `json:"plan_stop,omitempty"`
 	actionRecord
 	PlanAvailable bool               `json:"plan_available"`
 	NextStep      string             `json:"next_step"`
@@ -70,8 +88,8 @@ type actionCursor struct {
 }
 
 func registerActionHistory(s *mcp.Server, m *management) {
-	register(s, m, "gregale_list_actions", "Read redacted app or environment change receipts. Check runtime status separately. Regression history requires diagnostic consent.", m.listActions)
-	register(s, m, "gregale_get_action", "Read a plan's recorded attempts after expiry. Follow the original native lookup when an outcome is unknown.", m.getAction)
+	register(s, m, "gregale_list_actions", "List redacted receipts by app slug and scope. Stop plan calls on plan_stop. Check runtime separately. Regression needs diagnostic consent.", m.listActions)
+	register(s, m, "gregale_get_action", "Read this connection's attempts by app slug, even after expiry. For unknown outcomes use the original native lookup.", m.getAction)
 }
 
 func (m *management) actionTarget(ctx context.Context, args appArgs) (actionRecord, error) {
@@ -223,6 +241,7 @@ func (m *management) actionView(entry actionRecord, now time.Time) actionView {
 		}
 		if !view.PlanAvailable {
 			view.NextStep = "inspect_native_state_before_replanning"
+			view.PlanStop = expiredPlanStop(now, entry.PlanExpiresAt)
 		}
 	case "outcome_unknown":
 		view.NextStep = "inspect_native_state_before_replanning"

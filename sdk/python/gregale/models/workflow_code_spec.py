@@ -22,6 +22,8 @@ class WorkflowCodeSpec:
 
     """
 
+    agent_session: bool | Unset = UNSET
+    """Advertise this code workflow in the agent playground."""
     run: str | Unset = UNSET
     """Handler name; the entry path is /<run>."""
     path: str | Unset = UNSET
@@ -32,6 +34,8 @@ class WorkflowCodeSpec:
     """Retry policy for one workflow step."""
 
     def to_dict(self) -> dict[str, Any]:
+        agent_session = self.agent_session
+
         run = self.run
 
         path = self.path
@@ -45,6 +49,8 @@ class WorkflowCodeSpec:
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
+        if agent_session is not UNSET:
+            field_dict["agent_session"] = agent_session
         if run is not UNSET:
             field_dict["run"] = run
         if path is not UNSET:
@@ -61,6 +67,8 @@ class WorkflowCodeSpec:
         from ..models.workflow_retry_spec import WorkflowRetrySpec
 
         d = dict(src_dict)
+        agent_session = d.pop("agent_session", UNSET)
+
         run = d.pop("run", UNSET)
 
         path = d.pop("path", UNSET)
@@ -75,6 +83,7 @@ class WorkflowCodeSpec:
             retry = WorkflowRetrySpec.from_dict(_retry)
 
         workflow_code_spec = cls(
+            agent_session=agent_session,
             run=run,
             path=path,
             timeout=timeout,

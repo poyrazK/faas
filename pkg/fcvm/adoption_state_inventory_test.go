@@ -132,7 +132,8 @@ var adoptionInstanceInventory = map[string]string{
 	"ExecutionOnly":                   "refused", // execution kind
 	"SandboxID":                       "rebuilt", // a marked session's sandbox block (sandbox_adoption.go); any other session is killed
 	"sandboxSession":                  "rebuilt", // the owner's state in the sandbox block
-	"agentEgressIP":                   "refused", // a session on the agent tunnel is never marked adoptable (ADR-20261117185346)
+	"agentEgressIP":                   "rebuilt", // the sandbox block's agent_egress_ip, registered again before the session is live
+	"agentEgressSecretHeld":           "refused", // a session whose gateway holds a broker is never marked adoptable
 	"ExecutionID":                     "refused",
 	"ExecutionLeaseToken":             "refused",
 	"ExecutionOutboundIntegrationIDs": "refused",
@@ -205,6 +206,7 @@ var adoptionInstanceInventory = map[string]string{
 	"resolvedEgress":           "rebuilt", // surviving nft entries retain their remaining lifetimes
 	"resolvedEgressGeneration": "reset",   // restart invalidates outstanding DNS grants
 	"booting":                  "reset",   // only set on a booting network owner, which is never adopted
+	"memoryPressure":           "reset",   // the guest reports again on its next episode; until then a miss stays liveness_infrastructure
 	"awaitingExit":             "reset",   // only set while a teardown call waits on the guest
 	"egressAllowlistUncertain": "reset",   // adopted guests re-prove their journaled allowlist
 	"egressPortsUncertain":     "reset",   // adopted guests read the surviving port sets

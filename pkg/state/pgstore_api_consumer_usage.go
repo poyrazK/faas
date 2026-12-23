@@ -71,17 +71,18 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 		_, err = tx.Exec(ctx, `
 			insert into platform_tenant_usage_minutes
 			       (account_id, platform_tenant_id, app_id, source_kind, consumer_key, window_start,
-			        request_count, error_count, billable_units, compute_ms, response_bytes)
-			values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11)
+			        request_count, error_count, billable_units, compute_ms, response_bytes, unbilled_compute_ms)
+			values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 			on conflict (account_id, platform_tenant_id, app_id, source_kind, consumer_key, window_start) do update
 			set request_count = platform_tenant_usage_minutes.request_count + excluded.request_count,
 			    error_count = platform_tenant_usage_minutes.error_count + excluded.error_count,
 			    billable_units = platform_tenant_usage_minutes.billable_units + excluded.billable_units,
 			    compute_ms = platform_tenant_usage_minutes.compute_ms + excluded.compute_ms,
 			    response_bytes = platform_tenant_usage_minutes.response_bytes + excluded.response_bytes,
+			    unbilled_compute_ms = platform_tenant_usage_minutes.unbilled_compute_ms + excluded.unbilled_compute_ms,
 			    updated_at = now()`,
 			event.AccountID, event.PlatformTenantID, event.AppID, sourceKind, subject, event.WindowStart.UTC(),
-			event.RequestCount, event.ErrorCount, event.BillableUnits, event.ComputeMS, event.ResponseBytes)
+			event.RequestCount, event.ErrorCount, event.BillableUnits, event.ComputeMS, event.ResponseBytes, event.UnbilledComputeMS)
 		if err != nil {
 			return false, err
 		}

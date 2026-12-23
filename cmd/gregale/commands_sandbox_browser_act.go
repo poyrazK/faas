@@ -13,7 +13,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -117,6 +116,12 @@ func (f *sandboxBrowserActFlags) request(kind string, fs *flag.FlagSet) (api.San
 func runSandboxBrowserAct(ctx context.Context, client *api.Client, id string, req api.SandboxActionRequest, screenshot string) int {
 	res, err := sandboxActionEnd(ctx, client, id, req)
 	if err != nil {
+		if p := pageLoadProblem("The page did not load", res.Output); p != nil && res.ExitCode != nil {
+			return printErr("The page did not load", p)
+		}
+		if p := humanControlProblem("A person holds the browser", res.Output, res.ExitCode); p != nil {
+			return printErr("A person holds the browser", p)
+		}
 		return printErr("The browser action failed", err)
 	}
 	if screenshot != "" {
@@ -132,13 +137,30 @@ func runSandboxBrowserAct(ctx context.Context, client *api.Client, id string, re
 		}
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(res))
+		if code := jsonOut(writeJSON(res)); code != 0 {
+			return code
+		}
+	} else {
+		printSandboxBrowserPage(res)
 	}
-	printSandboxBrowserPage(res)
+	return sandboxBrowserWaitExit(res)
+}
+
+// sandboxBrowserWaitExit is 1 for a wait whose condition never held before
+// its timeout, so a script sees it without reading wait_met; 0 otherwise.
+func sandboxBrowserWaitExit(res api.SandboxActionResult) int {
+	var page struct {
+		WaitMet *bool `json:"wait_met"`
+	}
+	if res.Kind == "wait" && json.Unmarshal(res.Result, &page) == nil && page.WaitMet != nil && !*page.WaitMet {
+		return 1
+	}
 	return 0
 }
 
 // sandboxBrowserPage is the part of an action's snapshot the CLI prints.
+// more_elements is a bool on the wire (the guest and apid send one): as an
+// int it failed the whole decode, and every action printed a blank line.
 type sandboxBrowserPage struct {
 	URL      string `json:"url"`
 	Title    string `json:"title"`
@@ -148,8 +170,22 @@ type sandboxBrowserPage struct {
 		Ref  int    `json:"ref"`
 		Role string `json:"role"`
 		Name string `json:"name"`
+		// Frame is the origin of the cross-origin frame the element is in
+		// (ADR-20261128180713 §4); "" for the page's.
+		Frame string `json:"frame"`
 	} `json:"elements"`
-	MoreElements int `json:"more_elements"`
+	MoreElements bool `json:"more_elements"`
+	Downloads    []struct {
+		State string `json:"state"`
+		Bytes int64  `json:"bytes"`
+		Path  string `json:"path"`
+	} `json:"downloads"`
+	Dialogs []struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Answer  string `json:"answer"`
+		By      string `json:"by"`
+	} `json:"dialogs"`
 }
 
 func printSandboxBrowserPage(res api.SandboxActionResult) {
@@ -163,10 +199,20 @@ func printSandboxBrowserPage(res api.SandboxActionResult) {
 		_, _ = fmt.Fprintln(osStdout, "The wait ended at the action's timeout without its condition.")
 	}
 	for _, e := range page.Elements {
+		if e.Frame != "" {
+			_, _ = fmt.Fprintf(osStdout, "  [%d] %s %s (in frame %s)\n", e.Ref, e.Role, e.Name, e.Frame)
+			continue
+		}
 		_, _ = fmt.Fprintf(osStdout, "  [%d] %s %s\n", e.Ref, e.Role, e.Name)
 	}
-	if page.MoreElements > 0 {
-		_, _ = fmt.Fprintf(osStdout, "  ... %s more elements; name one with --selector\n", strconv.Itoa(page.MoreElements))
+	if page.MoreElements {
+		_, _ = fmt.Fprintln(osStdout, "  ... more elements; name one with --selector")
+	}
+	for _, d := range page.Dialogs {
+		_, _ = fmt.Fprintf(osStdout, "Dialog: %s %q %s by %s\n", d.Type, d.Message, d.Answer, d.By)
+	}
+	for _, d := range page.Downloads {
+		_, _ = fmt.Fprintf(osStdout, "Download: /workspace/%s %s (%d bytes)\n", d.Path, d.State, d.Bytes)
 	}
 	if res.ScreenshotURL != "" {
 		_, _ = fmt.Fprintf(osStdout, "Screenshot: action %d\n", res.Seq)

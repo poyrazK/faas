@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"strings"
@@ -22,18 +23,54 @@ var (
 	ErrUnauthorized        = errors.New("outbound integration token is invalid")
 	ErrAppNotAttached      = errors.New("app is not attached to outbound integration")
 	ErrInvalidIntegration  = errors.New("invalid outbound integration")
+	errStaleCooldownPolicy = errors.New("outbound provider cooldown policy has changed")
 )
 
+// staleCooldownPolicyError reports the integration's current policy revision,
+// so a caller admitted under an older revision can re-check the cooldown
+// instead of failing. It matches errStaleCooldownPolicy via errors.Is.
+type staleCooldownPolicyError struct{ current int64 }
+
+func (staleCooldownPolicyError) Error() string { return errStaleCooldownPolicy.Error() }
+func (staleCooldownPolicyError) Unwrap() error { return errStaleCooldownPolicy }
+
+// allowProviderRequestCurrent gates an ordinary outbound request. A policy
+// write between admission and the gate must not turn the request into a 503:
+// re-check once against the current revision, which honors any cooldown
+// recorded under it. Web search keeps the strict per-revision gate.
+func allowProviderRequestCurrent(ctx context.Context, cooldown ProviderCooldownBackend, integrationID string, policyRevision int64) (ProviderCooldownDecision, error) {
+	gate, err := cooldown.AllowProviderRequest(ctx, integrationID, policyRevision)
+	var stale staleCooldownPolicyError
+	if errors.As(err, &stale) && stale.current != policyRevision {
+		return cooldown.AllowProviderRequest(ctx, integrationID, stale.current)
+	}
+	return gate, err
+}
+
+// recordProviderCooldownCurrent records a provider-requested cooldown for an
+// ordinary request. The request may have passed the gate under a newer policy
+// revision (allowProviderRequestCurrent); the provider's backoff still
+// applies, so record it under the current revision instead of dropping it.
+func recordProviderCooldownCurrent(ctx context.Context, cooldown ProviderCooldownBackend, integrationID string, policyRevision int64, delay time.Duration) error {
+	err := cooldown.RecordProviderCooldown(ctx, integrationID, policyRevision, delay)
+	var stale staleCooldownPolicyError
+	if errors.As(err, &stale) && stale.current != policyRevision {
+		return cooldown.RecordProviderCooldown(ctx, integrationID, stale.current, delay)
+	}
+	return err
+}
+
 const (
-	ReasonRate             = "rate_limit"
-	ReasonConcurrency      = "concurrency_limit"
-	ReasonDailyLimit       = "daily_request_limit"
-	ReasonAppNotAttached   = "app_not_attached"
-	ReasonCircuitOpen      = "circuit_breaker_open"
-	ReasonProviderCooldown = "provider_cooldown"
-	ReasonDailyTokenLimit  = "daily_token_limit"
-	ReasonDailyCostLimit   = "daily_cost_limit"
-	ReasonMonthlyCostLimit = "monthly_cost_limit"
+	ReasonRate              = "rate_limit"
+	ReasonConcurrency       = "concurrency_limit"
+	ReasonDailyLimit        = "daily_request_limit"
+	ReasonMissingDailyLimit = "missing_daily_request_limit"
+	ReasonAppNotAttached    = "app_not_attached"
+	ReasonCircuitOpen       = "circuit_breaker_open"
+	ReasonProviderCooldown  = "provider_cooldown"
+	ReasonDailyTokenLimit   = "daily_token_limit"
+	ReasonDailyCostLimit    = "daily_cost_limit"
+	ReasonMonthlyCostLimit  = "monthly_cost_limit"
 	// Per-app per-minute AI limits (ADR-991).
 	ReasonRequestsPerMinute = "requests_per_minute_limit"
 	ReasonTokensPerMinute   = "tokens_per_minute_limit"
@@ -117,6 +154,9 @@ type Integration struct {
 	DailyAITokenLimit *int64
 	// BindingDailyAITokenLimits are per-app UTC-day token limits (ADR-990).
 	BindingDailyAITokenLimits map[string]*int64
+	// BindingContexts are the contexts customer bindings inject into their
+	// app's calls (ADR-20261218233807 §3).
+	BindingContexts map[string]BindingContext
 	// DailyAICostLimit and MonthlyAICostLimit are millicent spend guards
 	// priced from AIPrices, the price list current at resolution (ADR-990).
 	DailyAICostLimit   *int64
@@ -150,6 +190,11 @@ type Integration struct {
 	// call names with X-Gregale-AI-User per UTC day (ADR-994).
 	AIUserDailyTokenLimit *int64
 	AIUserDailyCostLimit  *int64
+	// AICustomerDailyTokenLimit and AICustomerDailyCostLimit cap each
+	// customer a call names with X-Gregale-AI-Customer per UTC day, unless
+	// the customer has limits of its own (ADR-20261212122309).
+	AICustomerDailyTokenLimit *int64
+	AICustomerDailyCostLimit  *int64
 	// AITagDailyCostLimits caps the UTC-day cost of exact usage tags
 	// (ADR-1436).
 	AITagDailyCostLimits map[string]int64
@@ -287,6 +332,9 @@ func (i Integration) Validate() error {
 	if !i.AIContentPolicy.Valid() || (i.AIContentPolicy.Active() && i.AIProvider == "") {
 		return fmt.Errorf("%w: the AI content policy is invalid", ErrInvalidIntegration)
 	}
+	if !api.ValidOutboundAIUserLimits(i.AIProvider, i.AICustomerDailyTokenLimit, i.AICustomerDailyCostLimit) {
+		return fmt.Errorf("%w: per-customer AI limits are invalid", ErrInvalidIntegration)
+	}
 	if !api.ValidOutboundAIUserLimits(i.AIProvider, i.AIUserDailyTokenLimit, i.AIUserDailyCostLimit) {
 		return fmt.Errorf("%w: per-end-user AI limits are invalid", ErrInvalidIntegration)
 	}
@@ -362,6 +410,9 @@ type Resolver interface {
 // AdmissionSpec is the policy snapshot supplied to the shared admission
 // backend. Backends must enforce it atomically across all gateway processes.
 type AdmissionSpec struct {
+	// RequireDailyLimit makes a positive limit a condition of admission,
+	// including when the stored policy changed since integration resolution.
+	RequireDailyLimit bool
 	IntegrationID     string
 	RatePerSecond     float64
 	Burst             int
@@ -391,6 +442,14 @@ type AdmissionSpec struct {
 	AIEndUser             string
 	UserDailyAITokenLimit *int64
 	UserDailyAICostLimit  *int64
+	// AICustomer is the platform tenant the call serves
+	// (ADR-20261212122309); its lease carries it. CustomerDailyAITokenLimit
+	// and CustomerDailyAICostLimit are the integration's per-customer
+	// limits, which a customer's own replace; the Postgres backend reads
+	// the stored ones.
+	AICustomer                string
+	CustomerDailyAITokenLimit *int64
+	CustomerDailyAICostLimit  *int64
 	// AITags are the call's usage tags (ADR-1436). AITagDailyCostLimits caps
 	// a tag's UTC day; the Postgres backend reads the stored limits.
 	AITags               []string
@@ -430,8 +489,11 @@ type AdmissionSpec struct {
 // Decision describes an admission or a deterministic rejection. A granted
 // decision always has a lease ID which must be released exactly once.
 type Decision struct {
-	Granted                        bool
-	LeaseID                        string
+	Granted bool
+	LeaseID string
+	// LeaseDeadline bounds search dispatch, including time spent committing
+	// the grant. Search must never restart the full timeout after admission.
+	LeaseDeadline                  time.Time
 	RetryAfter                     time.Duration
 	Reason                         string
 	RequestTimeout                 time.Duration
@@ -451,6 +513,9 @@ type Decision struct {
 	// A call that names no output ceiling is retried with one that fits
 	// (ADR-20261128190000).
 	AIBudgetLeft *AIBudgetLeft
+	// AICustomerLimit is the limit and use behind a refusal by one of the
+	// call's customer's limits (ADR-20261212122309).
+	AICustomerLimit *AICustomerLimitRefusal
 }
 
 // AIBudgetLeft is the room the AI budgets leave after settled usage and the
@@ -542,11 +607,14 @@ func NewStaticResolver(items []Integration) (*StaticResolver, error) {
 		copyItem.DailyRequestLimit = copyInt64Pointer(item.DailyRequestLimit)
 		copyItem.DailyAITokenLimit = copyInt64Pointer(item.DailyAITokenLimit)
 		copyItem.BindingDailyAITokenLimits = copyInt64PointerMap(item.BindingDailyAITokenLimits)
+		copyItem.BindingContexts = maps.Clone(item.BindingContexts)
 		copyItem.DailyAICostLimit = copyInt64Pointer(item.DailyAICostLimit)
 		copyItem.MonthlyAICostLimit = copyInt64Pointer(item.MonthlyAICostLimit)
 		copyItem.AIPrices = append([]AIPrice(nil), item.AIPrices...)
 		copyItem.AIUserDailyTokenLimit = copyInt64Pointer(item.AIUserDailyTokenLimit)
 		copyItem.AIUserDailyCostLimit = copyInt64Pointer(item.AIUserDailyCostLimit)
+		copyItem.AICustomerDailyTokenLimit = copyInt64Pointer(item.AICustomerDailyTokenLimit)
+		copyItem.AICustomerDailyCostLimit = copyInt64Pointer(item.AICustomerDailyCostLimit)
 		copyItem.BindingAIGuardrails = copyAIGuardrails(item.BindingAIGuardrails)
 		copyItem.BindingDailyRequestLimits = copyInt64PointerMap(item.BindingDailyRequestLimits)
 		copyItem.AllowedMethods = append([]string(nil), item.AllowedMethods...)
@@ -575,11 +643,14 @@ func (r *StaticResolver) Integration(ctx context.Context, id string) (Integratio
 	i.DailyRequestLimit = copyInt64Pointer(i.DailyRequestLimit)
 	i.DailyAITokenLimit = copyInt64Pointer(i.DailyAITokenLimit)
 	i.BindingDailyAITokenLimits = copyInt64PointerMap(i.BindingDailyAITokenLimits)
+	i.BindingContexts = maps.Clone(i.BindingContexts)
 	i.DailyAICostLimit = copyInt64Pointer(i.DailyAICostLimit)
 	i.MonthlyAICostLimit = copyInt64Pointer(i.MonthlyAICostLimit)
 	i.AIPrices = append([]AIPrice(nil), i.AIPrices...)
 	i.AIUserDailyTokenLimit = copyInt64Pointer(i.AIUserDailyTokenLimit)
 	i.AIUserDailyCostLimit = copyInt64Pointer(i.AIUserDailyCostLimit)
+	i.AICustomerDailyTokenLimit = copyInt64Pointer(i.AICustomerDailyTokenLimit)
+	i.AICustomerDailyCostLimit = copyInt64Pointer(i.AICustomerDailyCostLimit)
 	i.BindingAIGuardrails = copyAIGuardrails(i.BindingAIGuardrails)
 	i.BindingDailyRequestLimits = copyInt64PointerMap(i.BindingDailyRequestLimits)
 	i.AllowedMethods = append([]string(nil), i.AllowedMethods...)

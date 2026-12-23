@@ -39,6 +39,10 @@ const (
 	// RouteSplitLease is how long one worker pass holds a split, so two
 	// apid replicas never act on it at once.
 	RouteSplitLease = 2 * time.Minute
+	// RouteSplitUndoTimeout is how long an undo waits for the app's
+	// instances to be replaced at the size it gets back. Past it the split
+	// stays done with a warning, the route still served by its own app.
+	RouteSplitUndoTimeout = 15 * time.Minute
 	// RouteSplitsListMax bounds the splits GET /v1/apps/{slug}/route-splits
 	// returns.
 	RouteSplitsListMax = 20
@@ -75,8 +79,11 @@ type RouteSplitResponse struct {
 	Phase         string   `json:"phase"`
 	Warning       string   `json:"warning,omitempty"`
 	Error         string   `json:"error,omitempty"`
-	CreatedAt     string   `json:"created_at"`
-	UpdatedAt     string   `json:"updated_at"`
+	// UndoRequestedAt is set on a done split whose undo is under way: the
+	// route stays on its own app until the app runs at PreviousRAMMB again.
+	UndoRequestedAt string `json:"undo_requested_at,omitempty"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
 }
 
 // RouteSplitsResponse is GET /v1/apps/{slug}/route-splits, newest first.
@@ -102,8 +109,10 @@ func (c *Client) GetAppRouteSplit(ctx context.Context, slug, id string) (RouteSp
 	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/route-splits/"+url.PathEscape(id), nil, &out)
 }
 
-// UndoAppRouteSplit reverses a finished split: the rule goes, the app gets
-// its previous size back and the route's app is deleted.
+// UndoAppRouteSplit reverses a finished split: the app gets its previous
+// size back, then the rule goes and the route's app is deleted. While
+// instances of the smaller size still run, the split comes back done with
+// UndoRequestedAt set and the undo finishes on its own.
 func (c *Client) UndoAppRouteSplit(ctx context.Context, slug, id string) (RouteSplitResponse, error) {
 	var out RouteSplitResponse
 	return out, c.do(ctx, "DELETE", "/v1/apps/"+url.PathEscape(slug)+"/route-splits/"+url.PathEscape(id), nil, &out)

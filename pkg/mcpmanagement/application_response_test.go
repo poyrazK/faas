@@ -2,7 +2,9 @@ package mcpmanagement
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -156,6 +158,66 @@ func TestApplicationResponseEvidenceAcrossMCPProtocols(t *testing.T) {
 	}
 }
 
+func TestApplicationResponseSHA256EvidenceOmitsBody(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, content string
+		status              int
+		truncated, mismatch bool
+	}{
+		{name: "exact", code: "matched", content: "passed", status: 200},
+		{name: "mismatch", code: "body_mismatch", content: "failed", status: 200, mismatch: true},
+		{name: "truncated", code: "body_truncated", content: "unavailable", status: 200, truncated: true},
+		{name: "not OK", code: "http_status", content: "not_checked", status: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApplicationResponseFixture(t)
+			f.result.Method, f.result.HTTPStatus, f.result.BodyTruncated = http.MethodGet, tc.status, tc.truncated
+			f.result.Body += "\n"
+			body := f.result.Body
+			if tc.mismatch {
+				body = strings.TrimSuffix(body, "\n")
+			}
+			backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+			defer backend.Close()
+			client, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, AllowWrites: true}, "2026-07-28")
+			args := applicationResponseArguments()
+			args["expect_sha256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+			out := callTool(t, ctx, client, applicationResponseTool, args, false)
+			if out["body"] != nil || string(out["code"]) != fmt.Sprintf("%q", tc.code) ||
+				string(out["content_check"]) != fmt.Sprintf("%q", tc.content) || string(out["verified"]) != fmt.Sprint(tc.code == "matched") ||
+				string(out["deployment_id"]) != fmt.Sprintf("%q", applicationResponseDeploymentID) {
+				t.Fatalf("unexpected digest result: %v", out)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.checks != 1 {
+				t.Fatalf("digest check executed %d live GETs", f.checks)
+			}
+		})
+	}
+}
+
+func TestApplicationResponseSHA256PinsEnvironmentLifetime(t *testing.T) {
+	f := newApplicationResponseFixture(t)
+	f.deployment.Scope = "staging"
+	backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	defer backend.Close()
+	client, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, AllowWrites: true}, "2026-07-28")
+	args := applicationResponseArguments()
+	args["expect_sha256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(f.result.Body)))
+	args["project"], args["environment"] = "shop", "staging"
+	args["project_id"], args["environment_id"] = applicationResponseProjectID, applicationResponseInstanceID
+	out := callTool(t, ctx, client, applicationResponseTool, args, true)
+	if toolCode(t, out) != "deployment_changed" {
+		t.Fatalf("replaced environment returned %v", out)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.checks != 0 {
+		t.Fatalf("replaced environment reached the live probe %d times", f.checks)
+	}
+}
+
 func TestApplicationResponseCatalogRequiresWrites(t *testing.T) {
 	for _, hosted := range []bool{false, true} {
 		for _, set := range []string{ToolsetCore, ToolsetRelease} {
@@ -186,6 +248,9 @@ func TestApplicationResponseCatalogRequiresWrites(t *testing.T) {
 func TestApplicationResponseRejectsInvalidInputsWithoutExecution(t *testing.T) {
 	for _, change := range []map[string]any{
 		{"deployment_id": "v1"}, {"deployment_id": "00000000-0000-0000-0000-000000000000"}, {"app": "../alpha"},
+		{"expect_sha256": ""}, {"expect_sha256": strings.Repeat("A", 64)},
+		{"expect_json": "null", "expect_sha256": strings.Repeat("a", 64)},
+		{"environment_id": applicationResponseEnvironmentID},
 		{"path": "https://outside.example/"}, {"path": "//outside.example/"}, {"path": "/\\outside"}, {"path": "/#fragment"}, {"path": "/\n"}, {"path": "/" + strings.Repeat("a", api.DeploymentResponseCheckMaxPathBytes)},
 	} {
 		f := newApplicationResponseFixture(t)
@@ -250,6 +315,7 @@ func TestApplicationResponseNamedEnvironmentAndLateAccessChanges(t *testing.T) {
 			cs, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
 			args := applicationResponseArguments()
 			args["project"], args["environment"] = "shop", "staging"
+			args["project_id"], args["environment_id"] = applicationResponseProjectID, applicationResponseEnvironmentID
 			out := callTool(t, ctx, cs, "gregale_verify_application_response", args, after != "")
 			if after == "" {
 				if string(out["verified"]) != "true" || string(out["environment_id"]) != `"`+applicationResponseEnvironmentID+`"` {

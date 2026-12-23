@@ -302,6 +302,17 @@ type ManagedPostgresEgressHoldNotice struct {
 	MailIntentID   pgtype.UUID
 }
 
+// Managed PostgreSQL subjects whose restore window the history limit shortened, one row per subject and UTC month; written only by apid (ADR-20261123062111 D2).
+type ManagedPostgresHistoryLimitNotice struct {
+	SubjectID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	ReachedAt           pgtype.Timestamptz
+	UsedByteSeconds     int64
+	IncludedByteSeconds int64
+	LimitByteSeconds    int64
+	MailIntentID        pgtype.UUID
+}
+
 // Notices for managed PostgreSQL databases suspended past their plan; written only by apid (ADR-20261102125208).
 type ManagedPostgresPlanExcessNotice struct {
 	DatabaseID           pgtype.UUID

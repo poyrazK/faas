@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-10-01
+- **Amended:** 2026-12-17 (the probe accepts the logins `Ensure` makes: migration `TEMPORARY`, custom roles, capture tables)
 - **Decision:** Add durable control-plane SQL verification of every staged
   credential and expose preparation, status, verification, and cancellation
   through the account API and CLI.
@@ -78,3 +79,46 @@ application compatibility, ongoing availability, or permission to activate.
 Validation covers native TLS SQL probes, ACL drift, unsafe roles, durable partial
 progress, crash recovery, exact-envelope and expired-worker fencing, cancellation,
 tenant boundaries, and API/CLI projections.
+
+## Amendment 2026-12-21 · The probe accepts the logins `Ensure` makes
+
+The probe and the Neon login code (`Ensure`) had drifted apart. The probe
+refused three kinds of login that `Ensure` makes on purpose, and each refusal
+stops a database switch at `verifying` with `credential_verification_failed`.
+
+1. **Migration logins holding `TEMPORARY`.** ADR-20261116213000 amendment 1
+   granted the Neon schema owner `TEMPORARY` on the database, because
+   migrations define `pg_temp` helpers. A migration login works as that owner,
+   so the probe refused it. Every switch with a migration login failed,
+   including a database rollback with `--restore-databases` on production on
+   2026-12-17. #9058 (2026-12-20) fixed this: the probe accepts database
+   `CREATE` and `TEMPORARY` for migration logins through the schema owner,
+   and still refuses `TEMPORARY` held by the login itself.
+2. **Logins with custom roles (ADR-20261116213000).**
+   - A login marked `gregale:credential:v1:<scope>:<access>` may hold
+     memberships of its own database's custom roles, which are marked
+     `gregale:custom-role:v1:<scope>`. Those memberships must be SET-only:
+     no `INHERIT` and no `ADMIN OPTION`.
+   - Its working role may also belong to such roles.
+   - A runtime or read-only login may start as one of those roles
+     (amendment 2). The working role may then have `BYPASSRLS` and `INHERIT`,
+     which the customer declares; any other role attribute still fails.
+     Privileges are then checked on the login itself, where `Ensure` grants
+     them.
+   - A role of another scope, or any unmarked membership, still fails. Logins
+     without a marker gain nothing from this rule; native logins have none.
+3. **The change outbox's capture tables.** `Ensure` revokes app logins' access
+   to `commit.CaptureTables`, so the probe no longer requires that access. It
+   now refuses a runtime or read-only login that has any access to them.
+
+Runtime, read-only and replica logins are still refused for database `CREATE`
+or `TEMPORARY`.
+
+Regression tests run the probe on the logins that `Ensure` and the custom-role
+code create, with the narrow allowances checked both ways. The probe names the
+check that failed, in fixed text. The connection-level check is no longer
+exported: tests use `CheckProbe` on a query row, so hardened connections
+remain `VerifyCredentialSQL`'s job. How secretd and apid report a refusal is
+in #9076: only a probe that
+connected and found the session wrong is a refusal, and a switch fails after
+three of them in a row.

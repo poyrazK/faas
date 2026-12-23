@@ -284,3 +284,21 @@ func TestSandboxSessionStats(t *testing.T) {
 		t.Fatal("stats of a paused session succeeded")
 	}
 }
+
+// adr: 20261207161113 §12 — --registry-credentials names the project and
+// the registries whose stored credentials a Docker session pulls with;
+// gregale registry set's https:// form is accepted.
+func TestSandboxSessionCreateRegistryCredentials(t *testing.T) {
+	f := &fakeSessionAPI{state: "ready"}
+	srv := f.serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "create", "--docker", "--registry-credentials", "shop=ghcr.io,https://Docker.io/")
+	rc := f.created.RegistryCredentials
+	if code != 0 || !f.created.Docker || rc == nil || rc.Project != "shop" || strings.Join(rc.Registries, " ") != "ghcr.io docker.io" {
+		t.Fatalf("create = %d %q (request %+v)", code, out, f.created)
+	}
+	for _, bad := range []string{"shop", "=ghcr.io", "shop=", "shop=ghcr.io,,quay.io"} {
+		if code, _ := runSessionCLI(t, srv, "sandbox", "session", "create", "--docker", "--registry-credentials", bad); code != 1 {
+			t.Errorf("--registry-credentials %q = %d", bad, code)
+		}
+	}
+}

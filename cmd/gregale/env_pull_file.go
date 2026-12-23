@@ -11,19 +11,24 @@ import (
 )
 
 type envPullFile struct {
-	path string
-	info os.FileInfo
-	data []byte
+	path     string
+	info     os.FileInfo
+	data     []byte
+	maxBytes int64
 }
 
 func (s envPullFile) exists() bool { return s.info != nil }
 
 func readEnvPullFile(path string) (envPullFile, error) {
+	return readBoundedEnvPullFile(path, 0)
+}
+
+func readBoundedEnvPullFile(path string, maxBytes int64) (envPullFile, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return envPullFile{}, err
 	}
-	snapshot := envPullFile{path: abs}
+	snapshot := envPullFile{path: abs, maxBytes: maxBytes}
 	pre, err := os.Lstat(abs)
 	if errors.Is(err, os.ErrNotExist) {
 		return snapshot, nil
@@ -42,9 +47,16 @@ func readEnvPullFile(path string) (envPullFile, error) {
 		return snapshot, err
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
+	var reader io.Reader = f
+	if maxBytes > 0 {
+		reader = io.LimitReader(f, maxBytes+1)
+	}
+	data, err := io.ReadAll(reader)
 	if err != nil {
 		return snapshot, err
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return snapshot, errors.New("destination file exceeds the read limit")
 	}
 	info, err := f.Stat()
 	if err != nil {
@@ -103,7 +115,7 @@ func (s *stagedEnvPullFile) commit(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	current, err := readEnvPullFile(s.before.path)
+	current, err := readBoundedEnvPullFile(s.before.path, s.before.maxBytes)
 	if err != nil {
 		return fmt.Errorf("recheck destination: %w", err)
 	}

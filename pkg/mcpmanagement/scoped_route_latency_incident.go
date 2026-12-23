@@ -41,6 +41,13 @@ type RouteLatencyRequest struct {
 
 func (m *management) captureLatencyRouteIncident(ctx context.Context, out *scopedIncidentBundle, environment string,
 	selector api.DebugRouteSelector, until time.Time, pinned RouteFindingWindow, startupGroup string, capturedHealth *api.AppHealthResponse) bool {
+	return m.readLatencyRoute(ctx, out, environment, selector, until, pinned, startupGroup, capturedHealth, true)
+}
+
+// Signal scans share all of capture's scope, release and sample-size checks.
+// Only an explicit capture follows individual requests, wakes or release diffs.
+func (m *management) readLatencyRoute(ctx context.Context, out *scopedIncidentBundle, environment string,
+	selector api.DebugRouteSelector, until time.Time, pinned RouteFindingWindow, startupGroup string, capturedHealth *api.AppHealthResponse, enrich bool) bool {
 	out.Status, out.Evidence.Status = "partial", "unavailable"
 	if capturedHealth == nil {
 		out.Health.Status = "not_applicable"
@@ -235,6 +242,9 @@ func (m *management) captureLatencyRouteIncident(ctx context.Context, out *scope
 	out.Triage = api.AppHealthTriage{Code: "unconfirmed", Summary: out.Route.Summary, ObservedAt: until.Format(time.RFC3339)}
 	out.RequestWindow = &scopedIncidentWindow{Start: finding.Current.WindowStart, End: finding.Current.WindowEnd}
 	out.Status = "ok"
+	if !enrich {
+		return true
+	}
 	var enrichment sync.WaitGroup
 	if out.Route.Verdict == "regressed" && finding.BaselineBasis == "before_rollout" {
 		enrichment.Go(func() {
@@ -264,6 +274,11 @@ func (m *management) captureLatencyRouteIncident(ctx context.Context, out *scope
 		startup.Wake = m.captureColdStartWake(ctx, out.requestScope(), *finding, slow)
 	}
 	enrichment.Wait()
+	if slow != nil && !slow.SpansTruncated && route.Verdict == "regressed" {
+		if timing := matchedPostgresLatency(latency); timing != nil {
+			route.postgresCalls = appendPostgresCalls(nil, *slow, 0, "", timing, out.executionMode)
+		}
+	}
 	return true
 }
 

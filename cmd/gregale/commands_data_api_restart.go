@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -40,6 +41,25 @@ func restartDataAPISettings(ctx context.Context, client *Client, slug string) (a
 		return api.AppRestartResponse{}, true, nil
 	}
 	return out, false, err
+}
+
+// restartDataAPISettingsInScope is restartDataAPISettings for settings
+// stored in scope: a stage's settings restart only the stage's copy, so
+// production keeps running and the stage picks up its own values (a stage's
+// MCP key hash, ADR-590 amendment 2026-12-18). A stage with nothing running
+// reports parked: the settings apply when it next starts.
+func restartDataAPISettingsInScope(ctx context.Context, client *Client, slug, scope string) (api.AppRestartResponse, bool, error) {
+	if trimmed := strings.TrimSpace(scope); trimmed == "" || trimmed == api.DefaultEnvScope || trimmed == "production" {
+		return restartDataAPISettings(ctx, client, slug)
+	}
+	out, notRunning, err := client.RestartAppFreshInScope(ctx, slug, scope)
+	if err != nil {
+		return out, false, err
+	}
+	if notRunning {
+		return out, true, nil
+	}
+	return out, false, waitDataAPISettingsRestart(ctx, client, slug, out.WakeID)
 }
 
 // waitDataAPISettingsRestart waits like `env set --restart`, but a restart still

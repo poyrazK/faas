@@ -186,3 +186,34 @@ func TestProductControlStatementInvoiceFeesAndIncludedStarts(t *testing.T) {
 		t.Fatalf("trial fee invoice = %+v %v", inv, err)
 	}
 }
+
+// adr: 20261216100339 — a usage-priced line invoices its runs, the units
+// beyond the included ones at the admitted usage price, and the included
+// units on a zero-price item.
+func TestProductControlStatementInvoiceUsageUnits(t *testing.T) {
+	line := api.ProductBillingLine{Feature: "export", Plan: "pro", UnitPriceMillicents: 1000, Starts: 3, Succeeded: 3, Unit: "row", UsagePriceMillicents: 10,
+		Units: 350, IncludedUnits: 70, UsageAmountMillicents: 2800, AmountMillicents: 5800}
+	doc := api.ProductBillingDocument{Kind: "statement", Currency: "EUR", AmountMillicents: 5800, Snapshot: &api.ProductBillingReview{Lines: []api.ProductBillingLine{line}}}
+	inv, err := ProductControlStatementInvoice(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []StatementInvoiceLine{
+		{Label: "successful export runs on plan pro", Units: 3, PriceMillicentsPerUnit: 1000, AmountMillicents: 3000, AmountMinor: 3},
+		{Label: "row units of export on plan pro", Units: 280, PriceMillicentsPerUnit: 10, AmountMillicents: 2800, AmountMinor: 3},
+		{Label: "included row units of export on plan pro", Units: 70},
+	}
+	if len(inv.Lines) != len(want) || inv.TotalMillicents != 5800 {
+		t.Fatalf("invoice = %+v", inv)
+	}
+	for _, l := range want {
+		if !slices.Contains(inv.Lines, l) {
+			t.Fatalf("invoice %+v misses %+v", inv.Lines, l)
+		}
+	}
+	line.IncludedUnits = 351
+	doc.Snapshot.Lines = []api.ProductBillingLine{line}
+	if _, err := ProductControlStatementInvoice(doc); !errors.Is(err, ErrStatementNotInvoiceable) {
+		t.Fatalf("more included than billed units: %v", err)
+	}
+}

@@ -46,10 +46,10 @@ class ObjectSignRequest:
     immutable version_id on an enrolled versioned S3 backend. The whole-object resume_range field cannot be combined
     with part_number."""
     if_match: str | Unset = UNSET
-    """For GET with checksum_mode or part_number, one strong quoted ETag pins the current object. For PUT, mutually
-    exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content
-    generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the
-    signed capability."""
+    """For GET, one strong quoted ETag pins the current object. Without checksum_mode or part_number, GET returns
+    the stored bytes. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or *
+    and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag.
+    Conditions are fixed in the signed capability."""
     if_none_match: ObjectSignRequestIfNoneMatch | Unset = UNSET
     """PUT only. Create only if no live object exists. Mutually exclusive with if_match."""
     expires_in: int | Unset = 300

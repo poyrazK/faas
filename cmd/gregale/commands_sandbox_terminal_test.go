@@ -172,6 +172,15 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 		case base + "/exec/" + handle:
 			command := sandboxproto.Command{Handle: handle, TTY: true}
 			out := sandboxproto.ExecOutput{Command: command, StdoutOffset: 12}
+			q := r.URL.Query()
+			if q.Get("stdout_offset") == "0" {
+				if q.Has("wait_for") || q.Has("wait_ms") {
+					t.Errorf("initial attach must be immediate: %v", q)
+				}
+				out.Running = true
+			} else if q.Get("wait_for") != "output" || q.Get("wait_ms") != "30000" {
+				t.Errorf("terminal follow must wait for output: %v", q)
+			}
 			if r.URL.Query().Get("stdout_offset") == "0" {
 				out.Stdout = []byte("same session")
 			} else if r.URL.Query().Get("stdout_offset") != "12" {
@@ -206,7 +215,7 @@ func TestSandboxTerminalLaunchDetachAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	attach := &sandboxTerminal{sandboxSessionConnection: &sandboxSessionConnection{client: client, session: session}, handle: start.handle}
-	first, err := attach.read(ctx, 0, 0)
+	first, err := attach.read(ctx, 0, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

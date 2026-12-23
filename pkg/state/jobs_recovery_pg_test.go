@@ -111,6 +111,57 @@ func TestPg_Jobs_ImageMaterializationLeaseRenewalIsFenced(t *testing.T) {
 	}
 }
 
+// A failed attempt below the limit must release the lease and store when to
+// try again; the attempt that reaches the limit must fail the job and settle
+// the runs waiting on its image.
+func TestPg_Jobs_ImageMaterializationFailureRetriesThenFails(t *testing.T) {
+	store, pool, ctx := pgJobsStoreWithPool(t)
+	job, run, _ := pgJobsSeed(t, store, ctx, "image-retry")
+	const maxAttempts = 2
+
+	if _, err := store.JobClaimImageMaterialization(ctx, job.ID, "claim-a", time.Minute); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	retryAt := time.Now().Add(time.Hour).Truncate(time.Microsecond)
+	retrying, err := store.JobRecordImageMaterializationFailure(ctx, job.ID, job.ImageRef, "claim-a", "registry timeout", retryAt, maxAttempts)
+	if err != nil {
+		t.Fatalf("record first failure: %v", err)
+	}
+	if retrying.ImageMaterializationStatus != "pending" || retrying.ImageMaterializationAttempts != 1 || retrying.ImageMaterializationError != "registry timeout" {
+		t.Fatalf("job after first failure = %+v", retrying)
+	}
+	if next := retrying.ImageMaterializationNextAttemptAt; next == nil || !next.Equal(retryAt) {
+		t.Fatalf("next attempt at = %v, want %v", next, retryAt)
+	}
+	waiting, err := store.JobRunGetByID(ctx, run.ID)
+	if err != nil || waiting.TasksFailed != 0 || waiting.FinishedAt != nil {
+		t.Fatalf("run while a retry is due = %+v, %v", waiting, err)
+	}
+	if _, err := store.JobClaimImageMaterialization(ctx, job.ID, "claim-b", time.Minute); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("claim before the retry is due = %v, want ErrNotFound", err)
+	}
+
+	// Only the retry time moves: the claim below succeeds because the failure
+	// released the lease, not because the lease ran out.
+	if _, err := pool.Exec(ctx, `update jobs set image_materialization_next_attempt_at = now() - interval '1 second' where id = $1::uuid`, job.ID); err != nil {
+		t.Fatalf("make the retry due: %v", err)
+	}
+	if _, err := store.JobClaimImageMaterialization(ctx, job.ID, "claim-b", time.Minute); err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+	failed, err := store.JobRecordImageMaterializationFailure(ctx, job.ID, job.ImageRef, "claim-b", "registry timeout", time.Now().Add(time.Hour), maxAttempts)
+	if err != nil {
+		t.Fatalf("record last failure: %v", err)
+	}
+	if failed.ImageMaterializationStatus != "failed" || failed.ImageMaterializationAttempts != maxAttempts || failed.ImageMaterializationNextAttemptAt != nil {
+		t.Fatalf("job after last failure = %+v", failed)
+	}
+	settled, err := store.JobRunGetByID(ctx, run.ID)
+	if err != nil || settled.AggregateStatus != "failed" || settled.TasksFailed != 3 || settled.FinishedAt == nil {
+		t.Fatalf("run after last failure = %+v, %v", settled, err)
+	}
+}
+
 func TestPg_Jobs_ReapClaimedRetriesAndDeadLetters(t *testing.T) {
 	store, pool, ctx := pgJobsStoreWithPool(t)
 	job, run, _ := pgJobsSeed(t, store, ctx, "reap-retry")

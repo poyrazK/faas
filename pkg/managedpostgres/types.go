@@ -90,6 +90,13 @@ var ErrProvisioningClosed = fmt.Errorf("%w: provisioning is not open for this ac
 // wraps ErrUnavailable; the service retries it at the poll interval.
 var ErrLineageUnproven = fmt.Errorf("%w: restore lineage not proven yet", ErrUnavailable)
 
+// ErrRestoreSourceHeld reports a restore whose source the provider cannot
+// make ready: its compute is held (a deletion hold, say), so an archived
+// source branch will never be restored. It wraps ErrConflict; the service
+// fails the target at once instead of retrying it until a deadline
+// (ADR-1259 amendment 2026-12-17).
+var ErrRestoreSourceHeld = fmt.Errorf("%w: restore source compute is held", ErrConflict)
+
 // ErrNotInPlan refuses a compute target the account's plan does not include
 // (a class or always-on compute). It unwraps to ErrQuotaExceeded for existing
 // checks, but it is an entitlement, not a usage quota: on production-us
@@ -150,7 +157,7 @@ const (
 // Without a timed hint the wait reads like an outage (production-us hunt #9,
 // H9-P101; ADR-20261104143000). A deleted database's final hour holds the gate
 // only for an account near a monthly ceiling (ADR-20261115190000).
-const UsageStaleDetail = "Usage collection for this account has not caught up, so new databases, restores and resizes are paused. Near a monthly usage limit, a recently deleted database also holds this until the hour it was deleted in has closed and its usage is collected, usually under an hour. Existing databases keep running; retry later."
+const UsageStaleDetail = "Usage collection for this account has not caught up, so this request is paused, as are new databases, branches and resizes. Near a monthly usage limit, a recently deleted database also holds this until the hour it was deleted in has closed and its usage is collected, usually under an hour. Existing databases keep running; retry later."
 
 type State string
 
@@ -942,6 +949,27 @@ func (s UsageSnapshot) Stale(policy UsagePolicy, now time.Time) bool {
 	return s.LastObservedAt.IsZero() || now.Sub(s.LastObservedAt) > policy.StaleAfter
 }
 
+// onlyLate reports that whatever makes the snapshot Stale is late readings of
+// known databases, so the recorded usage is a true lower bound, and that few
+// enough deleted databases owe readings. The plan's database limit bounds the
+// live ones; ManagedPostgresLateUsageDeletedMax bounds restore-and-purge.
+func (s UsageSnapshot) onlyLate(policy UsagePolicy, now time.Time) bool {
+	if len(s.Databases) < s.ReadyDatabases {
+		return false
+	}
+	deleted := 0
+	for _, progress := range s.Databases {
+		issues := progress.blockingIssues(policy, now)
+		if !issues.late() {
+			return false
+		}
+		if progress.Terminal && issues&usageOwedIssues != 0 {
+			deleted++
+		}
+	}
+	return deleted < api.ManagedPostgresLateUsageDeletedMax
+}
+
 // finalWindowHeadroomPercent is the share of each monthly ceiling an account
 // may have recorded and still be admitted while a deleted database's final
 // window is uncollected (ADR-20261115190000).
@@ -1351,6 +1379,9 @@ type Binding struct {
 	// appBindingLimit is the reservation's per-app ceiling, read by
 	// ReserveBinding and never stored; zero leaves the count unbounded.
 	appBindingLimit int
+	// rehearsalCopy authorizes the worker's reservation on a hidden owned
+	// restore copy. The reservation store does not persist this intent.
+	rehearsalCopy *AppRehearsalCopy
 }
 
 // CredentialSink is implemented by the app-secret subsystem. Put must seal

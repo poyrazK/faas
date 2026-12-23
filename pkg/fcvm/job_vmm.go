@@ -46,6 +46,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/jobresult"
 	"github.com/onebox-faas/faas/pkg/ociidentity"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 // JobManifest is the JSON shape vmmd writes to drive1 at
@@ -493,6 +494,9 @@ const sandboxEgressTrustBootPath = "upper/etc/faas/sandbox-egress-trust.json"
 type sandboxEgressTrustBootFile struct {
 	EgressCA string            `json:"egress_ca"`
 	Env      map[string]string `json:"env,omitempty"`
+	// DockerAuths are the registry logins a start command's pulls need
+	// (ADR-20261207161113 §12).
+	DockerAuths []sandboxproto.DockerAuth `json:"docker_auths,omitempty"`
 }
 
 // sandboxEgressTrustBoot encodes sandbox-egress-trust.json for a brokered
@@ -501,7 +505,7 @@ func sandboxEgressTrustBoot(creds *sandboxCredentials, commands bool) (string, e
 	if creds == nil || !commands {
 		return "", nil
 	}
-	b, err := json.Marshal(sandboxEgressTrustBootFile{EgressCA: creds.caPEM, Env: creds.env})
+	b, err := json.Marshal(sandboxEgressTrustBootFile{EgressCA: creds.caPEM, Env: creds.env, DockerAuths: creds.dockerAuths})
 	return string(b), err
 }
 

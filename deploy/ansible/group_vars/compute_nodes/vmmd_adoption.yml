@@ -28,3 +28,26 @@ vmmd_adoption_canary_nodes:
   - bhs-2.faas
   - bhs-3.faas
 vmmd_adopt_running_vms: "{{ (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_adoption_canary_nodes }}"
+
+# Sandbox sessions (ADR-20261122132055 §7, rollout step 2): the sandbox canary
+# nodes also adopt running sandbox sessions across a vmmd restart. It needs vmmd_adopt_running_vms on the
+# node and, on the control plane, schedd and agentd with
+# faas_*_sandbox_ephemeral_detach (rollout step 3, live since rc.406), so a restart neither
+# ends ephemeral sessions nor makes agentd give up on a session vmmd keeps.
+# The serving vmmd decides what a restart does with its sessions, so the
+# node's first rollout with this on still ends them as before: that vmmd
+# started without the switch, recorded no sessions and evacuates them at stop
+# (the no-drain check reads only FAAS_VMMD_ADOPT_RUNNING_VMS). The canary
+# evidence is the next vmmd restart after it. bhs-3 first; add bhs-2 only
+# after such a restart on bhs-3 adopted every session with none quarantined
+# ("vmmd: adopted sandbox sessions wait for their owners" in the journal,
+# agentd leases intact).
+#
+# 2026-12-18: bhs-3's rc.410 vmmd restart (2026-12-17 17:34Z) adopted 6 VMs
+# with none refused; both canary sessions (one ephemeral, one persistent) kept
+# their boot and process and were ready after. bhs-2 joins. Its first rollout
+# with this on still ends its sessions; the restart after that adopts them.
+vmmd_adoption_sandbox_canary_nodes:
+  - bhs-2.faas
+  - bhs-3.faas
+vmmd_adopt_sandbox_sessions: "{{ vmmd_adopt_running_vms | bool and (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_adoption_sandbox_canary_nodes }}"

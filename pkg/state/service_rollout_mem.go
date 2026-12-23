@@ -169,6 +169,9 @@ func (m *MemStore) beginServiceRolloutCutoverLocked(ctx context.Context, id stri
 			return target, ErrServiceRolloutNotReady
 		}
 	}
+	if op, ok := m.checkedRollbacks[rollbackRequestID(ctx)]; ok && op.CutoverExpired(time.Now()) {
+		return target, ErrRollbackCutoverExpired
+	}
 	target, err = m.completeServiceBindingLocked(ctx, target)
 	if err != nil {
 		return target, err

@@ -56,7 +56,23 @@ func verifyCloneValuePublicationTx(ctx context.Context, tx pgx.Tx, op ProjectEnv
 	if err != nil {
 		return err
 	}
-	return validateCloneValuePublication(op, resources, records, targets, projectCloneManagedValuePreparations{Postgres: postgres, Objects: objects, Restored: restored})
+	transforms, err := cloneValueTransformsTx(ctx, tx, op.ID)
+	if err != nil {
+		return err
+	}
+	return validateCloneValuePublication(op, resources, records, targets, projectCloneManagedValuePreparations{Postgres: postgres, Objects: objects, Restored: restored, ValueTransforms: transforms})
+}
+
+func cloneValueTransformsTx(ctx context.Context, tx pgx.Tx, operationID string) (map[string]string, error) {
+	rows, err := new(sqlc.Queries).ReadProjectEnvironmentCloneValueTransforms(ctx, tx, mustPgUUID(operationID))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make(map[string]string, len(rows))
+	for _, row := range rows {
+		out[row.AppID] = row.DiffSha256
+	}
+	return out, nil
 }
 
 func cloneRestoredDatabasesTx(ctx context.Context, tx pgx.Tx, op ProjectEnvironmentCloneOperation) (map[string]projectCloneRestoredDatabase, error) {

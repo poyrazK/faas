@@ -17,7 +17,7 @@
 export function parseRecord(record) {
   const md = record?.metadata ?? {};
   if (typeof record?.endpoint_id !== "string" || typeof md.thread_id !== "string" ||
-      typeof md.message_id !== "string" || !["user", "tool_result"].includes(md.kind)) {
+      typeof md.message_id !== "string" || !["user", "tool_result", "event"].includes(md.kind)) {
     return null;
   }
   let data;
@@ -26,8 +26,12 @@ export function parseRecord(record) {
   } catch {
     return null;
   }
+  // The stateless starter handles private events on the same turn path
+  // as tool results. Leave unrelated events alone.
+  if (md.kind === "event" && typeof data?.gregale_inbox_payload !== "string") return null;
   const attempt = Number.isInteger(record.attempt) && record.attempt > 0 ? record.attempt : 1;
   return { endpointId: record.endpoint_id, threadId: md.thread_id, messageId: md.message_id,
+    ...(md.kind === "event" ? { kind: "event" } : {}),
     role: md.kind === "user" ? "user" : "tool", content: data, attempt };
 }
 
@@ -83,6 +87,13 @@ export async function runSlice(message, { store, model, platform, tools }) {
       // A redelivery: the turn is already persisted. Finish what the first
       // delivery may have stopped before: its tool call or its revocation.
       return { skipped: true, pending: await tx.undispatched(message.messageId), final: await tx.answered(message.messageId) };
+    }
+    // Resolve only new deliveries. A redelivery can arrive after the
+    // thread has revoked its callback and no longer needs the body.
+    if (message.role === "tool" && typeof message.content?.gregale_inbox_payload === "string") {
+      const content = await platform.resolveInbox(message);
+      if (content === null) return { skipped: true };
+      message = { ...message, content };
     }
     const history = await tx.history();
     await tx.append(message.messageId, message.role, message.content);

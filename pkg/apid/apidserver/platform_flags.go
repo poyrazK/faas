@@ -236,6 +236,9 @@ func (s *server) seedEnvPlatformFlags(getenv func(string) string) {
 	s.seedPlatformFlag(platformflags.OperationChildren, platformflags.FromAccountList(len(children) > 0, false, children))
 	s.seedPlatformFlag(platformflags.ServiceMap, platformflags.FromAccountList(s.serviceMap.Enabled, true, nil))
 	s.seedPlatformFlag(platformflags.GuestTracing, platformflags.FromAccountList(s.guestTracingEnabled, true, nil))
+	// ADR-20261215133653: the retired Product Control startup switch releases
+	// every account, or none, until an operator writes the flag.
+	s.seedPlatformFlag(platformflags.ProductControl, platformflags.FromAccountList(s.productControlLegacy, true, nil))
 	s.seedPlatformFlag(platformflags.StaticEgressIP, platformflags.FromAccountList(envTruthy(getenv("FAAS_STATIC_EGRESS_IP_ENABLED")), true, nil))
 	// Realtime previews (ADR 20261021080640): apid's own switches; a realtime
 	// node keeps its own as a capability.

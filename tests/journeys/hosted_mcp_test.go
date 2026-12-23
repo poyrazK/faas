@@ -46,6 +46,7 @@ func TestHostedMCP(t *testing.T) {
 	s.check("non_agent_key_refused", j.nonAgentKeyRefused)
 	j.approvalSteps(s)
 	j.budgetSteps(s)
+	j.limitsSteps(s)
 	s.step("connection_listed", j.connectionListed)
 	s.step("connection_revoked", j.connectionRevoked)
 	s.step("org_created", j.orgCreated)

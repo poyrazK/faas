@@ -76,6 +76,7 @@ func TestOperatorMoneyCommandsRequireYes(t *testing.T) {
 		{"billing", "refund", "--account-id", testAccountID, "--invoice-id", testInvoiceID, "--cents", "5", "--reason", "duplicate"},
 		{"billing", "consume-credits", "--invoice-id", testInvoiceID},
 		{"accounts", "abuse-hold", "place", "--account-id", testAccountID, "--note", "mining"},
+		{"accounts", "close-sandboxes", "--account-id", testAccountID, "--note", "beta ended"},
 		{"github", "webhook-secret", "set", "--installation-id", "42"},
 	} {
 		if code := run(args); code != 2 {
@@ -115,6 +116,25 @@ func TestOperatorAbuseHoldReleaseUsesDelete(t *testing.T) {
 		t.Fatalf("request = %+v", got)
 	}
 	if !strings.Contains(out.String(), "held=false changed=true") {
+		t.Fatalf("stdout = %q", out.String())
+	}
+}
+
+func TestOperatorCloseSandboxes(t *testing.T) {
+	seen := operatorAPIServer(t, api.AccountSandboxCloseResponse{AccountID: testAccountID, Closed: []string{"sb-1", "sb-2"}})
+	out, stderr, restore := captureOperatorIO()
+	defer restore()
+	if code := run([]string{"accounts", "close-sandboxes", "--account-id", testAccountID, "--note", "beta access ended", "--yes"}); code != 0 {
+		t.Fatalf("run = %d, stderr=%s", code, stderr.String())
+	}
+	got := (*seen)[0]
+	if got.method != http.MethodPost || got.path != "/v1/admin/accounts/"+testAccountID+"/sandbox-sessions/close" || got.idempotency == "" {
+		t.Fatalf("request = %+v", got)
+	}
+	if got.body["note"] != "beta access ended" {
+		t.Fatalf("body = %v", got.body)
+	}
+	if !strings.Contains(out.String(), "closed=2") || !strings.Contains(out.String(), "sandbox_id=sb-2") {
 		t.Fatalf("stdout = %q", out.String())
 	}
 }

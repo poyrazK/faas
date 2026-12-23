@@ -54,7 +54,7 @@ func TestCredentialMintRequiresFreshStepUp(t *testing.T) {
 				(*e.H()).ServeHTTP(rec, req)
 				return rec
 			}
-			stale := post(cookieAt(time.Now().Add(-10 * time.Minute)))
+			stale := post(cookieAt(time.Now().Add(-3 * time.Hour)))
 			apidserver.AssertProblem(t, stale, http.StatusForbidden, api.CodeStepUpRequired)
 			if fresh := post(cookieAt(time.Now())); fresh.Code != http.StatusCreated && fresh.Code != http.StatusOK {
 				t.Fatalf("fresh step-up mint = %d, want success: %s", fresh.Code, fresh.Body.String())

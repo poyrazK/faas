@@ -64,6 +64,9 @@ type SandboxCredentialView struct {
 	Headers     []string `json:"headers,omitempty"`
 	Query       []string `json:"query,omitempty"`
 	Placeholder string   `json:"placeholder,omitempty"`
+	// Registry is a project registry credential's registry
+	// (ADR-20261207161113 §12), whose source is project:<slug>.
+	Registry string `json:"registry,omitempty"`
 	// Source is group/key for a secret group value, or inline.
 	Source string `json:"source"`
 }
@@ -107,6 +110,56 @@ type SandboxSealedCredential struct {
 	Hosts       []string `json:"hosts"`
 	Headers     []string `json:"headers,omitempty"`
 	Query       []string `json:"query,omitempty"`
+	// DockerRegistry and DockerUsername mark a project registry credential
+	// for the session's Docker Engine (ADR-20261207161113 §12): it has no
+	// Env, and guest-init writes the username and placeholder into the
+	// Docker config under DockerRegistry.
+	DockerRegistry string `json:"docker_registry,omitempty"`
+	DockerUsername string `json:"docker_username,omitempty"`
+}
+
+// SandboxRegistryCredentials names a project's stored private-registry
+// credentials to broker to a Docker session (ADR-20261207161113 §12):
+// registries as they are stored, Docker Hub as any of its names.
+type SandboxRegistryCredentials struct {
+	Project    string   `json:"project"`
+	Registries []string `json:"registries"`
+}
+
+// SandboxCredentialSourceProjectPrefix starts the source of a project
+// registry credential: project:<slug>.
+const SandboxCredentialSourceProjectPrefix = "project:"
+
+// ValidateSandboxRegistryCredentials checks r's shape; apid resolves the
+// project and secretd the credentials.
+func ValidateSandboxRegistryCredentials(r *SandboxRegistryCredentials) *Problem {
+	if r == nil {
+		return nil
+	}
+	if strings.TrimSpace(r.Project) == "" {
+		return ErrValidation("registry_credentials.project names the project that stores the credentials")
+	}
+	if len(r.Registries) == 0 || len(r.Registries) > SandboxRegistryCredentialsMax {
+		return ErrValidation(fmt.Sprintf("registry_credentials.registries takes 1 to %d registries; it has %d",
+			SandboxRegistryCredentialsMax, len(r.Registries))).
+			WithLimit(int64(SandboxRegistryCredentialsMax), int64(len(r.Registries))).WithDocs(SandboxCredentialsDocsURL)
+	}
+	seen := map[string]bool{}
+	for i, reg := range r.Registries {
+		if !ValidSandboxCredentialHost(reg) || strings.HasPrefix(reg, "*.") {
+			return ErrValidation(fmt.Sprintf("registry_credentials.registries[%d]: %q must be a lowercase registry host, "+
+				"as the project stores it (ghcr.io, docker.io)", i, reg))
+		}
+		key := reg
+		if DockerHubRegistry(reg) {
+			key = "docker.io"
+		}
+		if seen[key] {
+			return ErrValidation(fmt.Sprintf("registry_credentials.registries[%d] repeats another registry", i))
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 // SandboxCredentialsNamespace binds a session's sealed credentials to its

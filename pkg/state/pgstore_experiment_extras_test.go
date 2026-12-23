@@ -148,6 +148,29 @@ func TestPg_FlagExperimentRatioPercentileBanditSegments(t *testing.T) {
 	if err != nil || len(members) != 1 || members[0].Variant != "new" || len(others) != 1 || others[0].Variant != "legacy" {
 		t.Fatalf("segment arms = %+v / %+v, %v", members, others, err)
 	}
+
+	// ADR-20261217171317 §4: split by the plan customers are on now.
+	plan, err := s.CreatePlatformTenantPlan(ctx, state.PlatformTenantPlan{AccountID: acct, Name: "growth", Currency: "USD", PriceMillicentsPerUnit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := s.CreatePlatformTenantRateCardVersion(ctx, state.PlatformTenantRateCardInput{AccountID: acct, TenantID: b,
+		Currency: "USD", PriceMillicentsPerUnit: 1, EffectiveFrom: time.Now().UTC().Truncate(time.Minute).Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordPlatformTenantPlanAssignment(ctx, state.PlatformTenantPlanAssignment{AccountID: acct, TenantID: b,
+		PlanID: plan.ID, RateCardID: card.ID, EffectiveFrom: time.Now().UTC().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	members, others, err = s.FlagExperimentPlanSegmentArms(ctx, x, "growth")
+	if err != nil || len(members) != 1 || members[0].Variant != "new" || len(others) != 1 || others[0].Variant != "legacy" {
+		t.Fatalf("plan segment arms = %+v / %+v, %v", members, others, err)
+	}
+	members, _, err = s.FlagExperimentPlanSegmentArms(ctx, x, "-")
+	if err != nil || len(members) != 1 || members[0].Variant != "legacy" {
+		t.Fatalf("no-plan segment arms = %+v, %v", members, err)
+	}
 }
 
 // ADR 20261119173702 §5: a rollout stage's treatment is the customers whose

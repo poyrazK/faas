@@ -620,7 +620,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		if !ok {
 			return
 		}
-		res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
 			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 			BuildNotBefore:            buildNotBefore,
 			OperationDefinitions:      sourceOperationSpecs(manifest),

@@ -2208,7 +2208,7 @@ func TestTemplates_NodeRuntimeFloor(t *testing.T) {
 				t.Fatalf("decode package.json: %v", err)
 			}
 			want := ">=22"
-			if name == "function-node24" {
+			if name == "function-node24" || name == "coding-agent" {
 				want = ">=24"
 			} else if templates.CategoryFor(name) == "operations" || name == "durable-entity-node" {
 				// Match the installed SDK's Web Crypto/runtime compatibility floor.

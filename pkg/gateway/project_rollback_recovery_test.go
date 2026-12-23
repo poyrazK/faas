@@ -7,6 +7,26 @@ import (
 	"time"
 )
 
+func TestProjectRollbackSplitRequiresExactInstalledWeights(t *testing.T) {
+	picker := &appPicker{weights: []deploymentWeight{{DeploymentID: "previous", Percent: 90}, {DeploymentID: "target", Percent: 10}}}
+	b := &PGBackend{appsPicker: map[string]*appPicker{"app": picker}}
+	if b.ProjectRollbackSplitInstalled("app", "target", "previous", 10) {
+		t.Fatal("accepted an uninitialized picker")
+	}
+	picker.weightsAuthoritative = true
+	if !b.ProjectRollbackSplitInstalled("app", "target", "previous", 10) ||
+		b.ProjectRollbackSplitInstalled("app", "target", "previous", 50) ||
+		b.ProjectRollbackSplitInstalled("app", "target", "another", 10) ||
+		b.ProjectRollbackSplitInstalled("app", "target", "previous", 0) {
+		t.Fatal("incorrect result for installed 10% split")
+	}
+	picker.weights = []deploymentWeight{{DeploymentID: "previous", Percent: 100}}
+	if !b.ProjectRollbackSplitInstalled("app", "target", "previous", 0) ||
+		b.ProjectRollbackSplitInstalled("app", "target", "previous", 10) {
+		t.Fatal("incorrect result for installed restoration")
+	}
+}
+
 func TestProjectRollbackWatchRequiresRestoredDeployment(t *testing.T) {
 	backend := &PGBackend{}
 	before := time.Now().Add(-time.Second)

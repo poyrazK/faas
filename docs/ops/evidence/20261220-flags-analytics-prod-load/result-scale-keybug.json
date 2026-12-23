@@ -1,0 +1,52 @@
+{
+  "instances_seen": 1,
+  "runtime_reads": {
+    "requests": 33375,
+    "status": {
+      "200": 33375
+    },
+    "transport_errors": 0,
+    "p50_ms": 249,
+    "p95_ms": 689,
+    "p99_ms": 2294,
+    "tracked": 33375,
+    "old_config_version": 2,
+    "new_config_version": 3,
+    "slowest_instance_to_new_version": "1s",
+    "instances_stale_after_bound": 0
+  },
+  "ingest_at_limit": {
+    "batches": 1200,
+    "sent_per_second": 19.940785946802333,
+    "status": {
+      "200": 1200
+    },
+    "transport_errors": 0,
+    "events_accepted": 120000,
+    "events_dropped": 0,
+    "429_with_retry_after": 0,
+    "429_ingest_limit": 0,
+    "accepted_batches_per_second": 19.940785946802333
+  },
+  "ingest_above_limit": {
+    "batches": 1915,
+    "sent_per_second": 129.62402947921186,
+    "status": {
+      "401": 10,
+      "429": 1905
+    },
+    "transport_errors": 0,
+    "events_accepted": 0,
+    "events_dropped": 0,
+    "429_with_retry_after": 1905,
+    "429_ingest_limit": 0,
+    "accepted_batches_per_second": 0
+  },
+  "counts": {
+    "load_ingest": [
+      120000,
+      120000,
+      120000
+    ]
+  }
+}

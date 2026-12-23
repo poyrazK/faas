@@ -149,7 +149,12 @@ type Unit struct {
 	SystemCallFilter []string
 	// SystemCallErrorNumber makes a filtered call fail with this errno
 	// (e.g. "EPERM") instead of killing the process. Empty omits it.
-	SystemCallErrorNumber   string
+	SystemCallErrorNumber string
+	// SystemCallLog is rendered one directive per entry, in order, with the
+	// same merge rules as SystemCallFilter. A listed call is written to the
+	// audit log and still runs; a leading "~" logs every call except the
+	// listed ones (ADR-20261218100939).
+	SystemCallLog           []string
 	LockPersonality         bool
 	RestrictNamespaces      bool
 	RestrictRealtime        bool
@@ -189,7 +194,8 @@ func BoolPtr(b bool) *bool { return &b }
 // ProtectSystem → ProtectHome → PrivateTmp → PrivateDevices →\n →
 // ProtectKernelTunables → ProtectKernelModules → ProtectKernelLogs →
 // ProtectControlGroups →\n → SystemCallArchitectures → SystemCallFilter
-// entries → SystemCallErrorNumber → LockPersonality → RestrictNamespaces →\n →
+// entries → SystemCallErrorNumber → SystemCallLog entries →
+// LockPersonality → RestrictNamespaces →\n →
 // RestrictRealtime → RestrictSUIDSGID → RestrictAddressFamilies →\n →
 // ProtectHostname → ProtectClock → ProtectProc →\n → ReadOnlyPaths →\n →
 // ReadWritePaths →\n → RuntimeDirectory → RuntimeDirectoryMode →
@@ -338,6 +344,11 @@ func (u Unit) Render() []byte {
 	if u.SystemCallErrorNumber != "" {
 		buf.WriteString("SystemCallErrorNumber=")
 		buf.WriteString(u.SystemCallErrorNumber)
+		buf.WriteByte('\n')
+	}
+	for _, logged := range u.SystemCallLog {
+		buf.WriteString("SystemCallLog=")
+		buf.WriteString(logged)
 		buf.WriteByte('\n')
 	}
 	if u.LockPersonality {
@@ -630,6 +641,8 @@ func apply(u *Unit, section, key, val string) error {
 		u.SystemCallFilter = append(u.SystemCallFilter, val)
 	case "[Service]/SystemCallErrorNumber":
 		u.SystemCallErrorNumber = val
+	case "[Service]/SystemCallLog":
+		u.SystemCallLog = append(u.SystemCallLog, val)
 	case "[Service]/LockPersonality":
 		u.LockPersonality = parseYes(val)
 	case "[Service]/RestrictNamespaces":
@@ -789,6 +802,7 @@ func Diff(a, b Unit) []string {
 	// Order matters: systemd applies the entries in turn.
 	add("[Service]", "SystemCallFilter", strings.Join(a.SystemCallFilter, " | "), strings.Join(b.SystemCallFilter, " | "))
 	add("[Service]", "SystemCallErrorNumber", a.SystemCallErrorNumber, b.SystemCallErrorNumber)
+	add("[Service]", "SystemCallLog", strings.Join(a.SystemCallLog, " | "), strings.Join(b.SystemCallLog, " | "))
 	add("[Service]", "LockPersonality", boolStr(a.LockPersonality), boolStr(b.LockPersonality))
 	add("[Service]", "RestrictNamespaces", boolStr(a.RestrictNamespaces), boolStr(b.RestrictNamespaces))
 	add("[Service]", "RestrictRealtime", boolStr(a.RestrictRealtime), boolStr(b.RestrictRealtime))

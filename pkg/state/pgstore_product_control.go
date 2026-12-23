@@ -318,8 +318,18 @@ func (s *PgStore) GetProductUsage(ctx context.Context, account, appID, tenant, p
 	}
 	out := api.ProductUsage{Period: period, Currency: catalog.Spec.Currency, Provisional: true, Lines: []api.ProductUsageLine{}}
 	for _, row := range rows {
-		out.Lines = append(out.Lines, api.ProductUsageLine{Feature: row.Feature, Revision: row.Revision, Plan: row.Plan, Starts: row.Starts, Succeeded: row.Succeeded, AmountMillicents: row.AmountMillicents})
+		out.Lines = append(out.Lines, api.ProductUsageLine{Feature: row.Feature, Revision: row.Revision, Plan: row.Plan, Starts: row.Starts, Succeeded: row.Succeeded, AmountMillicents: row.AmountMillicents,
+			Units: row.Units, UsageAmountMillicents: row.UsageAmountMillicents})
 	}
+	unitRows, err := sqlc.New().ProductControlUnitsByFeature(ctx, s.pool, sqlc.ProductControlUnitsByFeatureParams{AccountID: a, AppID: b, TenantID: c, Period: period})
+	if err != nil {
+		return api.ProductUsage{}, err
+	}
+	var units productUnitsInUse
+	for _, row := range unitRows {
+		units.add(row.Feature, row.UnitsInUse, row.IncludedUnitsUsed)
+	}
+	out.UnitsInUse, out.IncludedUnitsUsed = units.inUse, units.included
 	// Starts during the trial use no included starts (ADR-20261021195901).
 	customer, err := s.GetProductCustomer(ctx, account, appID, tenant)
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -391,18 +401,28 @@ func prepareProductOperationTx(ctx context.Context, tx pgx.Tx, op *Operation, de
 			return ErrProductBindingUnavailable
 		}
 	}
-	starts, err := q.ProductControlCountStarts(ctx, tx, sqlc.ProductControlCountStartsParams{AccountID: a, AppID: b, TenantID: c, Feature: admission.ProductFeature, Period: productcontrol.Period(now)})
+	var n productMonthCounts
+	n.starts, err = q.ProductControlCountStarts(ctx, tx, sqlc.ProductControlCountStartsParams{AccountID: a, AppID: b, TenantID: c, Feature: admission.ProductFeature, Period: productcontrol.Period(now)})
 	if err != nil {
 		return err
 	}
-	var trialStarts int64
 	if from, until, trial := productTrialInMonth(customer, now); trial {
-		if trialStarts, err = q.ProductControlCountTrialStarts(ctx, tx, sqlc.ProductControlCountTrialStartsParams{AccountID: a, AppID: b, TenantID: c,
+		if n.trialStarts, err = q.ProductControlCountTrialStarts(ctx, tx, sqlc.ProductControlCountTrialStartsParams{AccountID: a, AppID: b, TenantID: c,
 			Feature: admission.ProductFeature, Period: productcontrol.Period(now), TrialFrom: pgTime(from), TrialUntil: pgTime(until)}); err != nil {
 			return err
 		}
 	}
-	return prepareProductReceipt(op, admission, catalog, customer, grant, starts, trialStarts, now)
+	if feature.Usage != nil {
+		units, err := q.ProductControlUnitsInUse(ctx, tx, sqlc.ProductControlUnitsInUseParams{AccountID: a, AppID: b, TenantID: c, Feature: admission.ProductFeature, Period: productcontrol.Period(now)})
+		if err != nil {
+			return err
+		}
+		n.unitsInUse, n.includedUnitsUsed = units.UnitsInUse, units.IncludedUnitsUsed
+	}
+	if n.key, err = productKeyMonthTx(ctx, tx, admission, op, now); err != nil {
+		return err
+	}
+	return prepareProductReceipt(op, admission, catalog, customer, grant, n, now)
 }
 
 func insertProductOperationTx(ctx context.Context, tx pgx.Tx, op Operation) error {
@@ -422,7 +442,38 @@ func insertProductOperationTx(ctx context.Context, tx pgx.Tx, op Operation) erro
 			return err
 		}
 	}
-	return sqlc.New().ProductControlInsertReceipt(ctx, tx, sqlc.ProductControlInsertReceiptParams{OperationID: id, AccountID: a, AppID: b, TenantID: c, Revision: r.Revision, Feature: r.Feature, Plan: r.Plan, Currency: r.Currency, Period: r.Period, UnitPriceMillicents: r.UnitPriceMillicents, AdmittedAt: pgtype.Timestamptz{Time: r.AdmittedAt, Valid: true}, AdmissionEvidence: evidence})
+	return sqlc.New().ProductControlInsertReceipt(ctx, tx, sqlc.ProductControlInsertReceiptParams{OperationID: id, AccountID: a, AppID: b, TenantID: c, Revision: r.Revision, Feature: r.Feature, Plan: r.Plan, Currency: r.Currency, Period: r.Period, UnitPriceMillicents: r.UnitPriceMillicents, AdmittedAt: pgtype.Timestamptz{Time: r.AdmittedAt, Valid: true}, AdmissionEvidence: evidence,
+		MaxUnits: r.MaxUnits, UsageUnit: r.Unit, UsageResultField: r.ResultField, UsagePriceMillicents: r.UsagePriceMillicents, IncludedUnits: r.IncludedUnits,
+		CustomerKeyID: pgUUIDOrNull(r.CustomerKeyID)})
+}
+
+// productKeyMonthTx reads the starting key's caps and month inside the
+// admission transaction (ADR-20261216185411).
+func productKeyMonthTx(ctx context.Context, tx pgx.Tx, admission OperationAdmission, op *Operation, now time.Time) (productKeyMonth, error) {
+	id := admission.ProductCustomerKeyID
+	if id == "" {
+		return productKeyMonth{}, nil
+	}
+	if !validProductUUID(id) {
+		return productKeyMonth{}, ErrProductAccess
+	}
+	q := sqlc.New()
+	row, err := q.ProductCustomerKeyGet(ctx, tx, sqlc.ProductCustomerKeyGetParams{AccountID: mustPgUUID(op.AccountID), AppID: mustPgUUID(op.AppID), TenantID: mustPgUUID(op.PlatformTenantID), ID: mustPgUUID(id)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return productKeyMonth{}, ErrProductAccess
+	}
+	if err != nil {
+		return productKeyMonth{}, err
+	}
+	rec := productKeyFromPG(row, now)
+	if err = productKeyAdmissible(rec, op, now); err != nil {
+		return productKeyMonth{}, err
+	}
+	used, err := q.ProductCustomerKeyUsage(ctx, tx, sqlc.ProductCustomerKeyUsageParams{CustomerKeyID: mustPgUUID(id), Period: productcontrol.Period(now)})
+	if err != nil {
+		return productKeyMonth{}, err
+	}
+	return productKeyMonth{id: id, monthlyStarts: rec.Key.MonthlyStarts, monthlyUnits: rec.Key.MonthlyUnits, starts: used.Starts, unitsInUse: used.UnitsInUse}, nil
 }
 
 func settleProductOperationTx(ctx context.Context, tx pgx.Tx, op Operation) error {
@@ -430,7 +481,12 @@ func settleProductOperationTx(ctx context.Context, tx pgx.Tx, op Operation) erro
 		return nil
 	}
 	id, _ := operationUUID(op.ID)
-	return sqlc.New().ProductControlSettleReceipt(ctx, tx, sqlc.ProductControlSettleReceiptParams{OperationID: id, ResolvedState: string(op.State), ResolvedAt: pgtype.Timestamptz{Time: op.UpdatedAt, Valid: true}})
+	// The operation keeps its admission receipt; the row records what a
+	// usage run billed (ADR-20261216100339).
+	r := *op.ProductControl
+	settleProductUnits(&r, op.State, op.Result)
+	return sqlc.New().ProductControlSettleReceipt(ctx, tx, sqlc.ProductControlSettleReceiptParams{OperationID: id, ResolvedState: string(op.State), ResolvedAt: pgtype.Timestamptz{Time: op.UpdatedAt, Valid: true},
+		Units: r.Units, UnitsReported: r.UnitsReported, UnitsCapped: r.UnitsCapped, UsageAmountMillicents: r.UsageAmountMillicents})
 }
 
 func (s *PgStore) ProductCustomerByAuthOrganization(ctx context.Context, account, appID, org string) (api.ProductCustomer, error) {

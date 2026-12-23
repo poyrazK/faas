@@ -370,8 +370,10 @@ func (s *server) verifyAutomaticPromotions(ctx context.Context, store state.Rele
 			// observation instead of persisting it as a candidate failure.
 			if (proof.Status == api.PromotionServingVerified || proof.Status == api.PromotionServingFailed) &&
 				sameReleaseEvidenceID(proof.ObservedDeploymentID, receipt.DeploymentID) {
-				if _, err := recorder.SavePromotionServingVerification(probeCtx, receipt, false, proof); err != nil {
+				if saved, err := recorder.SavePromotionServingVerification(probeCtx, receipt, false, proof); err != nil {
 					logCustomerFailure(s.log, "record automatic production verification", err)
+				} else {
+					s.recordRollbackServingProof(probeCtx, app, saved)
 				}
 			}
 		}()

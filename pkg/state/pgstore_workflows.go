@@ -157,14 +157,30 @@ func (s *PgStore) CreateWorkflowRunAdmitted(ctx context.Context, r *WorkflowRun,
 	if maxActive < 1 {
 		return 0, ErrWorkflowRunQuotaExceeded
 	}
-	if err := prepareWorkflowRun(r); err != nil {
-		return 0, err
-	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("pgstore: begin workflow admission: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck // no-op after Commit
+	count, err := AdmitWorkflowRunTx(ctx, tx, r, maxActive, maxParked)
+	if err != nil {
+		return count, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return count - 1, fmt.Errorf("pgstore: commit workflow admission: %w", err)
+	}
+	return count, nil
+}
+
+// AdmitWorkflowRunTx lets a caller commit an associated record (such as a
+// session message) in the very same transaction as the quota-checked run.
+func AdmitWorkflowRunTx(ctx context.Context, tx pgx.Tx, r *WorkflowRun, maxActive, maxParked int) (int, error) {
+	if maxActive < 1 {
+		return 0, ErrWorkflowRunQuotaExceeded
+	}
+	if err := prepareWorkflowRun(r); err != nil {
+		return 0, err
+	}
 	if err := sqlc.New().LockWorkflowRunAdmission(ctx, tx, r.AppID); err != nil {
 		return 0, fmt.Errorf("pgstore: lock workflow admission: %w", err)
 	}
@@ -177,9 +193,6 @@ func (s *PgStore) CreateWorkflowRunAdmitted(ctx context.Context, r *WorkflowRun,
 	}
 	if err := insertWorkflowRun(ctx, tx, r); err != nil {
 		return active, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return active, fmt.Errorf("pgstore: commit workflow admission: %w", err)
 	}
 	return active + 1, nil
 }
@@ -316,6 +329,12 @@ func (s *PgStore) ListWorkflowRuns(ctx context.Context, appID string, opts ListW
 	where := `app_id = $1`
 	args := []any{appID}
 	argIdx := 2
+	if opts.ProductionOnly {
+		where += ` AND platform_tenant_id IS NULL AND EXISTS (
+			SELECT 1 FROM deployments d WHERE d.id=workflow_runs.deployment_id AND d.app_id=workflow_runs.app_id
+			AND d.scope='default' AND d.deleted_at IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM customer_operations o WHERE o.workflow_run_id=workflow_runs.id)`
+	}
 	if opts.PlatformTenantID != "" {
 		where += fmt.Sprintf(` AND platform_tenant_id = $%d`, argIdx)
 		args = append(args, opts.PlatformTenantID)
@@ -1221,6 +1240,7 @@ func (s *PgStore) markWorkflowStepStatus(ctx context.Context, runID, stepName, s
 		UPDATE workflow_steps
 		SET status = $3,
 		    attempt = $4,
+		    skip_reason = CASE WHEN $3='skipped' AND status='awaiting_event' THEN 'route_not_taken' ELSE skip_reason END,
 		    output = COALESCE($5, output),
 		    error = CASE WHEN $3 IN ('running', 'succeeded') THEN NULL ELSE COALESCE($6, error) END,
 		    started_at = CASE WHEN $3 = 'running' AND started_at IS NULL THEN now() ELSE started_at END,

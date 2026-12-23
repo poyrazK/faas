@@ -42,12 +42,27 @@ not affected: it reads the usage outbox, not request telemetry.
    up to about 65 s after counting them, and at a restart it ships them in
    its final drain, after its last scrape: every restart under load looks
    like a loss of up to a minute of traffic (load day 2026-11-23 read 26%).
-   Compare apid's side, which a gateway restart does not reset:
-   `sum by (node_id) (increase(apid_request_telemetry_received_requests_total[1h]))`
-   against `sum by (node_id) (increase(gateway_requests_total[1h]))`. Each
-   stop logs its final drain in the node's journal: `request telemetry final
-   drain` with `shipped_requests`, `lost_requests`, `refused_requests`,
-   `elapsed` and `clean`.
+   Compare apid's side, which a gateway restart does not reset, with what
+   the gateways recorded:
+   `faas_request_telemetry_unaccounted_requests_1h` (recorded + unrecorded −
+   received − dropped − overwritten, over the hour);
+   [FaasRequestTelemetryUnaccounted](FaasRequestTelemetryUnaccounted.md)
+   alerts on it.
+   - Do not split by `node_id`. apid's `node_id` is the node of the instance
+     that served the request, not the gateway that shipped the row: a request
+     proxied to another node counts under that node, and one the gateway
+     answered itself (an auth refusal, a 429, a preflight, a cache hit) counts
+     under `node_id="unknown"`.
+   - Do not use `increase(gateway_requests_total[...])` for this: its per-app
+     series are born in bursts and deleted with their app, and `increase()`
+     misreads them in both directions (prod 2026-12-17: a 20-minute load run
+     read 9,695 404s where the counter held 8,631).
+   - Free plan rows count as received (outcome `not_retained`) although apid
+     keeps none: compare against the counter, not against `request_telemetry`.
+
+   Each stop logs its final drain in the node's journal: `request telemetry
+   final drain` with `shipped_requests`, `lost_requests`, `refused_requests`,
+   `elapsed` (nanoseconds) and `clean`.
 
 ## Resolve
 

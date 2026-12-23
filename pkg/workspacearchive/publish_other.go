@@ -7,4 +7,4 @@ import (
 	"os"
 )
 
-func renameExclusive(*os.Root, string, string) error { return errors.ErrUnsupported }
+func renameExclusive(*os.Root, string, *os.Root, string) error { return errors.ErrUnsupported }

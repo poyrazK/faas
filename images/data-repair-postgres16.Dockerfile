@@ -1,6 +1,6 @@
 # Platform-owned shared base for one-shot, networkless repair rehearsal.
 # Publish immutable ext4 artifacts and configure their byte digests explicitly.
-FROM postgres:16@sha256:b95b87e93ceb7594715d5c71fb6e09f6fc878851ab537735d617325eb9ba8b1b
+FROM postgres:16@sha256:73e58c1416f6a41db12def341b6ae0b2da6f279e7a8474c866ea7f81c5634986
 COPY images/rootfs-skel/ /
 RUN mkdir -p /etc/faas /repair && \
     printf '%s\n' 'postgres:x:999:999:PostgreSQL:/var/lib/postgresql:/bin/sh' >> /etc/passwd && \

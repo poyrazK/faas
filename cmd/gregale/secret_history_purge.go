@@ -85,6 +85,37 @@ func cmdSecretGroupPurgeHistory(args []string) int {
 	}, " in secret group "+name)
 }
 
+// environmentEnvPurgeHistory implements `gregale environment env version
+// purge PROJECT ENV KEY...`: each shared sealed key's retained earlier values
+// are destroyed and its current value stays (ADR-20261128195037, amendment
+// 2026-12-15).
+func environmentEnvPurgeHistory(args []string) int {
+	flags, positional := splitArgsForFlags(args, "yes")
+	fs := newFlagSet("environment env purge-history", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "confirm without prompting")
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvTarget(positional, 3) {
+		return 1
+	}
+	project, environment, keys := positional[0], positional[1], positional[2:]
+	if code := validateSecretKeys(keys); code != 0 {
+		return code
+	}
+	where := project + "/" + environment
+	if !*yes {
+		question := fmt.Sprintf("Destroy the earlier values of %s kept for %s? They can no longer be restored.", strings.Join(keys, ", "), where)
+		if code := confirmYesNo(question, "--yes", "environment env version purge"); code != 0 {
+			return code
+		}
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	return purgeEach(keys, func(key string) (api.SecretHistoryPurgeResponse, error) {
+		return client.PurgeProjectEnvironmentSecretHistory(context.Background(), project, environment, key)
+	}, " in "+where)
+}
+
 // secretHistoryPurgeReceipt is the --json output of a purge: the keys purged
 // and, when one failed, which key and which keys were not attempted.
 type secretHistoryPurgeReceipt struct {
@@ -152,6 +183,6 @@ func printHistoryPurged(out api.SecretHistoryPurgeResponse) {
 		PrintOK(osStdout, "Destroyed %d earlier values of %s; its current value is unchanged.", out.Purged, out.Key)
 	}
 	if out.ProjectEnvironment != "" {
-		_, _ = fmt.Fprintf(osStdout, "Warning: %s is also a shared secret of project environment %s. Its earlier values there are kept apart, for up to 30 days, and cannot be purged per key yet.\n", out.Key, out.ProjectEnvironment)
+		_, _ = fmt.Fprintf(osStdout, "Warning: %s is also a shared secret of project environment %s. Its earlier values there are kept apart; destroy them with `gregale environment env version purge <project> %s %s`.\n", out.Key, out.ProjectEnvironment, out.ProjectEnvironment, out.Key)
 	}
 }

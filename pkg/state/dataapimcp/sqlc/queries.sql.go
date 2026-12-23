@@ -28,6 +28,25 @@ func (q *Queries) CountOtherAgentScopes(ctx context.Context, db DBTX, arg CountO
 	return column_1, err
 }
 
+const countOtherEnvironmentAgentScopes = `-- name: CountOtherEnvironmentAgentScopes :one
+SELECT count(*)::int FROM data_api_mcp_environment_agent_scopes
+ WHERE app_id=$1::text::uuid AND environment_id=$2::text::uuid
+   AND connection_id<>$3::text::uuid
+`
+
+type CountOtherEnvironmentAgentScopesParams struct {
+	AppID         string
+	EnvironmentID string
+	ConnectionID  string
+}
+
+func (q *Queries) CountOtherEnvironmentAgentScopes(ctx context.Context, db DBTX, arg CountOtherEnvironmentAgentScopesParams) (int32, error) {
+	row := db.QueryRow(ctx, countOtherEnvironmentAgentScopes, arg.AppID, arg.EnvironmentID, arg.ConnectionID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteAgentScope = `-- name: DeleteAgentScope :execrows
 DELETE FROM data_api_mcp_agent_scopes s USING apps a
  WHERE s.app_id=$1::text::uuid AND a.id=s.app_id AND a.account_id=$2::text::uuid AND s.name=$3::text
@@ -45,6 +64,49 @@ func (q *Queries) DeleteAgentScope(ctx context.Context, db DBTX, arg DeleteAgent
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteEnvironmentAgentScope = `-- name: DeleteEnvironmentAgentScope :execrows
+DELETE FROM data_api_mcp_environment_agent_scopes s USING apps a
+ WHERE s.app_id=$1::text::uuid AND s.environment_id=$2::text::uuid
+   AND a.id=s.app_id AND a.account_id=$3::text::uuid AND s.name=$4::text
+`
+
+type DeleteEnvironmentAgentScopeParams struct {
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+	Name          string
+}
+
+func (q *Queries) DeleteEnvironmentAgentScope(ctx context.Context, db DBTX, arg DeleteEnvironmentAgentScopeParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteEnvironmentAgentScope,
+		arg.AppID,
+		arg.EnvironmentID,
+		arg.AccountID,
+		arg.Name,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteEnvironmentKey = `-- name: DeleteEnvironmentKey :exec
+DELETE FROM data_api_mcp_environment_keys k USING apps a
+ WHERE k.app_id=$1::text::uuid AND k.environment_id=$2::text::uuid
+   AND a.id=k.app_id AND a.account_id=$3::text::uuid
+`
+
+type DeleteEnvironmentKeyParams struct {
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+}
+
+func (q *Queries) DeleteEnvironmentKey(ctx context.Context, db DBTX, arg DeleteEnvironmentKeyParams) error {
+	_, err := db.Exec(ctx, deleteEnvironmentKey, arg.AppID, arg.EnvironmentID, arg.AccountID)
+	return err
 }
 
 const deleteKey = `-- name: DeleteKey :exec
@@ -98,6 +160,87 @@ func (q *Queries) GetAgentScope(ctx context.Context, db DBTX, arg GetAgentScopeP
 		&i.ReadOnly,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getEnvironmentAgentScope = `-- name: GetEnvironmentAgentScope :one
+SELECT s.connection_id::text AS connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,s.created_at,s.updated_at
+ FROM data_api_mcp_environment_agent_scopes s JOIN apps a ON a.id=s.app_id
+ WHERE s.app_id=$1::text::uuid AND s.environment_id=$2::text::uuid
+   AND a.account_id=$3::text::uuid AND a.deleted_at IS NULL
+   AND s.connection_id=$4::text::uuid
+`
+
+type GetEnvironmentAgentScopeParams struct {
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+	ConnectionID  string
+}
+
+type GetEnvironmentAgentScopeRow struct {
+	ConnectionID string
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) GetEnvironmentAgentScope(ctx context.Context, db DBTX, arg GetEnvironmentAgentScopeParams) (GetEnvironmentAgentScopeRow, error) {
+	row := db.QueryRow(ctx, getEnvironmentAgentScope,
+		arg.AppID,
+		arg.EnvironmentID,
+		arg.AccountID,
+		arg.ConnectionID,
+	)
+	var i GetEnvironmentAgentScopeRow
+	err := row.Scan(
+		&i.ConnectionID,
+		&i.Name,
+		&i.Relations,
+		&i.Functions,
+		&i.Subject,
+		&i.ReadOnly,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getEnvironmentKey = `-- name: GetEnvironmentKey :one
+SELECT k.sealed_key,k.subject,k.read_only,k.updated_at,k.agents_only_listed
+ FROM data_api_mcp_environment_keys k JOIN apps a ON a.id=k.app_id
+ WHERE k.app_id=$1::text::uuid AND k.environment_id=$2::text::uuid
+   AND a.account_id=$3::text::uuid AND a.deleted_at IS NULL
+`
+
+type GetEnvironmentKeyParams struct {
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+}
+
+type GetEnvironmentKeyRow struct {
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	UpdatedAt        pgtype.Timestamptz
+	AgentsOnlyListed bool
+}
+
+func (q *Queries) GetEnvironmentKey(ctx context.Context, db DBTX, arg GetEnvironmentKeyParams) (GetEnvironmentKeyRow, error) {
+	row := db.QueryRow(ctx, getEnvironmentKey, arg.AppID, arg.EnvironmentID, arg.AccountID)
+	var i GetEnvironmentKeyRow
+	err := row.Scan(
+		&i.SealedKey,
+		&i.Subject,
+		&i.ReadOnly,
+		&i.UpdatedAt,
+		&i.AgentsOnlyListed,
 	)
 	return i, err
 }
@@ -186,6 +329,81 @@ func (q *Queries) ListAgentScopes(ctx context.Context, db DBTX, arg ListAgentSco
 	return items, nil
 }
 
+const listEnvironmentAgentScopes = `-- name: ListEnvironmentAgentScopes :many
+SELECT s.connection_id::text AS connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,s.created_at,s.updated_at
+ FROM data_api_mcp_environment_agent_scopes s JOIN apps a ON a.id=s.app_id
+ WHERE s.app_id=$1::text::uuid AND s.environment_id=$2::text::uuid
+   AND a.account_id=$3::text::uuid AND a.deleted_at IS NULL
+ ORDER BY s.name
+`
+
+type ListEnvironmentAgentScopesParams struct {
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+}
+
+type ListEnvironmentAgentScopesRow struct {
+	ConnectionID string
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) ListEnvironmentAgentScopes(ctx context.Context, db DBTX, arg ListEnvironmentAgentScopesParams) ([]ListEnvironmentAgentScopesRow, error) {
+	rows, err := db.Query(ctx, listEnvironmentAgentScopes, arg.AppID, arg.EnvironmentID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEnvironmentAgentScopesRow{}
+	for rows.Next() {
+		var i ListEnvironmentAgentScopesRow
+		if err := rows.Scan(
+			&i.ConnectionID,
+			&i.Name,
+			&i.Relations,
+			&i.Functions,
+			&i.Subject,
+			&i.ReadOnly,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockEnvironmentKeyForScopes = `-- name: LockEnvironmentKeyForScopes :one
+SELECT k.app_id::text AS app_id
+ FROM data_api_mcp_environment_keys k JOIN apps a ON a.id=k.app_id
+ WHERE k.app_id=$1::text::uuid AND k.environment_id=$2::text::uuid
+   AND a.account_id=$3::text::uuid AND a.deleted_at IS NULL
+ FOR UPDATE OF k
+`
+
+type LockEnvironmentKeyForScopesParams struct {
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+}
+
+func (q *Queries) LockEnvironmentKeyForScopes(ctx context.Context, db DBTX, arg LockEnvironmentKeyForScopesParams) (string, error) {
+	row := db.QueryRow(ctx, lockEnvironmentKeyForScopes, arg.AppID, arg.EnvironmentID, arg.AccountID)
+	var app_id string
+	err := row.Scan(&app_id)
+	return app_id, err
+}
+
 const lockKeyForScopes = `-- name: LockKeyForScopes :one
 SELECT k.app_id::text AS app_id
  FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
@@ -234,6 +452,37 @@ func (q *Queries) MoveAgentScope(ctx context.Context, db DBTX, arg MoveAgentScop
 	return result.RowsAffected(), nil
 }
 
+const moveEnvironmentAgentScope = `-- name: MoveEnvironmentAgentScope :execrows
+UPDATE data_api_mcp_environment_agent_scopes s SET connection_id=$1::text::uuid, updated_at=now()
+  FROM apps a
+ WHERE s.app_id=$2::text::uuid AND s.environment_id=$3::text::uuid
+   AND a.id=s.app_id AND a.account_id=$4::text::uuid
+   AND s.connection_id=$5::text::uuid
+   AND NOT EXISTS (SELECT 1 FROM data_api_mcp_environment_agent_scopes t WHERE t.app_id=s.app_id AND t.environment_id=s.environment_id AND t.connection_id=$1::text::uuid)
+`
+
+type MoveEnvironmentAgentScopeParams struct {
+	ToConnectionID   string
+	AppID            string
+	EnvironmentID    string
+	AccountID        string
+	FromConnectionID string
+}
+
+func (q *Queries) MoveEnvironmentAgentScope(ctx context.Context, db DBTX, arg MoveEnvironmentAgentScopeParams) (int64, error) {
+	result, err := db.Exec(ctx, moveEnvironmentAgentScope,
+		arg.ToConnectionID,
+		arg.AppID,
+		arg.EnvironmentID,
+		arg.AccountID,
+		arg.FromConnectionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const putAgentScope = `-- name: PutAgentScope :execrows
 INSERT INTO data_api_mcp_agent_scopes (app_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
  SELECT k.app_id,$1::text::uuid,$2::text,$3::text[],$4::text[],$5::text,$6::boolean,now(),now()
@@ -265,6 +514,83 @@ func (q *Queries) PutAgentScope(ctx context.Context, db DBTX, arg PutAgentScopeP
 		arg.ReadOnly,
 		arg.AppID,
 		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const putEnvironmentAgentScope = `-- name: PutEnvironmentAgentScope :execrows
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+ SELECT k.app_id,k.environment_id,$1::text::uuid,$2::text,$3::text[],$4::text[],$5::text,$6::boolean,now(),now()
+ FROM data_api_mcp_environment_keys k JOIN apps a ON a.id=k.app_id
+ WHERE k.app_id=$7::text::uuid AND k.environment_id=$8::text::uuid
+   AND a.account_id=$9::text::uuid AND a.deleted_at IS NULL
+ ON CONFLICT (app_id, environment_id, connection_id) DO UPDATE SET name=EXCLUDED.name,relations=EXCLUDED.relations,functions=EXCLUDED.functions,subject=EXCLUDED.subject,read_only=EXCLUDED.read_only,updated_at=now()
+`
+
+type PutEnvironmentAgentScopeParams struct {
+	ConnectionID  string
+	Name          string
+	Relations     []string
+	Functions     []string
+	Subject       string
+	ReadOnly      bool
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+}
+
+func (q *Queries) PutEnvironmentAgentScope(ctx context.Context, db DBTX, arg PutEnvironmentAgentScopeParams) (int64, error) {
+	result, err := db.Exec(ctx, putEnvironmentAgentScope,
+		arg.ConnectionID,
+		arg.Name,
+		arg.Relations,
+		arg.Functions,
+		arg.Subject,
+		arg.ReadOnly,
+		arg.AppID,
+		arg.EnvironmentID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const putEnvironmentKey = `-- name: PutEnvironmentKey :execrows
+
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,updated_at)
+ SELECT a.id,e.id,$1::bytea,$2::text,$3::boolean,now()
+ FROM apps a JOIN project_environments e ON e.project_id=a.project_id AND e.account_id=a.account_id
+ WHERE a.id=$4::text::uuid AND a.account_id=$5::text::uuid AND a.deleted_at IS NULL
+   AND e.id=$6::text::uuid
+ ON CONFLICT (app_id, environment_id) DO UPDATE SET sealed_key=EXCLUDED.sealed_key,subject=EXCLUDED.subject,read_only=EXCLUDED.read_only,updated_at=now()
+`
+
+type PutEnvironmentKeyParams struct {
+	SealedKey     []byte
+	Subject       string
+	ReadOnly      bool
+	AppID         string
+	AccountID     string
+	EnvironmentID string
+}
+
+// Stage keys (ADR-590 amendment 2026-12-18): one per app and stage
+// environment of the app's project. Production's key stays above.
+// Zero rows: the app is not live in the account, or the environment is not
+// in the app's project.
+func (q *Queries) PutEnvironmentKey(ctx context.Context, db DBTX, arg PutEnvironmentKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, putEnvironmentKey,
+		arg.SealedKey,
+		arg.Subject,
+		arg.ReadOnly,
+		arg.AppID,
+		arg.AccountID,
+		arg.EnvironmentID,
 	)
 	if err != nil {
 		return 0, err
@@ -318,6 +644,33 @@ type SetAgentsOnlyListedParams struct {
 // Zero rows: the tools are off, or the app is not live in the account.
 func (q *Queries) SetAgentsOnlyListed(ctx context.Context, db DBTX, arg SetAgentsOnlyListedParams) (int64, error) {
 	result, err := db.Exec(ctx, setAgentsOnlyListed, arg.OnlyListed, arg.AppID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setEnvironmentAgentsOnlyListed = `-- name: SetEnvironmentAgentsOnlyListed :execrows
+UPDATE data_api_mcp_environment_keys k SET agents_only_listed=$1::boolean, updated_at=now()
+ FROM apps a
+ WHERE k.app_id=$2::text::uuid AND k.environment_id=$3::text::uuid
+   AND a.id=k.app_id AND a.account_id=$4::text::uuid AND a.deleted_at IS NULL
+`
+
+type SetEnvironmentAgentsOnlyListedParams struct {
+	OnlyListed    bool
+	AppID         string
+	EnvironmentID string
+	AccountID     string
+}
+
+func (q *Queries) SetEnvironmentAgentsOnlyListed(ctx context.Context, db DBTX, arg SetEnvironmentAgentsOnlyListedParams) (int64, error) {
+	result, err := db.Exec(ctx, setEnvironmentAgentsOnlyListed,
+		arg.OnlyListed,
+		arg.AppID,
+		arg.EnvironmentID,
+		arg.AccountID,
+	)
 	if err != nil {
 		return 0, err
 	}

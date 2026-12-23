@@ -44,7 +44,7 @@ func TestProductCustomerPaymentMethod(t *testing.T) {
 	var problem *api.Problem
 	card := &api.ProductPaymentMethod{Provider: "stripe", Brand: "visa", Last4: "4242", ExpMonth: 4, ExpYear: 2030}
 	var checkout []string
-	s := &Service{Host: host, EmailOrigin: "https://gregale.example",
+	s := &Service{Host: host, Released: releaseAll, EmailOrigin: "https://gregale.example",
 		PaymentMethod: func(_ context.Context, acct state.Account, customer string) (*api.ProductPaymentMethod, *api.Problem) {
 			reached = append(reached, acct.ID+"/"+customer)
 			return nil, problem

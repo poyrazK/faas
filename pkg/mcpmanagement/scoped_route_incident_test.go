@@ -267,6 +267,11 @@ func TestScopedRouteIncident(t *testing.T) {
 						t.Fatalf("missing comparison action or investigation lead: %v %s", err, result["route"])
 					}
 					lead := route.InvestigationLead
+					diagnosis := decodeField[incidentDiagnosis](t, result, "diagnosis")
+					if diagnosis.RollbackAssessment.Status != "review_previous_release" ||
+						diagnosis.Hypothesis != "postgresql_driver_change" || !strings.Contains(diagnosis.Summary, "3 of 5") {
+						t.Fatalf("missing measured driver hypothesis: %+v", diagnosis)
+					}
 					if lead.Code != "postgresql_driver_change" || lead.Signal == nil || lead.Compare == nil || lead.DriverChange == nil ||
 						lead.Signal.Code != "postgresql_timeout" ||
 						lead.Signal.RequestCount != 3 || lead.SampleCount != 5 || lead.Signal.Representative.Arguments["request_id"] != "sample-2" ||

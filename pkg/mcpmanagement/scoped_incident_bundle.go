@@ -13,39 +13,48 @@ import (
 )
 
 type scopedIncidentBundle struct {
-	SchemaVersion        string                `json:"schema_version"`
-	App                  string                `json:"app"`
-	AppID                string                `json:"app_id"`
-	ProjectID            string                `json:"project_id,omitempty"`
-	EnvironmentID        string                `json:"environment_id,omitempty"`
-	Scope                string                `json:"scope"`
-	GeneratedAt          time.Time             `json:"generated_at"`
-	Status               string                `json:"status"`
-	Triage               api.AppHealthTriage   `json:"triage"`
-	Health               incidentBundleSection `json:"health"`
-	Evidence             incidentBundleSection `json:"evidence"`
-	RouteSelection       *TopRouteSelection    `json:"route_selection,omitempty"`
-	Route                *RouteIncident        `json:"route,omitempty"`
-	RequestWindow        *scopedIncidentWindow `json:"request_window,omitempty"`
-	VerificationBaseline *recoveryBaseline     `json:"verification_baseline,omitempty"`
-	DashboardPath        string                `json:"dashboard_path,omitempty"`
-	Recovery             *Recovery             `json:"recovery,omitempty"`
+	executionMode        string
+	Compact              bool                    `json:"compact,omitempty"`
+	SchemaVersion        string                  `json:"schema_version"`
+	App                  string                  `json:"app"`
+	AppID                string                  `json:"app_id"`
+	ProjectID            string                  `json:"project_id,omitempty"`
+	EnvironmentID        string                  `json:"environment_id,omitempty"`
+	Scope                string                  `json:"scope"`
+	GeneratedAt          time.Time               `json:"generated_at"`
+	Status               string                  `json:"status"`
+	Triage               api.AppHealthTriage     `json:"triage"`
+	Health               incidentBundleSection   `json:"health"`
+	Evidence             incidentBundleSection   `json:"evidence"`
+	RouteSelection       *TopRouteSelection      `json:"route_selection,omitempty"`
+	Route                *RouteIncident          `json:"route,omitempty"`
+	RequestWindow        *scopedIncidentWindow   `json:"request_window,omitempty"`
+	Freshness            *incidentFreshness      `json:"freshness,omitempty"`
+	VerificationBaseline *recoveryBaseline       `json:"verification_baseline,omitempty"`
+	RollbackReview       *incidentRollbackReview `json:"rollback_review,omitempty"`
+	Diagnosis            *incidentDiagnosis      `json:"diagnosis,omitempty"`
+	Remediation          *incidentRemediation    `json:"remediation,omitempty"`
+	DashboardPath        string                  `json:"dashboard_path,omitempty"`
+	Recovery             *Recovery               `json:"recovery,omitempty"`
 }
 
 type scopedIncidentArgs struct {
 	appArgs
 	RouteFindingWindow
-	Route        string `json:"route,omitempty" jsonschema:"Exact HTTP method and telemetry path, such as POST /checkout. Requires per-app request diagnostic consent."`
-	TopRoute     bool   `json:"top_route,omitempty" jsonschema:"Discover and capture the confirmed route with the most observed 5xx. Use without route or pinned window fields. Requires per-app request diagnostic consent."`
-	Signal       string `json:"signal,omitempty" jsonschema:"Use errors (default) or latency with route or top_route. Use auto with top_route to check confirmed 5xx before looking for a verified p95 regression."`
-	StartupGroup string `json:"startup_group,omitempty" jsonschema:"Capture warm or cold-start latency for route or rank routes by that group with top_route. Requires signal latency."`
+	Compact       bool   `json:"compact,omitempty" jsonschema:"Prefer true unless raw samples are needed."`
+	Route         string `json:"route,omitempty" jsonschema:"Exact method and path, e.g. POST /checkout."`
+	Current       bool   `json:"current,omitempty" jsonschema:"Pin the latest closed window for this route. Use returned inputs to refresh."`
+	ExpectedAppID string `json:"expected_app_id,omitempty" jsonschema:"Original app ID for refresh."`
+	TopRoute      bool   `json:"top_route,omitempty" jsonschema:"Rank routes by recurring 5xx or largest p95 increase. Omit route and window."`
+	Signal        string `json:"signal,omitempty" jsonschema:"errors (default), latency or auto (top_route only, 5xx first)."`
+	StartupGroup  string `json:"startup_group,omitempty" jsonschema:"warm or cold-start for latency."`
 }
 
 // RouteFindingWindow identifies the observation used to rank a route finding.
 type RouteFindingWindow struct {
-	WindowEnd            string   `json:"window_end,omitempty" jsonschema:"Original closed window end in RFC3339. Supply with route and serving_deployment_ids."`
-	ServingDeploymentIDs []string `json:"serving_deployment_ids,omitempty" jsonschema:"Original serving release IDs from a route finding. Supply with route and window_end."`
-	EnvironmentID        string   `json:"finding_environment_id,omitempty" jsonschema:"Original environment ID from a named route finding when supplied by the capture action."`
+	WindowEnd            string   `json:"window_end,omitempty" jsonschema:"Closed finding minute in RFC3339. Pair with route and serving_deployment_ids."`
+	ServingDeploymentIDs []string `json:"serving_deployment_ids,omitempty" jsonschema:"Original finding releases. Pair with route and window_end."`
+	EnvironmentID        string   `json:"finding_environment_id,omitempty" jsonschema:"Named environment ID from capture."`
 }
 
 func (w RouteFindingWindow) validate(route, environment string, now time.Time) (time.Time, error) {
@@ -72,11 +81,12 @@ type scopedIncidentWindow struct {
 
 type incidentRequestScope struct {
 	app, appID, scope string
+	executionMode     string
 	window            *scopedIncidentWindow
 }
 
 func (b *scopedIncidentBundle) requestScope() incidentRequestScope {
-	return incidentRequestScope{app: b.App, appID: b.AppID, scope: b.Scope, window: b.RequestWindow}
+	return incidentRequestScope{app: b.App, appID: b.AppID, scope: b.Scope, window: b.RequestWindow, executionMode: b.executionMode}
 }
 
 type scopedIncidentRelease struct {
@@ -212,9 +222,22 @@ func (m *management) captureScopedIncident(ctx context.Context, args scopedIncid
 			return nil, invalid("invalid_argument", "route must be an exact method and telemetry path such as POST /checkout, without a query, fragment, or wildcard")
 		}
 	}
-	until, err := args.validate(args.Route, args.Environment, time.Now())
+	now := time.Now
+	if m.incidentNow != nil {
+		now = m.incidentNow
+	}
+	until, err := args.validate(args.Route, args.Environment, now())
 	if err != nil {
 		return nil, err
+	}
+	if args.Current && args.Route == "" {
+		return nil, invalid("invalid_argument", "current requires an exact route")
+	}
+	if args.ExpectedAppID != "" && (!args.Current || validateSegment(args.ExpectedAppID, "expected_app_id") != nil) {
+		return nil, invalid("invalid_argument", "expected_app_id requires a valid app ID and current=true")
+	}
+	if args.Current && !until.IsZero() && (args.ExpectedAppID == "" || args.Environment != "" && args.EnvironmentID == "") {
+		return nil, invalid("invalid_argument", "refresh requires the original app ID and named environment ID")
 	}
 	target := args.appArgs
 	lookupTarget := m.scopedIncidentTarget
@@ -232,15 +255,24 @@ func (m *management) captureScopedIncident(ctx context.Context, args scopedIncid
 	}
 
 	out := &scopedIncidentBundle{
+		executionMode: app.Manifest.EffectiveExecutionMode(),
 		SchemaVersion: ScopedIncidentBundleSchema,
 		App:           args.App, AppID: app.ID, ProjectID: cmp.Or(env.ProjectID, app.ProjectID), EnvironmentID: env.ID,
 		Scope: normalizedScope(args.Environment), Status: "ok",
 		Evidence: incidentBundleSection{Status: "not_applicable"},
 	}
+	var currentHealth *api.AppHealthResponse
+	original := until
+	if args.Current {
+		args.RouteFindingWindow, currentHealth, until, err = m.currentIncidentWindow(ctx, out, args, original)
+		if err != nil {
+			return nil, err
+		}
+	}
 	requestRead := false
 	switch {
 	case args.Signal == "latency":
-		requestRead = m.captureLatencyRouteIncident(ctx, out, args.Environment, selector, until, args.RouteFindingWindow, args.StartupGroup, nil)
+		requestRead = m.captureLatencyRouteIncident(ctx, out, args.Environment, selector, until, args.RouteFindingWindow, args.StartupGroup, currentHealth)
 	case args.TopRoute:
 		requestRead = m.captureTopRouteIncident(ctx, out, args.appArgs, args.Signal == "auto")
 	case args.Route != "":
@@ -262,21 +294,77 @@ func (m *management) captureScopedIncident(ctx context.Context, args scopedIncid
 		}
 		out.Route.Refresh = &Recovery{Action: "refresh", Tool: "gregale_get_health", Arguments: input, Toolsets: []string{ToolsetCore}}
 	}
+	postgres := m.captureIncidentPostgres(ctx, out, args.appArgs)
 	return &guardedRead{value: out, check: func(ctx context.Context) error {
+		if postgres != nil {
+			out.Route.Postgres = postgres(ctx)
+		}
 		current, currentEnv, err := lookupTarget(ctx, target)
 		if err != nil {
 			return err
 		}
 		if current.ID != app.ID || current.ProjectID != app.ProjectID || currentEnv.ID != env.ID || currentEnv.ProjectID != env.ProjectID ||
-			requestRead && !m.requestReadAllowed(args.App, app.ID) {
+			(requestRead || args.Current) && (!m.requestReadAllowed(args.App, app.ID) || current.Manifest.EffectiveExecutionMode() != out.executionMode) {
 			return invalid("app_access_denied", "app, environment, or diagnostic access changed during incident capture")
 		}
-		out.GeneratedAt = time.Now().UTC()
+		out.GeneratedAt = now().UTC()
 		if out.Route != nil {
 			out.VerificationBaseline = incidentRecoveryBaseline(*out)
 		}
+		if m.toolNames["gregale_get_scoped_incident_bundle"] {
+			if out.RequestWindow != nil {
+				out.Freshness = incidentWindowFreshness(out.RequestWindow.End, out.GeneratedAt)
+				if args.Current && !original.IsZero() {
+					out.Freshness.RefreshedFrom = &original
+				}
+			}
+			out.Diagnosis = diagnoseIncident(out)
+			if current.Manifest.EffectiveExecutionMode() == api.ExecutionModeRequest {
+				out.RollbackReview = m.incidentRollbackReview(ctx, out.VerificationBaseline)
+			}
+			out.Remediation = m.rankIncidentActions(ctx, out, target, currentEnv.Protected, args.Compact)
+			if args.Compact && out.Diagnosis != nil {
+				out.compactDiagnosis()
+			}
+		}
 		return nil
 	}}, nil
+}
+
+// Project only the freshly captured bundle, after identity and consent have
+// been rechecked. Keep the baseline verbatim and every path cited by diagnosis.
+// Without a diagnosis the caller still needs the original diagnostic sections.
+func (out *scopedIncidentBundle) compactDiagnosis() {
+	out.Compact = true
+	out.Health.Result = nil
+	if out.Diagnosis.Symptom != "failed_release" {
+		out.Evidence.Result = nil
+	}
+	route := out.Route
+	if route == nil {
+		return
+	}
+	if out.VerificationBaseline != nil && out.VerificationBaseline.Route != nil {
+		route.Observation = nil // Already in verification_baseline.route.
+	}
+	route.FailurePatterns = nil
+	if !slices.Contains(out.Diagnosis.Evidence, "/route/request_comparison") {
+		route.RequestComparison = nil
+	}
+	if rollout := route.RolloutComparison; rollout != nil {
+		rollout.Inspect, rollout.ReleaseDiff = nil, nil
+	}
+	if latency := route.Latency; latency != nil {
+		latency.Sample, latency.ReleaseDiff = nil, nil
+		if !slices.Contains(out.Diagnosis.Evidence, "/route/latency/baseline_comparison/dependency") {
+			latency.BaselineComparison = nil
+		} else if latency.BaselineComparison != nil {
+			latency.BaselineComparison.Baseline = nil
+		}
+		if !slices.Contains(out.Diagnosis.Evidence, "/route/latency/comparison/dependency") {
+			latency.Comparison = nil
+		}
+	}
 }
 
 func (m *management) readScopedIncidentHealth(ctx context.Context, out *scopedIncidentBundle, environment string) api.AppHealthResponse {

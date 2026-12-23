@@ -344,6 +344,7 @@ func TestSandboxFilesStayInTheWorkspace(t *testing.T) {
 		"an absolute path":          {Op: sandboxproto.OpFileRead, Path: "/etc/passwd"},
 		"a climbing path":           {Op: sandboxproto.OpFileRead, Path: "../secret.txt"},
 		"a link out":                {Op: sandboxproto.OpFileRead, Path: "up/secret.txt"},
+		"a range through a link":    {Op: sandboxproto.OpFileRange, Path: "up/secret.txt", Tail: true, MaxBytes: 2},
 		"a write through a link":    {Op: sandboxproto.OpFileMkdir, Path: "up/new"},
 		"a rename out":              {Op: sandboxproto.OpFileRename, Path: "up", To: "../moved"},
 		"an archive of the parent":  {Op: sandboxproto.OpArchiveCreate, Path: "up", MaxBytes: 1 << 20},

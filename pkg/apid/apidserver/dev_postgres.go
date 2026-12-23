@@ -263,6 +263,12 @@ func (s *server) describeDevPostgres(ctx context.Context, app state.App) (*api.D
 // database: named after the app, of the development shape ensureDevPostgres
 // creates, and still holding one of its own bindings.
 func (s *server) cleanupDevPostgres(ctx context.Context, app state.App) error {
+	if state.IsPostgresAppRehearsal(app) {
+		if s.managedPostgres == nil || s.managedPostgresBindings == nil {
+			return managedpostgres.ErrUnavailable
+		}
+		return s.managedPostgres.PurgeAppRehearsalCopy(ctx, appRehearsalCopy(app), s.managedPostgresBindings)
+	}
 	if app.PreviewOfSlug == "" || app.PreviewPrNumber != 0 || s.managedPostgres == nil || s.managedPostgresBindings == nil {
 		return nil
 	}

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -40,7 +41,7 @@ type RunCallbackStore interface {
 }
 
 const (
-	toolRun = "gregale_run"
+	toolRun = agenttools.NameRun
 	// runCallbackBatch and runCallbackInterval pace delivery: a finished run
 	// reaches its thread within about one interval.
 	runCallbackBatch    = 64
@@ -84,28 +85,6 @@ type runToolResult struct {
 	Outcome       *api.AgentRunOutcome `json:"outcome,omitempty"`
 	Result        json.RawMessage      `json:"result,omitempty"`
 	ResultOmitted bool                 `json:"result_omitted,omitempty"`
-}
-
-func runTool() rapTool {
-	return rapTool{
-		Name: toolRun,
-		Description: "Start an agent run, a harness in its own microVM, and wake this thread when it ends. " +
-			"The result arrives as this tool's result: the run's state, outcome and, if it succeeded, its result. " +
-			"The invocation needs the app's credential.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"agent":   map[string]any{"type": "string", "description": "The agent to run, by name"},
-				"version": map[string]any{"type": "integer", "minimum": 1, "description": "The agent version; the latest when omitted"},
-				"prompt":  map[string]any{"type": "string", "description": "The run's prompt"},
-				"inputs":  map[string]any{"type": "object", "description": "The run's inputs"},
-				"tenant":  map[string]any{"type": "string", "description": "A platform tenant ID, for a run on a tenant's behalf"},
-			},
-			"required":             []string{"agent"},
-			"additionalProperties": false,
-		},
-		DisplayScript: `"Running agent " + args.agent`,
-	}
 }
 
 // startRun admits the call's run. Refusals the agent can act on, such as an
@@ -162,14 +141,22 @@ func runDedupeKey(grant CallbackToken, callID string) string {
 // tasks into their threads until ctx ends. Every apid runs it: the publish
 // is idempotent, so two passes over one run publish it once.
 func (h *Handler) RunRunCallbacks(ctx context.Context) {
-	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil) || !h.callbacksConfigured() {
+	memory := h.memoryStore()
+	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil && h.EventSubscriptions == nil && h.handoffStore() == nil && h.inputStore() == nil && h.lockStore() == nil && memory == nil && h.WorkQueues == nil && h.DeliverMCP == nil && h.ApprovalInbox == nil) || !h.callbacksConfigured() {
 		return
 	}
 	if h.BrowserSessions != nil {
 		go h.runSandboxActionCallbacks(ctx)
 	}
+	if h.Files != nil {
+		go h.runArtifactCleanup(ctx)
+	}
+	if h.workerPools() != nil {
+		go h.runWorkerPools(ctx)
+	}
 	ticker := time.NewTicker(runCallbackInterval)
 	defer ticker.Stop()
+	var nextSweep time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -189,6 +176,45 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 			h.Log.Warn("agent browse results", "err", err)
 		}
 		h.sweepGitHubSubscriptions(ctx)
+		if _, err := h.DeliverQueueWork(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent queue delivery", "err", err)
+		}
+		if _, err := h.DeliverLocks(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent lock delivery", "err", err)
+		}
+		if err := h.DeliverMCPNotifications(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent MCP notifications", "err", err)
+		}
+		if err := h.DeliverHostedApprovalWatches(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("hosted approval notices", "err", err)
+		}
+		if _, err := h.DeliverInputs(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("human input delivery", "err", err)
+		}
+		if _, err := h.DeliverHandoffs(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent handoff delivery", "err", err)
+		}
+		if _, err := h.DeliverPlatformEvents(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent platform event delivery", "err", err)
+		}
+		if now := h.now(); !now.Before(nextSweep) {
+			nextSweep = now.Add(time.Minute)
+			if h.WorkQueues != nil {
+				if err := h.WorkQueues.SweepAgentQueueCalls(ctx, now); err != nil && ctx.Err() == nil && h.Log != nil {
+					h.Log.Warn("agent queue cleanup", "err", err)
+				}
+			}
+			if h.EventSubscriptions != nil {
+				if err := h.EventSubscriptions.SweepAgentEvents(ctx, now); err != nil && ctx.Err() == nil && h.Log != nil {
+					h.Log.Warn("agent event subscriptions sweep", "err", err)
+				}
+			}
+			if memory != nil {
+				if err := memory.SweepAgentMemories(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+					h.Log.Warn("agent memory sweep", "err", err)
+				}
+			}
+		}
 	}
 }
 
@@ -316,8 +342,7 @@ func (h *Handler) deliverRunEnd(ctx context.Context, end agentstore.RunCallbackE
 			inv.CallID = &end.Callback.ProviderCallID
 		}
 		post := runEndPost(grant, inv, end)
-		_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
-			callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+		err = h.appendToolReply(ctx, grant, toolRun, end.Callback.ToolCallID, post)
 		// A conflict is another message under the call's ID: the call is
 		// already answered.
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
@@ -329,8 +354,9 @@ func (h *Handler) deliverRunEnd(ctx context.Context, end agentstore.RunCallbackE
 
 // threadReceives reports whether a run's end may still reach its thread.
 func (h *Handler) threadReceives(ctx context.Context, grant CallbackToken) (bool, error) {
-	if h.AgentsEnabled == nil || !h.AgentsEnabled(ctx, grant.AccountID) {
-		return false, nil
+	enabled, err := h.checkAgentsEnabled(ctx, grant.AccountID)
+	if err != nil || !enabled {
+		return false, err
 	}
 	return h.threadExists(ctx, grant)
 }

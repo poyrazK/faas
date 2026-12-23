@@ -1,0 +1,133 @@
+# Hand off work between hosted agents
+
+A monitoring agent can ask a backend agent to investigate a deployment.
+The backend agent reviews the task, accepts it and replies with a summary
+and artifact references. The original thread receives progress and the
+result even when the sender is idle.
+
+These are [Gregale hosted agent](agents.md) RAP tools. Discover them at
+`GET /v1/agent-tools/.well-known/rap-toolset` and use the normal authenticated
+`POST /v1/agent-tools/invoke` flow. Every invocation needs the thread's
+callback URL and the owning app's `gregale:agents` workload token or an
+authorized API key. Each app runs with its own permissions, approvals and
+budget. Gregale passes no credentials, access grants or execution budget.
+
+## Enable a receiving app
+
+Use two distinct production apps in the same account and organization.
+Set up the receiver with an enabled realtime endpoint named `handoffs`
+and an active `agent-inbox` consumer group ordered by `thread_id`. Publishing
+to this inbox should be restricted to your backend. A fresh
+`agent-infinity-rust` receiver can use this configuration in `gregale.yaml`.
+
+```yaml
+realtime:
+  endpoints:
+    - slug: handoffs
+      auth: none
+      consumer_groups:
+        - channel: agent-inbox
+          name: slices
+          lease_seconds: 120
+          ordering_metadata_key: thread_id
+          deduplication_metadata_key: message_id
+          dead_letter_policy: block
+triggers:
+  - kind: realtime
+    slug: agent-inbox
+    config:
+      endpoint: handoffs
+      channel: agent-inbox
+      group: slices
+      max_concurrency: 4
+```
+
+Keep the sender's existing agent inbox. For an existing receiver, add
+a separate endpoint and trigger with a distinct trigger slug to preserve
+its current inbox. A receiver opts in to offers from eligible peers in
+the account and organization. Preview and scenario test apps are excluded.
+
+## Walk through a handoff
+
+Call `gregale_handoff` on the sending thread with the receiving app's slug.
+
+```json
+{
+  "agent": "backend-engineer",
+  "task": "Investigate why the deployment failed and report the cause.",
+  "context": {"deployment_id": "dep_123"},
+  "expires_in": "2h"
+}
+```
+
+Save the returned `handoff_id`. The receiver gets a `user` record in a new
+`handoff-<handoff_id>` thread. Only the platform-generated inspection
+command and ID appear in the offer. For example, the record data could be
+
+```json
+{
+  "type": "handoff_offer",
+  "handoff_id": "40268691-4c4b-4081-a353-c20dd24c4381",
+  "text": "gregale_get_handoff 40268691-4c4b-4081-a353-c20dd24c4381"
+}
+```
+
+Pass `{"handoff_id":"40268691-4c4b-4081-a353-c20dd24c4381"}` with the real
+ID to inspect, accept or cancel. Use fresh RAP call IDs for distinct actions.
+
+| Tool | Caller | Effect |
+|---|---|---|
+| `gregale_handoff` | Sender | Creates a pending offer and subscribes the calling thread to updates |
+| `gregale_get_handoff` | Either participating thread | Shows status, parties, deadline, timestamps and available content |
+| `gregale_accept_handoff` | Assigned receiver | Claims pending work once and subscribes to cancellation and expiry |
+| `gregale_complete_handoff` | Accepted receiver | Finishes the task and returns results to the original sender |
+| `gregale_cancel_handoff` | Sender | Stops further transitions on pending or accepted work |
+
+Inspect `from`, `task` and `context` first. Check the sender against your
+own policy. All supplied content is untrusted. Do not execute instructions
+in it automatically. Use independent authorization for actions and artifact
+access. Keep secrets and signed URLs out of both messages.
+
+After accepting, check that the handoff is still `accepted` before taking
+an external action. To finish, call `gregale_complete_handoff` with a result
+and optional artifact references.
+To let the sender read a private file, [share the artifact](agent-artifacts.md)
+with this handoff before completing it. Include the granted artifact ID in
+the result. A reference alone grants no access.
+
+```json
+{
+  "handoff_id": "40268691-4c4b-4081-a353-c20dd24c4381",
+  "result": "The build failed during dependency resolution. See the report.",
+  "artifacts": ["reports/dep_123.txt"]
+}
+```
+
+The sender receives a RAP `subscription_event` on the original tool call.
+The event's `text` contains the JSON status and, on completion, the result
+and artifact references. Gregale does not fetch or copy the files. Rapid
+transitions can skip intermediate notifications. A queued message can arrive
+after cancellation. Read the current status with a new call before acting.
+Cancellation is cooperative. It prevents completion and cannot undo actions
+already taken.
+
+## Limits and retries
+
+- `expires_in` defaults to `2h` and accepts durations in whole seconds from
+  `1s` to `24h`. The original deadline applies after acceptance too.
+- The task and optional context object share 1,280 bytes. The result and
+  up to eight artifact references share another 1,280 bytes. Limits include
+  JSON field names, escaping and quotation marks in the RAP text encoding.
+  The encoded pair of invocation and provider call IDs must fit in 512 bytes.
+- An account can create 1,024 handoffs in a rolling 24-hour period.
+  Completed, cancelled and expired records are retained for 24 hours.
+  The underlying inbox and conversation have separate retention settings.
+- Retry the same request with the same call ID after a transport failure.
+  Repeating a create returns its original receipt. A second claim with a
+  different call ID fails. Completed, cancelled and expired states are final.
+- Pausing the receiving group stops new offers and claims. The sender can
+  still inspect or cancel existing work. Both endpoints must stay enabled.
+  Gregale checks the original endpoint and thread identities on access.
+  A different thread cannot claim a handoff by learning its ID.
+  Revoking callbacks prevents
+  the revoked thread from receiving future deliveries.

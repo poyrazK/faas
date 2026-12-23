@@ -7,6 +7,7 @@ package main
 // its command asked.
 
 import (
+	"syscall"
 	"testing"
 	"testing/fstest"
 )
@@ -32,12 +33,12 @@ func TestDecideModeSandbox(t *testing.T) {
 func TestSandboxReaperHandsOutExits(t *testing.T) {
 	r := &sandboxReaper{waiters: map[int]chan sandboxExit{}, early: map[int]sandboxExit{}, wake: make(chan struct{}, 1)}
 	waiting := r.wait(10)
-	r.deliver(10, sandboxExit{code: 3})
-	if got := <-waiting; got.code != 3 {
+	r.deliver(10, exitFromStatus(3<<8, &syscall.Rusage{Maxrss: 12}))
+	if got := <-waiting; got.code != 3 || got.usage == nil || got.usage.PeakMemoryBytes != 12*1024 {
 		t.Fatalf("a waiting command got %+v", got)
 	}
-	r.deliver(11, sandboxExit{signal: 9, code: 137})
-	if got := <-r.wait(11); got.signal != 9 {
+	r.deliver(11, exitFromStatus(9, &syscall.Rusage{Maxrss: 42}))
+	if got := <-r.wait(11); got.signal != 9 || got.usage == nil || got.usage.PeakMemoryBytes != 42*1024 {
 		t.Fatalf("an exit before its wait got %+v", got)
 	}
 	for pid := 100; pid < 100+maxEarlyExits+10; pid++ {

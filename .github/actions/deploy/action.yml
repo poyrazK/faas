@@ -87,7 +87,7 @@ inputs:
 
 outputs:
   deployment-id:
-    description: "The new deployment id (32-char hex)"
+    description: "The new deployment id (a UUID)"
     value: ${{ steps.deploy.outputs.deployment-id }}
   app-slug:
     description: "Echo of the input app slug"

@@ -26,6 +26,10 @@ export type PutMCPListingRequest = {
    */
   show_usage?: boolean;
   /**
+   * Show availability, errors and latency from real calls on the page (needs the server status release to turn on).
+   */
+  show_status?: boolean;
+  /**
    * The live server's format-2 MCP catalog contract, at most 1,000,000 bytes. Production deploys are then held to it. Without it a republish keeps the contract production deploys are held to now, and its probe_secret, unless drop_contract is set.
    */
   contract?: Record<string, any>;

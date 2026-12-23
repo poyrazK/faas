@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "version": 1,
   "comment": "Tier 3 (issue #197 B3.5 + B3.6). The FROM line in each Dockerfile below this lock is digest-pinned; this lock is the source of truth. `make images-lock-update` resolves the current registry digest and updates BOTH the lock and the FROM line. CI runs `make images-lock-check` to fail any PR that drifts (either a Dockerfile with a non-digest-pinned FROM, or a Dockerfile whose FROM line doesn't match the lock's `pinned_in_dockerfile` field). The PLACEHOLDER digests below fail the check by design \u2014 the operator runs `make images-lock-update` once at PR-merge time, before this file is squashed into main. `scratch` is the canonical empty image and is exempt from the lock (audit_dockerfile_froms.py whitelists it).",
-  "generated_at": "2026-10-30T13:10:50Z",
+  "generated_at": "2026-12-19T20:42:14Z",
   "generated_by": "make images-lock-update",
   "pinned": [
     {
@@ -12,8 +12,8 @@
       "resolved_repo": "mirror.gcr.io/library/node",
       "resolved_tag": "22-alpine",
       "platform": "linux/amd64",
-      "digest": "sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c"
+      "digest": "sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975"
     },
     {
       "dockerfile": "examples/sandbox-dev/e2b.Dockerfile",
@@ -22,8 +22,8 @@
       "resolved_repo": "mirror.gcr.io/library/node",
       "resolved_tag": "22-alpine",
       "platform": "linux/amd64",
-      "digest": "sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c"
+      "digest": "sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975"
     },
     {
       "dockerfile": "examples/sandbox-services/e2b.Dockerfile",
@@ -32,52 +32,52 @@
       "resolved_repo": "mirror.gcr.io/library/node",
       "resolved_tag": "22-alpine",
       "platform": "linux/amd64",
-      "digest": "sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c"
+      "digest": "sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975"
     },
     {
       "dockerfile": "images/builder-base.Dockerfile",
       "instruction": "FROM",
-      "alias": "mirror.gcr.io/library/alpine:3.22",
+      "alias": "mirror.gcr.io/library/alpine:3.23",
       "resolved_repo": "mirror.gcr.io/library/alpine",
-      "resolved_tag": "3.22",
+      "resolved_tag": "3.23",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/alpine:3.22@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f"
+      "digest": "sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
     },
     {
       "dockerfile": "images/builder-base.Dockerfile",
       "instruction": "FROM",
-      "alias": "mirror.gcr.io/library/golang:1.26.11",
+      "alias": "mirror.gcr.io/library/golang:1.26.12",
       "resolved_repo": "mirror.gcr.io/library/golang",
-      "resolved_tag": "1.26.11",
+      "resolved_tag": "1.26.12",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93",
-      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS guest-init-build"
+      "digest": "sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3",
+      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS guest-init-build"
     },
     {
       "dockerfile": "images/builder-base.Dockerfile",
       "instruction": "FROM",
-      "alias": "mirror.gcr.io/library/golang:1.26.11",
+      "alias": "mirror.gcr.io/library/golang:1.26.12",
       "resolved_repo": "mirror.gcr.io/library/golang",
-      "resolved_tag": "1.26.11",
+      "resolved_tag": "1.26.12",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93",
-      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS buildkit-client-build"
+      "digest": "sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3",
+      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS buildkit-client-build"
     },
     {
       "dockerfile": "images/builder-base.Dockerfile",
       "instruction": "FROM",
-      "alias": "mirror.gcr.io/library/golang:1.26.11",
+      "alias": "mirror.gcr.io/library/golang:1.26.12",
       "resolved_repo": "mirror.gcr.io/library/golang",
-      "resolved_tag": "1.26.11",
+      "resolved_tag": "1.26.12",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93",
-      "pinned_in_dockerfile": "FROM --platform=$TARGETPLATFORM mirror.gcr.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS runc-build"
+      "digest": "sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3",
+      "pinned_in_dockerfile": "FROM --platform=$TARGETPLATFORM mirror.gcr.io/library/golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS runc-build"
     },
     {
       "dockerfile": "images/base-debian-parent.Dockerfile",
@@ -86,8 +86,8 @@
       "resolved_repo": "mirror.gcr.io/library/debian",
       "resolved_tag": "13-slim",
       "platform": "linux/amd64",
-      "digest": "sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/debian:13-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392"
+      "digest": "sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/debian:13-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea"
     },
     {
       "dockerfile": "images/base-minimal.Dockerfile",
@@ -97,8 +97,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS busybox"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS busybox"
     },
     {
       "dockerfile": "images/base-minimal.Dockerfile",
@@ -107,8 +107,8 @@
       "resolved_repo": "mirror.gcr.io/library/debian",
       "resolved_tag": "13-slim",
       "platform": "linux/amd64",
-      "digest": "sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/debian:13-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392 AS build"
+      "digest": "sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/debian:13-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS build"
     },
     {
       "dockerfile": "images/runner-node22.Dockerfile",
@@ -117,8 +117,8 @@
       "resolved_repo": "mirror.gcr.io/library/node",
       "resolved_tag": "22-alpine",
       "platform": "linux/amd64",
-      "digest": "sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c"
+      "digest": "sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975"
     },
     {
       "dockerfile": "images/runner-python312.Dockerfile",
@@ -127,8 +127,8 @@
       "resolved_repo": "mirror.gcr.io/library/python",
       "resolved_tag": "3.12-slim-trixie",
       "platform": "linux/amd64",
-      "digest": "sha256:05a994d2344eb364cc186910f4fc8786a38215f39f00d0acc25bff33a08f4177",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/python:3.12-slim-trixie@sha256:05a994d2344eb364cc186910f4fc8786a38215f39f00d0acc25bff33a08f4177"
+      "digest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/python:3.12-slim-trixie@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd"
     },
     {
       "dockerfile": "images/runner-go124.Dockerfile",
@@ -137,8 +137,8 @@
       "resolved_repo": "cgr.dev/chainguard/bash",
       "resolved_tag": "latest",
       "platform": "linux/amd64",
-      "digest": "sha256:e5528d697cd5fef7f52837bdc573fd4469782064fe19327bd9e83402eb0d7b0d",
-      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/bash:latest@sha256:e5528d697cd5fef7f52837bdc573fd4469782064fe19327bd9e83402eb0d7b0d"
+      "digest": "sha256:dba9a320d730c0f71d2827ed1c4540ff91261dff520f51880eb6c4bf6dc602db",
+      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/bash:latest@sha256:dba9a320d730c0f71d2827ed1c4540ff91261dff520f51880eb6c4bf6dc602db"
     },
     {
       "dockerfile": "images/runner-go124-alpine.Dockerfile",
@@ -157,8 +157,8 @@
       "resolved_repo": "mirror.gcr.io/library/node",
       "resolved_tag": "24-trixie-slim",
       "platform": "linux/amd64",
-      "digest": "sha256:60587baa7c895cf438d44f691e4ac8248b36c13b26be77332f874bebb3a64201",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:24-trixie-slim@sha256:60587baa7c895cf438d44f691e4ac8248b36c13b26be77332f874bebb3a64201"
+      "digest": "sha256:b44e0a7ec392495ac86efbc9de372f1924e45c4921257ff8692af039930cd2bb",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:24-trixie-slim@sha256:b44e0a7ec392495ac86efbc9de372f1924e45c4921257ff8692af039930cd2bb"
     },
     {
       "dockerfile": "images/runner-python313.Dockerfile",
@@ -167,8 +167,8 @@
       "resolved_repo": "cgr.dev/chainguard/wolfi-base",
       "resolved_tag": "latest",
       "platform": "linux/amd64",
-      "digest": "sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4",
-      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/wolfi-base:latest@sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4"
+      "digest": "sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6",
+      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/wolfi-base:latest@sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6"
     },
     {
       "dockerfile": "images/execution-python-data-v1.Dockerfile",
@@ -177,29 +177,29 @@
       "resolved_repo": "cgr.dev/chainguard/wolfi-base",
       "resolved_tag": "latest",
       "platform": "linux/amd64",
-      "digest": "sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4",
-      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/wolfi-base:latest@sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4"
+      "digest": "sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6",
+      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/wolfi-base:latest@sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6"
     },
     {
       "dockerfile": "images/builder-base.Dockerfile",
       "instruction": "FROM",
-      "alias": "mirror.gcr.io/library/golang:1.26.11",
+      "alias": "mirror.gcr.io/library/golang:1.26.12",
       "resolved_repo": "mirror.gcr.io/library/golang",
-      "resolved_tag": "1.26.11",
+      "resolved_tag": "1.26.12",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93",
-      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS railpack-build"
+      "digest": "sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3",
+      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS railpack-build"
     },
     {
       "dockerfile": "images/ci-runner.Dockerfile",
       "instruction": "FROM",
-      "alias": "public.ecr.aws/docker/library/golang:1.26.11",
+      "alias": "public.ecr.aws/docker/library/golang:1.26.12",
       "resolved_repo": "public.ecr.aws/docker/library/golang",
-      "resolved_tag": "1.26.11",
+      "resolved_tag": "1.26.12",
       "platform": "linux/amd64",
-      "digest": "sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93",
-      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS build",
+      "digest": "sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3",
+      "pinned_in_dockerfile": "FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS build",
       "multi_arch": true
     },
     {
@@ -209,8 +209,8 @@
       "resolved_repo": "public.ecr.aws/docker/library/debian",
       "resolved_tag": "12-slim",
       "platform": "linux/amd64",
-      "digest": "sha256:a3bba7dc7dbcc1f37c2856c51fc9a7fac96608f50cb87b1b4e4d8b8c85ae988e",
-      "pinned_in_dockerfile": "FROM public.ecr.aws/docker/library/debian:12-slim@sha256:a3bba7dc7dbcc1f37c2856c51fc9a7fac96608f50cb87b1b4e4d8b8c85ae988e"
+      "digest": "sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b",
+      "pinned_in_dockerfile": "FROM public.ecr.aws/docker/library/debian:12-slim@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b"
     },
     {
       "dockerfile": "images/data-repair-postgres16.Dockerfile",
@@ -219,8 +219,8 @@
       "resolved_repo": "docker.io/library/postgres",
       "resolved_tag": "16",
       "platform": "linux/amd64",
-      "digest": "sha256:b95b87e93ceb7594715d5c71fb6e09f6fc878851ab537735d617325eb9ba8b1b",
-      "pinned_in_dockerfile": "FROM postgres:16@sha256:b95b87e93ceb7594715d5c71fb6e09f6fc878851ab537735d617325eb9ba8b1b"
+      "digest": "sha256:73e58c1416f6a41db12def341b6ae0b2da6f279e7a8474c866ea7f81c5634986",
+      "pinned_in_dockerfile": "FROM postgres:16@sha256:73e58c1416f6a41db12def341b6ae0b2da6f279e7a8474c866ea7f81c5634986"
     },
     {
       "dockerfile": "images/base-minimal.Dockerfile",
@@ -230,8 +230,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools"
     },
     {
       "dockerfile": "images/runner-go124.Dockerfile",
@@ -241,8 +241,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools"
     },
     {
       "dockerfile": "images/runner-go124-alpine.Dockerfile",
@@ -252,8 +252,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools"
     },
     {
       "dockerfile": "images/runner-node22.Dockerfile",
@@ -263,8 +263,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools"
     },
     {
       "dockerfile": "images/runner-node24.Dockerfile",
@@ -274,8 +274,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools"
     },
     {
       "dockerfile": "images/runner-python312.Dockerfile",
@@ -285,8 +285,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools"
     },
     {
       "dockerfile": "images/runner-python313.Dockerfile",
@@ -296,8 +296,8 @@
       "resolved_tag": "1.37.0-musl",
       "platform": "linux/amd64",
       "multi_arch": true,
-      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+      "digest": "sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools"
     },
     {
       "dockerfile": "images/sandbox-code-interpreter.Dockerfile",
@@ -306,8 +306,8 @@
       "resolved_repo": "cgr.dev/chainguard/wolfi-base",
       "resolved_tag": "latest",
       "platform": "linux/amd64",
-      "digest": "sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4",
-      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/wolfi-base:latest@sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4"
+      "digest": "sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6",
+      "pinned_in_dockerfile": "FROM cgr.dev/chainguard/wolfi-base:latest@sha256:1b4dfd90f611a62cff61d230aa6d9ced17626bae9f3364ea9eacd68768cd5ec6"
     },
     {
       "dockerfile": "images/sandbox-ubuntu.Dockerfile",
@@ -316,8 +316,8 @@
       "resolved_repo": "mirror.gcr.io/library/node",
       "resolved_tag": "22-bookworm-slim",
       "platform": "linux/amd64",
-      "digest": "sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-bookworm-slim@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851 AS node"
+      "digest": "sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-bookworm-slim@sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6 AS node"
     },
     {
       "dockerfile": "images/sandbox-ubuntu.Dockerfile",
@@ -326,8 +326,8 @@
       "resolved_repo": "mirror.gcr.io/library/ubuntu",
       "resolved_tag": "24.04",
       "platform": "linux/amd64",
-      "digest": "sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a"
+      "digest": "sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a"
     },
     {
       "dockerfile": "images/sandbox-desktop.Dockerfile",
@@ -336,8 +336,8 @@
       "resolved_repo": "mirror.gcr.io/library/debian",
       "resolved_tag": "13-slim",
       "platform": "linux/amd64",
-      "digest": "sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392",
-      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/debian:13-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392"
+      "digest": "sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/debian:13-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea"
     }
   ]
 }

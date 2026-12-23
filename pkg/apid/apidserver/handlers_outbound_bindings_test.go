@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -237,12 +237,12 @@ func TestOutboundRunsGrantLifecycle(t *testing.T) {
 
 func TestOutboundCustomerCredentialLifecycle(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := (*apidserver.OutboundCredentialRecipient)
-	(*apidserver.OutboundCredentialRecipient) = func() *age.X25519Recipient { return identity.Recipient() }
+	(*apidserver.OutboundCredentialRecipient) = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { (*apidserver.OutboundCredentialRecipient) = previous })
 	id := uuid.NewString()
 	(*e.Store()).SeedOutboundIntegrationOffer(state.OutboundIntegrationOffer{
@@ -274,6 +274,15 @@ func TestOutboundCustomerCredentialLifecycle(t *testing.T) {
 	operatorWrite := e.Do(t, http.MethodPut, "/v1/outbound/integrations/"+operatorID+"/credential",
 		api.PutOutboundCredentialRequest{Authorization: "Bearer sk_override"}, nil)
 	apidserver.AssertProblem(t, operatorWrite, http.StatusNotFound, api.CodeNotFound)
+	conditional := map[string]string{"If-None-Match": "*"}
+	first := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: "Bearer first"}, conditional)
+	if first.Code != http.StatusNoContent {
+		t.Fatalf("conditional create: %d %s", first.Code, first.Body.String())
+	}
+	second := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: "Bearer second"}, conditional)
+	apidserver.AssertProblem(t, second, http.StatusPreconditionFailed, "outbound_credential_exists")
+	invalid := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: "Bearer ignored"}, map[string]string{"If-None-Match": "unsupported"})
+	apidserver.AssertProblem(t, invalid, http.StatusBadRequest, api.CodeValidation)
 	for _, value := range []string{"Bearer sk_first", "Bearer sk_rotated"} {
 		response := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: value}, nil)
 		if response.Code != http.StatusNoContent || strings.Contains(response.Body.String(), value) {

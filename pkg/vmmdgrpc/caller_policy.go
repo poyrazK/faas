@@ -53,6 +53,7 @@ var callerClasses = map[string]vmmdCaller{
 // them apart until daemons get distinct uids (H45).
 var vmmdCallerPolicy = map[string]vmmdCaller{
 	vmmdpb.Vmmd_CaptureExecutionTemplate_FullMethodName:                callerSchedd,
+	vmmdpb.Vmmd_DescribeExecutionBase_FullMethodName:                   callerSchedd,
 	vmmdpb.Vmmd_MountParentExt4ReadOnly_FullMethodName:                 callerSchedd | callerImaged,
 	vmmdpb.Vmmd_MaterializeParentExt4_FullMethodName:                   callerSchedd | callerImaged,
 	vmmdpb.Vmmd_MaterializeVerifiedParentExt4_FullMethodName:           callerSchedd | callerImaged,

@@ -135,7 +135,7 @@ func IsOrganizationEvent(eventType string) bool {
 // failure the publisher should retry with the same key returns a 503
 // problem; nothing is accepted then, and applying again is idempotent.
 func (s Service) ApplyEvent(ctx context.Context, acct state.Account, app state.App, eventType string, data json.RawMessage) *api.Problem {
-	if !IsOrganizationEvent(eventType) || acct.Plan.ConsumerKeysPerApp() <= 0 {
+	if !IsOrganizationEvent(eventType) || !acct.Plan.APIProductsAllowed() {
 		return nil
 	}
 	store, ok := s.store(nil)

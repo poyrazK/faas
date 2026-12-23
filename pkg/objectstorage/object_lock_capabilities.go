@@ -27,6 +27,14 @@ type ObjectLockConfig struct {
 // bucket of a creation-only backend: the provider cannot add it later.
 var ErrObjectLockRequiresNewBucket = errors.New("object lock can only be enabled when the bucket is created")
 
+// ErrVersioningUnavailable refuses a bucket created with versioning in a
+// region that has no always-versioned backend (ADR-20261220081023).
+var ErrVersioningUnavailable = errors.New("object storage: the region has no versioned backend")
+
+// ErrVersioningPermanent refuses suspending versioning on a bucket of an
+// always-versioned backend (ADR-20261220081023).
+var ErrVersioningPermanent = errors.New("object storage: versioning cannot be suspended on this bucket")
+
 // ObjectLockBucketCreator creates a provider bucket with Object Lock enabled
 // in the creation request itself (ADR-20261119065000).
 type ObjectLockBucketCreator interface {

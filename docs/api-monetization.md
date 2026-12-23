@@ -1051,6 +1051,113 @@ agents connected to Gregale's MCP server can call
   units this month, most used first: the customers an upgrade prompt is
   about to reach.
 
+### Server status
+
+See how reliable and fast a sold MCP server is, from your consumers' real
+calls (Gregale sends no probes, so an idle server shows no calls):
+
+```bash
+gregale mcp server uptime get --app my-mcp             # the last 7 UTC days
+gregale mcp server uptime get --app my-mcp --days 30   # up to 90
+```
+
+`GET /v1/apps/my-mcp/mcp-status?days=30` returns the same as JSON, and
+agents can call `gregale_get_mcp_server_status`. `gregale mcp server stats`
+prints the 7-day line under its tables.
+
+- **Availability** is 100 × (1 − platform errors / counted calls): only
+  calls that failed before your server began to answer count against it.
+- **Errors** also count the 5xx your server returned.
+- **Refusals** the gateway authored (auth, limits, spend caps) are the
+  platform working: they are left out of counted calls.
+- **Latency** (p50, p95) covers calls your server answered.
+- A day with fewer than 20 counted calls shows "not enough calls".
+- Hours that overlap a maintenance window (`gregale alert maintenance
+  create --app my-mcp ...`, any scope) are shown as maintenance and left
+  out of availability; their calls still count toward errors and latency.
+  The public status block shows them too.
+
+### Consumer email
+
+Gregale can email your server's consumers for you. It is off by default;
+turn it on once sign-up is set up:
+
+```
+gregale mcp server email set --app my-mcp on
+gregale mcp server email get --app my-mcp
+```
+
+(`PUT /v1/apps/my-mcp/consumer-email` with `{"enabled": true}`.)
+
+- What is sent: when a production deploy goes live under a breaking-change
+  override (a tool changed incompatibly or was removed), each consumer gets
+  an email naming the tools, with a link to your listing's changelog.
+  Changes released before you turned email on are never sent.
+- Only trusted addresses are mailed: an OAuth sign-in through Google or
+  Apple (your JWT rule verifying with that provider's own keys) whose token
+  marks the email verified (`email_verified`). Addresses from your own
+  identity provider, or typed into the sign-up form, are never mailed.
+- Every email has a one-click unsubscribe link. It stops email from your
+  server to that consumer only, and changes nothing else.
+- At most 1,000 emails a day per server, and at most one a day to each
+  consumer. Your webhooks (`mcp.contract.changed`) still fire.
+
+### Consumer teams
+
+A company can buy one subscription and share it with its people. The team
+is still one consumer: one plan, one bill, one Stripe customer and one pool
+of usage. Teams are in preview behind a platform flag.
+
+Allow teams on a plan by giving it more than one seat (at most 100):
+
+```
+gregale api consumer plan-update my-api --plan team --members 10
+```
+
+Active and invited members count against the seats. A plan change that would
+leave a team with more members than the new plan allows is refused until an
+admin removes some.
+
+Members manage the team with their consumer key (`GREGALE_CONSUMER_KEY`), on
+the hosted team page linked from the key page, or through
+`/v1/consumer-team/APP/…`:
+
+```
+gregale mcp server team invite --app my-api ada@example.com --role admin
+gregale mcp server team list --app my-api
+gregale mcp server team cap --app my-api MEMBER_ID 5000
+gregale mcp server team usage --app my-api --months 3
+gregale mcp server team remove --app my-api MEMBER_ID
+```
+
+- **Roles.** The owner pays and changes the plan, and is the only one who can
+  transfer ownership. Admins invite, remove, cap members and change roles
+  below owner. Members use their own keys.
+- **Joining.** An invite is valid for 7 days, and a team sends at most 20
+  invites an hour. The invite answer always carries the join URL. When
+  [consumer email](#consumer-email) is on, Gregale also emails it
+  (`emailed: true`). On a key API the join page shows the new member's first
+  key once. On an OAuth server the invitee connects the server in their MCP
+  client: they join when their sign-in's verified email matches the invite.
+  Someone who already pays for their own subscription to your API is not
+  moved into a team until they cancel it.
+- **Shared pool.** The plan's caps apply to the whole team. An admin can cap
+  one member's monthly units; a member over their cap gets
+  `429 consumer_member_limit_exceeded` while the rest of the team keeps
+  working. Only owners and admins are offered upgrade links.
+- **Removing.** Removing a member revokes their keys and unlinks their
+  OAuth sign-in in the same step; the gateway stops accepting them within
+  about 15 seconds.
+- **Usage.** Each call is attributed to the member who made it.
+  `consumer.usage_threshold` carries the `member_id` whose call crossed the
+  threshold.
+- **Webhooks.** `consumer.member_joined` and `consumer.member_removed` carry
+  the consumer, its `external_ref`, the member, their email and role.
+
+The invite email has no unsubscribe link: it is a one-time message someone
+on the team asked to send, and it does not count against the server's daily
+email limit.
+
 ### MCP listing
 
 Give a sold MCP server a public page that people and agents can find and
@@ -1078,7 +1185,11 @@ and shows:
   with their current prices, and a sign-up link while sign-up is open;
 - one-click install links for Cursor and VS Code, and a client
   configuration to paste into other MCP clients;
-- with `--show-usage`, the number of open customers.
+- with `--show-usage`, the number of open customers;
+- with `--show-status`, the [server status](#server-status) of the last
+  30 days (availability, errors, p50/p95 latency), a 90-day daily strip
+  and any open readiness incident. Percentages only: call counts stay
+  private. It needs the server status release.
 
 The page serves only while the app takes sign-ups. Its JSON is at
 `GET /v1/consumer-signup/my-mcp/listing`, which needs no credential. The
@@ -1319,6 +1430,8 @@ welcome mail or update your CRM:
 - `consumer.plan_changed`: a customer switched plans themselves, from and to
   which plan, and from when.
 - `consumer.closed`: a customer closed their account themselves.
+- `consumer.member_joined`, `consumer.member_removed`: someone joined a
+  customer's team or was removed from it (see [Consumer teams](#consumer-teams)).
 
 Changes you make yourself do not send these events.
 `mcp.contract.changed` (see [MCP tool contract](#mcp-tool-contract)) does
@@ -1437,10 +1550,98 @@ gregale platform-tenants plan-history --id TENANT_ID
   card from the same minute.
 - **Fees.** `--base-fee-millicents`, `--minimum-millicents` and
   `--prorate-monthly-fees` set the plan card's monthly fees.
+- **AI limits and markup.** `--ai-daily-tokens` and `--ai-daily-cost-millicents`
+  cap each customer on the plan per UTC day in every
+  [AI gateway](ai-gateway-customer-spend.md) integration of your account.
+  `--ai-markup-basis-points` bills their AI use at cost plus that markup
+  (USD request plans). Pass `none` to clear one.
 - **Changing a plan.** `plan-update` changes the plan for future assignments.
   Customers already on it keep their price until you run `set-plan` again.
+  AI daily limits are the exception: they apply to every customer on the plan
+  at once.
 - **Limits.** An account keeps up to 100 tenant plans. A plan's currency must
   match the tenant's existing cards.
+- **Self-serve.** `--self-serve-rank N` (1-20, higher is bigger) offers the
+  plan to customers that change their own plan, through a tenant token or a
+  hosted page link; `none` withdraws it. Upgrades apply now, downgrades next
+  UTC month. See
+  [Let downstream customers change their own plan](platform-tenants.md#let-downstream-customers-change-their-own-plan).
+
+### Plan features
+
+Say what each tenant plan includes. Name your features, list them on plans,
+and say which paths of an app need them:
+
+```bash
+gregale api tenant feature create --feature exports --name "CSV exports"
+gregale api tenant plan update --plan growth --features exports
+gregale api tenant plan update --plan starter --features none
+gregale api tenant route create --app my-api --path '/exports/**' --feature exports
+```
+
+A customer whose plan lacks the feature gets this before the request reaches
+your app. It is not billed and uses no plan or budget units:
+
+```json
+{"status": 403, "code": "tenant_feature_not_included", "feature": "exports",
+ "detail": "the customer's plan does not include \"exports\"",
+ "upgrade_url": "https://…/v1/platform-tenant-upgrade?token=…"}
+```
+
+`upgrade_url` is there only when the customer can move itself to a bigger plan
+that includes the feature.
+
+- **Not authentication.** A request without a verified customer is not
+  refused. Turn on `platform_tenant_required` if every request needs one.
+- **Matching.** Every route that covers a request must be satisfied. Paths
+  match like edge rule gates: before and after a rewrite, normalized, and
+  without regard to case. `GET` also covers `HEAD`. A pull request preview
+  also follows its production app's routes.
+- **Browsers on another origin.** On a customer's own hostname, a CORS
+  preflight to a refused route is refused too, so the page sees a CORS error.
+  Add a CORS edge rule for the path to let the page read the refusal.
+- **What your app sees.** Requests of a verified customer carry
+  `X-Faas-Platform-Tenant-Features`: `exports,sso`, `*` for every feature, or
+  `-` for none. Clients cannot set it. It is absent when the features could
+  not be read, so treat a missing header as "no". Asynchronous runs carry it
+  too; calls between your own apps do not.
+- **Ask in code.** `tenantHasFeature(request, 'exports')` in Node,
+  `tenant_has_feature(request, "exports")` in Python and
+  `faas.TenantHasFeature(r, "exports")` in Go read that header, for example to
+  hide a button. They answer "no" when it is missing.
+- **Asynchronous requests** are checked when they are accepted, not when they
+  run. WebSockets and streams are checked when they open. Calls between your
+  own apps are not checked.
+- **Timing.** New routes, plan edits and revoked grants take up to 30 seconds
+  to reach every gateway. An upgrade unlocks within 5 seconds of taking effect.
+- **Outages.** If features cannot be read, the gateway uses the last answer
+  for up to 10 minutes, then answers `503 tenant_features_unavailable` on
+  routes that need a feature. A gateway that has no list of an app's feature
+  routes, for example just after a restart, answers it on every route of that
+  app for verified customers until a read succeeds.
+- **Before you rely on it.** Keep your own checks until you have seen a
+  refusal: enforcement starts once every gateway runs a version that has it.
+
+- **On a plan.** `--features` takes a comma-separated list, `none`, or `any`.
+  A plan you never gave a list is `any`: its customers have every feature, and
+  so do customers without a plan. `route create` names those plans.
+- **Plan edits** apply to every customer on the plan. When a customer
+  changes plan, its features change when the new plan takes effect.
+- **One customer.** `gregale api tenant feature grant --id TENANT_ID --feature
+  exports --expires 2027-01-31T00:00:00Z` gives a feature outside the plan.
+  Leave out `--expires` for a grant that does not end. It outlives plan
+  changes; `feature revoke` removes it.
+- **What a customer has.** `gregale api tenant feature get --id TENANT_ID`
+  lists each feature, whether the customer has it, and why. The customer reads
+  its own with a tenant token that has `platform_tenant:plan:read`:
+  `GET /v1/platform-tenant-self/features` lists what it has and what a plan it
+  can pick would add. The hosted upgrade page names each plan's features.
+- **Deleting.** A feature that a plan or route uses cannot be deleted
+  (`409 platform_tenant_feature_in_use`). A deleted app keeps its routes until
+  it is purged.
+- **Limits.** 50 features per account and 100 feature routes per app.
+
+See [ADR-20261221215854](adr/20261221215854-tenant-plan-features.md).
 
 ## Company apps
 

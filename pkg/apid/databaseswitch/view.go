@@ -7,11 +7,25 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// PublicPhase distinguishes a committed binding move from verified service.
+// A health failure must never suggest that compensation restored the source.
+func PublicPhase(sw state.DatabaseSwitch) string {
+	switch sw.HealthStatus {
+	case "checking":
+		return "checking_health"
+	case "failed":
+		return "health_failed"
+	default:
+		return sw.Phase
+	}
+}
+
 // View renders a switch for the API. revision resolves a deployment ID to its
 // vN revision; nil leaves revisions out.
 func View(sw state.DatabaseSwitch, revision func(id string) int) api.DatabaseSwitch {
 	out := api.DatabaseSwitch{
-		ID: sw.ID, AppID: sw.AppID, Scope: sw.Scope, Phase: sw.Phase,
+		Verification: sw.Verification,
+		ID:           sw.ID, AppID: sw.AppID, Scope: sw.Scope, Phase: PublicPhase(sw), HealthStatus: sw.HealthStatus,
 		FromDeploymentID: sw.FromDeploymentID, TargetDeploymentID: sw.TargetDeploymentID,
 		UndoneDeploymentIDs: append([]string{}, sw.UndoneDeploymentIDs...), KeepsRelease: sw.KeepsRelease(),
 		SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID, TargetName: sw.TargetName,

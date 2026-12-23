@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -30,3 +31,11 @@ const (
 	SandboxOutcomeKeyRevoked     = agentstore.SandboxOutcomeKeyRevoked
 	SandboxOutcomeBudgetExceeded = agentstore.SandboxOutcomeBudgetExceeded
 )
+
+// CloseAccountSandboxesForTest is the operator route's handler.
+func (s *server) CloseAccountSandboxesForTest(w http.ResponseWriter, r *http.Request, operator state.Account) {
+	s.closeAccountSandboxes(w, r, operator)
+}
+
+// SandboxOutcomeOperatorClosed is the close outcome of an operator close.
+const SandboxOutcomeOperatorClosed = agentstore.SandboxOutcomeOperatorClosed

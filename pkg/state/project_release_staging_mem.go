@@ -35,6 +35,12 @@ func (m *MemStore) releaseStageSnapshotLocked(account, project, scope, source st
 	for _, dep := range m.deployments {
 		out.Deployments[stageCanonicalID(dep.ID)] = dep
 	}
+	out.Pending = map[string]bool{}
+	for _, app := range out.Apps {
+		if IsProductionScope(scope) && m.outsideProductionReleaseLocked(app.ID) {
+			out.Pending[app.ID] = true
+		}
+	}
 	out.Mirrors = map[string]bool{}
 	for _, rule := range m.mirrorRules {
 		out.Mirrors[stageCanonicalID(rule.MirrorDeploymentID)] = true
@@ -64,6 +70,7 @@ func (m *MemStore) StageProjectRelease(_ context.Context, account, project strin
 	if err != nil {
 		return api.ProjectReleaseStage{}, err
 	}
+	snapshot.Apps = snapshot.stagedApps(request.Manifest)
 	for _, app := range snapshot.Apps {
 		dep := snapshot.Deployments[request.Manifest.Deployments[app.Slug]]
 		if err := m.requireLayerArtifactsRetainedLocked(m.deploymentLayerKeysLocked(dep)); err != nil {

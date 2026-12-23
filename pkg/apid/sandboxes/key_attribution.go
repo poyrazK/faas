@@ -8,6 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // creatorKeyID is the stored API key making the request, recorded as a new
@@ -32,4 +33,13 @@ func (h *Handler) budgetGate(ctx context.Context, acct state.Account) *api.Probl
 		return nil
 	}
 	return h.BudgetExhausted(ctx, acct)
+}
+
+// creatorCaps returns the calling key's open-session caps
+// (ADR-20261213183141 §1–§2).
+func (h *Handler) creatorCaps(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem) {
+	if h.CreatorCaps == nil {
+		return agentstore.CreatorCaps{}, nil
+	}
+	return h.CreatorCaps(ctx, acct)
 }

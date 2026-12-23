@@ -14,7 +14,7 @@ export type FlagExperiment = {
   rule_id: string;
   control: string;
   metric_event: string;
-  metric_kind: 'conversion' | 'mean' | 'funnel' | 'retention' | 'ratio' | 'percentile';
+  metric_kind: 'conversion' | 'mean' | 'funnel' | 'retention' | 'ratio' | 'percentile' | 'ai_cost';
   unit: 'customer' | 'subject';
   allocation: 'fixed' | 'bandit';
   layer?: string;

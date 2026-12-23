@@ -35,7 +35,7 @@ Versions are tags on the public SDK repository, listed on
 builds resolve the same version.
 
 The SDK targets `go 1.23` (the floor of the daemon's own toolchain
-at the moment of extraction). The daemon's `go.mod` is `go 1.26.11`,
+at the moment of extraction). The daemon's `go.mod` is `go 1.26.12`,
 but the SDK stays on 1.23 so a customer pinned to an older Go
 toolchain can still consume it.
 
@@ -462,6 +462,14 @@ redirect hop, since `http.Client` calls the transport again for every hop.
 `faas.GregaleRequestDeadlineFromContext(ctx)` returns it; never edit its bytes.
 See [the deadline contract](../../docs/ops/traffic-total-deadline.md).
 
+The middleware also keeps the request's verified customer
+(`X-Faas-Platform-Tenant-Id`, which only Gregale can set). The transport then
+names that customer in `X-Gregale-AI-Customer` on AI gateway calls
+(`$GREGALE_OUTBOUND_URL/i/`, `/r/` and `/p/`), so their tokens and cost count
+toward the customer; a header you set wins. `faas.GregaleCustomerFromContext(ctx)`
+returns it. `faas.TenantHasFeature(r, "exports")` says whether that customer's
+plan includes a [feature](../../docs/api-monetization.md#plan-features).
+
 The middleware also captures `X-Faas-Deadline-Ms`, the time Gregale gives the
 request to run, and the transport sends the time still left on each managed
 call, so the service proxy ends a downstream call when the caller's request
@@ -538,6 +546,29 @@ c, err := faas.NewClient(baseURL, token,
     faas.WithLogger(slog.Default()),              // request/response logging (PR 4)
 )
 ```
+
+## Sandbox workspace sync
+
+`sandboxsync` keeps a local directory and a sandbox session's `/workspace`
+directory in step (ADR-20261218140941). Go 1.25 or later (it uses `os.Root`).
+
+```go
+c := sandboxsync.New("", "") // GREGALE_API_BASE, GREGALE_API_KEY
+res, err := c.Sync(ctx, sandboxID, "./repo", sandboxsync.Options{})
+if err == nil && !res.Applied {
+	// res.Conflicts: paths both sides changed; nothing was changed.
+}
+```
+
+It is two-way by default (`Direction`: both, push or pull), three-way
+against the base the last sync agreed on, kept in the same file the
+`gregale sandbox session sync` CLI keeps, so the two can take turns.
+`OnConflict` is fail (default), local, remote or keep-both; `DryRun`
+plans only. It skips `node_modules/` and the like, `.gitignore` /
+`.gregaleignore` patterns and `.git`, and sends whole files: the CLI adds
+chunked, resumable transfers, the git fast path and `--watch`.
+`internal/wsync` is a copy of the platform's `pkg/wsync`; rewrite it with
+`python3 scripts/sync_wsync_sdk.py`, never by hand.
 
 ## Local development
 

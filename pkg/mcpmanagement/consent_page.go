@@ -10,9 +10,8 @@ import (
 )
 
 // consentCapabilityChoices are the optional scopes chosen before sign-in.
-// Every permission on the Connect screen starts ticked; the person unticks
-// what they do not want (ADR-20261127160000 §6).
-const consentCapabilityChoices = `<fieldset><legend>With write access, also allow (optional)</legend><label><input type="checkbox" name="capability" value="env:write" checked> Changing non-secret configuration and restoring configuration revisions</label><br><label><input type="checkbox" name="capability" value="secrets:request" checked> Asking you to enter secrets on a Gregale page; the agent cannot read their values through Gregale, but code it deploys can</label><br><label><input type="checkbox" name="capability" value="storage:manage" checked> Creating object storage buckets and binding them to apps</label><br><label><input type="checkbox" name="capability" value="postgres:manage" checked> Creating managed PostgreSQL databases and binding them to apps (billed)</label></fieldset>`
+// GitHub management requires an explicit selection on the Connect screen.
+const consentCapabilityChoices = `<fieldset><legend>With write access, also allow (optional)</legend><label><input type="checkbox" name="capability" value="env:write" checked> Changing non-secret configuration and restoring configuration revisions</label><br><label><input type="checkbox" name="capability" value="secrets:request" checked> Asking you to enter secrets on a Gregale page; the agent cannot read their values through Gregale, but code it deploys can</label><br><label><input type="checkbox" name="capability" value="storage:manage" checked> Creating object storage buckets and binding them to apps</label><br><label><input type="checkbox" name="capability" value="postgres:manage" checked> Creating managed PostgreSQL databases and binding them to apps (billed)</label><br><label><input type="checkbox" name="capability" value="github:manage"> Managing GitHub repository bindings and deployment policies</label></fieldset>`
 
 // connectionLifetime states how long an approved connection lasts: a browser
 // sign-in's slides while used (ADR-20261028205920), a pasted key's does not.

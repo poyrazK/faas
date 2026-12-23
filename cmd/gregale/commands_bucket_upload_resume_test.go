@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,7 +49,16 @@ func (c *bucketResumeFixture) GetObjectMultipartUpload(context.Context, string, 
 
 func (c *bucketResumeFixture) CreateObjectMultipartUpload(ctx context.Context, app, bucket string, req api.CreateObjectMultipartUploadRequest) (api.ObjectMultipartUpload, error) {
 	c.creates++
-	return c.transferFixture.CreateObjectMultipartUpload(ctx, app, bucket, req)
+	created, err := c.transferFixture.CreateObjectMultipartUpload(ctx, app, bucket, req)
+	if err == nil {
+		created.Metadata = maps.Clone(req.Metadata)
+		c.session.Metadata = created.Metadata
+		created.Tags = maps.Clone(req.Tags)
+		c.session.Tags = created.Tags
+		created.ContentEncoding, created.ContentLanguage = req.ContentEncoding, req.ContentLanguage
+		c.session.ContentEncoding, c.session.ContentLanguage = req.ContentEncoding, req.ContentLanguage
+	}
+	return created, err
 }
 
 func (c *bucketResumeFixture) ListObjectMultipartParts(_ context.Context, _, _, _ string, marker, _ int) (api.ObjectMultipartPartList, error) {
@@ -150,6 +160,9 @@ func TestBucketUploadResumeAfterInterruption(t *testing.T) {
 	for _, scenario := range []string{"before part", "lost part acknowledgment", "lost completion acknowledgment"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, o := newBucketResumeFixture(t)
+			o.userMetadata = map[string]string{"owner": "platform", "empty": ""}
+			o.contentEncoding, o.contentLanguage, o.encodingAndLanguageSet = "identity", "en-US", true
+			o.tags = map[string]string{"Team": "archive", "empty": ""}
 			switch scenario {
 			case "before part":
 				c.failSign = 2
@@ -163,6 +176,9 @@ func TestBucketUploadResumeAfterInterruption(t *testing.T) {
 				t.Fatal(pending, err)
 			}
 			o.resumeID = pending.UploadID
+			if !maps.Equal(c.session.Metadata, o.userMetadata) || !maps.Equal(c.session.Tags, o.tags) {
+				t.Fatal("multipart session lost the requested user metadata", c.session.Metadata)
+			}
 			// A fresh client/process retains no in-memory completion parts.
 			c.parts = nil
 			result, err := runBucketTransfer(t.Context(), c, o)
@@ -183,6 +199,96 @@ func TestBucketUploadResumeAfterInterruption(t *testing.T) {
 			before := len(c.writes)
 			if _, err = runBucketTransfer(t.Context(), c, o); err != nil || len(c.writes) != before || c.completes != 1 {
 				t.Fatal("terminal replay mutated the provider", err)
+			}
+		})
+	}
+}
+
+type legacyReviewedMultipartClient struct {
+	*bucketResumeFixture
+}
+
+func (c legacyReviewedMultipartClient) CreateObjectMultipartUpload(ctx context.Context, app, bucket string, req api.CreateObjectMultipartUploadRequest) (api.ObjectMultipartUpload, error) {
+	if req.ResumeFingerprint != "" {
+		return api.ObjectMultipartUpload{}, &api.APIError{Problem: *api.NewProblem(
+			http.StatusConflict, "object_multipart_resume_mismatch", "Conflict", "An unbound upload already exists.")}
+	}
+	return c.bucketResumeFixture.CreateObjectMultipartUpload(ctx, app, bucket, req)
+}
+
+func TestReviewedMultipartUploadRecoversInitialCheckpoint(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		portable  bool
+		attempted bool
+		legacy    bool
+	}{
+		{name: "backup recovery"},
+		{name: "bucket copy", portable: true},
+		{name: "legacy recovery with a saved inner checkpoint", portable: true, legacy: true},
+		{name: "reject an upload that already attempted a part", attempted: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			client, options := newBucketResumeFixture(t)
+			options.conditions = api.ObjectWriteConditions{IfNoneMatch: "*"}
+			client.session.IfNoneMatch = "*"
+			if scenario.portable {
+				options.multipartCheckpointDir = t.TempDir()
+			}
+			interrupted := errors.New("recovery checkpoint was not saved")
+			options.beforeUpload = func(string, bool) error { return interrupted }
+			file, err := os.Open(options.path) //nolint:forbidigo // test reads the file it just wrote under t.TempDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+
+			const size = 7
+			first, err := uploadBucketMultipart(t.Context(), client, options, file, size)
+			if !errors.Is(err, interrupted) || first.UploadID != client.session.ID || len(client.writes) != 0 {
+				t.Fatalf("interruption did not leave only the multipart checkpoint: %+v, %v", first, err)
+			}
+			if scenario.attempted {
+				path, err := bucketUploadCheckpointPathIn(client.BaseURL(), first.UploadID, options.multipartCheckpointDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkpoint, err := loadBucketUploadCheckpoint(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkpoint.Parts[0].Attempted = true
+				if err := saveBucketUploadCheckpoint(path, checkpoint); err != nil {
+					t.Fatal(err)
+				}
+			}
+			savedID := ""
+			options.beforeUpload = func(id string, multipart bool) error {
+				if !multipart || len(client.writes) != 0 {
+					t.Fatal("checkpoint must be saved before the first part is uploaded")
+				}
+				savedID = id
+				return nil
+			}
+			var uploader bucketTransferClient = client
+			if scenario.legacy {
+				uploader = legacyReviewedMultipartClient{client}
+				options.multipartResumeFingerprint = strings.Repeat("a", 64)
+				if _, err := uploadBucketMultipart(t.Context(), uploader, options, file, size); !bucketMultipartResumeMismatch(err) {
+					t.Fatalf("a new run should not adopt the legacy session: %v", err)
+				}
+				options.allowLegacyMultipartRecovery = true
+			}
+			result, err := uploadBucketMultipart(t.Context(), uploader, options, file, size)
+			if scenario.attempted {
+				if err == nil || savedID != "" || len(client.writes) != 0 {
+					t.Fatalf("retry adopted an attempted checkpoint: %+v, %v", result, err)
+				}
+				return
+			}
+			if err != nil || result.Status != "completed" || result.UploadID != first.UploadID ||
+				savedID != first.UploadID || !reflect.DeepEqual(client.writes, []int{1, 2, 3}) {
+				t.Fatalf("retry did not recover the same upload: %+v, %v; writes %v", result, err, client.writes)
 			}
 		})
 	}
@@ -278,7 +384,7 @@ func TestBucketUploadStagesFingerprintBoundParts(t *testing.T) {
 
 // adr: 688
 func TestBucketUploadResumeRejectsTerminalAndChangedSessions(t *testing.T) {
-	for _, scenario := range []string{"aborted", "aborting", "expired", "key", "geometry", "content type", "foreign completion"} {
+	for _, scenario := range []string{"aborted", "aborting", "expired", "key", "geometry", "content type", "cache policy", "download disposition", "content encoding", "content language", "user metadata", "tags", "foreign completion"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, o := newBucketResumeFixture(t)
 			c.failSign = 2
@@ -298,6 +404,18 @@ func TestBucketUploadResumeRejectsTerminalAndChangedSessions(t *testing.T) {
 				c.session.PartSizeBytes = 4
 			case "content type":
 				c.session.ContentType = "application/json"
+			case "cache policy":
+				c.session.CacheControl = "no-store"
+			case "download disposition":
+				c.session.ContentDisposition = "attachment"
+			case "content encoding":
+				c.session.ContentEncoding = "gzip"
+			case "content language":
+				c.session.ContentLanguage = "fr"
+			case "user metadata":
+				c.session.Metadata = map[string]string{"owner": "different"}
+			case "tags":
+				c.session.Tags = map[string]string{"Team": "different"}
 			case "foreign completion":
 				c.session.State, c.session.ETag = "completed", `"other"`
 			}

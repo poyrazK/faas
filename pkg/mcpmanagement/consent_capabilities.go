@@ -13,6 +13,7 @@ import (
 // beyond inspection and writes, with what they let the agent do
 // (ADR-20261026195952). Domains and crons need only write access.
 var consentCapabilities = []struct{ scope, description string }{
+	{api.ScopeGithubManage, "manage GitHub repository bindings and deployment policies"},
 	{api.ScopeEnvWrite, "change non-secret environment variables and restore configuration revisions"},
 	{api.ScopeUsageRead, "read usage and billing cost summaries"},
 	{api.ScopeSecretsRequest, "ask you to enter secrets on a Gregale page; it never sees their values"},

@@ -2,6 +2,7 @@ package managedpostgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,10 @@ func recoveryAlertPolicyFromSQL(row sqlc.ManagedPostgresRecoveryAlertPolicy) rec
 		enabledAt: row.EnabledAt.Time.UTC(), blockedSince: row.BlockedSince.Time.UTC(),
 		blockedDue: row.BlockedDueAt.Time.UTC(), blockedScheduleID: databaseUUID(row.BlockedScheduleID),
 	}
+	if row.ScheduledEvaluateAt.Valid {
+		enabled := true
+		policy.RequireScheduledChecks = &enabled
+	}
 	if row.BackupGraceSeconds > 0 {
 		seconds := int(row.BackupGraceSeconds)
 		policy.BackupGraceSeconds = &seconds
@@ -32,6 +37,7 @@ func recoveryAlertFromSQL(row sqlc.ManagedPostgresRecoveryAlert) api.ManagedPost
 	out := api.ManagedPostgresRecoveryAlert{
 		AlertID: databaseUUID(row.ID), Condition: row.Condition, Code: row.Code, NextAction: row.NextAction,
 		RunID: databaseUUID(row.RunID), ArchiveID: databaseUUID(row.ArchiveID), OpenedAt: row.OpenedAt.Time.UTC(), Resolution: row.Resolution, EmailStatus: row.EmailStatus,
+		ScheduledChecks: row.ScheduledChecks, ScheduleRevision: databaseUUID(row.ScheduleRevision), FailedCheckNames: row.FailedCheckNames,
 	}
 	if row.LastSuccessAt.Valid {
 		at := row.LastSuccessAt.Time.UTC()
@@ -48,14 +54,19 @@ func (s *PostgresStore) readRecoveryAlerts(ctx context.Context, source Database)
 	out := api.ManagedPostgresRecoveryAlerts{DatabaseID: source.ID, Alerts: []api.ManagedPostgresRecoveryAlert{}}
 	views, err := readRecoveryAlertViews(ctx, s.catalog, []pgtype.UUID{databaseNullableUUID(source.ID)}, &source)
 	if view, ok := views[source.ID]; ok {
-		out = view
+		out = view.ManagedPostgresRecoveryAlerts
 	}
 	return out, mapPostgresError(err)
 }
 
+type recoveryAlertView struct {
+	api.ManagedPostgresRecoveryAlerts
+	enabledAt time.Time
+}
+
 // scope pins an individual API read to the source authorized before the query.
 // The report reads the already-authorized inventory in the same snapshot.
-func readRecoveryAlertViews(ctx context.Context, db sqlc.DBTX, ids []pgtype.UUID, scope *Database) (map[string]api.ManagedPostgresRecoveryAlerts, error) {
+func readRecoveryAlertViews(ctx context.Context, db sqlc.DBTX, ids []pgtype.UUID, scope *Database) (map[string]recoveryAlertView, error) {
 	q := sqlc.New()
 	policies, err := q.ListManagedPostgresRecoveryAlertPolicies(ctx, db, ids)
 	if err != nil {
@@ -68,18 +79,23 @@ func readRecoveryAlertViews(ctx context.Context, db sqlc.DBTX, ids []pgtype.UUID
 	if err != nil {
 		return nil, err
 	}
-	views := make(map[string]api.ManagedPostgresRecoveryAlerts, len(policies))
+	views := make(map[string]recoveryAlertView, len(policies))
 	for _, row := range policies {
 		p := row.ManagedPostgresRecoveryAlertPolicy
 		if scope != nil && (databaseUUID(p.AccountID) != scope.AccountID || databaseUUID(p.OrgID) != scope.OrgID) {
 			continue
 		}
 		id := databaseUUID(p.SourceDatabaseID)
-		policy := recoveryAlertPolicyFromSQL(p).ManagedPostgresRecoveryAlertPolicy
+		policy := recoveryAlertPolicyFromSQL(p)
 		if !includePortable {
 			policy.BackupGraceSeconds = nil
 		}
-		views[id] = api.ManagedPostgresRecoveryAlerts{DatabaseID: id, Policy: &policy, Alerts: []api.ManagedPostgresRecoveryAlert{}}
+		views[id] = recoveryAlertView{
+			ManagedPostgresRecoveryAlerts: api.ManagedPostgresRecoveryAlerts{
+				DatabaseID: id, Policy: &policy.ManagedPostgresRecoveryAlertPolicy, Alerts: []api.ManagedPostgresRecoveryAlert{},
+			},
+			enabledAt: policy.enabledAt,
+		}
 	}
 	for _, row := range alerts {
 		a := row.ManagedPostgresRecoveryAlert
@@ -103,10 +119,18 @@ func (s *PostgresStore) setRecoveryAlertPolicy(ctx context.Context, source Datab
 	if policy.BackupGraceSeconds != nil {
 		params.BackupGraceSeconds = pgtype.Int4{Int32: int32(*policy.BackupGraceSeconds), Valid: true}
 	}
+	if flag := policy.RequireScheduledChecks; flag != nil {
+		params.RequireScheduledChecks = pgtype.Bool{Bool: *flag, Valid: true}
+	}
 	q := sqlc.New()
 	err := pgx.BeginFunc(ctx, s.catalog, func(tx pgx.Tx) error {
 		if err := q.SetManagedPostgresRecoveryAlertPolicy(ctx, tx, params); err != nil {
 			return err
+		}
+		if flag := policy.RequireScheduledChecks; flag != nil {
+			if err := resolveObsoleteScheduledAlerts(ctx, tx, source, *flag, false, "", now); err != nil {
+				return err
+			}
 		}
 		if policy.BackupGraceSeconds != nil && *policy.BackupGraceSeconds == 0 {
 			for _, condition := range []string{backupAlertFailed, backupAlertOverdue, backupAlertCleanup} {
@@ -191,11 +215,6 @@ func evaluateLockedRecoveryAlert(ctx context.Context, tx pgx.Tx, p sqlc.ManagedP
 
 func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database, policy *recoveryAlertPolicy, now time.Time) error {
 	ids := []pgtype.UUID{databaseNullableUUID(source.ID)}
-	evidenceByID, err := readRestoreDrillSummaries(ctx, tx, sqlc.ReadManagedPostgresRestoreDrillSummariesParams{SourceDatabaseIds: ids})
-	if err != nil {
-		return err
-	}
-	evidence := evidenceByID[source.ID]
 	q := sqlc.New()
 	schedules, err := q.ListManagedPostgresRecoveryDrillSchedules(ctx, tx, ids)
 	if err != nil {
@@ -205,6 +224,27 @@ func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database,
 	if len(schedules) != 0 {
 		record := restoreDrillScheduleFromSQL(schedules[0].ManagedPostgresRestoreDrillSchedule)
 		schedule = &record
+	}
+	evidence, revision, err := recoveryAlertDrillEvidence(ctx, tx, source, *policy, schedule)
+	checksUnreadable := errors.Is(err, ErrConflict) && schedule != nil
+	if checksUnreadable {
+		// Unreadable checks or mismatched verdicts are this database's
+		// problem: alert on missing checked evidence and save the evaluation,
+		// so the claim order does not retry this policy ahead of all others.
+		// The alert keeps the live revision so delivery still sends it.
+		evidence, revision, err = restoreDrillSummaryEvidence{}, schedule.id, nil
+	}
+	if err != nil {
+		return err
+	}
+	if policy.requiresScheduledChecks() {
+		if err := resolveObsoleteScheduledAlerts(ctx, tx, source, true, true, revision, now); err != nil {
+			return err
+		}
+		// A revision has its own grace window even if monitoring was enabled earlier.
+		if revision != "" && schedule.revisionStartedAt.After(policy.enabledAt) {
+			policy.enabledAt = schedule.revisionStartedAt
+		}
 	}
 	var lastSuccess time.Time
 	if evidence.success != nil {
@@ -225,6 +265,20 @@ func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database,
 		var err error
 		switch {
 		case change.code != "":
+			scheduled := change.archiveID == "" && policy.requiresScheduledChecks()
+			var alertRevision string
+			if scheduled {
+				alertRevision = revision
+				if change.condition == "stale" {
+					if checksUnreadable {
+						change.code, change.nextAction = "restore_drill_schedule_checks_required", "inspect_restore_drill_schedule"
+					} else if alertRevision != "" {
+						change.nextAction = "run_restore_drill_schedule"
+					} else {
+						change.code, change.nextAction = "restore_drill_schedule_checks_required", "inspect_restore_drill_schedule"
+					}
+				}
+			}
 			alertLastSuccess := lastSuccess
 			if change.archiveID != "" {
 				if err := q.ResolveReplacedManagedPostgresBackupAlerts(ctx, tx, sqlc.ResolveReplacedManagedPostgresBackupAlertsParams{
@@ -241,6 +295,7 @@ func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database,
 				SourceBackendID: source.BackendID, SourceBackendFingerprint: source.BackendFingerprint, SourceResourceID: databaseDataResource(source),
 				Condition: change.condition, Code: change.code, NextAction: change.nextAction, RunID: databaseNullableUUID(change.runID),
 				LastSuccessAt: databaseNullableTime(alertLastSuccess), ArchiveID: databaseNullableUUID(change.archiveID), OpenedAt: databaseNullableTime(now),
+				ScheduledChecks: scheduled, ScheduleRevision: databaseNullableUUID(alertRevision), FailedCheckNames: change.failedCheckNames,
 			})
 		case change.resolution != "":
 			err = resolveRecoveryAlerts(ctx, tx, source, change.condition, change.resolution, now)
@@ -250,6 +305,21 @@ func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database,
 		}
 	}
 	return nil
+}
+
+func recoveryAlertDrillEvidence(ctx context.Context, tx pgx.Tx, source Database, policy recoveryAlertPolicy, schedule *restoreDrillSchedule) (restoreDrillSummaryEvidence, string, error) {
+	if !policy.requiresScheduledChecks() {
+		byID, err := readRestoreDrillSummaries(ctx, tx, sqlc.ReadManagedPostgresRestoreDrillSummariesParams{SourceDatabaseIds: []pgtype.UUID{databaseNullableUUID(source.ID)}})
+		return byID[source.ID], "", err
+	}
+	return readCheckedScheduleEvidence(ctx, tx, source, schedule)
+}
+
+func resolveObsoleteScheduledAlerts(ctx context.Context, tx pgx.Tx, source Database, scheduled, pinRevision bool, revision string, now time.Time) error {
+	return sqlc.New().ResolveObsoleteManagedPostgresScheduledAlerts(ctx, tx, sqlc.ResolveObsoleteManagedPostgresScheduledAlertsParams{
+		SourceDatabaseID: databaseNullableUUID(source.ID), AccountID: databaseNullableUUID(source.AccountID), OrgID: databaseNullableUUID(source.OrgID),
+		ScheduledChecks: scheduled, PinRevision: pinRevision, ScheduleRevision: databaseNullableUUID(revision), ResolvedAt: databaseNullableTime(now),
+	})
 }
 
 func (s *PostgresStore) claimRecoveryAlertDelivery(ctx context.Context, now time.Time) (recoveryAlertDelivery, error) {

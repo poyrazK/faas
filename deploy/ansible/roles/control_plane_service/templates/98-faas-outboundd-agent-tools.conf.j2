@@ -1,0 +1,5 @@
+[Service]
+# ADR-20261027090016 amendment 4: the capability gateway's gregale_browse,
+# for agent runs whose version allows it. Each call is a browser sandbox
+# task, so it follows production browser sessions (faas_sandbox_browser).
+Environment=FAAS_OUTBOUND_AGENT_TOOL_BROWSE={{ (faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) and (faas_agent_run_browse | default(false) | bool)) | ternary('1', '0') }}

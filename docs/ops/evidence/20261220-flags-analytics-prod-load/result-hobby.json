@@ -1,0 +1,66 @@
+{
+  "instances_seen": 1,
+  "runtime_reads": {
+    "requests": 15635,
+    "status": {
+      "200": 14012,
+      "429": 1623
+    },
+    "transport_errors": 0,
+    "p50_ms": 385,
+    "p95_ms": 2142,
+    "p99_ms": 2196,
+    "tracked": 14012,
+    "sdk_dropped": 0,
+    "old_config_version": 2,
+    "new_config_version": 3,
+    "slowest_instance_to_new_version": "2s",
+    "instances_stale_after_bound": 0
+  },
+  "ingest_at_limit": {
+    "batches": 1200,
+    "sent_per_second": 19.94478505086202,
+    "status": {
+      "200": 1200
+    },
+    "transport_errors": 0,
+    "events_accepted": 85988,
+    "events_dropped": 34012,
+    "429_with_retry_after": 0,
+    "429_ingest_limit": 0,
+    "accepted_batches_per_second": 19.94478505086202
+  },
+  "ingest_above_limit": {
+    "batches": 1992,
+    "sent_per_second": 152.4789677743504,
+    "status": {
+      "200": 296,
+      "429": 1696
+    },
+    "transport_errors": 0,
+    "events_accepted": 0,
+    "events_dropped": 29600,
+    "429_with_retry_after": 1696,
+    "429_ingest_limit": 1696,
+    "accepted_batches_per_second": 22.657517299803068
+  },
+  "counts": {
+    "checkout_viewed": [
+      14012,
+      14012,
+      14012
+    ],
+    "load_ingest": [
+      85988,
+      85988,
+      85988
+    ]
+  },
+  "quota": {
+    "month_limit": 100000,
+    "events_sent_to_reach_quota": 0,
+    "events_dropped_for_quota": 100,
+    "month_dropped_after": 64812,
+    "dropped_events_exported": 0
+  }
+}

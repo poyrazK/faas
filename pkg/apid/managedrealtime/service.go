@@ -11,13 +11,13 @@ package managedrealtime
 import (
 	"bytes"
 	"context"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
 
-	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -40,8 +40,8 @@ type Host interface {
 	// and the fleet recipient while the domain rolls out; an error when no
 	// recipient is installed. HostIdentitiesForUnseal opens them, the domain
 	// first.
-	SecretRecipients() ([]*age.X25519Recipient, error)
-	HostIdentitiesForUnseal(ctx context.Context) []*age.X25519Identity
+	SecretRecipients() ([]*agekey.Recipient, error)
+	HostIdentitiesForUnseal(ctx context.Context) []*agekey.Identity
 	// ResolveAndCheckEgress applies the tenant egress policy to a callback URL.
 	ResolveAndCheckEgress(ctx context.Context, rawURL string) *api.Problem
 }
@@ -50,6 +50,10 @@ type Host interface {
 // the history preview at boot (see its With* setters); DrainWake is a
 // 1-buffered channel created by newServer.
 type Service struct {
+	// CheckAgentSchedule rechecks a hosted thread's authority on each wake.
+	CheckAgentSchedule func(context.Context, state.ManagedRealtimeSchedule) (bool, error)
+	// AuthorizeAgentSleep returns the original reservation for a one-shot wake.
+	AuthorizeAgentSleep   func(context.Context, state.ManagedRealtimeSchedule) (state.AgentDeferredReply, error)
 	AccessPreviewEnabled  bool
 	TicketsPreviewEnabled bool
 	claimWaiters          claimWaiters

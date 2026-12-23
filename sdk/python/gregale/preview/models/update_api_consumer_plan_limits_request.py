@@ -31,6 +31,8 @@ class UpdateAPIConsumerPlanLimitsRequest:
     thresholds; send an empty list to remove them."""
     route_limits: UpdateAPIConsumerPlanLimitsRequestRouteLimits | Unset = UNSET
     """Replacement route limits. Omit to keep the current ones; send an empty object to remove them."""
+    max_members: int | Unset = UNSET
+    """Seats per consumer team on this plan. Omit to keep them; above 1 needs the api_consumer_teams release."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -46,6 +48,8 @@ class UpdateAPIConsumerPlanLimitsRequest:
         if not isinstance(self.route_limits, Unset):
             route_limits = self.route_limits.to_dict()
 
+        max_members = self.max_members
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -58,6 +62,8 @@ class UpdateAPIConsumerPlanLimitsRequest:
             field_dict["alert_thresholds_percent"] = alert_thresholds_percent
         if route_limits is not UNSET:
             field_dict["route_limits"] = route_limits
+        if max_members is not UNSET:
+            field_dict["max_members"] = max_members
 
         return field_dict
 
@@ -81,11 +87,14 @@ class UpdateAPIConsumerPlanLimitsRequest:
         else:
             route_limits = UpdateAPIConsumerPlanLimitsRequestRouteLimits.from_dict(_route_limits)
 
+        max_members = d.pop("max_members", UNSET)
+
         update_api_consumer_plan_limits_request = cls(
             max_requests_per_minute=max_requests_per_minute,
             max_units_per_month=max_units_per_month,
             alert_thresholds_percent=alert_thresholds_percent,
             route_limits=route_limits,
+            max_members=max_members,
         )
 
         update_api_consumer_plan_limits_request.additional_properties = d

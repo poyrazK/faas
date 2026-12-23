@@ -3,6 +3,7 @@ package managedpostgres
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 )
@@ -148,14 +149,29 @@ func (s *CustomRoleService) Delete(ctx context.Context, accountID, databaseID, n
 	return s.find(ctx, accountID, databaseID, name, role)
 }
 
-// Reconcile applies one database's declaration again.
+// Reconcile applies one database's declaration again. It reads the database
+// without the customer view: a restore drill or rehearsal copy inherits its
+// source's declaration (amendment 3) and must settle too.
 func (s *CustomRoleService) Reconcile(ctx context.Context, accountID, databaseID string) error {
-	database, backend, err := s.backendFor(ctx, accountID, databaseID)
+	database, err := s.databases.Get(ctx, accountID, databaseID)
 	if err != nil {
 		return err
 	}
+	backend, err := s.backendOf(database)
+	if err != nil {
+		// Move the rows back so a backend that cannot apply never holds the
+		// head of the sweep's queue: a backend without custom roles for
+		// hours, a resolve failure (a fingerprint rotating) by the usual
+		// backoff.
+		code, retry := "backend_unavailable", retryDelay(ErrUnavailable, 1)
+		if errors.Is(err, ErrCustomRolesUnsupported) {
+			code, retry = "custom_roles_unsupported", customRoleBackendRetry
+		}
+		now := s.now()
+		return errors.Join(err, s.store.FailCustomRoleApply(context.WithoutCancel(ctx), accountID, databaseID, code, now.Add(retry), now))
+	}
 	if database.State != StateReady || database.ProviderResourceID == "" {
-		return s.store.FailCustomRoleApply(ctx, accountID, databaseID, "database_not_ready", s.now().Add(time.Minute), s.now())
+		return s.store.FailCustomRoleApply(ctx, accountID, databaseID, customRoleNotReady, s.now().Add(time.Minute), s.now())
 	}
 	return s.apply(ctx, database, backend)
 }
@@ -180,14 +196,22 @@ func (s *CustomRoleService) backendFor(ctx context.Context, accountID, databaseI
 	if err != nil {
 		return Database{}, Backend{}, err
 	}
-	backend, err := s.registry.Resolve(database.BackendID, database.BackendFingerprint)
+	backend, err := s.backendOf(database)
 	if err != nil {
 		return Database{}, Backend{}, err
 	}
-	if _, ok := backend.Provider.(CustomRoleApplier); !ok {
-		return Database{}, Backend{}, ErrCustomRolesUnsupported
-	}
 	return database, backend, nil
+}
+
+func (s *CustomRoleService) backendOf(database Database) (Backend, error) {
+	backend, err := s.registry.Resolve(database.BackendID, database.BackendFingerprint)
+	if err != nil {
+		return Backend{}, err
+	}
+	if _, ok := backend.Provider.(CustomRoleApplier); !ok {
+		return Backend{}, ErrCustomRolesUnsupported
+	}
+	return backend, nil
 }
 
 func (s *CustomRoleService) find(ctx context.Context, accountID, databaseID, name string, fallback CustomRole) (CustomRole, error) {
@@ -216,16 +240,24 @@ func (s *CustomRoleService) apply(ctx context.Context, database Database, backen
 	if err != nil {
 		return err
 	}
+	return applyCustomRoleDeclaration(ctx, s.store, applier, database, roles, s.providerTimeout, s.now)
+}
+
+// applyCustomRoleDeclaration applies roles, the database's whole declaration,
+// within timeout and settles the revisions it read. A failure is recorded on
+// the unsettled rows with its code and the attempt's backoff; only a
+// BYPASSRLS refusal is returned, anything else is retried by the sweep.
+func applyCustomRoleDeclaration(ctx context.Context, store CustomRoleStore, applier CustomRoleApplier, database Database, roles []CustomRole, timeout time.Duration, clock func() time.Time) error {
 	applied := make(map[string]int64, len(roles))
 	attempt := 0
 	for _, role := range roles {
 		applied[role.Name] = role.Revision
 		attempt = max(attempt, role.AttemptCount)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, s.providerTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	applyErr := applier.ApplyCustomRoles(callCtx, databaseDataResource(database), DesiredCustomRoles(roles))
 	cancel()
-	now := s.now()
+	now := clock()
 	if applyErr != nil {
 		code := providerErrorCode(applyErr)
 		switch {
@@ -235,7 +267,7 @@ func (s *CustomRoleService) apply(ctx context.Context, database Database, backen
 			code = "bypass_rls_unavailable"
 		}
 		retryAt := now.Add(retryDelay(normalizeProviderError(applyErr), int32(attempt+1)))
-		if err := s.store.FailCustomRoleApply(context.WithoutCancel(ctx), database.AccountID, database.ID, code, retryAt, now); err != nil {
+		if err := store.FailCustomRoleApply(context.WithoutCancel(ctx), database.AccountID, database.ID, code, retryAt, now); err != nil {
 			return errors.Join(applyErr, err)
 		}
 		if errors.Is(applyErr, ErrBypassRLSConflict) || errors.Is(applyErr, ErrBypassRLSUnavailable) {
@@ -244,13 +276,24 @@ func (s *CustomRoleService) apply(ctx context.Context, database Database, backen
 		// Anything else is retried by the reconciler; the rows say why.
 		return nil
 	}
-	return s.store.FinishCustomRoleApply(context.WithoutCancel(ctx), database.AccountID, database.ID, applied, now)
+	return store.FinishCustomRoleApply(context.WithoutCancel(ctx), database.AccountID, database.ID, applied, now)
 }
+
+// customRoleNotReady records that the database was not ready to apply. It is
+// a deferral, not an attempt: it never raises attempt_count, so a copy still
+// provisioning keeps its declarations untried for adoption at first issue.
+const customRoleNotReady = "database_not_ready"
+
+// customRoleBackendRetry is how long rows wait when their database's backend
+// cannot apply custom roles.
+const customRoleBackendRetry = 6 * time.Hour
 
 // customRoleGrants names the declared roles a login of access on database
 // receives when issued, and the one it starts as ("" for none). Stores
-// without declarations grant none.
-func customRoleGrants(ctx context.Context, databases Store, database Database, access CredentialAccess) (CustomRoleGrants, string, error) {
+// without declarations grant none. On a copy with unsettled declarations it
+// first applies them through backend, so the roles the copy carried over are
+// adopted (re-marked for the copy) before the login is granted them.
+func customRoleGrants(ctx context.Context, databases Store, backend Backend, database Database, access CredentialAccess, timeout time.Duration) (CustomRoleGrants, string, error) {
 	store, ok := databases.(CustomRoleStore)
 	if !ok {
 		return "", "", nil
@@ -262,7 +305,57 @@ func customRoleGrants(ctx context.Context, databases Store, database Database, a
 	if err != nil {
 		return "", "", err
 	}
+	if adoptCopiedCustomRoles(ctx, store, backend, database, roles, timeout) {
+		if roles, err = store.ListCustomRoles(ctx, database.AccountID, database.ID); err != nil {
+			return "", "", err
+		}
+	}
 	return CustomRoleGrantsFor(roles, access), CustomRoleDefaultFor(roles, access), nil
+}
+
+// customRoleAdoptTimeout bounds the apply credential issue makes on a copy,
+// a fraction of the provider timeout the credential call that follows also
+// has, so both fit the binding lease.
+func customRoleAdoptTimeout(providerTimeout time.Duration) time.Duration {
+	return max(providerTimeout/4, time.Second)
+}
+
+// adoptCopiedCustomRoles applies a ready copy's inherited declarations before
+// a credential is issued on it (ADR-20261116213000 amendment 3): the login
+// paths grant only roles marked for the copy, and the roles a copy carried
+// over are still marked for its source. It acts only while every unsettled
+// row is untried (no attempt; waiting for the copy to become ready is not
+// one), so a declaration the sweep is backing off never slows credential
+// issue. It is best
+// effort through the sweep's own apply: a failure is recorded with its code
+// and backoff, and the credential is issued as before. It reports whether
+// the declarations were settled.
+func adoptCopiedCustomRoles(ctx context.Context, store CustomRoleStore, backend Backend, database Database, roles []CustomRole, providerTimeout time.Duration) bool {
+	applier, ok := backend.Provider.(CustomRoleApplier)
+	if !ok || database.RestoreSourceDatabaseID == "" || database.State != StateReady || database.ProviderResourceID == "" {
+		return false
+	}
+	unsettled := false
+	for _, role := range roles {
+		if role.State == CustomRoleReady {
+			continue
+		}
+		if role.State != CustomRolePending || role.AttemptCount > 0 {
+			return false
+		}
+		unsettled = true
+	}
+	if !unsettled {
+		return false
+	}
+	clock := func() time.Time { return time.Now().UTC() }
+	if err := applyCustomRoleDeclaration(ctx, store, applier, database, roles, customRoleAdoptTimeout(providerTimeout), clock); err != nil {
+		slog.WarnContext(ctx, "managed postgres: could not adopt a copy's custom roles before issuing a credential",
+			"database", database.ID, "source", database.RestoreSourceDatabaseID, "error", providerErrorCode(err))
+		return false
+	}
+	settled, err := store.ListCustomRoles(ctx, database.AccountID, database.ID)
+	return err == nil && !slices.ContainsFunc(settled, func(role CustomRole) bool { return role.State != CustomRoleReady })
 }
 
 // CustomRoles returns a custom-role service over the binding service's

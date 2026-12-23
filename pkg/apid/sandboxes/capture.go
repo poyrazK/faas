@@ -26,6 +26,20 @@ func validCaptureBodies(plan api.Plan, a *agentstore.SandboxAdmission, captureBo
 	return nil
 }
 
+// validPaymentFrames records a browser session's allow_payment_frames
+// (ADR-20261128180713 §4): its agents may type into payment providers'
+// frames. Only a browser session takes it.
+func validPaymentFrames(a *agentstore.SandboxAdmission, allow bool) *api.Problem {
+	if !allow {
+		return nil
+	}
+	if !a.Browser || a.DesktopResolution != "" || a.Preset == api.SandboxPresetDesktop {
+		return api.ErrValidation("allow_payment_frames goes with browser: true")
+	}
+	a.PaymentFrames = true
+	return nil
+}
+
 // captureActionArgs records a capture read's fields (§4); other kinds take
 // none of them.
 func captureActionArgs(body api.SandboxActionRequest, args *agentstore.SandboxActionArgs) *api.Problem {

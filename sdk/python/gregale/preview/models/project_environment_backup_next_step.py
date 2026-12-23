@@ -37,7 +37,7 @@ class ProjectEnvironmentBackupNextStep:
     database_id: UUID
     bindings: list[ProjectPromotionRecoveryBinding]
     action: ManagedPostgresRecoveryAction
-    """Read-only CLI follow-up scoped to the database and organization."""
+    """CLI follow-up scoped to the database and organization."""
     archive_id: UUID | Unset = UNSET
     run_id: UUID | Unset = UNSET
     failure_code: str | Unset = UNSET

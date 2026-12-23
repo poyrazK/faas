@@ -1,0 +1,16 @@
+definition: stored_workflow.yaml
+scenarios:
+  - name: band-drops
+    input_file: sample-input.json
+    mock_outputs_file: mock-outputs.json
+    mock_attempts_file: mock-attempts.json
+    expect:
+      moved: {state: mocked}
+      recovered: {state: skipped}
+  - name: customer-recovers
+    input_file: sample-recovered.json
+    mock_outputs_file: mock-recovered-outputs.json
+    mock_attempts_file: mock-attempts.json
+    expect:
+      moved: {state: skipped}
+      recovered: {state: mocked}

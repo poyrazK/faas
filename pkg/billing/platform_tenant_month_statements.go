@@ -312,6 +312,7 @@ func BuildPlatformTenantMonthStatement(accountID, tenantID string, start, end, a
 // streams (ADR-1319), so overlap is checked on raw request units. A revision
 // without new usage bills only fees, or reports ErrNoNewTenantUsage.
 func BuildTenantMonthStatement(m TenantMonth) (state.PlatformTenantStatementInput, error) {
+	m.Previous = WithoutTenantAILines(m.Previous)
 	start, end := m.Start, m.End
 	in := state.PlatformTenantStatementInput{AccountID: m.AccountID, TenantID: m.TenantID, PeriodStart: start, PeriodEnd: end,
 		AsOf: m.AsOf, Revision: m.Revision, PriorStatus: m.PriorStatus, Repriced: true,
@@ -431,6 +432,7 @@ func tenantFeeOnlyStatement(in state.PlatformTenantStatementInput, currency stri
 // the month's finalized revisions billed, the ladder step they billed it at
 // (ADR-1312): the highest step whose price carries net positive units.
 func LockedTenantVolumeSteps(cards []state.PlatformTenantRateCard, previous []state.PlatformTenantStatement, start, end time.Time) map[string]int {
+	previous = WithoutTenantAILines(previous)
 	tiers := map[string][]state.APIConsumerRateCardTier{}
 	for _, card := range cards {
 		if len(card.Tiers) > 0 && card.TierMode == state.RateCardTierModeVolume {

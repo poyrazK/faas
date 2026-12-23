@@ -59,7 +59,12 @@ func TestIndexHoldsPublishedAndUnlockablePreviewPagesOnly(t *testing.T) {
 	if p := by["workers"]; !slices.Contains(p.Capabilities, "worker-pools") {
 		t.Errorf("preview page workers should be unlocked by worker-pools, got %v", p.Capabilities)
 	}
-	for _, internal := range []string{"log-search", "incidents", "api-hosting", "environment-branches"} {
+	// Environment branches reached beta (ADR-20261031193635 amendment
+	// 2026-12-15): a published page.
+	if p, ok := by["environment-branches"]; !ok || p.Preview() {
+		t.Errorf("published page environment-branches: %+v", p)
+	}
+	for _, internal := range []string{"log-search", "incidents", "api-hosting"} {
 		if _, ok := by[internal]; ok {
 			t.Errorf("internal or dark page %s must not be in the index", internal)
 		}

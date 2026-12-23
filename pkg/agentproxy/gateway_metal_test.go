@@ -44,6 +44,15 @@ const (
 
 var gwAddresses = []netip.Addr{netip.MustParseAddr("45.0.0.50"), netip.MustParseAddr("45.0.0.51")}
 
+// The IPv6 topology (ADR-20261213134629 amendment 2026-12-18): the internet
+// host's and the gateway's public IPv6 addresses, the one agent traffic to
+// IPv6 hosts leaves from.
+const (
+	gwInternet6 = "2a00:45::10"
+	gwPublic6   = "2a00:45::1"
+	gwEgress6   = "2a00:45::50"
+)
+
 // gwServer listens on the internet host and records each connection's
 // port, peer address and first line, one JSON object per line. A request
 // whose first bytes name a "hold." host is kept open without an answer
@@ -63,7 +72,7 @@ def hold(c):
         pass
     c.close()
 def serve(port):
-    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s = socket.socket(socket.AF_INET6 if ":" in sys.argv[2] else socket.AF_INET); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind((sys.argv[2], port)); s.listen(1024)
     while True:
         c, peer = s.accept()
@@ -163,6 +172,8 @@ type gwTopo struct {
 	// extra are more agent VMs, as further addresses on vm1's interface,
 	// each with its own account.
 	extra []netns.AgentEgressRule
+	// ipv6 carries vm1's IPv6 through the tunnel too.
+	ipv6 bool
 }
 
 func gwRun(t *testing.T, argv ...string) string {
@@ -228,11 +239,18 @@ func newGatewayTopo(t *testing.T) *gwTopo { return newGatewayTopoWith(t, 0) }
 
 // newGatewayTopoWith adds extra agent VMs beside vm1, registered with the
 // proxy under accounts acct-extra-<i>.
-func newGatewayTopoWith(t *testing.T, extra int) *gwTopo {
+func newGatewayTopoWith(t *testing.T, extra int) *gwTopo { return newGatewayTopoFull(t, extra, false) }
+
+// newGatewayTopoV6 is newGatewayTopo with vm1's IPv6 through the tunnel
+// (ADR-20261213134629 amendment 2026-12-18).
+func newGatewayTopoV6(t *testing.T) *gwTopo { return newGatewayTopoFull(t, 0, true) }
+
+func newGatewayTopoFull(t *testing.T, extra int, ipv6 bool) *gwTopo {
 	t.Helper()
 	gwRequire(t)
 	proxyBin := agentproxydBinary(t)
-	g := &gwTopo{t: t, dir: t.TempDir(), vm1: "ag_vm1", vm2: "ag_vm2", node: "ag_node", gw: "ag_gw", inet: "ag_inet", tgw: "ag_tgw"}
+	g := &gwTopo{t: t, dir: t.TempDir(), vm1: "ag_vm1", vm2: "ag_vm2", node: "ag_node", gw: "ag_gw", inet: "ag_inet", tgw: "ag_tgw",
+		ipv6: ipv6}
 	var err error
 	if g.slice, g.nodeAddr, err = manifest.AgentNodeSlice(gwTunnelCIDR, manifest.AgentNodePrefixDefault, "metal-node-3"); err != nil {
 		t.Fatal(err)
@@ -259,15 +277,25 @@ func newGatewayTopoWith(t *testing.T, extra int) *gwTopo {
 		gwRun(t, "ip", "netns", "add", ns)
 		t.Cleanup(func() { _, _ = exec.Command("ip", "netns", "del", ns).CombinedOutput() })
 		gwRun(t, "ip", "-n", ns, "link", "set", "lo", "up")
+		if ipv6 {
+			// The roles add every IPv6 address without duplicate detection.
+			g.in(ns, "sysctl", "-qw", "net.ipv6.conf.default.accept_dad=0", "net.ipv6.conf.all.accept_dad=0")
+		}
 	}
 	for _, ns := range []string{g.node, g.gw} {
 		g.in(ns, "sysctl", "-qw", "net.ipv4.ip_forward=1")
+		if ipv6 {
+			g.in(ns, "sysctl", "-qw", "net.ipv6.conf.all.forwarding=1")
+		}
 	}
 
 	// Two VMs on the node's tenant bridge.
 	gwRun(t, "ip", "-n", g.node, "link", "add", netns.TenantBridge, "type", "bridge")
 	gwRun(t, "ip", "-n", g.node, "addr", "add", "10.100.0.1/16", "dev", netns.TenantBridge)
 	gwRun(t, "ip", "-n", g.node, "link", "set", netns.TenantBridge, "up")
+	if ipv6 {
+		gwRun(t, "ip", "-n", g.node, "addr", "add", g.bridge6().String()+"/96", "dev", netns.TenantBridge, "nodad")
+	}
 	for i, vm := range []struct{ ns, ip string }{{g.vm1, gwAgentVM}, {g.vm2, gwTenantVM}} {
 		host := "agvh" + strconv.Itoa(i)
 		gwRun(t, "ip", "link", "add", host, "netns", g.node, "type", "veth", "peer", "name", "eth0", "netns", vm.ns)
@@ -278,6 +306,12 @@ func newGatewayTopoWith(t *testing.T, extra int) *gwTopo {
 	}
 	for _, r := range g.extra {
 		gwRun(t, "ip", "-n", g.vm1, "addr", "add", r.PerVMHostIP.String()+"/16", "dev", "eth0")
+	}
+	if ipv6 {
+		// vm1 stands for the namespace's veth, which holds the per-VM
+		// IPv6 host address (ADR-20261213134629 §3).
+		gwRun(t, "ip", "-n", g.vm1, "addr", "add", g.agentVM6().String()+"/96", "dev", "eth0", "nodad")
+		gwRun(t, "ip", "-n", g.vm1, "-6", "route", "add", "default", "via", g.bridge6().String())
 	}
 
 	// The tenant path: wg-tenant to a tenant gateway that also answers for
@@ -301,6 +335,11 @@ func newGatewayTopoWith(t *testing.T, extra int) *gwTopo {
 		gwRun(t, "ip", "-n", g.gw, "addr", "add", a.String()+"/32", "dev", "pub0")
 	}
 	gwRun(t, "ip", "-n", g.inet, "addr", "add", gwInternet+"/24", "dev", "eth0")
+	if ipv6 {
+		gwRun(t, "ip", "-n", g.gw, "addr", "add", gwPublic6+"/64", "dev", "pub0", "nodad")
+		gwRun(t, "ip", "-n", g.gw, "addr", "add", gwEgress6+"/128", "dev", "pub0", "nodad")
+		gwRun(t, "ip", "-n", g.inet, "addr", "add", gwInternet6+"/64", "dev", "eth0", "nodad")
+	}
 	for _, pair := range [][2]string{{g.gw, "pub0"}, {g.inet, "eth0"}} {
 		gwRun(t, "ip", "-n", pair[0], "link", "set", pair[1], "up")
 	}
@@ -313,6 +352,22 @@ func newGatewayTopoWith(t *testing.T, extra int) *gwTopo {
 	return g
 }
 
+// agentVM6 is vm1's per-VM IPv6 host address, bridge6 the bridge's.
+func (g *gwTopo) agentVM6() netip.Addr { return netns.TenantIPv6Addr(netip.MustParseAddr(gwAgentVM)) }
+func (g *gwTopo) bridge6() netip.Addr  { return netns.TenantIPv6Addr(netip.MustParseAddr("10.100.0.1")) }
+
+// agentIP6, gwAddr6 and slice6 are the tunnel's IPv6 side, each the IPv4
+// one mapped (manifest.AgentTunnelIPv6Prefix).
+func (g *gwTopo) agentIP6() netip.Addr {
+	return manifest.MapIPv4(manifest.AgentTunnelIPv6Prefix, g.agentIP)
+}
+func (g *gwTopo) gwAddr6() netip.Addr {
+	return manifest.MapIPv4(manifest.AgentTunnelIPv6Prefix, g.gwAddr)
+}
+func (g *gwTopo) slice6() netip.Prefix {
+	return manifest.MapIPv4Prefix(manifest.AgentTunnelIPv6Prefix, g.slice)
+}
+
 // dumpOnFailure logs both hosts' routing and rulesets with their counters,
 // and agentproxyd's output, when the test failed.
 func (g *gwTopo) dumpOnFailure() {
@@ -322,6 +377,8 @@ func (g *gwTopo) dumpOnFailure() {
 	for _, c := range [][]string{
 		{g.node, "ip", "-4", "rule"}, {g.node, "ip", "-4", "route", "show", "table", "all"}, {g.node, "ip", "-s", "link"},
 		{g.node, "nft", "list", "ruleset"}, {g.gw, "ip", "-4", "route"}, {g.gw, "ip", "-s", "link"}, {g.gw, "nft", "list", "ruleset"},
+		{g.node, "ip", "-6", "rule"}, {g.node, "ip", "-6", "route", "show", "table", "all"}, {g.gw, "ip", "-6", "route"},
+		{g.gw, "ip", "-6", "addr"},
 	} {
 		out, _ := exec.Command("ip", append([]string{"netns", "exec"}, c...)...).CombinedOutput()
 		g.t.Logf("%s: %v\n%s", c[0], c[1:], out)
@@ -350,13 +407,29 @@ func (g *gwTopo) agentTunnel() {
 		gwRun(t, "ip", "-n", g.node, "addr", "add", g.nodeAddr.String()+"/32", "dev", "wg-agent")
 		gwRun(t, "ip", "-n", g.gw, "addr", "add", g.gwAddr.String()+"/32", "dev", "wg-agent")
 		gwRun(t, "ip", "-n", g.gw, "route", "add", g.slice.String(), "dev", "wg-agent")
+		g.tunnelIPv6()
 	}
 	g.in(g.node, "sysctl", "-qw", "net.ipv4.conf.wg-agent.rp_filter=2")
 	gwRun(t, "ip", "-n", g.node, "route", "replace", "default", "dev", "wg-agent", "table", gwRouteTable)
 	gwRun(t, "ip", "-n", g.node, "route", "replace", g.gwAddr.String()+"/32", "dev", "wg-agent", "src", g.nodeAddr.String())
+	if g.ipv6 {
+		// The agent_egress_client role's IPv6 PostUp.
+		gwRun(t, "ip", "-n", g.node, "-6", "route", "replace", "default", "dev", "wg-agent", "table", gwRouteTable)
+	}
 	if g.wireGuard {
 		g.waitHandshake()
 	}
+}
+
+// tunnelIPv6 gives both tunnel ends their mapped IPv6 addresses and routes
+// the node's IPv6 slice back on the gateway, as the roles do.
+func (g *gwTopo) tunnelIPv6() {
+	if !g.ipv6 {
+		return
+	}
+	gwRun(g.t, "ip", "-n", g.node, "addr", "add", manifest.MapIPv4(manifest.AgentTunnelIPv6Prefix, g.nodeAddr).String()+"/128", "dev", "wg-agent", "nodad")
+	gwRun(g.t, "ip", "-n", g.gw, "addr", "add", g.gwAddr6().String()+"/128", "dev", "wg-agent", "nodad")
+	gwRun(g.t, "ip", "-n", g.gw, "-6", "route", "add", g.slice6().String(), "dev", "wg-agent")
 }
 
 // waitHandshake pings the gateway's tunnel address until wg-agent has shaken
@@ -401,9 +474,13 @@ func (g *gwTopo) wireGuardTunnel() {
 		gwRun(t, "ip", "-n", ns, "link", "set", "ul0", "up")
 		gwRun(t, "ip", "-n", ns, "link", "add", "wg-agent", "type", "wireguard")
 	}
-	g.in(g.gw, "wg", "set", "wg-agent", "private-key", gwKey, "listen-port", "51821", "peer", nodePub, "allowed-ips", g.slice.String())
+	gwAllowed, nodeAllowed := g.slice.String(), "0.0.0.0/0"
+	if g.ipv6 {
+		gwAllowed, nodeAllowed = gwAllowed+","+g.slice6().String(), nodeAllowed+",::/0"
+	}
+	g.in(g.gw, "wg", "set", "wg-agent", "private-key", gwKey, "listen-port", "51821", "peer", nodePub, "allowed-ips", gwAllowed)
 	g.in(g.node, "wg", "set", "wg-agent", "private-key", nodeKey, "peer", gwPub, "endpoint", "192.0.2.1:51821",
-		"allowed-ips", "0.0.0.0/0", "persistent-keepalive", "25")
+		"allowed-ips", nodeAllowed, "persistent-keepalive", "25")
 	gwRun(t, "ip", "-n", g.node, "addr", "add", g.nodeAddr.String()+"/32", "dev", "wg-agent")
 	gwRun(t, "ip", "-n", g.gw, "addr", "add", g.gwAddr.String()+"/32", "dev", "wg-agent")
 	// The gateway's end first, as the roles converge it: a node end that
@@ -413,6 +490,7 @@ func (g *gwTopo) wireGuardTunnel() {
 		gwRun(t, "ip", "-n", ns, "link", "set", "wg-agent", "mtu", "1420", "up")
 	}
 	gwRun(t, "ip", "-n", g.gw, "route", "add", g.slice.String(), "dev", "wg-agent")
+	g.tunnelIPv6()
 }
 
 // handshakeAge reads the node's wg-agent the way vmmd does before it boots an
@@ -453,11 +531,20 @@ func (g *gwTopo) nodePolicy() {
 	p.AgentEgressIface = "wg-agent"
 	p.AgentEgressRules = []netns.AgentEgressRule{{PerVMHostIP: netip.MustParseAddr(gwAgentVM), AgentIP: g.agentIP,
 		AccountID: gwAccount, SandboxID: gwSandbox}}
+	if g.ipv6 {
+		p.AgentEgressRules[0].PerVMHostIP6, p.AgentEgressRules[0].AgentIP6 = g.agentVM6(), g.agentIP6()
+	}
 	p.AgentEgressRules = append(p.AgentEgressRules, g.extra...)
 	g.in(g.node, "nft", "-f", g.script("node.nft", p.Render()))
 	mark := fmt.Sprintf("%#x/%#x", netns.AgentEgressRoutingMark, netns.AgentEgressRoutingMark)
-	gwRun(t, "ip", "-n", g.node, "-4", "rule", "add", "priority", "95", "iif", netns.TenantBridge, "fwmark", mark, "lookup", gwRouteTable)
-	gwRun(t, "ip", "-n", g.node, "-4", "rule", "add", "priority", "96", "iif", netns.TenantBridge, "fwmark", mark, "unreachable")
+	families := []string{"-4"}
+	if g.ipv6 {
+		families = append(families, "-6")
+	}
+	for _, family := range families {
+		gwRun(t, "ip", "-n", g.node, family, "rule", "add", "priority", "95", "iif", netns.TenantBridge, "fwmark", mark, "lookup", gwRouteTable)
+		gwRun(t, "ip", "-n", g.node, family, "rule", "add", "priority", "96", "iif", netns.TenantBridge, "fwmark", mark, "unreachable")
+	}
 }
 
 func (g *gwTopo) gatewayPolicy() {
@@ -466,7 +553,7 @@ func (g *gwTopo) gatewayPolicy() {
 	for _, a := range gwAddresses {
 		addrs = append(addrs, a.String())
 	}
-	vars, err := json.Marshal(map[string]any{
+	vars := map[string]any{
 		"ansible_managed":                        "metal test",
 		"faas_agent_egress_iface":                "wg-agent",
 		"faas_agent_egress_gateway_address":      g.gwAddr.String() + "/16",
@@ -477,11 +564,18 @@ func (g *gwTopo) gatewayPolicy() {
 		"faas_agentproxyd_http_port":             15080,
 		"faas_agentproxyd_tls_port":              15443,
 		"faas_agentproxyd_registration_port":     15081,
-	})
+	}
+	if g.ipv6 {
+		vars["faas_agent_egress_ipv6"] = true
+		vars["faas_agent_egress_gateway_address6"] = g.gwAddr6().String()
+		vars["faas_agent_egress_tunnel_cidr6"] = manifest.MapIPv4Prefix(manifest.AgentTunnelIPv6Prefix, netip.MustParsePrefix(gwTunnelCIDR)).String()
+		vars["faas_agent_egress_address6"] = gwEgress6
+	}
+	raw, err := json.Marshal(vars)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rendered := gwRun(t, "python3", g.script("render.py", gwRender), gatewayTemplate(t), g.script("vars.json", string(vars)))
+	rendered := gwRun(t, "python3", g.script("render.py", gwRender), gatewayTemplate(t), g.script("vars.json", string(raw)))
 	// The template deletes its table before loading; the first load has none.
 	g.in(g.gw, "nft", "add", "table", "inet", "faas_agent_gw")
 	g.in(g.gw, "nft", "-f", g.script("gateway.nft", rendered))
@@ -490,8 +584,12 @@ func (g *gwTopo) gatewayPolicy() {
 func (g *gwTopo) startServers() {
 	t := g.t
 	server := g.script("server.py", gwServer)
-	for _, s := range []struct{ ns, log string }{{g.inet, g.inetLog}, {g.tgw, g.tenantLog}} {
-		cmd := exec.Command("ip", "netns", "exec", s.ns, "python3", server, s.log, gwInternet)
+	servers := []struct{ ns, log, addr string }{{g.inet, g.inetLog, gwInternet}, {g.tgw, g.tenantLog, gwInternet}}
+	if g.ipv6 {
+		servers = append(servers, struct{ ns, log, addr string }{g.inet, g.inetLog, gwInternet6})
+	}
+	for _, s := range servers {
+		cmd := exec.Command("ip", "netns", "exec", s.ns, "python3", server, s.log, s.addr)
 		out, err := cmd.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -521,11 +619,16 @@ func (g *gwTopo) startProxy(bin string) {
 		addrs = append(addrs, a.String())
 	}
 	gw := g.gwAddr.String()
-	g.proxy = exec.Command("ip", "netns", "exec", g.gw, bin,
+	args := []string{"netns", "exec", g.gw, bin,
 		"-tunnel-cidr", gwTunnelCIDR, "-node-prefix", strconv.Itoa(manifest.AgentNodePrefixDefault),
 		"-addresses", strings.Join(addrs, ","),
-		"-http-listen", gw+":15080", "-tls-listen", gw+":15443", "-registration-listen", gw+":15081",
-		"-metrics-listen", "127.0.0.1:9473", "-blocklist", g.proxyBlock)
+		"-http-listen", gw + ":15080", "-tls-listen", gw + ":15443", "-registration-listen", gw + ":15081",
+		"-metrics-listen", "127.0.0.1:9473", "-blocklist", g.proxyBlock}
+	if g.ipv6 {
+		gw6 := "[" + g.gwAddr6().String() + "]"
+		args = append(args, "-addresses6", gwEgress6, "-http-listen6", gw6+":15080", "-tls-listen6", gw6+":15443")
+	}
+	g.proxy = exec.Command("ip", args...)
 	g.proxy.Stdout, g.proxy.Stderr = logf, logf
 	if err := g.proxy.Start(); err != nil {
 		t.Fatal(err)
@@ -626,6 +729,11 @@ func (g *gwTopo) refusal(agentIP netip.Addr, outcome string) map[string]any {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// connect6 is connect to the internet host's IPv6 address.
+func (g *gwTopo) connect6(vm, kind string, port int, host string) string {
+	return strings.TrimSpace(g.in(vm, "python3", g.script("client.py", gwClient), kind, gwInternet6, strconv.Itoa(port), host))
 }
 
 func (g *gwTopo) connect(vm, kind string, port int, host string) string {
@@ -1076,5 +1184,147 @@ func TestMetalAgentEgressGatewayCustomerProxy(t *testing.T) {
 	g.record("missing.example.test", agentproxy.OutcomeProxyUnreachable)
 	if after := g.seen(g.inetLog); len(after) != direct {
 		t.Errorf("with the proxy refusing or gone, traffic went direct: %+v", after[direct:])
+	}
+}
+
+// adr: 20261213134629 amendment 2026-12-18 G2–G3 — an agent VM's IPv6 leaves
+// the node only through the tunnel, from its mapped tunnel address; the
+// gateway sends its web ports through agentproxyd, which finds the VM's IPv4
+// registration from that address and dials out from the gateway's IPv6
+// address, and forwards other ports from the same address; the IPv6 deny set
+// holds; and with no IPv6 route in the agent table the VM's IPv6 fails
+// closed while its IPv4 keeps working.
+func TestMetalAgentEgressGatewayIPv6(t *testing.T) {
+	g := newGatewayTopoV6(t)
+	if got := g.register("PUT"); got != "200" {
+		t.Fatalf("registration from the node = %q, want 200", got)
+	}
+	want := "peer " + gwEgress6
+	for _, c := range []struct {
+		kind string
+		port int
+	}{{"http", 80}, {"tls", 443}, {"raw", 8080}} {
+		if got := g.connect6(g.vm1, c.kind, c.port, "example.test"); got != want {
+			t.Errorf("agent VM IPv6 %s port %d: got %q, want %q", c.kind, c.port, got, want)
+		}
+	}
+	accepted := 0
+	for _, r := range g.waitConnLog(2) {
+		if r["outcome"] != agentproxy.OutcomeAccepted {
+			continue
+		}
+		accepted++
+		if r["sandbox_id"] != gwSandbox || r["account_id"] != gwAccount || r["egress"] != gwEgress6 ||
+			!strings.HasPrefix(fmt.Sprint(r["source"]), "["+g.agentIP6().String()+"]:") {
+			t.Errorf("IPv6 connection record does not name the session and its addresses: %v", r)
+		}
+	}
+	if accepted != 2 {
+		t.Errorf("accepted proxied IPv6 connections = %d, want 2: %v", accepted, g.connLog())
+	}
+	// IPv4 is unchanged beside it.
+	if got, want4 := g.connect(g.vm1, "raw", 8080, ""), "peer "+g.wantEgress.String(); got != want4 {
+		t.Errorf("agent VM IPv4 beside IPv6: got %q, want %q", got, want4)
+	}
+	for _, dst := range []string{"2002:2d00:a::1", "64:ff9b::2d00:a"} {
+		out := strings.TrimSpace(g.in(g.vm1, "python3", g.script("client.py", gwClient), "raw", dst, "8080", ""))
+		if strings.HasPrefix(out, "peer") {
+			t.Errorf("IPv6 deny-set destination %s reached: %q", dst, out)
+		}
+	}
+	if got := g.connect6(g.vm1, "raw", 25, ""); strings.HasPrefix(got, "peer") {
+		t.Errorf("agent VM reached SMTP over IPv6: %q", got)
+	}
+	for _, s := range g.seen(g.inetLog) {
+		if strings.Contains(s.Peer, ":") && s.Peer != gwEgress6 {
+			t.Errorf("internet host saw IPv6 %+v, want every IPv6 connection from %s", s, gwEgress6)
+		}
+		if s.Port == 25 {
+			t.Errorf("SMTP reached the internet host: %+v", s)
+		}
+	}
+	// No IPv6 route in the agent table: the unreachable rule, never the
+	// node's own path.
+	before := len(g.seen(g.inetLog))
+	gwRun(t, "ip", "-n", g.node, "-6", "route", "flush", "table", gwRouteTable)
+	if got := g.connect6(g.vm1, "raw", 8080, ""); strings.HasPrefix(got, "peer") {
+		t.Errorf("agent VM IPv6 reached the internet without the agent table's IPv6 route: %q", got)
+	}
+	if got, want4 := g.connect(g.vm1, "raw", 8080, ""), "peer "+g.wantEgress.String(); got != want4 {
+		t.Errorf("agent VM IPv4 without the IPv6 route: got %q, want %q", got, want4)
+	}
+	for _, s := range g.seen(g.inetLog)[before:] {
+		if strings.Contains(s.Peer, ":") {
+			t.Errorf("IPv6 reached the internet host with the route gone: %+v", s)
+		}
+	}
+}
+
+// gwRegisterDedicated plays vmmd's registration with a dedicated egress
+// address (ADR-20261220090000 §5) and prints the status and the answered
+// egress.
+const gwRegisterDedicated = `
+import json, sys, urllib.request
+url, account, sandbox, egress = sys.argv[1:5]
+body = json.dumps({"account_id": account, "sandbox_id": sandbox, "egress": egress}).encode()
+req = urllib.request.Request(url, data=body, method="PUT", headers={"Content-Type": "application/json"})
+try:
+    resp = urllib.request.urlopen(req, timeout=5)
+    print(resp.status, json.loads(resp.read()).get("egress", ""))
+except urllib.error.HTTPError as e:
+    print(e.code, e.read().decode()[:200])
+`
+
+// adr: 20261220090000 §5 — a session registered with a dedicated egress
+// address leaves from it on proxied and forwarded ports alike: agentproxyd
+// dials from it, and vmmd's own table in the gateway namespace source-NATs
+// ahead of the gateway's. The gateway refuses an address it does not hold,
+// and a gateway firewall reload leaves vmmd's table in place.
+func TestMetalAgentEgressGatewayDedicatedAddress(t *testing.T) {
+	g := newGatewayTopo(t)
+	dedicated := netip.MustParseAddr("45.0.0.60")
+	url := "http://" + g.gwAddr.String() + ":15081/v1/registrations/" + g.agentIP.String()
+	register := func(egress string) string {
+		return strings.TrimSpace(g.in(g.node, "python3", g.script("register_dedicated.py", gwRegisterDedicated), url, gwAccount, gwSandbox, egress))
+	}
+	// The gateway lacks the address: the registration is refused.
+	if got := register(dedicated.String()); !strings.HasPrefix(got, "400") {
+		t.Fatalf("registration naming an address the gateway lacks = %q, want 400", got)
+	}
+	// vmmd's side: the address on the gateway's uplink, and its table.
+	gwRun(t, "ip", "-n", g.gw, "addr", "add", dedicated.String()+"/32", "dev", "pub0", "label", "pub0:sd")
+	g.in(g.gw, "sh", "-c", "nft -f - <<'NFT'\n"+netns.AgentDedicatedTableScript("pub0", map[netip.Addr]netip.Addr{g.agentIP: dedicated})+"NFT")
+	if got := register(dedicated.String()); got != "200 "+dedicated.String() {
+		t.Fatalf("registration with the dedicated address = %q", got)
+	}
+	want := "peer " + dedicated.String()
+	check := func(when string) {
+		t.Helper()
+		for _, c := range []struct {
+			kind string
+			port int
+		}{{"http", 80}, {"tls", 443}, {"raw", 8080}} {
+			if got := g.connect(g.vm1, c.kind, c.port, "example.test"); got != want {
+				t.Errorf("%s: %s port %d: got %q, want %q", when, c.kind, c.port, got, want)
+			}
+		}
+	}
+	check("dedicated")
+	// A gateway firewall reload replaces its own table only.
+	g.gatewayPolicy()
+	check("after a gateway firewall reload")
+	for _, s := range g.seen(g.inetLog) {
+		if s.Peer != dedicated.String() {
+			t.Errorf("internet host saw %+v from a shared address", s)
+		}
+	}
+	// Without the mapping and registration the session is back on the
+	// shared address: the table is what moves forwarded traffic.
+	g.in(g.gw, "sh", "-c", "nft -f - <<'NFT'\n"+netns.AgentDedicatedTableScript("pub0", nil)+"NFT")
+	if got := g.register("PUT"); got != "200" {
+		t.Fatalf("plain registration = %q", got)
+	}
+	if got := g.connect(g.vm1, "raw", 8080, ""); got != "peer "+g.wantEgress.String() {
+		t.Errorf("unmapped forwarded port: got %q, want the shared %s", got, g.wantEgress)
 	}
 }

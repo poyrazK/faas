@@ -127,11 +127,19 @@ func (m *management) readRollbackOutcome(ctx context.Context, entry actionRecord
 		out.Reason = "receipt_unavailable"
 		return
 	}
-	if r.ID != operationID || r.AppID != entry.AppID || r.Scope != api.DefaultEnvScope || r.Service || r.Trigger != "" || r.CreatedAt.IsZero() || !promotionServingMatches(r.TargetDeploymentID, ref.TargetID) || !promotionServingMatches(r.CurrentDeploymentID, ref.CurrentID) || api.RollbackRequestHash(r.AppID, r.CheckedRequest()) != ref.RequestHash {
+	if !ref.matchesOperation(r, entry.AppID) {
 		out.Reason = "receipt_unverified"
 		return
 	}
 	out.Outcome = "verified_receipt"
 	out.Receipt = &actionReceipt{DeploymentID: ref.TargetID, RollbackOperationID: operationID}
 	out.Observation = &savedPlanReference{Tool: "gregale_get_rollback", Arguments: rollbackArgs{App: entry.App, OperationID: operationID}}
+}
+
+// Native acceptance and incident verification must check the same original request.
+func (ref rollbackOutcomeLookup) matchesOperation(r api.RollbackOperation, appID string) bool {
+	return r.ID == uuid.MustParse(ref.AttemptID).String() && r.AppID == appID && r.Scope == api.DefaultEnvScope &&
+		!r.Service && r.Trigger == "" && !r.CreatedAt.IsZero() &&
+		promotionServingMatches(r.TargetDeploymentID, ref.TargetID) && promotionServingMatches(r.CurrentDeploymentID, ref.CurrentID) &&
+		api.RollbackRequestHash(r.AppID, r.CheckedRequest()) == ref.RequestHash
 }

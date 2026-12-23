@@ -124,6 +124,9 @@ func (s *server) executeAPISandboxRun(ctx context.Context, store state.APISandbo
 		}
 	}
 	run.SandboxDeploymentID = receipt.DeploymentID
+	if state.IsPostgresAppRehearsal(app) {
+		return s.runPostgresAppRehearsalCheck(ctx, store, run, app)
+	}
 	if app.Manifest.APISandboxReplay != nil {
 		return s.runProductionReplayCheck(ctx, store, run, app, operation.Scenario)
 	}

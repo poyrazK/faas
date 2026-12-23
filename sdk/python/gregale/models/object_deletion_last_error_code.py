@@ -3,6 +3,7 @@ from typing import Literal
 ObjectDeletionLastErrorCode = Literal[
     "configuration",
     "object_protected",
+    "precondition_failed",
     "preparation_expired",
     "preparation_failed",
     "provider_rejected",
@@ -12,6 +13,7 @@ ObjectDeletionLastErrorCode = Literal[
 OBJECT_DELETION_LAST_ERROR_CODE_VALUES: set[ObjectDeletionLastErrorCode] = {
     "configuration",
     "object_protected",
+    "precondition_failed",
     "preparation_expired",
     "preparation_failed",
     "provider_rejected",

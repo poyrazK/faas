@@ -37,7 +37,11 @@ type AppTaskCoordinatorConfig struct {
 	Enabled bool
 	Owner   string
 	// NodeID scopes claims to apps this schedd's node owns or apps without an
-	// owner (state.NodeScopedAppTaskClaimer). Empty claims any app.
+	// owner (state.NodeScopedAppTaskClaimer). Empty claims any app. Wire
+	// Engine.ClaimNodeID here, not the owner node id: the control plane's
+	// schedd has no owner node, and an unscoped claim there took release
+	// tasks of apps on compute nodes and failed them, because a developer
+	// layer still uploading can be verified only from its own node's storage.
 	NodeID             string
 	MaxConcurrent      int
 	LeaseDuration      time.Duration

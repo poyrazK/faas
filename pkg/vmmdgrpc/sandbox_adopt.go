@@ -83,7 +83,8 @@ func (s *Server) markSandboxAdoptable(wake fcvm.SandboxWakeRequest, act *sandbox
 		s.log.Warn("sandbox: session not recorded for adoption; a restart evacuates it", "instance", wake.Instance, "err", err)
 	}
 	if !recorded {
-		// Also a session on the agent tunnel, which is never adoptable.
+		// Also a session on the agent tunnel whose gateway registration
+		// carries a customer proxy or a credential broker.
 		return
 	}
 	act.mu.Lock()

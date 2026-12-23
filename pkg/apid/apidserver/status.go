@@ -56,6 +56,15 @@ const (
 		(histogram_quantile(0.95, sum(rate(gateway_platform_wake_latency_seconds_bucket[30m])) by (le)) * 1000)
 		and sum(increase(gateway_platform_wake_latency_seconds_count[30m])) >= 20
 	)`
+	// statusWakeOverTargetAppsQuery names the apps with a platform wake above
+	// the status target in statusWakeP95Query's window (ADR-20261219122834).
+	// The gateway creates an app's series on its first such wake, at 1, where
+	// increase() cannot see it; the unless branch keeps series that appeared
+	// in the window.
+	statusWakeOverTargetAppsQuery = `sum by (app) (
+		(increase(gateway_platform_wake_over_target_total[30m]) > 0)
+		or (gateway_platform_wake_over_target_total unless gateway_platform_wake_over_target_total offset 30m)
+	) > 0`
 	statusBuildSuccessQuery = `(
 		(sum(rate(builderd_ops_total{op="build",code=~"ok|cache_hit"}[5m])) / sum(rate(builderd_ops_total{op="build",code!="user_error"}[5m])) * 100)
 		and sum(rate(builderd_ops_total{op="build",code!="user_error"}[5m])) > 0
@@ -207,6 +216,13 @@ type statusEvaluation struct {
 	// before.
 	deploymentRecentFailures int
 	deploymentRecencyKnown   bool
+	// wakeSlowAccounts is the number of distinct accounts whose apps had a
+	// platform wake above the status target in the wake p95 window, counted
+	// up to statusWakeBreachMinSlowAccounts. wakeTenantsCounted is false when
+	// they were not counted (no breach, a failed query or lookup, or gateways
+	// that do not emit the counter), and a breach then stands as before.
+	wakeSlowAccounts   int
+	wakeTenantsCounted bool
 }
 
 type deploymentOutcomeCounter interface {
@@ -222,6 +238,14 @@ const statusDeploymentOutcomeWindow = 24 * time.Hour
 // platform: at ~16 deploys a day a single failure is already below the 99%
 // target (Hunt 14 H14-22).
 const statusDeploymentBreachMinFailedAccounts = 2
+
+// statusWakeBreachMinSlowAccounts is how many distinct accounts must have a
+// platform wake above the status target in the wake p95 window before a wake
+// p95 breach degrades App execution (ADR-20261219122834). One app whose first
+// reply after a restore is slow points at that app, not the platform: on
+// 2026-12-19 one free-plan app's four slow first replies set the public p95
+// during a rollout while its restores took 15 ms at p50.
+const statusWakeBreachMinSlowAccounts = 2
 
 // statusDeploymentRecentFailureWindow is how recent a platform-attributed
 // deployment failure must be for deployment success to degrade the
@@ -380,6 +404,9 @@ func (c *statusCache) fetch(ctx context.Context) (statusEvaluation, error) {
 			firstErr = err
 		}
 	}
+	if ms := snap.legacy.WakeP95MS; ms != nil && *ms > api.StatusTargetWakeP95MS {
+		c.countWakeOverTargetAccounts(ctx, &snap)
+	}
 
 	// 3. Deployment success over an authoritative rolling database window.
 	// The legacy field name remains build_success_pct for wire compatibility,
@@ -512,6 +539,9 @@ func applyStatusIndicatorBreaches(snap *statusEvaluation) {
 		if current.component == publicstatus.ComponentDeployments && !deploymentBreachIsCurrent(snap) {
 			continue
 		}
+		if current.component == publicstatus.ComponentAppExecution && !wakeBreachIsCurrent(snap) {
+			continue
+		}
 		snap.states[current.component] = publicstatus.Worse(snap.states[current.component], publicstatus.StateDegraded)
 		if !snap.legacy.Degraded {
 			snap.legacy.Source = appmetrics.SourceDegradedPrefix + current.name + " target breached"
@@ -533,6 +563,55 @@ func deploymentBreachIsCurrent(snap *statusEvaluation) bool {
 		return false
 	}
 	return !snap.deploymentRecencyKnown || snap.deploymentRecentFailures > 0
+}
+
+// wakeBreachIsCurrent reports whether a wake p95 above target should degrade
+// App execution: its over-target wakes came from at least
+// statusWakeBreachMinSlowAccounts accounts, or they could not be counted.
+func wakeBreachIsCurrent(snap *statusEvaluation) bool {
+	return !snap.wakeTenantsCounted || snap.wakeSlowAccounts >= statusWakeBreachMinSlowAccounts
+}
+
+// countWakeOverTargetAccounts counts the distinct accounts whose apps had a
+// platform wake above the status target in the wake p95 window, stopping at
+// statusWakeBreachMinSlowAccounts. An app whose row no longer exists counts
+// as its own account, as deleted apps do for deployment failures. A failed
+// query or lookup, or a window in which no app is named (gateways older than
+// ADR-20261219122834), leaves the accounts uncounted so the breach stands:
+// the page over-reports rather than hides a fault.
+func (c *statusCache) countWakeOverTargetAccounts(ctx context.Context, snap *statusEvaluation) {
+	if c.store == nil {
+		return
+	}
+	samples, err := c.client.QueryVector(ctx, statusWakeOverTargetAppsQuery)
+	if err != nil {
+		c.log.Warn("status: wake over-target apps query failed", "err", err)
+		return
+	}
+	accounts := make(map[string]struct{}, statusWakeBreachMinSlowAccounts)
+	for _, sample := range samples {
+		appID := sample.Labels["app"]
+		if appID == "" {
+			continue
+		}
+		app, err := c.store.AppByID(ctx, appID)
+		switch {
+		case errors.Is(err, state.ErrNotFound):
+			accounts["app:"+appID] = struct{}{}
+		case err != nil:
+			c.log.Warn("status: wake over-target app lookup failed", "app", appID, "err", err)
+			return
+		default:
+			accounts[app.AccountID] = struct{}{}
+		}
+		if len(accounts) >= statusWakeBreachMinSlowAccounts {
+			break
+		}
+	}
+	if len(accounts) == 0 {
+		return
+	}
+	snap.wakeSlowAccounts, snap.wakeTenantsCounted = len(accounts), true
 }
 
 // countRecentDeploymentFailures records how many platform-attributed failures

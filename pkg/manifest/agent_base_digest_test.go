@@ -44,3 +44,36 @@ func TestValidate_AgentBaseDigest(t *testing.T) {
 		})
 	}
 }
+
+// The sandbox preset image digests are optional like agent_base_digest and
+// validated the same way.
+func TestValidate_SandboxPresetDigests(t *testing.T) {
+	const builder = "  builder_base_digest: 2222222222222222222222222222222222222222222222222222222222222222\n"
+	digest := strings.Repeat("b", 64)
+	for _, key := range []string{"sandbox_code_interpreter_digest", "sandbox_ubuntu_digest", "sandbox_desktop_digest"} {
+		t.Run(key, func(t *testing.T) {
+			ok, err := Parse([]byte(strings.Replace(validManifest, builder, builder+"  "+key+": "+digest+"\n", 1)))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if errs := ok.Validate(); errs != nil {
+				t.Fatalf("Validate = %v, want nil", errs)
+			}
+			got := map[string]string{
+				"sandbox_code_interpreter_digest": ok.Release.SandboxCodeInterpreterDigest,
+				"sandbox_ubuntu_digest":           ok.Release.SandboxUbuntuDigest,
+				"sandbox_desktop_digest":          ok.Release.SandboxDesktopDigest,
+			}[key]
+			if got != digest {
+				t.Fatalf("%s = %q, want %q", key, got, digest)
+			}
+			bad, err := Parse([]byte(strings.Replace(validManifest, builder, builder+"  "+key+": latest\n", 1)))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if errs := bad.Validate(); errs == nil || !strings.Contains(errs.Error(), "release."+key+`: "latest" must be a 64-char sha256 digest`) {
+				t.Fatalf("Validate = %v, want a release.%s digest error", errs, key)
+			}
+		})
+	}
+}

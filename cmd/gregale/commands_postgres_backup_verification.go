@@ -153,7 +153,7 @@ func waitForPostgresBackup[T interface{ Done() bool }](ctx context.Context, run 
 		if err := sleepContext(ctx, interval); err != nil {
 			return run, err
 		}
-		next, err := readPostgresBackupWithRetry(ctx, interval, read)
+		next, err := readPostgresOperationWithRetry(ctx, interval, read)
 		if err != nil {
 			return run, err
 		}
@@ -162,7 +162,7 @@ func waitForPostgresBackup[T interface{ Done() bool }](ctx context.Context, run 
 	return run, nil
 }
 
-func readPostgresBackupWithRetry[T any](ctx context.Context, interval time.Duration, read func(context.Context) (T, error)) (T, error) {
+func readPostgresOperationWithRetry[T any](ctx context.Context, interval time.Duration, read func(context.Context) (T, error)) (T, error) {
 	for {
 		result, err := read(ctx)
 		if !api.TransientReadError(err) {

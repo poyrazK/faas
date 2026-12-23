@@ -23,7 +23,7 @@ WITH due AS (
 UPDATE saved_insights s SET lease_until = $1::timestamptz
 FROM due, accounts a, project_environments e
 WHERE s.id = due.id AND a.id = s.account_id AND e.id = s.environment_id
-RETURNING s.id, s.account_id, s.environment_id, s.key, s.name, s.kind, s.query, s.range_days, s.digest, s.alert_comparison, s.alert_threshold, s.channel_ids, s.alert_state, s.last_value, s.last_run_at, s.last_error, s.next_digest_at, s.next_check_at, s.lease_until, s.created_by, s.created_at, s.updated_at, a.plan::text AS plan, e.project_id AS project_id, e.slug AS environment_slug
+RETURNING s.id, s.account_id, s.environment_id, s.key, s.name, s.kind, s.query, s.range_days, s.digest, s.alert_comparison, s.alert_threshold, s.channel_ids, s.alert_state, s.last_value, s.last_run_at, s.last_error, s.next_digest_at, s.next_check_at, s.lease_until, s.created_by, s.created_at, s.updated_at, s.alert_min_entrants, s.alert_segment_property, a.plan::text AS plan, e.project_id AS project_id, e.slug AS environment_slug
 `
 
 type ClaimDueSavedInsightsParams struct {
@@ -33,31 +33,33 @@ type ClaimDueSavedInsightsParams struct {
 }
 
 type ClaimDueSavedInsightsRow struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	EnvironmentID   pgtype.UUID
-	Key             string
-	Name            string
-	Kind            string
-	Query           []byte
-	RangeDays       int32
-	Digest          string
-	AlertComparison string
-	AlertThreshold  float64
-	ChannelIds      []pgtype.UUID
-	AlertState      string
-	LastValue       pgtype.Float8
-	LastRunAt       pgtype.Timestamptz
-	LastError       string
-	NextDigestAt    pgtype.Timestamptz
-	NextCheckAt     pgtype.Timestamptz
-	LeaseUntil      pgtype.Timestamptz
-	CreatedBy       string
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	Plan            string
-	ProjectID       pgtype.UUID
-	EnvironmentSlug string
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	EnvironmentID        pgtype.UUID
+	Key                  string
+	Name                 string
+	Kind                 string
+	Query                []byte
+	RangeDays            int32
+	Digest               string
+	AlertComparison      string
+	AlertThreshold       float64
+	ChannelIds           []pgtype.UUID
+	AlertState           string
+	LastValue            pgtype.Float8
+	LastRunAt            pgtype.Timestamptz
+	LastError            string
+	NextDigestAt         pgtype.Timestamptz
+	NextCheckAt          pgtype.Timestamptz
+	LeaseUntil           pgtype.Timestamptz
+	CreatedBy            string
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	AlertMinEntrants     int32
+	AlertSegmentProperty string
+	Plan                 string
+	ProjectID            pgtype.UUID
+	EnvironmentSlug      string
 }
 
 // Leases saved insights whose digest or alert check is due, oldest first,
@@ -94,6 +96,8 @@ func (q *Queries) ClaimDueSavedInsights(ctx context.Context, db DBTX, arg ClaimD
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AlertMinEntrants,
+			&i.AlertSegmentProperty,
 			&i.Plan,
 			&i.ProjectID,
 			&i.EnvironmentSlug,
@@ -111,31 +115,36 @@ func (q *Queries) ClaimDueSavedInsights(ctx context.Context, db DBTX, arg ClaimD
 const createSavedInsight = `-- name: CreateSavedInsight :one
 
 INSERT INTO saved_insights (account_id, environment_id, key, name, kind, query, range_days, digest,
-                            alert_comparison, alert_threshold, channel_ids, next_digest_at, next_check_at, created_by)
+                            alert_comparison, alert_threshold, alert_min_entrants, alert_segment_property,
+                            channel_ids, next_digest_at, next_check_at, created_by, alert_state)
 SELECT $1::uuid, $2::uuid, $3::text, $4::text,
        $5::text, $6::jsonb, $7::int, $8::text,
-       $9::text, $10::float8, $11::uuid[],
-       $12::timestamptz, $13::timestamptz, $14::text
-WHERE (SELECT count(*) FROM saved_insights s WHERE s.environment_id = $2::uuid) < $15::bigint
-RETURNING id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at
+       $9::text, $10::float8, $11::int,
+       $12::text, $13::uuid[],
+       $14::timestamptz, $15::timestamptz, $16::text,
+       CASE WHEN $9::text = 'retention_period_drop' THEN 'retention_ok' ELSE 'ok' END
+WHERE (SELECT count(*) FROM saved_insights s WHERE s.environment_id = $2::uuid) < $17::bigint
+RETURNING id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at, alert_min_entrants, alert_segment_property
 `
 
 type CreateSavedInsightParams struct {
-	AccountID       pgtype.UUID
-	EnvironmentID   pgtype.UUID
-	Key             string
-	Name            string
-	Kind            string
-	Query           []byte
-	RangeDays       int32
-	Digest          string
-	AlertComparison string
-	AlertThreshold  float64
-	ChannelIds      []pgtype.UUID
-	NextDigestAt    pgtype.Timestamptz
-	NextCheckAt     pgtype.Timestamptz
-	CreatedBy       string
-	MaxInsights     int64
+	AccountID            pgtype.UUID
+	EnvironmentID        pgtype.UUID
+	Key                  string
+	Name                 string
+	Kind                 string
+	Query                []byte
+	RangeDays            int32
+	Digest               string
+	AlertComparison      string
+	AlertThreshold       float64
+	AlertMinEntrants     int32
+	AlertSegmentProperty string
+	ChannelIds           []pgtype.UUID
+	NextDigestAt         pgtype.Timestamptz
+	NextCheckAt          pgtype.Timestamptz
+	CreatedBy            string
+	MaxInsights          int64
 }
 
 // Saved insights (ADR-20261122190000).
@@ -152,6 +161,8 @@ func (q *Queries) CreateSavedInsight(ctx context.Context, db DBTX, arg CreateSav
 		arg.Digest,
 		arg.AlertComparison,
 		arg.AlertThreshold,
+		arg.AlertMinEntrants,
+		arg.AlertSegmentProperty,
 		arg.ChannelIds,
 		arg.NextDigestAt,
 		arg.NextCheckAt,
@@ -182,6 +193,8 @@ func (q *Queries) CreateSavedInsight(ctx context.Context, db DBTX, arg CreateSav
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AlertMinEntrants,
+		&i.AlertSegmentProperty,
 	)
 	return i, err
 }
@@ -204,8 +217,24 @@ func (q *Queries) DeleteSavedInsight(ctx context.Context, db DBTX, arg DeleteSav
 	return result.RowsAffected(), nil
 }
 
+const getSavedFunnelAlert = `-- name: GetSavedFunnelAlert :one
+SELECT snapshot FROM saved_funnel_alert_history WHERE saved_insight_id = $1 AND id = $2
+`
+
+type GetSavedFunnelAlertParams struct {
+	SavedInsightID pgtype.UUID
+	ID             pgtype.UUID
+}
+
+func (q *Queries) GetSavedFunnelAlert(ctx context.Context, db DBTX, arg GetSavedFunnelAlertParams) ([]byte, error) {
+	row := db.QueryRow(ctx, getSavedFunnelAlert, arg.SavedInsightID, arg.ID)
+	var snapshot []byte
+	err := row.Scan(&snapshot)
+	return snapshot, err
+}
+
 const getSavedInsight = `-- name: GetSavedInsight :one
-SELECT id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at FROM saved_insights
+SELECT id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at, alert_min_entrants, alert_segment_property FROM saved_insights
 WHERE environment_id = $1::uuid AND key = $2::text
 `
 
@@ -240,12 +269,150 @@ func (q *Queries) GetSavedInsight(ctx context.Context, db DBTX, arg GetSavedInsi
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AlertMinEntrants,
+		&i.AlertSegmentProperty,
 	)
 	return i, err
 }
 
+const getSavedRetentionAlert = `-- name: GetSavedRetentionAlert :one
+SELECT snapshot FROM saved_retention_alert_history WHERE saved_insight_id = $1 AND id = $2
+`
+
+type GetSavedRetentionAlertParams struct {
+	SavedInsightID pgtype.UUID
+	ID             pgtype.UUID
+}
+
+func (q *Queries) GetSavedRetentionAlert(ctx context.Context, db DBTX, arg GetSavedRetentionAlertParams) ([]byte, error) {
+	row := db.QueryRow(ctx, getSavedRetentionAlert, arg.SavedInsightID, arg.ID)
+	var snapshot []byte
+	err := row.Scan(&snapshot)
+	return snapshot, err
+}
+
+const insertSavedFunnelAlert = `-- name: InsertSavedFunnelAlert :exec
+INSERT INTO saved_funnel_alert_history (id, saved_insight_id, occurred_at, transition, drop_fraction, snapshot)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertSavedFunnelAlertParams struct {
+	ID             pgtype.UUID
+	SavedInsightID pgtype.UUID
+	OccurredAt     pgtype.Timestamptz
+	Transition     string
+	DropFraction   float64
+	Snapshot       []byte
+}
+
+func (q *Queries) InsertSavedFunnelAlert(ctx context.Context, db DBTX, arg InsertSavedFunnelAlertParams) error {
+	_, err := db.Exec(ctx, insertSavedFunnelAlert,
+		arg.ID,
+		arg.SavedInsightID,
+		arg.OccurredAt,
+		arg.Transition,
+		arg.DropFraction,
+		arg.Snapshot,
+	)
+	return err
+}
+
+const insertSavedRetentionAlert = `-- name: InsertSavedRetentionAlert :exec
+INSERT INTO saved_retention_alert_history (saved_insight_id, id, snapshot)
+VALUES ($1, $2, $3)
+`
+
+type InsertSavedRetentionAlertParams struct {
+	SavedInsightID pgtype.UUID
+	ID             pgtype.UUID
+	Snapshot       []byte
+}
+
+func (q *Queries) InsertSavedRetentionAlert(ctx context.Context, db DBTX, arg InsertSavedRetentionAlertParams) error {
+	_, err := db.Exec(ctx, insertSavedRetentionAlert, arg.SavedInsightID, arg.ID, arg.Snapshot)
+	return err
+}
+
+const insertSavedRetentionMissedAccounts = `-- name: InsertSavedRetentionMissedAccounts :exec
+INSERT INTO saved_retention_alert_missed_accounts (saved_insight_id, alert_id, segment_index, customer_id)
+SELECT i.id, $1::uuid, m.segment_index, t.id
+FROM (
+    SELECT unnest($2::uuid[]) AS customer_id, unnest($3::int[]) AS segment_index
+) m
+JOIN saved_insights i ON i.id = $4::uuid
+JOIN platform_tenants t ON t.id = m.customer_id AND t.account_id = i.account_id
+FOR KEY SHARE OF t
+`
+
+type InsertSavedRetentionMissedAccountsParams struct {
+	AlertID        pgtype.UUID
+	CustomerIds    []pgtype.UUID
+	SegmentIndexes []int32
+	SavedInsightID pgtype.UUID
+}
+
+func (q *Queries) InsertSavedRetentionMissedAccounts(ctx context.Context, db DBTX, arg InsertSavedRetentionMissedAccountsParams) error {
+	_, err := db.Exec(ctx, insertSavedRetentionMissedAccounts,
+		arg.AlertID,
+		arg.CustomerIds,
+		arg.SegmentIndexes,
+		arg.SavedInsightID,
+	)
+	return err
+}
+
+const listSavedFunnelAlerts = `-- name: ListSavedFunnelAlerts :many
+SELECT h.id, h.occurred_at, h.transition, h.drop_fraction
+FROM saved_funnel_alert_history h
+WHERE h.saved_insight_id = $1::uuid
+  AND ($2::uuid IS NULL OR (h.occurred_at, h.id) < (
+      SELECT cursor.occurred_at, cursor.id FROM saved_funnel_alert_history cursor
+      WHERE cursor.saved_insight_id = $1::uuid AND cursor.id = $2::uuid
+  ))
+ORDER BY h.occurred_at DESC, h.id DESC
+LIMIT $3::integer
+`
+
+type ListSavedFunnelAlertsParams struct {
+	SavedInsightID pgtype.UUID
+	BeforeID       pgtype.UUID
+	PageSize       int32
+}
+
+type ListSavedFunnelAlertsRow struct {
+	ID           pgtype.UUID
+	OccurredAt   pgtype.Timestamptz
+	Transition   string
+	DropFraction float64
+}
+
+func (q *Queries) ListSavedFunnelAlerts(ctx context.Context, db DBTX, arg ListSavedFunnelAlertsParams) ([]ListSavedFunnelAlertsRow, error) {
+	rows, err := db.Query(ctx, listSavedFunnelAlerts, arg.SavedInsightID, arg.BeforeID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSavedFunnelAlertsRow{}
+	for rows.Next() {
+		var i ListSavedFunnelAlertsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OccurredAt,
+			&i.Transition,
+			&i.DropFraction,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSavedInsights = `-- name: ListSavedInsights :many
-SELECT id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at FROM saved_insights
+SELECT id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at, alert_min_entrants, alert_segment_property FROM saved_insights
 WHERE environment_id = $1::uuid
 ORDER BY key
 `
@@ -282,7 +449,66 @@ func (q *Queries) ListSavedInsights(ctx context.Context, db DBTX, environmentID 
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AlertMinEntrants,
+			&i.AlertSegmentProperty,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSavedRetentionMissedAccounts = `-- name: ListSavedRetentionMissedAccounts :many
+WITH matching AS NOT MATERIALIZED (
+    SELECT m.customer_id FROM saved_retention_alert_missed_accounts m
+    JOIN saved_insights i ON i.id = m.saved_insight_id
+    JOIN platform_tenants t ON t.id = m.customer_id AND t.account_id = i.account_id
+    WHERE m.saved_insight_id = $3::uuid AND m.alert_id = $4::uuid
+      AND m.segment_index = $5::int
+)
+SELECT counts.total, page.customer_id
+FROM (SELECT count(*)::bigint AS total FROM matching) counts
+LEFT JOIN LATERAL (
+    SELECT matching.customer_id FROM matching
+    WHERE ($1::uuid IS NULL OR matching.customer_id > $1::uuid)
+    ORDER BY matching.customer_id LIMIT $2::int
+) page ON true
+ORDER BY page.customer_id
+`
+
+type ListSavedRetentionMissedAccountsParams struct {
+	AfterID        pgtype.UUID
+	PageLimit      int32
+	SavedInsightID pgtype.UUID
+	AlertID        pgtype.UUID
+	SegmentIndex   int32
+}
+
+type ListSavedRetentionMissedAccountsRow struct {
+	Total      int64
+	CustomerID pgtype.UUID
+}
+
+func (q *Queries) ListSavedRetentionMissedAccounts(ctx context.Context, db DBTX, arg ListSavedRetentionMissedAccountsParams) ([]ListSavedRetentionMissedAccountsRow, error) {
+	rows, err := db.Query(ctx, listSavedRetentionMissedAccounts,
+		arg.AfterID,
+		arg.PageLimit,
+		arg.SavedInsightID,
+		arg.AlertID,
+		arg.SegmentIndex,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSavedRetentionMissedAccountsRow{}
+	for rows.Next() {
+		var i ListSavedRetentionMissedAccountsRow
+		if err := rows.Scan(&i.Total, &i.CustomerID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -305,10 +531,16 @@ func (q *Queries) LockSavedInsightEnvironment(ctx context.Context, db DBTX, envi
 
 const releaseSavedInsightLease = `-- name: ReleaseSavedInsightLease :exec
 UPDATE saved_insights SET lease_until = NULL WHERE id = $1::uuid
+  AND ($2::timestamptz IS NULL OR lease_until = $2::timestamptz)
 `
 
-func (q *Queries) ReleaseSavedInsightLease(ctx context.Context, db DBTX, id pgtype.UUID) error {
-	_, err := db.Exec(ctx, releaseSavedInsightLease, id)
+type ReleaseSavedInsightLeaseParams struct {
+	ID                pgtype.UUID
+	ClaimedLeaseUntil pgtype.Timestamptz
+}
+
+func (q *Queries) ReleaseSavedInsightLease(ctx context.Context, db DBTX, arg ReleaseSavedInsightLeaseParams) error {
+	_, err := db.Exec(ctx, releaseSavedInsightLease, arg.ID, arg.ClaimedLeaseUntil)
 	return err
 }
 
@@ -363,21 +595,24 @@ func (q *Queries) SavedInsightChannels(ctx context.Context, db DBTX, arg SavedIn
 const settleSavedInsight = `-- name: SettleSavedInsight :execrows
 UPDATE saved_insights
 SET last_value = $1::float8, last_run_at = $2::timestamptz,
-    last_error = $3::text, alert_state = $4::text,
+    last_error = $3::text,
+    alert_state = CASE WHEN alert_comparison = 'retention_period_drop' THEN 'retention_' || $4::text ELSE $4::text END,
     next_digest_at = $5::timestamptz, next_check_at = $6::timestamptz,
     lease_until = NULL
 WHERE id = $7::uuid AND updated_at = $8::timestamptz
+  AND ($9::timestamptz IS NULL OR lease_until = $9::timestamptz)
 `
 
 type SettleSavedInsightParams struct {
-	LastValue        pgtype.Float8
-	Now              pgtype.Timestamptz
-	LastError        string
-	AlertState       string
-	NextDigestAt     pgtype.Timestamptz
-	NextCheckAt      pgtype.Timestamptz
-	ID               pgtype.UUID
-	ClaimedUpdatedAt pgtype.Timestamptz
+	LastValue         pgtype.Float8
+	Now               pgtype.Timestamptz
+	LastError         string
+	AlertState        string
+	NextDigestAt      pgtype.Timestamptz
+	NextCheckAt       pgtype.Timestamptz
+	ID                pgtype.UUID
+	ClaimedUpdatedAt  pgtype.Timestamptz
+	ClaimedLeaseUntil pgtype.Timestamptz
 }
 
 // Records a run's outcome and releases the lease. A definition changed
@@ -392,6 +627,7 @@ func (q *Queries) SettleSavedInsight(ctx context.Context, db DBTX, arg SettleSav
 		arg.NextCheckAt,
 		arg.ID,
 		arg.ClaimedUpdatedAt,
+		arg.ClaimedLeaseUntil,
 	)
 	if err != nil {
 		return 0, err
@@ -404,30 +640,41 @@ UPDATE saved_insights
 SET name = $1::text, kind = $2::text, query = $3::jsonb,
     range_days = $4::int, digest = $5::text,
     alert_comparison = $6::text, alert_threshold = $7::float8,
-    channel_ids = $8::uuid[], next_digest_at = $9::timestamptz,
-    next_check_at = $10::timestamptz,
+    alert_min_entrants = $8::int,
+    alert_segment_property = $9::text,
+    channel_ids = $10::uuid[], next_digest_at = $11::timestamptz,
+    next_check_at = $12::timestamptz,
     alert_state = CASE WHEN alert_comparison = $6::text
                         AND alert_threshold = $7::float8
+                        AND alert_min_entrants = $8::int
                         AND query = $3::jsonb AND range_days = $4::int
-                       THEN alert_state ELSE 'ok' END,
+                       THEN alert_state WHEN $6::text = 'retention_period_drop' THEN 'retention_ok' ELSE 'ok' END,
+    last_value = CASE WHEN alert_comparison <> $6::text
+                        AND (alert_comparison IN ('previous_period_drop', 'retention_period_drop')
+                          OR $6::text IN ('previous_period_drop', 'retention_period_drop'))
+                       THEN NULL ELSE last_value END,
     updated_at = now()
-WHERE environment_id = $11::uuid AND key = $12::text
-RETURNING id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at
+WHERE environment_id = $13::uuid AND key = $14::text
+  AND ($15::timestamptz IS NULL OR updated_at = $15::timestamptz)
+RETURNING id, account_id, environment_id, key, name, kind, query, range_days, digest, alert_comparison, alert_threshold, channel_ids, alert_state, last_value, last_run_at, last_error, next_digest_at, next_check_at, lease_until, created_by, created_at, updated_at, alert_min_entrants, alert_segment_property
 `
 
 type UpdateSavedInsightParams struct {
-	Name            string
-	Kind            string
-	Query           []byte
-	RangeDays       int32
-	Digest          string
-	AlertComparison string
-	AlertThreshold  float64
-	ChannelIds      []pgtype.UUID
-	NextDigestAt    pgtype.Timestamptz
-	NextCheckAt     pgtype.Timestamptz
-	EnvironmentID   pgtype.UUID
-	Key             string
+	Name                 string
+	Kind                 string
+	Query                []byte
+	RangeDays            int32
+	Digest               string
+	AlertComparison      string
+	AlertThreshold       float64
+	AlertMinEntrants     int32
+	AlertSegmentProperty string
+	ChannelIds           []pgtype.UUID
+	NextDigestAt         pgtype.Timestamptz
+	NextCheckAt          pgtype.Timestamptz
+	EnvironmentID        pgtype.UUID
+	Key                  string
+	ExpectedUpdatedAt    pgtype.Timestamptz
 }
 
 // Replaces a saved insight's definition and schedule. A changed alert
@@ -441,11 +688,14 @@ func (q *Queries) UpdateSavedInsight(ctx context.Context, db DBTX, arg UpdateSav
 		arg.Digest,
 		arg.AlertComparison,
 		arg.AlertThreshold,
+		arg.AlertMinEntrants,
+		arg.AlertSegmentProperty,
 		arg.ChannelIds,
 		arg.NextDigestAt,
 		arg.NextCheckAt,
 		arg.EnvironmentID,
 		arg.Key,
+		arg.ExpectedUpdatedAt,
 	)
 	var i SavedInsight
 	err := row.Scan(
@@ -471,6 +721,8 @@ func (q *Queries) UpdateSavedInsight(ctx context.Context, db DBTX, arg UpdateSav
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AlertMinEntrants,
+		&i.AlertSegmentProperty,
 	)
 	return i, err
 }

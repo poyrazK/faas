@@ -160,7 +160,7 @@ func (b *nativeTunBackendFixture) Inventory(records []nativeTunBindRecord) error
 	return nil
 }
 
-func nativeTunJournalFixture(t *testing.T) (*nativeTunBindJournal, nativeLaunchRecord, *nativeTunBackendFixture, string) {
+func nativeTunJournalFixture(t testing.TB) (*nativeTunBindJournal, nativeLaunchRecord, *nativeTunBackendFixture, string) {
 	t.Helper()
 	ownerJournal, lease := preparedNativeJournal(t)
 	owner, err := ownerJournal.read(lease.Instance)

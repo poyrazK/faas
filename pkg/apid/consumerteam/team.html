@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your team</title>
+<link rel="stylesheet" href="signup.css">
+</head>
+<body>
+<main>
+  <h1>Your team</h1>
+  <p>Everyone on the team shares one subscription and its usage. Each member has their own access,
+     and removing a member revokes it at once.</p>
+  <p id="status" role="status"></p>
+  <p id="seats"></p>
+  <section>
+    <h2>Invite</h2>
+    <input id="email" type="email" autocomplete="off" aria-label="Email address" placeholder="name@example.com">
+    <select id="role" aria-label="Role"><option value="member">Member</option><option value="admin">Admin</option></select>
+    <button type="button" id="invite">Invite</button>
+    <p id="joinurl"></p>
+  </section>
+  <section>
+    <h2>Members</h2>
+    <div id="members"></div>
+  </section>
+  <section>
+    <h2>Usage this month</h2>
+    <div id="usage"></div>
+  </section>
+</main>
+<script src="team.js"></script>
+</body>
+</html>

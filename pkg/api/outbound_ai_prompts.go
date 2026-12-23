@@ -303,6 +303,9 @@ type PutOutboundAIPromptLiveRequest struct {
 // version and is rolled back when it does worse than the live version, by
 // the route-canary rule (ADR-1340).
 type OutboundAIPromptCanary struct {
+	MaxCostIncreasePercent *int `json:"max_cost_increase_percent,omitempty"`
+	MaxFlaggedRateIncrease *int `json:"max_flagged_rate_increase,omitempty"`
+
 	Version                   int        `json:"version"`
 	Percent                   int        `json:"percent"`
 	MaxErrorRateIncrease      int        `json:"max_error_rate_increase"`
@@ -318,6 +321,9 @@ type OutboundAIPromptCanary struct {
 // PutOutboundAIPromptCanaryRequest starts or replaces a prompt's canary.
 // Omitted settings take the route-canary defaults.
 type PutOutboundAIPromptCanaryRequest struct {
+	MaxCostIncreasePercent *int `json:"max_cost_increase_percent,omitempty"`
+	MaxFlaggedRateIncrease *int `json:"max_flagged_rate_increase,omitempty"`
+
 	Version                   int  `json:"version"`
 	Percent                   int  `json:"percent"`
 	MaxErrorRateIncrease      *int `json:"max_error_rate_increase,omitempty"`
@@ -328,7 +334,7 @@ type PutOutboundAIPromptCanaryRequest struct {
 
 func (r PutOutboundAIPromptCanaryRequest) routeCanary() PutOutboundAIRouteCanaryRequest {
 	return PutOutboundAIRouteCanaryRequest{Target: 2, Percent: r.Percent, MaxErrorRateIncrease: r.MaxErrorRateIncrease,
-		MaxLatencyIncreasePercent: r.MaxLatencyIncreasePercent, MinCalls: r.MinCalls, WindowMinutes: r.WindowMinutes}
+		MaxCostIncreasePercent: r.MaxCostIncreasePercent, MaxFlaggedRateIncrease: r.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: r.MaxLatencyIncreasePercent, MinCalls: r.MinCalls, WindowMinutes: r.WindowMinutes}
 }
 
 // Normalized fills omitted settings with their defaults.

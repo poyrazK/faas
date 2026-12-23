@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type ManagedRealtimeRecurrenceStore interface {
@@ -129,8 +132,23 @@ func sameRealtimeScheduleCreation(old, row ManagedRealtimeSchedule) bool {
 	return old.TTLSeconds == row.TTLSeconds && old.Group == row.Group && bytes.Equal(old.Conditions, row.Conditions) && old.OnConditionFailure == row.OnConditionFailure && old.IntervalSeconds == row.IntervalSeconds && old.MaxOccurrences == row.MaxOccurrences && sameEnd && old.MaxAttempts == row.MaxAttempts && old.BackoffSeconds == row.BackoffSeconds && deadline.Equal(row.DeliverAt) && old.Binary == row.Binary && bytes.Equal(old.Data, row.Data) && equalRealtimeMetadata(old.Metadata, row.Metadata)
 }
 
+// IsAgentSchedule distinguishes hosted subscriptions from ordinary scheduled
+// messages and one-off sleeps on the same channel.
+func (row ManagedRealtimeSchedule) IsAgentSchedule() bool {
+	return row.Channel == api.AgentInboxChannel && strings.HasPrefix(row.ID, api.AgentSchedulePrefix) &&
+		row.Metadata["agent_request"] != ""
+}
+
 func scheduledRealtimeMetadata(row ManagedRealtimeSchedule) map[string]string {
 	metadata := cloneRealtimeMetadata(row.Metadata)
+	if row.IsAgentSchedule() {
+		// Keep issuer details out of the inbox. The runtime deduplicates by
+		// message_id, so retries of one occurrence must share a distinct ID.
+		metadata = map[string]string{
+			"thread_id": row.Metadata["thread_id"], "kind": api.AgentCallbackKindEvent,
+			"message_id": row.ID + "-" + strconv.FormatInt(row.Occurrence, 10),
+		}
+	}
 	if row.IntervalSeconds > 0 {
 		if metadata == nil {
 			metadata = make(map[string]string)

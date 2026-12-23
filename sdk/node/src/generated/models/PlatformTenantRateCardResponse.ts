@@ -26,6 +26,10 @@ export type PlatformTenantRateCardResponse = {
    * Whether the first month's fees are prorated.
    */
   prorate_monthly_fees?: boolean;
+  /**
+   * AI gateway markup this card bills; absent, AI use is not billed while it is in force.
+   */
+  ai_markup_basis_points?: number;
   price_millicents_per_unit: number;
   /**
    * Free units per tenant per UTC calendar month.

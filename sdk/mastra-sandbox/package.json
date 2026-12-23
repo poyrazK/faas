@@ -1,0 +1,37 @@
+{
+  "name": "@gregale/mastra-sandbox",
+  "version": "0.1.0-beta.1",
+  "private": true,
+  "description": "Gregale sandbox sessions as a Mastra workspace sandbox (ADR-20261027090013 §12). Not published until sandbox sessions launch.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test:build": "tsc -p tsconfig.test.json",
+    "test": "npm run test:build && node --test --test-concurrency=1 'dist-test/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@gregale/sandbox-e2b": "file:../sandbox-e2b"
+  },
+  "peerDependencies": {
+    "@mastra/core": ">=1.80.0 <2.0.0"
+  },
+  "devDependencies": {
+    "@mastra/core": "1.89.0",
+    "@types/node": "22.10.0",
+    "typescript": "5.6.3",
+    "zod": "4.6.7"
+  }
+}

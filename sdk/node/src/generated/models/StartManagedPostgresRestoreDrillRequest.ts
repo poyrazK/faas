@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ManagedPostgresRestoreDrillRowCheck } from './ManagedPostgresRestoreDrillRowCheck.js';
 /**
  * Point-in-time restore and bounded SQL check of a temporary copy.
  */
@@ -18,5 +19,6 @@ export type StartManagedPostgresRestoreDrillRequest = {
    * Optional unquoted schema.table name to check on the copy.
    */
   expect_table?: string;
+  checks?: Array<ManagedPostgresRestoreDrillRowCheck>;
 };
 

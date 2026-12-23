@@ -23,6 +23,10 @@ type RegistrationRequest struct {
 	// (ADR-20261208174206 §6). Like Upstream it travels only inside the
 	// agent tunnel and is never answered back.
 	Broker *BrokerSpec `json:"broker,omitempty"`
+	// Egress is the account's dedicated address the VM leaves from
+	// (ADR-20261220090000 §5). A gateway from before it ignores the field
+	// and answers without it, so vmmd fails the boot closed.
+	Egress string `json:"egress,omitempty"`
 }
 
 // registrationBodyMax is api.AgentEgressRegistrationMaxBytes.
@@ -38,6 +42,8 @@ type RegistrationResponse struct {
 	Upstream string `json:"upstream,omitempty"`
 	// Brokered is how many credentials the registration brokers.
 	Brokered int `json:"brokered,omitempty"`
+	// Egress is the dedicated address the registration leaves from.
+	Egress string `json:"egress,omitempty"`
 }
 
 // Handler is the registration API vmmd calls over the agent tunnel
@@ -72,7 +78,15 @@ func Handler(reg *Registry) http.Handler {
 				return
 			}
 		}
-		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream, broker)
+		var egress netip.Addr
+		if body.Egress != "" {
+			var err error
+			if egress, err = netip.ParseAddr(body.Egress); err != nil || !egress.Is4() {
+				http.Error(w, "egress must be an IPv4 address", http.StatusBadRequest)
+				return
+			}
+		}
+		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress)
 		if err != nil {
 			registrationError(w, err)
 			return
@@ -85,6 +99,9 @@ func Handler(reg *Registry) http.Handler {
 		}
 		if stored.Broker != nil {
 			resp.Brokered = len(stored.Broker.creds)
+		}
+		if stored.Egress.IsValid() {
+			resp.Egress = stored.Egress.String()
 		}
 		_ = json.NewEncoder(w).Encode(resp)
 	})

@@ -59,6 +59,9 @@ func (s *Server) runExecAction(ctx context.Context, wake fcvm.SandboxWakeRequest
 		return nil, errors.New("the session's VM did not answer")
 	}
 	defer func() { _ = conn.Close() }()
+	if api.IsArtifactTransfer(a.GetKind()) {
+		return s.transferAgentArtifact(ctx, conn, wake.AccountID, a)
+	}
 	switch a.GetKind() {
 	case api.SandboxExecActionExec:
 		return execCommand(ctx, conn, in, timeout)
@@ -160,8 +163,12 @@ func cutRunes(b []byte, n int) []byte {
 }
 
 func execFileWrite(ctx context.Context, conn net.Conn, in api.SandboxExecAction) ([]byte, error) {
+	return execWriteBounded(ctx, conn, in, api.SandboxExecWriteMaxBytes)
+}
+
+func execWriteBounded(ctx context.Context, conn net.Conn, in api.SandboxExecAction, limit int64) ([]byte, error) {
 	req := sandboxproto.Request{Op: sandboxproto.OpFileWrite, Path: in.Path, Mode: in.Mode, Parents: true,
-		MaxBytes: int64(api.SandboxExecWriteMaxBytes)}
+		MaxBytes: limit}
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}

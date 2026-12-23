@@ -124,7 +124,7 @@ const CliAuthPurposeMCP = "mcp"
 // The first seven keep the bit order of the code's scope hex field;
 // sandboxes:write takes bit 8, after ScopeConnectApproval (MCPCodeScopes).
 // postgres:manage brings postgres:read with it.
-var MCPGrantableScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead, ScopeSandboxesWrite}
+var MCPGrantableScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead, ScopeSandboxesWrite, ScopeGithubManage}
 
 // ScopeConnectApproval, on an MCP sign-in code only, is the person's Connect
 // consent standing in for per-request approval of the connection's deploys,
@@ -136,10 +136,9 @@ const ScopeConnectApproval = "approvals:connect"
 
 // MCPCodeScopes are the scope bits of an MCP sign-in code, in bit order:
 // the first seven MCPGrantableScopes, ScopeConnectApproval at bit 7, then
-// ScopeSandboxesWrite at bit 8 (ADR-20261208082038 amendment 2). A new
-// grantable scope takes the next bit, so a code keeps its meaning across
-// releases.
-var MCPCodeScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead, ScopeConnectApproval, ScopeSandboxesWrite}
+// ScopeSandboxesWrite at bit 8 and ScopeGithubManage at bit 9. Appending
+// new scopes preserves the permissions encoded by older codes.
+var MCPCodeScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead, ScopeConnectApproval, ScopeSandboxesWrite, ScopeGithubManage}
 
 // MintScopedMCPAuthCode mints a browser code for apps:read plus scopes, each
 // one of MCPCodeScopes.

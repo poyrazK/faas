@@ -224,6 +224,8 @@ type LocalCacheBackend struct {
 	root     string
 	maxBytes int64
 	mu       sync.Mutex
+	// budgetScan lets installs skip the budget walk (cache_budget_scan.go).
+	budgetScan cacheBudgetScan
 	// driveDeltas makes Put upload snapshot drives as deltas against their
 	// layer (drive_delta_cache.go).
 	driveDeltas atomic.Bool
@@ -263,6 +265,10 @@ type LocalCacheBackend struct {
 	// evictionOwner is set while this process holds the cache's eviction
 	// owner lock (cache_owner.go).
 	evictionOwner bool
+	// nodeOnly holds the eviction groups this process wrote node-only
+	// (NodeOnly). They rank as live until the tier function knows them:
+	// nothing else holds their bytes. Guarded by mu.
+	nodeOnly map[string]struct{}
 	// routes maps a generation-routed key to its name in the parent
 	// (cache_generation.go, ADR-20261026181418). Guarded by routesMu.
 	routesMu sync.RWMutex
@@ -1300,6 +1306,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 	// A deferred fill of a deleted key must not be installed afterwards.
 	delete(c.pending, key)
 	delete(c.memDeltaBases, key)
+	delete(c.nodeOnly, cacheEvictionGroup(key))
 	path, metaPath := c.cacheFileFor(key)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = err
@@ -1326,6 +1333,9 @@ func (c *LocalCacheBackend) evictCache(key string) {
 // eviction spares protect, the entry just installed. Caller holds c.mu.
 func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 	// Entries carry their sidecar's key, which is a routed key's parent name.
+	if c.budgetScanCoversLocked(protect) {
+		return nil
+	}
 	protect = c.parentKey(protect)
 	entries, err := c.snapshotCacheLocked()
 	if err != nil {
@@ -1338,8 +1348,10 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 	if allocated <= c.maxBytes && !c.diskLowLocked() {
 		// Per-file allocation never undercounts shared blocks, so a cache
 		// under budget by that measure needs no extent scan.
+		c.noteBudgetScanLocked(allocated)
 		return nil
 	}
+	c.forgetBudgetScanLocked()
 	// Sort by eviction tier, then oldest-first; evict until budget restored
 	// (ADR-20261114182830: entries nothing references go first, live
 	// snapshot captures last).
@@ -1418,6 +1430,7 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		if err := os.Remove(e.path); err == nil {
 			footprint.drop(i)
 		}
+		delete(c.nodeOnly, group)
 		metaPath := e.path + ".meta"
 		if err := os.Remove(metaPath); err == nil {
 			_ = err

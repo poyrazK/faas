@@ -75,7 +75,8 @@ func Visible(ctx context.Context, store Store, actor state.Account, key *state.A
 	if org.Personal {
 		return project.AccountID == actor.ID && (key == nil || key.AppID == "" && (key.OrgID == "" || key.OrgID == org.ID)), nil
 	}
-	if org.DeletedPending || key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID || key.OrgID == "" && actor.ID != project.AccountID) {
+	foreignKey := key != nil && key.OrgID != "" && key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(ctx, store, key, actor.ID)
+	if org.DeletedPending || foreignKey || key != nil && (key.AppID != "" || key.OrgID == "" && actor.ID != project.AccountID) {
 		return false, nil
 	}
 	member, err := store.OrgMemberByAccount(ctx, org.ID, actor.ID)
@@ -85,7 +86,19 @@ func Visible(ctx context.Context, store Store, actor state.Account, key *state.A
 	if err != nil {
 		return false, err
 	}
-	return member.RemovedAt == nil && authz.Can(member.Role, authz.OrgActionReadProject), nil
+	if member.RemovedAt != nil {
+		return false, nil
+	}
+	// The snapshot holds out a member the organization's two-factor
+	// policy keeps out, as authorize does.
+	snapshot, err := store.OrgAccessSnapshot(ctx, org.ID, actor.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return authz.Can(snapshot.Role, authz.OrgActionReadProject), nil
 }
 
 // FilterScanApps keeps the scan's blast-radius preview within the granted org.

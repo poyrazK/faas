@@ -120,12 +120,14 @@ func (h *cliAuthHandlers) renderPendingAgentApproval(w http.ResponseWriter, r *h
 	if member, err := h.srv.store.AccountByID(r.Context(), approval.AccountID); err == nil {
 		connectedBy = member.Email
 	}
+	workflow, hostedWorkflow := h.srv.hostedWorkflowApproval(r.Context(), approval, acct)
 	h.renderAgentApproval(w, r, map[string]any{
 		"ID": approval.ID, "CSRFToken": csrf, "Account": acct.Email,
 		"Agent": agentconnections.AgentName(r.Context(), h.srv.store, approval), "ConnectedBy": connectedBy,
 		"CategoryLabel": approvalCategoryLabels[approval.Category], "Method": approval.Method, "Path": approval.Path,
 		"BodyBound": approval.BodySHA256 != nil, "ExpiresAt": approval.ExpiresAt.UTC().Format(time.RFC1123),
 		"Reason": approval.Reason, "BudgetCost": budgetCostText(approval), "Comparison": comparison,
+		"WorkflowResume": workflow, "WorkflowResumeStale": hostedWorkflow && workflow == nil,
 	})
 }
 
@@ -153,6 +155,13 @@ func (h *cliAuthHandlers) postAgentApprovalPage(w http.ResponseWriter, r *http.R
 	approve := queueAdvance || decision == "approve"
 	if approve && h.staleApprover(w, r, acct, approval) {
 		return
+	}
+	if approve {
+		if view, hosted := h.srv.hostedWorkflowApproval(r.Context(), approval, acct); hosted && view == nil {
+			w.WriteHeader(http.StatusConflict)
+			h.renderAgentApproval(w, r, map[string]any{"Error": "The workflow recovery plan is unavailable or has changed. Ask the agent for a new plan."})
+			return
+		}
 	}
 	if approve && approval.ComparisonAdvance != nil {
 		view := h.comparisonApproval(r.Context(), approval)

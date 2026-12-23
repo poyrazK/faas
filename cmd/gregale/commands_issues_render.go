@@ -55,6 +55,7 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 		if e.CausesIncomplete {
 			_, _ = fmt.Fprintln(w, "  (cause chain truncated)")
 		}
+		renderIssueRuntimeLogs(w, e.RuntimeLogs)
 	}
 	if len(d.Releases) > 0 {
 		_, _ = fmt.Fprintln(w, "\nReleases:")
@@ -68,5 +69,24 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 	}
 	if d.NextEventCursor != "" {
 		_, _ = fmt.Fprintf(w, "\nOlder events: --cursor %s (or --json for every field)\n", d.NextEventCursor)
+	}
+}
+
+// renderIssueRuntimeLogs prints a runtime occurrence's last log lines
+// (ADR-20261215205834).
+func renderIssueRuntimeLogs(w io.Writer, logs *api.IssueRuntimeLogs) {
+	if logs == nil {
+		return
+	}
+	switch logs.Status {
+	case api.IssueRuntimeLogsPending:
+		_, _ = fmt.Fprintln(w, "  Last log lines: waiting for the log archive (a few minutes after the failure)")
+	case api.IssueRuntimeLogsNone:
+		_, _ = fmt.Fprintln(w, "  Last log lines: none were archived")
+	default:
+		_, _ = fmt.Fprintln(w, "  Last log lines:")
+		for _, l := range logs.Lines {
+			_, _ = fmt.Fprintf(w, "    %s %-6s %s\n", l.At.UTC().Format("15:04:05.000"), l.Stream, terminalSafe(l.Line))
+		}
 	}
 }

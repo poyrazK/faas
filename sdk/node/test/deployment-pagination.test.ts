@@ -23,6 +23,46 @@ async function collect<T>(source: AsyncIterable<T>): Promise<T[]> {
   return result;
 }
 
+test('deployment iteration resumes the pinned snapshot at the precise cursor', async () => {
+  const calls: URLSearchParams[] = [];
+  const client = createClient('https://pagination.test', { fetch: async url => {
+    calls.push(new URL(String(url)).searchParams);
+    return Response.json(calls.length === 1
+      ? { items: [], next_before: '2026-11-14T00:00:00Z', next_cursor: cursor, snapshot: 'ds1.pin' }
+      : { items: [], snapshot: 'ds1.pin' });
+  } });
+  const pages = client.deployments.iterateDeploymentPages({ snapshot: 'start' });
+  const first = await pages.next();
+  assert.ok(!first.done);
+  first.value.snapshot = 'altered';
+  await collect(pages);
+  assert.deepEqual(calls.map(p => [p.get('before'), p.get('snapshot')]), [[null, 'start'], [cursor, 'ds1.pin']]);
+});
+
+test('deployment iteration rejects a missing or changed snapshot before yielding', async () => {
+  for (const snapshot of [undefined, 'ds1.other']) {
+    const client = createClient('https://pagination.test', { fetch: async () => Response.json({ items: [], snapshot }) });
+    const pages = client.deployments.iterateAppDeploymentPages({ slug: 'api', snapshot: 'ds1.pin' });
+    await assert.rejects(pages.next(), error => error instanceof PaginationError && error.code === 'invalid_page');
+  }
+});
+
+test('deployment iteration continues unpinned when the server cannot pin the first page', async () => {
+  for (const first of [
+    { items: [{ id: 'a' }], next_before: '2026-11-14T00:00:00Z', next_cursor: cursor },
+    { items: [{ id: 'a' }], next_before: '2026-11-14T00:00:00Z' },
+  ]) {
+    const calls: URLSearchParams[] = [];
+    const client = createClient('https://pagination.test', { fetch: async url => {
+      calls.push(new URL(String(url)).searchParams);
+      return Response.json(calls.length === 1 ? first : { items: [{ id: 'b' }] });
+    } });
+    const rows = await collect(client.deployments.iterateAppDeployments({ slug: 'api', snapshot: 'start' }));
+    assert.deepEqual(rows.map(row => row.id), ['a', 'b']);
+    assert.deepEqual(calls.map(p => p.get('snapshot')), ['start', null]);
+  }
+});
+
 const cases = [
   {
     name: 'app deployments', path: '/v1/apps/my%2Fapp/deployments',
@@ -42,6 +82,85 @@ const cases = [
 ];
 
 for (const [surface, factory] of [['public', createClient], ['preview', createPreviewClient]] as const) {
+  test(surface + ' app history checks every advanced filter on every page', async () => {
+    const match = { id: 'ok', status: 'failed', scope: 'production', commit_sha: 'a'.repeat(40) };
+    const invalid = (error: unknown) => error instanceof PaginationError && error.code === 'invalid_page';
+    for (const filter of [{ status: 'failed' }, { environment: 'production' },
+      { since: '2026-01-01T00:00:00Z' }, { until: '2026-12-31T00:00:00Z' }] as const) {
+      const client = factory('https://pagination.test', { fetch: async () => Response.json({ items: [] }) });
+      await assert.rejects(client.deployments.iterateAppDeploymentPages({ slug: 'api', ...filter }).next(), invalid);
+    }
+    for (const body of [
+      { items: [{ status: 'live', scope: 'staging' }] },
+      { items: [], filters_applied: false },
+      { items: [{ ...match, commit_sha: 'b'.repeat(40) }], filters_applied: true },
+      { items: [{ ...match, scope: 'staging' }], filters_applied: true },
+      { items: [{ ...match, status: 'live' }], filters_applied: true },
+    ]) {
+      let calls = 0;
+      const client = factory('https://pagination.test', { fetch: async () => Response.json(++calls === 1
+        ? { items: [match], filters_applied: true, next_cursor: 'd1.first' } : body) });
+      const items = client.deployments.iterateAppDeployments({
+        slug: 'api', status: 'failed', environment: 'production', commitSha: match.commit_sha,
+      });
+      assert.deepEqual((await items.next()).value, match);
+      await assert.rejects(items.next(), invalid);
+    }
+  });
+
+  test(surface + ' applies inclusive creation bounds at nanosecond precision before yielding a page', async () => {
+    const since = '2026-08-01T03:00:00.123456789+03:00', until = '2026-08-01T00:00:00.123456790Z';
+    const first = { id: 'first', created_at: '2026-08-01T00:00:00.123456789Z' };
+    const last = { id: 'last', created_at: '2026-08-01T00:00:00.12345679Z' };
+    for (const created_at of [undefined, null, 'invalid', '2026-02-30T00:00:00Z',
+      '2026-08-01T00:00:00.123456788Z', '2026-08-01T00:00:00.123456791Z']) {
+      let calls = 0;
+      const client = factory('https://pagination.test', { fetch: async () => Response.json(++calls === 1
+        ? { items: [last, first], next_cursor: 'd1.next', filters_applied: true }
+        : { items: [first, { id: 'outside', created_at }], filters_applied: true }) });
+      const items = client.deployments.iterateAppDeployments({ slug: 'api', since, until });
+      assert.deepEqual((await items.next()).value, last);
+      assert.deepEqual((await items.next()).value, first);
+      await assert.rejects(items.next(), error => error instanceof PaginationError && error.code === 'invalid_page');
+    }
+  });
+
+  test(surface + ' rejects invalid time bounds and out-of-range pages with a single bound', async () => {
+    const early = '2026-08-01T00:00:00Z', late = '2026-08-01T00:00:01Z';
+    for (const [filter, items] of [
+      [{ since: late }, [{ id: 'early', created_at: early }]],
+      [{ until: early }, [{ id: 'late', created_at: late }]],
+      [{ since: late, until: early }, []],
+      [{ since: '2026-08-01T00:00:00.0000000001Z' }, []],
+      [{ until: '2026-08-01T00:00:00+24:00' }, []],
+    ] as const) {
+      const client = factory('https://pagination.test', { fetch: async () => Response.json({ items, filters_applied: true }) });
+      const pages = client.deployments.iterateAppDeploymentPages({ slug: 'api', ...filter });
+      await assert.rejects(pages.next(), error => error instanceof PaginationError && error.code === 'invalid_page');
+    }
+  });
+
+  test(surface + ' legacy commit search skips unrelated rows without spending the match budget', async () => {
+    const commitSha = 'a'.repeat(40);
+    const calls: URLSearchParams[] = [];
+    const client = factory('https://pagination.test', { fetch: async url => {
+      calls.push(new URL(String(url)).searchParams);
+      return Response.json(calls.length === 1
+        ? { items: [{ id: 'other', commit_sha: 'b'.repeat(40) }], next_before: cursor }
+        : { items: [{ id: 'match', commit_sha: commitSha }] });
+    } });
+    const items = await collect(client.deployments.iterateAppDeployments({ slug: 'api', commitSha }, { maxItems: 1 }));
+    assert.deepEqual(items.map(item => item.id), ['match']);
+    assert.deepEqual(calls.map(p => [p.get('commit_sha'), p.get('before')]), [[commitSha, null], [commitSha, cursor]]);
+  });
+
+  test(surface + ' pinned first page requires a keyset for any continuation', async () => {
+    const client = factory('https://pagination.test', { fetch: async () =>
+      Response.json({ items: [], snapshot: 'ds1.pin', next_before: '2026-01-01T00:00:00Z' }) });
+    await assert.rejects(client.deployments.iterateDeploymentPages({ snapshot: 'start' }).next(),
+      error => error instanceof PaginationError && error.code === 'invalid_page');
+  });
+
   for (const route of cases) {
     test(`${surface} ${route.name} item traversal is lazy and round-trips cursors and filters`, async () => {
       const urls: URL[] = [];
@@ -341,8 +460,7 @@ test('typed helpers preserve generated return types and legacy list signatures',
     client.deployments.iterateBuilds({ status: 'invented' });
     // @ts-expect-error pagination limits stay outside generated API parameters
     client.deployments.getBuilds({ maxPages: 2 });
-    // @ts-expect-error preview-only flag management is excluded from the public client.
-    client.flags.getProjectFlags;
+    void client.flags.getProjectFlags;
     // @ts-expect-error preview namespaces stay excluded
     client.queues;
   }

@@ -3,6 +3,7 @@
 package executionworkflow
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,9 +30,12 @@ func CompileResultSchema(raw json.RawMessage) (*Schema, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	var document any
-	if err := json.Unmarshal(raw, &document); err != nil {
+	document, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
 		return nil, fmt.Errorf("result_schema is invalid JSON: %w", err)
+	}
+	if err := edgevalidate.CheckNumberWork(document, edgevalidate.MaxSchemaBytes); err != nil {
+		return nil, fmt.Errorf("result_schema: %w", err)
 	}
 	if object, ok := document.(map[string]any); ok {
 		if draft, declared := object["$schema"]; declared {
@@ -67,9 +71,12 @@ func ValidateResult(result json.RawMessage, schema *Schema) string {
 	if len(result) == 0 || !json.Valid(result) {
 		return "Run did not return a valid JSON result"
 	}
-	var value any
-	if err := json.Unmarshal(result, &value); err != nil {
+	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(result))
+	if err != nil {
 		return fmt.Sprintf("Run result is invalid JSON: %s", err)
+	}
+	if err := edgevalidate.CheckNumberWork(value, edgevalidate.MaxNumberWorkBytes); err != nil {
+		return fmt.Sprintf("Run result: %s", err)
 	}
 	if err := schema.Validate(value); err != nil {
 		return validationDetail(err)

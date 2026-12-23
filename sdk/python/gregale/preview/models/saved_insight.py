@@ -25,8 +25,8 @@ T = TypeVar("T", bound="SavedInsight")
 
 @_attrs_define
 class SavedInsight:
-    """A saved insight and its last scheduled run. Its value is an events total, a funnel's overall conversion or the
-    first-period retention rate.
+    """A saved insight and its last scheduled run. For drop alerts, last_value is the previous rate minus the latest rate,
+    expressed as a fraction.
 
     """
 
@@ -46,11 +46,13 @@ class SavedInsight:
     retention: InsightRetentionRequest | Unset = UNSET
     """A retention query."""
     range_days: int | Unset = UNSET
-    """Days each run covers; default 7 (28 for retention), at most the plan's analytics retention."""
+    """Requested lookback; default 7 (28 for retention and Trends). Trends may save up to 90 days. Each run
+    respects plan retention."""
     digest: SavedInsightRequestDigest | Unset = UNSET
     """Send the value to the channels at 08:00 UTC, weekly on Mondays. PagerDuty channels get no digests."""
     alert: SavedInsightAlert | Unset = UNSET
-    """Fires when the saved insight's value compares to threshold; funnel and retention values are fractions."""
+    """Checks a saved insight against a fixed threshold or compares completed periods for funnel conversion or
+    retention."""
     channel_ids: list[UUID] | Unset = UNSET
     """The account's notification channels for digests and alerts."""
     last_value: float | Unset = UNSET

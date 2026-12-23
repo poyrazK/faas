@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}} — Gregale</title>
-<style nonce="{{.Nonce}}">:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width: 60rem}main{max-width: 60rem}code{overflow-wrap:anywhere}button{font:inherit;padding:.6rem 1rem;margin-right:.5rem}small{display:block}dt{font-weight:600}dd{margin:0 0 1rem}form{display:inline}</style></head>
+<style nonce="{{.Nonce}}">:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width: 60rem}main{max-width: 60rem}code{overflow-wrap:anywhere}.approval-reason{white-space:pre-wrap;overflow-wrap:anywhere}button{font:inherit;padding:.6rem 1rem;margin-right:.5rem}small{display:block}dt{font-weight:600}dd{margin:0 0 1rem}form{display:inline}</style></head>
 <body><main><p>Gregale</p><h1>{{.Title}}</h1>
 {{with index .Data "Comparison"}}
 <section aria-labelledby="comparison-heading">
@@ -38,14 +38,30 @@
 {{else if index .Data "ID"}}
 <p>An agent asked to make a request that needs a person's approval.</p>
 <dl><dt>Agent</dt><dd>{{index .Data "Agent"}}</dd>
-{{with index .Data "Reason"}}<dt>The agent's reason</dt><dd><q>{{.}}</q> (written by the agent; check the request below, which is what you approve)</dd>{{end}}
+{{with index .Data "Reason"}}<dt>The agent's reason</dt><dd><pre class="approval-reason">{{.}}</pre> (written by the agent; check the request below, which is what you approve)</dd>{{end}}
 <dt>Connected by</dt><dd>{{index .Data "ConnectedBy"}}</dd>
 <dt>Kind of action</dt><dd><strong>{{index .Data "CategoryLabel"}}</strong></dd>
 {{with index .Data "BudgetCost"}}<dt>Added cost</dt><dd>{{.}}. Approving lets this one change through; it still counts against the agent's budget.</dd>{{end}}
 <dt>Request</dt><dd><code>{{index .Data "Method"}} {{index .Data "Path"}}</code></dd>
 <dt>Request body</dt><dd>{{if index .Data "BodyBound"}}Bound: the approval allows only the request with this exact body.{{else}}Not bound: the approval allows one request to this path with any body (uploads and large bodies).{{end}}</dd>
 <dt>Request expires</dt><dd>{{index .Data "ExpiresAt"}}</dd></dl>
+{{with index .Data "WorkflowResume"}}
+<section aria-labelledby="workflow-resume-heading">
+<h2 id="workflow-resume-heading">Resume stored workflow</h2>
+<dl>
+<dt>App and workflow</dt><dd>{{.App}} · {{.Workflow}}</dd>
+<dt>Run</dt><dd><code>{{.RunID}}</code></dd>
+<dt>Pinned deployment</dt><dd><code>{{.DeploymentID}}</code></dd>
+<dt>Expected resume count</dt><dd>{{.ExpectedResumeCount}}</dd>
+<dt>Steps that will reopen</dt><dd><ul>{{range .ReopenedSteps}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></dd>
+<dt>Steps whose state will be preserved</dt><dd><ul>{{range .PreservedSteps}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></dd>
+</dl>
+</section>
+{{end}}
+{{if index .Data "WorkflowResumeStale"}}<p role="alert">The workflow recovery plan is unavailable or has changed. Ask the agent for a new plan.</p>
+{{else}}
 <p>{{if index .Data "Comparison"}}Approving queues this exact advance in Gregale.{{else}}Approving lets the agent make this request once.{{end}} You are signed in as {{index .Data "Account"}}.</p>
 <form method="post" action="/cli-auth"><input type="hidden" name="agent_approval" value="{{index .Data "ID"}}"><input type="hidden" name="csrf_token" value="{{index .Data "CSRFToken"}}">{{with index .Data "Comparison"}}<input type="hidden" name="decision" value="approve_advance"><button type="submit">Approve and advance to {{.Guard.NextTrafficPercent}}%</button>{{else}}<input type="hidden" name="decision" value="approve"><button type="submit">Approve</button>{{end}}</form>
+{{end}}
 <form method="post" action="/cli-auth"><input type="hidden" name="agent_approval" value="{{index .Data "ID"}}"><input type="hidden" name="csrf_token" value="{{index .Data "CSRFToken"}}"><input type="hidden" name="decision" value="deny"><label>Reason for the agent (optional) <input type="text" name="note" maxlength="280" autocomplete="off"></label> <button type="submit">Deny</button></form>
 {{end}}</main></body></html>

@@ -40,8 +40,8 @@ func (s *server) managesSupportAccess(r *http.Request, acct state.Account, org s
 	if org.Personal {
 		return org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == acct.ID
 	}
-	mem, err := s.store.OrgMemberByAccount(r.Context(), org.ID, acct.ID)
-	return err == nil && mem.RemovedAt == nil && (mem.Role == state.OrgRoleOwner || mem.Role == state.OrgRoleAdmin)
+	role, problem := s.admittedOrgRole(r.Context(), org.ID, acct.ID)
+	return problem == nil && (role == state.OrgRoleOwner || role == state.OrgRoleAdmin)
 }
 
 func (s *server) renderSupportAccessDashboard(w http.ResponseWriter, r *http.Request) {

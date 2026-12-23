@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.insight_events_query_where import InsightEventsQueryWhere
+    from ..models.insight_trend_settings import InsightTrendSettings
 
 
 T = TypeVar("T", bound="InsightEventsQuery")
@@ -24,11 +25,14 @@ class InsightEventsQuery:
     event: str
     where: InsightEventsQueryWhere | Unset = UNSET
     interval: InsightEventsQueryInterval | Unset = "day"
+    """Weekly buckets require trend."""
     unit: InsightEventsQueryUnit | Unset = "customer"
     by: str | Unset = UNSET
     """Breakdown of the series: flag:KEY or property:KEY."""
     measure: InsightEventsQueryMeasure | Unset = "events"
     """What the insight's value totals."""
+    trend: InsightTrendSettings | Unset = UNSET
+    """Display settings for a saved account trend with UTC calendar buckets."""
 
     def to_dict(self) -> dict[str, Any]:
         event = self.event
@@ -51,6 +55,10 @@ class InsightEventsQuery:
         if not isinstance(self.measure, Unset):
             measure = self.measure
 
+        trend: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.trend, Unset):
+            trend = self.trend.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -68,12 +76,15 @@ class InsightEventsQuery:
             field_dict["by"] = by
         if measure is not UNSET:
             field_dict["measure"] = measure
+        if trend is not UNSET:
+            field_dict["trend"] = trend
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.insight_events_query_where import InsightEventsQueryWhere
+        from ..models.insight_trend_settings import InsightTrendSettings
 
         d = dict(src_dict)
         event = d.pop("event")
@@ -108,6 +119,13 @@ class InsightEventsQuery:
         else:
             measure = check_insight_events_query_measure(_measure)
 
+        _trend = d.pop("trend", UNSET)
+        trend: InsightTrendSettings | Unset
+        if isinstance(_trend, Unset):
+            trend = UNSET
+        else:
+            trend = InsightTrendSettings.from_dict(_trend)
+
         insight_events_query = cls(
             event=event,
             where=where,
@@ -115,6 +133,7 @@ class InsightEventsQuery:
             unit=unit,
             by=by,
             measure=measure,
+            trend=trend,
         )
 
         return insight_events_query

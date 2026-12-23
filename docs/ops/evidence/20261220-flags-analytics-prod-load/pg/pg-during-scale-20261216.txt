@@ -1,0 +1,162 @@
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:05:50.065913+00 |      1 |         146 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   793905352 |      46610353 |        23 |         0 | 17464405672
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 112 kB         |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |         30
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:06:53.255751+00 |      1 |         148 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   793935110 |      46612053 |        23 |         0 | 17464405672
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 112 kB         |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |         30
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:07:56.810635+00 |      1 |         144 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   794147227 |      46613756 |        23 |         0 | 17467328392
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 112 kB         |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |         30
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:08:59.318943+00 |      1 |         145 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   794192156 |      46620787 |        23 |         0 | 17467328392
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 1848 kB        |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |        124
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:10:01.689727+00 |      1 |         145 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   794271234 |      46637862 |        23 |         0 | 17467328392
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 6792 kB        |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |         82
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:11:04.076494+00 |      2 |         141 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   794349492 |      46655322 |        23 |         0 | 17467328392
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 12 MB          |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |         89
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:12:06.595631+00 |      1 |         141 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   794403992 |      46663716 |        23 |         0 | 17467328392
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 28 MB          |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |         25
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:13:08.984112+00 |      2 |         140 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   794431444 |      46665383 |        23 |         0 | 17480279944
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 42 MB          |          0
+ flag_event_names | 32 kB          |         30
+ flag_event_usage | 56 kB          |          0
+(4 rows)
+
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-16 19:14:13.073027+00 |      1 |         143 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   794456522 |      46667075 |        23 |         0 | 17480279944
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 18 MB          |          0
+ flag_event_names | 32 kB          |         32
+ flag_event_usage | 56 kB          |          0
+(4 rows)
+

@@ -23,7 +23,8 @@ func platformTenantStatementResponse(s state.PlatformTenantStatement) api.Platfo
 		Lines: make([]api.PlatformTenantStatementLineResponse, 0, len(s.Lines))}
 	for _, line := range s.Lines {
 		out.Lines = append(out.Lines, api.PlatformTenantStatementLineResponse{
-			AppID: line.AppID, ConsumerID: line.ConsumerID, SurfaceID: line.SurfaceID, JWTAuthorizationRuleID: line.JWTAuthorizationRuleID, WindowStart: line.WindowStart, WindowEnd: line.WindowEnd,
+			AppID: line.AppID, ConsumerID: line.ConsumerID, SurfaceID: line.SurfaceID, JWTAuthorizationRuleID: line.JWTAuthorizationRuleID,
+			AIIntegrationID: line.AIIntegrationID, WindowStart: line.WindowStart, WindowEnd: line.WindowEnd,
 			BillableUnits: line.BillableUnits, RateCardID: line.RateCardID,
 			PlatformTenantRateCardID: line.PlatformTenantRateCardID, Currency: line.Currency,
 			PriceMillicentsPerUnit: line.PriceMillicentsPerUnit, AmountMillicents: line.AmountMillicents,
@@ -113,14 +114,21 @@ func (s *server) draftPlatformTenantStatement(ctx context.Context, acct state.Ac
 	if err != nil {
 		return state.PlatformTenantStatement{}, false, err
 	}
-	if len(plan.UsageDelta) == 0 && plan.HasLatest {
+	if len(plan.UsageDelta) == 0 && len(plan.AIUsageDelta) == 0 && plan.HasLatest {
 		return plan.Latest, false, nil
 	}
 	revision, priorStatus := 1, state.APIConsumerUsageStatementStatus("")
 	if plan.HasLatest {
 		revision, priorStatus = plan.Latest.Revision+1, plan.Latest.Status
 	}
-	input, err := s.quotePlatformTenantStatement(ctx, acct.ID, tenantID, start, end, revision, priorStatus, plan.UsageDelta)
+	// With a finalized revision and only AI use new, requests are not
+	// re-quoted, as before AI billing. A draft is: the new revision
+	// supersedes it, and must keep its monthly fees (code review of #8792).
+	quoteRequests := len(plan.UsageDelta) > 0 || !plan.HasLatest || plan.Latest.Status == state.APIConsumerUsageStatementDraft
+	input, err := s.quotePlatformTenantStatement(ctx, acct.ID, tenantID, start, end, revision, priorStatus, plan, quoteRequests)
+	if errors.Is(err, billing.ErrNoNewTenantUsage) && plan.HasLatest {
+		return plan.Latest, false, nil // only AI use no card bills
+	}
 	if err != nil {
 		return state.PlatformTenantStatement{}, false, err
 	}
@@ -132,7 +140,45 @@ func (s *server) draftPlatformTenantStatement(ctx context.Context, acct state.Ac
 	return statement, true, nil
 }
 
+// quotePlatformTenantStatement prices a revision: the request usage delta
+// when quoteRequests, then the AI gateway delta at the tenant card's markup
+// (ADR-20261212122309 slice 6).
 func (s *server) quotePlatformTenantStatement(ctx context.Context, accountID, tenantID string, start, end time.Time,
+	revision int, priorStatus state.APIConsumerUsageStatementStatus, plan state.PlatformTenantStatementPlan,
+	quoteRequests bool) (state.PlatformTenantStatementInput, error) {
+	in := state.PlatformTenantStatementInput{AccountID: accountID, TenantID: tenantID, PeriodStart: start, PeriodEnd: end,
+		AsOf: time.Now().UTC(), Revision: revision, PriorStatus: priorStatus}
+	if quoteRequests {
+		quoted, err := s.quotePlatformTenantRequests(ctx, accountID, tenantID, start, end, revision, priorStatus, plan.UsageDelta)
+		switch {
+		case err == nil:
+			in = quoted
+		case !errors.Is(err, billing.ErrNoNewTenantUsage) || len(plan.AIUsageDelta) == 0:
+			return in, err
+		}
+	}
+	if len(plan.AIUsageDelta) == 0 {
+		return in, nil
+	}
+	cards, ok := s.store.(state.PlatformTenantRateCardStore)
+	if !ok {
+		return in, state.ErrNotFound
+	}
+	tenantCards, err := cards.ListPlatformTenantRateCards(ctx, accountID, tenantID)
+	if err != nil {
+		return in, err
+	}
+	added, err := billing.AddTenantAIStatementLines(&in, plan.AIUsageDelta, tenantCards)
+	if err != nil {
+		return in, err
+	}
+	if !added && len(in.Lines) == 0 && len(in.Fees) == 0 {
+		return in, billing.ErrNoNewTenantUsage
+	}
+	return in, nil
+}
+
+func (s *server) quotePlatformTenantRequests(ctx context.Context, accountID, tenantID string, start, end time.Time,
 	revision int, priorStatus state.APIConsumerUsageStatementStatus,
 	usageDelta []state.APIConsumerUsageBucket) (state.PlatformTenantStatementInput, error) {
 	cardsStore, ok := s.store.(state.APIConsumerRateCardStore)

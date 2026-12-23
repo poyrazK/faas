@@ -53,7 +53,8 @@ func routeInvestigationLead(sample routeFailureSample, pair *RouteRequestCompari
 		lead.Summary = "There was too little retained evidence to prioritize a failure signal."
 	}
 	if lead.Signal != nil {
-		lead.Summary += pairedRouteSignalSummary(*lead.Signal, pair)
+		contrast, _ := pairedRouteSignalSummary(*lead.Signal, pair)
+		lead.Summary += contrast
 		if lead.Mixed {
 			lead.Summary += " Other signals were also recorded."
 		}
@@ -81,43 +82,59 @@ func dominantRouteFailurePattern(patterns *RouteFailurePatterns) *RouteFailurePa
 	return first
 }
 
-func pairedRouteSignalSummary(signal RouteFailurePattern, pair *RouteRequestComparison) string {
-	if pair == nil || pair.Failed == nil || pair.Successful == nil || pair.Failed.Inspect == nil ||
-		signal.Representative == nil || pair.Successful.HTTPStatus/100 != 2 {
-		return ""
+// A signal shared with a matched 2xx is counterevidence. Check every matching
+// dependency group before claiming that the successful request avoided it.
+func pairedRouteSignalSummary(signal RouteFailurePattern, pair *RouteRequestComparison) (summary string, shared bool) {
+	if pair == nil || (pair.Status != "available" && pair.Status != "partial") ||
+		pair.Failed == nil || pair.Successful == nil || pair.Failed.Inspect == nil ||
+		signal.Representative == nil || pair.Failed.HTTPStatus/100 != 5 || pair.Successful.HTTPStatus/100 != 2 {
+		return "", false
 	}
 	id, _ := signal.Representative.Arguments["request_id"].(string)
 	if id == "" || id != pair.Failed.Inspect.Arguments["request_id"] {
-		return ""
+		return "", false
 	}
+	// Guest outcomes are observed independently of dependency spans.
 	switch signal.Code {
 	case "guest_timeout", "guest_handler_error", "guest_canceled":
 		outcome := strings.TrimPrefix(signal.Code, "guest_")
+		if pair.Failed.GuestOutcome == outcome && pair.Successful.GuestOutcome == outcome {
+			return " The paired successful request recorded the same guest outcome.", true
+		}
 		if pair.Failed.GuestOutcome == outcome && pair.Successful.GuestOutcome == "ok" {
-			return " The paired successful request completed guest execution."
+			return " The paired successful request completed guest execution.", false
 		}
 	case "startup_failure":
 		if pair.Failed.ColdBoot && pair.Successful.ColdBoot && pair.Successful.GuestOutcome == "ok" {
-			return " The paired cold-boot request completed guest execution."
+			return " The paired cold-boot request completed guest execution.", false
 		}
 	default:
+		// Missing spans can hide a shared failure. Retain observed counterevidence
+		// even when the pair is too incomplete to establish a positive contrast.
+		complete := pair.Status == "available" && !pair.Truncated
 		for _, dep := range pair.Dependencies {
-			if dep.Failed == nil || dep.Successful == nil || dep.Successful.Outcome != "ok" {
+			if dep.Failed == nil || dep.Successful == nil {
 				continue
 			}
 			category := "dependency"
 			if isDatabaseDependencyKind(dep.Kind) {
 				category = "database"
 			}
-			if strings.HasPrefix(signal.Code, "postgresql_") && dep.Kind == "postgresql" {
+			if strings.HasPrefix(signal.Code, "postgresql_") && (dep.Kind == "postgresql" || dep.Kind == "managed_postgres") {
 				category = "postgresql"
 			}
-			if signal.Code == category+"_"+dep.Failed.Outcome {
-				return fmt.Sprintf(" The paired successful request completed calls in the same %s dependency group.", dep.Label)
+			if signal.Code != category+"_"+dep.Failed.Outcome {
+				continue
+			}
+			if dep.Successful.Outcome == dep.Failed.Outcome {
+				return fmt.Sprintf(" The paired successful request recorded the same %s dependency failure.", dep.Label), true
+			}
+			if complete && dep.Successful.Outcome == "ok" && summary == "" {
+				summary = fmt.Sprintf(" The paired successful request completed calls in the same %s dependency group.", dep.Label)
 			}
 		}
 	}
-	return ""
+	return summary, false
 }
 
 var recordedPackageVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+!,-]*$`)

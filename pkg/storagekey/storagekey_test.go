@@ -34,6 +34,7 @@ func TestLayout(t *testing.T) {
 		{"agent base", storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64"), "base/runner-agent-amd64.ext4"},
 		{"agent layer", storagekey.AgentRunLayerForArch("amd64"), "base/agent-layer-v1-amd64.ext4"},
 		{"sandbox layer", storagekey.SandboxLayerForArch("amd64"), "base/sandbox-layer-v1-amd64.ext4"},
+		{"database task layer", storagekey.PostgresDatabaseTaskLayerForArch("amd64"), "base/postgres-database-task-layer-v1-amd64.ext4"},
 		{"plain base digest", storagekey.BaseDigestForArch("", "amd64"), "base/base-amd64.ext4.digest"},
 		{"runner base digest", storagekey.BaseDigestForArch("binary", "arm64"), "base/runner-go124-arm64.ext4.digest"},
 		{"host arch base", storagekey.Base("builder"), "base/runner-builder-" + goruntime.GOARCH + ".ext4"},

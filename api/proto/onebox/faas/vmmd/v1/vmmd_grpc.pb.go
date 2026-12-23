@@ -49,6 +49,7 @@ const (
 	Vmmd_ExecuteExecutionBrokerStream_FullMethodName            = "/onebox.faas.vmmd.v1.Vmmd/ExecuteExecutionBrokerStream"
 	Vmmd_RestoreExecution_FullMethodName                        = "/onebox.faas.vmmd.v1.Vmmd/RestoreExecution"
 	Vmmd_CaptureExecutionTemplate_FullMethodName                = "/onebox.faas.vmmd.v1.Vmmd/CaptureExecutionTemplate"
+	Vmmd_DescribeExecutionBase_FullMethodName                   = "/onebox.faas.vmmd.v1.Vmmd/DescribeExecutionBase"
 	Vmmd_RunAgent_FullMethodName                                = "/onebox.faas.vmmd.v1.Vmmd/RunAgent"
 	Vmmd_CaptureAgentSnapshot_FullMethodName                    = "/onebox.faas.vmmd.v1.Vmmd/CaptureAgentSnapshot"
 	Vmmd_CaptureSandboxSnapshot_FullMethodName                  = "/onebox.faas.vmmd.v1.Vmmd/CaptureSandboxSnapshot"
@@ -219,6 +220,12 @@ type VmmdClient interface {
 	RestoreExecution(ctx context.Context, in *RestoreExecutionRequest, opts ...grpc.CallOption) (*RestoreExecutionResponse, error)
 	// Captures a new platform guest before any execution stream exists.
 	CaptureExecutionTemplate(ctx context.Context, in *CaptureExecutionTemplateRequest, opts ...grpc.CallOption) (*CaptureExecutionTemplateResponse, error)
+	// DescribeExecutionBase names the runtime base this vmmd boots for a code
+	// run: the content digest of the base image it attaches and the guest-init
+	// that base embeds (ADR-171 amendment 7). Nodes on different releases boot
+	// different bases, so schedd keys this node's templates by this answer,
+	// not by the fleet-wide current base producer.
+	DescribeExecutionBase(ctx context.Context, in *DescribeExecutionBaseRequest, opts ...grpc.CallOption) (*DescribeExecutionBaseResponse, error)
 	// RunAgent boots one agent run VM (ADR-20261027090010 §6), sends it the run, and
 	// streams the run's output. The first client frame must be start; a later
 	// cancel frame asks the guest to stop the harness. The run payload reaches
@@ -1114,6 +1121,16 @@ func (c *vmmdClient) CaptureExecutionTemplate(ctx context.Context, in *CaptureEx
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CaptureExecutionTemplateResponse)
 	err := c.cc.Invoke(ctx, Vmmd_CaptureExecutionTemplate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) DescribeExecutionBase(ctx context.Context, in *DescribeExecutionBaseRequest, opts ...grpc.CallOption) (*DescribeExecutionBaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DescribeExecutionBaseResponse)
+	err := c.cc.Invoke(ctx, Vmmd_DescribeExecutionBase_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2191,6 +2208,12 @@ type VmmdServer interface {
 	RestoreExecution(context.Context, *RestoreExecutionRequest) (*RestoreExecutionResponse, error)
 	// Captures a new platform guest before any execution stream exists.
 	CaptureExecutionTemplate(context.Context, *CaptureExecutionTemplateRequest) (*CaptureExecutionTemplateResponse, error)
+	// DescribeExecutionBase names the runtime base this vmmd boots for a code
+	// run: the content digest of the base image it attaches and the guest-init
+	// that base embeds (ADR-171 amendment 7). Nodes on different releases boot
+	// different bases, so schedd keys this node's templates by this answer,
+	// not by the fleet-wide current base producer.
+	DescribeExecutionBase(context.Context, *DescribeExecutionBaseRequest) (*DescribeExecutionBaseResponse, error)
 	// RunAgent boots one agent run VM (ADR-20261027090010 §6), sends it the run, and
 	// streams the run's output. The first client frame must be start; a later
 	// cancel frame asks the guest to stop the harness. The run payload reaches
@@ -2892,6 +2915,9 @@ func (UnimplementedVmmdServer) RestoreExecution(context.Context, *RestoreExecuti
 }
 func (UnimplementedVmmdServer) CaptureExecutionTemplate(context.Context, *CaptureExecutionTemplateRequest) (*CaptureExecutionTemplateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CaptureExecutionTemplate not implemented")
+}
+func (UnimplementedVmmdServer) DescribeExecutionBase(context.Context, *DescribeExecutionBaseRequest) (*DescribeExecutionBaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DescribeExecutionBase not implemented")
 }
 func (UnimplementedVmmdServer) RunAgent(grpc.BidiStreamingServer[RunAgentRequest, RunAgentEvent]) error {
 	return status.Error(codes.Unimplemented, "method RunAgent not implemented")
@@ -3600,6 +3626,24 @@ func _Vmmd_CaptureExecutionTemplate_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).CaptureExecutionTemplate(ctx, req.(*CaptureExecutionTemplateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_DescribeExecutionBase_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DescribeExecutionBaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).DescribeExecutionBase(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_DescribeExecutionBase_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).DescribeExecutionBase(ctx, req.(*DescribeExecutionBaseRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5179,6 +5223,10 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CaptureExecutionTemplate",
 			Handler:    _Vmmd_CaptureExecutionTemplate_Handler,
+		},
+		{
+			MethodName: "DescribeExecutionBase",
+			Handler:    _Vmmd_DescribeExecutionBase_Handler,
 		},
 		{
 			MethodName: "CaptureAgentSnapshot",

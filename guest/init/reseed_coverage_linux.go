@@ -8,103 +8,27 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 )
 
-// scanReseedCandidates reads every process in /proc except guest-init itself.
-// Unreadable entries (a process that exited, a kernel thread) are skipped.
-func scanReseedCandidates(procRoot string, self int) []reseedCandidate {
+type reseedCoverage struct {
+	unregistered int
+	runtimes     []string
+	goIDModules  []string
+}
+
+func resumeReseedCoverage() reseedCoverage {
+	return scanReseedCoverage("/proc", os.Getpid(), activeRestoreReseedBarrier.Load(), buildinfo.ReadFile)
+}
+
+// Both warnings run before the resume ACK. Share the process list, environment
+// and Go build info within this wake only. Processes can exit during the scan.
+func scanReseedCoverage(procRoot string, self int, barrier *restoreReseedBarrier, readInfo func(string) (*buildinfo.BuildInfo, error)) reseedCoverage {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
-		return nil
+		return reseedCoverage{}
 	}
 	selfExe, _ := os.Readlink(filepath.Join(procRoot, strconv.Itoa(self), "exe"))
-	var out []reseedCandidate
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid == self || pid == 1 {
-			continue
-		}
-		dir := filepath.Join(procRoot, e.Name())
-		exe, err := os.Readlink(filepath.Join(dir, "exe"))
-		if err != nil {
-			continue
-		}
-		c := reseedCandidate{pid: pid, exe: exe}
-		if reseedRuntimeForExe(exe) == "" {
-			// A Go executable is named by nothing in its path. Only a
-			// workload process (guest-init stamped the barrier socket into
-			// its environment) counts, never guest-init's own helpers.
-			if exe == selfExe || !stampedForReseed(dir) || !goExecutable(filepath.Join(dir, "exe")) {
-				continue
-			}
-			c.runtime = "go"
-		}
-		if cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
-			if args := bytes.Split(bytes.TrimRight(cmdline, "\x00"), []byte{0}); len(args) > 1 {
-				c.entry = string(args[1])
-				if !filepath.IsAbs(c.entry) {
-					if cwd, err := os.Readlink(filepath.Join(dir, "cwd")); err == nil {
-						c.entry = filepath.Join(cwd, c.entry)
-					}
-				}
-				if real, err := filepath.EvalSymlinks(c.entry); err == nil {
-					c.entry = real
-				}
-			}
-		}
-		if environ, err := os.ReadFile(filepath.Join(dir, "environ")); err == nil {
-			for _, kv := range bytes.Split(environ, []byte{0}) {
-				if k, v, ok := strings.Cut(string(kv), "="); ok && k == restoreReseedOptOutEnv && strings.EqualFold(v, "off") {
-					c.optedOut = true
-				}
-			}
-		}
-		if root, err := os.Readlink(filepath.Join(dir, "root")); err == nil && root != "/" {
-			c.ownRoot = true
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-// unregisteredRuntimeProcesses reports the interpreter processes the last
-// barrier pass did not reach. Only app guests run the barrier.
-func unregisteredRuntimeProcesses() (int, []string) {
-	b := activeRestoreReseedBarrier.Load()
-	if b == nil {
-		return 0, nil
-	}
-	return unregisteredRuntimes(scanReseedCandidates("/proc", os.Getpid()), b.registeredPIDs())
-}
-
-// stampedForReseed reports whether guest-init stamped the barrier socket into
-// the process environment, which marks a workload process.
-func stampedForReseed(dir string) bool {
-	environ, err := os.ReadFile(filepath.Join(dir, "environ"))
-	if err != nil {
-		return false
-	}
-	return bytes.Contains(append([]byte{0}, environ...), []byte("\x00"+restoreReseedSocketEnv+"="))
-}
-
-// goExecutable reports whether the executable carries Go build information.
-func goExecutable(path string) bool {
-	_, err := buildinfo.ReadFile(path)
-	return err == nil
-}
-
-// goIDLibraryModules lists the Go modules, in Go workload processes, whose
-// IDs repeat across instances restored from one snapshot (ADR-20261110170000):
-// rs/xid and the MongoDB driver's ObjectID draw a per-process random value
-// once, and the OpenTelemetry SDK seeds its trace and span ID generator once.
-// Nothing outside the program can reset them.
-func goIDLibraryModules(procRoot string, self int) []string {
-	entries, err := os.ReadDir(procRoot)
-	if err != nil {
-		return nil
-	}
-	selfExe, _ := os.Readlink(filepath.Join(procRoot, strconv.Itoa(self), "exe"))
+	var candidates []reseedCandidate
 	found := map[string]bool{}
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -112,19 +36,90 @@ func goIDLibraryModules(procRoot string, self int) []string {
 			continue
 		}
 		dir := filepath.Join(procRoot, e.Name())
-		exe, err := os.Readlink(filepath.Join(dir, "exe"))
-		if err != nil || exe == selfExe || !stampedForReseed(dir) {
-			continue
-		}
-		info, err := buildinfo.ReadFile(filepath.Join(dir, "exe"))
+		exePath := filepath.Join(dir, "exe")
+		exe, err := os.Readlink(exePath)
 		if err != nil {
 			continue
 		}
-		for _, dep := range info.Deps {
-			if module := goIDLibrary(dep.Path); module != "" {
-				found[module] = true
+		runtime := reseedRuntimeForExe(exe)
+		if exe == selfExe && runtime == "" {
+			continue
+		}
+		stamped, optedOut := reseedProcessEnv(dir)
+		// Only stamped workloads count as Go processes. ID libraries can
+		// repeat values even in registered or opted-out processes, and even
+		// when the guest has no reseed barrier (ADR-20261110170000).
+		if stamped && exe != selfExe {
+			if info, err := readInfo(exePath); err == nil {
+				if runtime == "" {
+					runtime = "go"
+				}
+				for _, dep := range info.Deps {
+					if module := goIDLibrary(dep.Path); module != "" {
+						found[module] = true
+					}
+				}
+			}
+		}
+		if barrier == nil || runtime == "" {
+			continue
+		}
+		c := reseedCandidate{pid: pid, exe: exe, runtime: runtime, optedOut: optedOut}
+		// Only Node uses argv[1] to exclude package-manager launchers.
+		if runtime == "node" {
+			c.entry = reseedNodeEntry(dir)
+		}
+		if root, err := os.Readlink(filepath.Join(dir, "root")); err == nil && root != "/" {
+			c.ownRoot = true
+		}
+		candidates = append(candidates, c)
+	}
+	coverage := reseedCoverage{goIDModules: sortedKeys(found)}
+	if barrier != nil {
+		coverage.unregistered, coverage.runtimes = unregisteredRuntimes(candidates, barrier.registeredPIDs())
+	}
+	return coverage
+}
+
+func reseedProcessEnv(dir string) (stamped, optedOut bool) {
+	environ, err := os.ReadFile(filepath.Join(dir, "environ"))
+	if err != nil {
+		return false, false
+	}
+	for kv := range bytes.SplitSeq(environ, []byte{0}) {
+		key, value, ok := bytes.Cut(kv, []byte("="))
+		if !ok {
+			continue
+		}
+		switch string(key) {
+		case restoreReseedSocketEnv:
+			stamped = true
+		case restoreReseedOptOutEnv:
+			if bytes.EqualFold(value, []byte("off")) {
+				optedOut = true
 			}
 		}
 	}
-	return sortedKeys(found)
+	return stamped, optedOut
+}
+
+func reseedNodeEntry(dir string) string {
+	cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+	if err != nil {
+		return ""
+	}
+	args := bytes.SplitN(bytes.TrimRight(cmdline, "\x00"), []byte{0}, 3)
+	if len(args) < 2 {
+		return ""
+	}
+	entry := string(args[1])
+	if !filepath.IsAbs(entry) {
+		if cwd, err := os.Readlink(filepath.Join(dir, "cwd")); err == nil {
+			entry = filepath.Join(cwd, entry)
+		}
+	}
+	if real, err := filepath.EvalSymlinks(entry); err == nil {
+		return real
+	}
+	return entry
 }

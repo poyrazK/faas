@@ -14,6 +14,9 @@ import (
 
 func (s *server) dashboardTrackerSlackAction(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) bool {
 	kind := r.PostForm.Get("settings_kind")
+	if s.issueSlackSettingRefused(w, kind, acct, app) {
+		return true
+	}
 	if kind == "slack_routing" {
 		s.dashboardSlackRoutingAction(w, r, acct, app)
 		return true
@@ -82,8 +85,9 @@ func (s *server) saveIssueSlackDestination(r *http.Request, st state.IssueSlackS
 	_, err = st.SetIssueSlackDestination(r.Context(), app.ID, acct.ID, in)
 	return err
 }
-func (s *server) dashboardIssueSlackView(w http.ResponseWriter, r *http.Request, app state.App, view *dashboard.IssueTrackerNotificationsView) bool {
-	if !view.CanManage {
+func (s *server) dashboardIssueSlackView(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, view *dashboard.IssueTrackerNotificationsView) bool {
+	view.SlackAvailable = s.capabilityEnabledFor(issueSlackCapability, acct, app)
+	if !view.CanManage || !view.SlackAvailable {
 		return true
 	}
 	st, ok := s.store.(state.IssueSlackStore)

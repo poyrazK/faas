@@ -10,15 +10,19 @@ export type EnvironmentChange = {
   project: string;
   environment: string;
   /**
-   * deploy is a release staged with no traffic that starts once approved.
+   * deploy is a release staged with no traffic that starts once approved; rollback is a rollback to an earlier release that applies when the requester repeats it once approved, while the release it replaces still serves; config, scaling and routing are held requests (env/secrets/flags, scale, routes) that apply when the developer repeats them once approved.
    */
-  kind: 'deploy';
+  kind: 'deploy' | 'rollback' | 'config' | 'scaling' | 'routing';
   state: 'pending' | 'approved' | 'rejected' | 'superseded' | 'expired';
   app?: string;
   /**
    * The staged release a held deploy starts.
    */
   deployment?: string;
+  /**
+   * The earlier release a held rollback restores.
+   */
+  rollback_to?: string;
   /**
    * What the approver is shown, such as the release's source. Never a secret value.
    */

@@ -23,6 +23,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/workspacearchive"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 // An image can declare the name of one top-level workspace directory for
@@ -51,7 +52,7 @@ func archiveExcludes(exclude, name string) bool {
 
 // An archive may store symlinks, but following one while selecting its
 // source or writing a file could bypass the template state exclusion.
-func refuseArchiveSymlinks(root *os.Root, name string) error {
+func refuseWorkspaceSymlinks(root *os.Root, name, operation string) error {
 	prefix := "."
 	for part := range strings.SplitSeq(name, "/") {
 		prefix = path.Join(prefix, part)
@@ -63,11 +64,16 @@ func refuseArchiveSymlinks(root *os.Root, name string) error {
 			return fileError(prefix, err)
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return sandboxError(sandboxproto.CodeOutsideWorkspace, "archive path %q traverses a symlink", prefix)
+			return sandboxError(sandboxproto.CodeOutsideWorkspace, "%s path %q traverses a symlink", operation, prefix)
 		}
 	}
 	return nil
 }
+
+// archiveGzipLevel trades a slightly larger archive for speed: on CSV text
+// level 3 is about twice as fast as the default in a guest and 6% larger
+// (ADR-20261218142233, as built slice 2).
+const archiveGzipLevel = 3
 
 // archiveCreate streams rel as a tar.gz of at most req.MaxBytes.
 func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
@@ -83,7 +89,10 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 	}
 	sum := sha256.New()
 	out := &cappedWriter{w: io.MultiWriter(call.Data(), sum), max: req.MaxBytes}
-	gz := gzip.NewWriter(out)
+	gz, err := gzip.NewWriterLevel(out, archiveGzipLevel)
+	if err != nil {
+		return nil, err
+	}
 	tw := tar.NewWriter(gz)
 	entries := 0
 	var unpackedBytes int64
@@ -103,6 +112,11 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if entry.IsDir() && req.Area == "" && wsync.IsSyncState(name) {
+			// A workspace sync's staging directory or chunk store: transient
+			// state, not workspace content (ADR-20261218140941).
+			return fs.SkipDir
 		}
 		size, archived, err := s.archiveEntry(root, tw, rel, name, entry)
 		if archived {
@@ -317,7 +331,7 @@ func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int
 			if hdr.Typeflag == tar.TypeSymlink {
 				target = path.Dir(name)
 			}
-			if err := refuseArchiveSymlinks(dest, target); err != nil {
+			if err := refuseWorkspaceSymlinks(dest, target, "archive"); err != nil {
 				return result, err
 			}
 		}

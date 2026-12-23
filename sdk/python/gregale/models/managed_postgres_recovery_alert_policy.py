@@ -13,13 +13,16 @@ T = TypeVar("T", bound="ManagedPostgresRecoveryAlertPolicy")
 
 @_attrs_define
 class ManagedPostgresRecoveryAlertPolicy:
-    """Freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
+    """Evidence requirements, freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
 
     max_age_seconds: int
     blocked_after_seconds: int
     backup_grace_seconds: int | Unset = UNSET
     """Set 60 to 86400 seconds to opt in to portable backup alerts. Set 0 to disable or omit to preserve the
     setting."""
+    require_scheduled_checks: bool | Unset = UNSET
+    """Require passing row checks from the current drill schedule. Omit to preserve the setting. Set false to use
+    general drill evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -28,6 +31,8 @@ class ManagedPostgresRecoveryAlertPolicy:
         blocked_after_seconds = self.blocked_after_seconds
 
         backup_grace_seconds = self.backup_grace_seconds
+
+        require_scheduled_checks = self.require_scheduled_checks
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -39,6 +44,8 @@ class ManagedPostgresRecoveryAlertPolicy:
         )
         if backup_grace_seconds is not UNSET:
             field_dict["backup_grace_seconds"] = backup_grace_seconds
+        if require_scheduled_checks is not UNSET:
+            field_dict["require_scheduled_checks"] = require_scheduled_checks
 
         return field_dict
 
@@ -51,10 +58,13 @@ class ManagedPostgresRecoveryAlertPolicy:
 
         backup_grace_seconds = d.pop("backup_grace_seconds", UNSET)
 
+        require_scheduled_checks = d.pop("require_scheduled_checks", UNSET)
+
         managed_postgres_recovery_alert_policy = cls(
             max_age_seconds=max_age_seconds,
             blocked_after_seconds=blocked_after_seconds,
             backup_grace_seconds=backup_grace_seconds,
+            require_scheduled_checks=require_scheduled_checks,
         )
 
         managed_postgres_recovery_alert_policy.additional_properties = d

@@ -22,6 +22,7 @@ mod platform;
 mod record;
 mod store;
 mod tools;
+mod trace;
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
@@ -177,7 +178,7 @@ async fn slice(
     let mut system = AgentSystemBuilder::new(
         conversations.clone(),
         states.clone(),
-        model::scripted(),
+        model::scripted(&rec.thread_id),
         sender,
     )
     .tools(agent_tools)
@@ -196,7 +197,15 @@ async fn slice(
         .load_history_up_to(&thread, None, None)
         .await?;
     let answered = matches!(history.last(), Some(InfinityMessage::Assistant { .. }));
-    if answered && states.get_active_subscriptions(&thread).await?.is_empty() {
+    if answered
+        && states.get_active_subscriptions(&thread).await?.is_empty()
+        && !model::has_live_work(
+            &history,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs(),
+        )
+    {
         platform
             .revoke_callbacks(&rec.endpoint_id, &rec.thread_id)
             .await?;
@@ -235,6 +244,20 @@ fn thread_path(path: &str) -> Option<&str> {
     ok.then_some(id)
 }
 
+fn thread_read(path: &str) -> Option<(&str, Option<i64>)> {
+    if let Some(id) = thread_path(path) {
+        return Some((id, None));
+    }
+    if let Some(base) = path.strip_suffix("/trace") {
+        return Some((thread_path(base)?, Some(i64::MAX)));
+    }
+    if let Some((base, more)) = path.rsplit_once("/trace/") {
+        let before = more.parse::<i64>().ok().filter(|n| *n > 0)?;
+        return Some((thread_path(base)?, Some(before)));
+    }
+    None
+}
+
 async fn handle(platform: &Arc<Platform>, env: Envelope) -> Response {
     let path = env.path.split('?').next().unwrap_or("/").to_owned();
     if path.starts_with("/realtime/") {
@@ -248,15 +271,16 @@ async fn handle(platform: &Arc<Platform>, env: Envelope) -> Response {
         };
     }
     if env.method.eq_ignore_ascii_case("GET") {
-        let Some(id) = thread_path(&path).filter(|_| authorized(&env)) else {
+        let Some((id, before)) = thread_read(&path).filter(|_| authorized(&env)) else {
             return json(404, serde_json::json!({ "error": "not found" }));
         };
         return match async {
-            connect()
-                .await?
-                .thread_view(id)
-                .await
-                .map_err(BoxError::from)
+            let db = connect().await?;
+            match before {
+                Some(cursor) => db.thread_trace(id, cursor).await,
+                None => db.thread_view(id).await,
+            }
+            .map_err(BoxError::from)
         }
         .await
         {
@@ -271,7 +295,16 @@ async fn handle(platform: &Arc<Platform>, env: Envelope) -> Response {
         };
     }
     let body = STANDARD.decode(&env.body_b64).unwrap_or_default();
-    let Some(rec) = record::parse(&body) else {
+    let resolved = match record::resolve(&body, platform).await {
+        Ok(value) => value,
+        Err(_) => {
+            return json(
+                500,
+                serde_json::json!({"error":"inbox resolution unavailable"}),
+            );
+        }
+    };
+    let Some(rec) = resolved else {
         // Not an inbox message: complete it, since a retry cannot fix it.
         eprintln!("ignored a record that is not an agent-inbox message");
         return json(200, serde_json::json!({ "ignored": true }));
@@ -323,6 +356,36 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_paths_preserve_thread_names_and_require_a_valid_cursor() {
+        assert_eq!(thread_read("/threads/trace"), Some(("trace", None)));
+        assert_eq!(thread_read("/threads/a/trace"), Some(("a", Some(i64::MAX))));
+        assert_eq!(thread_read("/threads/a/trace/12"), Some(("a", Some(12))));
+        for path in [
+            "/threads/a/trace/0",
+            "/threads/a/trace/x",
+            "/threads//trace",
+            "/threads/a/trace/1/z",
+        ] {
+            assert_eq!(thread_read(path), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn traces_without_read_credentials_are_hidden() {
+        let platform = Platform::from_env();
+        for path in ["/threads/t-1/trace", "/threads/t-1/trace/27"] {
+            let request = Envelope {
+                method: "GET".into(),
+                path: path.into(),
+                headers: BTreeMap::new(),
+                body_b64: String::new(),
+            };
+            let reply = handle(&platform, request).await;
+            assert_eq!(reply.status, 404);
+        }
+    }
 
     #[test]
     fn sslmode_leaves_the_url() {

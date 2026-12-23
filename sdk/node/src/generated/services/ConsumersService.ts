@@ -50,6 +50,9 @@ import type { ConsumerKeyResponse } from '../models/ConsumerKeyResponse.js';
 import type { ConsumerSignupFormResponse } from '../models/ConsumerSignupFormResponse.js';
 import type { ConsumerSignupListResponse } from '../models/ConsumerSignupListResponse.js';
 import type { ConsumerSignupSettingsResponse } from '../models/ConsumerSignupSettingsResponse.js';
+import type { ConsumerTeamMember } from '../models/ConsumerTeamMember.js';
+import type { ConsumerTeamResponse } from '../models/ConsumerTeamResponse.js';
+import type { ConsumerTeamUsageResponse } from '../models/ConsumerTeamUsageResponse.js';
 import type { ConsumerUpgradeResponse } from '../models/ConsumerUpgradeResponse.js';
 import type { ConsumerUpgradeResult } from '../models/ConsumerUpgradeResult.js';
 import type { CreateAPIConsumerCreditRequest } from '../models/CreateAPIConsumerCreditRequest.js';
@@ -64,10 +67,16 @@ import type { CreateConsumerSignupRequest } from '../models/CreateConsumerSignup
 import type { CreateConsumerSignupResponse } from '../models/CreateConsumerSignupResponse.js';
 import type { CreateMCPContractOverrideRequest } from '../models/CreateMCPContractOverrideRequest.js';
 import type { CreateStatementInvoiceRequest } from '../models/CreateStatementInvoiceRequest.js';
+import type { InviteConsumerTeamMemberRequest } from '../models/InviteConsumerTeamMemberRequest.js';
+import type { InviteConsumerTeamMemberResponse } from '../models/InviteConsumerTeamMemberResponse.js';
+import type { JoinConsumerTeamRequest } from '../models/JoinConsumerTeamRequest.js';
+import type { JoinConsumerTeamResponse } from '../models/JoinConsumerTeamResponse.js';
+import type { MCPConsumerEmailResponse } from '../models/MCPConsumerEmailResponse.js';
 import type { MCPContractOverride } from '../models/MCPContractOverride.js';
 import type { MCPContractResponse } from '../models/MCPContractResponse.js';
 import type { MCPListingResponse } from '../models/MCPListingResponse.js';
 import type { MCPSellerStatsResponse } from '../models/MCPSellerStatsResponse.js';
+import type { MCPServerStatusResponse } from '../models/MCPServerStatusResponse.js';
 import type { PublicMCPListingResponse } from '../models/PublicMCPListingResponse.js';
 import type { PutAPIConsumerBillingPolicyRequest } from '../models/PutAPIConsumerBillingPolicyRequest.js';
 import type { PutAPIConsumerSpendCapRequest } from '../models/PutAPIConsumerSpendCapRequest.js';
@@ -75,10 +84,14 @@ import type { PutAPIConsumerTrialRequest } from '../models/PutAPIConsumerTrialRe
 import type { PutConsumerCredentialFieldRequest } from '../models/PutConsumerCredentialFieldRequest.js';
 import type { PutConsumerCredentialRequest } from '../models/PutConsumerCredentialRequest.js';
 import type { PutConsumerSignupRequest } from '../models/PutConsumerSignupRequest.js';
+import type { PutMCPConsumerEmailRequest } from '../models/PutMCPConsumerEmailRequest.js';
 import type { PutMCPListingRequest } from '../models/PutMCPListingRequest.js';
+import type { RemoveConsumerTeamMemberResponse } from '../models/RemoveConsumerTeamMemberResponse.js';
 import type { StartConsumerUpgradeRequest } from '../models/StartConsumerUpgradeRequest.js';
 import type { StatementInvoiceExportResponse } from '../models/StatementInvoiceExportResponse.js';
+import type { TransferConsumerTeamRequest } from '../models/TransferConsumerTeamRequest.js';
 import type { UpdateAPIConsumerPlanLimitsRequest } from '../models/UpdateAPIConsumerPlanLimitsRequest.js';
+import type { UpdateConsumerTeamMemberRequest } from '../models/UpdateConsumerTeamMemberRequest.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
@@ -599,6 +612,258 @@ export class ConsumersService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         429: `Too many credential removals with this consumer key (\`consumer_credentials_rate_limited\`).`,
+      },
+    });
+  }
+  /**
+   * List your team's members and seats, with your consumer key.
+   * For an app's customers. A key issued before
+   * teams belongs to the owner. Owner and admins also get page_url, a
+   * one-hour signed link to the hosted team page.
+   *
+   * @returns ConsumerTeamResponse The team.
+   * @throws ApiError
+   */
+  public static listConsumerTeamMembers({
+    slug,
+    all,
+  }: {
+    /**
+     * The app whose team members your consumer key lists or invites to.
+     */
+    slug: string,
+    /**
+     * true lists removed members too.
+     */
+    all?: boolean,
+  }): CancelablePromise<ConsumerTeamResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/consumer-team/{slug}/members',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'all': all,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        429: `Too many team calls with this consumer key (\`consumer_team_rate_limited\`).`,
+      },
+    });
+  }
+  /**
+   * Invite an address to your team, with your consumer key.
+   * Owner and admins only. Active members and unexpired invites count
+   * against the plan's seats. The join URL is returned only here; the
+   * invite expires after 7 days.
+   *
+   * @returns InviteConsumerTeamMemberResponse The invite and its join URL.
+   * @throws ApiError
+   */
+  public static inviteConsumerTeamMember({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * The app whose team members your consumer key lists or invites to.
+     */
+    slug: string,
+    requestBody: InviteConsumerTeamMemberRequest,
+  }): CancelablePromise<InviteConsumerTeamMemberResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/consumer-team/{slug}/members',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `Your role cannot invite (\`consumer_team_forbidden\`), or the API takes no new members (\`consumer_teams_not_released\`).`,
+        409: `Every seat is taken (\`consumer_team_member_cap\`, with limit and observed), or the address is already on the team.`,
+        429: `More than 20 invites this hour (\`consumer_team_invite_rate_limited\`) or too many calls (\`consumer_team_rate_limited\`).`,
+      },
+    });
+  }
+  /**
+   * Change a member's role or monthly unit cap, with your consumer key.
+   * Owner and admins only. The owner changes only by transfer.
+   * @returns ConsumerTeamMember The member.
+   * @throws ApiError
+   */
+  public static updateConsumerTeamMember({
+    slug,
+    memberId,
+    requestBody,
+  }: {
+    /**
+     * The app whose team member your consumer key changes or removes.
+     */
+    slug: string,
+    /**
+     * The member to change or remove.
+     */
+    memberId: string,
+    requestBody: UpdateConsumerTeamMemberRequest,
+  }): CancelablePromise<ConsumerTeamMember> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/consumer-team/{slug}/members/{member_id}',
+      path: {
+        'slug': slug,
+        'member_id': memberId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `Your role cannot change members, or the target is the owner (\`consumer_team_forbidden\`).`,
+        404: `code: not_found`,
+        409: `The member was removed.`,
+      },
+    });
+  }
+  /**
+   * Remove a member or cancel an invite, with your consumer key.
+   * Owner and admins remove anyone but the owner; a member may remove
+   * themselves. The member's keys are revoked in the same step.
+   *
+   * @returns RemoveConsumerTeamMemberResponse The removed member and how many keys were revoked.
+   * @throws ApiError
+   */
+  public static removeConsumerTeamMember({
+    slug,
+    memberId,
+  }: {
+    /**
+     * The app whose team member your consumer key changes or removes.
+     */
+    slug: string,
+    /**
+     * The member to change or remove.
+     */
+    memberId: string,
+  }): CancelablePromise<RemoveConsumerTeamMemberResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/consumer-team/{slug}/members/{member_id}',
+      path: {
+        'slug': slug,
+        'member_id': memberId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `Your role cannot remove this member (\`consumer_team_forbidden\`).`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Make another active member the owner, with your consumer key.
+   * Owner only. The old owner becomes an admin.
+   * @returns void
+   * @throws ApiError
+   */
+  public static transferConsumerTeam({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * The app whose team ownership your consumer key transfers.
+     */
+    slug: string,
+    requestBody: TransferConsumerTeamRequest,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/consumer-team/{slug}/transfer',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `Only the owner transfers (\`consumer_team_forbidden\`).`,
+        404: `code: not_found`,
+        409: `The member is not active.`,
+      },
+    });
+  }
+  /**
+   * Read each member's share of the team's usage, with your consumer key.
+   * Sums whole UTC months, the current one included. Owner and admins
+   * see every member; a member sees only their own row.
+   *
+   * @returns ConsumerTeamUsageResponse Per-member usage.
+   * @throws ApiError
+   */
+  public static getConsumerTeamUsage({
+    slug,
+    months,
+  }: {
+    /**
+     * The app whose team usage your consumer key reads.
+     */
+    slug: string,
+    /**
+     * Months to sum, 1 (default) to 12.
+     */
+    months?: number,
+  }): CancelablePromise<ConsumerTeamUsageResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/consumer-team/{slug}/usage',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'months': months,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+      },
+    });
+  }
+  /**
+   * Accept a team invite with its token.
+   * No credential beyond the invite's token. On an API with consumer
+   * keys the invite is accepted and the new member's first key is
+   * returned once. On an API whose consumers sign in with OAuth, oauth
+   * is true and nothing is accepted yet: the invitee connects the
+   * server in their MCP client and joins on a sign-in whose verified
+   * email is the invited address.
+   *
+   * @returns JoinConsumerTeamResponse The new member and, on key APIs, their key.
+   * @throws ApiError
+   */
+  public static joinConsumerTeam({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * The app whose team the invite is for.
+     */
+    slug: string,
+    requestBody: JoinConsumerTeamRequest,
+  }): CancelablePromise<JoinConsumerTeamResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/consumer-signup/{slug}/join',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        404: `The invite is invalid, expired or used (\`consumer_team_invite_invalid\`).`,
+        429: `Too many join attempts from this address (\`consumer_team_rate_limited\`).`,
       },
     });
   }
@@ -2753,6 +3018,119 @@ export class ConsumersService {
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).
         `,
+      },
+    });
+  }
+  /**
+   * Availability, error rate and latency of a sold MCP server from its consumers' real calls.
+   * Sums the app's consumer calls over the last `days` UTC days, today to
+   * date included, and per day. Refusals the gateway authored (auth,
+   * limits, spend caps) are left out of `counted`. Availability is
+   * 100 × (1 − platform_errors / counted); error_percent also counts the
+   * 5xx the server returned. Latency covers calls the server answered.
+   * enough_calls is false below 20 counted calls per day. No synthetic
+   * probes: an idle server reports no calls. Needs the MCP server status
+   * release.
+   *
+   * @returns MCPServerStatusResponse The server's status.
+   * @throws ApiError
+   */
+  public static getMcpServerStatus({
+    slug,
+    days = 7,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UTC days to read, 1 to 90 (default 7).
+     */
+    days?: number,
+  }): CancelablePromise<MCPServerStatusResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/mcp-status',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'days': days,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Whether Gregale emails the app's consumers about breaking tool changes.
+   * Consumer email is off by default. When on,
+   * Gregale mails consumers only at addresses their OAuth issuer marked
+   * verified, at most one email a day each, with an unsubscribe link.
+   * 404 when the app has no sign-up settings.
+   *
+   * @returns MCPConsumerEmailResponse The setting.
+   * @throws ApiError
+   */
+  public static getMcpConsumerEmail({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<MCPConsumerEmailResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/consumer-email',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Turn consumer email on or off.
+   * Turning it on needs the MCP server status release; turning it off
+   * never does. 404 when the app has no sign-up settings.
+   *
+   * @returns MCPConsumerEmailResponse The saved consumer email setting.
+   * @throws ApiError
+   */
+  public static putMcpConsumerEmail({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: PutMCPConsumerEmailRequest,
+  }): CancelablePromise<MCPConsumerEmailResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/consumer-email',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
       },
     });
   }

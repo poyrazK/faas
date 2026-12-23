@@ -36,15 +36,44 @@ type PlatformTenantStatementPlan struct {
 	Latest     PlatformTenantStatement
 	HasLatest  bool
 	UsageDelta []APIConsumerUsageBucket
+	// AIUsageDelta is the tenant's AI gateway use per calling app,
+	// integration and minute above finalized AI coverage
+	// (ADR-20261212122309 slice 6), billed or not.
+	AIUsageDelta []PlatformTenantAIUsageMinute
+}
+
+// PlatformTenantAIUsageMinute is one minute of a tenant's AI gateway use
+// through one integration from one app; AppID is empty for a caller
+// outside Gregale. Tokens are input plus output tokens, cost is USD.
+type PlatformTenantAIUsageMinute struct {
+	AppID          string    `json:"app_id,omitempty"`
+	IntegrationID  string    `json:"ai_integration_id"`
+	WindowStart    time.Time `json:"window_start"`
+	Tokens         int64     `json:"tokens"`
+	CostMillicents int64     `json:"cost_millicents"`
+}
+
+// PlatformTenantStatementAICoverage is one AI minute a revision billed,
+// with the card whose markup priced it. It is private like Coverage: a
+// statement line shows tokens and the marked-up amount, never the cost.
+type PlatformTenantStatementAICoverage struct {
+	PlatformTenantAIUsageMinute
+	PlatformTenantRateCardID string `json:"platform_tenant_rate_card_id"`
+	MarkupBasisPoints        int64  `json:"markup_basis_points"`
 }
 
 const PlatformTenantStatementSuperseded APIConsumerUsageStatementStatus = "superseded"
 
 type PlatformTenantStatementLine struct {
-	AppID                    string    `json:"app_id"`
-	ConsumerID               string    `json:"consumer_id,omitempty"`
-	SurfaceID                string    `json:"surface_id,omitempty"`
-	JWTAuthorizationRuleID   string    `json:"jwt_authorization_rule_id,omitempty"`
+	AppID                  string `json:"app_id"`
+	ConsumerID             string `json:"consumer_id,omitempty"`
+	SurfaceID              string `json:"surface_id,omitempty"`
+	JWTAuthorizationRuleID string `json:"jwt_authorization_rule_id,omitempty"`
+	// AIIntegrationID marks a line of AI gateway tokens billed at cost plus
+	// the card's markup (ADR-20261212122309 slice 6): BillableUnits are
+	// tokens, the price is 0, and AppID may be empty for a caller outside
+	// Gregale. It never sits beside a consumer, surface or JWT rule.
+	AIIntegrationID          string    `json:"ai_integration_id,omitempty"`
 	WindowStart              time.Time `json:"window_start"`
 	WindowEnd                time.Time `json:"window_end"`
 	BillableUnits            int64     `json:"billable_units"`
@@ -83,7 +112,8 @@ type PlatformTenantStatement struct {
 	// Fees are the monthly base fee and minimum top-up this revision bills
 	// (ADR-1322); AmountMillicents includes them.
 	Fees        []APIConsumerStatementFee
-	Coverage    []PlatformTenantStatementCoverage `json:"-"`
+	Coverage    []PlatformTenantStatementCoverage   `json:"-"`
+	AICoverage  []PlatformTenantStatementAICoverage `json:"-"`
 	AsOf        time.Time
 	CreatedAt   time.Time
 	FinalizedAt *time.Time
@@ -144,7 +174,10 @@ type PlatformTenantStatementInput struct {
 	// may carry fees without usage: no lines, no coverage, zero units.
 	Fees     []APIConsumerStatementFee
 	Coverage []PlatformTenantStatementCoverage `json:"-"`
-	AsOf     time.Time
+	// AICoverage is the AI minutes this revision bills (ADR-20261212122309
+	// slice 6); their lines carry AIIntegrationID.
+	AICoverage []PlatformTenantStatementAICoverage `json:"-"`
+	AsOf       time.Time
 	// Repriced marks a revision that re-prices a whole UTC month for tenant
 	// allowances or tiers (ADR-975). Its lines are the difference from the
 	// finalized revisions' lines, so a line can be negative and a subject can
@@ -176,8 +209,26 @@ type PlatformTenantStatementHandoffInput struct {
 	ExternalInvoiceID string
 }
 
+// validatePlatformTenantStatementInput checks a revision: its AI lines
+// against its AI coverage (ADR-20261212122309 slice 6), then the rest by
+// the request statement rules.
 func validatePlatformTenantStatementInput(in PlatformTenantStatementInput) error {
 	in = normalizePlatformTenantStatementInput(in)
+	rest, hasAI, err := splitPlatformTenantAIStatement(in)
+	if err != nil {
+		return err
+	}
+	if hasAI && len(rest.Lines) == 0 && len(rest.Coverage) == 0 && len(rest.Fees) == 0 {
+		// A revision that bills only AI gateway use.
+		if rest.BillableUnits != 0 || rest.UnpricedUnits != 0 || rest.AmountMillicents != 0 {
+			return ErrInvalidArgument
+		}
+		return validatePlatformTenantStatementHeader(in)
+	}
+	return validatePlatformTenantRequestStatement(rest)
+}
+
+func validatePlatformTenantStatementHeader(in PlatformTenantStatementInput) error {
 	if _, err := uuid.Parse(in.AccountID); err != nil {
 		return ErrInvalidArgument
 	}
@@ -194,6 +245,13 @@ func validatePlatformTenantStatementInput(in PlatformTenantStatementInput) error
 	if (in.Revision == 1 && in.PriorStatus != "") ||
 		(in.Revision > 1 && in.PriorStatus != APIConsumerUsageStatementDraft && in.PriorStatus != APIConsumerUsageStatementFinalized) {
 		return ErrInvalidArgument
+	}
+	return nil
+}
+
+func validatePlatformTenantRequestStatement(in PlatformTenantStatementInput) error {
+	if err := validatePlatformTenantStatementHeader(in); err != nil {
+		return err
 	}
 	feeAmount, err := sumStatementFees(in.Fees, in.Currency)
 	if err != nil {
@@ -372,10 +430,10 @@ func normalizePlatformTenantStatementInput(in PlatformTenantStatementInput) Plat
 			in.Lines[i].WindowEnd = in.Lines[i].WindowEnd.UTC()
 		}
 	}
-	if len(in.Coverage) == 0 && len(in.Lines) > 0 {
+	if len(in.Coverage) == 0 && len(in.AICoverage) == 0 && len(in.Lines) > 0 {
 		legacyMinuteLines := true
 		for _, line := range in.Lines {
-			if !line.WindowEnd.Equal(line.WindowStart.Add(time.Minute)) {
+			if line.AIIntegrationID != "" || !line.WindowEnd.Equal(line.WindowStart.Add(time.Minute)) {
 				legacyMinuteLines = false
 				break
 			}
@@ -392,6 +450,10 @@ func normalizePlatformTenantStatementInput(in PlatformTenantStatementInput) Plat
 	}
 	for i := range in.Coverage {
 		in.Coverage[i].WindowStart = in.Coverage[i].WindowStart.UTC()
+	}
+	in.AICoverage = append([]PlatformTenantStatementAICoverage(nil), in.AICoverage...)
+	for i := range in.AICoverage {
+		in.AICoverage[i].WindowStart = in.AICoverage[i].WindowStart.UTC()
 	}
 	return in
 }
@@ -422,6 +484,7 @@ func platformTenantCoverageKey(appID, consumerID, surfaceID, jwtRuleID string, m
 }
 
 func clonePlatformTenantStatement(s PlatformTenantStatement) PlatformTenantStatement {
+	s.AICoverage = append([]PlatformTenantStatementAICoverage(nil), s.AICoverage...)
 	s.Fees = append([]APIConsumerStatementFee(nil), s.Fees...)
 	s.Lines = append([]PlatformTenantStatementLine(nil), s.Lines...)
 	s.Coverage = append([]PlatformTenantStatementCoverage(nil), s.Coverage...)
@@ -433,7 +496,7 @@ func clonePlatformTenantStatement(s PlatformTenantStatement) PlatformTenantState
 }
 
 func clonePlatformTenantStatementHeader(s PlatformTenantStatement) PlatformTenantStatement {
-	s.Coverage = nil
+	s.Coverage, s.AICoverage = nil, nil
 	return clonePlatformTenantStatement(s)
 }
 
@@ -441,13 +504,22 @@ func samePlatformTenantStatementSnapshot(existing PlatformTenantStatement, input
 	if existing.Currency != input.Currency || existing.BillableUnits != input.BillableUnits ||
 		existing.UnpricedUnits != input.UnpricedUnits || existing.AmountMillicents != input.AmountMillicents ||
 		len(existing.Lines) != len(input.Lines) || len(existing.Coverage) != len(input.Coverage) ||
-		!slices.Equal(existing.Fees, input.Fees) {
+		!slices.Equal(existing.Fees, input.Fees) || len(existing.AICoverage) != len(input.AICoverage) {
 		return false
+	}
+	for i, minute := range existing.AICoverage {
+		other := input.AICoverage[i]
+		if minute.AppID != other.AppID || minute.IntegrationID != other.IntegrationID || !minute.WindowStart.Equal(other.WindowStart) ||
+			minute.Tokens != other.Tokens || minute.CostMillicents != other.CostMillicents ||
+			minute.PlatformTenantRateCardID != other.PlatformTenantRateCardID || minute.MarkupBasisPoints != other.MarkupBasisPoints {
+			return false
+		}
 	}
 	for i, line := range existing.Lines {
 		other := input.Lines[i]
 		if line.AppID != other.AppID || line.ConsumerID != other.ConsumerID || line.SurfaceID != other.SurfaceID ||
-			line.JWTAuthorizationRuleID != other.JWTAuthorizationRuleID || !line.WindowStart.Equal(other.WindowStart) ||
+			line.JWTAuthorizationRuleID != other.JWTAuthorizationRuleID || line.AIIntegrationID != other.AIIntegrationID ||
+			!line.WindowStart.Equal(other.WindowStart) ||
 			!line.WindowEnd.Equal(other.WindowEnd) || line.BillableUnits != other.BillableUnits ||
 			line.RateCardID != other.RateCardID || line.PlatformTenantRateCardID != other.PlatformTenantRateCardID ||
 			line.Currency != other.Currency || line.PriceMillicentsPerUnit != other.PriceMillicentsPerUnit ||

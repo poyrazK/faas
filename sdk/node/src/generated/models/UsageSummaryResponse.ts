@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { DailyUsagePoint } from './DailyUsagePoint.js';
 import type { ExecutionUsageSummaryResponse } from './ExecutionUsageSummaryResponse.js';
+import type { SandboxUsageSummaryResponse } from './SandboxUsageSummaryResponse.js';
 /**
  * Account-level monthly roll-up: included GB-hours, used, overage math, remaining balance, informational usage dimensions, and a trailing 30-day daily trend. The GB-hours fields drive the overage math; the other dimensions are informational.
  */
@@ -60,6 +61,10 @@ export type UsageSummaryResponse = {
    * Terminal disposable execution usage for this UTC calendar month. Omitted when the backing store does not expose the execution usage read seam.
    */
   executions?: ExecutionUsageSummaryResponse;
+  /**
+   * Sandbox session running time this UTC calendar month. Omitted while there is none.
+   */
+  sandboxes?: SandboxUsageSummaryResponse;
   /**
    * Trailing 30 UTC calendar days, oldest first, grouped across the account. Empty when no daily rollup rows exist.
    */

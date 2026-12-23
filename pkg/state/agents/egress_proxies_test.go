@@ -24,6 +24,10 @@ func TestEgressProxyDeleteAndAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The session read names the proxy (ADR-20261202083459 §1).
+	if got, err := s.Sandbox(ctx, account, sb.ID); err != nil || got.EgressProxy != "office" {
+		t.Fatalf("read = %q, %v; want the proxy's name", got.EgressProxy, err)
+	}
 	if err := s.DeleteEgressProxy(ctx, account, "office"); !errors.Is(err, agents.ErrEgressProxyInUse) {
 		t.Fatalf("delete while %s is live = %v", sb.ID, err)
 	}

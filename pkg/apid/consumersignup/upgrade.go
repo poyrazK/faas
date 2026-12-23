@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/consumerteam"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/billing/stripeinvoice"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -232,6 +233,11 @@ func (s *Service) StartUpgrade(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid plan", "plan_id must be one of the offered plans"))
 		return
 	}
+	// Refuse a plan the team does not fit before any card is asked for.
+	if problem := consumerteam.SeatsProblem(ctx, s.Host.Store(), c.app.AccountID, c.consumer.ID, target, s.now()); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if target == c.set.FreePlanID || state.APIConsumerHasStripeCustomer(c.consumer.ExternalRef) || s.PlanChargesNothingNow(ctx, c.app, target) {
 		s.changePlan(ctx, w, c, target)
 		return
@@ -397,6 +403,10 @@ func (s *Service) changePlan(ctx context.Context, w http.ResponseWriter, c upgra
 	if target == current {
 		w.Header().Set("Cache-Control", "no-store")
 		httpkit.WriteJSON(w, http.StatusOK, api.ConsumerUpgradeResult{PlanID: target})
+		return
+	}
+	if problem := consumerteam.SeatsProblem(ctx, s.Host.Store(), c.app.AccountID, c.consumer.ID, target, s.now()); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	self, ok := s.Host.Store().(state.APIConsumerSelfServiceStore)

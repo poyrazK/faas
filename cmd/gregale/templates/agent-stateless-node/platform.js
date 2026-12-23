@@ -32,6 +32,19 @@ export class GregalePlatform {
     return text ? JSON.parse(text) : undefined;
   }
 
+  async resolveInbox(message) {
+    const res = await this.fetch(this.apiURL + "/v1/agent-tools/inbox/resolve", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { authorization: "Bearer " + await this.token(), "content-type": "application/json" },
+      body: JSON.stringify({ gregale_inbox_payload: message.content.gregale_inbox_payload,
+        endpoint_id: message.endpointId, thread_id: message.threadId, message_id: message.messageId, kind: message.kind ?? "tool_result" }),
+    });
+    // An older API replica can return a generic 404 during rollout.
+    if (res.status === 404 && res.headers.get("Gregale-Inbox-Status") === "gone") return null;
+    if (!res.ok) throw new Error("resolve inbox: HTTP " + res.status);
+    return res.json();
+  }
+
   // issueCallback returns { url, expires_at } for one thread's tool results.
   issueCallback(endpointID, threadID) {
     return this.call("/v1/agent-callbacks", { endpoint_id: endpointID, thread_id: threadID, kinds: ["tool_result"] });

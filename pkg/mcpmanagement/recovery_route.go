@@ -13,6 +13,7 @@ type recoveryRouteBaseline struct {
 	Selector      api.DebugRouteSelector         `json:"selector"`
 	Observation   recoveryObservation            `json:"observation"`
 	FailureSignal *recoveryFailureSignalBaseline `json:"failure_signal,omitempty"`
+	Runtime       *RecoveryRuntimeSample         `json:"runtime,omitempty"`
 }
 
 func incidentRouteSelector(method, label string) api.DebugRouteSelector {
@@ -30,6 +31,7 @@ func (r *recoveryRouteBaseline) valid(app recoveryObservation) bool {
 	// assessment stamped just ahead of the client.
 	maxDelay := time.Minute + api.DebugRouteClientWindowDelay + api.AppHealthClockSkewAllowance
 	return r.Selector.Valid() && o.valid() && o.failing() && (r.FailureSignal == nil || r.FailureSignal.valid(*o)) &&
+		(r.Runtime == nil || r.Runtime.valid(*o)) &&
 		o.EvaluatedAt.Equal(o.MetricsAsOf.Truncate(time.Minute)) &&
 		o.MetricsAsOf.Equal(o.EvaluatedAt) && !o.MetricsAsOf.After(app.MetricsAsOf) &&
 		app.MetricsAsOf.Sub(o.MetricsAsOf) < maxDelay &&
@@ -61,7 +63,7 @@ func (m *management) captureRecoveryRoute(ctx context.Context, baseline *recover
 	return saved
 }
 
-func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerification, health api.AppHealthResponse, environment string, now time.Time) error {
+func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerification, health api.AppHealthResponse, environment, executionMode string, now time.Time) error {
 	out.ServingDeploymentIDs = health.ServingDeploymentIDs
 	if !m.requestReadAllowed(out.App, out.AppID) {
 		out.inconclusive("route_access_denied", "Route verification requires per-app request diagnostic access.")
@@ -80,7 +82,9 @@ func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerif
 		return nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
-	evidence, err := m.client.GetAppDebugRouteRecovery(readCtx, out.App, environment, *out.Route, until)
+	trackRuntime := out.runtimeComparison != nil && len(health.ServingDeploymentIDs) == 1
+	evidence, err := m.client.GetAppDebugRouteRecoveryWithOptions(readCtx, out.App, environment, *out.Route, until,
+		api.DebugRouteRecoveryOptions{IncludeRuntime: trackRuntime, CompareSuccess: trackRuntime})
 	cancel()
 	if recoveryReadBlocked(err) {
 		return err
@@ -121,7 +125,7 @@ func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerif
 			}
 		}
 	}
-	m.assessRecoveryFailureSignal(ctx, out, evidence)
+	m.assessRecoverySamples(ctx, out, evidence, executionMode)
 	return nil
 }
 

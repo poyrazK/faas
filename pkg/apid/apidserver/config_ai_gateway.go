@@ -77,3 +77,15 @@ func (s *server) aiAccessTokenHost(next accountHandler) accountHandler {
 		next(w, r, acct)
 	}
 }
+
+// Keep the listener prerequisite private until an account joins this rollout.
+func (s *server) aiDevelopmentTokenHost(next accountHandler) accountHandler {
+	issue := s.aiAccessTokenHost(next)
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if s.outboundAI.DevelopmentEnabled == nil || !s.outboundAI.DevelopmentEnabled(acct) {
+			s.notFound(w, "Not found")
+			return
+		}
+		issue(w, r, acct)
+	}
+}

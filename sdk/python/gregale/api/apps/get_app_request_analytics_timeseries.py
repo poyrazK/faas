@@ -30,6 +30,7 @@ def _get_kwargs(
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
+    status: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -60,6 +61,8 @@ def _get_kwargs(
         json_group_by = group_by
 
     params["group_by"] = json_group_by
+
+    params["status"] = status
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -134,6 +137,7 @@ def sync_detailed(
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
+    status: str | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsTimeseriesResponse]:
     """Request analytics time series.
 
@@ -157,6 +161,7 @@ def sync_detailed(
         route (str | Unset):
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -174,6 +179,7 @@ def sync_detailed(
         route=route,
         method=method,
         group_by=group_by,
+        status=status,
     )
 
     response = client.get_httpx_client().request(
@@ -193,6 +199,7 @@ def sync(
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
+    status: str | Unset = UNSET,
 ) -> Problem | RequestAnalyticsTimeseriesResponse | None:
     """Request analytics time series.
 
@@ -216,6 +223,7 @@ def sync(
         route (str | Unset):
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -234,6 +242,7 @@ def sync(
         route=route,
         method=method,
         group_by=group_by,
+        status=status,
     ).parsed
 
 
@@ -247,6 +256,7 @@ async def asyncio_detailed(
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
+    status: str | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsTimeseriesResponse]:
     """Request analytics time series.
 
@@ -270,6 +280,7 @@ async def asyncio_detailed(
         route (str | Unset):
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -287,6 +298,7 @@ async def asyncio_detailed(
         route=route,
         method=method,
         group_by=group_by,
+        status=status,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -304,6 +316,7 @@ async def asyncio(
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
+    status: str | Unset = UNSET,
 ) -> Problem | RequestAnalyticsTimeseriesResponse | None:
     """Request analytics time series.
 
@@ -327,6 +340,7 @@ async def asyncio(
         route (str | Unset):
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -346,5 +360,6 @@ async def asyncio(
             route=route,
             method=method,
             group_by=group_by,
+            status=status,
         )
     ).parsed

@@ -1,0 +1,27 @@
+{
+  "name": "gregale-web-watch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "migrate": "node migrate.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "ipaddr.js": "2.5.0",
+    "linkedom": "0.18.15",
+    "pg": "8.23.1",
+    "robots-parser": "3.0.1",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.2",
+    "@modelcontextprotocol/client": "2.4.0"
+  }
+}

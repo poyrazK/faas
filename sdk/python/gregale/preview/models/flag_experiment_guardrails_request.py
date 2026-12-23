@@ -16,11 +16,16 @@ T = TypeVar("T", bound="FlagExperimentGuardrailsRequest")
 
 @_attrs_define
 class FlagExperimentGuardrailsRequest:
-    """Changes the default guardrails; both are on unless turned off."""
+    """Changes the default guardrails; server error rate and p95 latency are on unless turned off, AI cost is off unless
+    set.
+
+    """
 
     server_error_rate: FlagExperimentGuardrailRequest | Unset = UNSET
     """Turns one guardrail off or sets its tolerance."""
     p95_latency: FlagExperimentGuardrailRequest | Unset = UNSET
+    """Turns one guardrail off or sets its tolerance."""
+    ai_cost: FlagExperimentGuardrailRequest | Unset = UNSET
     """Turns one guardrail off or sets its tolerance."""
 
     def to_dict(self) -> dict[str, Any]:
@@ -32,6 +37,10 @@ class FlagExperimentGuardrailsRequest:
         if not isinstance(self.p95_latency, Unset):
             p95_latency = self.p95_latency.to_dict()
 
+        ai_cost: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.ai_cost, Unset):
+            ai_cost = self.ai_cost.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -39,6 +48,8 @@ class FlagExperimentGuardrailsRequest:
             field_dict["server_error_rate"] = server_error_rate
         if p95_latency is not UNSET:
             field_dict["p95_latency"] = p95_latency
+        if ai_cost is not UNSET:
+            field_dict["ai_cost"] = ai_cost
 
         return field_dict
 
@@ -61,9 +72,17 @@ class FlagExperimentGuardrailsRequest:
         else:
             p95_latency = FlagExperimentGuardrailRequest.from_dict(_p95_latency)
 
+        _ai_cost = d.pop("ai_cost", UNSET)
+        ai_cost: FlagExperimentGuardrailRequest | Unset
+        if isinstance(_ai_cost, Unset):
+            ai_cost = UNSET
+        else:
+            ai_cost = FlagExperimentGuardrailRequest.from_dict(_ai_cost)
+
         flag_experiment_guardrails_request = cls(
             server_error_rate=server_error_rate,
             p95_latency=p95_latency,
+            ai_cost=ai_cost,
         )
 
         return flag_experiment_guardrails_request

@@ -219,9 +219,10 @@ func (r *SnapshotRefresher) bootRefresh(ctx context.Context, ins state.Instance,
 		e.transitionWithKind(ctx, ins.ID, appID, state.StateFailed, "wake_boot_error", "snapshot_refresh_identity_invalid")
 		return fmt.Errorf("sched: snapshot refresh: cold boot response does not prove the admitted instance: %w", state.ErrConflict)
 	}
-	// Publication and capture run under the app's lock, as every park does;
-	// the cold boot above ran without it, so a user's wake of the app was not
-	// held behind the boot.
+	// Publication and the park's bookkeeping run under the app's lock. The
+	// cold boot above ran without it, and snapshotAndParkPrime releases it
+	// again for the capture, so a user's wake of the app is held behind
+	// neither.
 	release := e.lockApp(appID)
 	defer release()
 	inputs := prepared.Inputs
@@ -246,6 +247,25 @@ func (r *SnapshotRefresher) bootRefresh(ctx context.Context, ins state.Instance,
 	// A fresh capture from this boot: the stale row was retired, so no
 	// usable row may be reused in its place.
 	return e.snapshotAndParkPrime(ctx, published)
+}
+
+// refreshCaptureStillOwned reports whether the refresh instance is still the
+// SNAPSHOTTING row its capture started from. The capture ran without the app
+// lock, so an app or account deletion, or the watchdog, may have retired the
+// instance meanwhile; that path destroyed the VM and settled the row and its
+// reservation, and the capture must not be published. The caller holds the
+// app lock again.
+func (e *Engine) refreshCaptureStillOwned(ctx context.Context, instanceID string) error {
+	fresh, err := e.store.InstanceByID(context.WithoutCancel(ctx), instanceID)
+	if err != nil {
+		// The row stays SNAPSHOTTING with its reservation; the watchdog
+		// retires it.
+		return fmt.Errorf("sched: snapshot refresh: reload instance %s after its capture: %w", instanceID, err)
+	}
+	if state.State(fresh.State) != state.StateSnapshotting {
+		return fmt.Errorf("sched: snapshot refresh: instance %s became %s during its capture: %w", instanceID, fresh.State, state.ErrConflict)
+	}
+	return nil
 }
 
 // emitRefreshBootStarted and emitRefreshBootCompleted put the refresh boot

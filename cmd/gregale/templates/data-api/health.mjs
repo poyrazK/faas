@@ -145,7 +145,7 @@ export function createHealth(config, upstreamPort, readyPort, { monotonic = () =
       return { version: 1, runtime_version: runtimeVersion, live: true, ready: isReady(sql, gate),
         checks: { engine: listener,
           sql, database: sql === 'ready' || gate === 'active' || gate === 'paused' ? 'reachable' : 'unknown', refresh: gate },
-        admission: admission(), pool: poolObservation, ...(gate === 'active' || gate === 'paused' ? { refresh_paused: gate === 'paused' } : {}) }
+        admission: admission(), pool: poolObservation, ...(config.engineBatchingStatus ? { engine_batching: config.engineBatchingStatus() } : {}), ...(gate === 'active' || gate === 'paused' ? { refresh_paused: gate === 'paused' } : {}) }
     },
   }
 }

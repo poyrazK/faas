@@ -6,8 +6,8 @@ trusted workload identity and private artifact upload. Product Control follows
 `customer-export@default` across source deployments; it needs no definition ID
 in the browser and does not use the starter's development token form.
 
-Use a dedicated internal app on an Operations-qualified native host. Keep
-`FAAS_PRODUCT_CONTROL_ENABLED=1` restricted to the internal deployment. Configure
+Use a dedicated internal app on an Operations-qualified native host. Release
+the `product_control` platform flag to the internal account only. Configure
 the Operations preview cohort for the app/environment and these three tenants,
 workload trust and artifact storage before the trial. Apply platform migrations.
 See [the Product Control runbook](../../../docs/ops/product-control.md) and

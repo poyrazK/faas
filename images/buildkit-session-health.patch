@@ -1,5 +1,5 @@
 diff --git a/session/session.go b/session/session.go
-index b67e25e..0f72758 100644
+index 2d0f6af..93e2bdf 100644
 --- a/session/session.go
 +++ b/session/session.go
 @@ -3,6 +3,7 @@ package session
@@ -8,30 +8,55 @@ index b67e25e..0f72758 100644
  	"net"
 +	"os"
  	"sync"
-
+ 
  	"github.com/moby/buildkit/identity"
-@@ -39,6 +40,7 @@ type Session struct {
- 	mu          sync.Mutex // synchronizes conn run and close
- 	id          string
- 	sharedKey   string
+@@ -37,15 +38,16 @@ type Attachable interface {
+ 
+ // Session is a long running connection between client and a daemon
+ type Session struct {
+-	mu          sync.Mutex // synchronizes conn run and close
+-	id          string
+-	sharedKey   string
+-	ctx         context.Context
+-	cancelCtx   func(error)
+-	done        chan struct{}
+-	grpcServer  *grpc.Server
+-	conn        net.Conn
+-	closeCalled bool
++	mu            sync.Mutex // synchronizes conn run and close
++	id            string
++	sharedKey     string
 +	healthTimeout string
- 	ctx         context.Context
- 	cancelCtx   func(error)
- 	done        chan struct{}
-@@ -67,5 +69,6 @@ func NewSession(ctx context.Context, sharedKey string) (*Session, error) {
- 	s := &Session{
- 		id:         id,
- 		sharedKey:  sharedKey,
-+		healthTimeout: os.Getenv("BUILDKIT_SESSION_HEALTH_TIMEOUT_MS"),
- 		grpcServer: grpc.NewServer(serverOpts...),
++	ctx           context.Context
++	cancelCtx     func(error)
++	done          chan struct{}
++	grpcServer    *grpc.Server
++	conn          net.Conn
++	closeCalled   bool
+ }
+ 
+ // NewSession returns a new long running session
+@@ -66,9 +68,10 @@ func NewSession(ctx context.Context, sharedKey string) (*Session, error) {
  	}
-@@ -102,6 +105,9 @@ func (s *Session) Run(ctx context.Context, dialer Dialer) error {
- 	meta := make(map[string][]string)
- 	meta[headerSessionID] = []string{s.id}
- 	meta[headerSessionSharedKey] = []string{s.sharedKey}
+ 
+ 	s := &Session{
+-		id:         id,
+-		sharedKey:  sharedKey,
+-		grpcServer: grpc.NewServer(serverOpts...),
++		id:            id,
++		sharedKey:     sharedKey,
++		healthTimeout: os.Getenv("BUILDKIT_SESSION_HEALTH_TIMEOUT_MS"),
++		grpcServer:    grpc.NewServer(serverOpts...),
+ 	}
+ 
+ 	grpc_health_v1.RegisterHealthServer(s.grpcServer, health.NewServer())
+@@ -107,6 +110,9 @@ func (s *Session) Run(ctx context.Context, dialer Dialer) error {
+ 	if encoded {
+ 		meta[headerSessionSharedKeyEncoded] = []string{"1"}
+ 	}
 +	if s.healthTimeout != "" {
-+		meta["X-Buildkit-Session-Health-Custom-Timeout"] = []string{s.healthTimeout}
++		meta[headerSessionHealthCustomTimeout] = []string{s.healthTimeout}
 +	}
-
+ 
  	for name, svc := range s.grpcServer.GetServiceInfo() {
  		for _, method := range svc.Methods {

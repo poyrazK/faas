@@ -31,14 +31,13 @@ func selectLatestLogFailure(ctx context.Context, client *Client, slug string) (*
 				return &dep, nil
 			}
 		}
-		if page.NextBefore == "" {
+		before, err = nextDeploymentCursor(page, before, seen)
+		if err != nil {
+			return nil, err
+		}
+		if before == "" {
 			return nil, nil
 		}
-		if seen[page.NextBefore] {
-			return nil, errors.New("deployment history repeated a cursor; latest failure could not be established")
-		}
-		seen[page.NextBefore] = true
-		before = page.NextBefore
 	}
 	return nil, errors.New("deployment history search reached 50 pages; use inspect --errors or an explicit deployment ID")
 }

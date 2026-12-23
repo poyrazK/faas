@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -46,6 +48,7 @@ func (s *server) managedPostgresRecoveryInbox(r *http.Request, log *slog.Logger,
 			continue
 		}
 		inbox.Selected = item
+		inbox.AppRehearsals = s.dashboardRecentPostgresAppRehearsals(r, acct, item.DatabaseID)
 		attachPostgresBackupAlertActions(item.Alerts, item.DatabaseID, organization)
 		if action := item.PortableBackup.ReadOnlyAction(item.DatabaseID, organization); action != nil {
 			inbox.BackupFollowUp = strings.Join(action.CommandArgs, " ")
@@ -115,4 +118,36 @@ func (s *server) dashboardRecoveryBindings(ctx context.Context, log *slog.Logger
 		rows[db.ID] = dashboard.ManagedPostgresRecoveryBindings{Locations: locations}
 	}
 	return rows
+}
+
+func (s *server) dashboardRecentPostgresAppRehearsals(r *http.Request, acct state.Account, databaseID string) []api.PostgresAppRehearsal {
+	store, storeOK := s.store.(appRehearsalStore)
+	history, historyOK := s.store.(state.PostgresAppRehearsalHistoryStore)
+	ctx := r.Context()
+	orgID := managedpostgres.Organization(ctx)
+	if !storeOK || !historyOK || orgID == "" {
+		return nil
+	}
+	copies, err := history.RecentPostgresAppRehearsals(ctx, acct.ID, orgID, databaseID)
+	if err != nil {
+		return nil
+	}
+	reports := make([]api.PostgresAppRehearsal, 0, len(copies))
+	for _, app := range copies {
+		if !state.IsPostgresAppRehearsal(app) {
+			continue
+		}
+		parent, err := s.store.AppByID(ctx, app.Manifest.APISandboxReplay.ParentAppID)
+		if err != nil || parent.OrgID != orgID || parent.AccountID != acct.ID || !dashboardAppOwner(r, &acct, parent) {
+			continue
+		}
+		id, err := uuid.Parse(strings.TrimPrefix(app.Slug, api.APISandboxSlugPrefix))
+		if err != nil {
+			continue
+		}
+		if receipt, err := s.readPostgresAppRehearsal(ctx, store, parent, app, id.String()); err == nil {
+			reports = append(reports, receipt)
+		}
+	}
+	return reports
 }

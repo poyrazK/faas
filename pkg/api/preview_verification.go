@@ -34,10 +34,16 @@ func (r PreviewVerificationRequest) Validate() error {
 
 // PreviewDeploymentReviewURL addresses the authenticated deployment page.
 func PreviewDeploymentReviewURL(host, slug, deploymentID string) string {
-	if host == "" || !ValidPreviewAppSlug(slug) || !ValidDeploymentResponseCheckID(deploymentID) {
+	if host == "" || !ValidDeploymentResponseCheckID(deploymentID) {
 		return ""
 	}
-	link := url.URL{Scheme: "https", Host: host, Path: "/dashboard/apps/" + slug + "/deployments/" + deploymentID, Fragment: "preview-response"}
+	link := url.URL{Scheme: "https", Host: host, Path: "/dashboard/apps/" + slug + "/deployments/" + deploymentID}
+	switch {
+	case ValidPreviewAppSlug(slug):
+		link.Fragment = "preview-response"
+	case !ValidRepositoryPreviewSlug(slug):
+		return ""
+	}
 	return link.String()
 }
 
@@ -45,7 +51,7 @@ func PreviewDeploymentReviewURL(host, slug, deploymentID string) string {
 // built from an earlier head, even before a response check is recorded.
 func PreviewVerificationReviewURL(host, slug, deploymentID, head string) string {
 	link, err := url.Parse(PreviewDeploymentReviewURL(host, slug, deploymentID))
-	if err != nil || link.Host == "" || !ValidSourceConfigurationCommit(head) {
+	if err != nil || link.Host == "" || !ValidPreviewAppSlug(slug) || !ValidSourceConfigurationCommit(head) {
 		return ""
 	}
 	link.RawQuery = "preview_head=" + head

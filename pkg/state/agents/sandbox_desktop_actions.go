@@ -55,7 +55,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		return "button must be left, middle or right"
 	}
 	switch kind {
-	case "desktop_screenshot", "desktop_windows":
+	case "desktop_screenshot", "desktop_windows", api.SandboxDesktopActionHelpStatus:
 	case "desktop_click":
 		if a.Text != "" {
 			// A click by text (amendment 25): the one place the text is.
@@ -174,8 +174,15 @@ func validateDesktopSteps(a SandboxActionArgs) string {
 	if len(a.Steps) == 0 || len(a.Steps) > api.SandboxDesktopActionStepsMax {
 		return fmt.Sprintf("steps needs 1 to %d steps; got %d", api.SandboxDesktopActionStepsMax, len(a.Steps))
 	}
-	typed, textClicks := 0, 0
+	typed, textClicks, waits := 0, 0, 0
 	for i, st := range a.Steps {
+		if st.Kind == api.SandboxDesktopStepWait {
+			if st.WaitMS < 0 || st.WaitMS > api.SandboxDesktopStepsWaitMaxMS {
+				return fmt.Sprintf("step %d: wait_ms must be 0-%d", i+1, api.SandboxDesktopStepsWaitMaxMS)
+			}
+			waits += st.WaitMS
+			continue
+		}
 		if !slices.Contains(api.SandboxDesktopStepKinds, st.Kind) {
 			return fmt.Sprintf("step %d: kind must be one of %s", i+1, strings.Join(api.SandboxDesktopStepKinds, ", "))
 		}
@@ -191,6 +198,9 @@ func validateDesktopSteps(a SandboxActionArgs) string {
 				return fmt.Sprintf("steps click by text at most %d times; click the rest in a later call", api.SandboxDesktopStepsTextClicksMax)
 			}
 		}
+	}
+	if waits > api.SandboxDesktopStepsWaitMaxMS {
+		return fmt.Sprintf("steps wait at most %d ms together; got %d", api.SandboxDesktopStepsWaitMaxMS, waits)
 	}
 	if typed > api.SandboxDesktopActionTypeMaxChars {
 		return fmt.Sprintf("steps type at most %d characters together; got %d", api.SandboxDesktopActionTypeMaxChars, typed)
@@ -252,6 +262,12 @@ func (s *Store) createActionSession(ctx context.Context, a SandboxAdmission, kin
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read sandbox action: %w", err)
+		}
+		if args.Exec != nil && a.WorkspaceSnapshotID != "" {
+			// Account ownership alone cannot authorize an agent restore.
+			if _, err := s.workspaceCheckpoints(ctx, tx, a.AccountID, call, a.WorkspaceSnapshotID, ""); err != nil {
+				return err
+			}
 		}
 		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
 			return err

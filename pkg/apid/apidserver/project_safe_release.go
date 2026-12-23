@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/deployreadiness"
 	"github.com/onebox-faas/faas/pkg/apid/deploystaging"
+	"github.com/onebox-faas/faas/pkg/apid/projectapps"
 	"github.com/onebox-faas/faas/pkg/apid/serviceadditions"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -149,7 +150,8 @@ func (s *server) prepareSafeProjectRelease(r *http.Request, acct state.Account, 
 
 // safeProjectSourceApps selects an atomic release's apps. Callers run
 // verifySafeReleaseDatastores first, so the scan's datastores are verified.
-func (s *server) safeProjectSourceApps(r *http.Request, acct state.Account, req *scanPlanRequest, scan reposcan.Result) (state.Project, []state.App, *api.Problem) {
+// adoptions are the apps the deploy moves in and has not moved yet.
+func (s *server) safeProjectSourceApps(r *http.Request, acct state.Account, req *scanPlanRequest, scan reposcan.Result, adoptions []projectapps.Adoption) (state.Project, []state.App, *api.Problem) {
 	project, err := s.store.ProjectBySlug(r.Context(), acct.ID, req.ProjectSlug)
 	if err != nil {
 		return state.Project{}, nil, api.ErrValidation("safe deploy project changed")
@@ -159,7 +161,7 @@ func (s *server) safeProjectSourceApps(r *http.Request, acct state.Account, req 
 		return state.Project{}, nil, api.ErrCapacity("safe deploy workloads could not be read")
 	}
 	selected, err := serviceadditions.Plan(r.Context(), s.store, acct, project, req.SafeRelease, apps, scan,
-		serviceadditions.PlanSources{LocalImages: localImageNames(req.LocalImages), DatastoresVerified: true})
+		serviceadditions.PlanSources{LocalImages: localImageNames(req.LocalImages), DatastoresVerified: true, Adopted: projectapps.AdoptedApps(adoptions)})
 	if err != nil {
 		return state.Project{}, nil, api.ErrValidation(err.Error())
 	}

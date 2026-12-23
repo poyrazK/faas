@@ -170,5 +170,6 @@ decision. With `FAAS_INTERNAL_MAIL_MANAGED_POSTGRES_AWAKE_OUTBOX_ENABLED=1`
 the outbox path is unchanged.
 
 The other managed Postgres notices (compute cap, restore slot, plan excess)
-remain outbox-only and are still not mailed in production. Plan excess
-deletion stays safe: it deletes only on a date an email named.
+remained outbox-only here; ADR-20261025094915 amendment 2026-12-15 moves
+them to the platform mailer behind `managed_postgres_notice_email_enabled`.
+Plan excess deletion stays safe: it deletes only on a date an email named.

@@ -221,12 +221,39 @@ egress:
   danger_accept_rfc1918_lateral_movement: true
   overlay_exceptions:
     - 10.20.0.0/24
-  # Owner 2026-12-06 (ADR-20261112121456 §3 amendment 1): web-mode sandbox
-  # sessions leave from their node's own address; production has no egress
-  # gateway. To move them to a dedicated host later, declare agent_gateway,
-  # turn on vmmd FAAS_AGENT_EGRESS_GATEWAY (it takes precedence), then drop
-  # this line.
-  sandbox_node_egress: true
+  # Owner 2026-12-17 (ADR-20261213134629): VMs that leave from their node get
+  # IPv6 egress through NAT66 to the node's address (bhs-2
+  # 2607:5300:203:9e6c::/64, bhs-3 2607:5300:203:9e6d::/64, uplink eno1np0):
+  # vmmd FAAS_TENANT_IPV6, host IPv6 forwarding and the fd64:fa00::/96
+  # masquerade. Apps with a static egress address and sessions through the
+  # agent egress gateway stay IPv4. Metal: TestMetalTenantIPv6WebSession and
+  # TestMetalTenantIPv6AppColdBootAndRestores. Rollback: drop this line.
+  tenant_ipv6: true
+  # Owner 2026-12-16: the agent egress gateway runs on every compute node
+  # (ADR-20261117185346 N1/N5, per_node), in its faas-agentgw namespace, and
+  # agent traffic leaves from the node's own address. The converge builds the
+  # gateway and the node's wg-agent client; no session uses it until vmmd's
+  # switch is on for that node. proxy puts agentproxyd in the path (caps,
+  # blocklist, connection log) and carries customer egress proxies
+  # (ADR-20261202083459). A dedicated host later replaces per_node (N3).
+  # sessions: vmmd sends sandbox sessions through the node's gateway
+  # (FAAS_AGENT_EGRESS_GATEWAY). Rolled out by hand on bhs-3 2026-12-18 and
+  # bhs-2 2026-12-19 (docs/runbooks/agent-egress-production-rollout.md
+  # step 5); this replaces those drop-ins and egress.sandbox_node_egress,
+  # which it took precedence over. Rollback: drop sessions and restore
+  # sandbox_node_egress: true.
+  # ipv6 (ADR-20261213134629 amendment 2026-12-18): sessions through the
+  # node's gateway get IPv6 egress like the node's other tenants, through
+  # agentproxyd the same as IPv4, leaving from the node's own IPv6 address.
+  # The converge adds the IPv6 tunnel, uplink and gateway rules and vmmd's
+  # FAAS_AGENT_EGRESS_IPV6. Metal: TestMetalAgentEgressGatewayIPv6. Rollback:
+  # drop this line; sessions booted after the converge are IPv4-only.
+  agent_gateway:
+    per_node: true
+    tunnel_cidr: 10.78.0.0/16
+    proxy: true
+    sessions: true
+    ipv6: true
 
 # Branded S3 gateway (ADR 20261025111015). `managed` installs and health-gates
 # s3-gatewayd on the control-plane node from these operator-local files on the
@@ -498,11 +525,11 @@ outbound_relay:
   enabled: true
 
 # ADR-1431: the AI gateway's public host (ai.gregale.dev) for AI access
-# tokens used outside Gregale. Off until the proxied Cloudflare record for
-# ai.gregale.dev points where api.gregale.dev does: apid lists the tokens as
-# available as soon as the control plane converges with this on.
-# ai_gateway:
-#   public_host: true
+# tokens used outside Gregale. The proxied Cloudflare record (CNAME ai →
+# api.gregale.dev) exists since 2026-12-16. Customers see the tokens only once
+# the ai_access_tokens platform flag releases them.
+ai_gateway:
+  public_host: true
 
 # Workload-identity tokens for queue workers (ADR-1141). Off until an
 # operator runs `gregalectl workload-identity init --out DIR` on the

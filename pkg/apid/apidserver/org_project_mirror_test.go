@@ -8,11 +8,14 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -68,6 +71,57 @@ func TestCompanyProjectOperationsReachableUnderTheOrganizationPath(t *testing.T)
 	// Explicit organization routes keep their own handlers.
 	if rec := e.Do(t, http.MethodGet, base, nil, admin); rec.Code != http.StatusOK {
 		t.Fatalf("organization project read = %d %s", rec.Code, rec.Body)
+	}
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	catalog := base + "/environments/production/insights/event-catalog"
+	if rec := e.Do(t, http.MethodGet, catalog, nil, viewer); rec.Code != http.StatusOK {
+		t.Fatalf("viewer event catalog = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodGet, catalog, nil, billing); rec.Code != http.StatusForbidden {
+		t.Fatalf("billing member event catalog = %d %s; want 403", rec.Code, rec.Body)
+	}
+	now := time.Now().UTC()
+	activity := base + "/environments/production/insights/accounts/11111111-1111-1111-1111-111111111111/activity?" + (url.Values{
+		"from": {now.Add(-time.Hour).Format(time.RFC3339)}, "until": {now.Format(time.RFC3339)},
+	}).Encode()
+	if rec := e.Do(t, http.MethodGet, activity, nil, viewer); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("viewer account activity = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodGet, activity, nil, billing); rec.Code != http.StatusForbidden {
+		t.Fatalf("billing member account activity = %d %s; want 403", rec.Code, rec.Body)
+	}
+	funnelAccounts := base + "/environments/production/insights/funnel/accounts"
+	accountsQuery := map[string]any{
+		"funnel": api.InsightFunnelRequest{Steps: []api.InsightStepRequest{{Event: "start"}, {Event: "finish"}}},
+		"step":   1, "outcome": "reached",
+	}
+	if rec := e.Do(t, http.MethodPost, funnelAccounts, accountsQuery, viewer); rec.Code != http.StatusOK {
+		t.Fatalf("viewer funnel accounts = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodPost, funnelAccounts, accountsQuery, billing); rec.Code != http.StatusForbidden {
+		t.Fatalf("billing member funnel accounts = %d %s; want 403", rec.Code, rec.Body)
+	}
+	retentionAccounts := base + "/environments/production/insights/retention/accounts"
+	retentionQuery := map[string]any{
+		"retention": api.InsightRetentionRequest{Start: api.InsightStepRequest{Event: "start"}, Return: api.InsightStepRequest{Event: "finish"}},
+		"period":    1, "outcome": "missed",
+	}
+	if rec := e.Do(t, http.MethodPost, retentionAccounts, retentionQuery, viewer); rec.Code != http.StatusOK {
+		t.Fatalf("viewer retention accounts = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodPost, retentionAccounts, retentionQuery, billing); rec.Code != http.StatusForbidden {
+		t.Fatalf("billing member retention accounts = %d %s; want 403", rec.Code, rec.Body)
+	}
+	(*e.S()).EnablePlatformFlagForAll(platformflags.SavedInsights)
+	reviews := base + "/environments/production/insights/release-reviews"
+	if rec := e.Do(t, http.MethodGet, reviews, nil, viewer); rec.Code != http.StatusOK {
+		t.Fatalf("viewer release reviews = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodPost, reviews, api.AnalyticsReleaseReviewRequest{}, viewer); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer capture = %d %s; want 403", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodGet, reviews, nil, billing); rec.Code != http.StatusForbidden {
+		t.Fatalf("billing member release reviews = %d %s; want 403", rec.Code, rec.Body)
 	}
 	// GitOps is reviewed for company projects (ADR-20261112230000): the read
 	// reaches its handler, which reports the environment has no Git source.

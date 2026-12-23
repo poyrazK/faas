@@ -336,6 +336,29 @@ func TestApplyBillingEnvOverlay_PolarObjectStorage(t *testing.T) {
 	}
 }
 
+func TestApplyBillingEnvOverlay_PolarSandboxStorage(t *testing.T) {
+	values := map[string]string{
+		"FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE":     "shadow",
+		"FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM":     "2027-02-01T00:00:00Z",
+		"FAAS_POLAR_SANDBOX_STORAGE_USAGE_EVENT_NAME": "sandbox_storage_event",
+		"FAAS_POLAR_SANDBOX_STORAGE_METER_ID":         "meter-sandbox-storage",
+	}
+	env := func(key string) string { return values[key] }
+	cfg := ApplyBillingEnvOverlay(&RootBillingConfig{}, env)
+	if cfg.Polar.SandboxStorageBillingMode != "shadow" || cfg.Polar.SandboxStorageBillingFrom != "2027-02-01T00:00:00Z" ||
+		cfg.Polar.SandboxStorageUsageEventName != "sandbox_storage_event" || cfg.Polar.SandboxStorageMeterID != "meter-sandbox-storage" {
+		t.Fatalf("polar sandbox storage overlay = %+v", cfg.Polar)
+	}
+	resolved := resolvedPolarConfig(&RootBillingConfig{}, env)
+	if resolved.SandboxStorageBillingMode != "shadow" || resolved.SandboxStorageBillingFrom != "2027-02-01T00:00:00Z" ||
+		resolved.SandboxStorageUsageEventName != "sandbox_storage_event" || resolved.SandboxStorageMeterID != "meter-sandbox-storage" {
+		t.Fatalf("resolved Polar sandbox storage config = %+v", resolved)
+	}
+	if off := resolvedPolarConfig(&RootBillingConfig{}, func(string) string { return "" }); off.SandboxStorageBillingMode != "off" {
+		t.Fatalf("default sandbox storage mode = %q, want off", off.SandboxStorageBillingMode)
+	}
+}
+
 func TestApplyBillingEnvOverlay_FAAS_PADDLE_SANDBOX_AcceptsTrueVariants(t *testing.T) {
 	// FAAS_PADDLE_SANDBOX accepts both "1" and "true". Dropping either
 	// branch breaks the corresponding case below.

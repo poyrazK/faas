@@ -49,8 +49,6 @@ func (d fullCloneFixture) stageDatabase(appID, scope string) string {
 // whose workloads bind the copy (ADR-20261024224230).
 func TestPGDatabaseFullCloneRestoresAtOnePointAndPublishes(t *testing.T) {
 	d := newDatabaseCloneFixture(t)
-	ctx := t.Context()
-	store := *d.f.Store()
 	apps := *d.f.Apps()
 	sourceDatabase := d.stageDatabase(apps[0].ID, "production")
 	op := d.admitted("stage", "database")
@@ -68,25 +66,23 @@ func TestPGDatabaseFullCloneRestoresAtOnePointAndPublishes(t *testing.T) {
 		t.Fatalf("capture must not restore before a later pass: %+v", restores)
 	}
 
+	// Copied workloads go live dark in the pass that prepares them, so this
+	// pass may already publish (ADR-590 amendment 2026-12-09).
 	copying := d.step(op.OperationID)
 	resources = databaseResources(copying)
-	if copying.Status != state.CloneOperationCopying || len(resources) != 1 || resources[0].Status != "ready" || resources[0].TargetID == "" || resources[0].TargetID == sourceDatabase {
+	if (copying.Status != state.CloneOperationCopying && copying.Status != state.CloneOperationReady) || len(resources) != 1 || resources[0].Status != "ready" || resources[0].TargetID == "" || resources[0].TargetID == sourceDatabase {
 		t.Fatalf("copy must restore the database: %+v", copying)
 	}
 	restores := (*d.f.Database()).Restores()
 	if len(restores) != 1 || !restores[0].PointInTime.Equal(point) {
 		t.Fatalf("the provider must restore once at the data point %s: %+v", point, restores)
 	}
-	for _, view := range d.targets(op.OperationID) {
-		if err := store.MarkDeploymentLiveDark(ctx, view.TargetDeploymentID); err != nil {
-			t.Fatal(err)
-		}
-	}
 	current := copying
 	for range 3 {
-		if current = d.step(op.OperationID); current.Status == state.CloneOperationReady {
+		if current.Status == state.CloneOperationReady {
 			break
 		}
+		current = d.step(op.OperationID)
 	}
 	if current.Status != state.CloneOperationReady || current.TargetReleaseSetID == "" {
 		t.Fatalf("a restored database must publish: %+v", current)
@@ -153,6 +149,7 @@ func TestPGDatabaseFullCloneCompensationDeletesRestoredDatabase(t *testing.T) {
 	store := *d.f.Store()
 	apps := *d.f.Apps()
 	sourceDatabase := d.stageDatabase(apps[0].ID, "production")
+	d.refuseStageActivation()
 	op := d.admitted("stage", "failing")
 	d.step(op.OperationID)
 	copying := d.step(op.OperationID)
@@ -161,8 +158,16 @@ func TestPGDatabaseFullCloneCompensationDeletesRestoredDatabase(t *testing.T) {
 		t.Fatalf("copy must restore the database first: %+v", copying)
 	}
 	target := resources[0].TargetID
-	views := d.targets(op.OperationID)
-	if err := store.UpdateDeploymentStatus(ctx, views[0].TargetDeploymentID, state.DeployFailed, "prime failed"); err != nil {
+	var attached string
+	for _, view := range d.targets(op.OperationID) {
+		if view.TargetDeploymentID != "" {
+			attached = view.TargetDeploymentID
+		}
+	}
+	if attached == "" {
+		t.Fatal("no target deployment was attached")
+	}
+	if err := store.UpdateDeploymentStatus(ctx, attached, state.DeployFailed, "prime failed"); err != nil {
 		t.Fatal(err)
 	}
 	current := d.step(op.OperationID)
@@ -199,5 +204,48 @@ func TestPGDatabaseFullCloneCompensationDeletesRestoredDatabase(t *testing.T) {
 	}
 	if _, err := store.ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("the failed stage remains: %v", err)
+	}
+}
+
+// A data clone that cannot finish is not left holding its restored database:
+// past the database deadline the coordinator ends it and deletes the copy
+// (ADR-20261024224230). The stage's activation is refused, so the clone stays
+// in copying, as one stuck on a provider would.
+func TestPGDatabaseFullCloneCompensatesAtDeadline(t *testing.T) {
+	d := newDatabaseCloneFixture(t)
+	ctx := t.Context()
+	d.refuseStageActivation()
+	op := d.admitted("stage", "stuck")
+	d.step(op.OperationID)
+	copying := d.step(op.OperationID)
+	resources := databaseResources(copying)
+	if copying.Status != state.CloneOperationCopying || len(resources) != 1 || resources[0].TargetID == "" {
+		t.Fatalf("the clone must restore its database and wait: %+v", copying)
+	}
+	target := resources[0].TargetID
+	if _, err := (*d.f.Pool()).Exec(ctx, `UPDATE project_environment_clone_operations SET created_at = created_at - interval '3 hours' WHERE id = $1`, op.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	current := d.step(op.OperationID)
+	if current.Status != state.CloneOperationCompensating || current.ErrorCode != state.CloneFailureDeadline {
+		t.Fatalf("a clone past its deadline must end: %+v", current)
+	}
+	for range 3 {
+		if current = d.step(op.OperationID); current.Status == state.CloneOperationCompensated {
+			break
+		}
+	}
+	if current.Status != state.CloneOperationCompensated {
+		t.Fatalf("compensation did not finish: %+v", current)
+	}
+	var databaseState string
+	if err := (*d.f.Pool()).QueryRow(ctx, `SELECT state FROM managed_postgres_databases WHERE id = $1`, target).Scan(&databaseState); err != nil {
+		t.Fatal(err)
+	}
+	if databaseState != "deleted" {
+		t.Fatalf("restored copy is %s after the deadline, want deleted", databaseState)
+	}
+	if _, err := (*d.f.Store()).ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("the stuck stage remains: %v", err)
 	}
 }

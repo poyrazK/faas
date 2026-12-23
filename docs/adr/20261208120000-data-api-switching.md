@@ -192,3 +192,19 @@ or existing Data API.
   are listed, not translated.
 - **`--verify --project REF`** also replays an anonymous read of each moved
   table against both APIs (anon key vs publishable key).
+
+## Amendment 2 (2026-12-16): anonymous reads survive the move
+
+The 2026-12-15 production journey moved a table with an `anon` SELECT policy
+and its publishable-key read then answered 401 `token_required`: the Data API
+serves tokenless requests only for relations on `DATA_API_PUBLIC_READ`, and
+the move never put any there. Owner decision: the move adds them itself.
+
+- A moved `api` table with row-level security and a permissive `SELECT` or
+  `ALL` policy for `anon` or `PUBLIC` (one the move applied) goes on the
+  allowlist; the move then restarts the API (fresh restart, waited on) after
+  the migration tunnel closes. Policies still decide the rows.
+- Settings are sealed, so an allowlist already stored cannot be merged: the
+  move keeps it and lists the tables to add as a manual step. More tables than
+  the allowlist holds (`DataAPIPublicReadMaxRelations`) are listed the same way.
+- The receipt names the tables it added (`public_read`).

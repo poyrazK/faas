@@ -26,6 +26,9 @@ type PlanSources struct {
 	// DatastoresVerified: the project's Compose datastores are already
 	// provided and unchanged (ADR-20261019120004 amendment 2).
 	DatastoresVerified bool
+	// Adopted are the standalone apps this deploy moves into the project
+	// (--adopt) and has not moved yet.
+	Adopted []state.App
 }
 
 // Plan selects the apps of an atomic project release. Tag pins come from
@@ -33,6 +36,10 @@ type PlanSources struct {
 func Plan(ctx context.Context, store any, account state.Account, project state.Project, safe *api.ProjectSafeRelease, apps []state.App, scan reposcan.Result, sources PlanSources) ([]state.App, error) {
 	var err error
 	apps, err = state.ProjectAppsForEnvironment(ctx, store, account.ID, project.ID, "production", apps)
+	if err != nil {
+		return nil, err
+	}
+	apps, err = planJoins(ctx, store, project, safe, apps, scan, sources.Adopted)
 	if err != nil {
 		return nil, err
 	}

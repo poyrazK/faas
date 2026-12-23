@@ -186,6 +186,11 @@ func (s *PgStore) AppendManagedRealtimeBatchConditional(ctx context.Context, ep,
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if ch == api.AgentInboxChannel {
+		if err := guardAgentInboxBatch(ctx, tx, ep, items); err != nil {
+			return nil, err
+		}
+	}
 	var locked string
 	if err = tx.QueryRow(ctx, `select id from managed_realtime_endpoints where id=$1 for no key update`, ep).Scan(&locked); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

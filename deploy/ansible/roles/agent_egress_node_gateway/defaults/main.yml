@@ -24,6 +24,16 @@ faas_agent_egress_node_gateway_tunnel_address: ''
 faas_agent_egress_listen_port: 51821
 faas_agent_egress_mtu: 1420
 faas_agent_egress_node_prefix: 22
+# ADR-20261213134629 amendment 2026-12-18: the gateway's IPv6 side, every
+# address the IPv4 one mapped (fd64:fa01::/96 tunnel, fd64:fa02::/96 uplink).
+faas_agent_egress_ipv6: false
+faas_agent_egress_tunnel_cidr6: ''
+faas_agent_egress_node_slice6: ''
+faas_agent_egress_gateway_address6: ''
+faas_agent_egress_node_gateway_tunnel_address6: ''
+faas_agent_egress_node_uplink_host6: ''
+faas_agent_egress_node_uplink_gateway6: ''
+faas_agent_egress_node_uplink_network6: ''
 
 # agentproxyd inside the namespace (ADR-20261117185346 §4, §5); the same
 # ports, log bounds and blocklist as on a gateway host.

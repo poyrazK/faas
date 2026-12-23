@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,10 +84,10 @@ func (s *grantedGCSStore) grant(ctx context.Context, r storagegrant.Request) (st
 	}
 	grants, err := s.granter.GrantObjects(ctx, []storagegrant.Request{r})
 	if err != nil {
-		return storagegrant.Grant{}, fmt.Errorf("storage: grant %s %q: %w", r.Op, r.Key, err)
+		return storagegrant.Grant{}, &backendError{fmt.Errorf("storage: grant %s %q: %w", r.Op, r.Key, err)}
 	}
 	if len(grants) != 1 || grants[0].URL == "" {
-		return storagegrant.Grant{}, fmt.Errorf("storage: grant %s %q: the control plane answered %d grants", r.Op, r.Key, len(grants))
+		return storagegrant.Grant{}, &backendError{fmt.Errorf("storage: grant %s %q: the control plane answered %d grants", r.Op, r.Key, len(grants))}
 	}
 	g := grants[0]
 	if cacheable {
@@ -120,7 +121,7 @@ func (s *grantedGCSStore) forget(r storagegrant.Request) {
 func (s *grantedGCSStore) send(ctx context.Context, g storagegrant.Grant, body io.Reader, extra map[string]string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, g.Method, g.URL, body)
 	if err != nil {
-		return nil, err
+		return nil, grantRequestError(g, err)
 	}
 	for k, v := range g.Headers {
 		req.Header.Set(k, v)
@@ -128,7 +129,21 @@ func (s *grantedGCSStore) send(ctx context.Context, g storagegrant.Grant, body i
 	for k, v := range extra {
 		req.Header.Set(k, v)
 	}
-	return s.client.Do(req)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, grantRequestError(g, err)
+	}
+	return resp, nil
+}
+
+// grantRequestError drops the signed URL net/http puts in its errors: until
+// it expires, whoever reads it can make the request.
+func grantRequestError(g storagegrant.Grant, err error) error {
+	var request *url.Error
+	if errors.As(err, &request) {
+		err = request.Err
+	}
+	return &backendError{fmt.Errorf("storage: %s grant request: %w", g.Method, err)}
 }
 
 // read performs a read grant, renewing it once if the store says it expired.
@@ -186,7 +201,7 @@ func metadataFrom(h http.Header) map[string]string {
 func generationFrom(h http.Header) (int64, error) {
 	g, err := strconv.ParseInt(h.Get("x-goog-generation"), 10, 64)
 	if err != nil || g <= 0 {
-		return 0, fmt.Errorf("storage: the store answered without a generation")
+		return 0, &backendError{errors.New("storage: the store answered without a generation")}
 	}
 	return g, nil
 }
@@ -206,7 +221,7 @@ func (s *grantedGCSStore) Get(ctx context.Context, _, key string) (gcsArtifact, 
 		drain(resp)
 		return gcsArtifact{}, err
 	}
-	return gcsArtifact{body: resp.Body, metadata: metadataFrom(resp.Header), generation: generation}, nil
+	return gcsArtifact{body: &storeBody{resp.Body}, metadata: metadataFrom(resp.Header), generation: generation}, nil
 }
 
 // currentGeneration probes key's generation with a one-byte read; 0 means
@@ -297,7 +312,7 @@ func (s *grantedGCSStore) GetGeneration(ctx context.Context, _, key string, gene
 		drain(resp)
 		return nil, ErrArtifactReceiptMismatch
 	}
-	return resp.Body, nil
+	return &storeBody{resp.Body}, nil
 }
 
 // RetireGeneration implements gcsExclusiveReceiptStore; it is never reached

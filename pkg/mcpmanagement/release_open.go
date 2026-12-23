@@ -102,6 +102,7 @@ func (m *management) openPreviewCommit(ctx context.Context, q api.PreviewRelease
 	}
 	out := struct {
 		api.PreviewReleaseLookup
+		NextAction      string              `json:"next_action,omitempty"`
 		Next            *savedPlanReference `json:"next,omitempty"`
 		BuildLogsNext   *savedPlanReference `json:"build_logs_next,omitempty"`
 		DiagnoseFailure *savedPlanReference `json:"diagnose_failure,omitempty"`
@@ -121,6 +122,17 @@ func (m *management) openPreviewCommit(ctx context.Context, q api.PreviewRelease
 		}
 		out.InspectPreview, out.VerifyRoute = m.previewOpenActions(ctx, p, result.SourceURL)
 		out.DiagnoseFailure = m.previewOpenFailureAction(ctx, p)
+		if p.PRNumber == 0 {
+			switch {
+			case p.Status == "failed":
+				out.NextAction = "Read the build logs from this release and review a new commit after fixing the build."
+			case p.Status == "live" && (p.Verification == nil || !p.Verification.Verified):
+				out.NextAction = "Resume the first-preview operation to check the response from this deployment."
+			}
+		}
+	}
+	if result.Status == api.PreviewReleaseWaiting {
+		out.NextAction = "Check again after the build is queued. For a first preview, resume its operation to see any quota or configuration block."
 	}
 	if result.Status == api.PreviewReleaseWaiting || result.Status == api.PreviewReleaseFound {
 		out.Next = &savedPlanReference{Tool: openReleaseTool, Arguments: q}
@@ -185,6 +197,9 @@ func (m *management) checkPreviewOpenApp(ctx context.Context, app, id string) er
 func (m *management) previewOpenActions(ctx context.Context, p *api.ReleasePreview, link string) (*savedPlanReference, string) {
 	var inspect *savedPlanReference
 	var route string
+	if p.PRNumber == 0 {
+		return nil, ""
+	}
 	grant := m.previewRequestGrant()
 	if p.Status == "live" && p.Readiness != api.PreviewReadinessSuperseded && (m.opts.AllowWrites || grant) && m.defaultAccess(!grant) == nil &&
 		m.toolListedForContext(ctx, previewInspectionTool) {

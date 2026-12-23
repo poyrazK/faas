@@ -46,6 +46,11 @@ func YarnPnPLoader(name string) bool {
 // dropped rather than copied.
 const toolchainStep = "packages:mise"
 
+// ToolchainRuntimeStep is guest-init's deploy-only copy of toolchainStep: the
+// same mise installs without the mise binary and state, with the shims pointed
+// at the tools (ADR-20261213190000). Its deploy paths are toolchain too.
+const ToolchainRuntimeStep = toolchainStep + ":runtime"
+
 // runnerPath is the runner base's PATH with the app's local binaries first,
 // which is where npm puts them when it runs a script.
 const runnerPath = "/app/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -176,7 +181,7 @@ func checkDeployInputs(inputs []layer) string {
 			return ReasonExtraDeployInput
 		}
 		allowed := append(append([]string(nil), appPaths...), corepackBuildPaths...)
-		if in.Step == toolchainStep {
+		if in.Step == toolchainStep || in.Step == ToolchainRuntimeStep {
 			allowed = toolchainPaths
 		}
 		for _, inc := range in.Include {

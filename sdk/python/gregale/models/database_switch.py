@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.database_switch_drain import DatabaseSwitchDrain
+    from ..models.database_switch_verification import DatabaseSwitchVerification
 
 
 T = TypeVar("T", bound="DatabaseSwitch")
@@ -30,8 +31,8 @@ class DatabaseSwitch:
     scope: str
     """The deployment scope the rollback restores."""
     phase: DatabaseSwitchPhase
-    """From fencing until completed the app does not serve. aborting unwinds everything done before the bindings
-    switched."""
+    """The app resumes before checking_health. A terminal health_failed result means the database switch committed
+    and serving health could not be confirmed."""
     target_deployment_id: UUID
     """The rollback target."""
     undone_deployment_ids: list[UUID]
@@ -48,6 +49,11 @@ class DatabaseSwitch:
     phase_started_at: datetime.datetime
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    health_status: str | Unset = UNSET
+    """Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped. Absent
+    for older switches and switches that keep the release."""
+    verification: DatabaseSwitchVerification | Unset = UNSET
+    """The captured verification policy, current attempt, and bounded history of prior attempts."""
     from_deployment_id: UUID | Unset = UNSET
     """The release serving when the switch was requested; the switch aborts if another one serves before it
     switches."""
@@ -102,6 +108,12 @@ class DatabaseSwitch:
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
+
+        health_status = self.health_status
+
+        verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.verification, Unset):
+            verification = self.verification.to_dict()
 
         from_deployment_id: str | Unset = UNSET
         if not isinstance(self.from_deployment_id, Unset):
@@ -166,6 +178,10 @@ class DatabaseSwitch:
                 "updated_at": updated_at,
             }
         )
+        if health_status is not UNSET:
+            field_dict["health_status"] = health_status
+        if verification is not UNSET:
+            field_dict["verification"] = verification
         if from_deployment_id is not UNSET:
             field_dict["from_deployment_id"] = from_deployment_id
         if from_revision is not UNSET:
@@ -202,6 +218,7 @@ class DatabaseSwitch:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.database_switch_drain import DatabaseSwitchDrain
+        from ..models.database_switch_verification import DatabaseSwitchVerification
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -234,6 +251,15 @@ class DatabaseSwitch:
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
+
+        health_status = d.pop("health_status", UNSET)
+
+        _verification = d.pop("verification", UNSET)
+        verification: DatabaseSwitchVerification | Unset
+        if isinstance(_verification, Unset):
+            verification = UNSET
+        else:
+            verification = DatabaseSwitchVerification.from_dict(_verification)
 
         _from_deployment_id = d.pop("from_deployment_id", UNSET)
         from_deployment_id: UUID | Unset
@@ -314,6 +340,8 @@ class DatabaseSwitch:
             phase_started_at=phase_started_at,
             created_at=created_at,
             updated_at=updated_at,
+            health_status=health_status,
+            verification=verification,
             from_deployment_id=from_deployment_id,
             from_revision=from_revision,
             target_revision=target_revision,

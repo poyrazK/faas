@@ -972,6 +972,7 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 		"faas_join_release_sbom_source":        sbom,
 		"faas_join_builder_base_ref":           builderBaseRef,
 		"faas_join_agent_base_ref":             agentBaseRef,
+		"faas_join_sandbox_desktop_base_ref":   releaseImageRef("sandbox-desktop", m.Release.SandboxDesktopDigest),
 		"faas_join_bootstrap_contract_sha256":  bootstrapContractSHA256,
 		"faas_join_peer_contract_sha256":       peerContractSHA256,
 		"faas_join_environment_sha256":         environmentSHA256,
@@ -2248,9 +2249,16 @@ func emitDeployJoinReport(report deployJoinReport, applied bool, jsonOut bool) i
 // when it pins none. The repository is the platform's published agent base
 // (images.yml); the digest is what makes the reference immutable.
 func joinAgentBaseRef(digest string) string {
+	return releaseImageRef("agent-base", digest)
+}
+
+// releaseImageRef names ghcr.io/poyrazk/<image> at a digest a release
+// manifest pins, or "" when it pins none, which leaves group_vars' pin in
+// force.
+func releaseImageRef(image, digest string) string {
 	digest = strings.TrimPrefix(strings.TrimSpace(digest), "sha256:")
 	if digest == "" {
 		return ""
 	}
-	return "ghcr.io/poyrazk/agent-base@sha256:" + digest
+	return "ghcr.io/poyrazk/" + image + "@sha256:" + digest
 }

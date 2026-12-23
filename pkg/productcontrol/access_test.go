@@ -14,9 +14,10 @@ func TestProductAccessDefaultsAndExplicitPolicy(t *testing.T) {
 		role string
 		want api.ProductPermissions
 	}{
-		// The workspace owner manages billing details by default (ADR-20261020120000).
-		{"owner", api.ProductPermissions{ViewWork: true, RunWork: true, ViewBilling: true, ManageBilling: true}},
-		{"admin", api.ProductPermissions{ViewWork: true, RunWork: true, ViewBilling: true}},
+		// The workspace owner manages billing details by default (ADR-20261020120000);
+		// owners and admins manage API keys (ADR-20261216185411).
+		{"owner", api.ProductPermissions{ViewWork: true, RunWork: true, ViewBilling: true, ManageBilling: true, ManageKeys: true}},
+		{"admin", api.ProductPermissions{ViewWork: true, RunWork: true, ViewBilling: true, ManageKeys: true}},
 		{"member", api.ProductPermissions{ViewWork: true}},
 		{"operator", api.ProductPermissions{}},
 		{"", api.ProductPermissions{}},

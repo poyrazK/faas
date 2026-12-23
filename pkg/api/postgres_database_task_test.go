@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,5 +98,21 @@ func TestCreatePostgresDatabaseTaskRequestResolve(t *testing.T) {
 	_, problem = CreatePostgresDatabaseTaskRequest{Mode: PostgresTaskSQLRead, ScriptSHA256: sum, ScriptBytes: 10, MaxRows: PostgresDatabaseTaskMaxRows + 1}.Resolve()
 	if !strings.Contains(problem.Detail, strconv.Itoa(PostgresDatabaseTaskMaxRows)) || !strings.Contains(problem.Detail, PostgresDatabaseTaskDocsURL) {
 		t.Fatalf("limit problem must name the limit, the value and the docs: %q", problem.Detail)
+	}
+}
+
+// adr: 20261204214006 — the database task layer's placeholder manifest is
+// one guest-init accepts, and it brings no environment of its own.
+func TestPostgresDatabaseTaskManifest(t *testing.T) {
+	data, err := json.Marshal(PostgresDatabaseTaskManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadManifest(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("ReadManifest: %v", err)
+	}
+	if len(got.Env) != 0 || len(got.Entrypoint) != 1 || got.Entrypoint[0] != "/bin/postgres-database-task-placeholder" {
+		t.Fatalf("manifest = %+v", got)
 	}
 }

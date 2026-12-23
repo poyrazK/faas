@@ -43,6 +43,7 @@ const (
 	GregaleClientUAFamilyHeader = flags.GregaleClientUAFamilyHeader
 	GregaleFlagKillsHeader      = flags.GregaleFlagKillsHeader
 	GregaleFlagCohortsHeader    = flags.GregaleFlagCohortsHeader
+	GregaleFlagTenantPlanHeader = flags.GregaleFlagTenantPlanHeader
 )
 
 // Deprecated: use the errors of package flags. errors.Is matches either name.

@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -42,6 +44,18 @@ func TestSourceDeployAppliesDeclaredAccess(t *testing.T) {
 		}
 		return staged
 	}
+	queue := func(t *testing.T, e apidserver.TestEnv, app state.App, rollout state.Deployment, staged apidserver.SourceRefManifestStaged) {
+		t.Helper()
+		store := *e.Store()
+		rollout.AppID, rollout.Kind, rollout.Status = app.ID, state.DeploymentKindTarball, state.DeployPending
+		dep, err := store.CreateDeployment(t.Context(), rollout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateBuildWithID(staged.BuildContext(t.Context()), uuid.NewString(), dep.ID, dep.Kind, 100, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	access := func(t *testing.T, e apidserver.TestEnv, app state.App) state.App {
 		t.Helper()
 		got, err := (*e.Store()).AppByID(t.Context(), app.ID)
@@ -54,16 +68,16 @@ func TestSourceDeployAppliesDeclaredAccess(t *testing.T) {
 
 	t.Run("declare_then_remove_on_pro", func(t *testing.T) {
 		e, app := setup(t, api.PlanPro, "da-pro", true, api.AppPublicAuthModeBearer)
-		stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}, production)
+		queue(t, e, app, production, stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}, production))
 		if got := access(t, e, app); got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeOpen || got.Manifest.DeclaredAccess != api.ServiceAccessPublic {
 			t.Fatalf("after access: public = require_authn %v mode %q declared %q", got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess)
 		}
-		stage(t, e, app, nil, production) // gregale.yaml deleted
+		queue(t, e, app, production, stage(t, e, app, nil, production)) // gregale.yaml deleted
 		if got := access(t, e, app); !got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeBearer || got.Manifest.DeclaredAccess != "" {
 			t.Fatalf("after removing gregale.yaml = require_authn %v mode %q declared %q; want the Pro defaults", got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess)
 		}
 	})
-	t.Run("rollback_restores", func(t *testing.T) {
+	t.Run("failed_submission_preserves_access", func(t *testing.T) {
 		e, app := setup(t, api.PlanPro, "da-rollback", true, api.AppPublicAuthModeBearer)
 		staged := stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}, production)
 		if err := (*e.S()).RollbackSourceRefManifest(t.Context(), staged); err != nil {
@@ -73,10 +87,57 @@ func TestSourceDeployAppliesDeclaredAccess(t *testing.T) {
 			t.Fatalf("after rollback = require_authn %v mode %q declared %q; want it unchanged", got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess)
 		}
 	})
+	t.Run("rollback_preserves_newer_access", func(t *testing.T) {
+		e, app := setup(t, api.PlanPro, "da-edited", false, api.AppPublicAuthModeOpen)
+		queue(t, e, app, production, stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}, production))
+		staged := stage(t, e, app, nil, production)
+		store := *e.Store()
+		if _, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{
+			PublicAuth: &state.AppPublicAuthUpdate{Mode: api.AppPublicAuthModeInternalOnly}, SetPublicAuth: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := (*e.S()).RollbackSourceRefManifest(t.Context(), staged); err != nil {
+			t.Fatal(err)
+		}
+		if got := access(t, e, app); got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeInternalOnly || got.Manifest.DeclaredAccess != api.ServiceAccessPublic {
+			t.Fatalf("rollback overwrote newer access: require auth %v, mode %q, declaration %q", got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess)
+		}
+	})
+	t.Run("queue_preserves_other_manifest_edits", func(t *testing.T) {
+		e, app := setup(t, api.PlanPro, "da-manifest", true, api.AppPublicAuthModeBearer)
+		staged := stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}, production)
+		manifest := access(t, e, app).Manifest
+		manifest.ReleasePolicy = api.ReleasePolicyFast
+		if _, err := (*e.Store()).UpdateApp(t.Context(), app.ID, state.UpdateAppParams{Manifest: &manifest}); err != nil {
+			t.Fatal(err)
+		}
+		queue(t, e, app, production, staged)
+		if got := access(t, e, app); got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeOpen ||
+			got.Manifest.DeclaredAccess != api.ServiceAccessPublic || got.Manifest.ReleasePolicy != api.ReleasePolicyFast {
+			t.Fatalf("queue did not preserve the newer release policy: require auth %v, mode %q, declaration %q, release policy %q",
+				got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess, got.Manifest.ReleasePolicy)
+		}
+	})
+	t.Run("older_failure_preserves_the_same_access_accepted_by_a_newer_build", func(t *testing.T) {
+		e, app := setup(t, api.PlanPro, "da-overlap", true, api.AppPublicAuthModeBearer)
+		m := &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}
+		older := stage(t, e, app, m, production)
+		newer := stage(t, e, app, m, production)
+		queue(t, e, app, production, newer)
+		if err := (*e.S()).RollbackSourceRefManifest(t.Context(), older); err != nil {
+			t.Fatal(err)
+		}
+		if got := access(t, e, app); got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeOpen ||
+			got.Manifest.DeclaredAccess != api.ServiceAccessPublic {
+			t.Fatalf("older failure undid accepted access: %+v", got.ManifestAccess())
+		}
+	})
 	t.Run("dark_and_stage_deploys_leave_access", func(t *testing.T) {
 		e, app := setup(t, api.PlanPro, "da-dark", true, api.AppPublicAuthModeBearer)
 		m := &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}
-		stage(t, e, app, m, state.Deployment{Scope: state.DefaultEnvScope, TrafficPercentExplicit: true})
+		dark := state.Deployment{Scope: state.DefaultEnvScope, TrafficPercentExplicit: true}
+		queue(t, e, app, dark, stage(t, e, app, m, dark))
 		stage(t, e, app, m, state.Deployment{Scope: "staging"})
 		if got := access(t, e, app); !got.RequireAuthn {
 			t.Fatal("a dark or staging deploy opened the app")
@@ -84,14 +145,14 @@ func TestSourceDeployAppliesDeclaredAccess(t *testing.T) {
 	})
 	t.Run("hand_opened_app_kept", func(t *testing.T) {
 		e, app := setup(t, api.PlanPro, "da-hand", false, api.AppPublicAuthModeOpen)
-		stage(t, e, app, nil, production)
+		queue(t, e, app, production, stage(t, e, app, nil, production))
 		if got := access(t, e, app); got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeOpen {
 			t.Fatalf("hand-opened app = require_authn %v mode %q; an undeclared deploy must keep it", got.RequireAuthn, got.PublicAuthMode)
 		}
 	})
 	t.Run("key_on_hobby_passes_the_manual_gate", func(t *testing.T) {
 		e, app := setup(t, api.PlanHobby, "da-hobby", false, api.AppPublicAuthModeOpen)
-		stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessKey}, production)
+		queue(t, e, app, production, stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessKey}, production))
 		if got := access(t, e, app); !got.RequireAuthn || got.Manifest.DeclaredAccess != api.ServiceAccessKey {
 			t.Fatalf("access: key on Hobby = require_authn %v declared %q", got.RequireAuthn, got.Manifest.DeclaredAccess)
 		}

@@ -33,6 +33,8 @@ func UnitLivequeryd() daemonunit.Unit {
 		// and the compiler split").
 		MemoryMax: "512M",
 
+		CapabilityBoundingSet:   []string{},
+		AmbientCapabilities:     []string{""},
 		NoNewPrivileges:         true,
 		ProtectSystem:           "strict",
 		ProtectHome:             true,
@@ -40,6 +42,8 @@ func UnitLivequeryd() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		SystemCallLog:           syscallLogOutsideServiceSet(),
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

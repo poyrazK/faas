@@ -26,21 +26,28 @@ var errBucketUploadSourceChanged = errors.New("upload source changed")
 // This contains no signed URLs, native IDs or credentials. A saved ETag is
 // trusted only when both the source hashes and the provider's part agree.
 type bucketUploadCheckpoint struct {
-	Version           int                          `json:"version"`
-	APIBase           string                       `json:"api_base"`
-	App               string                       `json:"app"`
-	Bucket            string                       `json:"bucket"`
-	UploadID          string                       `json:"upload_id"`
-	Key               string                       `json:"key"`
-	Size              int64                        `json:"size_bytes"`
-	ContentType       string                       `json:"content_type"`
-	ChecksumAlgorithm string                       `json:"checksum_algorithm,omitempty"`
-	IfMatch           string                       `json:"if_match,omitempty"`
-	IfNoneMatch       string                       `json:"if_none_match,omitempty"`
-	SHA256            string                       `json:"sha256"`
-	PartSize          int64                        `json:"part_size_bytes"`
-	Phase             string                       `json:"phase"`
-	Parts             []bucketUploadCheckpointPart `json:"parts"`
+	Version            int                          `json:"version"`
+	APIBase            string                       `json:"api_base"`
+	App                string                       `json:"app"`
+	Bucket             string                       `json:"bucket"`
+	UploadID           string                       `json:"upload_id"`
+	Key                string                       `json:"key"`
+	Size               int64                        `json:"size_bytes"`
+	ContentType        string                       `json:"content_type"`
+	CacheControl       string                       `json:"cache_control,omitempty"`
+	ContentDisposition string                       `json:"content_disposition,omitempty"`
+	ContentEncoding    string                       `json:"content_encoding,omitempty"`
+	ContentLanguage    string                       `json:"content_language,omitempty"`
+	Metadata           map[string]string            `json:"metadata,omitempty"`
+	Tags               map[string]string            `json:"tags,omitempty"`
+	ChecksumAlgorithm  string                       `json:"checksum_algorithm,omitempty"`
+	ResumeFingerprint  string                       `json:"resume_fingerprint,omitempty"`
+	IfMatch            string                       `json:"if_match,omitempty"`
+	IfNoneMatch        string                       `json:"if_none_match,omitempty"`
+	SHA256             string                       `json:"sha256"`
+	PartSize           int64                        `json:"part_size_bytes"`
+	Phase              string                       `json:"phase"`
+	Parts              []bucketUploadCheckpointPart `json:"parts"`
 }
 
 type bucketUploadCheckpointPart struct {
@@ -59,19 +66,38 @@ func validBucketUploadID(id string) bool {
 }
 
 func bucketUploadCheckpointPath(base, id string) (string, error) {
+	return bucketUploadCheckpointPathIn(base, id, "")
+}
+
+func bucketUploadCheckpointPathIn(base, id, directory string) (string, error) {
 	if !validBucketUploadID(id) || base == "" {
 		return "", errors.New("invalid upload checkpoint identity")
 	}
 	if _, err := validateConfigAPIBase(base); err != nil {
 		return "", errors.New("upload checkpoint API endpoint cannot contain credentials, query parameters or fragments")
 	}
+	key := sha256.Sum256([]byte(base + "\x00" + id))
+	name := hex.EncodeToString(key[:]) + ".json"
+	dir, err := bucketUploadCheckpointDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	if directory != "" {
+		name = "multipart-" + name
+	}
+	return filepath.Join(dir, name), nil
+}
+
+func bucketUploadCheckpointDirectory(directory string) (string, error) {
+	if directory != "" {
+		return directory, nil
+	}
 	dir, err := uploadStateDir()
 	if err != nil {
 		return "", err
 	}
 	// Keep object records outside the deployment upload cache's cleanup scope.
-	key := sha256.Sum256([]byte(base + "\x00" + id))
-	return filepath.Join(filepath.Dir(dir), "object-uploads", hex.EncodeToString(key[:])+".json"), nil
+	return filepath.Join(filepath.Dir(dir), "object-uploads"), nil
 }
 
 func lockBucketUploadCheckpoint(path string) (*flock.Flock, error) {
@@ -123,7 +149,7 @@ func loadBucketUploadCheckpoint(path string) (bucketUploadCheckpoint, error) {
 	if cp.ChecksumAlgorithm != "" && cp.ChecksumAlgorithm != bucketUploadSHA256 {
 		return cp, errors.New("invalid object upload checkpoint checksum algorithm")
 	}
-	if !validBucketMultipartConditions(cp.writeConditions()) {
+	if !api.ValidObjectMultipartResumeFingerprint(cp.ResumeFingerprint) || !validBucketMultipartConditions(cp.writeConditions()) {
 		return cp, errors.New("invalid object upload checkpoint write condition")
 	}
 	for _, part := range cp.Parts {

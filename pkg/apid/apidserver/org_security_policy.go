@@ -66,7 +66,7 @@ func orgSecurityPolicyResponse(policy state.OrgSecurityPolicy) api.OrgSecurityPo
 }
 
 func (s *server) putOrgSecurityPolicy(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.requireOrgAction(w, r, authz.OrgActionManageSecurity) {
+	if !s.requireOrgAction(w, r, authz.OrgActionManageSecurity) || !s.requirePersonCredential(w, r, "Changing the organization's security policy") {
 		return
 	}
 	mem, ok := s.requireMembership(w, r)

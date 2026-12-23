@@ -62,6 +62,19 @@ func checkPlatformTenantPlans(t *testing.T, ctx context.Context, st state.Store,
 	if err != nil || len(history) != 1 || history[0].PlanID != plan.ID || history[0].RateCardID != card.ID {
 		t.Fatalf("history = %+v, %v", history, err)
 	}
+
+	// ADR-20261217171317 §1: flags see the plan in effect, not a future one.
+	reader := st.(state.FlagCustomerReader)
+	if got, err := reader.FlagTenantPlanForCustomer(ctx, tenant.ID); err != nil || got != "" {
+		t.Fatalf("plan before the assignment takes effect = %q, %v", got, err)
+	}
+	if _, err := plans.RecordPlatformTenantPlanAssignment(ctx, state.PlatformTenantPlanAssignment{AccountID: accountID, TenantID: tenant.ID,
+		PlanID: plan.ID, RateCardID: card.ID, EffectiveFrom: time.Now().UTC().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reader.FlagTenantPlanForCustomer(ctx, tenant.ID); err != nil || got != "growth-2" {
+		t.Fatalf("plan in effect = %q, %v", got, err)
+	}
 }
 
 // adr: 1307

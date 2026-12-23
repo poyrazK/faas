@@ -8,13 +8,15 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="APIConsumerUsageThresholdWebhookPayload")
 
 
 @_attrs_define
 class APIConsumerUsageThresholdWebhookPayload:
     """Data delivered with consumer.usage_threshold when a consumer crosses a plan alert threshold. alert_id is stable
-    across retries.
+    across retries; member_id names the team member whose call crossed it.
 
     """
 
@@ -28,6 +30,8 @@ class APIConsumerUsageThresholdWebhookPayload:
     used_units: int
     month_start: datetime.datetime
     crossed_at: datetime.datetime
+    member_id: UUID | Unset = UNSET
+    """The team member whose call crossed the threshold; absent for a consumer without a team."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +55,10 @@ class APIConsumerUsageThresholdWebhookPayload:
 
         crossed_at = self.crossed_at.isoformat()
 
+        member_id: str | Unset = UNSET
+        if not isinstance(self.member_id, Unset):
+            member_id = str(self.member_id)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -67,6 +75,8 @@ class APIConsumerUsageThresholdWebhookPayload:
                 "crossed_at": crossed_at,
             }
         )
+        if member_id is not UNSET:
+            field_dict["member_id"] = member_id
 
         return field_dict
 
@@ -93,6 +103,13 @@ class APIConsumerUsageThresholdWebhookPayload:
 
         crossed_at = datetime.datetime.fromisoformat(d.pop("crossed_at"))
 
+        _member_id = d.pop("member_id", UNSET)
+        member_id: UUID | Unset
+        if isinstance(_member_id, Unset):
+            member_id = UNSET
+        else:
+            member_id = UUID(_member_id)
+
         api_consumer_usage_threshold_webhook_payload = cls(
             alert_id=alert_id,
             app_id=app_id,
@@ -104,6 +121,7 @@ class APIConsumerUsageThresholdWebhookPayload:
             used_units=used_units,
             month_start=month_start,
             crossed_at=crossed_at,
+            member_id=member_id,
         )
 
         api_consumer_usage_threshold_webhook_payload.additional_properties = d

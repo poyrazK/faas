@@ -9,6 +9,9 @@ export type PreviewReleaseChoice = {
   app: string;
   app_id: string;
   preview_app: string;
+  /**
+   * Zero for a repository preview without a pull request.
+   */
   pr_number: number;
   deployment_id: string;
   status: string;

@@ -96,6 +96,10 @@ func (o Operations) Put(w http.ResponseWriter, r *http.Request, operator state.A
 		return
 	}
 	prior, err := o.Store.StaticEgressAddressByIP(r.Context(), ip)
+	if err == nil && prior.PinnedAppID != "" && addr.Kind != state.StaticEgressKindApp {
+		api.WriteProblem(w, writeError(state.ErrStaticEgressAddressPinned))
+		return
+	}
 	status := http.StatusOK
 	switch {
 	case errors.Is(err, state.ErrNotFound):
@@ -215,7 +219,43 @@ func (o Operations) resolve(ctx context.Context, ip netip.Addr, req api.ObsPutSt
 	if len(req.Note) > 200 {
 		return state.StaticEgressAddress{}, api.ErrValidation("note is at most 200 bytes")
 	}
-	return state.StaticEgressAddress{IP: ip, NodeID: node.ID, AccountID: account, Note: req.Note}, nil
+	kind, prob := o.resolveKind(ctx, ip, node.ID, account, strings.TrimSpace(req.Kind))
+	if prob != nil {
+		return state.StaticEgressAddress{}, prob
+	}
+	return state.StaticEgressAddress{IP: ip, NodeID: node.ID, AccountID: account, Note: req.Note, Kind: kind}, nil
+}
+
+// resolveKind checks an address's kind (ADR-20261220090000 §2): a pool
+// address is a node's own and shared, so it takes no account and a node has
+// at most one; a dedicated sandbox address belongs to an account.
+func (o Operations) resolveKind(ctx context.Context, ip netip.Addr, nodeID, account, kind string) (string, *api.Problem) {
+	switch kind {
+	case "", state.StaticEgressKindApp:
+		return state.StaticEgressKindApp, nil
+	case state.StaticEgressKindSandboxDedicated:
+		if account == "" {
+			return "", api.ErrValidation("a sandbox_dedicated address needs account_id")
+		}
+		return kind, nil
+	case state.StaticEgressKindSandboxPool:
+	default:
+		return "", api.ErrValidation("kind is app, sandbox_pool or sandbox_dedicated")
+	}
+	if account != "" {
+		return "", api.ErrValidation("a sandbox_pool address is shared by every account and takes no account_id")
+	}
+	all, err := o.Store.ListStaticEgressAddresses(ctx)
+	if err != nil {
+		return "", api.ErrCapacity("could not read the static egress addresses")
+	}
+	for _, a := range all {
+		if a.IP != ip && a.NodeID == nodeID && a.Kind == state.StaticEgressKindSandboxPool {
+			return "", api.NewProblem(http.StatusConflict, api.CodeConflict, "Node already in the sandbox pool",
+				fmt.Sprintf("node already has pool address %s; a pool address is the node's own", a.IP))
+		}
+	}
+	return kind, nil
 }
 
 // changed wakes vmmd on the address's old and new node, then audits.
@@ -229,7 +269,7 @@ func (o Operations) changed(ctx context.Context, operator state.Account, action 
 	if o.Audit != nil {
 		o.Audit.Emit(ctx, "admin.static_egress_address_"+action, &operator.ID, map[string]any{
 			"ip": addr.IP.String(), "node_id": addr.NodeID, "prior_node_id": priorNode,
-			"account_id": addr.AccountID, "pinned_app_id": addr.PinnedAppID,
+			"account_id": addr.AccountID, "pinned_app_id": addr.PinnedAppID, "kind": addr.Kind,
 		})
 	}
 }
@@ -289,5 +329,5 @@ func writeError(err error) *api.Problem {
 
 func view(a state.StaticEgressAddress) api.ObsStaticEgressAddress {
 	return api.ObsStaticEgressAddress{IP: a.IP.String(), NodeID: a.NodeID, Node: a.NodeName, AccountID: a.AccountID,
-		Note: a.Note, PinnedAppID: a.PinnedAppID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
+		Note: a.Note, Kind: a.Kind, PinnedAppID: a.PinnedAppID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
 }

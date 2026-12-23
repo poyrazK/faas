@@ -49,6 +49,21 @@ func (h projectSecretsHost) SealedKeyProblem(ctx context.Context, exists func(co
 
 var _ projectsecrets.SealedKeyGate = projectSecretsHost{}
 
+// SyncedKeyProblem refuses a hand edit of a key a secret sync owns in the
+// environment (ADR-20261218082208 §4).
+func (h projectSecretsHost) SyncedKeyProblem(ctx context.Context, environmentID, key string) *api.Problem {
+	return h.s.secretSyncedTargetProblem(ctx, state.SecretSyncProjectEnvironmentTarget(environmentID), key)
+}
+
+var _ projectsecrets.SyncedKeyGuard = projectSecretsHost{}
+
+// SyncedKeys names the environment's synced keys for list's synced_by.
+func (h projectSecretsHost) SyncedKeys(ctx context.Context, environmentID string) map[string]string {
+	return h.s.secretSyncedTargetKeys(ctx, state.SecretSyncProjectEnvironmentTarget(environmentID))
+}
+
+var _ projectsecrets.SyncedKeyLister = projectSecretsHost{}
+
 func (s *server) projectSecrets() projectsecrets.Service {
 	return projectsecrets.Service{Host: projectSecretsHost{s}}
 }

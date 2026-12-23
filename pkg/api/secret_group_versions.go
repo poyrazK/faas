@@ -74,10 +74,14 @@ type SecretHistoryPurgeResponse struct {
 	// Scope is the deployment scope of an app key; empty for a group key.
 	Scope string `json:"scope,omitempty"`
 	// Group names the secret group of a group key; empty for an app key.
-	Group  string `json:"group,omitempty"`
-	Purged int64  `json:"purged"`
+	Group string `json:"group,omitempty"`
+	// Project and Environment name the project environment of a shared
+	// project secret; empty for an app or group key.
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Purged      int64  `json:"purged"`
 	// ProjectEnvironment names the app's project environment when it also
 	// shares the key: its earlier values are retained apart, and this purge
-	// does not reach them.
+	// does not reach them; `environment env version purge` does.
 	ProjectEnvironment string `json:"project_environment,omitempty"`
 }

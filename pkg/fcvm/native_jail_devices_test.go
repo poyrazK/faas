@@ -115,7 +115,7 @@ func (b *nativeJailBackendFixture) NamespaceRemoved(_ context.Context, _ jailset
 	return nil
 }
 
-func nativeJailDeviceFixture(t *testing.T) (*nativeHostHelperJournal, nativeLaunchRecord, *nativeJailBackendFixture, string) {
+func nativeJailDeviceFixture(t testing.TB) (*nativeHostHelperJournal, nativeLaunchRecord, *nativeJailBackendFixture, string) {
 	t.Helper()
 	tun, owner, _, root := nativeTunJournalFixture(t)
 	if err := tun.stage(t.Context(), owner, root); err != nil {
@@ -143,6 +143,8 @@ func nativeJailFixtureCommand(t *testing.T) (*exec.Cmd, string) {
 
 func TestNativeJailDeviceHandoffClosesInputsBeforeAuthorizationAndRequiresReceipt(t *testing.T) {
 	j, owner, backend, _ := nativeJailDeviceFixture(t)
+	var capture nativeDeviceTimings
+	j.deviceTimings = &capture
 	cmd, marker := nativeJailFixtureCommand(t)
 	var output nativeHostHelperOutput
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -171,6 +173,13 @@ func TestNativeJailDeviceHandoffClosesInputsBeforeAuthorizationAndRequiresReceip
 	}
 	if err := j.requireDeviceReady(owner); err != nil {
 		t.Fatal(err)
+	}
+	previous := capture.prepareStart
+	for i, mark := range []time.Time{capture.startCall, capture.startDone, capture.gateReleased, capture.waitDone, capture.receiptStart} {
+		if previous.IsZero() || mark.Before(previous) {
+			t.Fatalf("missing or out-of-order native device timing at step %d: %+v", i, capture)
+		}
+		previous = mark
 	}
 	if err := j.owner.confirmResourcesRemoved(t.Context(), owner); err == nil {
 		t.Fatal("live original namespace released VM ownership")

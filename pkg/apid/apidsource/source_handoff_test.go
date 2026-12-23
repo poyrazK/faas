@@ -3,9 +3,10 @@ package apidsource
 import (
 	"context"
 	"errors"
-	"github.com/onebox-faas/faas/pkg/state"
 	"io"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 type inspectingSourceBackend struct {
@@ -39,10 +40,10 @@ func TestEnqueuePublishesSourceBeforeDurableWork(t *testing.T) {
 					t.Fatalf("build visible during upload: %v", err)
 				}
 			}}
-			result, err := enqueueWithSourceStorage(ctx, s, notif, EnqueueParams{AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: path, SourceBytes: n, LogSpool: t.TempDir(), Log: quietLogger()}, backend)
+			result, err := enqueueWithSourceStorage(ctx, s, notif, EnqueueParams{AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: path, SourceBytes: n, LogSpool: t.TempDir(), Log: quietLogger(), OperationID: "source-handoff"}, backend)
 			if fail {
-				if err == nil {
-					t.Fatal("expected upload failure")
+				if err == nil || result.DeploymentID != "" || result.DeploymentAcceptanceUncertain {
+					t.Fatalf("upload failure crossed the acceptance boundary: %+v %v", result, err)
 				}
 				if _, err := s.LatestDeployment(ctx, app.ID); !errors.Is(err, state.ErrNotFound) {
 					t.Fatalf("orphan deployment: %v", err)

@@ -20,6 +20,9 @@ func TestValidateSandboxExecAction(t *testing.T) {
 	}{
 		{"argv", "exec", api.SandboxExecAction{Argv: []string{"ls", "-la"}, Workdir: "/workspace", Env: map[string]string{"A_1": "x"}, TimeoutS: limit}, ""},
 		{"shell", "exec", api.SandboxExecAction{Shell: "echo hi | wc -c"}, ""},
+		{"checkpoint", api.SandboxExecActionCheckpoint, api.SandboxExecAction{}, ""},
+		{"checkpoint path", api.SandboxExecActionCheckpoint, api.SandboxExecAction{Path: "src"}, "checkpoint takes only session_id"},
+		{"checkpoint command", api.SandboxExecActionCheckpoint, api.SandboxExecAction{Shell: "echo hi"}, "checkpoint takes only session_id"},
 		{"neither", "exec", api.SandboxExecAction{}, "exec needs argv or shell"},
 		{"both", "exec", api.SandboxExecAction{Argv: []string{"ls"}, Shell: "ls"}, "exec needs argv or shell"},
 		{"empty command", "exec", api.SandboxExecAction{Argv: []string{""}}, "argv must have"},
@@ -51,6 +54,9 @@ func TestValidateSandboxExecAction(t *testing.T) {
 
 func TestSandboxExecTimeout(t *testing.T) {
 	pro := api.PlanPro
+	if got := api.SandboxExecTimeout(pro, api.SandboxExecActionCheckpoint, 0); got != api.SandboxPersistTimeoutSec {
+		t.Fatalf("checkpoint timeout = %d", got)
+	}
 	limit := api.SandboxExecActionTimeoutSec[pro.PlanIndex()]
 	if got := api.SandboxExecTimeout(pro, "exec", 0); got != limit {
 		t.Fatalf("default = %d", got)

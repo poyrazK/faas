@@ -470,6 +470,8 @@ func mapPostgresError(err error) error {
 		return ErrNotFound
 	case pgerrcode.CheckViolation:
 		switch postgresError.ConstraintName {
+		case "guard_database_switch_cancellation":
+			return ErrDatabaseSwitchReleaseStillServing
 		case "managed_postgres_resize_conflict", "managed_postgres_cutover_conflict", "managed_postgres_database_has_bindings",
 			"managed_postgres_database_has_restore_descendants", "managed_postgres_sandbox_binding":
 			return ErrConflict

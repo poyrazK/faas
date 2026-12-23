@@ -35,6 +35,9 @@ type sandboxCredentials struct {
 	broker *agentproxy.BrokerSpec
 	caPEM  string
 	env    map[string]string
+	// dockerAuths are the registry logins guest-init writes for the
+	// session's Docker Engine (ADR-20261207161113 §12).
+	dockerAuths []sandboxproto.DockerAuth
 }
 
 // openSandboxCredentials opens req's sealed credentials; a session without
@@ -73,9 +76,13 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	}
 	spec := &agentproxy.BrokerSpec{CACertPEM: sealed.CACertPEM, CAKeyPEM: sealed.CAKeyPEM}
 	env := make(map[string]string, len(sealed.Credentials))
+	var dockerAuths []sandboxproto.DockerAuth
 	for _, c := range sealed.Credentials {
-		if !api.ValidSandboxCredentialPlaceholder(c.Placeholder) || c.Env == "" {
-			return nil, fmt.Errorf("%w: a credential has no placeholder or variable", ErrCredentialBrokerUnsupported)
+		// A registry credential has no variable: its placeholder goes into
+		// the Docker config instead.
+		registry := c.DockerRegistry != ""
+		if !api.ValidSandboxCredentialPlaceholder(c.Placeholder) || registry == (c.Env != "") || registry && c.DockerUsername == "" {
+			return nil, fmt.Errorf("%w: a credential has no placeholder, or not exactly one of a variable and a registry login", ErrCredentialBrokerUnsupported)
 		}
 		value := c.Value
 		if len(c.ValueSealed) > 0 {
@@ -87,7 +94,12 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 			}
 			value = string(v)
 		}
-		env[c.Env] = c.Placeholder
+		if registry {
+			dockerAuths = append(dockerAuths, sandboxproto.DockerAuth{Registry: c.DockerRegistry, Username: c.DockerUsername,
+				Placeholder: c.Placeholder, Hosts: c.Hosts})
+		} else {
+			env[c.Env] = c.Placeholder
+		}
 		spec.Credentials = append(spec.Credentials, agentproxy.BrokerCredential{Placeholder: c.Placeholder, Value: value,
 			Hosts: c.Hosts, Headers: c.Headers, Query: c.Query})
 	}
@@ -95,7 +107,7 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	if _, err := agentproxy.NewBroker(*spec, nil); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCredentialBrokerUnsupported, err)
 	}
-	return &sandboxCredentials{broker: spec, caPEM: sealed.CACertPEM, env: env}, nil
+	return &sandboxCredentials{broker: spec, caPEM: sealed.CACertPEM, env: env, dockerAuths: dockerAuths}, nil
 }
 
 // installSandboxEgressTrust gives the guest the CA and the placeholders. A
@@ -110,7 +122,8 @@ func installSandboxEgressTrust(ctx context.Context, dialer SandboxDialer, instan
 	}
 	defer func() { _ = conn.Close() }()
 	var res sandboxproto.EgressTrustResult
-	if err := sandboxproto.Do(trustCtx, conn, sandboxproto.Request{Op: sandboxproto.OpEgressTrust, EgressCA: creds.caPEM, Env: creds.env},
+	if err := sandboxproto.Do(trustCtx, conn, sandboxproto.Request{Op: sandboxproto.OpEgressTrust, EgressCA: creds.caPEM, Env: creds.env,
+		DockerAuths: creds.dockerAuths},
 		func(uint32, []byte) error { return nil }, &res); err != nil {
 		return fmt.Errorf("%w: egress_trust: %w", ErrCredentialBrokerUnsupported, err)
 	}

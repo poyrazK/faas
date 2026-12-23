@@ -50,7 +50,7 @@ marker_sha="$(tr -d '\n' < "${repo_root}/.faas-metal-source-sha")"
 [[ "${marker_sha}" == "${FAAS_METAL_SOURCE_SHA}" ]] ||
   die "source archive marker ${marker_sha} does not match ${FAAS_METAL_SOURCE_SHA}"
 
-kernel="${FAAS_TEST_KERNEL:-/srv/fc/base/vmlinux-6.18.54}"
+kernel="${FAAS_TEST_KERNEL:-/srv/fc/base/vmlinux-6.18.69}"
 fc_version="${FAAS_TEST_FC_VERSION:-1.17.0}"
 run_id="${FAAS_METAL_RUN_ID:-manual}"
 [[ "${run_id}" =~ ^[A-Za-z0-9._-]+$ ]] || die "run ID contains unsupported characters"

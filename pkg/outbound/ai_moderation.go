@@ -45,9 +45,11 @@ type aiModerationOutcome struct {
 // call, or a batch's status and results reads (ADR-1431). caller names its
 // usage; outcome, when set, receives the call's settlement.
 type internalPrincipal struct {
-	accountID string
-	caller    string
-	outcome   *replayOutcome
+	trial      *trialCall
+	comparison *comparisonBudget
+	accountID  string
+	caller     string
+	outcome    *replayOutcome
 }
 
 type internalPrincipalKey struct{}

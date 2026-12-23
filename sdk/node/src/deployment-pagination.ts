@@ -1,3 +1,4 @@
+import { timestamp } from './timestamp.js';
 import { bindService, type ClientConfig } from './client-instance.js';
 import type { DeploymentsService } from './generated/services/DeploymentsService.js';
 import type { DeploymentResponse } from './generated/models/DeploymentResponse.js';
@@ -42,9 +43,48 @@ export interface DeploymentPagination {
   iterateBuilds(params?: BuildParams, options?: PaginationOptions): AsyncGenerator<BuildResponse, void, unknown>;
 }
 
-type CursorParams = { limit?: number; before?: string };
-type CursorPage = { items: unknown[]; next_before?: string | null };
+type CursorParams = { limit?: number; before?: string; snapshot?: string };
+type CursorPage = { items: unknown[]; next_before?: string | null; next_cursor?: string; snapshot?: string };
 type PageRequest<Params, Page> = (params: Params, options?: RequestOptions) => CancelablePromise<Page>;
+
+type PageRules<Params, Page> = {
+  keyset: boolean;
+  prepare?: (params: Params, page: Page) => void;
+};
+
+function prepareAppPage(params: AppParams, page: DeploymentListResponse): void {
+  const since = timestamp(params.since), until = timestamp(params.until);
+  if ((params.since !== undefined && since === undefined) ||
+      (params.until !== undefined && until === undefined) ||
+      (since !== undefined && until !== undefined && since > until)) {
+    throw new PaginationError('invalid_page');
+  }
+  const extended = params.status !== undefined || params.environment !== undefined ||
+    params.since !== undefined || params.until !== undefined;
+  // Older servers silently ignore query parameters. Require confirmation
+  // even on an empty page before declaring the search complete.
+  if (extended) {
+    if (page.filters_applied !== true) throw new PaginationError('invalid_page');
+    for (const row of page.items) {
+      if (!row || (params.status !== undefined && row.status !== params.status) ||
+          (params.environment !== undefined && (row.scope || 'default') !== params.environment) ||
+          (params.commitSha !== undefined && row.commit_sha !== params.commitSha)) {
+        throw new PaginationError('invalid_page');
+      }
+      if (since !== undefined || until !== undefined) {
+        const created = timestamp(row.created_at);
+        if (created === undefined || (since !== undefined && created < since) || (until !== undefined && created > until)) {
+          throw new PaginationError('invalid_page');
+        }
+      }
+    }
+  }
+  // Commit-only walks can still use legacy pages. Keep the server's
+  // boundary and count only matches against the caller's item budget.
+  if (!extended && params.commitSha !== undefined) {
+    page.items = page.items.filter(row => row?.commit_sha === params.commitSha);
+  }
+}
 
 function limit(value: number | undefined, name: string): number {
   if (value === undefined) return Infinity;
@@ -54,7 +94,7 @@ function limit(value: number | undefined, name: string): number {
 
 function paginate<Params extends CursorParams, Page extends CursorPage, Value>(
   fetchPage: PageRequest<Params, Page>, params: Params, options: PaginationOptions,
-  clientTimeout: number | undefined, select: (page: Page) => Iterable<Value>,
+  clientTimeout: number | undefined, select: (page: Page) => Iterable<Value>, rules: PageRules<Params, Page>,
 ): AsyncGenerator<Value, void, unknown> {
   const filters = { ...params };
   const policy = { ...options, retry: options.retry && { ...options.retry } };
@@ -77,6 +117,7 @@ function paginate<Params extends CursorParams, Page extends CursorPage, Value>(
     }
     let before = filters.before, pages = 0, items = 0;
     const seen = new Set(before ? [before] : []);
+    let keyset = rules.keyset && Boolean(filters.snapshot || before?.startsWith('d1.'));
     while (pages < maxPages && items < maxItems) {
       const requested = Math.min(pageSize, maxItems - items);
       const page = await fetchPage({ ...filters, before, limit: requested }, {
@@ -85,8 +126,30 @@ function paginate<Params extends CursorParams, Page extends CursorPage, Value>(
       remaining();
       if (!page || !Array.isArray(page.items) || page.items.length > requested ||
           (page.next_before != null && typeof page.next_before !== 'string')) throw new PaginationError('invalid_page');
+      // The server omits the first token when it cannot pin the walk: an
+      // older apid, or a busy cluster whose cut exceeds the token bound.
+      // Continue unpinned, as the MCP client does; a later page must still
+      // echo any token it was given.
+      if (filters.snapshot === 'start' && pages === 0 && page.snapshot == null) {
+        delete filters.snapshot;
+        keyset = rules.keyset && Boolean(before?.startsWith('d1.'));
+      }
+      // A timestamp alone would skip unseen deployments tied at the boundary.
+      const cursor = rules.keyset ? page.next_cursor : undefined;
+      if (cursor !== undefined) {
+        if (typeof cursor !== 'string' || !cursor) throw new PaginationError('invalid_page');
+        keyset = true;
+      } else if (keyset && page.next_before) {
+        throw new PaginationError('invalid_page');
+      }
+      if (filters.snapshot) {
+        if (typeof page.snapshot !== 'string' || !page.snapshot || page.snapshot === 'start' ||
+            (filters.snapshot !== 'start' && filters.snapshot !== page.snapshot)) throw new PaginationError('invalid_page');
+        filters.snapshot = page.snapshot;
+      }
+      rules.prepare?.(filters, page);
       // Capture progress before yielding: consumer mutations cannot redirect the walk.
-      const next = page.next_before || undefined;
+      const next = (cursor ?? page.next_before) || undefined;
       if (next && seen.has(next)) throw new PaginationError('repeated_cursor');
       if (next) seen.add(next);
       pages++; items += page.items.length;
@@ -108,19 +171,21 @@ function paginate<Params extends CursorParams, Page extends CursorPage, Value>(
 
 /** Capture configuration and caller-owned inputs at invocation, before lazy next(). */
 export function bindDeploymentPagination(service: Service, getConfig: () => ClientConfig): DeploymentPagination {
-  function methods<Params extends CursorParams, Page extends CursorPage>(choose: (requests: ReturnType<typeof bindService<Service>>) => PageRequest<Params, Page>) {
+  function methods<Params extends CursorParams, Page extends CursorPage>(
+    choose: (requests: ReturnType<typeof bindService<Service>>) => PageRequest<Params, Page>, rules: PageRules<Params, Page>,
+  ) {
     function start<Value>(params: Params, options: PaginationOptions = {}, select: (page: Page) => Iterable<Value>) {
       const config = getConfig();
-      return paginate(choose(bindService(service, () => config)), params, options, config.timeoutMs, select);
+      return paginate(choose(bindService(service, () => config)), params, options, config.timeoutMs, select, rules);
     }
     return {
       pages: (params: Params, options?: PaginationOptions) => start(params, options, page => [page]),
       items: (params: Params, options?: PaginationOptions) => start<Page['items'][number]>(params, options, page => page.items as Page['items']),
     };
   }
-  const app = methods<AppParams, DeploymentListResponse>(requests => requests.listAppDeployments);
-  const account = methods<AccountParams, DeploymentListResponse>(requests => requests.listDeployments);
-  const builds = methods<BuildParams, BuildListResponse>(requests => requests.getBuilds);
+  const app = methods<AppParams, DeploymentListResponse>(requests => requests.listAppDeployments, { keyset: true, prepare: prepareAppPage });
+  const account = methods<AccountParams, DeploymentListResponse>(requests => requests.listDeployments, { keyset: true });
+  const builds = methods<BuildParams, BuildListResponse>(requests => requests.getBuilds, { keyset: false });
   return {
     iterateAppDeploymentPages: app.pages, iterateAppDeployments: app.items,
     iterateDeploymentPages: (params = {}, options) => account.pages(params, options),

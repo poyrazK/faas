@@ -43,7 +43,7 @@ func (m *MemStore) CreatePlatformTenantRateCardVersion(_ context.Context, in Pla
 		PriceMillicentsPerUnit: in.PriceMillicentsPerUnit, IncludedUnitsPerMonth: in.IncludedUnitsPerMonth,
 		Tiers: in.Tiers, RouteWeights: in.RouteWeights, EffectiveFrom: effectiveFrom, CreatedAt: time.Now().UTC(),
 		BaseFeeMillicentsPerMonth: in.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: in.MinimumMillicentsPerMonth,
-		ProrateMonthlyFees: in.ProrateMonthlyFees,
+		ProrateMonthlyFees: in.ProrateMonthlyFees, AIMarkupBasisPoints: in.AIMarkupBasisPoints,
 	}
 	m.platformTenantRateCards[card.ID] = card
 	return card, nil

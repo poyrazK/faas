@@ -35,31 +35,80 @@ import (
 //   - a body declared in a charset that is not ASCII-compatible (UTF-16,
 //     UTF-32, UTF-7, EBCDIC…) is converted to UTF-8, as body parsers decode
 //     the declared charset;
+//   - a multipart part that declares its own charset or transfer encoding
+//     is decoded the same way, as multipart parsers do (ADR-831 amendment
+//     28);
 //   - a leading byte order mark is dropped, as body parsers drop it before
 //     JSON.parse, so the WAF's JSON parser does not reject the body and its
 //     values.
 //
 // truncated is true when raw was a prefix of the body or the output hit
-// limit. changed reports that decompression or the charset changed the
-// bytes: not every app decodes what the headers declare (Go and Python
-// JSON parsers ignore the charset; most frameworks do not inflate), so the
-// caller scores the bytes as sent as well. A complete body that does not
-// decode (corrupt stream, unknown charset) is returned as read.
-func decodeWAFBody(raw []byte, rawTruncated bool, contentEncoding, contentType string, limit int) (body []byte, truncated, changed bool) {
-	body, truncated = raw, rawTruncated
+// limit. Sent is set when decoding changed the bytes: not every app decodes
+// what the headers declare (Go and Python JSON parsers ignore the charset;
+// most frameworks do not inflate), so the caller scores the bytes as sent as
+// well. A complete body that does not decode (corrupt stream, unknown
+// charset) is returned as read. slots bounds concurrent brotli decodes.
+func decodeWAFBody(slots chan struct{}, raw []byte, rawTruncated bool, contentEncoding, contentType string, limit int) wafBodyView {
+	body, truncated, changed := raw, rawTruncated, false
+	sent := raw
 	if codings, ok := api.EdgeWAFInlineBodyCodings(contentEncoding); ok && len(codings) > 0 {
-		if out, cut, err := decompressWAFBody(raw, rawTruncated, codings, limit); err == nil {
+		if out, cut, err := decompressWAFBody(slots, raw, rawTruncated, codings, limit); err == nil {
+			// An app that does not inflate still decodes the parts of a
+			// multipart body it finds in the bytes as sent.
+			sent, _ = decodeWAFMultipart(raw, contentType, true)
 			body, truncated, changed = out, truncated || cut, true
 		}
 	}
-	if decoded := decodeWAFCharset(body, contentType); !bytes.Equal(decoded, body) {
+	if wafMultipart(contentType) {
+		// Multipart parsers read the boundary from this header and take
+		// each part's charset from the part, never from here.
+		if decoded, ok := decodeWAFMultipart(body, contentType, false); ok {
+			body, changed = decoded, true
+		}
+	} else if decoded := decodeWAFCharset(body, contentType); !bytes.Equal(decoded, body) {
 		body, changed = decoded, true
 	}
 	body = bytes.TrimPrefix(body, utf8BOM)
 	if len(body) > limit {
 		body, truncated = body[:limit], true
 	}
-	return body, truncated, changed
+	v := wafBodyView{Body: body, Truncated: truncated}
+	if changed {
+		v.Sent, v.SentTruncated = sent, rawTruncated
+	}
+	return v
+}
+
+// DecodeBody returns s with Body decoded as the in-path checks decode it,
+// and SentBody set to the bytes as sent when they differ. An off-path sample
+// carries the body as sent, so the inspector's worker, not the request, pays
+// for the decode (ADR-831 amendment 28). A sample already decoded is
+// returned as it is.
+func (s WAFSample) DecodeBody() WAFSample {
+	if len(s.Body) == 0 || s.SentBody != nil {
+		return s
+	}
+	decodeWAFBody(wafBrotliSampleDecodes, s.Body, s.BodyTruncated, s.Header.Get("Content-Encoding"), s.Header.Get("Content-Type"), s.decodedLimit()).apply(&s)
+	return s
+}
+
+// decodedLimit is the most decoded body DecodeBody returns.
+func (s WAFSample) decodedLimit() int {
+	limit := s.bodyLimit
+	if limit < 1 {
+		limit = api.EdgeWAFDefaultInspectBodyBytes
+	}
+	return max(limit, len(s.Body))
+}
+
+// ScoredBodyBytes is how much body an off-path check of s may score, for its
+// admission estimate: a compressed body may inflate to the rule's limit, and
+// is scored as sent as well.
+func (s WAFSample) ScoredBodyBytes() int {
+	if codings, ok := api.EdgeWAFInlineBodyCodings(s.Header.Get("Content-Encoding")); len(s.Body) > 0 && ok && len(codings) > 0 {
+		return s.decodedLimit() + len(s.Body)
+	}
+	return len(s.Body)
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -70,11 +119,11 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 // when its input was a prefix (prefix, or an earlier layer cut at limit);
 // a complete stream that fails is an error, so the body is scored as sent
 // rather than as decoder output (raw deflate turns most text into some).
-func decompressWAFBody(raw []byte, prefix bool, codings []string, limit int) ([]byte, bool, error) {
+func decompressWAFBody(slots chan struct{}, raw []byte, prefix bool, codings []string, limit int) ([]byte, bool, error) {
 	body := raw
 	cut := false
 	for i := len(codings) - 1; i >= 0; i-- {
-		out, err := decodeWAFLayer(codings[i], body, limit)
+		out, err := decodeWAFLayer(slots, codings[i], body, limit)
 		if len(out) > limit {
 			out, cut = out[:limit], true
 		}
@@ -90,9 +139,9 @@ func decompressWAFBody(raw []byte, prefix bool, codings []string, limit int) ([]
 }
 
 // decodeWAFLayer undoes one coding, reading at most limit+1 bytes of output.
-func decodeWAFLayer(coding string, body []byte, limit int) ([]byte, error) {
+func decodeWAFLayer(slots chan struct{}, coding string, body []byte, limit int) ([]byte, error) {
 	if coding == "br" {
-		return decodeWAFBrotli(body, limit)
+		return decodeWAFBrotli(slots, body, limit)
 	}
 	var r io.Reader
 	switch coding {
@@ -123,6 +172,9 @@ func decodeWAFLayer(coding string, body []byte, limit int) ([]byte, error) {
 var (
 	wafBrotliReaders = sync.Pool{New: func() any { return brotli.NewReader(nil) }}
 	wafBrotliDecodes = make(chan struct{}, max(runtime.GOMAXPROCS(0), 2))
+	// The off-path workers have slots of their own, one each, so sampling
+	// never makes an in-path check go without its decode.
+	wafBrotliSampleDecodes = make(chan struct{}, api.EdgeWAFWorkers)
 )
 
 // errWAFDecodeBusy: every brotli decode slot stayed busy for
@@ -162,22 +214,22 @@ func brotliWindowBits(body []byte) (bits int, ok bool) {
 	}
 }
 
-func decodeWAFBrotli(body []byte, limit int) ([]byte, error) {
+func decodeWAFBrotli(slots chan struct{}, body []byte, limit int) ([]byte, error) {
 	if bits, ok := brotliWindowBits(body); !ok || bits > api.EdgeWAFBodyBrotliMaxWindowBits {
 		return nil, errWAFDecodeWindow
 	}
 	select {
-	case wafBrotliDecodes <- struct{}{}:
+	case slots <- struct{}{}:
 	default:
 		t := time.NewTimer(api.EdgeWAFBodyDecodeWait)
 		select {
-		case wafBrotliDecodes <- struct{}{}:
+		case slots <- struct{}{}:
 			t.Stop()
 		case <-t.C:
 			return nil, errWAFDecodeBusy
 		}
 	}
-	defer func() { <-wafBrotliDecodes }()
+	defer func() { <-slots }()
 	br := wafBrotliReaders.Get().(*brotli.Reader)
 	defer wafBrotliReaders.Put(br)
 	if err := br.Reset(bytes.NewReader(body)); err != nil {
@@ -194,7 +246,12 @@ func decodeWAFCharset(body []byte, contentType string) []byte {
 	if err != nil {
 		return body
 	}
-	name := strings.TrimSpace(params["charset"])
+	return decodeWAFCharsetNamed(body, params["charset"])
+}
+
+// decodeWAFCharsetNamed is decodeWAFCharset for a charset name as declared.
+func decodeWAFCharsetNamed(body []byte, name string) []byte {
+	name = strings.TrimSpace(name)
 	charset := normalizeWAFCharset(name)
 	switch charset {
 	case "", "utf8", "usascii", "ascii", "iso88591", "latin1", "binary":

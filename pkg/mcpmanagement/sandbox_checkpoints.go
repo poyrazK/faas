@@ -50,6 +50,23 @@ type sandboxVolumeAttachArg struct {
 	Version   string `json:"version,omitempty" jsonschema:"For ro: the version to read; default the newest"`
 }
 
+// sandboxSubCapability gates the checkpoint and volume tools on their own
+// capabilities (children of agents, so hidden with it too): apid hides each
+// while its flag or its FAAS_SANDBOX_* switch is off (ADR-20261209094558).
+var sandboxSubCapability = map[string]string{
+	"gregale_create_sandbox_checkpoint":    "sandbox-checkpoints",
+	"gregale_list_sandbox_checkpoints":     "sandbox-checkpoints",
+	"gregale_get_sandbox_checkpoint":       "sandbox-checkpoints",
+	"gregale_start_sandbox_checkpoint":     "sandbox-checkpoints",
+	"gregale_delete_sandbox_checkpoint":    "sandbox-checkpoints",
+	"gregale_create_sandbox_volume":        "sandbox-named-volumes",
+	"gregale_list_sandbox_volumes":         "sandbox-named-volumes",
+	"gregale_get_sandbox_volume":           "sandbox-named-volumes",
+	"gregale_list_sandbox_volume_versions": "sandbox-named-volumes",
+	"gregale_publish_sandbox_volume":       "sandbox-named-volumes",
+	"gregale_delete_sandbox_volume":        "sandbox-named-volumes",
+}
+
 func registerSandboxCheckpoints(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_sandbox_checkpoints", "List this account's sandbox checkpoints, newest first, with state and stored bytes.", m.listSandboxCheckpoints)
 	register(s, m, "gregale_get_sandbox_checkpoint", "Read one sandbox checkpoint: state (saving, ready or failed), source session, shape and stored bytes.", m.getSandboxCheckpoint)

@@ -111,6 +111,8 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &validation):
 		api.WriteProblem(w, validation.problem)
+	case errors.Is(err, state.ErrTrafficServingChanged):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeTrafficServingChanged, "Serving deployment changed", "capture the incident again and review scaling against the current deployment"))
 	case errors.Is(err, state.ErrScalingRevisionConflict):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "scaling_revision_conflict", "Scaling settings changed", "review a new plan against the current scaling revision"))
 	case errors.Is(err, state.ErrScalingRequestConflict):

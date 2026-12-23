@@ -6,8 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -16,7 +15,7 @@ import (
 // over the copy it was read with, and the operator listing finds the
 // deployments that declare env values.
 func TestSidecarEnvReseals(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

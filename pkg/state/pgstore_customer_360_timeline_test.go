@@ -28,9 +28,9 @@ func TestPgCustomer360TimelineSources(t *testing.T) {
 		{"platform_tenantXcreated", tenant, start.Add(time.Hour), `{}`},  // not the family
 		{"consumer.created", tenant, start.Add(time.Hour), `{}`},         // another family
 	} {
-		if _, err := pool.Exec(ctx, `INSERT INTO audit_log(id,kind,account_id,actor,received_at,data)
-			VALUES($1,$2,$3,'owner@example.test',$4,$5::jsonb || jsonb_build_object('tenant_id',$6::text,'app_id',$7::text))`,
-			uuid.NewString(), row.kind, account.ID, row.at, row.data, row.tenant, app.ID); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO events(kind,subject,actor,at,data)
+			VALUES($1,$2,'apid',$3,$4::jsonb || jsonb_build_object('tenant_id',$5::text,'app_id',$6::text))`,
+			row.kind, account.ID, row.at, row.data, row.tenant, app.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

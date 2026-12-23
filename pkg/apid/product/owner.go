@@ -321,7 +321,7 @@ func (s *Service) ownerRuns(r *http.Request, c *ownerContext, scope state.Produc
 			Price: ownerMoney(e.Receipt.Currency, e.Receipt.UnitPriceMillicents), Credited: ownerMoney(e.Receipt.Currency, run.CreditedMillicents),
 			URL: c.data.BaseURL + "/runs/" + url.PathEscape(e.OperationID), Active: active,
 			CanWaive:  e.ResolvedState == "" && e.WaivedAt == nil && (!c.data.ReviewRuns || !active),
-			CanCredit: e.ResolvedState == api.OperationSucceeded && e.WaivedAt == nil && c.data.Billing.Finalized != nil && run.CreditedMillicents < e.Receipt.UnitPriceMillicents,
+			CanCredit: e.ResolvedState == api.OperationSucceeded && e.WaivedAt == nil && c.data.Billing.Finalized != nil && run.CreditedMillicents < e.Receipt.ChargeMillicents(),
 		}
 		if c.data.ReviewRuns {
 			item.Age = max(time.Duration(0), now.Sub(e.Receipt.AdmittedAt)).Truncate(time.Minute).String()

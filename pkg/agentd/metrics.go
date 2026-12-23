@@ -56,8 +56,17 @@ type Metrics struct {
 	// desktopHelp counts desktop help requests a person was asked about,
 	// by reason (ADR-20261124075005 amendment 27 §1).
 	desktopHelp *prometheus.CounterVec
+	// desktopRunActions counts the tool calls computer-use runs made, by
+	// result (ADR-20261215080439 §4).
+	desktopRunActions *prometheus.CounterVec
 	// Checkpoints (ADR-20261209094558).
 	checkpoints *prometheus.CounterVec
+	// ADR-20261209094558 amendment 1: resumes refused, and paused writers
+	// waiting for their owner to accept an older named volume version.
+	resumeRefusals *prometheus.CounterVec
+	sessionsBehind prometheus.Gauge
+	// ADR-20261218142233 §8: how checkpoint starts found their capture.
+	checkpointStarts *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -70,6 +79,9 @@ const (
 	forkCold     = "cold"
 	forkRefused  = "refused_node"
 	forkOrphaned = "orphaned"
+	// checkpointStartWarm: a checkpoint start restored on a node that
+	// lately started the same checkpoint, not the capture's (§8).
+	checkpointStartWarm = "warm"
 )
 
 // forkCountBucket bounds sandbox_fork_seconds' label: how many forks one
@@ -202,7 +214,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		}),
 		sandboxResumedCold: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "sandbox_resumed_cold_total",
-			Help: "Paused sandbox sessions that resumed by cold boot, losing their memory state, by reason: no_capture or restore_failed (ADR-20261122132055 §2).",
+			Help: "Paused sandbox sessions that resumed by cold boot, losing their memory state, by reason: no_capture, restore_failed or older_volume_accepted (the owner accepted a named volume's older version, ADR-20261209094558 amendment 1) (ADR-20261122132055 §2).",
 		}, []string{"reason"}),
 	}
 	m.forkSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -227,6 +239,13 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Name: "sandbox_desktop_help_requests_total",
 		Help: "Help requests sandbox desktop agents made that a person was asked about, by reason (at most one per session per notify interval). ADR-20261124075005 amendment 27.",
 	}, []string{"reason"})
+	m.desktopRunActions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_desktop_run_actions_total",
+		Help: "Tool calls hosted computer-use runs made on sandbox desktops, by result: ok, error (the model was told why), not_executed (an earlier call in the turn failed) or help (the run waits for a person). ADR-20261215080439.",
+	}, []string{"result"})
+	for _, r := range []string{desktopRunOK, desktopRunErr, desktopRunNotRun, desktopRunHelp} {
+		m.desktopRunActions.WithLabelValues(r)
+	}
 	for _, b := range []string{"1", "2-4", "5+"} {
 		m.forkSeconds.WithLabelValues(b)
 	}
@@ -240,6 +259,22 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, o := range []string{checkpointCaptured, checkpointRefusedOutcome, checkpointOrphaned} {
 		m.checkpoints.WithLabelValues(o)
 	}
+	m.checkpointStarts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_checkpoint_starts_total",
+		Help: "Sessions started from a sandbox checkpoint by outcome: node (restored on the capture's node), warm (on a node that lately started the same checkpoint), remote (on another node, from the shared store) or cold (cold-booted) (ADR-20261218142233 §8).",
+	}, []string{"outcome"})
+	for _, o := range []string{forkNode, checkpointStartWarm, forkRemote, forkCold} {
+		m.checkpointStarts.WithLabelValues(o)
+	}
+	m.resumeRefusals = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_resume_refusals_total",
+		Help: "Sandbox resumes agentd refused at the claim, leaving the session paused with the refusal as its outcome, by code (ADR-20261209094558 amendment 1). apid's refusals at the request are not counted here; sandbox_sessions_volume_behind counts the sessions waiting.",
+	}, []string{"code"})
+	m.resumeRefusals.WithLabelValues(api.CodeSandboxVolumeVersionBehind)
+	m.sessionsBehind = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "sandbox_sessions_volume_behind",
+		Help: "Paused sandbox sessions whose resume is refused until their owner accepts a named volume's older version: the pause stored no version and its node has not come back within SandboxPinnedResumeWaitSec (ADR-20261209094558 amendment 1).",
+	})
 	for _, source := range []string{resumeNode, resumeRemote, resumeCold} {
 		m.sandboxResume.WithLabelValues(source)
 	}
@@ -249,7 +284,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.checkpoints} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -393,6 +428,27 @@ func (m *Metrics) volumeBackedUp(took time.Duration, uploaded int64) {
 	m.volumeBackupBytes.Observe(float64(uploaded))
 }
 
+// coldOlderVolumeAccepted is the sandbox_resumed_cold_total reason of a
+// resume that dropped its capture because the owner accepted a named
+// volume's older version.
+const coldOlderVolumeAccepted = "older_volume_accepted"
+
+// resumeRefused counts one resume agentd refused at the claim.
+func (m *Metrics) resumeRefused(code string) {
+	if m == nil {
+		return
+	}
+	m.resumeRefusals.WithLabelValues(code).Inc()
+}
+
+// volumeBehind sets how many paused writers wait for an owner's acceptance.
+func (m *Metrics) volumeBehind(n int64) {
+	if m == nil {
+		return
+	}
+	m.sessionsBehind.Set(float64(n))
+}
+
 // sandboxResumed records one resume by its source, and why a cold one was.
 func (m *Metrics) sandboxResumed(source, coldReason string, took time.Duration) {
 	if m == nil {
@@ -451,6 +507,14 @@ func (m *Metrics) sandboxForked(forks int, took time.Duration) {
 		return
 	}
 	m.forkSeconds.WithLabelValues(forkCountBucket(forks)).Observe(took.Seconds())
+}
+
+// checkpointStarted counts one checkpoint start with outcome.
+func (m *Metrics) checkpointStarted(outcome string) {
+	if m == nil {
+		return
+	}
+	m.checkpointStarts.WithLabelValues(outcome).Inc()
 }
 
 // forkOutcome counts n fork starts with outcome.

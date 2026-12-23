@@ -115,6 +115,9 @@ func (h *Handler) commitHostingFailure(ctx context.Context, app state.App, dep s
 	case apihostingreceipt.SmokeErrorCandidateCrashLoop:
 		code = api.CodeAppStartupCrash
 		message = smokeErr.Error()
+	case apihostingreceipt.SmokeErrorCandidateOutOfMemory:
+		code = api.CodeAppRuntimeOOM
+		message = smokeErr.Error()
 	case apihostingreceipt.SmokeErrorVerificationContractFailed:
 		code = api.CodeDeploymentVerificationContractFailed
 		message = smokeErr.Error()

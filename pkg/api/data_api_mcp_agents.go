@@ -266,26 +266,46 @@ var (
 
 // DataAPIMCPAgents lists a Data API's agent scopes.
 func (c *Client) DataAPIMCPAgents(ctx context.Context, app string) (DataAPIMCPAgentsResponse, error) {
+	return c.DataAPIMCPAgentsIn(ctx, app, "")
+}
+
+// DataAPIMCPAgentsIn is DataAPIMCPAgents in environment.
+func (c *Client) DataAPIMCPAgentsIn(ctx context.Context, app, environment string) (DataAPIMCPAgentsResponse, error) {
 	var out DataAPIMCPAgentsResponse
-	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp/agents", nil, &out)
+	err := c.do(ctx, http.MethodGet, DataAPIMCPPath(app, environment, "/agents"), nil, &out)
 	return out, err
 }
 
 // PutDataAPIMCPAgent adds or replaces the scope named name.
 func (c *Client) PutDataAPIMCPAgent(ctx context.Context, app, name string, req DataAPIMCPAgentScopeRequest) (DataAPIMCPAgentScope, error) {
+	return c.PutDataAPIMCPAgentIn(ctx, app, "", name, req)
+}
+
+// PutDataAPIMCPAgentIn is PutDataAPIMCPAgent in environment.
+func (c *Client) PutDataAPIMCPAgentIn(ctx context.Context, app, environment, name string, req DataAPIMCPAgentScopeRequest) (DataAPIMCPAgentScope, error) {
 	var out DataAPIMCPAgentScope
-	err := c.do(ctx, http.MethodPut, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp/agents/"+url.PathEscape(name), req, &out)
+	err := c.do(ctx, http.MethodPut, DataAPIMCPPath(app, environment, "/agents/"+url.PathEscape(name)), req, &out)
 	return out, err
 }
 
 // DeleteDataAPIMCPAgent removes the scope named name.
 func (c *Client) DeleteDataAPIMCPAgent(ctx context.Context, app, name string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp/agents/"+url.PathEscape(name), nil, nil)
+	return c.DeleteDataAPIMCPAgentIn(ctx, app, "", name)
+}
+
+// DeleteDataAPIMCPAgentIn is DeleteDataAPIMCPAgent in environment.
+func (c *Client) DeleteDataAPIMCPAgentIn(ctx context.Context, app, environment, name string) error {
+	return c.do(ctx, http.MethodDelete, DataAPIMCPPath(app, environment, "/agents/"+url.PathEscape(name)), nil, nil)
 }
 
 // SetDataAPIMCPAgentsMode sets whether unlisted agents may use the tools.
 func (c *Client) SetDataAPIMCPAgentsMode(ctx context.Context, app, mode string) (DataAPIMCPAgentsResponse, error) {
+	return c.SetDataAPIMCPAgentsModeIn(ctx, app, "", mode)
+}
+
+// SetDataAPIMCPAgentsModeIn is SetDataAPIMCPAgentsMode in environment.
+func (c *Client) SetDataAPIMCPAgentsModeIn(ctx context.Context, app, environment, mode string) (DataAPIMCPAgentsResponse, error) {
 	var out DataAPIMCPAgentsResponse
-	err := c.do(ctx, http.MethodPut, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp/agents-mode", DataAPIMCPAgentsModeRequest{Mode: mode}, &out)
+	err := c.do(ctx, http.MethodPut, DataAPIMCPPath(app, environment, "/agents-mode"), DataAPIMCPAgentsModeRequest{Mode: mode}, &out)
 	return out, err
 }

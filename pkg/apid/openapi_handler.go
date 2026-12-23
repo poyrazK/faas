@@ -42,7 +42,7 @@ func OpenAPIYAML() []byte { return openapiYAML }
 // jail mount helper: eager YAML conversion added about 82 ms to every helper
 // process on the SSD compute node, even though it never serves this endpoint.
 // Indexed like publicSpecs.
-var openapiJSON [4]struct {
+var openapiJSON [visibilityVariants]struct {
 	once sync.Once
 	body []byte
 }

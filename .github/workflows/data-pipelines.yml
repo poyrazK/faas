@@ -76,8 +76,8 @@ jobs:
           # This job's Go version on either runner image (setup-go keys carry
           # both); a broader prefix restores ~0.9 GB of unusable entries.
           restore-keys: |
-            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.11-
-            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.11-
+            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.12-
+            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.12-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'

@@ -255,22 +255,41 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 			return excluded[app.id]
 		})
 	}
+	// A pending member of a managed project joins with the first production
+	// release that includes it (ADR-20261219113705 slice 2).
+	allAppIDs := make([]string, 0, len(appRows))
+	for _, appRow := range appRows {
+		allAppIDs = append(allAppIDs, appRow.id)
+	}
+	appRows, err = skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
+		id       string
+		manifest []byte
+	}) string {
+		return app.id
+	}, byApp, true)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	if activeID != "" && !allowGitOpsReplacement {
 		if err := validateGitOpsReleaseMembersTx(ctx, tx, activeID, byApp); err != nil {
 			return ProjectReleaseSet{}, err
 		}
 	}
 	if expectedActiveID != nil && *expectedActiveID == "" {
-		appIDs := make([]string, 0, len(appRows))
 		skipped := map[string]struct{}{}
 		if len(skipFallbackApps) > 0 {
 			skipped = skipFallbackApps[0]
 		}
-		for _, appRow := range appRows {
-			if _, skip := skipped[appRow.id]; !skip {
-				appIDs = append(appIDs, appRow.id)
-			}
+		// The fallback covers what serves now, pending members included only
+		// when the caller names them (as MemStore checks it).
+		appIDs, err := skipPendingFallbackApps(ctx, tx, projectID, environment, allAppIDs, expectedFallback)
+		if err != nil {
+			return ProjectReleaseSet{}, err
 		}
+		appIDs = slices.DeleteFunc(appIDs, func(id string) bool {
+			_, skip := skipped[id]
+			return skip
+		})
 		if err := validateProjectReleaseFallbackTx(ctx, tx, appIDs, environment, expectedFallback); err != nil {
 			return ProjectReleaseSet{}, err
 		}
@@ -442,6 +461,16 @@ func (s *PgStore) deactivateProjectReleaseSet(ctx context.Context, accountID, pr
 		return ProjectReleaseSet{}, err
 	}
 	appIDs = slices.DeleteFunc(appIDs, func(id string) bool { return !slices.Contains(environmentApps, id) })
+	// Falling back to an older release leaves pending members pending: they
+	// were never in it.
+	fallbackMembers := make(map[string]string, len(expectedFallback))
+	for _, member := range expectedFallback {
+		fallbackMembers[member.AppID] = member.DeploymentID
+	}
+	appIDs, err = skipPendingMembers(ctx, tx, projectID, environment, appIDs, func(id string) string { return id }, fallbackMembers, false)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	managed, err := gitOpsReleaseSetHasManagedMembersTx(ctx, tx, activeID)
 	if err != nil {
 		return ProjectReleaseSet{}, err
@@ -627,12 +656,9 @@ func (s *PgStore) releaseTargetLive(ctx context.Context, appID, deploymentID str
 // it can infer a release only when membership is unambiguous.
 func (s *PgStore) ResolveServiceRelease(ctx context.Context, callerAppID, callerDeploymentID, targetAppID, requestedID string) (string, string, error) {
 	if callerDeploymentID == "" {
-		var active bool
-		if err := s.pool.QueryRow(ctx, `select exists (
-			select 1 from apps caller join apps target on target.project_id = caller.project_id
-			join project_release_sets rs on rs.project_id = caller.project_id
-			where caller.id = $1 and target.id = $2 and rs.active
-		)`, callerAppID, targetAppID).Scan(&active); err != nil {
+		active, err := sqlc.New().ReadServicePolicyActiveRelease(ctx, s.pool, sqlc.ReadServicePolicyActiveReleaseParams{
+			CallerAppID: uuidToPgtype(callerAppID), TargetAppID: uuidToPgtype(targetAppID)})
+		if err != nil {
 			return "", "", err
 		}
 		if active || requestedID != "" {
@@ -665,12 +691,9 @@ func (s *PgStore) ResolveServiceRelease(ctx context.Context, callerAppID, caller
 		if requestedID != "" {
 			return "", "", ErrNotFound
 		}
-		var active bool
-		if err := s.pool.QueryRow(ctx, `select exists (
-			select 1 from apps caller join apps target on target.project_id = caller.project_id
-			join project_release_sets rs on rs.project_id = caller.project_id
-			where caller.id = $1 and target.id = $2 and rs.active
-		)`, callerAppID, targetAppID).Scan(&active); err != nil {
+		active, err := sqlc.New().ReadServicePolicyActiveRelease(ctx, s.pool, sqlc.ReadServicePolicyActiveReleaseParams{
+			CallerAppID: uuidToPgtype(callerAppID), TargetAppID: uuidToPgtype(targetAppID)})
+		if err != nil {
 			return "", "", err
 		}
 		if active {
@@ -769,6 +792,15 @@ func (s *PgStore) publishProjectReleaseSetPinsTx(ctx context.Context, tx pgx.Tx,
 	}) bool {
 		return !slices.Contains(environmentApps, app.id)
 	})
+	appRows, err = skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
+		id       string
+		manifest []byte
+	}) string {
+		return app.id
+	}, byApp, true)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	if len(appRows) != len(byApp) {
 		return ProjectReleaseSet{}, ErrConflict
 	}
@@ -958,6 +990,10 @@ func validatePromotionFallbackTx(ctx context.Context, tx pgx.Tx, promotion Proje
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return mapErr(err)
+	}
+	// A pending member the promotion leaves out serves on its own.
+	if appIDs, err = skipPendingFallbackApps(ctx, tx, promotion.ProjectID, promotion.ToEnvironment, appIDs, expected); err != nil {
+		return err
 	}
 	return validateProjectReleaseFallbackTx(ctx, tx, appIDs, promotion.ToEnvironment, expected)
 }

@@ -38,7 +38,6 @@ class ListOrgBucketObjectsResponse200ItemsItem:
                 "last_modified": last_modified,
             }
         )
-
         if etag is not UNSET:
             field_dict["etag"] = etag
 

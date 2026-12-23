@@ -21,6 +21,27 @@ class SandboxNotFoundException(NotFoundException):
     """A session that does not exist or has ended."""
 
 
+class VolumeVersionBehindException(SandboxException):
+    """Gregale only: a paused session writes a named volume whose newer copy
+    was lost with its node, so it resumes only from the volume's newest stored
+    version, without its memory, once you accept that: connect again with
+    accept_older_volume_versions=True (ADR-20261209094558 amendment 1)."""
+
+    code = "sandbox_volume_version_behind"
+
+
+class SyncConflictException(SandboxException):
+    """Gregale only: the sandbox's files changed between a sync's plan and its
+    apply, so nothing was applied; conflicts lists each path. Sandbox.sync
+    reports these in its result rather than raising."""
+
+    code = "sandbox_sync_conflict"
+
+    def __init__(self, message: str, conflicts: "list" = None) -> None:  # type: ignore[assignment]
+        super().__init__(message)
+        self.conflicts = conflicts or []
+
+
 class AuthenticationException(SandboxException):
     """The API key is missing or refused."""
 
@@ -60,6 +81,9 @@ class CommandResult:
     stderr: str
     exit_code: int
     error: Optional[str] = None
+    #: Gregale only: the guest cut the output at the plan's cap
+    #: (SandboxExecOutputMaxBytes), so stdout and stderr are partial.
+    truncated: bool = False
 
 
 class CommandExitException(SandboxException):
@@ -71,3 +95,4 @@ class CommandExitException(SandboxException):
         self.stderr = result.stderr
         self.exit_code = result.exit_code
         self.error = result.error
+        self.truncated = result.truncated

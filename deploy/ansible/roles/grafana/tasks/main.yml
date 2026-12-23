@@ -488,6 +488,17 @@
     - restart grafana-server
     - reload grafana provisioning
 
+- name: grafana — provision S3 replication dashboard
+  ansible.builtin.copy:
+    src: s3-replication.json
+    dest: "{{ gv_dashboards_dir }}/s3-replication.json"
+    owner: grafana
+    group: grafana
+    mode: "0640"
+  notify:
+    - restart grafana-server
+    - reload grafana provisioning
+
 # ADR-991 — AI gateway: AI calls, tokens, customer-priced cost, time to
 # first byte, budget rejections and alerts, route fallbacks and
 # translations, and provider key pool events. Byte-identical copy of

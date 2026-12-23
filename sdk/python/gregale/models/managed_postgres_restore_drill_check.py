@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -40,6 +40,10 @@ class ManagedPostgresRestoreDrillCheck:
     """Server time used to evaluate the check age."""
     max_age_seconds: float
     """Requested upper bound on the age of a successful SQL check."""
+    require_scheduled_checks: bool | Unset = UNSET
+    """Whether this verdict requires row evidence from the current schedule."""
+    schedule_revision: UUID | Unset = UNSET
+    """Active revision with named row checks when evaluating scheduled evidence."""
     check_age_seconds: float | Unset = UNSET
     """Age of the successful SQL check on the latest attempt when available."""
     last_success_age_seconds: float | Unset = UNSET
@@ -48,6 +52,8 @@ class ManagedPostgresRestoreDrillCheck:
     """Recorded progress and outcome of one restore drill."""
     last_success: ManagedPostgresRestoreDrillRun | Unset = UNSET
     """Recorded progress and outcome of one restore drill."""
+    run_now_command_args: list[str] | Unset = UNSET
+    """Revision-pinned CLI command for starting the current schedule when scheduled row evidence is missing."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,6 +71,12 @@ class ManagedPostgresRestoreDrillCheck:
 
         max_age_seconds = self.max_age_seconds
 
+        require_scheduled_checks = self.require_scheduled_checks
+
+        schedule_revision: str | Unset = UNSET
+        if not isinstance(self.schedule_revision, Unset):
+            schedule_revision = str(self.schedule_revision)
+
         check_age_seconds = self.check_age_seconds
 
         last_success_age_seconds = self.last_success_age_seconds
@@ -76,6 +88,10 @@ class ManagedPostgresRestoreDrillCheck:
         last_success: dict[str, Any] | Unset = UNSET
         if not isinstance(self.last_success, Unset):
             last_success = self.last_success.to_dict()
+
+        run_now_command_args: list[str] | Unset = UNSET
+        if not isinstance(self.run_now_command_args, Unset):
+            run_now_command_args = self.run_now_command_args
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -90,6 +106,10 @@ class ManagedPostgresRestoreDrillCheck:
                 "max_age_seconds": max_age_seconds,
             }
         )
+        if require_scheduled_checks is not UNSET:
+            field_dict["require_scheduled_checks"] = require_scheduled_checks
+        if schedule_revision is not UNSET:
+            field_dict["schedule_revision"] = schedule_revision
         if check_age_seconds is not UNSET:
             field_dict["check_age_seconds"] = check_age_seconds
         if last_success_age_seconds is not UNSET:
@@ -98,6 +118,8 @@ class ManagedPostgresRestoreDrillCheck:
             field_dict["latest_attempt"] = latest_attempt
         if last_success is not UNSET:
             field_dict["last_success"] = last_success
+        if run_now_command_args is not UNSET:
+            field_dict["run_now_command_args"] = run_now_command_args
 
         return field_dict
 
@@ -120,6 +142,15 @@ class ManagedPostgresRestoreDrillCheck:
 
         max_age_seconds = d.pop("max_age_seconds")
 
+        require_scheduled_checks = d.pop("require_scheduled_checks", UNSET)
+
+        _schedule_revision = d.pop("schedule_revision", UNSET)
+        schedule_revision: UUID | Unset
+        if isinstance(_schedule_revision, Unset):
+            schedule_revision = UNSET
+        else:
+            schedule_revision = UUID(_schedule_revision)
+
         check_age_seconds = d.pop("check_age_seconds", UNSET)
 
         last_success_age_seconds = d.pop("last_success_age_seconds", UNSET)
@@ -138,6 +169,8 @@ class ManagedPostgresRestoreDrillCheck:
         else:
             last_success = ManagedPostgresRestoreDrillRun.from_dict(_last_success)
 
+        run_now_command_args = cast(list[str], d.pop("run_now_command_args", UNSET))
+
         managed_postgres_restore_drill_check = cls(
             source_database_id=source_database_id,
             passed=passed,
@@ -146,10 +179,13 @@ class ManagedPostgresRestoreDrillCheck:
             detail=detail,
             evaluated_at=evaluated_at,
             max_age_seconds=max_age_seconds,
+            require_scheduled_checks=require_scheduled_checks,
+            schedule_revision=schedule_revision,
             check_age_seconds=check_age_seconds,
             last_success_age_seconds=last_success_age_seconds,
             latest_attempt=latest_attempt,
             last_success=last_success,
+            run_now_command_args=run_now_command_args,
         )
 
         managed_postgres_restore_drill_check.additional_properties = d

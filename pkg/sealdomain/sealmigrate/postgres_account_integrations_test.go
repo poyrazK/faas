@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -39,6 +39,8 @@ func TestPostgresMigrateAccountIntegrations(t *testing.T) {
 	for kind, id := range map[string]string{
 		state.AccountSealedRealtimePushDevice:   uuid.NewString() + ":" + strings.Repeat("a", 64) + ":phone",
 		state.AccountSealedRealtimePushProvider: uuid.NewString() + ":apns",
+		state.AccountSealedSecretSyncToken:      uuid.NewString() + "/" + uuid.NewString(),
+		state.AccountSealedSecretSyncWebhook:    uuid.NewString() + "/" + uuid.NewString(),
 	} {
 		if _, err := store.ListAccountSealedValues(ctx, kind, "", 10); err != nil {
 			t.Fatalf("list %s: %v", kind, err)
@@ -57,7 +59,7 @@ func TestPostgresMigrateAccountIntegrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{fleet.Recipient()}, api.GitLabOAuthSecretNamespace, []byte(`{"access":"a","refresh":"r"}`), api.GitLabOAuthSecretMaxBytes)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{fleet.Recipient()}, api.GitLabOAuthSecretNamespace, []byte(`{"access":"a","refresh":"r"}`), api.GitLabOAuthSecretMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +67,7 @@ func TestPostgresMigrateAccountIntegrations(t *testing.T) {
 		CredentialsSealed: sealed, ExpiresAt: time.Now().Add(time.Hour).UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sealmigrate.MigrateAccount(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil {
+	if _, err := sealmigrate.MigrateAccount(ctx, store, domain, []*agekey.Identity{fleet}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.GitLabOAuthConnection(ctx, account.ID)

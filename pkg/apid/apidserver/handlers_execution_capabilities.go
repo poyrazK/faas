@@ -29,11 +29,14 @@ func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request
 				api.ExecutionRuntimePython312,
 				api.ExecutionRuntimePython313,
 			}},
-			{Profile: api.ExecutionProfilePythonDataV1, Runtimes: []api.ExecutionRuntime{
-				api.ExecutionRuntimePython313,
-			}, Packages: executionprofiles.Packages(api.ExecutionProfilePythonDataV1)},
 		},
 		NetworkModes: []api.ExecutionNetworkMode{api.ExecutionNetworkNone},
+	}
+	if s.executionPythonDataEnabled {
+		response.Profiles = append(response.Profiles, api.ExecutionProfileCapability{
+			Profile: api.ExecutionProfilePythonDataV1, Runtimes: []api.ExecutionRuntime{api.ExecutionRuntimePython313},
+			Packages: executionprofiles.Packages(api.ExecutionProfilePythonDataV1),
+		})
 	}
 	response.RunControls = &api.RunControlCapabilities{ConfigurationAvailable: planEntitled && s.executionAPIEnabled && s.executionV2Enabled, MaxCustomers: api.RunCustomersByPlan[acct.Plan.PlanIndex()], MaxBindings: api.RunBindingsByPlan[acct.Plan.PlanIndex()], HistoryPageSize: api.RunHistoryPageMax}
 	response.TaskPipelines = planEntitled && s.executionAPIEnabled && s.executionV2Enabled && s.executionTasksEnabled && s.executionPipelinesEnabled

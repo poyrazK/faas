@@ -20,6 +20,10 @@ type InstallationBindingsLister interface {
 }
 
 func (s *Service) dispatchRepositoryAccounts(ctx context.Context, installationID int64, repo string, handle func(context.Context, *Service) (reconcile.Result, error)) (reconcile.Result, error) {
+	return s.dispatchRepositoryAccountsForPR(ctx, installationID, repo, 0, handle)
+}
+
+func (s *Service) dispatchRepositoryAccountsForPR(ctx context.Context, installationID int64, repo string, pr int, handle func(context.Context, *Service) (reconcile.Result, error)) (reconcile.Result, error) {
 	lister, ok := s.Bindings.(InstallationBindingsLister)
 	if !ok {
 		return handle(ctx, s)
@@ -32,6 +36,26 @@ func (s *Service) dispatchRepositoryAccounts(ctx context.Context, installationID
 	for _, b := range bindings {
 		if b.AccountID != "" && b.InstallID == installationID && strings.EqualFold(b.RepoFullName, repo) {
 			byAccount[b.AccountID] = append(byAccount[b.AccountID], b)
+		}
+	}
+	if pr > 0 {
+		enrolled, err := s.firstGitPreviewEnrollments(ctx, installationID, repo, pr)
+		if err != nil {
+			return reconcile.Result{}, fmt.Errorf("githubd: list private PR preview targets: %w", err)
+		}
+		repositories, err := s.firstGitPreviewRepositories(ctx, installationID, repo)
+		if err != nil {
+			return reconcile.Result{}, fmt.Errorf("githubd: list private repository preview targets: %w", err)
+		}
+		for _, repo := range repositories {
+			if _, exists := byAccount[repo.AccountID]; !exists {
+				byAccount[repo.AccountID] = nil
+			}
+		}
+		for _, e := range enrolled {
+			if _, exists := byAccount[e.AccountID]; !exists {
+				byAccount[e.AccountID] = nil
+			}
 		}
 	}
 	accounts := make([]string, 0, len(byAccount))

@@ -9,16 +9,32 @@
   `resume`, covering vmmd's in-place resume of a paused warm-pool VM before
   the scheduler commits `WARM → RUNNING`. The existing histogram, buckets,
   exemplar contract, and bounded-cardinality posture are unchanged.
-- **Decision:** Add a single new Prometheus HistogramVec
-  `schedd_wake_rpc_duration_seconds{app, phase}` on schedd, with closed-set
-  `phase ∈ {admit_to_rpc, rpc_call, rpc_to_running, resume}`. Bucket set reuses the
-  spec §6.3 wake-latency budget (`0.05`–`5` seconds) with one extra low-end
-  bucket (`0.01`) for the admit-to-RPC phase, which is dominated by
-  lock-acquire + ledger consult and rarely exceeds a few milliseconds. Each
-  observation attaches `wake_id` as a `prometheus.Exemplar` so operators can
-  join to the existing `events` table (`pkg/sched/events.go`) and to the
-  gateway-side `gateway_wake_latency_seconds` (pkg/gateway/metrics.go:335-342)
-  on the same wake event. No new wire surface, no DB migration.
+- **Addendum (2026-12-15)** The scheduler now distinguishes lifecycle
+  verification from completion after an explicit park. This amendment
+  also records the existing coordination and admission phases.
+- **Decision** Keep one `schedd_wake_rpc_duration_seconds{app, phase}`
+  histogram vector. [Spec §6.3](../faas_implementation_spec.md#63-wake-latency-budget-p50-targets)
+  defines the boundaries of the 15 allowed phase values.
+
+  | Path | Phases |
+  |---|---|
+  | Coordinated wake before admission | `pre_wake_authorize`, `pre_wake_environment`, `pre_wake_coordinate`, `pre_wake_transition` |
+  | Admission and boot inputs | `before_admission`, `lock_wait`, `reads`, `admit`, `post_admit` |
+  | VM request and publication | `admit_to_rpc`, `rpc_call`, `rpc_to_running` |
+  | Warm-pool promotion | `resume` |
+  | Parked app activation | `post_wake_verify`, `post_wake_complete` |
+
+  Only the coordinator leader that claimed the park and returns a usable
+  result records both post-wake observations. Verification covers the
+  app and resource account rechecks plus result assembly. Completion
+  measures the attempt to finish the transition through any immediate
+  relay and audit. A failed completion can still need recovery. Followers
+  and replays do not add observations. The buckets remain 0.01–5 seconds.
+  Each sample carries a `wake_id` exemplar to correlate with gateway
+  latency and events. The label set stays bounded per app.
+
+## Original decision rationale and implementation (P1B)
+
 - **Why:** The platform snapshot-wake SLO (spec §6.3: p95 < 350 ms through RUNNING;
   dashboard at docs/faas_implementation_spec.md:755) is measured today at
   **one** point — the gateway's first upstream byte
@@ -100,7 +116,7 @@
   - **No new ADR sibling.** This is a metric-surface ADR only. The wake
     state-machine, admit-gate, ledger, and vmmd RPC shapes are unchanged.
 
-## Reused primitives (no change)
+## Original P1B dependencies
 
 - **Spec §6.3** (`docs/faas_implementation_spec.md:616-625`) — the 5-phase
   budget decomposition this ADR decomposes on the schedd side. The new
@@ -119,7 +135,7 @@
   on the same wake_id. The exemplar attaches to the histogram bucket
   without adding a label.
 
-## Per-PR surface
+## Original P1B changes
 
 This ADR is implemented as a single commit (P1B) inside the broader
 P1 autoscaling PR-cluster alongside P1A and P1C. The P1B commit

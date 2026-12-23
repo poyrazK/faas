@@ -133,6 +133,13 @@ func (j *dataAPISwitchingJourney) move(t *testing.T) {
 	if str(doc, "mode") != "copy" || str(doc, "rows") != "3" || str(doc, "policies") != "1" {
 		t.Fatalf("move receipt = %s, want 3 rows and 1 policy", compact(doc))
 	}
+	// The API already allows anonymous reads of api.journey_notes, and the
+	// stored list cannot be read back, so the move keeps it and names the
+	// anon-readable table to add (ADR-20261208120000 amendment 2).
+	if !strings.Contains(compact(field(doc, "problems")), "public-read allowlist") || !strings.Contains(compact(field(doc, "problems")), "api.switch_items") {
+		t.Fatalf("the move should list api.switch_items for the public-read allowlist: %s", compact(doc))
+	}
+	j.api.tg.ok(t, 10*time.Minute, "data-api", "configure", j.api.app, "--public-read", "api.journey_notes,api.switch_items")
 }
 
 func (j *dataAPISwitchingJourney) verify(t *testing.T) {

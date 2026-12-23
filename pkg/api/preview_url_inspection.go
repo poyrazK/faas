@@ -93,6 +93,9 @@ func previewDashboardDeployment(u *url.URL) (slug, deploymentID string, err erro
 		ValidPreviewAppSlug(parts[2]) && (u.Fragment == "" || u.Fragment == "preview-response") &&
 		(u.RawQuery == "" || u.Fragment == "preview-response" && PreviewVerificationReviewHead(u.RawQuery) != ""):
 		slug, deploymentID = parts[2], parts[4]
+	case len(parts) == 5 && parts[0] == "dashboard" && parts[1] == "apps" && parts[3] == "deployments" &&
+		ValidRepositoryPreviewSlug(parts[2]) && u.Fragment == "" && u.RawQuery == "":
+		slug, deploymentID = parts[2], parts[4]
 	case len(parts) == 3 && parts[0] == "dashboard" && parts[1] == "releases" && u.Fragment == "" && u.RawQuery == "":
 		deploymentID = parts[2]
 	default:

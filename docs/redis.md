@@ -391,3 +391,11 @@ not deleted: the refusal names each app and its `gregale redis unbind` step.
 Unbind them, remove their `REDIS_URL` with `gregale env unset`, then delete the
 cache. Otherwise each app's `REDIS_URL` would point at a deleted cache, which
 answers every command with `ERR cache unavailable`.
+
+## Example repository
+
+[gregale-dev/redis-cache-node](https://github.com/gregale-dev/redis-cache-node)
+is an Express API that declares a cache in `gregale.yaml`, caches
+PostgreSQL reads with cache-aside, and limits requests per client with
+`INCR`. Clone it, or create your own repository from it as a GitHub
+template.

@@ -2789,21 +2789,18 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		}
 		return out, out.Err
 	}
+	var verifyStarted time.Time
 	if lifecycleChanged {
-		latestApp, readErr := e.store.AppByID(leaderCtx, appID)
+		verifyStarted = time.Now()
+		lifecycle, readErr := state.ReadAppWakeLifecycle(leaderCtx, e.store, appID)
 		if readErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify app lifecycle after boot: %w", readErr)
+			out.Err = fmt.Errorf("sched: EnsureWake: %w", readErr)
 			return out, out.Err
 		}
-		latestAccount, accountErr := state.AppResourceAccount(leaderCtx, e.store, latestApp)
-		if accountErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify account lifecycle after boot: %w", accountErr)
-			return out, out.Err
-		}
-		if latestApp.Status != state.AppActive || !latestAccount.Active() {
+		if lifecycle.Status != state.AppActive || lifecycle.InactiveOwner != nil {
 			_, parkErr := e.ParkApp(context.WithoutCancel(leaderCtx), appID)
-			if !latestAccount.Active() {
-				out.Err = errors.Join(ErrPermanentWake, latestAccount.InactiveProblem(), parkErr)
+			if lifecycle.InactiveOwner != nil {
+				out.Err = errors.Join(ErrPermanentWake, lifecycle.InactiveOwner, parkErr)
 			} else {
 				out.Err = errors.Join(ErrPermanentWake, api.NewProblem(http.StatusConflict, api.CodeConflict,
 					"App was parked during wake", "the newer park request took precedence"), parkErr)
@@ -2816,6 +2813,7 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		out.Additional = append(out.Additional, coordinateWakeResult(result))
 	}
 	if lifecycleChanged && out.Instance != nil {
+		completionStarted := time.Now()
 		eventRecorded := false
 		payload := map[string]any{
 			"app_id":      appID,
@@ -2826,14 +2824,14 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 			"occurred_at": time.Now().UTC(),
 		}
 		if hasWakeTransitions && wakeTransition.ID != "" {
-			completed, completeErr := wakeTransitions.CompleteReadyAppWakeTransition(
-				leaderCtx, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
+			completion, completeErr := state.CompleteReadyAppWake(
+				leaderCtx, wakeTransitions, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
 			)
 			if completeErr != nil {
 				e.log.Warn("sched: complete ready app wake transition", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", completeErr)
-			} else if completed {
+			} else if completion.Completed {
 				eventRecorded = true
-				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok {
+				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok && completion.WebhookQueued {
 					if _, relayErr := outbox.RelayAppWebhookEventOutboxSource(leaderCtx, state.AppWebhookEventAppWoken, wakeTransition.ID); relayErr != nil {
 						e.log.Warn("sched: relay app.woken webhook outbox", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", relayErr)
 					}
@@ -2849,8 +2847,23 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		if eventRecorded && e.audit != nil {
 			e.audit.Emit(leaderCtx, "app.woken", &loadedApp.AccountID, payload)
 		}
+		if e.ops != nil {
+			e.observeWakeCompletion(appID, out.Instance.WakeID, completionStarted.Sub(verifyStarted), time.Since(completionStarted))
+		}
 	}
 	return out, nil
+}
+
+// Only the leader that claimed the park pays these costs. Completion includes
+// any immediate relay and audit before the coordinator releases its followers.
+func (e *Engine) observeWakeCompletion(appID, wakeID string, verify, complete time.Duration) {
+	exemplar := prometheus.Labels{"wake_id": wakeID}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_verify").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(verify.Seconds(), exemplar)
+	}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_complete").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(complete.Seconds(), exemplar)
+	}
 }
 
 type appStatusCompareAndSetter interface {
@@ -4692,26 +4705,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	if !bootInput.spec.DisableStartupCPUBoost {
 		startupBootCPU = startupCPUBoostQuota(configuredBootCPU)
 	}
+	var boostUntil time.Time
 	if startupBootCPU > configuredBootCPU {
-		// vmmd's readiness boundary is inside the RPC; using response time plus
-		// the same tail interval is conservative by the small RPC-return delay.
-		// Persist before publishing so recovery and peer schedulers keep the
-		// temporary peak in their fleet-wide CPU aggregate.
-		boostUntil := time.Now().Add(fcvm.StartupCPUBoostTailDuration)
-		if err := e.store.SetInstanceStartupCPUBoostUntil(ctx, bootInput.insID, &boostUntil); err != nil {
-			cleanupCtx := ctx
-			if mode == string(state.InstanceModeMirror) {
-				var cleanupCancel context.CancelFunc
-				cleanupCtx, cleanupCancel = e.cleanupFailedMirrorAdmission(ctx, bootInput)
-				defer cleanupCancel()
-			} else {
-				e.bestEffortDestroy(ctx, bootInput.nodeID, bootInput.insID)
-			}
-			e.ledger.Release(bootInput.insID)
-			e.transitionWithKind(cleanupCtx, bootInput.insID, bootInput.appID, state.StateFailed, "wake_boot_error", "startup_cpu_reservation_failed")
-			return WakeResult{}, fmt.Errorf("sched: wake: persist startup CPU boost tail deadline: %w", err)
-		}
-		e.ledger.SetCPUStartupBoostUntil(bootInput.insID, boostUntil)
+		// vmmd reached readiness inside the RPC. Anchor its tail to the reply,
+		// keeping the longer pre-boot reservation until publication commits.
+		boostUntil = time.Now().Add(fcvm.StartupCPUBoostTailDuration).UTC().Truncate(time.Microsecond)
 	}
 
 	// A restore that fell back to cold boot means the snapshot is bad:
@@ -4773,6 +4771,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		NodeID: bootInput.nodeID, WakeID: bootInput.wakeID, Fence: bootInput.secretFence, ConfigFence: bootInput.configFence, Inputs: confirmedInputs,
 		ExpectedState: string(bootInput.initState), Netns: out.Netns, HostIP: out.HostIP, GuestUID: int(out.LeaseUID),
 		Bookkeeping: bookkeeping, ReleaseConfig: releaseConfig,
+		StartupCPUBoostUntil: boostUntil,
 	})
 	tPublished := time.Now()
 	if errors.Is(publishErr, state.ErrFinancialBudgetHeld) {
@@ -4847,6 +4846,10 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		}
 		e.transitionWithKind(cleanupCtx, bootInput.insID, bootInput.appID, state.StateFailed, "wake_boot_error", "record_runtime_failed")
 		return WakeResult{}, fmt.Errorf("sched: wake: record runtime: %w", applicationStandardRuntimeProblem(publishErr))
+	}
+
+	if !boostUntil.IsZero() {
+		e.ledger.SetCPUStartupBoostUntil(bootInput.insID, boostUntil)
 	}
 
 	// A completed wake proves that the deployment can boot again: a recorded
@@ -7696,18 +7699,32 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	if isServiceConflict {
 		observed = serviceConflict
 	}
-	_ = whycopy.Decorate(problem, code, observed)
 	// The fix names this app and deployment, not <slug> (ADR-20261123230000).
 	values := whycopy.Values{Deployment: deploymentID}
+	crash := whycopy.StartupCrash{Output: cause.Error()}
 	if app, appErr := e.store.AppByID(markCtx, dep.AppID); appErr == nil {
 		values.App = app.Slug
+		crash.App, crash.Scope, crash.Preview = startupCrashEnvironment(app, dep)
+		if code == api.CodeAppStartupCrash {
+			e.startupCrashSecrets(markCtx, app, dep, &crash)
+		}
 	}
+	if code == api.CodeAppStartupCrash {
+		observed = crash
+	}
+	_ = whycopy.Decorate(problem, code, observed)
 	_ = whycopy.Complete(problem, values)
 
 	message := "snapshot prime failed: " + cause.Error()
 	if capacity != nil {
 		// The node-budget refusal's own text names nodes and their ledgers.
 		message = "snapshot prime failed: " + capacity.Detail
+	}
+	if code == vmmdCatchAllCode && strings.Contains(cause.Error(), whycopy.ArtifactStorageFailedDetail) {
+		// vmmd withheld the store's own text (storageSafeProblem).
+		code = api.CodeDeployFailed
+		message = whycopy.ArtifactStorageFailedDetail
+		problem.Hint, problem.Why, problem.Fix = whycopy.ArtifactStorageFailure()
 	}
 	switch code {
 	case api.CodeStageSnapshotPrepareTimeout:
@@ -9018,7 +9035,8 @@ func (e *Engine) vmstateStorageKeyFor(nodeID, depID string) string {
 	return state.SnapVMStateKey(depID)
 }
 
-// snapshotAndPark is the unlocked park core (caller holds the app lock). It
+// snapshotAndPark is the unlocked park core (caller holds the app lock; the
+// capture of a refresh instance releases it and takes it back). It
 // walks RUNNING → SNAPSHOTTING → PARKED, writing the snapshot blob via vmmd and
 // emitting snapshot_written for imaged to record the row.
 func (e *Engine) snapshotAndPark(ctx context.Context, ins state.Instance) error {
@@ -9343,6 +9361,12 @@ func (e *Engine) snapshotAndParkMode(ctx context.Context, ins state.Instance, al
 	// and loses the process state needed to qualify park/restore (ADR-824).
 	profilingEnabled := app.Manifest.Profiling != nil && app.Manifest.Profiling.Enabled
 	beforeCheckpoint := app.Manifest.BeforeCheckpoint != nil || profilingEnabled || frozenFunction
+	// ADR-20261115113000 amendment 2026-12-22: a platform refresh captures
+	// without the app lock, so a customer's wake never waits for its upload.
+	unlocked := !allowReuse && state.IsRefresh(ins.Mode)
+	if unlocked {
+		e.unlockApp(ins.AppID)
+	}
 	if allowReuse && !profilingEnabled && !keepMemory {
 		b, reused, err = e.captureInitOrReuse(snapCtx, ins, vmstate, storageKey, vmstateStorageKey, beforeCheckpoint)
 	} else {
@@ -9356,6 +9380,12 @@ func (e *Engine) snapshotAndParkMode(ctx context.Context, ins state.Instance, al
 	}
 	snapCancel()
 	snapDuration := time.Since(snapStart)
+	if unlocked {
+		e.lockApp(ins.AppID)
+		if ownErr := e.refreshCaptureStillOwned(ctx, ins.ID); ownErr != nil {
+			return errors.Join(ownErr, err)
+		}
+	}
 	site := wire.InitSnapshotSitePark
 	if !allowReuse {
 		site = wire.InitSnapshotSitePrime
@@ -10489,9 +10519,10 @@ func (e *Engine) KillStuck(ctx context.Context, instanceID, appID string, reason
 // (probe set {liveness_n_consecutive, liveness_timeout,
 // liveness_conn_refused, liveness_conn_err, liveness_non_200} plus
 // source classifications {liveness_infrastructure,
-// liveness_process_exited}). Infrastructure is recoverable but is
-// deliberately excluded from the app-wide permanent-eviction budget;
-// process_exited remains eligible for that budget.
+// liveness_process_exited, liveness_memory_starved}). Infrastructure is
+// recoverable but is deliberately excluded from the app-wide
+// permanent-eviction budget; process_exited and memory_starved remain
+// eligible for that budget.
 // Audit-kind discriminator is `liveness_failed` (the state-machine
 // event); `reason` lands in the audit row's data JSON so the
 // dashboard can group by outcome class.

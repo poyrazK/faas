@@ -16,6 +16,9 @@ import (
 )
 
 func TestPostgresRecoveryListScopesAndDeduplicatesEvidence(t *testing.T) {
+	const revision = "ac13d61e-e9e1-4c78-bb00-a384b6d29dad"
+	const failedRun = "110d6f54-ef70-4d77-b7de-28c084ab46ce"
+	const passingRun = "d38e23e3-63d7-4827-9f8d-58db07b794e2"
 	const (
 		orders    = "db-orders"
 		analytics = "db-analytics"
@@ -122,12 +125,27 @@ func TestPostgresRecoveryListScopesAndDeduplicatesEvidence(t *testing.T) {
 				Passed: true, Status: "passed", Code: "restore_drill_passed", LastSuccess: lastPass, LatestAttempt: lastPass}
 			item := api.ManagedPostgresRecoveryItem{DatabaseID: db, Name: name, DatabaseState: "ready",
 				Status: "passed", Code: "restore_drill_passed", NextAction: "none", Evidence: check}
-			if db == orders && phase.Load() == failOrders {
-				check.Passed, check.Status, check.Code = false, "failed", "restore_drill_failed"
-				check.LatestAttempt = &api.ManagedPostgresRestoreDrillRun{RunID: "failed-orders", SourceDatabaseID: db, Status: "failed"}
-				item.Status, item.Code, item.NextAction, item.NeedsAttention = "failed", check.Code, "inspect_restore_drill_run", true
-			}
 			if db == orders {
+				required := true
+				item.AlertPolicy = &api.ManagedPostgresRecoveryAlertPolicy{
+					MaxAgeSeconds: 172800, BlockedAfterSeconds: 1800, RequireScheduledChecks: &required,
+				}
+				proof := *check
+				passing := &api.ManagedPostgresRestoreDrillRun{RunID: passingRun, SourceDatabaseID: db,
+					ScheduleRevision: revision, CheckedAt: &at, Status: "passed",
+					CheckResults: []api.ManagedPostgresRestoreDrillRowCheckResult{{Name: "order_marker", Status: "passed"}}}
+				proof.RequireScheduledChecks, proof.ScheduleRevision = true, revision
+				proof.MaxAgeSeconds = min(check.MaxAgeSeconds, 172800)
+				proof.LatestAttempt, proof.LastSuccess = passing, passing
+				if phase.Load() == failOrders {
+					passing.CheckedAt = &pass
+					proof.Passed, proof.Status, proof.Code = false, "failed", "restore_drill_failed"
+					proof.LatestAttempt = &api.ManagedPostgresRestoreDrillRun{RunID: failedRun, SourceDatabaseID: db,
+						ScheduleRevision: revision, Status: "failed",
+						CheckResults: []api.ManagedPostgresRestoreDrillRowCheckResult{{Name: "order_marker", Status: "failed"}}}
+					item.Status, item.Code, item.NextAction, item.NeedsAttention = "failed", proof.Code, "inspect_restore_drill_run", true
+				}
+				item.ScheduledEvidence = &proof
 				older := &api.ManagedPostgresBackupVerification{RunID: "backup-pass", ArchiveID: "old-archive", DatabaseID: db,
 					State: "passed", DeliveredAt: pass.Add(-time.Hour), CreatedAt: pass, CheckedAt: &pass}
 				item.PortableBackup = &api.ManagedPostgresRecoveryBackup{State: "delivered_unverified", LastDeliveredAt: &at,
@@ -179,9 +197,11 @@ func TestPostgresRecoveryListScopesAndDeduplicatesEvidence(t *testing.T) {
 		t.Fatalf("unexpected scoped report or duplicate reads: %+v (orders=%d analytics=%d)", report, ordersReads.Load(), analyticsReads.Load())
 	}
 	failed := report.Items[0]
-	if failed.DatabaseID != orders || failed.LatestRunID != "failed-orders" || failed.LastPassingAt == nil || !failed.LastPassingAt.Equal(pass) ||
-		failed.Action == nil || !slices.Equal(failed.Action.CommandArgs, []string{"gregale", "--org", org, "postgres", "restore-drill-status", orders, "failed-orders", "--json"}) ||
-		len(failed.Bindings) != 2 || failed.Bindings[0].App != "alpha" || failed.Bindings[1].App != "beta" {
+	if failed.DatabaseID != orders || failed.LatestRunID != failedRun || failed.LastPassingAt == nil || !failed.LastPassingAt.Equal(pass) ||
+		failed.Action == nil || !slices.Equal(failed.Action.CommandArgs, []string{"gregale", "--org", org, "postgres", "drill", "status", orders, failedRun, "--json"}) ||
+		failed.ScheduledEvidence == nil || failed.ScheduledEvidence.ScheduleRevision != revision || failed.ScheduledEvidence.MaxAgeSeconds != 172800 ||
+		failed.ScheduledEvidence.LatestAttempt == nil || len(failed.ScheduledEvidence.LatestAttempt.CheckResults) != 1 ||
+		failed.ScheduledEvidence.LatestAttempt.CheckResults[0].Name != "order_marker" || len(failed.Bindings) != 2 || failed.Bindings[0].App != "alpha" || failed.Bindings[1].App != "beta" {
 		t.Fatalf("failed shared database lost binding or drill evidence: %+v", failed)
 	}
 
@@ -201,7 +221,7 @@ func TestPostgresRecoveryListScopesAndDeduplicatesEvidence(t *testing.T) {
 	phase.Store(passOrders)
 	report = read(args)
 	if report.Status != "ready" || report.NeedsAttentionCount != 0 || report.Items[0].DatabaseID != analytics ||
-		report.Items[1].LatestRunID != "passing-orders" || report.Items[1].LastPassingAt == nil ||
+		report.Items[1].LatestRunID != passingRun || report.Items[1].LastPassingAt == nil ||
 		!report.Items[1].LastPassingAt.Equal(at) || report.Items[1].Action != nil {
 		t.Fatalf("passing drill did not clear attention: %+v", report)
 	}

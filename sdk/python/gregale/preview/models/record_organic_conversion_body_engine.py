@@ -1,10 +1,15 @@
 from typing import Literal
 
-RecordOrganicConversionBodyEngine = Literal["google", "other"]
+RecordOrganicConversionBodyEngine = Literal["chatgpt", "claude", "copilot", "gemini", "google", "other", "perplexity"]
 
 RECORD_ORGANIC_CONVERSION_BODY_ENGINE_VALUES: set[RecordOrganicConversionBodyEngine] = {
+    "chatgpt",
+    "claude",
+    "copilot",
+    "gemini",
     "google",
     "other",
+    "perplexity",
 }
 
 

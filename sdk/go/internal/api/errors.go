@@ -16,6 +16,7 @@ const (
 	CodePlatformTenantRequired               = "platform_tenant_required"
 	CodePlanPlatformTenantRequiredNotAllowed = "plan_platform_tenant_required_not_allowed"
 	CodePlanConsumerKeyQuotaReached          = "plan_consumer_key_quota_reached"
+	CodePlanAPIConsumerQuotaReached          = "plan_api_consumer_quota_reached"
 )
 
 // docsBase is the canonical documentation URL prefix for SDK-side

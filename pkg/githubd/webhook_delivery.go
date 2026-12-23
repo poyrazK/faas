@@ -29,6 +29,7 @@ var ErrCheckRunNotFound = errors.New("githubd: check run not found")
 // WebhookDelivery is one authenticated GitHub delivery stored before the
 // HTTP request is acknowledged.
 type WebhookDelivery struct {
+	ReceivedAt time.Time
 	DeliveryID string
 	EventType  string
 	Payload    []byte
@@ -146,8 +147,8 @@ func (s *PGWebhookStore) Claim(ctx context.Context) (WebhookDelivery, error) {
 		set status = 'processing', attempts = attempts + 1, updated_at = now()
 		from candidate c
 		where d.delivery_id = c.delivery_id
-		returning d.delivery_id, d.event_type, d.payload, d.attempts`).Scan(
-		&out.DeliveryID, &out.EventType, &out.Payload, &out.Attempts)
+		returning d.delivery_id, d.event_type, d.payload, d.attempts, d.received_at`).Scan(
+		&out.DeliveryID, &out.EventType, &out.Payload, &out.Attempts, &out.ReceivedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WebhookDelivery{}, ErrNoWebhookDelivery
 	}

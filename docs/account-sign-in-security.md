@@ -90,4 +90,5 @@ affected. Owners and admins are emailed whenever the policy changes.
 
 - [Change your email or password](account-change-email-password.md)
 - [Create, scope and rotate API keys](api-keys.md)
+- [Read your account's audit log](audit-log.md)
 - [Profile, sign-in and sessions](account.md#profile-sign-in-and-sessions)

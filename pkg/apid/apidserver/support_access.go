@@ -28,8 +28,8 @@ import (
 const supportActionMailKind = "support_access_action"
 
 // supportStepUpTTL is how recent an operator's step-up must be for a support
-// write, as for every other provider mutation.
-const supportStepUpTTL = 5 * time.Minute
+// write, as for every other provider mutation (ADR-077 amendment 1).
+const supportStepUpTTL = operatorStepUpTTL
 
 func (s *server) supportGrantsEnabled(orgID, accountID string) bool {
 	return s.platformFlagFor(platformflags.SupportGrants, platformflags.Subject{AccountID: accountID, OrgID: orgID})

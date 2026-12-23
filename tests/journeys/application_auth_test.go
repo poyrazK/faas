@@ -61,7 +61,7 @@ func TestApplicationAuth(t *testing.T) {
 func (j *authJourney) createDatabase(t *testing.T) {
 	region := os.Getenv("GREGALE_E2E_POSTGRES_REGION")
 	if region == "" {
-		region = "us-east-2"
+		region = "us-east-1"
 	}
 	j.tg.ok(t, 5*time.Minute, "postgres", "create", j.database, "--region", region, "--class", "development", "--scale-to-zero")
 	eventually(t, "database "+j.database+" ready", 15*time.Minute, 15*time.Second, func() (bool, string) {

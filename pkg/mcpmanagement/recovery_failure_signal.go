@@ -82,8 +82,26 @@ func capturedRouteFailureSignal(route *RouteIncident, observation recoveryObserv
 	return nil
 }
 
-func (m *management) assessRecoveryFailureSignal(ctx context.Context, out *RecoveryVerification, evidence api.DebugRouteRecoveryEvidence) {
+func (m *management) assessRecoverySamples(ctx context.Context, out *RecoveryVerification, evidence api.DebugRouteRecoveryEvidence, executionMode string) {
 	signal := out.FailureSignal
+	runtime := out.runtimeComparison != nil && out.Verdict != "inconclusive"
+	if signal == nil && !runtime {
+		return
+	}
+	// Reuse the same bounded set of reads for both comparisons.
+	target := incidentRequestScope{app: out.App, appID: out.AppID, scope: out.Scope, executionMode: executionMode,
+		window: &scopedIncidentWindow{Start: evidence.WindowStart, End: evidence.WindowEnd}}
+	var samples routeFailureSample
+	if evidence.ServerErrors > 0 && (signal != nil || len(evidence.RuntimeEvents) > 0) {
+		var code string
+		if signal != nil {
+			code = signal.Code
+		}
+		samples = m.captureRouteFailurePatterns(ctx, target, evidence, routeFailureSamples(evidence), "", nil, code)
+	}
+	if runtime {
+		m.compareRuntime(ctx, out, target, evidence, samples)
+	}
 	if signal == nil {
 		return
 	}
@@ -96,9 +114,6 @@ func (m *management) assessRecoveryFailureSignal(ctx context.Context, out *Recov
 		}
 		return
 	}
-	target := incidentRequestScope{app: out.App, appID: out.AppID, scope: out.Scope,
-		window: &scopedIncidentWindow{Start: evidence.WindowStart, End: evidence.WindowEnd}}
-	samples := m.captureRouteFailurePatterns(ctx, target, evidence, routeFailureSamples(evidence), "", nil, signal.Code)
 	patterns := samples.patterns
 	signal.After = &RecoveryFailureSignalSample{SampleCount: patterns.SampleCount, ExaminedCount: patterns.ExaminedCount,
 		Incomplete: patterns.Incomplete || samples.signalEvidenceMissing}

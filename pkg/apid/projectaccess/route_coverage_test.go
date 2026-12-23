@@ -7,9 +7,48 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/authz"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 var registeredRoute = regexp.MustCompile(`mux\.Handle(?:Func)?\("([A-Z]+ /v1/[^"]+)"`)
+
+func TestAccountActivityUsesProjectReadPermission(t *testing.T) {
+	const route = "GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/accounts/{customer}/activity"
+	action, ok := Action(route)
+	if !ok || action != authz.OrgActionReadProject || !authz.Can(state.OrgRoleViewer, action) || authz.Can(state.OrgRoleBilling, action) {
+		t.Fatalf("account activity action = %q, registered = %t; want project read for viewers", action, ok)
+	}
+}
+
+func TestReleaseRecoveryValidationUsesProjectReadPermission(t *testing.T) {
+	const validation = "GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/"
+	for _, report := range []string{"accounts", "retention", "retention/snapshot"} {
+		action, ok := Action(validation + report)
+		if !ok || action != authz.OrgActionReadProject || !authz.Can(state.OrgRoleViewer, action) || authz.Can(state.OrgRoleBilling, action) {
+			t.Errorf("validation %s action = %q, registered = %t; want project read for viewers", report, action, ok)
+		}
+	}
+}
+
+func TestReleaseRecoveryRetentionWritesUseProjectWritePermission(t *testing.T) {
+	const route = "PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/"
+	for _, operation := range []string{"snapshot", "schedule"} {
+		action, ok := Action(route + operation)
+		if !ok || action != authz.OrgActionDeployProject || !authz.Can(state.OrgRoleDeveloper, action) || authz.Can(state.OrgRoleViewer, action) {
+			t.Fatalf("retention %s action = %q, registered = %t; want project write for developers", operation, action, ok)
+		}
+	}
+}
+
+func TestReleaseRecoveryValidationCohortUsesCohortWritePermission(t *testing.T) {
+	const route = "POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/accounts/cohort"
+	action, ok := Action(route)
+	if !ok || action != authz.OrgActionDeployProject || !authz.Can(state.OrgRoleDeveloper, action) || authz.Can(state.OrgRoleViewer, action) {
+		t.Fatalf("validation cohort action = %q, registered = %t; want standard saved cohort write access", action, ok)
+	}
+}
 
 // An unreviewed project route is refused to every member of a company
 // project, owners included (bug hunt 37). Every project route apidserver

@@ -18,6 +18,9 @@ type ProductRunDetails struct {
 	Allowance      *ProductRunAllowance `json:"allowance,omitempty"`
 	Outcome        ProductRunOutcome    `json:"outcome"`
 	Charge         *ProductRunCharge    `json:"charge,omitempty"`
+	// CustomerKeyID names the API key that started the run, empty when a
+	// session did (ADR-20261216185411).
+	CustomerKeyID string `json:"customer_key_id,omitempty"`
 }
 
 // Allowance describes admission, never the workspace's current balance. Older
@@ -47,6 +50,21 @@ type ProductRunCharge struct {
 	CreditCount         int64                `json:"credit_count"`
 	NetAmountMillicents *int64               `json:"net_amount_millicents,omitempty"`
 	Statement           *ProductRunStatement `json:"statement,omitempty"`
+	// A usage-priced run's units (ADR-20261216100339): the most it may
+	// bill, what it billed once it succeeded, whether its result reported
+	// them or was capped at MaxUnits, and their part of AmountMillicents.
+	Unit                  string `json:"unit,omitempty"`
+	MaxUnits              int64  `json:"max_units,omitempty"`
+	Units                 int64  `json:"units,omitempty"`
+	UnitsReported         bool   `json:"units_reported,omitempty"`
+	UnitsCapped           bool   `json:"units_capped,omitempty"`
+	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
+}
+
+// ChargeMillicents is a successful run's charge: its per-run price and its
+// units (ADR-20261216100339).
+func (c ProductRunCharge) ChargeMillicents() int64 {
+	return c.UnitPriceMillicents + c.UsageAmountMillicents
 }
 
 type ProductRunStatement struct {

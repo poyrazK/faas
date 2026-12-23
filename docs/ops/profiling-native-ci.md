@@ -1,8 +1,8 @@
 # Native profiling CI gate
 
-`.github/workflows/profiling-native.yml` runs on relevant main-branch changes,
+`.github/workflows/profiling-native.yml` runs on
 manual dispatch, or as a reusable workflow called after the native candidate stack
-is installed. It has no PR trigger. Fork code must not run on this privileged
+is installed. It has no PR or push trigger. Fork code must not run on this privileged
 acceptance environment.
 
 ## Host and GitHub setup
@@ -19,7 +19,7 @@ Use a dedicated x86 Linux KVM acceptance stack and a self-hosted runner with lab
 - Secret `GREGALE_NATIVE_PROFILE_TOKEN`: an independent random fixture-only secret
   of at least 32 characters. The provisioner seals it into the disposable app.
 
-The host requires Go 1.26.11, Python 3, `timeout`, `flock`, `git`, `/dev/kvm`, and
+The host requires Go 1.26.12, Python 3, `timeout`, `flock`, `git`, `/dev/kvm`, and
 write access to `/var/lock/faas-builder-acceptance.lock`. Install
 `/etc/faas/profiling-acceptance-host` to designate this stack for the drill. Native
 builder/e2e operations share the same host lock; the live platform remains running

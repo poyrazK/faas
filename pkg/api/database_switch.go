@@ -16,9 +16,13 @@ type DatabaseSwitch struct {
 	AppID string `json:"app_id"`
 	Scope string `json:"scope"`
 	// Phase is restoring, staging, verifying, fencing, settling, draining,
-	// switching, resuming, aborting, completed, failed or cancelled. From
-	// fencing until completed the app does not serve.
+	// switching, resuming, checking_health, aborting, completed, health_failed,
+	// failed or cancelled. Serving checks happen after the app resumes.
 	Phase string `json:"phase"`
+	// HealthStatus is checking, passed, failed or skipped. Older switches,
+	// migrations and switches that keep the current release omit it.
+	HealthStatus string                      `json:"health_status,omitempty"`
+	Verification *DatabaseSwitchVerification `json:"verification,omitempty"`
 	// FromDeploymentID served when the switch was requested; the switch
 	// aborts if another release serves before it switches.
 	FromDeploymentID   string `json:"from_deployment_id,omitempty"`
@@ -85,6 +89,18 @@ type RollbackDatabaseRestorePreview struct {
 	TargetName          string                   `json:"target_name"`
 	RestorePoint        string                   `json:"restore_point"`
 	UndoneReleases      []RollbackCrossedRelease `json:"undone_releases"`
+	RestorePlanHash     string                   `json:"restore_plan_hash,omitempty"`
+	// A matching permanent copy already owns its restore point and quota.
+	// Otherwise the provider observation describes a new restore.
+	ReusedDatabaseID string                           `json:"reused_database_id,omitempty"`
+	RestoreReadiness *ManagedPostgresRestoreReadiness `json:"restore_readiness,omitempty"`
+	DatabasesUsed    *int64                           `json:"databases_used,omitempty"`
+	DatabaseLimit    int                              `json:"database_limit,omitempty"`
+	// CapacityMode distinguishes a plan slot, a replacement at quota and reuse.
+	CapacityMode          string `json:"capacity_mode,omitempty"`
+	SourceGraceSeconds    int64  `json:"source_grace_seconds,omitempty"`
+	LatestDrillStatus     string `json:"latest_drill_status,omitempty"`
+	LastSuccessfulDrillAt string `json:"last_successful_drill_at,omitempty"`
 }
 
 // PreviewRollbackDatabaseRestore checks a database restore for a release pair.
@@ -146,6 +162,26 @@ type CreateDatabaseSwitchRequest struct {
 	// Scope is the environment whose bindings move; empty is the default
 	// scope.
 	Scope string `json:"scope,omitempty"`
+	// ExpectedPlanHash binds the request to a reviewed restore preview.
+	ExpectedPlanHash string `json:"expected_plan_hash,omitempty"`
+	// RehearsalRunID attaches a completed app recovery rehearsal to the review.
+	RehearsalRunID string `json:"rehearsal_run_id,omitempty"`
+	// ExpectedRehearsalTarget checks the identities shown in a saved switch plan.
+	ExpectedRehearsalTarget *DatabaseRestoreSwitchTarget `json:"expected_rehearsal_target,omitempty"`
+}
+
+// DatabaseRestoreSwitchTarget pins the app and release identities from a saved
+// rehearsal-backed switch preview, including the lifetime of a named environment.
+type DatabaseRestoreSwitchTarget struct {
+	AppID         string `json:"app_id"`
+	DeploymentID  string `json:"deployment_id"`
+	ProjectID     string `json:"project_id,omitempty"`
+	EnvironmentID string `json:"environment_id,omitempty"`
+}
+
+func (t DatabaseRestoreSwitchTarget) Valid(scope string) bool {
+	return ValidDeploymentResponseCheckID(t.AppID) && ValidDeploymentResponseCheckID(t.DeploymentID) &&
+		ValidPostgresAppRehearsalEnvironment(scope, t.ProjectID, t.EnvironmentID)
 }
 
 // CreateDatabaseSwitch restores a database and moves the app to the copy,
@@ -195,5 +231,5 @@ func (c *Client) CancelMigrationDatabaseSwitch(ctx context.Context, slug, id str
 
 // DatabaseSwitchFinished reports whether a switch phase ends it.
 func DatabaseSwitchFinished(phase string) bool {
-	return phase == "completed" || phase == "failed" || phase == "cancelled"
+	return phase == "completed" || phase == "health_failed" || phase == "failed" || phase == "cancelled"
 }

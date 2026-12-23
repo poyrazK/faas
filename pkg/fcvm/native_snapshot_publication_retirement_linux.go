@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/openat2"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"golang.org/x/sys/unix"
@@ -95,7 +96,7 @@ func (j *linuxNativeSnapshotPublicationJournal) readRetirementStateLocked(ctx co
 	if err := j.checkLocked(); err != nil {
 		return record, false, err
 	}
-	fd, err := unix.Openat2(int(j.owner.Fd()), nativePublicationRetirementName(intent.Capture.CaptureID, complete), &unix.OpenHow{
+	fd, err := openat2.Open(int(j.owner.Fd()), nativePublicationRetirementName(intent.Capture.CaptureID, complete), &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
 	})

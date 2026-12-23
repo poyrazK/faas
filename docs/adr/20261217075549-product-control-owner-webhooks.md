@@ -1,0 +1,26 @@
+# ADR-20261217075549: Product Control owner webhooks
+
+- **Status:** accepted (owner decisions 2026-12-17)
+- **Date:** 2026-12-17
+- **Related:** ADR-1701 (Product Control), ADR-076 (app webhooks), ADR-20261207230000 (platform events on the bus), ADR-20261210083328 (sandbox events, the same publish-and-deliver shape), ADR-20261216185411 (customer API keys), ADR-20261216100339 (usage pricing)
+- **Decision:** a product's owner receives Product Control events on the product app's existing webhooks, and the same events reach the account's event bus as source `gregale.product`.
+  - **Delivery.** No new webhook resource: the owner names `product.*` events in the `event_filter` of an app webhook on the product app (owner decision: existing app webhooks). Signing, retries, secret rotation, the delivery log, `gregale webhook` and the dashboard work unchanged. A product event goes only to a webhook that names it: a webhook with no filter does not receive them, as with `app.health.changed`, because run events can be as frequent as the product's traffic.
+  - **Events** (owner decision: all four groups):
+    - customer lifecycle, the ten bus events already published: `product.customer.created`, `.plan_changed`, `.trial_converted`, `.trial_fell_back`, `.payment_method_saved`, `.payment_method_removed`, `.suspended`, `.unsuspended`, `.overdue_blocked`, `.overdue_unblocked`;
+    - `product.run.finished` when a run's receipt resolves (succeeded, failed or cancelled), with its feature, plan, outcome, charge before waivers and credits, units for a usage feature, and the customer API key that started it;
+    - `product.key.created`, `product.key.rotated`, `product.key.revoked` for customer API keys (prefix, permissions, expiry, and who revoked: `customer` or `owner`);
+    - `product.statement.issued` and `product.credit.issued` when a statement or credit note is recorded, and `product.cap_reached` the first time in a month a customer's start is refused by a plan cap (`product_monthly_starts`, `product_usage_limit`) or a key cap (`product_key_monthly_starts`, `product_key_monthly_units`).
+  - **Payload.** IDs and small facts only, as on the bus (owner decision): tenant, plan, feature, amounts in millicents with currency, outcomes, periods and timestamps. Never customer names, emails, addresses, key names or a credit's reason, which a person wrote. An owner who needs more reads it from the owner API.
+  - **Bus.** The seven new events are published on `gregale.product` beside the ten lifecycle events (owner decision: both), kept only when a subscription or workflow receives it.
+  - **One write path.** Each event is published by a trigger in the transaction of the change: one SQL function, `publish_product_event`, inserts the bus event and the deliveries for the webhooks that name it, with the event's ID as each delivery's `source_event_id`. The MemStore mirrors it. A refused start writes nothing, so a refusal records a row in `product_control_cap_notices` keyed by customer, feature, cap, key and month after the admission rolls back; its insert publishes `product.cap_reached` once.
+  - **Visibility.** The `product.*` names are accepted in a webhook filter, and listed by the dashboard and the CLI's `--event`, only for an account the `product_control` flag releases. They stay out of the public OpenAPI vocabulary while Product Control is internal, and are reserved: an app's own outbox delivery cannot use them.
+- **Why:** sellers want their own systems to react to their customers: provision on signup, chase a failed payment, alert on a suspended customer, reconcile charges per run, and warn a customer near a cap. Today the lifecycle reaches only the bus, which needs a workflow to forward it, and runs, keys and billing reach neither.
+- **Consequences:**
+  - **Schema.** One new table, `product_control_cap_notices` (registered for environment clones), and new or replaced triggers on `product_control_customers`, `product_control_overdue_holds`, `product_control_receipts`, `product_control_customer_keys` and `product_control_billing_documents`.
+  - **Release compatibility.** New event names and payloads only. An earlier apid refuses a `product.*` filter as an unknown event; the triggers land with the migration, so deliveries start once a webhook names the events. Product Control is behind its flag, so no account sees the names before release.
+  - **Volume.** One delivery per run per naming webhook; the existing per-account delivery backlog caps apply when the dispatcher sends.
+- **Rejected alternatives:**
+  - **A separate Product Control webhook resource.** Duplicates signing, retries, rotation and the delivery log for no owner benefit.
+  - **Deliver to webhooks with no filter.** Existing receivers would start getting a delivery per customer run without asking.
+  - **Customer contact fields in payloads.** More personal data leaves Gregale; the owner API already serves it to an authenticated owner.
+  - **Emit from apid handlers.** Writes from workers (settlement, statement runs, trial resolution) would be missed; triggers cover every writer.

@@ -49,6 +49,9 @@ func (f *executionArtifactInputFlags) Set(value string) error {
 }
 
 func cmdRun(args []string) int {
+	if len(args) > 0 && runRecordVerbs[args[0]] {
+		return printErr("Unknown run command", fmt.Errorf("%q is a `gregale runs` command: use `gregale runs %s`, or `gregale run --image %s` for an image with that name", args[0], args[0], args[0]))
+	}
 	if len(args) > 0 && args[0] == "deliveries" {
 		return cmdRunDeliveries(args[1:])
 	}
@@ -267,9 +270,15 @@ func cmdRun(args []string) int {
 	return renderExecutionTerminal(resp)
 }
 
+// runsUsage also names where the rest of `gregale sandbox` is: an unknown
+// `gregale sandbox` verb reaches cmdRuns, and its usage alone hid session,
+// browser, run and the others.
+const runsUsage = "usage: gregale runs <list|get|status|cancel|artifacts|workflow|capabilities> [<id>]\n" +
+	"  sessions, browsers, run, job and template: gregale sandbox --help"
+
 func cmdRuns(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(osStderr, "usage: gregale runs <list|get|status|cancel|artifacts|workflow|capabilities> [<id>]", "runs")
+		PrintUsage(osStderr, runsUsage, "runs")
 		return 1
 	}
 	verb := args[0]
@@ -286,7 +295,7 @@ func cmdRuns(args []string) int {
 		return cmdRunsList(args[1:])
 	}
 	if verb != "get" && verb != statusLiteral && verb != "cancel" {
-		PrintUsage(osStderr, "usage: gregale runs <list|get|status|cancel|artifacts|workflow|capabilities> [<id>]", "runs")
+		PrintUsage(osStderr, runsUsage, "runs")
 		return 1
 	}
 	flags, positional := splitArgsForFlags(args[1:])

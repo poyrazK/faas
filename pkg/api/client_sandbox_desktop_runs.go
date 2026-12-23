@@ -1,0 +1,52 @@
+package api
+
+// Hosted computer-use runs (ADR-20261215080439 §1).
+
+import (
+	"context"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+// StartSandboxDesktopRun starts a run on a desktop session; the answer is
+// the queued run.
+func (c *Client) StartSandboxDesktopRun(ctx context.Context, sandboxID string, req SandboxDesktopRunRequest) (SandboxDesktopRun, error) {
+	var out SandboxDesktopRun
+	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(sandboxID)+"/runs", req, &out)
+}
+
+// GetSandboxDesktopRun reads a run. With wait it waits up to that long
+// (whole seconds, at most SandboxActionWaitMaxSec) for its state to leave
+// since; steps adds the trace. Keep wait below the client's timeout.
+func (c *Client) GetSandboxDesktopRun(ctx context.Context, sandboxID, runID, since string, wait time.Duration,
+	steps bool) (SandboxDesktopRun, error) {
+	q := url.Values{}
+	if s := int(wait / time.Second); s > 0 {
+		q.Set("wait", strconv.Itoa(min(s, SandboxActionWaitMaxSec)))
+		if since != "" {
+			q.Set("state", since)
+		}
+	}
+	if steps {
+		q.Set("steps", "1")
+	}
+	path := "/v1/sandboxes/" + url.PathEscape(sandboxID) + "/runs/" + url.PathEscape(runID)
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out SandboxDesktopRun
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// ListSandboxDesktopRuns lists a session's runs, newest first.
+func (c *Client) ListSandboxDesktopRuns(ctx context.Context, sandboxID string) (SandboxDesktopRunList, error) {
+	var out SandboxDesktopRunList
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(sandboxID)+"/runs", nil, &out)
+}
+
+// CancelSandboxDesktopRun ends an active run.
+func (c *Client) CancelSandboxDesktopRun(ctx context.Context, sandboxID, runID string) (SandboxDesktopRun, error) {
+	var out SandboxDesktopRun
+	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(sandboxID)+"/runs/"+url.PathEscape(runID)+"/cancel", nil, &out)
+}

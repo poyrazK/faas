@@ -178,8 +178,11 @@ func TestCapabilityChangesReachAnOpenConnection(t *testing.T) {
 	if !slices.Contains(listedNames(t, ctx, cs), "gregale_list_incidents") {
 		t.Fatal("released capability not listed")
 	}
+	ref := docsPageArgs{Page: toolDocsPrefix + "gregale_list_incidents"}
+	callTool(t, ctx, cs, "gregale_get_docs_page", ref, false)
 	released.Store(false)
 	if slices.Contains(listedNames(t, ctx, cs), "gregale_list_incidents") {
 		t.Fatal("withdrawn capability still listed")
 	}
+	callTool(t, ctx, cs, "gregale_get_docs_page", ref, true)
 }

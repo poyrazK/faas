@@ -12,13 +12,21 @@ import (
 
 // Historical provenance selects a commit, never an arbitrary fetch URL or a
 // branch. Current installation access and target intent are reviewed again.
-func (m *management) attachRetainedSource(ctx context.Context, p *releasePlan, d api.DeploymentResponse) error {
+func retainedSourceIdentity(d api.DeploymentResponse) (string, string, error) {
 	if len(d.SourceURL) > 512 || !sourceCommit.MatchString(d.CommitSHA) || !strings.HasPrefix(d.SourceURL, "github://") {
-		return invalid("invalid_target", "retained source requires canonical GitHub commit provenance")
+		return "", "", invalid("invalid_target", "retained source requires canonical GitHub commit provenance")
 	}
 	repo, commit, ok := strings.Cut(strings.TrimPrefix(d.SourceURL, "github://"), "@")
 	if !ok || !sourceRepository.MatchString(repo) || len(repo) > 200 || commit != d.CommitSHA {
-		return invalid("invalid_target", "retained source requires an exact repository and commit; branch and upload provenance cannot be rebuilt")
+		return "", "", invalid("invalid_target", "retained source requires an exact repository and commit; branch and upload provenance cannot be rebuilt")
+	}
+	return repo, commit, nil
+}
+
+func (m *management) attachRetainedSource(ctx context.Context, p *releasePlan, d api.DeploymentResponse) error {
+	repo, commit, err := retainedSourceIdentity(d)
+	if err != nil {
+		return err
 	}
 	environment := ""
 	if p.EnvironmentID != "" {

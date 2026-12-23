@@ -86,6 +86,12 @@ func (r *requestTelemetryReceiver) AddInstanceRouteMinutes(ctx context.Context, 
 			continue
 		}
 		plan, err := r.plans.forApp(ctx, row.AccountID, row.AppID)
+		if errors.Is(err, state.ErrNotFound) {
+			// The app was purged after the gateway counted the minute: its
+			// row has no home, but the batch's other apps do.
+			out.Invalid++
+			continue
+		}
 		if err != nil {
 			// A failed lookup is not "flag off": the gateway drops this
 			// batch and keeps counting.
@@ -168,6 +174,7 @@ func (g *GuestSpansIngester) ingestResourceMinutes(ctx context.Context, req *api
 	}
 	out := &apidpb.IngestInstanceResourceMinutesResponse{Outcome: guestSpansAccepted}
 	disabled := map[string]bool{}
+	gone := map[string]bool{}
 	type key struct {
 		app      uuid.UUID
 		instance string
@@ -184,7 +191,18 @@ func (g *GuestSpansIngester) ingestResourceMinutes(ctx context.Context, req *api
 		if disabled[p.GetAppId()] {
 			continue
 		}
+		if gone[p.GetAppId()] {
+			out.Invalid++
+			continue
+		}
 		plan, err := g.plans.forApp(ctx, row.AccountID, row.AppID)
+		if errors.Is(err, state.ErrNotFound) {
+			// The app was purged after vmmd sampled the minute: refuse its
+			// rows, not the batch, so the node's other apps keep theirs.
+			gone[p.GetAppId()] = true
+			out.Invalid++
+			continue
+		}
 		if err != nil {
 			// A failed lookup is not "flag off": answer unavailable so vmmd
 			// drops this batch without backing the app off.

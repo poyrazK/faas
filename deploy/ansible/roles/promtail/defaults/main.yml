@@ -68,6 +68,7 @@ promtail_journal_units:
   - faas-s3-follower-metrics.service
   - faas-cgroup-metrics.service
   - faas-kernel-lockdown.service
+  - faas-cpu-energy-performance.service
   - faas-canary-artifact-sweep.service
   - faas-go-cache-trim.service
   - faas-build-runner-reap.service

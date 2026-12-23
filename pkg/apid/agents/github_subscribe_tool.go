@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -35,7 +36,7 @@ type GitHubSubscriptionStore interface {
 }
 
 const (
-	toolGitHubSubscribe = "gregale_github_subscribe"
+	toolGitHubSubscribe = agenttools.NameGitHubSubscribe
 	// gitHubSubscribersMax bounds the threads one forwarded event reaches.
 	gitHubSubscribersMax = 256
 	// Expired subscriptions are deleted a day after they expire, in batches.
@@ -43,36 +44,11 @@ const (
 	gitHubSubscriptionSweepRows = 500
 )
 
-// gitHubPullRequestActions are the pull_request actions githubd forwards
-// (api.GitHubPullRequestEventAction), in a stable order.
-var gitHubPullRequestActions = []string{"opened", "reopened", "synchronize", "ready_for_review", "closed"}
-
 // errToolNeedsCaller refuses a gregale_github_subscribe invocation that
 // carries only the callback URL: a subscription reads the account's GitHub
 // events.
 var errToolNeedsCaller = api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "App credential required",
 	"gregale_github_subscribe reads the account's GitHub events, so its invocation needs the app's gregale:agents workload token or an API key with deploy:write")
-
-func githubSubscribeTool() rapTool {
-	return rapTool{
-		Name: toolGitHubSubscribe,
-		Description: "Subscribe this thread to a GitHub repository's pull request events, for at most 30 days. " +
-			"Each event arrives later as a subscription event of this call, with the pull request's number, title, state, refs and URL. " +
-			"The repository must be in one of the account's GitHub installations. The invocation needs the app's credential.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"repository": map[string]any{"type": "string", "description": "The repository, as owner/name"},
-				"events": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": gitHubPullRequestActions},
-					"description": "The pull_request actions to receive; all of them when omitted"},
-				"until": map[string]any{"type": "string", "format": "date-time", "description": "RFC 3339 time the subscription ends; 30 days ahead when omitted"},
-			},
-			"required":             []string{"repository"},
-			"additionalProperties": false,
-		},
-		DisplayScript: `"Watching " + args.repository`,
-	}
-}
 
 type gitHubSubscribeArguments struct {
 	Repository string   `json:"repository"`
@@ -128,12 +104,12 @@ func gitHubSubscription(grant CallbackToken, inv rapInvocation, now time.Time) (
 	}
 	actions := args.Events
 	if len(actions) == 0 {
-		actions = gitHubPullRequestActions
+		actions = agenttools.GitHubPullRequestActions
 	}
 	var types []string
 	for _, action := range actions {
 		if !api.GitHubPullRequestEventAction(action) {
-			return agentstore.GitHubSubscription{}, fmt.Sprintf("events must be pull_request actions: %s", strings.Join(gitHubPullRequestActions, ", "))
+			return agentstore.GitHubSubscription{}, fmt.Sprintf("events must be pull_request actions: %s", strings.Join(agenttools.GitHubPullRequestActions, ", "))
 		}
 		if t := api.GitHubPullRequestEventPrefix + action; !slices.Contains(types, t) {
 			types = append(types, t)
@@ -228,7 +204,14 @@ func (h *Handler) deliverSubscriptionEvent(ctx context.Context, sub agentstore.G
 		}
 		return nil
 	}
-	_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
+	ctx, grant, err = h.deferredOwner(ctx, grant, toolGitHubSubscribe, sub.ToolCallID, true)
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, grant), grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 		callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
 	// Not found: the endpoint went away since the read. A conflict cannot
 	// happen for one delivery and subscription; either way, nothing to retry.

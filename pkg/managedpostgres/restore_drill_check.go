@@ -2,6 +2,8 @@ package managedpostgres
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -19,6 +21,65 @@ func (s *Service) CheckRestoreDrill(ctx context.Context, accountID, sourceID str
 	}
 	attempt, success, err := s.readRestoreDrillSummary(ctx, source)
 	return assessRestoreDrillCheck(source.ID, s.now().UTC(), maxAge, attempt, success, err), nil
+}
+
+// CheckScheduledRestoreDrill assesses row evidence for the current check configuration.
+func (s *Service) CheckScheduledRestoreDrill(ctx context.Context, accountID, sourceID string, maxAge time.Duration) (api.ManagedPostgresRestoreDrillCheck, error) {
+	if maxAge <= 0 {
+		return api.ManagedPostgresRestoreDrillCheck{}, ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, defaultStoreTimeout)
+	defer cancel()
+	source, err := customerDatabase(ctx, s.store, accountID, sourceID)
+	if err != nil {
+		return api.ManagedPostgresRestoreDrillCheck{}, err
+	}
+	store, ok := s.store.(restoreDrillScheduleStore)
+	if !ok {
+		return api.ManagedPostgresRestoreDrillCheck{}, ErrUnsupported
+	}
+	schedule, err := store.getRestoreDrillSchedule(ctx, source)
+	if errors.Is(err, ErrNotFound) {
+		err = nil
+	}
+	var attempt, success *api.ManagedPostgresRestoreDrillRun
+	var revision string
+	if err == nil {
+		var checks []api.ManagedPostgresRestoreDrillRowCheck
+		checks, err = schedule.rowChecks()
+		if err == nil && len(checks) != 0 {
+			revision = schedule.id
+			attempt, success, err = store.scheduledRestoreDrillSummary(ctx, source, revision)
+			if err == nil && (!scheduledRestoreDrillVerdictsMatch(attempt, revision, checks) ||
+				!scheduledRestoreDrillVerdictsMatch(success, revision, checks)) {
+				err = ErrConflict
+			}
+		}
+	}
+	return assessScheduledRestoreDrillCheck(source.ID, s.now().UTC(), maxAge, revision, attempt, success, err), nil
+}
+
+func assessScheduledRestoreDrillCheck(sourceID string, at time.Time, maxAge time.Duration, revision string, attempt, success *api.ManagedPostgresRestoreDrillRun, err error) api.ManagedPostgresRestoreDrillCheck {
+	out := assessRestoreDrillCheck(sourceID, at, maxAge, attempt, success, err)
+	out.RequireScheduledChecks, out.ScheduleRevision = true, revision
+	switch {
+	case err != nil:
+		out.Detail = "Gregale could not confirm scheduled row evidence for the current source data."
+	case revision == "":
+		out.Detail = "Configure a restore drill schedule with row checks."
+	case out.Status == "missing":
+		out.Detail = "Wait for a restore drill with the current scheduled row checks."
+	case out.Passed:
+		out.Detail = "The latest scheduled restore drill passed the current row checks within the requested age limit."
+	}
+	return out
+}
+
+func scheduledRestoreDrillVerdictsMatch(run *api.ManagedPostgresRestoreDrillRun, revision string, checks []api.ManagedPostgresRestoreDrillRowCheck) bool {
+	return run == nil || run.ScheduleRevision == revision && run.RestoreDrillRowChecksConsistent() &&
+		slices.EqualFunc(checks, run.CheckResults, func(check api.ManagedPostgresRestoreDrillRowCheck, result api.ManagedPostgresRestoreDrillRowCheckResult) bool {
+			return check.Name == result.Name
+		})
 }
 
 func assessRestoreDrillCheck(sourceID string, at time.Time, maxAge time.Duration, attempt, success *api.ManagedPostgresRestoreDrillRun, err error) api.ManagedPostgresRestoreDrillCheck {

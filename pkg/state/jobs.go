@@ -218,13 +218,16 @@ type JobRunOptions struct {
 	// ExpectedImageStorageKey fences image-run command resolution against
 	// a refresh between template lookup and admission.
 	ExpectedImageStorageKey string
-	Inputs                  []JobInput
-	InputManifestURI        string
-	InputManifestSHA256     string
-	ExecutionClass          string
-	FailurePolicy           string
-	EligibleAt              *time.Time
-	LatestStartAt           *time.Time
+	// HostedPin is an internal precondition set only after an owner
+	// approves a hosted job run. Check it in the run creation transaction.
+	HostedPin           *HostedJobRunPin
+	Inputs              []JobInput
+	InputManifestURI    string
+	InputManifestSHA256 string
+	ExecutionClass      string
+	FailurePolicy       string
+	EligibleAt          *time.Time
+	LatestStartAt       *time.Time
 	// Attach admits the run as an interactive image run (ADR-1330). The
 	// session row is written in the run's transaction.
 	Attach *JobRunAttach

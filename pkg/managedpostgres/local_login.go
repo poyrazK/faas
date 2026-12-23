@@ -221,7 +221,7 @@ func (s *LocalLoginService) Issue(ctx context.Context, request IssueLocalLoginRe
 func (s *LocalLoginService) issueOne(ctx context.Context, backend Backend, database Database, login LocalLogin, access CredentialAccess) (CredentialMaterial, error) {
 	request := localLoginCredentialRequest(database, login, access)
 	var err error
-	if request.CustomRoles, request.CustomRoleDefault, err = customRoleGrants(ctx, s.databases, database, access); err != nil {
+	if request.CustomRoles, request.CustomRoleDefault, err = customRoleGrants(ctx, s.databases, backend, database, access, s.providerTimeout); err != nil {
 		return CredentialMaterial{}, ErrUnavailable
 	}
 	providerCtx, cancel := context.WithTimeout(ctx, s.providerTimeout)

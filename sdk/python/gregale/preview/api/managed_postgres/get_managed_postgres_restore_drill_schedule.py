@@ -7,18 +7,30 @@ import httpx
 from ...client import AuthenticatedClient, Client
 from ...models.managed_postgres_restore_drill_schedule import ManagedPostgresRestoreDrillSchedule
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     id: str,
+    *,
+    every_seconds: int | Unset = UNSET,
+    clear_checks: bool | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["every_seconds"] = every_seconds
+
+    params["clear_checks"] = clear_checks
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/postgres/databases/{id}/restore-drill-runs/schedule".format(
             id=quote(str(id), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -52,14 +64,18 @@ def sync_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    every_seconds: int | Unset = UNSET,
+    clear_checks: bool | Unset = UNSET,
 ) -> Response[ManagedPostgresRestoreDrillSchedule | Problem]:
     """Read the restore drill schedule for a personal database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database. Supply every_seconds or clear_checks to preview a partial update.
 
     Args:
         id (str):
+        every_seconds (int | Unset):
+        clear_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -71,6 +87,8 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+        every_seconds=every_seconds,
+        clear_checks=clear_checks,
     )
 
     response = client.get_httpx_client().request(
@@ -84,14 +102,18 @@ def sync(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    every_seconds: int | Unset = UNSET,
+    clear_checks: bool | Unset = UNSET,
 ) -> ManagedPostgresRestoreDrillSchedule | Problem | None:
     """Read the restore drill schedule for a personal database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database. Supply every_seconds or clear_checks to preview a partial update.
 
     Args:
         id (str):
+        every_seconds (int | Unset):
+        clear_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -104,6 +126,8 @@ def sync(
     return sync_detailed(
         id=id,
         client=client,
+        every_seconds=every_seconds,
+        clear_checks=clear_checks,
     ).parsed
 
 
@@ -111,14 +135,18 @@ async def asyncio_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    every_seconds: int | Unset = UNSET,
+    clear_checks: bool | Unset = UNSET,
 ) -> Response[ManagedPostgresRestoreDrillSchedule | Problem]:
     """Read the restore drill schedule for a personal database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database. Supply every_seconds or clear_checks to preview a partial update.
 
     Args:
         id (str):
+        every_seconds (int | Unset):
+        clear_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,6 +158,8 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+        every_seconds=every_seconds,
+        clear_checks=clear_checks,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -141,14 +171,18 @@ async def asyncio(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    every_seconds: int | Unset = UNSET,
+    clear_checks: bool | Unset = UNSET,
 ) -> ManagedPostgresRestoreDrillSchedule | Problem | None:
     """Read the restore drill schedule for a personal database
 
      Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without
-    contacting the database.
+    contacting the database. Supply every_seconds or clear_checks to preview a partial update.
 
     Args:
         id (str):
+        every_seconds (int | Unset):
+        clear_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -162,5 +196,7 @@ async def asyncio(
         await asyncio_detailed(
             id=id,
             client=client,
+            every_seconds=every_seconds,
+            clear_checks=clear_checks,
         )
     ).parsed

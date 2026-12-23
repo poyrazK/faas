@@ -4,12 +4,21 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 )
 
@@ -18,12 +27,15 @@ import (
 // and forgets it once the app left.
 
 type fakeGrantRPC struct {
+	mu    sync.Mutex // held by a test that changes it while Run is going
 	calls []string
 	ttl   time.Duration // the expiry it reports, from now
 	err   error
 }
 
 func (f *fakeGrantRPC) GrantPeer(_ context.Context, appID, nodeName string, _ time.Duration) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, appID+"@"+nodeName)
 	if f.err != nil {
 		return time.Time{}, f.err
@@ -31,11 +43,18 @@ func (f *fakeGrantRPC) GrantPeer(_ context.Context, appID, nodeName string, _ ti
 	return time.Now().Add(f.ttl), nil
 }
 
-func newGrantor(rpc *fakeGrantRPC, live map[string]bool) *sched.SecretGrantor {
+// seen returns the calls so far, sorted.
+func (f *fakeGrantRPC) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(slices.Values(f.calls))
+}
+
+func newGrantor(rpc *fakeGrantRPC, placements func() []sched.AppPlacement) *sched.SecretGrantor {
 	names := map[string]string{"n-own": "own.faas", "n-peer": "peer.faas", "n-other": "other.faas"}
 	return sched.NewSecretGrantor(rpc, "n-own",
 		func(id string) (string, bool) { n, ok := names[id]; return n, ok },
-		func(appID, nodeID string) bool { return live[appID+"/"+nodeID] },
+		placements,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
@@ -66,13 +85,67 @@ func TestSecretGrantorEnsure(t *testing.T) {
 	}
 
 	// A refused grant is not remembered: the next placement asks again.
-	refused := &fakeGrantRPC{err: errors.New("permission denied")}
+	refused := &fakeGrantRPC{err: fmt.Errorf("secretd: %w", status.Error(codes.PermissionDenied, "not the owner"))}
 	g = newGrantor(refused, nil)
 	g.Ensure(ctx, "n-peer", "app-1")
 	g.Ensure(ctx, "n-peer", "app-1")
 	if len(refused.calls) != 2 {
 		t.Fatalf("refused grant calls = %v, want 2", refused.calls)
 	}
+}
+
+// While secretd does not answer, one create waits for it and the rest go
+// ahead; the renew loop then grants the placed peers within seconds. A
+// refusal is left to the regular renewal.
+func TestSecretGrantorRetriesUnansweredGrants(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		rpc := &fakeGrantRPC{ttl: time.Hour}
+		var placed []sched.AppPlacement
+		g := newGrantor(rpc, func() []sched.AppPlacement {
+			rpc.mu.Lock()
+			defer rpc.mu.Unlock()
+			return slices.Clone(placed)
+		})
+		// answer changes what secretd says and which apps are placed.
+		answer := func(err error, apps ...string) {
+			rpc.mu.Lock()
+			defer rpc.mu.Unlock()
+			rpc.err, rpc.calls = err, nil
+			for _, app := range apps {
+				placed = append(placed, sched.AppPlacement{AppID: app, NodeID: "n-peer"})
+			}
+		}
+		go g.Run(ctx)
+		synctest.Wait()
+
+		answer(status.Error(codes.Unavailable, "down"), "app-1", "app-2")
+		g.Ensure(ctx, "n-peer", "app-1")
+		g.Ensure(ctx, "n-peer", "app-2")
+		if len(rpc.seen()) != 1 {
+			t.Fatalf("creates asked %v, want one call while secretd is down", rpc.seen())
+		}
+		time.Sleep(20 * time.Second) // the first retry fails too, and stops at one call
+		synctest.Wait()
+		if len(rpc.seen()) != 2 {
+			t.Fatalf("calls after a failed retry = %v, want 2", rpc.seen())
+		}
+		answer(nil)
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		if strings.Join(rpc.seen(), ",") != "app-1@peer.faas,app-2@peer.faas" {
+			t.Fatalf("retry granted %v, want both placed apps", rpc.seen())
+		}
+
+		answer(status.Error(codes.PermissionDenied, "not the owner"), "app-3")
+		g.Ensure(ctx, "n-peer", "app-3")
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if len(rpc.seen()) != 1 {
+			t.Fatalf("a refusal was retried early: %v", rpc.seen())
+		}
+		cancel()
+	})
 }
 
 // stubVMM answers CreateColdBoot; any other method panics (unused here).
@@ -116,8 +189,8 @@ func TestVMMRouterGrantsPeerBeforeCreate(t *testing.T) {
 func TestSecretGrantorRenewKeepsOnlyLivePeers(t *testing.T) {
 	ctx := context.Background()
 	rpc := &fakeGrantRPC{ttl: time.Hour}
-	live := map[string]bool{"app-1/n-peer": true}
-	g := newGrantor(rpc, live)
+	placed := []sched.AppPlacement{{AppID: "app-1", NodeID: "n-peer"}, {AppID: "app-1", NodeID: "n-own"}}
+	g := newGrantor(rpc, func() []sched.AppPlacement { return placed })
 	g.Ensure(ctx, "n-peer", "app-1")
 	g.Ensure(ctx, "n-other", "app-2")
 	rpc.calls = nil
@@ -127,15 +200,48 @@ func TestSecretGrantorRenewKeepsOnlyLivePeers(t *testing.T) {
 		t.Fatalf("renew calls = %v", rpc.calls)
 	}
 	rpc.calls = nil
-	live["app-1/n-peer"] = false
+	placed = nil
 	g.Renew(ctx)
 	g.Renew(ctx)
 	if len(rpc.calls) != 0 {
 		t.Fatalf("calls after the app left = %v, want none", rpc.calls)
 	}
 
+	// Grants this process never issued are renewed too: the instance was
+	// placed before schedd restarted.
+	placed = []sched.AppPlacement{{AppID: "app-3", NodeID: "n-other"}}
+	newGrantor(rpc, func() []sched.AppPlacement { return placed }).Renew(ctx)
+	if strings.Join(rpc.calls, ",") != "app-3@other.faas" {
+		t.Fatalf("renew after a restart = %v, want app-3@other.faas", rpc.calls)
+	}
+
 	// A nil grantor (secretd off) is a no-op.
 	var off *sched.SecretGrantor
 	off.Ensure(ctx, "n-peer", "app-1")
 	off.Renew(ctx)
+}
+
+// The ledger names every node an app holds a reservation on, once.
+func TestNodeLedgerAppPlacements(t *testing.T) {
+	l := sched.NewNodeLedger()
+	for _, r := range []sched.Request{
+		{Instance: "i-1", AppID: "app-1", NodeID: "n-own"},
+		{Instance: "i-2", AppID: "app-1", NodeID: "n-peer"},
+		{Instance: "i-3", AppID: "app-1", NodeID: "n-peer"},
+		{Instance: "i-4", AppID: "app-2", NodeID: "n-peer", Kind: sched.KindWarmPool},
+	} {
+		r.Plan, r.RAMMB, r.VCPU, r.MaxConcurrency, r.NodeCeilingMB = api.PlanScale, 128, 1, 10, 65536
+		if err := l.Admit(r); err != nil {
+			t.Fatalf("admit %s: %v", r.Instance, err)
+		}
+	}
+	l.Release("i-2") // i-3 keeps the pair
+	got := map[string]int{}
+	for _, p := range l.AppPlacements() {
+		got[p.AppID+"@"+p.NodeID]++
+	}
+	want := map[string]int{"app-1@n-own": 1, "app-1@n-peer": 1, "app-2@n-peer": 1}
+	if !maps.Equal(got, want) {
+		t.Fatalf("placements = %v, want %v", got, want)
+	}
 }

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 const (
@@ -87,8 +88,9 @@ const sandboxEgressTrustBootRelativePath = "etc/faas/sandbox-egress-trust.json"
 
 // sandboxEgressTrustBoot is sandbox-egress-trust.json.
 type sandboxEgressTrustBoot struct {
-	EgressCA string            `json:"egress_ca"`
-	Env      map[string]string `json:"env,omitempty"`
+	EgressCA    string                    `json:"egress_ca"`
+	Env         map[string]string         `json:"env,omitempty"`
+	DockerAuths []sandboxproto.DockerAuth `json:"docker_auths,omitempty"`
 }
 
 // readSandboxEgressTrustBoot reads sandbox-egress-trust.json under root;
@@ -185,6 +187,24 @@ type sandboxServer struct {
 	templateStarted atomic.Bool
 	// watches counts the open file_watch operations.
 	watches atomic.Int32
+	// syncCache keeps workspace sync's file hashes between manifests
+	// (ADR-20261218140941).
+	syncCache *wsync.MemoryCache
+	// chunkIndex finds chunks inside workspace files for chunked transfers.
+	chunkIndex *wsync.ChunkIndex
+	// searches bounds concurrent directory walks and their read buffers.
+	searches atomic.Int32
+	// readyWaits bounds active service probes, including their retry delays.
+	readyWaits atomic.Int32
+	// Existing mutations can run together. A conditional edit needs a
+	// stable workspace from its first read through the final rename.
+	workspaceWrites sync.RWMutex
+	// baseline is replaced only after a complete scan under workspaceWrites.
+	baseline *workspaceBaseline
+	// Bounded, content-free write receipts for both batch operations.
+	applyReceipts []workspaceApplyReceipt
+	// Plan digests and expiry are protected by workspaceWrites.
+	workspacePlans []workspacePlanRecord
 	// startLog is where the start command's output goes.
 	startLog string
 	// env is the session's environment (session_env), in memory only.
@@ -212,7 +232,8 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, recordingArea: sandboxBrowserRecordingArea,
 		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
 		now: time.Now, log: log, startLog: sandboxStartLog,
-		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine()}
+		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine(),
+		syncCache: wsync.NewMemoryCache(sandboxSyncCacheEntries), chunkIndex: wsync.NewChunkIndex(sandboxChunkIndexEntries)}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
@@ -236,16 +257,55 @@ func (s *sandboxServer) serve(ctx context.Context, conn net.Conn) {
 
 func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	switch req.Op {
+	case sandboxproto.OpWorkspaceApply, sandboxproto.OpWorkspaceUndo:
+		return s.runWorkspaceBatch(ctx, req, call)
+	case sandboxproto.OpFileEdit, sandboxproto.OpWorkspaceBaseline, sandboxproto.OpWorkspaceDiff, sandboxproto.OpWorkspaceRestore, sandboxproto.OpWorkspacePlan:
+		// Never queue a conditional operation behind a long-running upload.
+		if !s.workspaceWrites.TryLock() {
+			return nil, sandboxError(sandboxproto.CodeFileConflict, "another workspace change is in progress")
+		}
+		defer s.workspaceWrites.Unlock()
+		switch req.Op {
+		case sandboxproto.OpFileEdit:
+			return s.fileEdit(ctx, *req.Edit, call)
+		case sandboxproto.OpWorkspaceRestore:
+			return s.restoreWorkspaceFile(ctx, req.WorkspaceSession, *req.Restore, call)
+		case sandboxproto.OpWorkspacePlan:
+			return s.planWorkspace(ctx, req.WorkspaceSession, *req.Plan, call)
+		default:
+			return s.trackWorkspace(ctx, req, call)
+		}
+	case sandboxproto.OpFileWrite, sandboxproto.OpFileRemove, sandboxproto.OpFileRename, sandboxproto.OpFileMkdir,
+		sandboxproto.OpArchiveExtract, sandboxproto.OpArchiveInstall, sandboxproto.OpFileApply:
+		// A sync's file_apply changes the workspace like a write does, so a
+		// conditional edit or workspace plan never runs across it.
+		if req.Area == "" {
+			s.workspaceWrites.RLock()
+			defer s.workspaceWrites.RUnlock()
+		}
+	}
+	switch req.Op {
 	case sandboxproto.OpExec:
 		return s.exec(ctx, req, call)
 	case sandboxproto.OpExecList:
 		return s.commands.list(), nil
+	case sandboxproto.OpEvents:
+		return s.commands.readEvents(ctx, *req.Events, call.Inbound())
+	case sandboxproto.OpStackUp, sandboxproto.OpStackStatus, sandboxproto.OpStackDown, sandboxproto.OpStackWait, sandboxproto.OpStackRetry:
+		return s.stack(ctx, req, call.Inbound())
+	case sandboxproto.OpExecStats:
+		return s.commands.stats(ctx, req)
 	case sandboxproto.OpExecOutput:
-		return s.commands.output(req)
+		return s.commands.output(ctx, req, call)
 	case sandboxproto.OpExecKill:
 		return s.commands.kill(req)
 	case sandboxproto.OpExecInput:
 		return s.commands.input(req)
+	case sandboxproto.OpExecReady:
+		return s.execReady(ctx, req, call)
+	case sandboxproto.OpServiceStart, sandboxproto.OpServiceList, sandboxproto.OpServiceGet,
+		sandboxproto.OpServiceStop, sandboxproto.OpServiceRestart, sandboxproto.OpServiceDelete:
+		return s.service(ctx, req, call)
 	case sandboxproto.OpSessionEnv:
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
@@ -263,7 +323,7 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 	case sandboxproto.OpSync:
 		syscall.Sync()
 		return sandboxproto.SyncResult{Synced: true}, nil
-	case sandboxproto.OpCodeRun:
+	case sandboxproto.OpCodeRun, sandboxproto.OpCodeRunStream:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:
 		return s.codeContext(ctx, req)
@@ -279,6 +339,20 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.templateStart(ctx, req)
 	case sandboxproto.OpFileWatch:
 		return s.fileWatch(ctx, req, call)
+	case sandboxproto.OpFileManifest:
+		return s.fileManifest(ctx, req, call)
+	case sandboxproto.OpFileApply:
+		return s.fileApply(ctx, req, call)
+	case sandboxproto.OpFileFetch:
+		return s.fileFetch(req, call)
+	case sandboxproto.OpChunksMissing:
+		return s.chunksMissing(req, call)
+	case sandboxproto.OpChunksPut:
+		return s.chunksPut(req, call)
+	case sandboxproto.OpChunksGet:
+		return s.chunksGet(req, call)
+	case sandboxproto.OpFileSearch:
+		return s.fileSearch(ctx, *req.Search, call)
 	}
 	return s.fileOp(req, call)
 }

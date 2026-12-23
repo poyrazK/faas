@@ -552,10 +552,12 @@ var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
+var AIComparePollInterval = &aiComparePollInterval
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
 var SandboxCheckpointPoll = &sandboxCheckpointPoll
+var SandboxToolPoll = &sandboxToolPoll
 var SandboxVolumePoll = &sandboxVolumePoll
 
 // SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
@@ -1111,6 +1113,7 @@ var CmdPreviewDestroy = cmdPreviewDestroy
 var CmdPreviewReport = cmdPreviewReport
 var CmdProfile = cmdProfile
 var CmdProjects = cmdProjects
+var CmdReleaseStop = cmdReleaseStop
 var CmdProjectsEnvironmentConfig = cmdProjectsEnvironmentConfig
 var CmdProjectsEnvironmentConfigDiff = cmdProjectsEnvironmentConfigDiff
 var CmdProjectsEnvironmentCreate = cmdProjectsEnvironmentCreate
@@ -1933,6 +1936,8 @@ var RenderSummaryHeader = renderSummaryHeader
 var RenderTestComparisonMarkdown = renderTestComparisonMarkdown
 var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
+var SandboxChargeText = sandboxChargeText
+var UsageAppLabel = usageAppLabel
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -3208,6 +3213,18 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	return names
 }
 
+// DiscoveredExamplesOf lists the help examples of command that discovery
+// shows to an account whose view hides hidden.
+func DiscoveredExamplesOf(command string, hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
+		if c.Name == command {
+			return c.Examples
+		}
+	}
+	return nil
+}
+
 // RealtimeVerbsDiscoveredBy lists the realtime verbs discovery shows to an
 // account whose view hides hidden.
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
@@ -3796,3 +3813,48 @@ var (
 	ReportDataAPIScaleOut         = reportDataAPIScaleOut
 	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
 )
+
+var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
+
+// RenderIssueDetail is `debug issue get` without --json.
+var RenderIssueDetail = renderIssueDetail
+
+// SetSandboxSyncRetryDelayForTest makes sandbox sync chunk retries wait d.
+func SetSandboxSyncRetryDelayForTest(t interface{ Cleanup(func()) }, d time.Duration) {
+	prev := sandboxSyncRetryDelay
+	sandboxSyncRetryDelay = func(int) time.Duration { return d }
+	t.Cleanup(func() { sandboxSyncRetryDelay = prev })
+}
+
+// SetSandboxSyncManifestMaxForTest caps the manifest lines a sync reads.
+func SetSandboxSyncManifestMaxForTest(t interface{ Cleanup(func()) }, n int) {
+	prev := sandboxSyncManifestMax
+	sandboxSyncManifestMax = n
+	t.Cleanup(func() { sandboxSyncManifestMax = prev })
+}
+
+// SetSandboxSyncWatchForTest runs `sandbox session sync --watch` under ctx
+// with short timings, calling ready each time its remote watch is in place.
+func SetSandboxSyncWatchForTest(t interface{ Cleanup(func()) }, ctx context.Context, ready func()) {
+	prevCtx, prevReady := sandboxSyncContext, sandboxSyncWatchReady
+	prevDebounce, prevEcho, prevRetry := sandboxSyncDebounce, sandboxSyncEchoWindow, sandboxSyncRemoteRetry
+	sandboxSyncContext = func() context.Context { return ctx }
+	sandboxSyncWatchReady = ready
+	sandboxSyncDebounce, sandboxSyncEchoWindow, sandboxSyncRemoteRetry = 20*time.Millisecond, 5*time.Second, 50*time.Millisecond
+	t.Cleanup(func() {
+		sandboxSyncContext, sandboxSyncWatchReady = prevCtx, prevReady
+		sandboxSyncDebounce, sandboxSyncEchoWindow, sandboxSyncRemoteRetry = prevDebounce, prevEcho, prevRetry
+	})
+}
+
+// RenderProjectEnvironmentCloneOperation prints a clone's receipt.
+var RenderProjectEnvironmentCloneOperation = renderProjectEnvironmentCloneOperation
+
+// PageLoadProblem exposes pageLoadProblem (the browser's page-load failure
+// classification) to package main_test.
+var PageLoadProblem = pageLoadProblem
+var HumanControlProblem = humanControlProblem
+
+// PrintSandboxSession exposes the session get text printer.
+var PrintSandboxSession = printSandboxSession
+var PrintSandboxBrowserPage = printSandboxBrowserPage

@@ -153,7 +153,14 @@ func (m *MemStore) AdmitOperation(ctx context.Context, admission OperationAdmiss
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.admitOperationLocked(admission, releaseErr)
+	op, created, err := m.admitOperationLocked(admission, releaseErr)
+	if err != nil {
+		now := time.Now()
+		if n, ok := productCapNoticeFor(admission, m.operationMemoryLocked().definitions[admission.DefinitionID].AppID, err, now); ok {
+			m.recordProductCapNoticeLocked(n, now)
+		}
+	}
+	return op, created, err
 }
 
 // operationReleaseAdmission resolves a requested project release before the

@@ -117,7 +117,7 @@ gate blocks.
 
 With the input omitted, the schema status is `not_requested`, the code is
 empty, the database list is `[]`, and the next action is `none`.
-[Prepare a reviewed schema manifest](../../../docs/environment-promotion.md#check-destination-postgresql-schema-during-preflight).
+[Prepare a reviewed schema manifest](../../../docs/environment-promotion-postgres-checks.md#check-destination-postgresql-schema-during-preflight).
 
 ### Verify a merged schema manifest against its PR report
 
@@ -170,4 +170,4 @@ the reviewed rehearsal base, the Action fails with `can-promote=false` and
 commits and the next step. Pass the same manifest as
 `--postgres-writer-evidence postgres-writer.json` to the downstream promotion
 command so Gregale checks both releases again when promoting.
-[Generate a manifest from the current releases](../../../docs/environment-promotion.md#check-staged-postgresql-writer-evidence-before-promotion).
+[Generate a manifest from the current releases](../../../docs/environment-promotion-postgres-checks.md#check-staged-postgresql-writer-evidence-before-promotion).

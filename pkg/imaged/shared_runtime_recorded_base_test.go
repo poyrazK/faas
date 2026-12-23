@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -177,7 +178,7 @@ func TestSharedRuntimeBaseDiffIDsUsesRecordedBase(t *testing.T) {
 				store = statetest.NewMem(&provenanceErrStore{MemStore: f.store})
 			}
 			h := &Handler{store: store, oci: f.puller, deployBaseRefOverride: tt.redirect}
-			ids, err := h.sharedRuntimeBaseDiffIDs(ctx, RuntimeNode24, tt.dep)
+			base, err := h.sharedRuntimeBaseLayers(ctx, RuntimeNode24, tt.dep)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +188,7 @@ func TestSharedRuntimeBaseDiffIDsUsesRecordedBase(t *testing.T) {
 			}
 			defer cleanup()
 			manifest := npmStartManifest()
-			got, err := h.sharedRuntimeAppLayersAt(ctx, RuntimeNode24, ids, f.archive, config, layers, &manifest, f.app, sharedRuntimeSplit{})
+			got, err := h.sharedRuntimeAppLayersAt(ctx, RuntimeNode24, base, f.archive, config, layers, &manifest, f.app, sharedRuntimeSplit{})
 			if !tt.wantRecordedCut {
 				// The node's current base: the artifact was not built FROM it.
 				if !errors.Is(err, oci.ErrLayersNotAboveBase) {
@@ -238,6 +239,80 @@ func TestLocalOCIAppLayerSplitsAtRecordedBase(t *testing.T) {
 	if !slices.Equal(builder.manifest.Entrypoint, []string{"/bin/sh", "-c", "exec node worker.js"}) {
 		t.Fatalf("entrypoint = %v, want the start command resolved for the runner base", builder.manifest.Entrypoint)
 	}
+}
+
+// Every path that splits an artifact at its runner base leaves the base's own
+// layers compressed. The base layer's content here does not match the DiffID
+// that both the base and the artifact record for it, so a path that
+// decompressed it would fail.
+func TestRunnerBaseLayersStayCompressed(t *testing.T) {
+	recorded := tarBytes(t, map[string]string{"usr/local/bin/node": "as recorded"})
+	blob := gzipBytes(t, tarBytes(t, map[string]string{"usr/local/bin/node": "never read"}))
+	baseConfig := minimalConfigBytes(recorded)
+	baseManifest := oci.Manifest{Config: oci.Descriptor{Digest: digestFor(t, baseConfig)}, Layers: []oci.Descriptor{{Digest: digestFor(t, blob)}}}
+	app := map[string]string{"app/package.json": `{"scripts":{"start":"node worker.js"}}`, "app/worker.js": "tick"}
+	outside := maps.Clone(app)
+	outside["usr/lib/libvips.so"] = "so"
+
+	artifact := func(files map[string]string) string {
+		layer := tarBytes(t, files)
+		config := minimalConfigBytes(recorded, layer)
+		manifest := minimalManifestBytes(config, blob, gzipBytes(t, layer))
+		return buildLocalOCIArchive(t, map[string][]byte{
+			blobPath(digestFor(t, config)):              config,
+			blobPath(digestFor(t, blob)):                blob,
+			blobPath(digestFor(t, gzipBytes(t, layer))): gzipBytes(t, layer),
+			blobPath(digestFor(t, manifest)):            manifest,
+			"index.json":                                minimalIndexBytes(manifest),
+		})
+	}
+	handler := func(f recordedBaseFixture, builder LayerBuilder, manifest oci.Manifest) *Handler {
+		f.puller.byRef[f.oldRef] = manifest
+		f.puller.layers[manifest.Config.Digest] = baseConfig
+		return &Handler{store: f.store, oci: f.puller, builder: builder, log: slog.New(slog.DiscardHandler)}
+	}
+
+	for _, tt := range []struct {
+		name    string
+		files   map[string]string
+		release []string
+		want    string
+	}{
+		{"app only", app, nil, "app/worker.js"},
+		{"content outside the app", outside, nil, "usr/lib/libvips.so"},
+		{"release command keeps the toolchain", app, []string{"npm", "run", "migrate"}, "app/worker.js"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRecordedBaseFixture(t)
+			f.archive = artifact(tt.files)
+			builder := &layerNamesBuilder{fakeBuilder: &fakeBuilder{}, t: t}
+			dep := f.builtFrom(t, f.oldRef)
+			dep.ReleaseCommand = tt.release
+			h := handler(f, builder, baseManifest)
+			if _, err := h.localOCIAppLayer(t.Context(), f.app, dep, f.acct, nil, RuntimeNode24, nil, npmStartManifest(), rootfs.BuildInput{}); err != nil {
+				t.Fatalf("base layer was decompressed: %v", err)
+			}
+			if !slices.Contains(builder.names, tt.want) || slices.Contains(builder.names, "usr/local/bin/node") {
+				t.Fatalf("entries = %v, want %s and nothing from the base", builder.names, tt.want)
+			}
+		})
+	}
+	t.Run("function", func(t *testing.T) {
+		f := newRecordedBaseFixture(t)
+		_, _, cleanup, err := handler(f, nil, baseManifest).functionBuildArtifactForRef(t.Context(), RuntimeNode24, artifact(app), f.oldRef)
+		cleanup()
+		if err != nil {
+			t.Fatalf("base layer was decompressed: %v", err)
+		}
+	})
+	t.Run("base manifest without its layers", func(t *testing.T) {
+		f := newRecordedBaseFixture(t)
+		f.archive = artifact(app)
+		h := handler(f, &layerNamesBuilder{fakeBuilder: &fakeBuilder{}, t: t}, oci.Manifest{Config: baseManifest.Config})
+		if _, err := h.localOCIAppLayer(t.Context(), f.app, f.builtFrom(t, f.oldRef), f.acct, nil, RuntimeNode24, nil, npmStartManifest(), rootfs.BuildInput{}); err == nil {
+			t.Fatal("an unproven base layer was not verified in full")
+		}
+	})
 }
 
 func TestRecordedRunnerBase(t *testing.T) {

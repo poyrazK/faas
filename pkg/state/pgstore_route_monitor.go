@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -255,23 +256,37 @@ func pgRouteMonitorReportScope(ctx context.Context, db sqlc.DBTX, owner RoutePol
 
 // A monitor reads a single population of requests to the observed deployment.
 func pgReadRouteMonitorObservations(ctx context.Context, db sqlc.DBTX, account string, r *api.RouteMonitorReport) error {
+	_, err := pgReadRouteMonitorTraffic(ctx, db, account, r, "")
+	return err
+}
+
+// Read both deployments in one statement when a partial rollback supplies
+// a predecessor. The target still feeds the existing absolute budget report.
+func pgReadRouteMonitorTraffic(ctx context.Context, db sqlc.DBTX, account string, r *api.RouteMonitorReport, predecessor string) ([]api.RouteHealthFinding, error) {
+	return pgReadRouteMonitorTrafficInWindows(ctx, db, account, r, predecessor, routehealth.Windows(r.CheckedAt))
+}
+
+func pgReadRouteMonitorTrafficInWindows(ctx context.Context, db sqlc.DBTX, account string, r *api.RouteMonitorReport, predecessor string, windows []api.RouteHealthWindowEvidence) ([]api.RouteHealthFinding, error) {
 	health := api.RouteHealthReport{
 		AppID: r.AppID, DeploymentID: r.DeploymentID, StableDeploymentID: r.DeploymentID, CheckedAt: r.CheckedAt,
 	}
+	if predecessor != "" {
+		health.StableDeploymentID = predecessor
+	}
 	gate := api.RouteHealthGate{Routes: []api.RouteHealthRoute{}}
 	for _, f := range r.Routes {
-		gate.Routes = append(gate.Routes, api.RouteHealthRoute{Method: f.Route.Method, Path: f.Route.Path, MaxP95MS: f.Route.MaxP95MS})
-		health.Routes = append(health.Routes, api.RouteHealthFinding{Method: f.Route.Method, Path: f.Route.Path, Windows: routehealth.Windows(r.CheckedAt)})
+		gate.Routes = append(gate.Routes, api.RouteHealthRoute{Method: f.Route.Method, Path: f.Route.Path, MaxP95MS: f.Route.MaxP95MS, CheckLatency: predecessor != ""})
+		health.Routes = append(health.Routes, api.RouteHealthFinding{Method: f.Route.Method, Path: f.Route.Path, Windows: slices.Clone(windows)})
 	}
-	if err := pgRouteHealthObservations(ctx, db, account, gate, &health, false); err != nil {
-		return err
+	if err := pgRouteHealthObservationsInWindows(ctx, db, account, gate, &health, api.RouteHealthInvestigationSelection{}, windows, false); err != nil {
+		return nil, err
 	}
 	for i := range r.Routes {
 		for j, w := range health.Routes[i].Windows {
 			r.Routes[i].Windows[j].Observed = w.Candidate
 		}
 	}
-	return nil
+	return health.Routes, nil
 }
 
 func routeMonitorDeploymentBaseline(d sqlc.RouteMonitorServingDeploymentsRow) *api.RouteMonitorDeploymentBaseline {
@@ -518,6 +533,11 @@ func (s *PgStore) evaluateRouteMonitor(ctx context.Context, accountID, appID str
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
+	}
+	if r.DeploymentID != "" && (r.Status == "violated" || r.Status == "healthy" && candidateBaseline != nil) {
+		if err := s.RecordAppRollbackHealth(ctx, owner.Account.ID, owner.App.ID, r.DeploymentID, "route_monitor", r.Status == "healthy", r.CheckedAt); err != nil {
+			slog.WarnContext(ctx, "record rollback health", "app_id", appID, "err", err)
+		}
 	}
 	if err := s.updateRouteMonitorRegression(ctx, accountID, r); err != nil {
 		slog.WarnContext(ctx, "evaluate route regression shadow", "app_id", appID, "err", err)

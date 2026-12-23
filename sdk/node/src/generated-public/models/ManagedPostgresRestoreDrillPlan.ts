@@ -21,7 +21,7 @@ export type ManagedPostgresRestoreDrillPlan = {
   evaluated_at: string;
   restore_readiness?: ManagedPostgresRestoreReadiness;
   /**
-   * Proposed point inside the reported bounds when confirmed.
+   * Proposed point inside the reported bounds or the retention policy. An unknown verdict means the point still requires verification.
    */
   point_in_time?: string;
   /**
@@ -42,5 +42,9 @@ export type ManagedPostgresRestoreDrillPlan = {
    * CLI argument vector including the executable and a reusable run ID. Present for a ready plan.
    */
   command_args?: Array<string>;
+  /**
+   * Optional CLI argument vector for explicitly testing an unconfirmed restore point within the retention policy. Starting the drill uses a short-lived branch slot and standard branch billing.
+   */
+  verification_command_args?: Array<string>;
 };
 

@@ -491,9 +491,15 @@ func (c Config) SetupCommands() [][]string {
 		// drops Firecracker to the per-instance UID, so persistent tap
 		// ownership must follow that UID or TUNSETIFF fails with EPERM.
 		inNetns(tap...),
+	}
+	if c.IPv6 {
+		// Before the tap comes up (TapIPv6MAC).
+		cmds = append(cmds, inNetns("ip", "link", "set", "dev", c.Tap, "address", TapIPv6MAC))
+	}
+	cmds = append(cmds,
 		inNetns("ip", "addr", "add", TapPrefix, "dev", c.Tap),
 		inNetns("ip", "link", "set", c.Tap, "up"),
-	}
+	)
 	// Install the monetary gate before raising the peer: even ARP and IPv6
 	// autoconfiguration must fit its financed interface-byte bound.
 	if c.EgressBudgetBytes > 0 {

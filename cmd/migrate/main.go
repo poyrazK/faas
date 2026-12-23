@@ -47,7 +47,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/db"
 )
 
@@ -124,7 +127,7 @@ func run() error {
 	// advisory lock from PR-1 wraps MigrateUp; if a second box
 	// (somehow) races us with -leader and a parallel default
 	// run, the second one blocks until we finish.
-	if err := db.MigrateUp(ctx, pool); err != nil {
+	if err := migrateUpAfterLegacyRollbacks(ctx, pool, log); err != nil {
 		return err
 	}
 	after, err := db.Status(ctx, pool)
@@ -138,4 +141,36 @@ func run() error {
 		"db_version", after.DBVersion,
 		"embedded_count", len(after.EmbeddedVersions))
 	return nil
+}
+
+func migrateUpAfterLegacyRollbacks(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	err := db.MigrateUp(ctx, pool)
+	var problem *pgconn.PgError
+	if !errors.As(err, &problem) || problem.ConstraintName != "legacy_database_switch_release_pending" {
+		return err
+	}
+
+	log.Info("waiting for legacy database rollbacks before installing the release guard")
+	retry, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-retry.Done():
+			return err
+		case <-ticker.C:
+			next := db.MigrateUp(retry, pool)
+			if next == nil {
+				return nil
+			}
+			if retry.Err() != nil {
+				return err
+			}
+			if !errors.As(next, &problem) || problem.ConstraintName != "legacy_database_switch_release_pending" {
+				return next
+			}
+			err = next
+		}
+	}
 }

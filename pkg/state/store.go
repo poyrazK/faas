@@ -1648,6 +1648,8 @@ type Store interface {
 	// "non-revoked" filter matches the partial index
 	// api_keys_active_grace_idx; the query is O(1) per
 	// account in the common case. Returns 0 on a fresh account.
+	// Keys bound to an organization that owns its resources are left
+	// out: that organization's plan caps them.
 	//
 	// Issue #189 / IAM-5.
 	CountAPIKeys(ctx context.Context, accountID string) (int, error)

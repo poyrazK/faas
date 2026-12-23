@@ -11,13 +11,14 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|load-state|save-state|pdf|screenshot|extract|act|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|rules|load-state|save-state|pdf|screenshot|extract|act|profiles|recordings|proxies|captcha-channels|devices> [args]"
 	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
@@ -56,6 +57,8 @@ func cmdSandboxBrowser(args []string) int {
 		return cmdSandboxBrowserSaveState(args[1:])
 	case "respond":
 		return cmdSandboxBrowserRespond(args[1:])
+	case "rules":
+		return cmdSandboxBrowserRules(args[1:])
 	case "pdf":
 		return cmdSandboxBrowserPDF(args[1:])
 	case "screenshot":
@@ -117,9 +120,14 @@ func cmdSandboxBrowserProfiles(args []string) int {
 // browserProfileOrgArgs reads profiles' --org: the organization whose
 // profiles a command manages (ADR-20261203195815 §3), or "" for your own.
 func browserProfileOrgArgs(name string, args []string) (string, []string, bool) {
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "yes")
 	fs := newFlagSet(name, flag.ContinueOnError)
 	org := fs.String("org", "", "the organization whose browser profiles to manage")
+	// rm asks nothing; --yes is taken, as every other delete takes it, so a
+	// script that passes it does not fail.
+	if strings.HasSuffix(name, " rm") {
+		_ = fs.Bool("yes", false, "confirm without prompting (rm never prompts)")
+	}
 	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) {
 		return "", nil, false
 	}

@@ -201,7 +201,9 @@ func (s *PgStore) listProductOwnerRuns(ctx context.Context, scope ProductBilling
 	}
 	out := api.ProductOwnerRuns{Runs: []api.ProductOwnerRun{}}
 	for _, r := range rows {
-		evidence, err := productBillingPGEvidence(sqlc.ProductBillingReceiptRow{OperationID: r.OperationID, TenantID: r.TenantID, Revision: r.Revision, Feature: r.Feature, Plan: r.Plan, Currency: r.Currency, Period: r.Period, UnitPriceMillicents: r.UnitPriceMillicents, AdmittedAt: r.AdmittedAt, SucceededAt: r.SucceededAt, AdmissionEvidence: r.AdmissionEvidence, ResolvedState: r.ResolvedState, ResolvedAt: r.ResolvedAt, WaiverReason: r.WaiverReason, WaivedAt: r.WaivedAt})
+		evidence, err := productBillingPGEvidence(sqlc.ProductBillingReceiptRow{OperationID: r.OperationID, TenantID: r.TenantID, Revision: r.Revision, Feature: r.Feature, Plan: r.Plan, Currency: r.Currency, Period: r.Period, UnitPriceMillicents: r.UnitPriceMillicents, AdmittedAt: r.AdmittedAt, SucceededAt: r.SucceededAt, AdmissionEvidence: r.AdmissionEvidence, ResolvedState: r.ResolvedState, ResolvedAt: r.ResolvedAt, WaiverReason: r.WaiverReason, WaivedAt: r.WaivedAt,
+			MaxUnits: r.MaxUnits, UsageUnit: r.UsageUnit, UsageResultField: r.UsageResultField, UsagePriceMillicents: r.UsagePriceMillicents, IncludedUnits: r.IncludedUnits,
+			Units: r.Units, UnitsReported: r.UnitsReported, UnitsCapped: r.UnitsCapped, UsageAmountMillicents: r.UsageAmountMillicents})
 		if err != nil {
 			return out, err
 		}

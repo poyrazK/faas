@@ -11,7 +11,9 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.git_hub_push_actions_run import GitHubPushActionsRun
+    from ..models.git_hub_push_production import GitHubPushProduction
     from ..models.git_hub_push_release_check import GitHubPushReleaseCheck
+    from ..models.promotion_serving_verification import PromotionServingVerification
 
 
 T = TypeVar("T", bound="GitHubPushRelease")
@@ -40,6 +42,12 @@ class GitHubPushRelease:
     """Exact native deployments when the commit and branch have multiple matches."""
     http_check: GitHubPushReleaseCheck | Unset = UNSET
     """A recorded HTTP check for the deployment associated with a push."""
+    current_production: GitHubPushProduction | Unset = UNSET
+    """The exact deployment assigned 100 percent of production traffic."""
+    production_check_available: bool | Unset = UNSET
+    """Whether the selected release can be verified on the canonical public URL."""
+    production_proof: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     actions_run: GitHubPushActionsRun | Unset = UNSET
     """Details of the GitHub Actions run tied to the selected push."""
     ci_run: GitHubPushActionsRun | Unset = UNSET
@@ -90,6 +98,16 @@ class GitHubPushRelease:
         if not isinstance(self.http_check, Unset):
             http_check = self.http_check.to_dict()
 
+        current_production: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.current_production, Unset):
+            current_production = self.current_production.to_dict()
+
+        production_check_available = self.production_check_available
+
+        production_proof: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.production_proof, Unset):
+            production_proof = self.production_proof.to_dict()
+
         actions_run: dict[str, Any] | Unset = UNSET
         if not isinstance(self.actions_run, Unset):
             actions_run = self.actions_run.to_dict()
@@ -128,6 +146,12 @@ class GitHubPushRelease:
             field_dict["deployment_ids"] = deployment_ids
         if http_check is not UNSET:
             field_dict["http_check"] = http_check
+        if current_production is not UNSET:
+            field_dict["current_production"] = current_production
+        if production_check_available is not UNSET:
+            field_dict["production_check_available"] = production_check_available
+        if production_proof is not UNSET:
+            field_dict["production_proof"] = production_proof
         if actions_run is not UNSET:
             field_dict["actions_run"] = actions_run
         if ci_run is not UNSET:
@@ -138,7 +162,9 @@ class GitHubPushRelease:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.git_hub_push_actions_run import GitHubPushActionsRun
+        from ..models.git_hub_push_production import GitHubPushProduction
         from ..models.git_hub_push_release_check import GitHubPushReleaseCheck
+        from ..models.promotion_serving_verification import PromotionServingVerification
 
         d = dict(src_dict)
         app = d.pop("app")
@@ -195,6 +221,22 @@ class GitHubPushRelease:
         else:
             http_check = GitHubPushReleaseCheck.from_dict(_http_check)
 
+        _current_production = d.pop("current_production", UNSET)
+        current_production: GitHubPushProduction | Unset
+        if isinstance(_current_production, Unset):
+            current_production = UNSET
+        else:
+            current_production = GitHubPushProduction.from_dict(_current_production)
+
+        production_check_available = d.pop("production_check_available", UNSET)
+
+        _production_proof = d.pop("production_proof", UNSET)
+        production_proof: PromotionServingVerification | Unset
+        if isinstance(_production_proof, Unset):
+            production_proof = UNSET
+        else:
+            production_proof = PromotionServingVerification.from_dict(_production_proof)
+
         _actions_run = d.pop("actions_run", UNSET)
         actions_run: GitHubPushActionsRun | Unset
         if isinstance(_actions_run, Unset):
@@ -226,6 +268,9 @@ class GitHubPushRelease:
             build_status=build_status,
             deployment_ids=deployment_ids,
             http_check=http_check,
+            current_production=current_production,
+            production_check_available=production_check_available,
+            production_proof=production_proof,
             actions_run=actions_run,
             ci_run=ci_run,
         )

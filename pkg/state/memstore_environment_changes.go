@@ -37,6 +37,10 @@ func cloneEnvironmentChange(c EnvironmentChange) EnvironmentChange {
 		t := *c.DecidedAt
 		c.DecidedAt = &t
 	}
+	if c.AppliedAt != nil {
+		t := *c.AppliedAt
+		c.AppliedAt = &t
+	}
 	return c
 }
 

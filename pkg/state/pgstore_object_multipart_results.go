@@ -12,6 +12,7 @@ import (
 )
 
 var _ ObjectMultipartCompletionStore = (*PgStore)(nil)
+var _ ObjectMultipartRepairGuardStore = (*PgStore)(nil)
 var _ OwnedMultipartCompletionReservationStore = (*PgStore)(nil)
 
 func (s *PgStore) lockObjectMultipartResult(ctx context.Context, u ObjectMultipartUpload) (pgx.Tx, ObjectMultipartUpload, error) {
@@ -44,12 +45,48 @@ func (s *PgStore) lockObjectMultipartResult(ctx context.Context, u ObjectMultipa
 }
 
 func (s *PgStore) DispatchObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload) error {
+	return s.dispatchObjectMultipartCompletion(ctx, u, nil)
+}
+
+func (s *PgStore) ObjectMultipartRepairGuard(ctx context.Context, u ObjectMultipartUpload) (*ObjectMultipartRepairGuard, error) {
+	row, err := sqlc.New().ReadObjectMultipartRepairGuard(ctx, s.pool, sqlc.ReadObjectMultipartRepairGuardParams{
+		UploadID: mustPgUUID(u.ID), Token: u.LeaseToken, KeyHash: objectKeyHash(u.Key),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if !row.OwnsKey {
+		return nil, ErrConflict
+	}
+	return &ObjectMultipartRepairGuard{ExpectedNativeVersionID: row.ExpectedNativeVersionID}, nil
+}
+
+func (s *PgStore) DispatchVerifiedObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, guard ObjectMultipartRepairGuard) error {
+	return s.dispatchObjectMultipartCompletion(ctx, u, &guard)
+}
+
+func (s *PgStore) dispatchObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, guard *ObjectMultipartRepairGuard) error {
 	tx, old, err := s.lockObjectMultipartResult(ctx, u)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	q := sqlc.New()
+	if guard != nil {
+		n, err := q.VerifyObjectMultipartRepairGuard(ctx, tx, sqlc.VerifyObjectMultipartRepairGuardParams{
+			UploadID: mustPgUUID(u.ID), Token: u.LeaseToken, KeyHash: objectKeyHash(u.Key),
+			ExpectedNativeVersionID: guard.ExpectedNativeVersionID,
+		})
+		if err != nil {
+			return mapErr(err)
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+	}
 	hold, err := q.ObjectMultipartCompletionHold(ctx, tx, mustPgUUID(u.ID))
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return mapErr(err)

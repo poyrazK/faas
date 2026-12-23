@@ -20,17 +20,20 @@ func (b *PostgresBackend) ReserveAIBatch(ctx context.Context, batch AIBatch) err
 	if err != nil {
 		return fmt.Errorf("%w: batch integration id must be a UUID", ErrInvalidIntegration)
 	}
-	var bindingApp *uuid.UUID
+	var bindingApp, customer *uuid.UUID
 	if parsed, err := uuid.Parse(batch.BindingAppID); err == nil {
 		bindingApp = &parsed
+	}
+	if parsed, err := uuid.Parse(batch.PlatformTenantID); err == nil {
+		customer = &parsed
 	}
 	_, err = b.pool.Exec(ctx, `
 		INSERT INTO outbound_ai_batches
 		    (id, integration_id, account_id, caller, binding_app_id, provider, request_path, request_query, model,
-		     requests, reserved_tokens, reserved_cost_millicents)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		     requests, reserved_tokens, reserved_cost_millicents, platform_tenant_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		id, integrationID, batch.AccountID, batch.Caller, bindingApp, batch.Provider, batch.Path, batch.RawQuery,
-		batch.Model, batch.Requests, batch.ReservedTokens, batch.ReservedCostMillicents)
+		batch.Model, batch.Requests, batch.ReservedTokens, batch.ReservedCostMillicents, customer)
 	return err
 }
 
@@ -77,7 +80,7 @@ func (b *PostgresBackend) ClaimAIBatches(ctx context.Context, limit int) ([]AIBa
 		RETURNING batch.id::text, batch.integration_id::text, batch.account_id::text, batch.caller,
 		          COALESCE(batch.binding_app_id::text, ''), batch.provider, batch.provider_batch_id, batch.request_path,
 		          batch.request_query, batch.model, batch.requests, batch.reserved_tokens, batch.reserved_cost_millicents,
-		          batch.created_at`, limit, api.OutboundAIBatchPollIntervalSeconds)
+		          batch.created_at, COALESCE(batch.platform_tenant_id::text, '')`, limit, api.OutboundAIBatchPollIntervalSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +90,7 @@ func (b *PostgresBackend) ClaimAIBatches(ctx context.Context, limit int) ([]AIBa
 		var batch AIBatch
 		if err := rows.Scan(&batch.ID, &batch.IntegrationID, &batch.AccountID, &batch.Caller, &batch.BindingAppID, &batch.Provider,
 			&batch.ProviderBatchID, &batch.Path, &batch.RawQuery, &batch.Model, &batch.Requests, &batch.ReservedTokens,
-			&batch.ReservedCostMillicents, &batch.CreatedAt); err != nil {
+			&batch.ReservedCostMillicents, &batch.CreatedAt, &batch.PlatformTenantID); err != nil {
 			return nil, err
 		}
 		batches = append(batches, batch)

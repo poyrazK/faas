@@ -213,6 +213,7 @@ func Run(t *testing.T, open Open) {
 		{"apps_with_live_deployments_are_scoped_and_filter_non_live", testAppsWithLiveDeployment},
 		{"deployment_revisions_are_monotonic_and_addressable", testDeploymentRevisions},
 		{"operator_deployment_listing_is_scoped_and_bounded", testOperatorDeploymentListing},
+		{"deployment_failures_are_explained", testDeploymentFailuresAreExplained},
 		{"deployment_outcomes_exclude_customer_caused_failures", testDeploymentOutcomesExcludeCustomerCausedFailures},
 		{"deployment_outcomes_attribute_app_answers_and_retries", testDeploymentOutcomesAttributeAppAnswersAndRetries},
 		{"deployment_served_before_tracks_traffic", testDeploymentServedBefore},
@@ -2990,8 +2991,15 @@ func testExecutionIntentLifecycle(t *testing.T, fx *Fixture) {
 	if err := fx.Store.RenewExecutionLease(fx.Ctx, created.ID, *claim.LeaseToken, base.Add(20*time.Millisecond), time.Second); err != nil {
 		t.Fatalf("RenewExecutionLease: %v", err)
 	}
-	if _, err := fx.Store.MarkExecutionRunning(fx.Ctx, created.ID, *claim.LeaseToken, base.Add(30*time.Millisecond)); err != nil {
-		t.Fatalf("MarkExecutionRunning: %v", err)
+	if _, err := fx.Store.MarkExecutionRunning(fx.Ctx, created.ID, "00000000-0000-4000-8000-000000000000", base.Add(30*time.Millisecond)); !errors.Is(err, state.ErrExecutionLeaseLost) {
+		t.Fatalf("MarkExecutionRunning with another lease = %v, want ErrExecutionLeaseLost", err)
+	}
+	if _, err := fx.Store.MarkExecutionRunningVia(fx.Ctx, created.ID, *claim.LeaseToken, "warm", base.Add(30*time.Millisecond)); !errors.Is(err, state.ErrExecutionInvalid) {
+		t.Fatalf("MarkExecutionRunningVia with an unknown start path = %v, want ErrExecutionInvalid", err)
+	}
+	running, err := fx.Store.MarkExecutionRunningVia(fx.Ctx, created.ID, *claim.LeaseToken, api.ExecutionStartPathTemplate, base.Add(30*time.Millisecond))
+	if err != nil || running.StartPath != api.ExecutionStartPathTemplate {
+		t.Fatalf("MarkExecutionRunningVia = %#v, %v", running, err)
 	}
 	cancelRequested, err := fx.Store.RequestExecutionCancellation(fx.Ctx, fx.Account.ID, created.ID, base.Add(40*time.Millisecond))
 	if err != nil || cancelRequested.Status != api.ExecutionStatusRunning || cancelRequested.CancelRequested == nil {
@@ -3001,7 +3009,7 @@ func testExecutionIntentLifecycle(t *testing.T, fx *Fixture) {
 		ID: created.ID, LeaseToken: *claim.LeaseToken, Status: api.ExecutionStatusCancelled,
 		FinishedAt: base.Add(50 * time.Millisecond),
 	})
-	if err != nil || completed.Status != api.ExecutionStatusCancelled || completed.FinishedAt == nil {
+	if err != nil || completed.Status != api.ExecutionStatusCancelled || completed.FinishedAt == nil || completed.StartPath != api.ExecutionStartPathTemplate {
 		t.Fatalf("CompleteExecution = %#v, %v", completed, err)
 	}
 

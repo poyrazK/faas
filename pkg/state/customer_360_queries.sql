@@ -52,8 +52,10 @@ LIMIT sqlc.arg(row_limit);
 
 -- name: Customer360TenantUsage :many
 -- The tenant's usage per app over the window.
+-- compute_ms counts unbilled requests' execution time too
+-- (ADR-20261209093623 amendment 1); billing reads compute_ms alone.
 SELECT app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
 FROM platform_tenant_usage_minutes
 WHERE account_id = sqlc.arg(account_id) AND platform_tenant_id = sqlc.arg(tenant_id)
   AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
@@ -63,7 +65,7 @@ ORDER BY app_id;
 -- name: Customer360AccountUsage :many
 -- Every tenant's usage per app over the window, for the ranked list.
 SELECT platform_tenant_id, app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms
 FROM platform_tenant_usage_minutes
 WHERE account_id = sqlc.arg(account_id)
   AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
@@ -98,18 +100,21 @@ GROUP BY e.verified_platform_tenant_id;
 
 -- name: Customer360ActivityEvents :many
 -- The tenant's platform_tenant.* and product.customer.* audit records in a
--- window, newest first (slice 1c). Only the kind, time and the IDs and plan
--- or status the record names are read, never its actor.
-SELECT a.id, a.kind, a.received_at,
-       COALESCE(a.data->>'app_id', '')::text AS app_id,
-       COALESCE(a.data->>'plan', '')::text AS plan,
-       COALESCE(a.data->>'status', '')::text AS status
-FROM audit_log a
-WHERE a.account_id = sqlc.arg(account_id)
-  AND a.received_at >= sqlc.arg(since) AND a.received_at < sqlc.arg(until)
-  AND (a.kind LIKE 'platform\_tenant.%' OR a.kind LIKE 'product.customer.%')
-  AND a.data->>'tenant_id' = sqlc.arg(tenant_id)::text
-ORDER BY a.received_at DESC, a.id
+-- window, newest first (slice 1c). apid writes them to events with the
+-- account as subject; audit_log only receives operator actions. The kind
+-- ranges use events_subject_kind_c_at_id_idx. Only the kind, time and the
+-- IDs and plan or status the record names are read, never its actor.
+SELECT e.id::text AS id, e.kind, e.at,
+       COALESCE(e.data->>'app_id', '')::text AS app_id,
+       COALESCE(e.data->>'plan', '')::text AS plan,
+       COALESCE(e.data->>'status', '')::text AS status
+FROM events e
+WHERE e.subject = sqlc.arg(account_id)
+  AND ((e.kind COLLATE "C" >= 'platform_tenant.' AND e.kind COLLATE "C" < 'platform_tenant/')
+    OR (e.kind COLLATE "C" >= 'product.customer.' AND e.kind COLLATE "C" < 'product.customer/'))
+  AND e.at >= sqlc.arg(since) AND e.at < sqlc.arg(until)
+  AND e.data->>'tenant_id' = sqlc.arg(tenant_id)::text
+ORDER BY e.at DESC, e.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: Customer360SLOEpisodes :many
@@ -123,3 +128,28 @@ WHERE e.account_id = sqlc.arg(account_id) AND e.app_id = ANY(sqlc.arg(app_ids)::
        OR (e.resolved_at >= sqlc.arg(since) AND e.resolved_at < sqlc.arg(until)))
 ORDER BY GREATEST(e.opened_at, COALESCE(e.resolved_at, e.opened_at)) DESC, e.id
 LIMIT sqlc.arg(row_limit);
+
+-- name: Customer360TenantAIUsage :many
+-- The tenant's AI gateway usage per integration and calling app over the
+-- window (ADR-20261212122309); an external caller has no app.
+SELECT u.integration_id, COALESCE(i.name, '')::text AS integration_name, u.app_id,
+       sum(u.requests)::bigint AS requests, sum(u.error_requests)::bigint AS error_requests,
+       sum(u.input_tokens)::bigint AS input_tokens, sum(u.output_tokens)::bigint AS output_tokens,
+       sum(u.cached_input_tokens)::bigint AS cached_input_tokens, sum(u.cache_write_tokens)::bigint AS cache_write_tokens,
+       sum(u.cost_millicents)::bigint AS cost_millicents
+FROM platform_tenant_ai_usage_minutes u
+LEFT JOIN outbound_integrations i ON i.id = u.integration_id AND i.account_id = u.account_id
+WHERE u.account_id = sqlc.arg(account_id) AND u.platform_tenant_id = sqlc.arg(tenant_id)
+  AND u.window_start >= sqlc.arg(since) AND u.window_start < sqlc.arg(until)
+GROUP BY u.integration_id, i.name, u.app_id
+ORDER BY sum(u.cost_millicents) DESC, u.integration_id, u.app_id NULLS FIRST;
+
+-- name: Customer360AccountAIUsage :many
+-- Every tenant's AI gateway tokens and cost over the window, for the
+-- ranked list.
+SELECT platform_tenant_id, sum(input_tokens + output_tokens)::bigint AS tokens,
+       sum(cost_millicents)::bigint AS cost_millicents
+FROM platform_tenant_ai_usage_minutes
+WHERE account_id = sqlc.arg(account_id)
+  AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
+GROUP BY platform_tenant_id;

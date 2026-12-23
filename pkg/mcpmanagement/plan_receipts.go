@@ -9,33 +9,34 @@ import (
 )
 
 type planLookupArgs struct {
-	PlanID string `json:"plan_id" jsonschema:"Plan ID previously returned by this connection"`
+	PlanID string `json:"plan_id" jsonschema:"From this connection"`
 }
 
 type planListArgs struct {
-	Limit  int `json:"limit,omitempty" jsonschema:"1 to 100; default 20"`
-	Offset int `json:"offset,omitempty" jsonschema:"Non-negative offset; preserve next_offset"`
+	Limit  int `json:"limit,omitempty" jsonschema:"1–100 (default 20)"`
+	Offset int `json:"offset,omitempty" jsonschema:"Reuse next_offset (≥0)"`
 }
 
 type planReceipt struct {
-	SchemaVersion int           `json:"schema_version"`
-	PlanID        string        `json:"plan_id"`
-	App           string        `json:"app,omitempty"`
-	Project       string        `json:"project,omitempty"`
-	Action        string        `json:"action"`
-	Scope         string        `json:"scope"`
-	Status        string        `json:"status"`
-	ExpiresAt     time.Time     `json:"expires_at"`
-	Result        any           `json:"result,omitempty"`
-	Problem       *ToolError    `json:"problem,omitempty"`
-	Recovery      Recovery      `json:"recovery"`
-	Verification  *Verification `json:"verification,omitempty"`
+	ReleaseComparison *releaseComparison `json:"release_comparison,omitempty"`
+	SchemaVersion     int                `json:"schema_version"`
+	PlanID            string             `json:"plan_id"`
+	App               string             `json:"app,omitempty"`
+	Project           string             `json:"project,omitempty"`
+	Action            string             `json:"action"`
+	Scope             string             `json:"scope"`
+	Status            string             `json:"status"`
+	ExpiresAt         time.Time          `json:"expires_at"`
+	Result            any                `json:"result,omitempty"`
+	Problem           *ToolError         `json:"problem,omitempty"`
+	Recovery          Recovery           `json:"recovery"`
+	Verification      *Verification      `json:"verification,omitempty"`
 }
 
 func registerPlanReceipts(s *mcp.Server, m *management) {
-	register(s, m, "gregale_verify_plan", "Passively verify an applied plan's exact restart or deployment. Reuse plan_id across reconnects.", m.verifyPlan)
-	register(s, m, "gregale_get_plan", "Read a plan's status and receipt without repeating its action.", m.getPlan)
-	register(s, m, "gregale_list_plans", "List this connection's unexpired plans, newest expiration first.", m.listPlans)
+	register(s, m, "gregale_verify_plan", "Check plan_id. verification.placement shows staging. See release_comparison for promotion guidance.", m.verifyPlan)
+	register(s, m, "gregale_get_plan", "Read saved plan status and cached results.", m.getPlan)
+	register(s, m, "gregale_list_plans", "List unexpired plans by descending expiry.", m.listPlans)
 }
 
 // Caller holds m.mu when the receipt is read from a live plan.

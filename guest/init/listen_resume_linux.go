@@ -445,7 +445,8 @@ func handleResumeConnWithExtension(f *os.File, log *slog.Logger, onResume func()
 	timings.ReseedSlowestUs, timings.ReseedSlowestRuntime = stats.Slowest.Microseconds(), stats.SlowestRuntime
 	// ADR-20261109140000: report, never refuse, interpreter processes the
 	// barrier could not reach.
-	if n, runtimes := unregisteredRuntimeProcesses(); n > 0 {
+	coverage := resumeReseedCoverage()
+	if n, runtimes := coverage.unregistered, coverage.runtimes; n > 0 {
 		timings.ReseedUnregistered, timings.ReseedUnregisteredRuntimes = n, strings.Join(runtimes, ",")
 		// The line lands in the customer's logs on every wake; it named no
 		// remedy (prod hunt 2026-11-21, a plain Go net/http app).
@@ -454,7 +455,7 @@ func handleResumeConnWithExtension(f *os.File, log *slog.Logger, onResume func()
 	}
 	// ADR-20261110170000: Go ID libraries keep per-process random state that
 	// nothing outside the program can reset.
-	if libs := goIDLibraryModules("/proc", os.Getpid()); len(libs) > 0 {
+	if libs := coverage.goIDModules; len(libs) > 0 {
 		log.Warn("restore: Go ID libraries in this app may generate the same IDs in instances restored from one snapshot",
 			"modules", strings.Join(libs, ","), "docs", reseedDocsURL)
 	}

@@ -5,10 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -16,15 +13,8 @@ import (
 
 const sourceObjectPrefix = "sources/"
 
-// SourceGCSweepOnce removes source handoff objects that are older than maxAge.
-// A source object remains protected while its build is queued or running. A
-// missing build row is treated as an orphan only after the UUIDv7 age check,
-// which prevents an apid crash between the upload and CreateBuildWithID from
-// leaking the object forever.
-//
-// Source IDs are minted as UUIDv7 by apidsource. Unknown key shapes and older
-// non-v7 keys are left alone so a cleanup pass cannot make a destructive guess
-// about an object whose creation time is not encoded in its name.
+// SourceGCSweepOnce removes expired source handoffs when their builds finish
+// or the recovery window passes without a build.
 func SourceGCSweepOnce(ctx context.Context, backend storage.StorageBackend, store state.Store, maxAge time.Duration, now time.Time, log *slog.Logger) (int, error) {
 	if backend == nil {
 		return 0, nil
@@ -51,28 +41,16 @@ func SourceGCSweepOnce(ctx context.Context, backend storage.StorageBackend, stor
 		return 0, fmt.Errorf("builderd: source gc: list: %w", err)
 	}
 
-	cutoff := now.Add(-maxAge)
 	var candidates []string
 	for _, key := range keys {
-		buildID, createdAt, ok := sourceObjectBuild(key)
-		if !ok || createdAt.After(cutoff) {
-			continue
+		collectible, err := state.SourceArchiveCollectible(ctx, store, key, now, maxAge)
+		if err != nil {
+			// Do not delete anything from a pass that could not check references.
+			return 0, fmt.Errorf("builderd: source gc: lookup source %s: %w", key, err)
 		}
-		build, err := store.BuildByID(ctx, buildID)
-		if err == nil {
-			switch build.Status {
-			case state.BuildQueued, state.BuildRunning:
-				continue
-			default:
-				// Terminal rows are eligible once the source object has
-				// crossed the retention boundary.
-			}
-		} else if !errors.Is(err, state.ErrNotFound) {
-			// Do not delete anything from a pass that cannot reliably
-			// distinguish an orphan from a live build.
-			return 0, fmt.Errorf("builderd: source gc: lookup build %s: %w", buildID, err)
+		if collectible {
+			candidates = append(candidates, key)
 		}
-		candidates = append(candidates, key)
 	}
 
 	var deleteErrs []error
@@ -83,7 +61,7 @@ func SourceGCSweepOnce(ctx context.Context, backend storage.StorageBackend, stor
 			continue
 		}
 		deleted++
-		log.Info("builderd: removed expired source archive", "key", key, "cutoff", cutoff.Format(time.RFC3339))
+		log.Info("builderd: removed expired source archive", "key", key, "cutoff", now.Add(-maxAge).Format(time.RFC3339))
 	}
 	if len(deleteErrs) != 0 {
 		return deleted, fmt.Errorf("builderd: source gc: delete: %w", errors.Join(deleteErrs...))
@@ -114,17 +92,4 @@ func SourceGCSweepLoop(ctx context.Context, backend storage.StorageBackend, stor
 			log.Warn("builderd: source gc sweep", "err", err, "deleted", n)
 		}
 	}
-}
-
-func sourceObjectBuild(key string) (string, time.Time, bool) {
-	if !strings.HasPrefix(key, sourceObjectPrefix) || !strings.HasSuffix(key, ".tar.gz") {
-		return "", time.Time{}, false
-	}
-	idText := strings.TrimSuffix(strings.TrimPrefix(key, sourceObjectPrefix), ".tar.gz")
-	u, err := uuid.Parse(idText)
-	if err != nil || u.Version() != 7 {
-		return "", time.Time{}, false
-	}
-	sec, nsec := u.Time().UnixTime()
-	return idText, time.Unix(sec, nsec), true
 }

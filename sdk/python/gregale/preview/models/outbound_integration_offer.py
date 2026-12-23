@@ -95,6 +95,12 @@ class OutboundIntegrationOffer:
     """UTC-day input plus output token limit for each end user named by X-Gregale-AI-User."""
     ai_user_daily_cost_limit_millicents: int | None | Unset = UNSET
     """UTC-day cost limit for each end user named by X-Gregale-AI-User."""
+    ai_customer_daily_token_limit: int | None | Unset = UNSET
+    """UTC-day input plus output token limit for each customer named by X-Gregale-AI-Customer, unless the customer
+    has its own. Absent when unlimited."""
+    ai_customer_daily_cost_limit_millicents: int | None | Unset = UNSET
+    """UTC-day cost limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent
+    when unlimited."""
     ai_online_evaluation: OutboundAIOnlineEvaluation | Unset = UNSET
     """Score sample_percent of answered app calls from 1 to 5 with judge_model through judge_integration_id, one of
     the account's AI integrations, metered under the caller evaluation."""
@@ -186,6 +192,18 @@ class OutboundIntegrationOffer:
         else:
             ai_user_daily_cost_limit_millicents = self.ai_user_daily_cost_limit_millicents
 
+        ai_customer_daily_token_limit: int | None | Unset
+        if isinstance(self.ai_customer_daily_token_limit, Unset):
+            ai_customer_daily_token_limit = UNSET
+        else:
+            ai_customer_daily_token_limit = self.ai_customer_daily_token_limit
+
+        ai_customer_daily_cost_limit_millicents: int | None | Unset
+        if isinstance(self.ai_customer_daily_cost_limit_millicents, Unset):
+            ai_customer_daily_cost_limit_millicents = UNSET
+        else:
+            ai_customer_daily_cost_limit_millicents = self.ai_customer_daily_cost_limit_millicents
+
         ai_online_evaluation: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ai_online_evaluation, Unset):
             ai_online_evaluation = self.ai_online_evaluation.to_dict()
@@ -242,6 +260,10 @@ class OutboundIntegrationOffer:
             field_dict["ai_user_daily_token_limit"] = ai_user_daily_token_limit
         if ai_user_daily_cost_limit_millicents is not UNSET:
             field_dict["ai_user_daily_cost_limit_millicents"] = ai_user_daily_cost_limit_millicents
+        if ai_customer_daily_token_limit is not UNSET:
+            field_dict["ai_customer_daily_token_limit"] = ai_customer_daily_token_limit
+        if ai_customer_daily_cost_limit_millicents is not UNSET:
+            field_dict["ai_customer_daily_cost_limit_millicents"] = ai_customer_daily_cost_limit_millicents
         if ai_online_evaluation is not UNSET:
             field_dict["ai_online_evaluation"] = ai_online_evaluation
         if ai_quality_alerts is not UNSET:
@@ -374,6 +396,28 @@ class OutboundIntegrationOffer:
             d.pop("ai_user_daily_cost_limit_millicents", UNSET)
         )
 
+        def _parse_ai_customer_daily_token_limit(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        ai_customer_daily_token_limit = _parse_ai_customer_daily_token_limit(
+            d.pop("ai_customer_daily_token_limit", UNSET)
+        )
+
+        def _parse_ai_customer_daily_cost_limit_millicents(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        ai_customer_daily_cost_limit_millicents = _parse_ai_customer_daily_cost_limit_millicents(
+            d.pop("ai_customer_daily_cost_limit_millicents", UNSET)
+        )
+
         _ai_online_evaluation = d.pop("ai_online_evaluation", UNSET)
         ai_online_evaluation: OutboundAIOnlineEvaluation | Unset
         if isinstance(_ai_online_evaluation, Unset):
@@ -412,6 +456,8 @@ class OutboundIntegrationOffer:
             ai_trace_max_repeated_tool_calls=ai_trace_max_repeated_tool_calls,
             ai_user_daily_token_limit=ai_user_daily_token_limit,
             ai_user_daily_cost_limit_millicents=ai_user_daily_cost_limit_millicents,
+            ai_customer_daily_token_limit=ai_customer_daily_token_limit,
+            ai_customer_daily_cost_limit_millicents=ai_customer_daily_cost_limit_millicents,
             ai_online_evaluation=ai_online_evaluation,
             ai_quality_alerts=ai_quality_alerts,
         )

@@ -70,6 +70,9 @@ type Result struct {
 	Policies int
 	Grants   int
 	Users    int
+	// AnonymousReads are the moved api tables an anonymous client could
+	// read on the source (AnonymousReadTables).
+	AnonymousReads []string
 }
 
 // Move copies the source into target in one transaction: on any error the
@@ -138,7 +141,8 @@ func Move(ctx context.Context, source, target *pgx.Conn, opts Options) (*Result,
 	if _, err := ttx.Exec(ctx, schema.PostData); err != nil {
 		return nil, fmt.Errorf("add indexes, constraints and triggers on Gregale: %w", err)
 	}
-	if res.Policies, err = applyPolicies(ctx, ttx, inv); err != nil {
+	var anonymous []Policy
+	if res.Policies, anonymous, err = applyPolicies(ctx, ttx, inv); err != nil {
 		return nil, err
 	}
 	if slices.Contains(inv.Schemas, "public") {
@@ -162,6 +166,7 @@ func Move(ctx context.Context, source, target *pgx.Conn, opts Options) (*Result,
 		}
 		return nil, fmt.Errorf("commit the move: %w", err)
 	}
+	res.AnonymousReads = AnonymousReadTables(anonymous, inv.Tables)
 	res.State = &State{Version: 1, Kind: opts.Kind, CopiedAt: time.Now().UTC(), Tables: inv.Tables, Sequences: inv.Sequences, Problems: inv.Problems}
 	return res, nil
 }
@@ -244,9 +249,11 @@ func needsShim(policies []Policy) bool {
 }
 
 // applyPolicies translates each policy; one that fails to apply (it reads a
-// table the move did not copy, say) is reported, not fatal.
-func applyPolicies(ctx context.Context, tx pgx.Tx, inv *Inventory) (int, error) {
+// table the move did not copy, say) is reported, not fatal. It returns the
+// applied policies too.
+func applyPolicies(ctx context.Context, tx pgx.Tx, inv *Inventory) (int, []Policy, error) {
 	applied := 0
+	var done []Policy
 	for _, p := range inv.Policies {
 		sql, problem := TranslatePolicy(p, inv.Kind)
 		if problem != nil {
@@ -258,9 +265,10 @@ func applyPolicies(ctx context.Context, tx pgx.Tx, inv *Inventory) (int, error) 
 			continue
 		}
 		applied++
+		done = append(done, p)
 	}
 	if inv.Kind != Supabase {
-		return applied, nil
+		return applied, done, nil
 	}
 	for _, t := range inv.Tables {
 		if !t.RLS {
@@ -270,7 +278,34 @@ func applyPolicies(ctx context.Context, tx pgx.Tx, inv *Inventory) (int, error) 
 			inv.problem(t.String(), "service_role policy did not apply: "+pgMessage(err))
 		}
 	}
-	return applied, nil
+	return applied, done, nil
+}
+
+// AnonymousReadTables names, as api.TABLE, the moved tables an anonymous
+// client could read on the source: row-level security on and a permissive
+// SELECT or ALL policy for anon or PUBLIC among policies. The Data API serves
+// a request without a token only for relations on its public-read allowlist,
+// so the move puts these there and the policies still decide the rows. A
+// table outside public (so outside api) is left out: the Data API serves api.
+func AnonymousReadTables(policies []Policy, tables []Table) []string {
+	rls := map[string]bool{}
+	for _, t := range tables {
+		rls[t.String()] = t.RLS
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range policies {
+		name := TargetSchema(p.Schema) + "." + p.Table
+		if seen[name] || !p.Permissive || (p.Command != "SELECT" && p.Command != "ALL") || TargetSchema(p.Schema) != "api" || !rls[p.Schema+"."+p.Table] {
+			continue
+		}
+		if slices.Contains(p.Roles, "anon") || slices.Contains(p.Roles, "public") {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func savepoint(ctx context.Context, tx pgx.Tx, sql string) error {

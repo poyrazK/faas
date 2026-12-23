@@ -107,7 +107,7 @@ func TestRehearsalNetworkLegacyWakeRestoreAndFallbackKeepGuard(t *testing.T) {
 			if !found {
 				t.Fatal("guest started without containment hook")
 			}
-			if _, reusable := m.preparedPolicy(WakeRequest{Plan: api.PlanHobby, RehearsalRunID: rehearsalNetworkTestRun}); reusable {
+			if _, reusable := m.preparedPolicy(context.Background(), WakeRequest{Plan: api.PlanHobby, RehearsalRunID: rehearsalNetworkTestRun}); reusable {
 				t.Fatal("unguarded prepared namespace can be reused")
 			}
 		})

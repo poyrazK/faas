@@ -31,7 +31,7 @@ func TestWatchInvalidations_FailedSubscribeLeavesReadinessClosed(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchInvalidations(t.Context(), nil, &fakeInvalidator{}, log, subscribed)
+		watchInvalidations(t.Context(), nil, &fakeInvalidator{}, log, subscribed, "", nil)
 	}()
 
 	select {
@@ -56,7 +56,7 @@ func TestWatchInvalidations_NilReadinessChannelIsTolerated(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchInvalidations(t.Context(), nil, &fakeInvalidator{}, log, nil)
+		watchInvalidations(t.Context(), nil, &fakeInvalidator{}, log, nil, "", nil)
 	}()
 
 	select {

@@ -838,7 +838,7 @@ func testProjectRollbackLiveTraffic(t *testing.T, scenario string) {
 		}
 		if result.UndoOperationID == "" || result.AutoUndo == nil || result.AutoUndo.Status != api.ProjectRollbackAutoUndoStarted ||
 			!result.AutoUndo.MatchesLiveTrafficFailure(result.Steps[0]) {
-			t.Fatalf("the persisted breach did not start automatic undo: %+v", result)
+			t.Fatalf("the persisted breach did not start automatic undo: decision %+v, operation %+v", result.AutoUndo, result)
 		}
 		undoPath := path + "/" + result.UndoOperationID
 		undo := readProjectRollbackAPI(t, e, http.MethodGet, undoPath, nil, http.StatusOK)
@@ -1130,7 +1130,7 @@ func TestProjectRollbackAutomaticUndoResumesAfterWorkerRestart(t *testing.T) {
 				return
 			}
 			if result.UndoOperationID == "" || result.AutoUndo.Status != api.ProjectRollbackAutoUndoStarted {
-				t.Fatalf("auto undo was not linked on restart: %+v", result)
+				t.Fatalf("auto undo was not linked on restart: decision %+v, operation %+v", result.AutoUndo, result)
 			}
 			undo := readProjectRollbackAPI(t, e, http.MethodGet, path+"/"+result.UndoOperationID, nil, http.StatusOK)
 			if undo.UndoOf != op.ID || len(undo.Steps) != 1 || undo.Steps[0].CurrentID != targets[0].ID ||

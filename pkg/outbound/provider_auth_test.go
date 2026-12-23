@@ -108,6 +108,34 @@ func TestApplyProviderCredentialHeaderStyles(t *testing.T) {
 	}
 }
 
+func TestApplyProviderCredentialAnthropicVersion(t *testing.T) {
+	h := &Handler{}
+	for _, tc := range []struct {
+		name, sent, want string
+	}{
+		{"caller sent none", "", anthropicAPIVersion},
+		{"caller's version kept", "2099-01-01", "2099-01-01"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil)
+		if tc.sent != "" {
+			req.Header.Set("Anthropic-Version", tc.sent)
+		}
+		if err := h.applyProviderCredential(context.Background(), req, Integration{AIProvider: api.OutboundAIProviderAnthropic}, "sk-ant", nil); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := req.Header.Get("Anthropic-Version"); got != tc.want {
+			t.Errorf("%s: anthropic-version = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/chat/completions", nil)
+	if err := h.applyProviderCredential(context.Background(), req, Integration{AIProvider: api.OutboundAIProviderOpenAI}, "Bearer sk", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get("Anthropic-Version"); got != "" {
+		t.Errorf("openai request got anthropic-version %q", got)
+	}
+}
+
 func TestVertexServiceAccountAssertion(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

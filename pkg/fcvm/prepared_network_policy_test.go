@@ -43,8 +43,8 @@ func TestPreparedNetworkAlternatingPoliciesRetainClaimableSpares(t *testing.T) {
 
 func TestPreparedNetworkAlternatingPlansKeepExactConnectionPolicy(t *testing.T) {
 	m, p := testPreparedPool(t, 2)
-	free, _ := m.preparedPolicy(WakeRequest{Plan: "free", EgressMbit: 100})
-	scale, _ := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: 100})
+	free, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "free", EgressMbit: 100})
+	scale, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: 100})
 	if free == scale {
 		t.Fatal("fixture must differ in plan connection policy despite equal egress rate")
 	}
@@ -126,8 +126,8 @@ func (r *observeDuringPreparedSetupRunner) Run(ctx context.Context, argv []strin
 
 func TestPreparedNetworkPolicyChangeDuringSetupKeepsCompletedSpare(t *testing.T) {
 	m, p := testPreparedPool(t, 2)
-	a, _ := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: 100})
-	b, _ := m.preparedPolicy(WakeRequest{Plan: "scale", EgressMbit: 250})
+	a, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: 100})
+	b, _ := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", EgressMbit: 250})
 	m.run = &observeDuringPreparedSetupRunner{Runner: m.run, observe: func() { p.observe(b) }}
 	p.observe(a)
 	p.fill()

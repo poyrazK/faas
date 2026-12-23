@@ -11,6 +11,14 @@ const (
 	ProductTrialFellBack     = "trial_fell_back"
 )
 
+// API key notification kinds (ADR-20261216185411), shown only to members who
+// can manage keys, 7 days and 1 day before a key that has no replacement
+// expires.
+const (
+	ProductKeyExpiresSoon     = "key_expires_soon"
+	ProductKeyExpiresTomorrow = "key_expires_tomorrow"
+)
+
 // Notifications project current retained sources; read state is workspace-shared.
 type ProductNotification struct {
 	ID          string    `json:"id"`

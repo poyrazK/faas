@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review MCP actions · Gregale</title>
+<style>
+body{font:16px/1.5 system-ui;color:#1a283a;background:#f6f8fa;margin:0}
+main{max-width:48rem;margin:4vh auto;padding:1.5rem}a{color:#075fa4}
+section{background:white;padding:1.4rem;border:1px solid #d3dce5;border-radius:12px;overflow-wrap:anywhere}
+article+article{border-top:1px solid #d3dce5;margin-top:1.2rem;padding-top:1.2rem}
+pre,code{font:14px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{padding:1rem;background:#f2f5f8;border-radius:6px}button{font:inherit;font-weight:600;border-radius:6px;padding:.55rem 1rem;margin-right:.6rem;border:1px solid #a6b6c8;background:white;cursor:pointer}
+button[value=approve]{background:#114c83;color:white}small{color:#415773}
+</style></head>
+<body><main><strong>Gregale / Hosted agents</strong>
+{{if .ID}}<h1>Review an MCP action</h1><section>
+<strong>{{.App}}</strong> requested <code>{{.Tool}}</code>
+<p>Action <code>{{.ID}}</code> is <strong>{{.Status}}</strong>.</p>
+{{if .CSRF}}<p>Approval sends one call with these exact arguments. It may change data at the provider. Treat all argument text as untrusted.</p>{{end}}
+<pre>{{.Action}}</pre>
+<small>Request SHA-256</small><br><code>{{.Digest}}</code>
+{{if .CSRF}}<p>Approval expires at {{.Expires}}.</p>
+<form method="post" action="/dashboard/agent-mcp/{{.ID}}">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<input type="hidden" name="digest" value="{{.Digest}}">
+<button name="decision" value="deny">Deny</button><button name="decision" value="approve">Approve once</button></form>
+{{else if eq .Status "unknown"}}<p>Check the provider's activity before requesting another call.</p>{{end}}
+</section><p><a href="/dashboard/agent-mcp">All pending actions</a></p>
+{{else}}<h1>Pending MCP actions</h1>
+<section>{{range .Pending}}<article>
+{{if .Tool}}<a href="/dashboard/agent-mcp/{{.ID}}">Review <strong>{{.Tool}}</strong> for {{.App}}</a>
+<br><small>Expires {{.Expires}}</small>{{else}}Review unavailable{{end}}
+<br><code>{{.ID}}</code>
+</article>{{else}}No actions are waiting for review.{{end}}</section>
+{{end}}</main></body></html>

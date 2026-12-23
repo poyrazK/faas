@@ -18,6 +18,7 @@ export type MCPListingResponse = {
   tools: Array<MCPListingTool>;
   registry_name?: string;
   show_usage: boolean;
+  show_status?: boolean;
   /**
    * Bumped on every publish.
    */

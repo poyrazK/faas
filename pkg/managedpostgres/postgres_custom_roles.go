@@ -271,8 +271,10 @@ func (s *PostgresStore) FailCustomRoleApply(ctx context.Context, accountID, data
 	if len(code) > 128 {
 		code = code[:128]
 	}
+	// Waiting for the database to become ready is not an attempt.
 	_, err = s.catalog.Exec(ctx, `UPDATE managed_postgres_custom_roles SET last_error = $3, retry_at = $4, updated_at = $5,
- attempt_count = attempt_count + 1 WHERE database_id = $1 AND account_id = $2 AND state <> 'ready'`, database, account, code, retryAt, now)
+ attempt_count = attempt_count + CASE WHEN $3 = $6 THEN 0 ELSE 1 END
+ WHERE database_id = $1 AND account_id = $2 AND state <> 'ready'`, database, account, code, retryAt, now, customRoleNotReady)
 	return mapPostgresError(err)
 }
 
@@ -280,8 +282,12 @@ func (s *PostgresStore) DueCustomRoleDatabases(ctx context.Context, limit int, n
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.catalog.Query(ctx, `SELECT account_id, database_id FROM managed_postgres_custom_roles
- WHERE state <> 'ready' AND retry_at <= $1 GROUP BY account_id, database_id ORDER BY min(retry_at) LIMIT $2`, now, limit)
+	// Only a database that is or may become ready is due. A failed one is
+	// due again once its own retry makes it provisioning; a deleting or
+	// deleted one never applies, and its rows go with its row.
+	rows, err := s.catalog.Query(ctx, `SELECT r.account_id, r.database_id FROM managed_postgres_custom_roles r
+ JOIN managed_postgres_databases d ON d.id = r.database_id AND d.state IN ('provisioning', 'ready', 'updating')
+ WHERE r.state <> 'ready' AND r.retry_at <= $1 GROUP BY r.account_id, r.database_id ORDER BY min(r.retry_at) LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, mapPostgresError(err)
 	}

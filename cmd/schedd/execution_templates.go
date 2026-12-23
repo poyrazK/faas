@@ -16,11 +16,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 // Template warmup is an explicit release rollout switch. Cold Run admission
 // never waits for it; absence of a ready catalog row remains a cold boot.
-func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state.PgStore, backend storage.StorageBackend, router *sched.VMMRouter, nodeID string, artifacts sched.ExecutionRuntimeArtifactsResolver) error {
+func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state.PgStore, backend storage.StorageBackend, router *sched.VMMRouter, nodeID string, artifacts sched.ExecutionRuntimeArtifactsResolver, ops *wire.OpsMetrics) error {
 	if os.Getenv("FAAS_EXECUTION_TEMPLATE_CAPTURE") != "1" {
 		return nil
 	}
@@ -68,6 +69,13 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 		defer ticker.Stop()
 		for {
 			current := map[string]bool{}
+			// A runtime is ready when one of its shapes holds a ready
+			// template after this tick; unresolved or failed shapes and an
+			// unavailable account leave it at 0 (FaasExecutionTemplate*).
+			ready := map[string]bool{}
+			for _, shape := range shapes {
+				ready[string(shape.Runtime)] = false
+			}
 			for _, spec := range resolveSpecs() {
 				if ctx.Err() != nil {
 					return
@@ -82,10 +90,14 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 					log.Warn("schedd: execution template publication failed", "runtime", spec.Identity.Runtime, "err", err)
 					continue
 				}
+				ready[string(spec.Identity.Runtime)] = true
 				log.Debug("schedd: execution template ready", "runtime", entry.Identity.Runtime, "snapshot_digest", entry.SnapshotDigest, "storage_key", entry.StorageKey)
 				if key, err := entry.Identity.Key(); err == nil {
 					current[key] = true
 				}
+			}
+			for runtime, ok := range ready {
+				ops.SetExecutionTemplateReady(runtime, ok)
 			}
 			if retired, err := retireSupersededTemplates(ctx, store, nodeID, shapes, current, time.Now().UTC()); err != nil {
 				log.Warn("schedd: retire superseded execution templates", "err", err)

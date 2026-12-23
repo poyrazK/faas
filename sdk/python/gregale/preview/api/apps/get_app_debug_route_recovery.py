@@ -27,6 +27,7 @@ def _get_kwargs(
     until: datetime.datetime,
     window_minutes: int | Unset = UNSET,
     compare_rollout: bool | Unset = False,
+    include_runtime: bool | Unset = False,
     compare_success: bool | Unset = False,
     signal: GetAppDebugRouteRecoverySignal | Unset = "errors",
     startup_group: DebugRouteStartupGroup | Unset = UNSET,
@@ -46,6 +47,8 @@ def _get_kwargs(
     params["window_minutes"] = window_minutes
 
     params["compare_rollout"] = compare_rollout
+
+    params["include_runtime"] = include_runtime
 
     params["compare_success"] = compare_success
 
@@ -150,6 +153,7 @@ def sync_detailed(
     until: datetime.datetime,
     window_minutes: int | Unset = UNSET,
     compare_rollout: bool | Unset = False,
+    include_runtime: bool | Unset = False,
     compare_success: bool | Unset = False,
     signal: GetAppDebugRouteRecoverySignal | Unset = "errors",
     startup_group: DebugRouteStartupGroup | Unset = UNSET,
@@ -181,6 +185,7 @@ def sync_detailed(
         until (datetime.datetime):
         window_minutes (int | Unset):
         compare_rollout (bool | Unset):  Default: False.
+        include_runtime (bool | Unset):  Default: False.
         compare_success (bool | Unset):  Default: False.
         signal (GetAppDebugRouteRecoverySignal | Unset):  Default: 'errors'.
         startup_group (DebugRouteStartupGroup | Unset): Startup group selected for latency samples
@@ -202,6 +207,7 @@ def sync_detailed(
         until=until,
         window_minutes=window_minutes,
         compare_rollout=compare_rollout,
+        include_runtime=include_runtime,
         compare_success=compare_success,
         signal=signal,
         startup_group=startup_group,
@@ -224,6 +230,7 @@ def sync(
     until: datetime.datetime,
     window_minutes: int | Unset = UNSET,
     compare_rollout: bool | Unset = False,
+    include_runtime: bool | Unset = False,
     compare_success: bool | Unset = False,
     signal: GetAppDebugRouteRecoverySignal | Unset = "errors",
     startup_group: DebugRouteStartupGroup | Unset = UNSET,
@@ -255,6 +262,7 @@ def sync(
         until (datetime.datetime):
         window_minutes (int | Unset):
         compare_rollout (bool | Unset):  Default: False.
+        include_runtime (bool | Unset):  Default: False.
         compare_success (bool | Unset):  Default: False.
         signal (GetAppDebugRouteRecoverySignal | Unset):  Default: 'errors'.
         startup_group (DebugRouteStartupGroup | Unset): Startup group selected for latency samples
@@ -277,6 +285,7 @@ def sync(
         until=until,
         window_minutes=window_minutes,
         compare_rollout=compare_rollout,
+        include_runtime=include_runtime,
         compare_success=compare_success,
         signal=signal,
         startup_group=startup_group,
@@ -293,6 +302,7 @@ async def asyncio_detailed(
     until: datetime.datetime,
     window_minutes: int | Unset = UNSET,
     compare_rollout: bool | Unset = False,
+    include_runtime: bool | Unset = False,
     compare_success: bool | Unset = False,
     signal: GetAppDebugRouteRecoverySignal | Unset = "errors",
     startup_group: DebugRouteStartupGroup | Unset = UNSET,
@@ -324,6 +334,7 @@ async def asyncio_detailed(
         until (datetime.datetime):
         window_minutes (int | Unset):
         compare_rollout (bool | Unset):  Default: False.
+        include_runtime (bool | Unset):  Default: False.
         compare_success (bool | Unset):  Default: False.
         signal (GetAppDebugRouteRecoverySignal | Unset):  Default: 'errors'.
         startup_group (DebugRouteStartupGroup | Unset): Startup group selected for latency samples
@@ -345,6 +356,7 @@ async def asyncio_detailed(
         until=until,
         window_minutes=window_minutes,
         compare_rollout=compare_rollout,
+        include_runtime=include_runtime,
         compare_success=compare_success,
         signal=signal,
         startup_group=startup_group,
@@ -365,6 +377,7 @@ async def asyncio(
     until: datetime.datetime,
     window_minutes: int | Unset = UNSET,
     compare_rollout: bool | Unset = False,
+    include_runtime: bool | Unset = False,
     compare_success: bool | Unset = False,
     signal: GetAppDebugRouteRecoverySignal | Unset = "errors",
     startup_group: DebugRouteStartupGroup | Unset = UNSET,
@@ -396,6 +409,7 @@ async def asyncio(
         until (datetime.datetime):
         window_minutes (int | Unset):
         compare_rollout (bool | Unset):  Default: False.
+        include_runtime (bool | Unset):  Default: False.
         compare_success (bool | Unset):  Default: False.
         signal (GetAppDebugRouteRecoverySignal | Unset):  Default: 'errors'.
         startup_group (DebugRouteStartupGroup | Unset): Startup group selected for latency samples
@@ -419,6 +433,7 @@ async def asyncio(
             until=until,
             window_minutes=window_minutes,
             compare_rollout=compare_rollout,
+            include_runtime=include_runtime,
             compare_success=compare_success,
             signal=signal,
             startup_group=startup_group,

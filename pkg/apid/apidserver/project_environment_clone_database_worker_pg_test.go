@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -56,7 +56,8 @@ type cloneDatabaseDeadlineProvider struct {
 
 func (p *cloneDatabaseDeadlineProvider) Capabilities() managedpostgres.Capabilities {
 	c := p.environmentClonePostgresProvider.Capabilities()
-	c.CredentialAccess = []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialReadOnly}
+	c.CredentialAccess = []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialReadOnly, managedpostgres.CredentialMigration,
+		managedpostgres.CredentialSession, managedpostgres.CredentialDataAPI, managedpostgres.CredentialAuth}
 	return c
 }
 
@@ -71,8 +72,13 @@ func (p *cloneDatabaseDeadlineProvider) IssueCredentials(ctx context.Context, re
 		}
 	}
 	role := managedpostgres.EndpointPooled
-	if request.Access == managedpostgres.CredentialReadOnly {
+	switch {
+	case request.Access == managedpostgres.CredentialReadOnly:
 		role = managedpostgres.EndpointReadOnly
+	case request.Access.DirectOnly():
+		// Migration and session logins bypass the pooler, as Neon's direct
+		// endpoint does.
+		role = managedpostgres.EndpointDirect
 	}
 	return managedpostgres.CredentialMaterial{ProviderIdentityID: "identity-" + request.IdentityKey, Username: "u_" + request.IdentityKey, Password: "password-" + request.IdentityKey,
 		Database: "gregale", TLSMode: "require", Endpoints: []managedpostgres.Endpoint{{Role: role, Host: request.ProviderResourceID + ".db.example.com", Port: 5432}}}, nil
@@ -117,11 +123,11 @@ func TestPGCapturedCloneDatabaseWorkerRecoversUncheckpointedRestore(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sink, err := newAppSecretCredentialSink(store, func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return []byte("0123456789abcdef0123456789abcdef") })
+	sink, err := newAppSecretCredentialSink(store, func() *agekey.Recipient { return identity.Recipient() }, func() []byte { return []byte("0123456789abcdef0123456789abcdef") })
 	if err != nil {
 		t.Fatal(err)
 	}

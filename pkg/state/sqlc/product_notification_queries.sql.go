@@ -81,6 +81,25 @@ WITH events AS (
    AND COALESCE((v.spec->'plans'->c.plan->>'requires_payment_method')::boolean,false)))
  AND t.occurred_at>$9::timestamptz
  AND ($10::text='' OR ($10='trial' AND c.tenant_id=$11::uuid))
+ UNION ALL
+ -- A live API key with no replacement, for members who can manage keys:
+ -- from 7 days and from 1 day before it expires (ADR-20261216185411;
+ -- notificationKeySource is the memory twin).
+ SELECT 'key',k.id,t.kind,''::text,''::text,t.occurred_at,t.source_version
+ FROM product_control_customer_keys k
+ CROSS JOIN LATERAL (
+  SELECT CASE WHEN $12::timestamptz>=k.expires_at-interval '1 day' THEN 'key_expires_tomorrow' ELSE 'key_expires_soon' END AS kind,
+  CASE WHEN $12::timestamptz>=k.expires_at-interval '1 day' THEN greatest(k.expires_at-interval '1 day',k.created_at)
+   ELSE greatest(k.expires_at-interval '7 days',k.created_at) END AS occurred_at,
+  CASE WHEN $12::timestamptz>=k.expires_at-interval '1 day' THEN 'key:1d:' ELSE 'key:7d:' END
+   ||(extract(epoch FROM k.expires_at)*1000000)::bigint::text AS source_version
+ ) t
+ WHERE k.account_id=$5 AND k.app_id=$6 AND k.tenant_id=$7
+ AND $17::boolean AND k.revoked_at IS NULL AND k.expires_at>$12::timestamptz
+ AND $12::timestamptz>=k.expires_at-interval '7 days'
+ AND NOT EXISTS (SELECT 1 FROM product_control_customer_keys n WHERE n.replaces_key_id=k.id)
+ AND t.occurred_at>$9::timestamptz
+ AND ($10::text='' OR ($10='key' AND k.id=$11::uuid))
 ), states AS (
  SELECT e.source_kind, e.source_id, e.kind, e.feature, e.help_kind, e.occurred_at, e.source_version,e.source_kind||'/'||e.source_id::text AS notification_id,
  coalesce(a.is_read AND a.source_version=e.source_version,false) AS is_read,
@@ -121,6 +140,7 @@ type ProductNotificationListParams struct {
 	OrganizationID   pgtype.UUID
 	CanViewFeature   bool
 	CanManageBilling bool
+	CanManageKeys    bool
 }
 
 type ProductNotificationListRow struct {
@@ -155,6 +175,7 @@ func (q *Queries) ProductNotificationList(ctx context.Context, db DBTX, arg Prod
 		arg.OrganizationID,
 		arg.CanViewFeature,
 		arg.CanManageBilling,
+		arg.CanManageKeys,
 	)
 	if err != nil {
 		return nil, err

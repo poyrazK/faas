@@ -248,6 +248,35 @@ refused, the release stays approved and staged; start it later with
 `gregale release traffic promote --release <id>`, or approve with
 `--no-start` to start it yourself.
 
+**Rollbacks wait too.** A developer's `gregale rollback` in a protected
+environment doesn't move traffic: it records a held rollback and prints the
+change and the approve command, and the current release keeps serving.
+Approving it doesn't run it: after approval, run the same rollback again, or
+use `gregale --wait-for-approval rollback <app>` to wait and repeat it
+automatically. The approval works once, only while the release it replaces
+still serves, and only within the environment's expiry from the approval, so
+an old approval can't roll back again later. A rollback that fails doesn't
+use up the approval. A
+rollback that restores databases (`--restore-databases`), a project rollback
+and its undo can't be held yet: in a protected environment they need an
+owner or admin.
+
+**Configuration, scaling and routing changes wait too.** In a protected
+production environment, a developer's change to variables or secrets, the
+project environment's configuration or feature flags, scaling, app settings
+such as RAM, or routes answers `428 environment_change_approval_required`
+with the change's id and approve command. Nothing changes yet. The change
+shows the approver the request and the names it touches, never a value.
+Once it is approved, repeat the same command and it applies, once. With
+`--wait-for-approval` the CLI waits for the decision and repeats it for you:
+
+```sh
+gregale --wait-for-approval env set --app shop-api LOG_LEVEL=info
+```
+
+Pausing an app and maintenance mode stay open. Other protected environments
+keep changing only through an approved plan or promotion.
+
 Not held, so incident response stays fast: lowering traffic, aborting a
 rollout, automatic rollbacks and pausing an app. Releasing a release set into
 a protected environment needs an owner or admin for now.

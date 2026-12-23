@@ -1,0 +1,164 @@
+rule_files:
+  - faas.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: every recorded request received or dropped stays quiet
+    interval: 1m
+    input_series:
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+20x120'
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-3"}'
+        values: '0+10x120'
+      - series: 'gateway_request_telemetry_unrecorded_total{instance="bhs-2"}'
+        values: '0x120'
+      # apid's node_id is the serving instance's node, not the shipping
+      # gateway's: only the total matters.
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-3"}'
+        values: '0+21x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="unknown"}'
+        values: '0+6x120'
+      # Rows apid refused or the publisher gave up are dropped, not lost
+      # silently: FaasRequestTelemetryLoss owns them.
+      - series: 'gateway_request_telemetry_dropped_total{instance="bhs-2"}'
+        values: '0+2x120'
+      - series: 'gateway_request_telemetry_overwritten_total{instance="bhs-3"}'
+        values: '0+1x120'
+    promql_expr_test:
+      - expr: faas_request_telemetry_unaccounted_requests_1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'faas_request_telemetry_unaccounted_requests_1h'
+            value: 0
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: recorded requests that never reach apid warn after 30m
+    interval: 1m
+    input_series:
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+20x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+10x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: gatewayd-internal
+              family: request_telemetry
+            exp_annotations:
+              summary: "Gateways counted requests that never reached apid as telemetry"
+              description: 'Over the last hour 600 requests the gateways meant to send as telemetry neither reached apid nor counted as dropped (more than 100 and more than 5%). Analytics totals for the affected apps read low. Break it down: `sum(increase(gateway_request_telemetry_unrecorded_total[1h]))` (counted for an app, no row recorded), `sum by (instance) (increase(gateway_request_telemetry_recorded_total[1h]))` against `sum by (instance) (increase(gateway_request_telemetry_shipped_total[1h]))` (recorded, not shipped: check restarts without a clean `request telemetry final drain`).'
+              runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryUnaccounted.md
+
+  - name: requests counted for an app with no row warn
+    interval: 1m
+    input_series:
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+20x120'
+      - series: 'gateway_request_telemetry_unrecorded_total{instance="bhs-2"}'
+        values: '0+5x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+20x120'
+    promql_expr_test:
+      - expr: faas_request_telemetry_unaccounted_requests_1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'faas_request_telemetry_unaccounted_requests_1h'
+            value: 300
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: gatewayd-internal
+              family: request_telemetry
+            exp_annotations:
+              summary: "Gateways counted requests that never reached apid as telemetry"
+              description: 'Over the last hour 300 requests the gateways meant to send as telemetry neither reached apid nor counted as dropped (more than 100 and more than 5%). Analytics totals for the affected apps read low. Break it down: `sum(increase(gateway_request_telemetry_unrecorded_total[1h]))` (counted for an app, no row recorded), `sum by (instance) (increase(gateway_request_telemetry_recorded_total[1h]))` against `sum by (instance) (increase(gateway_request_telemetry_shipped_total[1h]))` (recorded, not shipped: check restarts without a clean `request telemetry final drain`).'
+              runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryUnaccounted.md
+
+  - name: a short burst on fresh apps does not move the exact count
+    interval: 1m
+    input_series:
+      # 9,000 requests in three minutes, all received: the counter is one
+      # process-long series, so increase() has no fresh series to
+      # extrapolate.
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+10x60 3610 6620 9630 9640+10x57'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+10x60 3610 6620 9630 9640+10x57'
+    alert_rule_test:
+      - eval_time: 110m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: a gateway restart with a clean final drain stays quiet
+    interval: 1m
+    input_series:
+      # The final drain ships rows recorded after the last scrape: apid sees
+      # them, the gateway's counter never shows them before it resets.
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+20x40 0+20x79'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+20x40 830+20x79'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: a small gap, low traffic, an unscraped apid or an older gateway stay quiet
+    interval: 1m
+    input_series:
+      # 3% short: 180 an hour, over 100 but under 5%.
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+100x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+97x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: low traffic with a large share missing stays quiet under 100 requests
+    interval: 1m
+    input_series:
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+2x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: apid unscraped leaves the alert to apid's own alerts
+    interval: 1m
+    input_series:
+      - series: 'gateway_request_telemetry_recorded_total{instance="bhs-2"}'
+        values: '0+20x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: gateways without the recorded counter (an older release) stay quiet
+    interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{app="a",plan="pro",code="200",instance="bhs-2"}'
+        values: '0+20x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []

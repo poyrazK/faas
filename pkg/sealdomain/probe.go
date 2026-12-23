@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -21,7 +20,7 @@ func ProbeValue(d Domain) []byte { return []byte("gregale-seal-domain-v1:" + str
 
 // SealProbe seals d's probe to the domain recipient alone, so only a node
 // that holds the domain identity can open it.
-func SealProbe(d Domain, recipient *age.X25519Recipient) ([]byte, error) {
+func SealProbe(d Domain, recipient *agekey.Recipient) ([]byte, error) {
 	if recipient == nil {
 		return nil, errors.New("sealdomain: probe needs the domain recipient")
 	}
@@ -29,7 +28,7 @@ func SealProbe(d Domain, recipient *age.X25519Recipient) ([]byte, error) {
 }
 
 // OpenProbe proves that identities open d's probe and that the probe names d.
-func OpenProbe(d Domain, identities []*age.X25519Identity, blob []byte) error {
+func OpenProbe(d Domain, identities []*agekey.Identity, blob []byte) error {
 	ns, plaintext, err := secretbox.OpenBytesMulti(identities, blob)
 	if err != nil {
 		return fmt.Errorf("sealdomain: open %s probe: %w", d, err)

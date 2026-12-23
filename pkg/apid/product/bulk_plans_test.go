@@ -92,7 +92,7 @@ func TestProductControlBulkPlanReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	var view dashboard.ProductControlData
-	s := &Service{Host: bulkPlanTestHost{customerTestHost{store}, statetest.NewMem(&bulkPlanLostResponseStore{MemStore: store, loseFor: alice.TenantID})},
+	s := &Service{Released: releaseAll, Host: bulkPlanTestHost{customerTestHost{store}, statetest.NewMem(&bulkPlanLostResponseStore{MemStore: store, loseFor: alice.TenantID})},
 		OwnerSessions: func() *session.Manager { return manager },
 		OwnerRender: func(w http.ResponseWriter, _ *http.Request, _ state.Account, data dashboard.ProductControlData) {
 			view = data

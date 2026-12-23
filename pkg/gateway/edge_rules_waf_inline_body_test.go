@@ -78,6 +78,12 @@ func TestApplyEdgeRuleWAFInlineBody(t *testing.T) {
 			wantPrefix: `{"q":"1' OR 1=1--"}`},
 		{name: "native gRPC is not read", body: "\x00\x00\x00\x00\x02hi", chunked: true, header: map[string]string{"Content-Type": "application/grpc+proto"},
 			app: App{AppProtocol: api.AppProtocolGRPC}},
+		// Amendment 28: any client can add Connection: Upgrade.
+		{name: "upgrade request with a body is scored", body: `{"q":"1' OR 1=1--"}`, header: map[string]string{"Connection": "Upgrade", "Upgrade": "x"},
+			wantPrefix: `{"q":"1' OR 1=1--"}`},
+		{name: "chunked upgrade request is scored", body: `{"a":1}`, chunked: true, header: map[string]string{"Connection": "Upgrade", "Upgrade": "x"},
+			wantPrefix: `{"a":1}`},
+		{name: "upgrade handshake without a body", header: map[string]string{"Connection": "Upgrade", "Upgrade": "websocket"}},
 		{name: "baseline set gets no body", body: `{"q":"1' OR 1=1--"}`,
 			flags: edgeFeatureSet("acct-1", platformflags.EdgeWAFBlocking, platformflags.EdgeWAFInlineBody)},
 		{name: "strict without the body flag gets no body", body: `{"q":"1' OR 1=1--"}`,

@@ -29,7 +29,10 @@ func TestSandboxActionKindCheckTakesEveryKind(t *testing.T) {
 	for _, m := range regexp.MustCompile(`'([a-z_]+)'::text`).FindAllStringSubmatch(checks[0][2], -1) {
 		inCheck = append(inCheck, m[1])
 	}
-	want := slices.Concat(api.SandboxBrowserActionKinds, api.SandboxDesktopActionKinds, api.SandboxExecActionKinds)
+	// request_rules is no posted kind but apid queues it for the live rules
+	// route (ADR-20261214102716 §3).
+	want := slices.Concat(api.SandboxBrowserActionKinds, api.SandboxDesktopActionKinds, api.SandboxExecActionKinds,
+		[]string{api.SandboxBrowserActionRequestRules})
 	for _, kind := range want {
 		if !slices.Contains(inCheck, kind) {
 			t.Errorf("%s refuses action kind %q", checks[0][1], kind)

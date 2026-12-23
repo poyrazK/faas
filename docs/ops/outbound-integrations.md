@@ -999,6 +999,59 @@ Python offers `ai_gateway_url`, `ai_gateway_headers` and `opaque_ai_user_id`
 from `faas_sdk`. `opaqueAIUserId` turns an e-mail address into a stable
 `u_…` ID. Pass a secret so the ID cannot be traced back to the address.
 
+## Per-customer AI usage
+
+Platforms that resell to their own customers (platform tenants) can name the
+customer a call serves with `X-Gregale-AI-Customer` (ADR-20261212122309):
+
+- The value is the tenant's UUID or `ref:EXTERNAL_REF`.
+- It must name an active tenant of the integration's account. An unknown,
+  malformed, repeated, other-account or suspended tenant gets `400
+  outbound_ai_customer_unknown` before the provider, and the call is not
+  billed. If the tenant lookup fails the call gets `503
+  outbound_ai_customer_unavailable`.
+- Only the account's own integrations attribute calls. On a Gregale-managed
+  integration the header is ignored.
+- The gateway never forwards it to the provider.
+- The SDKs add it automatically (ADR-20261212122309 slice 2). Inside a
+  request whose verified customer Gregale stamped in
+  `X-Faas-Platform-Tenant-Id`, Node's `createGregaleFetch` and
+  `withAIGatewayHeaders`, Python's `GregaleReleaseTransport` and Go's
+  `NewGregaleReleaseTransport` set it on calls to `$GREGALE_OUTBOUND_URL/i/`,
+  `/r/` and `/p/` that do not set it, and on no other destination. Request
+  context comes from the function adapters, `withGregaleRequestContext`,
+  `GregaleReleaseMiddleware` (Python ASGI and Go) or
+  `with_gregale_request_context`.
+- outboundd caches a resolved value for 30 seconds, so a tenant suspended
+  just now can still be attributed for up to 30 seconds.
+
+Each attributed call adds to two rollups in the same transaction as the
+call's other usage:
+
+- the tenant's UTC day per integration, kept 90 days;
+- the tenant's UTC minute per integration and calling app (no app for an
+  access-token caller), kept as long as tenant usage minutes.
+
+With the request log on, the log row and the log export line carry
+`platform_tenant_id`.
+
+`gregale ai customers <id> [--date D] [--customer ref:acme]` (or
+`GET .../ai-usage/customers`) lists a day's customers by cost, with each
+tenant's external ref and name. Calls without the header are unattributed:
+metered and limited as before.
+
+Per-customer limits (slice 4): the integration columns
+`ai_customer_daily_token_limit` and `ai_customer_daily_cost_limit_millicents`
+cap every attributed customer per UTC day; a row in
+`outbound_ai_customer_limits` (at most 1,000 per integration, written by apid)
+replaces either for one tenant. Admission reads the effective limits, the
+tenant's `outbound_ai_customer_usage_daily` row and the reservations of live
+leases with that `ai_platform_tenant_id` in the same locked batch as the other
+AI budgets. A refusal shows as `X-Gregale-Outbound-Rejection:
+customer_daily_token_limit` (or `customer_daily_cost_limit`) and in
+`outbound_rejections_total` under that reason. A tenant's deletion removes its
+rows.
+
 ## AI usage tags
 
 An AI call can name up to five tags with `X-Gregale-AI-Tags:
@@ -2034,7 +2087,9 @@ server itself. Nothing is written to the read-only agent-base drive.
   - `outbound_capability_calls_total{source,decision}`, where decision is
     `allowed`, `denied`, `budget`, `disabled` or `failed`;
   - `outbound_capability_call_seconds{source}`;
-  - `agent_budget_exhausted_total{kind}`.
+  - `agent_budget_exhausted_total{kind}`;
+  - `agent_run_tainted_total`: runs tainted by a tool result (ADR-20261027090016
+    amendment 5).
 
   A rising `failed` count means the ledger or a tool's upstream is failing.
   The agent sees "unavailable", never the internal error.
@@ -2115,3 +2170,254 @@ requires tool traffic to leave through the agent egress gateway; routing
 outboundd's fetches there is its own change, after the gateway host exists
 (`docs/runbooks/agent-egress-production-rollout.md`). It is safe to switch on
 in a development fleet.
+
+### `gregale_browse`
+
+The first tool of the agent tool catalog on the gateway (ADR-20261027090016
+amendment 4, rollout step 4). It loads one page in a headless browser,
+running its JavaScript, and returns the page's title and text. It is the
+same tool a stateless agent gets from the RAP toolset; the gateway returns
+the result as the call's answer.
+
+- **How it runs.** outboundd writes no session row. It asks apid
+  (`POST /v1/agent-tools/run-calls`) to admit the call as a browser sandbox
+  task, with the run's verified claims and lease. apid checks the run's
+  lease and policy again and links the task to the run and the call. A
+  retried admission finds the same task. outboundd then reads the task every
+  `AgentCapabilityResultPollMillis` until its session ends.
+- **Egress.** The page loads from the task's own sandbox, on the session's
+  `web` network mode, and not from the control-plane host. `web_fetch`'s
+  reason to stay off in production does not apply.
+- **Bounds.** One call takes at most the plan's `SandboxTaskTimeoutSec`,
+  plus `AgentCapabilitySessionStartSec` for the task's admission, queue wait
+  and boot, which the task's own timer does not count. The
+  result holds at most `AgentCapabilityResultMaxBytes`, and says when its
+  text was shortened. A task counts against `AgentRunConcurrentPerAccount`
+  with runs and sessions, so on Hobby a run that browses uses both slots.
+- **When the run ends.** agentd's session sweep closes the sessions an ended
+  or cancelled run opened: a queued one at once, a claimed one through the
+  usual close request. Their outcome code is `run_ended`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_BROWSE=1` on outboundd, with browser
+  sandbox sessions on in apid. `FAAS_OUTBOUND_APID_URL` is apid's listener
+  (default `http://127.0.0.1:8081`); it must be a loopback address or
+  https, because the request carries the run's lease. Off, the tool is not
+  listed, and a call to it is recorded as `disabled`.
+- **Metrics.** `outbound_capability_calls_total` and
+  `outbound_capability_call_seconds` carry `source="agent_tools"` for it.
+
+```sql
+SELECT c.call_id, c.tool, c.created_at, sb.state, sb.outcome_code, sb.task_exit_code
+  FROM agent_run_sandbox_task_calls c JOIN sandbox_sessions sb ON sb.id = c.sandbox_id
+ WHERE c.run_id = '<run>' ORDER BY c.created_at;
+```
+
+### `gregale_browser`
+
+The catalog's interactive browser on the gateway (ADR-20261027090016
+amendment 4, rollout step 5). A run opens a browser session, acts on it one
+action per call, and reads the page's snapshot as each call's answer.
+
+- **How it runs.** `open` asks apid (`POST /v1/agent-tools/run-calls`) to
+  admit a browser session linked to the run and the call, with its first
+  action, the navigation. Every other action names a `session_id`; apid
+  records it as the session's next action only when this run opened that
+  session. `close` ends the session and answers at once. outboundd reads
+  the action's row until it ends: first after an eighth of
+  `AgentCapabilityResultPollMillis`, then doubling up to it.
+- **Whose session.** The link row in `agent_run_sandbox_sessions` is the
+  proof. A `session_id` of another run, of another tool, or of no session
+  gets the same refusal. The HTTP API answers `409` to an action on a
+  session a run opened.
+- **What a run cannot ask for.** `screenshot`, `full_page`, `pdf` and
+  `record`, and the `pdf` action: each is read with an account credential,
+  and the VM holds none. The tool's schema on the gateway leaves them out,
+  and apid refuses them from a run. The `extract`, form and page actions are
+  not offered on the gateway yet.
+- **Bounds.** A run holds at most the plan's `AgentRunToolSessionsMax`
+  sessions open (0 / 1 / 2 / 4); each also counts against
+  `AgentRunConcurrentPerAccount`. A session takes the plan's
+  `SandboxBrowserActionsMax` actions and closes when idle
+  (`SandboxBrowserIdleCloseSec`) or at `SandboxMaxLifetimeSec`. One call
+  takes at most `SandboxTaskTimeoutSec` plus `AgentCapabilitySessionStartSec`;
+  a call that runs out says so, and
+  the action may still finish. The result holds at most
+  `AgentCapabilityResultMaxBytes`.
+- **When the run ends.** The same sweep as for `gregale_browse` closes the
+  run's sessions, with the outcome code `run_ended`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_BROWSER=1` on outboundd, with
+  browser sandbox sessions on in apid; the HTTP API's own browser actions
+  switch is not needed. It reads
+  `FAAS_OUTBOUND_APID_URL` as `gregale_browse` does. The two switches are
+  independent.
+
+```sql
+SELECT l.sandbox_id, l.tool, l.call_id, sb.state, sb.outcome_code,
+       (SELECT count(*) FROM sandbox_actions a WHERE a.session_id = l.sandbox_id) AS actions
+  FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id = l.sandbox_id
+ WHERE l.run_id = '<run>' ORDER BY l.created_at;
+```
+
+### `gregale_sandbox`
+
+The catalog's sandbox on the gateway (ADR-20261027090016 amendment 4,
+rollout step 5): a second microVM a run opens for commands and files it
+wants apart from its own VM, such as untrusted code, another image, or a
+session with no network.
+
+- **How it runs.** As `gregale_browser`: `open` admits an exec session
+  linked to the run, and its first action, a listing of `/workspace`, is
+  the call's result. `exec`, `read_file`, `write_file` and `list_files` are
+  recorded as the session's next action only for the run that opened it
+  with this tool; `close` answers at once. A session `gregale_browser`
+  opened is refused here, and the other way round.
+- **No credentials.** A run cannot attach the account's secret group values
+  to its sandbox: the gateway's schema leaves `credentials` out and apid
+  refuses it.
+- **Bounds.** An exec's `timeout_s` is at most the plan's
+  `AgentRunToolExecTimeoutSec` (45 / 100 / 100 s), which is also its
+  default, so it ends inside the call's `SandboxTaskTimeoutSec`. A session
+  takes `SandboxExecActionsMax` actions and closes after
+  `SandboxExecIdleCloseSec` without one. It counts against
+  `AgentRunToolSessionsMax` together with the run's browser sessions, and
+  against `AgentRunConcurrentPerAccount`. Long output is shortened from its
+  start, and the result says how many bytes it left out.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_SANDBOX=1` on outboundd, and
+  `FAAS_AGENT_SANDBOX_TOOL=1` on apid, which also switches the RAP tool.
+  The query above lists these sessions too; `l.tool` tells them apart.
+
+### `gregale_desktop`
+
+The catalog's desktop on the gateway (ADR-20261027090016 amendment 4,
+rollout step 5): a Linux desktop a run opens and drives one mouse or
+keyboard action per call, the computer-use loop.
+
+- **How it runs.** As `gregale_browser`: `open` admits a desktop session
+  linked to the run, and its first action, a screenshot once the desktop is
+  ready, is the call's result. Every other action is recorded as the
+  session's next only for the run that opened it with this tool; `close`
+  answers at once.
+- **The screen is in the result.** Each result is its JSON text and, when
+  the action kept a screenshot, the screen as a JPEG (MCP image content),
+  scaled as the RAP tool's `screenshot_url` is. A run holds no credential
+  that reads a URL, so outboundd reads the picture from apid at
+  `POST /v1/agent-tools/run-screenshots`, with the run's lease, and apid
+  serves it only for a desktop that run opened. `zoom` answers at once with
+  a region of the last kept screenshot. A picture over
+  `AgentCapabilityImageMaxBytes` (1 MiB), or one apid cannot serve, is left
+  out and the result's `screenshot_error` says so; the action still counts.
+- **Fewer actions than the RAP tool.** No `steps`, `find_text`,
+  `choose_file`, `request_help` or `type_secret`, and no `credentials`:
+  apid's switches for them do not reach a run.
+- **Bounds.** One call waits at most the plan's `SandboxTaskTimeoutSec`
+  plus `AgentCapabilitySessionStartSec`. A
+  session takes `SandboxBrowserActionsMax` actions and closes when idle. It
+  counts against `AgentRunToolSessionsMax` with the run's other sessions,
+  and against `AgentRunConcurrentPerAccount`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP=1` on outboundd, and
+  desktops on apid (`FAAS_SANDBOX_DESKTOP_BASE=1`). The query above lists
+  these sessions too.
+
+#### Connections to a seller's own MCP servers (ADR-20261027090017 amendment 1)
+
+An agent version can name MCP servers under `capability_policy.data`. Each
+one is an outbound integration of the account: customer-owned, not an AI
+integration, with a sealed credential, and allowing `POST` to the server's
+path.
+
+```json
+{"data": {"connections": [
+  {"name": "billing", "integration": "<integration ID>", "path": "/mcp",
+   "tools": [{"name": "lookup_invoice", "read_only": true},
+             {"name": "refund"}]}
+]}}
+```
+
+- **Names.** A run calls `billing__lookup_invoice`. Tools the version does
+  not list are not offered. A listed tool the server does not have is hidden.
+- **Modes.** A `read_only` tool is allowed and any other waits for approval,
+  unless the version sets a `mode`. The server's `readOnlyHint` is ignored.
+- **Taint.** Results taint the run unless the connection is `trusted`. A tool
+  not marked `read_only` acts, so a tainted run's call follows `taint_mode`.
+- **What the server receives.** The integration's `Authorization` value,
+  `Gregale-Run`, and `Gregale-Tenant` when the run has a tenant. A run can
+  set none of them.
+- **Limits.** Each call, and each read of a server's tool list, takes one
+  admission from the integration, so its rate, concurrency, daily limit,
+  cooldown and circuit breaker apply. The integration's request timeout
+  bounds the whole exchange, at most 60 seconds. A tool list is reused for
+  60 seconds.
+- **Lost replies.** A call is never repeated. When the reply is lost, the run
+  is told that the call may have happened.
+- **Metrics.** `source="connection"` on `outbound_capability_calls_total` and
+  `outbound_capability_call_seconds`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_CONNECTIONS=1` on outboundd, then on apid.
+  Both are off by default. To stop it, clear outboundd's first: runs lose the
+  tools at once, and stored versions keep their policy.
+
+#### Customers' own sign-ins (ADR-20261027090017 amendment 1)
+
+Under the same switch, a seller registers its OAuth client at a provider and
+sends a customer a link to connect their account. The providers are `linear`,
+`github`, `slack`, `google_drive`, `gmail` and `notion`. **None has been
+signed in to for real yet.** They follow the providers' documents; do not
+turn the switch on before each has passed a live check.
+
+A policy names the provider in place of an integration, and each run uses
+what its own tenant connected:
+
+```json
+{"data": {"connections": [
+  {"name": "tasks", "provider": "linear",
+   "tools": [{"name": "list_issues", "read_only": true}, {"name": "save_issue"}]}
+]}}
+```
+
+1. `POST /v1/oauth-clients` stores the client. `GET /v1/oauth-clients` also
+   returns the `redirect_uri` to register with the provider.
+2. `POST /v1/tenant-connections` returns a link that works once, for 10
+   minutes. The customer sees who asks for what, then signs in.
+3. The browser returns to the seller with `connection_id` and
+   `connection_state`. The seller reads
+   `GET /v1/tenant-connections/{id}` for the outcome: a query can be forged.
+
+The CLI does the same: `gregale agent oauth client list|create|delete` and
+`gregale agent connection list|get|start|revoke`. The client secret is read
+from stdin or a variable, never from an argument.
+
+- **Webhooks.** An account receiver can subscribe to
+  `tenant_connection.connected` and `tenant_connection.reconnect_required`
+  (with the reason). A trigger queues them in the transaction that changes the
+  connection. A link nobody used, a refresh and a revocation send nothing.
+- **Who holds what.** apid seals the client secret and the code to outboundd
+  and cannot open either. outboundd exchanges the code and seals the tokens.
+  Without a sealing identity outboundd logs a warning and exchanges nothing.
+- **A failed sign-in** ends in `reconnect_required` with a reason:
+  `access_denied`, `provider_error`, `provider_rejected`,
+  `scopes_not_granted`, `sign_in_expired`, `exchange_uncertain` (the answer
+  was lost, so the code is not sent again) or `internal_error`.
+  `provider_unreachable` means the code was never taken.
+- **Refresh.** outboundd renews a grant 30 minutes before it expires. When the
+  provider refuses for another reason than the grant (a wrong client secret, a
+  rate limit, no route), the grant is kept and tried again after 5 minutes.
+  `grant_ended`, `scopes_not_granted`, `expired` and `refresh_uncertain` (the
+  answer was lost, and the refresh token may be spent) need a new sign-in.
+- **Suspending** a tenant stops use and refresh at once and keeps the grant.
+- **Revoking**, offboarding the tenant or deleting the account ends the grant.
+  outboundd then tells the provider, and tries for a day. After that the
+  tokens are deleted either way: look for "did not revoke" in its log.
+- **Reconnecting** replaces the earlier grant without revoking it at the
+  provider, because that could end the new one too.
+- **In a run.** Without a connection the provider's tools are not listed, and
+  a call says the customer has to connect. After a 401 outboundd renews the
+  grant once and calls again; concurrent runs share the refresh. A grant
+  connected or renewed within the last minute is not renewed again. The
+  provider gets the token only, not `Gregale-Tenant` or `Gregale-Run`.
+- **Limits.** Providers' calls have no integration to admit them. The run's
+  tool-call budget and the provider's own limits bound them.
+
+| Provider | What the seller has to know |
+|---|---|
+| `github` | For a GitHub App ask for the scope `app_permissions`; for an OAuth App name its scopes. An OAuth App's `repo` covers every repository, writes included |
+| `slack` | The app has to be internal or in the Marketplace |
+| `google_drive`, `gmail` | The OAuth client has to be marked for AI agents. Google ends both with one revocation, so ending one leaves the other's grant and only deletes the tokens here |
+| `notion` | Register the client once at `https://mcp.notion.com/register`; the scope is `default` |

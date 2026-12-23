@@ -34,6 +34,8 @@ func UnitAgentd() daemonunit.Unit {
 		// does; the artifact store in the control plane's storage.env.
 		EnvironmentFile: "-/etc/faas/secrets/agentd/agentd.env -/etc/faas/storage.env -/etc/faas/otel.env",
 
+		CapabilityBoundingSet:   []string{},
+		AmbientCapabilities:     []string{""},
 		NoNewPrivileges:         true,
 		ProtectSystem:           "strict",
 		ProtectHome:             true,
@@ -41,6 +43,8 @@ func UnitAgentd() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		SystemCallLog:           syscallLogOutsideServiceSet(),
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

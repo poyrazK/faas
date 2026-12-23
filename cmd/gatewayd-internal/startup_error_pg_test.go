@@ -41,7 +41,7 @@ func TestRun_StartupErrorExitsInsteadOfHanging(t *testing.T) {
 		subscribed := make(chan struct{})
 		go func() {
 			defer close(watcherDone)
-			watchInvalidations(ctx, pool, &fakeInvalidator{}, log, subscribed)
+			watchInvalidations(ctx, pool, &fakeInvalidator{}, log, subscribed, "", nil)
 		}()
 		select {
 		case <-subscribed:

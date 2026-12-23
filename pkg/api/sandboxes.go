@@ -230,6 +230,7 @@ const (
 	// command.
 	CodeSandboxEntryNotFound     = "sandbox_entry_not_found"
 	CodeSandboxPathExists        = "sandbox_path_exists"
+	CodeSandboxFileConflict      = "sandbox_file_conflict"
 	CodeSandboxOutsideWorkspace  = "sandbox_path_outside_workspace"
 	CodeSandboxNotADirectory     = "sandbox_not_a_directory"
 	CodeSandboxIsADirectory      = "sandbox_is_a_directory"
@@ -239,12 +240,23 @@ const (
 	// background commands as it can.
 	CodeSandboxBusy               = "sandbox_busy"
 	CodeSandboxCommandStartFailed = "sandbox_command_start_failed"
+	// CodeSandboxCommandConflict means a retained command already used the
+	// supplied idempotency key for different start parameters.
+	CodeSandboxCommandConflict = "sandbox_command_conflict"
 	// CodeSandboxCommandEnded: input for a background command that has
 	// exited, or whose input was already ended.
 	CodeSandboxCommandEnded = "sandbox_command_ended"
 	// CodeSandboxInputStalled: a background command stopped reading its
 	// input; part of it may have been written, so it is not safe to resend.
 	CodeSandboxInputStalled = "sandbox_input_stalled"
+	// CodeSandboxSyncConflict: a workspace sync met paths that both sides
+	// changed since they last agreed (ADR-20261218140941); the problem's
+	// sync_conflicts lists them and nothing was changed.
+	CodeSandboxSyncConflict = "sandbox_sync_conflict"
+	// CodeSandboxSyncMissingChunks: a chunked sync named chunks the sandbox
+	// does not hold (dropped from its store, or a file they were in
+	// changed); send them again and retry.
+	CodeSandboxSyncMissingChunks = "sandbox_sync_missing_chunks"
 
 	// Persisted workspaces (ADR-20261027090013 step 7).
 	// CodeSandboxSnapshotNotFound: no such snapshot, or one not ready,
@@ -463,10 +475,20 @@ type CreateSandboxRequest struct {
 	// CaptureBodies keeps response and request bodies in the browser
 	// session's network capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames lets the browser session's agents type into
+	// payment providers' frames (ADR-20261128180713 §4); without it they
+	// read them, and type and select there are refused.
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is how the browser session answers its pages' JavaScript
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// RequestRules and BlockResourceTypes control the browser session's
+	// requests from its first page (ADR-20261214102716 §1, §3): rules
+	// matched in order, then one block rule for the resource types.
+	// Browser sessions only.
+	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
+	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -487,6 +509,11 @@ type CreateSandboxRequest struct {
 	// (ADR-20261207161113 §1): images and containers live on the
 	// session's own disk, and the session needs SandboxDockerRAMMBMin.
 	Docker bool `json:"docker,omitempty"`
+	// RegistryCredentials brokers a project's stored private-registry
+	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
+	// docker pull authenticates with placeholders the egress proxy swaps.
+	// Needs Docker.
+	RegistryCredentials *SandboxRegistryCredentials `json:"registry_credentials,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -593,10 +620,12 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // desktop_choose_file chooses a file in the open file dialog (amendment 26).
 // desktop_request_help asks a person for help and desktop_type_secret types
 // one of the session's typed credentials (amendment 27).
+// desktop_help_status reads how the last help request ended; only agentd
+// sends it, for a computer-use run that waits (ADR-20261215080439 §5).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
 	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile,
-	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret}
+	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret, SandboxDesktopActionHelpStatus}
 
 // SandboxDesktopActionRequestHelp is the desktop kind that asks a person
 // for help in the live view (ADR-20261124075005 amendment 27 §1). Its text
@@ -656,6 +685,12 @@ const SandboxDesktopActionSteps = "desktop_steps"
 var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
 	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element", SandboxDesktopActionChooseFile}
 
+// SandboxDesktopStepWait is the desktop_steps step that pauses, for its
+// wait_ms (ADR-20261215080439 amendment 5). Only agentd records it, for a
+// computer-use run's wait members; it is no action of its own and not one
+// of the kinds an agent's steps take (SandboxDesktopStepKinds).
+const SandboxDesktopStepWait = "desktop_wait"
+
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
 // showing windows.
@@ -698,6 +733,26 @@ type SandboxNetwork struct {
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
+	// StaticEgress asks for a static source address (ADR-20261220090000
+	// §1): SandboxStaticEgressShared (the published pool) or
+	// SandboxStaticEgressDedicated (the account's own). The session then runs
+	// only on the nodes holding that address. Empty leaves from any node.
+	StaticEgress string `json:"static_egress,omitempty"`
+}
+
+// The static egress a session may ask for (ADR-20261220090000 §1).
+const (
+	SandboxStaticEgressSharedMode    = "shared"
+	SandboxStaticEgressDedicatedMode = "dedicated"
+)
+
+// SandboxEgressAddresses is GET /v1/sandbox-egress-addresses
+// (ADR-20261220090000 §2): the addresses sandbox sessions with static egress
+// leave from, for a customer's allowlist. Shared is the published pool;
+// Dedicated is the account's own.
+type SandboxEgressAddresses struct {
+	Shared    []string `json:"shared"`
+	Dedicated []string `json:"dedicated"`
 }
 
 // SandboxEgressProxy is a registered customer egress proxy
@@ -783,9 +838,12 @@ type SandboxEgress struct {
 	// Revision is the session's network policy revision, which each PATCH
 	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
 	// runs (ADR-20261210094342 §6).
-	Revision        int64                 `json:"revision"`
-	AppliedRevision int64                 `json:"applied_revision"`
-	Domains         []SandboxEgressDomain `json:"domains"`
+	Revision        int64 `json:"revision"`
+	AppliedRevision int64 `json:"applied_revision"`
+	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
+	// when it is not running or its node gives it IPv4 only.
+	IPv6    bool                  `json:"ipv6"`
+	Domains []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -883,6 +941,24 @@ type SandboxStorageHour struct {
 // window and their total in GB-hours (GiB stored for an hour). Storage above
 // free_gb is billed at millicents_per_gib_month once billable is true
 // (ADR-20261122132055 §8 amendment 2).
+// SandboxSDK is GET /v1/sandbox-sdk: the sandbox SDK package files this
+// control plane serves while the packages are on no public registry
+// (ADR-20261027090013 §12, amendment 2026-12-17).
+type SandboxSDK struct {
+	// Version is every package's version, npm form (0.1.0-beta.1); the
+	// wheels carry its PEP 440 form.
+	Version string           `json:"version"`
+	Files   []SandboxSDKFile `json:"files"`
+}
+
+// SandboxSDKFile is one package file: GET /v1/sandbox-sdk/{name}.
+type SandboxSDKFile struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"` // npm | python
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+}
+
 type SandboxStorageUsage struct {
 	From     time.Time            `json:"from"`
 	To       time.Time            `json:"to"`
@@ -896,9 +972,8 @@ type SandboxStorageUsage struct {
 
 // SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
 // session VM's measured use so far, cumulative across pauses and resumes,
-// and what it would cost at the overage rate. Nothing bills it yet. Seconds
-// and GB-hours lag the VM by at most SandboxUsageReportSec; a session with
-// no record yet reads as zeros.
+// and its charge (amendment 1). Seconds and GB-hours lag the VM by at most
+// SandboxUsageReportSec; a session with no record yet reads as zeros.
 type SandboxUsage struct {
 	SandboxID       string  `json:"sandbox_id"`
 	MeasuredSeconds float64 `json:"measured_seconds"`
@@ -908,15 +983,42 @@ type SandboxUsage struct {
 	FrozenSeconds float64 `json:"frozen_seconds"`
 	// GBHours is the billable measured memory: GiB of private memory held
 	// for an hour, paused and frozen time excluded.
-	GBHours      float64              `json:"gb_hours"`
-	PeakMemoryMB int64                `json:"peak_memory_mb"`
-	Final        bool                 `json:"final"`
-	UpdatedAt    *time.Time           `json:"updated_at,omitempty"`
-	Estimate     SandboxUsageEstimate `json:"estimate"`
+	GBHours      float64            `json:"gb_hours"`
+	PeakMemoryMB int64              `json:"peak_memory_mb"`
+	Final        bool               `json:"final"`
+	UpdatedAt    *time.Time         `json:"updated_at,omitempty"`
+	Charge       SandboxUsageCharge `json:"charge"`
+	// Estimate is the session's GB-hours priced at the overage rate.
+	//
+	// Deprecated: read Charge. Kept for one release (ADR-20261214155209
+	// amendment 1).
+	Estimate SandboxUsageEstimate `json:"estimate"`
 }
 
+// SandboxUsageCharge is what the session's running time costs this month
+// (ADR-20261214155209 amendment 1). Basis is included while the account's
+// monthly allowance covers it (AmountMillicents 0) and overage once part of
+// it is past the allowance; AmountMillicents is that part at
+// RateMillicentsPerGBHour. The session is priced as the month's newest use.
+// Billed is true only while sandbox billing is live; in off and shadow the
+// charge is what it would be.
+type SandboxUsageCharge struct {
+	AmountMillicents        int64  `json:"amount_millicents"`
+	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
+	Basis                   string `json:"basis"`
+	Billed                  bool   `json:"billed"`
+}
+
+// Sandbox usage charge bases.
+const (
+	SandboxUsageChargeIncluded = "included"
+	SandboxUsageChargeOverage  = "overage"
+)
+
 // SandboxUsageEstimate prices a session's GB-hours. Basis names the price
-// used; Billed is false while sandbox sessions are not billed.
+// used; Billed is false.
+//
+// Deprecated: see SandboxUsageCharge.
 type SandboxUsageEstimate struct {
 	AmountMillicents        int64  `json:"amount_millicents"`
 	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
@@ -1095,14 +1197,26 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames says the browser session's agents may type into
+	// payment providers' frames (ADR-20261128180713 §4).
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// RequestRules and BlockResourceTypes are the browser session's stored
+	// request rules (ADR-20261214102716 §3), live updates included.
+	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
+	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	// Credentials are the session's brokered credentials, never their
 	// values (ADR-20261208174206 §1).
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
+	// Record says the browser session is recorded (ADR-20261201081510 §2),
+	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
+	// for the plan's.
+	Record     bool `json:"record,omitempty"`
+	MaxActions int  `json:"max_actions,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -1151,6 +1265,50 @@ type HydrateSandboxWorkspaceResponse struct {
 	Entries int64 `json:"entries"`
 }
 
+// SandboxManifestRequest is POST /v1/sandboxes/{id}/files:manifest
+// (ADR-20261218140941): the directory to list, empty for the workspace, and
+// .gitignore-style patterns relative to it naming what to skip.
+type SandboxManifestRequest struct {
+	Path   string   `json:"path,omitempty"`
+	Ignore []string `json:"ignore,omitempty"`
+}
+
+// SandboxManifestLine is one line of a files:manifest answer
+// (application/x-ndjson): an entry, or the last line, End.
+type SandboxManifestLine struct {
+	Path string `json:"path,omitempty"`
+	Type string `json:"type,omitempty"`
+	Mode uint32 `json:"mode,omitempty"`
+	Size int64  `json:"size,omitempty"`
+	Hash string `json:"hash,omitempty"`
+	// End closes a complete manifest; an answer without it was cut short.
+	End *SandboxManifestEnd `json:"end,omitempty"`
+}
+
+// SandboxManifestEnd counts a manifest's entries and their bytes.
+type SandboxManifestEnd struct {
+	Entries int   `json:"entries"`
+	Bytes   int64 `json:"bytes"`
+}
+
+// SandboxSyncResult answers POST /v1/sandboxes/{id}/files:sync.
+type SandboxSyncResult struct {
+	Applied bool  `json:"applied"`
+	Written int   `json:"written"`
+	Deleted int   `json:"deleted"`
+	Bytes   int64 `json:"bytes"`
+}
+
+// SandboxSyncConflict is one path a workspace sync refused: what the push
+// sent (local), what the sandbox holds (remote) and what the push expected
+// there (base), each a version such as "f:<sha256>" or "-" for absent.
+type SandboxSyncConflict struct {
+	Path   string `json:"path"`
+	Local  string `json:"local"`
+	Remote string `json:"remote"`
+	Base   string `json:"base"`
+}
+
 // SandboxOutcome says how a session ended. On a paused session it says why
 // its last resume did not start (code docker_unavailable: Docker did not
 // start, ADR-20261207161113 §1); it clears when the session resumes.
@@ -1165,6 +1323,14 @@ type SandboxOutcome struct {
 type SandboxList struct {
 	Items      []Sandbox `json:"items"`
 	NextBefore string    `json:"next_before,omitempty"`
+}
+
+// ErrSandboxRegistryCredentialNotFound refuses a Docker session's registry
+// its project stores no credential for (ADR-20261207161113 §12).
+func ErrSandboxRegistryCredentialNotFound(registry string) *Problem {
+	return NewProblem(http.StatusBadRequest, CodeRegistryCredentialNotFound, "Registry credential not found",
+		fmt.Sprintf("the project stores no credential for registry %s; add one with gregale registry set --project <slug> --registry https://%s", registry, registry)).
+		WithDocs(SandboxCredentialsDocsURL)
 }
 
 // ErrSandboxUnsupported refuses a request field sessions do not offer yet.
@@ -1189,7 +1355,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
+	case "exec", "services", "stack", "events", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false
@@ -1682,4 +1848,26 @@ type SandboxTaskResult struct {
 	Result    json.RawMessage `json:"result,omitempty"`
 	Output    string          `json:"output,omitempty"`
 	Outcome   *SandboxOutcome `json:"outcome,omitempty"`
+}
+
+// SandboxRunningBillingMode is apid's sandbox_running_billing_mode runtime
+// setting (ADR-20261214155209 amendment 1): what metering a running session's
+// use does. Off only records how far it has metered; shadow records what
+// would have been billed; live bills it through usage_minutes.
+type SandboxRunningBillingMode string
+
+// Sandbox running billing modes.
+const (
+	SandboxRunningBillingOff    SandboxRunningBillingMode = "off"
+	SandboxRunningBillingShadow SandboxRunningBillingMode = "shadow"
+	SandboxRunningBillingLive   SandboxRunningBillingMode = "live"
+)
+
+// Valid reports whether m is one of the modes.
+func (m SandboxRunningBillingMode) Valid() bool {
+	switch m {
+	case SandboxRunningBillingOff, SandboxRunningBillingShadow, SandboxRunningBillingLive:
+		return true
+	}
+	return false
 }

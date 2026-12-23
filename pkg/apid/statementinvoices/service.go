@@ -71,12 +71,13 @@ type Service struct {
 	// (ADR-20261020170649); the worker skips accounts it is not. Nil
 	// releases every account.
 	Released func(accountID string) bool
-	// ProductControlEnabled reports the internal release gate for Product Control invoice handling.
-	ProductControlEnabled func() bool
+	// ProductControlEnabled reports whether Product Control is released to an
+	// account (the product_control platform flag, ADR-20261215133653).
+	ProductControlEnabled func(accountID string) bool
 }
 
 func (s *Service) productInvoiceWorkflowEnabled(export state.StatementInvoiceExport) bool {
-	return export.SourceKind == state.StatementSourceProductControl && s.ProductControlEnabled != nil && s.ProductControlEnabled()
+	return export.SourceKind == state.StatementSourceProductControl && s.ProductControlEnabled != nil && s.ProductControlEnabled(export.AccountID)
 }
 
 // released reports whether the worker serves an account's monetization.
@@ -612,6 +613,8 @@ func statementInvoiceItems(inv billing.StatementInvoice) []statementInvoiceItem 
 		switch {
 		case line.Credit:
 			description = "Prepaid credit applied"
+		case line.AI:
+			description = fmt.Sprintf("%d AI gateway tokens, billed at provider cost plus markup", line.Units)
 		case line.Fee == state.StatementFeeBase && line.Label != "":
 			// A Product Control plan fee names its plan (ADR-20261021154511).
 			description = line.Label

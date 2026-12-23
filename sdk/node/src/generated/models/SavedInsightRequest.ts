@@ -20,7 +20,7 @@ export type SavedInsightRequest = {
   funnel?: InsightFunnelRequest;
   retention?: InsightRetentionRequest;
   /**
-   * Days each run covers; default 7 (28 for retention), at most the plan's analytics retention.
+   * Requested lookback; default 7 (28 for retention and Trends). Trends may save up to 90 days. Each run respects plan retention.
    */
   range_days?: number;
   /**

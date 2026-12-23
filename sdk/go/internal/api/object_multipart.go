@@ -17,6 +17,12 @@ type ObjectMultipartUpload struct {
 	PartSizeBytes       int64             `json:"part_size_bytes"`
 	PartCount           int32             `json:"part_count"`
 	ContentType         string            `json:"content_type"`
+	CacheControl        string            `json:"cache_control,omitempty"`
+	ContentDisposition  string            `json:"content_disposition,omitempty"`
+	ContentEncoding     string            `json:"content_encoding,omitempty"`
+	ContentLanguage     string            `json:"content_language,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
+	Tags                map[string]string `json:"tags,omitempty"`
 	ResumeFingerprint   string            `json:"resume_fingerprint,omitempty"`
 	ChecksumAlgorithm   string            `json:"checksum_algorithm,omitempty"`
 	ChecksumSHA256      string            `json:"checksum_sha256,omitempty"`
@@ -37,15 +43,21 @@ type ObjectMultipartUploadList struct {
 }
 
 type CreateObjectMultipartUploadRequest struct {
-	Key               string                 `json:"key"`
-	SizeBytes         int64                  `json:"size_bytes"`
-	ContentType       string                 `json:"content_type,omitempty"`
-	ResumeFingerprint string                 `json:"resume_fingerprint,omitempty"`
-	ChecksumAlgorithm string                 `json:"checksum_algorithm,omitempty"`
-	IfMatch           string                 `json:"if_match,omitempty"`
-	IfNoneMatch       string                 `json:"if_none_match,omitempty"`
-	Encryption        *ObjectEncryption      `json:"encryption,omitempty"`
-	Protection        *ObjectWriteProtection `json:"protection,omitempty"`
+	Key                string                 `json:"key"`
+	SizeBytes          int64                  `json:"size_bytes"`
+	ContentType        string                 `json:"content_type,omitempty"`
+	CacheControl       string                 `json:"cache_control,omitempty"`
+	ContentDisposition string                 `json:"content_disposition,omitempty"`
+	ContentEncoding    string                 `json:"content_encoding,omitempty"`
+	ContentLanguage    string                 `json:"content_language,omitempty"`
+	Metadata           map[string]string      `json:"metadata,omitempty"`
+	Tags               map[string]string      `json:"tags,omitempty"`
+	ResumeFingerprint  string                 `json:"resume_fingerprint,omitempty"`
+	ChecksumAlgorithm  string                 `json:"checksum_algorithm,omitempty"`
+	IfMatch            string                 `json:"if_match,omitempty"`
+	IfNoneMatch        string                 `json:"if_none_match,omitempty"`
+	Encryption         *ObjectEncryption      `json:"encryption,omitempty"`
+	Protection         *ObjectWriteProtection `json:"protection,omitempty"`
 }
 
 type ObjectMultipartPartSignRequest struct {

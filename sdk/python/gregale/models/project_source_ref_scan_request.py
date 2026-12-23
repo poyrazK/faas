@@ -41,6 +41,9 @@ class ProjectSourceRefScanRequest:
     """Prepare a manual migration: preserve repository service names, suggest project-prefixed app names, leave the
     project unbound from GitHub push deployments and suppress schedules and async routes. Credentials remain inside
     the GitHub integration."""
+    adopt: bool | Unset = False
+    """Move the caller's standalone apps whose names match new services into the project instead of refusing the
+    plan (deploy --project --adopt)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,6 +77,8 @@ class ProjectSourceRefScanRequest:
 
         migration = self.migration
 
+        adopt = self.adopt
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -101,6 +106,8 @@ class ProjectSourceRefScanRequest:
             field_dict["no_triggers"] = no_triggers
         if migration is not UNSET:
             field_dict["migration"] = migration
+        if adopt is not UNSET:
+            field_dict["adopt"] = adopt
 
         return field_dict
 
@@ -138,6 +145,8 @@ class ProjectSourceRefScanRequest:
 
         migration = d.pop("migration", UNSET)
 
+        adopt = d.pop("adopt", UNSET)
+
         project_source_ref_scan_request = cls(
             repo=repo,
             ref=ref,
@@ -151,6 +160,7 @@ class ProjectSourceRefScanRequest:
             environment=environment,
             no_triggers=no_triggers,
             migration=migration,
+            adopt=adopt,
         )
 
         project_source_ref_scan_request.additional_properties = d

@@ -82,3 +82,51 @@ jobs:
             ${{ runner.temp }}/first-hour-release/baseline.md
           if-no-files-found: warn
           retention-days: 30
+
+  preview-channels:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Qualify npm and curl installations
+        env:
+          RELEASE_TAG: ${{ inputs.release || github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          python3 scripts/first-hour/qualify_git_preview.py channels --release "$RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  preview-hosted:
+    needs: preview-channels
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: first-hour-acceptance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Qualify fresh hosted OAuth clients on the dedicated FastAPI fixture
+        env:
+          RELEASE_TAG: ${{ inputs.release || github.event.workflow_run.head_branch }}
+          PREVIEW_OAUTH_TOKEN: ${{ secrets.GREGALE_PREVIEW_OAUTH_TOKEN }}
+          PREVIEW_ACCOUNT_ID: ${{ vars.GREGALE_PREVIEW_ACCOUNT_ID }}
+          PREVIEW_REPOSITORY: ${{ vars.GREGALE_PREVIEW_REPOSITORY }}
+          PREVIEW_COMMIT: ${{ vars.GREGALE_PREVIEW_COMMIT }}
+        run: |
+          set -euo pipefail
+          python3 scripts/first-hour/qualify_git_preview.py hosted --release "$RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -17,7 +17,7 @@ func TestExtendedRunWriterGateDoesNotBreakReplay(t *testing.T) {
 	request.Limits = &api.ExecutionLimitRequest{Class: api.ExecutionClassExtended, TimeoutMS: 300000}
 	headers := map[string]string{"Idempotency-Key": "extended-gate"}
 	disabled := e.Do(t, http.MethodPost, "/v2/executions", request, headers)
-	if disabled.Code != 503 {
+	if disabled.Code != http.StatusNotImplemented {
 		t.Fatalf("disabled: %d %s", disabled.Code, disabled.Body.String())
 	}
 	rows, err := (*e.Store()).ListExecutions(context.Background(), e.Acct().ID, 10, 0)

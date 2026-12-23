@@ -13,7 +13,7 @@
 # Nothing is setuid; the microVM is the sandbox. There is no
 # xfce4-session, systemd user session or x11-xserver-utils (and so no cpp):
 # gregale-desktop starts Xfce's parts itself under dbus-run-session.
-FROM mirror.gcr.io/library/debian:13-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392
+FROM mirror.gcr.io/library/debian:13-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \

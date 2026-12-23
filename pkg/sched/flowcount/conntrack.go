@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -36,6 +38,20 @@ const DefaultBinPath = "/usr/sbin/conntrack"
 // split-box control plane that hosts no VMs and reaps on compute-side
 // telemetry. Warm still poisons the cache, so Open and Snapshot fail open.
 var ErrUnavailable = errors.New("flowcount: conntrack binary unavailable")
+
+// DefaultMaxIdle bounds how long an established flow with no traffic still
+// counts as open (ADR-20261107122928 amendment 11). conntrack keeps an idle
+// established entry for nf_conntrack_tcp_timeout_established (five days by
+// default), so a peer that completes a handshake and goes silent would
+// otherwise hold an instance running, and billed, for days.
+const DefaultMaxIdle = 10 * time.Minute
+
+// establishedTimeoutPath holds the kernel's idle lifetime of an established
+// conntrack entry; each packet resets the entry's timer to it.
+const establishedTimeoutPath = "/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established"
+
+// defaultEstablishedTimeout is the kernel default for establishedTimeoutPath.
+const defaultEstablishedTimeout = 432000 * time.Second
 
 // DefaultMaxSummaries bounds the number of endpoint summaries retained for
 // each instance. The conntrack table itself may be large and untrusted input
@@ -107,6 +123,25 @@ func WithMaxSummaries(max int) Option {
 	}
 }
 
+// WithMaxIdle overrides DefaultMaxIdle. Values less than one restore it.
+func WithMaxIdle(d time.Duration) Option {
+	return func(r *Reader) {
+		if d > 0 {
+			r.maxIdle = d
+		}
+	}
+}
+
+// WithEstablishedTimeout sets the kernel's established-entry timeout instead
+// of reading it from /proc (tests, or hosts that hide /proc/sys).
+func WithEstablishedTimeout(d time.Duration) Option {
+	return func(r *Reader) {
+		if d > 0 {
+			r.establishedTimeout = d
+		}
+	}
+}
+
 // Reader is the production pkg/sched.FlowCounter. It shells out to conntrack
 // on Warm (at most once per TTL) and serves Open calls from the parsed cache.
 //
@@ -125,6 +160,11 @@ type Reader struct {
 	binPath      string
 	ttl          time.Duration
 	maxSummaries int
+	// maxIdle and establishedTimeout drop established flows that have
+	// carried no packet for maxIdle: an entry's remaining timeout is
+	// establishedTimeout minus its idle time.
+	maxIdle            time.Duration
+	establishedTimeout time.Duration
 
 	mu        sync.Mutex
 	hostIndex map[string]string        // IP -> instance.ID, rebuilt on each Warm
@@ -149,10 +189,14 @@ func NewReader(runner Runner, opts ...Option) *Reader {
 		binPath:      DefaultBinPath,
 		ttl:          DefaultTTL,
 		maxSummaries: DefaultMaxSummaries,
+		maxIdle:      DefaultMaxIdle,
 		now:          time.Now,
 	}
 	for _, opt := range opts {
 		opt(r)
+	}
+	if r.establishedTimeout <= 0 {
+		r.establishedTimeout = readEstablishedTimeout()
 	}
 	return r
 }
@@ -189,8 +233,17 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 		r.mu.Unlock()
 		return nil
 	}
+	hostIndex := buildHostIndex(instances)
 	r.mu.Lock()
 	cacheFresh := !r.failed && !r.cacheAt.IsZero() && r.now().Sub(r.cacheAt) < r.ttl
+	if cacheFresh && r.cachedOut != nil && maps.Equal(hostIndex, r.hostIndex) {
+		// Same conntrack read, same warm list: the parsed counts are
+		// already these. vmmd's capacity publisher warms every second,
+		// and a public entry node's table can be large, so re-parsing
+		// only when the table or the instances change matters.
+		r.mu.Unlock()
+		return nil
+	}
 	var out []byte
 	reused := false
 	gen := r.readGen
@@ -210,7 +263,12 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 		// so a slow conntrack call doesn't block other Readers — a single
 		// reader is the only production user, so contention is theoretical.
 		var err error
-		out, err = r.runner.Output(ctx, []string{r.binPath, "-L", "-p", "tcp", "-n"})
+		// No -n: in conntrack(8) -n is --src-nat, a filter that keeps only
+		// SNATed flows (guest → internet), so inbound flows were never
+		// seen. --state ESTABLISHED leaves out handshakes, SYN-flood
+		// entries and closing flows in conntrack itself, so a public
+		// entry node's large table never reaches this process.
+		out, err = r.runner.Output(ctx, []string{r.binPath, "-L", "-p", "tcp", "--state", "ESTABLISHED"})
 		if err != nil {
 			r.mu.Lock()
 			r.failed = true
@@ -220,9 +278,9 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 			}
 			return fmt.Errorf("flowcount: conntrack: %w", err)
 		}
+		out = dropIdleFlows(out, r.establishedTimeout, r.maxIdle)
 	}
 
-	hostIndex := buildHostIndex(instances)
 	counts := parseConntrack(out, hostIndex)
 	inbound := parseInboundFlows(out, hostIndex)
 	summaries := parseFlowSummaries(out, hostIndex, r.maxSummaries)
@@ -332,7 +390,7 @@ func buildHostIndex(instances []state.Instance) map[string]string {
 // conntrack -L line is skipped, not failed. The contract is "best-effort
 // count"; an unparseable line is not an error.
 //
-// conntrack -L -p tcp -n emits one line per flow, e.g.:
+// conntrack -L -p tcp emits one line per flow, e.g.:
 //
 //	tcp      6 431999 ESTABLISHED src=10.100.0.5 dst=93.184.216.34 sport=42301 dport=443 [ASSURED] src=93.184.216.34 dst=10.100.0.5 sport=443 dport=42301
 //
@@ -342,16 +400,17 @@ func buildHostIndex(instances []state.Instance) map[string]string {
 // tuple per line — an instance's outgoing flow matches as src in the
 // original tuple and dst in the reply tuple (count +2 per flow).
 //
-// The connection-tracking state (ESTABLISHED, TIME_WAIT, …) is intentionally
-// not filtered — a half-closed WebSocket or a slow-starting TLS handshake is
-// the exact case where we want the instance to stay alive.
+// Only open flows count (openFlow): closed flows, unfinished handshakes and
+// unanswered probes are skipped. A half-closed WebSocket or a slow TLS
+// handshake (TCP already established) is the exact case where we want the
+// instance to stay alive.
 func parseConntrack(data []byte, hostIndex map[string]string) map[string]int64 {
 	counts := make(map[string]int64, len(hostIndex))
 	if len(hostIndex) == 0 || len(data) == 0 {
 		return counts
 	}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
-		if len(line) == 0 {
+		if len(line) == 0 || !openFlow(line) {
 			continue
 		}
 		for _, addr := range extractAllAddrs(line, "src=") {
@@ -384,6 +443,9 @@ func parseInboundFlows(data []byte, hostIndex map[string]string) map[string]int6
 		return counts
 	}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if !openFlow(line) {
+			continue
+		}
 		flow, ok := parseOriginalTuple(line)
 		if !ok {
 			continue
@@ -421,7 +483,8 @@ type flowSummaryKey struct {
 }
 
 // parseFlowSummaries keeps at most maxPerInstance distinct keys per instance.
-// It only inspects the original-direction tuple before conntrack's reply
+// Like the counts it lists only open flows (openFlow), so a summary explains
+// exactly what keeps an instance running. It only inspects the original-direction tuple before conntrack's reply
 // marker, so a bidirectional flow produces one outbound or inbound summary,
 // not two mirrored entries.
 func parseFlowSummaries(data []byte, hostIndex map[string]string, maxPerInstance int) map[string][]FlowSummary {
@@ -432,6 +495,9 @@ func parseFlowSummaries(data []byte, hostIndex map[string]string, maxPerInstance
 
 	buckets := make(map[string]map[flowSummaryKey]int64, len(hostIndex))
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if !openFlow(line) {
+			continue
+		}
 		flow, ok := parseOriginalTuple(line)
 		if !ok {
 			continue
@@ -540,6 +606,96 @@ func parseOriginalTuple(line []byte) (originalTuple, bool) {
 		return originalTuple{}, false
 	}
 	return tuple, true
+}
+
+// openFlow reports whether a conntrack -L line is a connection that is open
+// right now, so it can keep an instance awake. It skips, without parsing
+// the tuples or allocating:
+//   - fully closed flows (TIME_WAIT, CLOSE): conntrack keeps them up to
+//     120 s after the last byte, and counting them would hold an instance
+//     that long after every request;
+//   - handshakes that have not completed (SYN_SENT, SYN_RECV) and flows the
+//     other side never answered ([UNREPLIED]): a port scan or a SYN flood
+//     against a published port leaves one per probe, and a public entry
+//     node's table can hold a million of them (ADR-20261103163954 §4).
+//
+// Established and half-closed flows (CLOSE_WAIT, FIN_WAIT, LAST_ACK) count:
+// a half-closed WebSocket is exactly the case G7 keeps alive.
+func openFlow(line []byte) bool {
+	switch string(stateField(line)) {
+	case "", "TIME_WAIT", "CLOSE", "SYN_SENT", "SYN_RECV":
+		return false
+	}
+	return !bytes.Contains(line, []byte("[UNREPLIED]"))
+}
+
+// stateField returns the fourth whitespace-separated field of line (the TCP
+// state in "tcp 6 431999 ESTABLISHED src=…"), or nil.
+func stateField(line []byte) []byte { return nthField(line, 3) }
+
+// nthField returns the n-th (0-based) whitespace-separated field of line
+// without allocating, or nil.
+func nthField(line []byte, n int) []byte {
+	field := 0
+	i := 0
+	for i < len(line) {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		start := i
+		for i < len(line) && line[i] != ' ' && line[i] != '\t' {
+			i++
+		}
+		if start == i {
+			return nil
+		}
+		if field == n {
+			return line[start:i]
+		}
+		field++
+	}
+	return nil
+}
+
+// dropIdleFlows removes established flows that have carried no packet for
+// maxIdle. The third field of a conntrack line is the entry's remaining
+// timeout in seconds; every packet resets it to establishedTimeout, so the
+// flow has been idle for establishedTimeout minus that. Lines it cannot
+// read are kept (the parsers decide), and with an established timeout no
+// longer than maxIdle nothing can be told apart, so nothing is dropped.
+func dropIdleFlows(out []byte, establishedTimeout, maxIdle time.Duration) []byte {
+	if maxIdle <= 0 || establishedTimeout <= maxIdle || len(out) == 0 {
+		return out
+	}
+	minRemaining := int64((establishedTimeout - maxIdle) / time.Second)
+	kept := make([]byte, 0, len(out))
+	for _, line := range bytes.Split(out, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		if string(stateField(line)) == "ESTABLISHED" {
+			if remaining, err := strconv.ParseInt(string(nthField(line, 2)), 10, 64); err == nil && remaining <= minRemaining {
+				continue
+			}
+		}
+		kept = append(kept, line...)
+		kept = append(kept, '\n')
+	}
+	return kept
+}
+
+// readEstablishedTimeout reads the kernel's established-entry timeout,
+// falling back to the kernel default when /proc is not readable.
+func readEstablishedTimeout() time.Duration {
+	raw, err := os.ReadFile(establishedTimeoutPath)
+	if err != nil {
+		return defaultEstablishedTimeout
+	}
+	seconds, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || seconds <= 0 {
+		return defaultEstablishedTimeout
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 func parsePort(value string) (uint16, bool) {

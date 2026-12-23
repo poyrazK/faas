@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -365,7 +365,15 @@ func TestPostgresProviderCooldownIsSharedAndNeverShortened(t *testing.T) {
 	if err != nil || !decision.Granted {
 		t.Fatalf("admission = %+v, %v", decision, err)
 	}
-	policyRevision := int64(42)
+	revision := func() int64 {
+		t.Helper()
+		var updated time.Time
+		if err := pool.QueryRow(ctx, "SELECT updated_at FROM outbound_integrations WHERE id = $1", offer.ID).Scan(&updated); err != nil {
+			t.Fatal(err)
+		}
+		return updated.UnixNano()
+	}
+	policyRevision := revision()
 	if err := backendA.RecordProviderCooldown(ctx, offer.ID, policyRevision, 20*time.Second); err != nil {
 		t.Fatalf("record provider cooldown: %v", err)
 	}
@@ -376,7 +384,11 @@ func TestPostgresProviderCooldownIsSharedAndNeverShortened(t *testing.T) {
 	if err != nil || gate.Allowed || gate.RetryAfter < 15*time.Second || gate.RetryAfter > 20*time.Second {
 		t.Fatalf("shared provider cooldown = %+v, %v; want a remaining duration near 20 seconds", gate, err)
 	}
-	updatedPolicy, err := backendB.AllowProviderRequest(ctx, offer.ID, policyRevision+1)
+	limit := int64(100)
+	if err := store.SetOutboundDailyRequestLimit(ctx, account.ID, offer.ID, &limit); err != nil {
+		t.Fatal(err)
+	}
+	updatedPolicy, err := backendB.AllowProviderRequest(ctx, offer.ID, revision())
 	if err != nil || !updatedPolicy.Allowed {
 		t.Fatalf("provider gate after policy revision change = %+v, %v; want allowed", updatedPolicy, err)
 	}
@@ -661,7 +673,7 @@ func TestPostgresCustomerSealedCredentialRotation(t *testing.T) {
 	if err := outbound.EnsureIntegration(ctx, pool, outbound.IntegrationRecord{AccountID: uuid.MustParse(account.ID), Name: "customer-key", Policy: integration}); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +681,7 @@ func TestPostgresCustomerSealedCredentialRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*age.X25519Identity{identity}, []string{integration.ID})
+	resolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*agekey.Identity{identity}, []string{integration.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -795,7 +807,7 @@ func TestPostgresGatewayKeepsManagedCredentialBehindIdentityAndRouteChecks(t *te
 		t.Fatal(err)
 	}
 
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,7 +835,7 @@ func TestPostgresGatewayKeepsManagedCredentialBehindIdentityAndRouteChecks(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	credentialResolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*age.X25519Identity{identity}, []string{integrationID})
+	credentialResolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*agekey.Identity{identity}, []string{integrationID})
 	if err != nil {
 		t.Fatal(err)
 	}

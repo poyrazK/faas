@@ -28,6 +28,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -364,9 +365,38 @@ func (s *server) removeOrgMember(w http.ResponseWriter, r *http.Request, acct st
 		"org_id":         mem.OrgID,
 		"target_account": targetID,
 	})
-	s.mailOrgSecurityEvent(r.Context(), "org_member_removed", mem.OrgID,
-		s.orgMemberLabel(r.Context(), acct.ID)+" removed "+s.orgMemberLabel(r.Context(), targetID), targetID)
+	removed := s.orgMemberLabel(r.Context(), acct.ID) + " removed " + s.orgMemberLabel(r.Context(), targetID)
+	// The owners also hear which of the member's organization keys still
+	// work; the removed member hears only that they were removed.
+	s.mailOrgSecurityEvent(r.Context(), "org_member_removed", mem.OrgID, removed+s.departedMinterKeysNote(r.Context(), mem.OrgID, targetID))
+	s.mailOrgSecurityEventTo(r.Context(), "org_member_removed", mem.OrgID, removed, []string{targetID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// departedMinterKeysNote tells the owners and admins hearing about a removal
+// that the organization keys the removed member created keep working: they
+// belong to the organization, capped at admin (ADR-20261129100000), so CI
+// does not break when a person leaves, and an owner decides whether to
+// revoke them. Empty when there are none or they cannot be listed.
+func (s *server) departedMinterKeysNote(ctx context.Context, orgID, minterID string) string {
+	keys, err := s.store.ListOrgAPIKeys(state.WithoutOrgAccessFence(ctx), orgID)
+	if err != nil {
+		s.log.Warn("org member removed: list org keys", "org", orgID, "err", err)
+		return ""
+	}
+	now, live := time.Now(), 0
+	for _, k := range keys {
+		if k.AccountID == minterID && k.RevokedAt == nil && (k.ExpiresAt == nil || k.ExpiresAt.After(now)) {
+			live++
+		}
+	}
+	switch live {
+	case 0:
+		return ""
+	case 1:
+		return ". 1 organization API key they created still works, with at most admin access; revoke it under the organization's API keys if it is no longer needed"
+	}
+	return fmt.Sprintf(". %d organization API keys they created still work, with at most admin access; revoke them under the organization's API keys if they are no longer needed", live)
 }
 
 // leaveOrg lets the caller end their own membership. DELETE on

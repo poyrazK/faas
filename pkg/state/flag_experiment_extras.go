@@ -69,6 +69,10 @@ type FlagExperimentExtrasStore interface {
 	// FlagExperimentSegmentArms returns the counted binary arms of the
 	// cohort's current members and of everyone else.
 	FlagExperimentSegmentArms(ctx context.Context, x FlagExperiment, cohortID string) (members, others []flags.Arm, err error)
+	// FlagExperimentPlanSegmentArms returns the counted binary arms of the
+	// customers now on the named tenant plan ("-": none) and of everyone
+	// else (ADR-20261217171317 §4).
+	FlagExperimentPlanSegmentArms(ctx context.Context, x FlagExperiment, plan string) (members, others []flags.Arm, err error)
 }
 
 // FeatureFlagRolloutMetricStore reads a metric-driven rollout stage's
@@ -256,6 +260,29 @@ func (s *PgStore) FlagExperimentSegmentArms(ctx context.Context, x FlagExperimen
 		ExperimentID: uuidToPgtype(x.ID), HorizonSeconds: horizon, Until: pgTimestamptzUTC(x.TelemetryCursor)})
 	if err != nil {
 		return nil, nil, flagExperimentErr("segment arms", err)
+	}
+	var members, others []flags.Arm
+	for _, r := range rows {
+		a := flags.Arm{Variant: r.Variant, Exposed: r.Exposed, Converted: r.Converted}
+		if r.Member {
+			members = append(members, a)
+		} else {
+			others = append(others, a)
+		}
+	}
+	return members, others, nil
+}
+
+// FlagExperimentPlanSegmentArms implements FlagExperimentExtrasStore.
+func (s *PgStore) FlagExperimentPlanSegmentArms(ctx context.Context, x FlagExperiment, plan string) ([]flags.Arm, []flags.Arm, error) {
+	horizon := 0.0
+	if flags.AnalyticsMetric(x.MetricKind) {
+		horizon = x.MetricDefinition.Horizon(x.MetricKind).Seconds()
+	}
+	rows, err := sqlc.New().FlagExperimentPlanSegmentArms(ctx, s.pool, sqlc.FlagExperimentPlanSegmentArmsParams{AccountID: uuidToPgtype(x.AccountID),
+		PlanName: plan, ExperimentID: uuidToPgtype(x.ID), HorizonSeconds: horizon, Until: pgTimestamptzUTC(x.TelemetryCursor)})
+	if err != nil {
+		return nil, nil, flagExperimentErr("plan segment arms", err)
 	}
 	var members, others []flags.Arm
 	for _, r := range rows {

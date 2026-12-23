@@ -28,6 +28,10 @@ class InsightFunnelRequest:
     unit: InsightFunnelRequestUnit | Unset = "customer"
     by: str | Unset = UNSET
     """flag:KEY or property:KEY."""
+    cohort: str | Unset = UNSET
+    """Live cohort key for an account funnel without a breakdown."""
+    comparison_cohort: str | Unset = UNSET
+    """A second live cohort evaluated with the same settings as cohort."""
 
     def to_dict(self) -> dict[str, Any]:
         steps = []
@@ -51,6 +55,10 @@ class InsightFunnelRequest:
 
         by = self.by
 
+        cohort = self.cohort
+
+        comparison_cohort = self.comparison_cohort
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -68,6 +76,10 @@ class InsightFunnelRequest:
             field_dict["unit"] = unit
         if by is not UNSET:
             field_dict["by"] = by
+        if cohort is not UNSET:
+            field_dict["cohort"] = cohort
+        if comparison_cohort is not UNSET:
+            field_dict["comparison_cohort"] = comparison_cohort
 
         return field_dict
 
@@ -108,6 +120,10 @@ class InsightFunnelRequest:
 
         by = d.pop("by", UNSET)
 
+        cohort = d.pop("cohort", UNSET)
+
+        comparison_cohort = d.pop("comparison_cohort", UNSET)
+
         insight_funnel_request = cls(
             steps=steps,
             from_=from_,
@@ -115,6 +131,8 @@ class InsightFunnelRequest:
             window=window,
             unit=unit,
             by=by,
+            cohort=cohort,
+            comparison_cohort=comparison_cohort,
         )
 
         return insight_funnel_request

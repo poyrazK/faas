@@ -49,6 +49,18 @@ type SandboxNetworkState struct {
 	// EgressProxied: the session leaves through a customer egress proxy, so
 	// its allow list holds no port or range rule (ADR-20261211105334 §2).
 	EgressProxied bool
+	// IPv6: the running VM has IPv6 egress (ADR-20261213134629).
+	IPv6 bool
+}
+
+// SandboxNetworkBoot is what a booted VM reports about its network.
+type SandboxNetworkBoot struct {
+	// Live: the VM's node applies live network updates.
+	Live bool
+	// Credentials: a live update can give the VM brokered credentials.
+	Credentials bool
+	// IPv6: the VM has IPv6 egress.
+	IPv6 bool
 }
 
 // SandboxNetworkPolicy is the policy agentd sends a session's VM.
@@ -97,7 +109,7 @@ func (s *Store) SandboxNetworkState(ctx context.Context, accountID, id string) (
 		return SandboxNetworkState{}, fmt.Errorf("read sandbox network state: %w", err)
 	}
 	return SandboxNetworkState{State: row.State, Revision: row.NetworkRevision, AppliedRevision: row.NetworkAppliedRevision,
-		LiveUpdate: row.NetworkLiveUpdate, CredentialsUpdate: row.NetworkCredentialsUpdate, EgressProxied: row.EgressProxied}, nil
+		LiveUpdate: row.NetworkLiveUpdate, CredentialsUpdate: row.NetworkCredentialsUpdate, EgressProxied: row.EgressProxied, IPv6: row.NetworkIpv6}, nil
 }
 
 // SandboxNetworkPolicy reads the policy of a session agentd holds.
@@ -121,9 +133,10 @@ func (s *Store) MarkSandboxNetworkApplied(ctx context.Context, id, token string,
 }
 
 // SetSandboxNetworkLive records whether the session's VM applies live
-// network updates, and whether those can give it brokered credentials.
-func (s *Store) SetSandboxNetworkLive(ctx context.Context, id, token string, live, credentials bool) error {
+// network updates, whether those can give it brokered credentials, and
+// whether it has IPv6 egress.
+func (s *Store) SetSandboxNetworkLive(ctx context.Context, id, token string, boot SandboxNetworkBoot) error {
 	n, err := s.q.SetSandboxSessionNetworkLive(ctx, s.pool, sqlc.SetSandboxSessionNetworkLiveParams{SessionID: id, LeaseToken: token,
-		Live: live, Credentials: live && credentials})
+		Live: boot.Live, Credentials: boot.Live && boot.Credentials, Ipv6: boot.IPv6})
 	return fenced(n, err, "set sandbox network live")
 }

@@ -158,7 +158,9 @@ func (h billingRunsHost) ExportTenantStatement(ctx context.Context, acct state.A
 	return h.s.statementInvoices.ExportPlatformTenant(ctx, acct, tenant, statement, provider, "")
 }
 
-func (h billingRunsHost) ProductControlEnabled() bool { return h.s.productControl.Enabled }
+func (h billingRunsHost) ProductControlEnabled(accountID string) bool {
+	return h.s.productControlFor(accountID)
+}
 
 func (h billingRunsHost) FinalizeProductStatement(ctx context.Context, acct state.Account, scope state.ProductBillingScope,
 	reviewHash string) (api.ProductBillingDocument, *api.Problem) {

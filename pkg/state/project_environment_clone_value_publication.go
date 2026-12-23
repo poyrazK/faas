@@ -17,6 +17,10 @@ type projectCloneManagedValuePreparations struct {
 	// restored that carries a matching provider restore proof. A store that
 	// cannot read those proofs leaves it nil and publishes no database.
 	Restored map[string]projectCloneRestoredDatabase
+	// ValueTransforms holds, by app ID, the digest the materialization
+	// recorded of the stage's intended value changes (ADR-590 amendment
+	// 2026-12-18). An app without one must match its capture.
+	ValueTransforms map[string]string
 }
 
 type projectCloneRestoredDatabase struct {
@@ -119,6 +123,9 @@ func validateCloneWorkloadTargetValues(op ProjectEnvironmentCloneOperation, reco
 			// Preparation defines the default first version as 1 in both stores.
 			target.Secrets[i].SecretVersion = 1
 		}
+	}
+	if transformed, ok := transformedCloneTargetValues(expected, target, preparations.ValueTransforms[record.AppID]); ok {
+		expected = transformed
 	}
 	scopes := map[string]string{record.AppID: op.TargetEnvironment}
 	expectedHash, err := projectCloneValuesHash(scopes, expected.Variables, expected.Secrets)

@@ -48,6 +48,9 @@ export function parseFlagKills(value: string | null | undefined): Set<string> {
 }
 /** The verified customer's analytics cohorts, stamped by Gregale's gateway: sorted keys, or "-" for none. */
 export const GREGALE_FLAG_COHORTS_HEADER = 'X-Faas-Flag-Cohorts';
+/** The verified customer's tenant plan name, stamped by Gregale's gateway, or "-" for none (gregale.tenant_plan). */
+export const GREGALE_FLAG_TENANT_PLAN_HEADER = 'X-Faas-Flag-Tenant-Plan';
+const TENANT_PLAN = /^([a-z0-9][a-z0-9-]{0,62}|-)$/;
 /** Parse a gregale.cohort value: cohort keys, or undefined when malformed. */
 export function parseFlagCohorts(value: string | null | undefined): string[] | undefined {
   if (value === '-') return [];
@@ -58,7 +61,7 @@ export function parseFlagCohorts(value: string | null | undefined): string[] | u
 /** Request attributes for rule conditions: gregale.* from the gateway, app.* from the application. */
 export type FlagAttributes = Record<string, string>;
 const APP_ATTRIBUTE_NAME = /^[a-z][a-z0-9_]{0,31}$/;
-const ATTRIBUTE_NAME = /^(gregale\.(country|ua_family|cohort)|app\.[a-z][a-z0-9_]{0,31})$/;
+const ATTRIBUTE_NAME = /^(gregale\.(country|ua_family|cohort|tenant_plan)|app\.[a-z][a-z0-9_]{0,31})$/;
 const MAX_APP_ATTRIBUTES = 16;
 export function validFlagAttributeValue(value: unknown): value is string {
   return typeof value === 'string' && /^[\x20-\x7e]{1,128}$/.test(value);
@@ -97,7 +100,7 @@ const EVENT_QUEUE_MAX = 1000;
 const EVENT_FLUSH_MS = 5000;
 const EVENT_MAX_ABS_VALUE = 1_000_000_000_000;
 /** Capabilities this SDK advertises to the runtime endpoint. */
-export const GREGALE_FLAG_SDK_CAPABILITIES = 'subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, experiment-layers-v1, subject-exposures-v1';
+export const GREGALE_FLAG_SDK_CAPABILITIES = 'subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1';
 /** Product analytics event bounds (ADR 20261117084505). */
 const EVENT_PROPERTY_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 const EVENT_MAX_PROPERTIES = 10;
@@ -431,6 +434,8 @@ export class GregaleFlags {
     if (FLAG_KEY.test(uaFamily)) attributes['gregale.ua_family'] = uaFamily;
     const cohorts = normalized.get(GREGALE_FLAG_COHORTS_HEADER) ?? '';
     if (parseFlagCohorts(cohorts)) attributes['gregale.cohort'] = cohorts;
+    const tenantPlan = normalized.get(GREGALE_FLAG_TENANT_PLAN_HEADER) ?? '';
+    if (TENANT_PLAN.test(tenantPlan)) attributes['gregale.tenant_plan'] = tenantPlan;
     const request: RequestFlags = {
       customer, attributes, kills: parseFlagKills(normalized.get(GREGALE_FLAG_KILLS_HEADER)), bundle: this.bundle,
       fresh: !!this.bundle && currentAge >= 0 && currentAge <= this.maxStaleMs,

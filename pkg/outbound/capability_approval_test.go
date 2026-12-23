@@ -29,6 +29,7 @@ type fakeApprovalStore struct {
 	reads    int
 	released []string
 	decide   func(reads int) string
+	readErr  error
 }
 
 func (f *fakeApprovalStore) RequestApproval(_ context.Context, _ AgentRunIdentity, req ToolApprovalRequest) (ToolApproval, error) {
@@ -36,6 +37,11 @@ func (f *fakeApprovalStore) RequestApproval(_ context.Context, _ AgentRunIdentit
 	defer f.amu.Unlock()
 	if f.refuse {
 		return ToolApproval{}, ErrApprovalRefused
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if req.ToolCallBudget != nil && f.calls >= *req.ToolCallBudget {
+		return ToolApproval{}, errApprovalBudget
 	}
 	f.requests = append(f.requests, req)
 	return ToolApproval{ID: "ap-1", ExpiresAt: f.expires}, nil
@@ -45,7 +51,7 @@ func (f *fakeApprovalStore) ApprovalDecision(context.Context, AgentRunIdentity, 
 	f.amu.Lock()
 	defer f.amu.Unlock()
 	f.reads++
-	return f.decide(f.reads), nil
+	return f.decide(f.reads), f.readErr
 }
 
 func (f *fakeApprovalStore) ReleaseApproval(_ context.Context, _ AgentRunIdentity, id string) error {

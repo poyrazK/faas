@@ -62,5 +62,7 @@ refreshes every five seconds until the restart finishes or fails.
 ## Related
 
 - [Apps](apps.md#follow-a-restart)
+- [List an app's instances](app-instances.md)
+- [Health checks and restarts](health-checks.md)
 - [Change environment variables](env.md)
 - [Reload secrets without a restart](secrets-reload.md)

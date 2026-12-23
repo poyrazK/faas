@@ -29,6 +29,9 @@ const releasePlanTTL = 15 * time.Minute
 const maxReleasePlans = 256
 
 type releasePlan struct {
+	RequestBaseline         *releaseBaseline                          `json:"request_baseline,omitempty"`
+	ApplyIfApproved         *savedPlanReference                       `json:"apply_if_approved,omitempty"`
+	VerifyAfterApply        *reviewToolInputs                         `json:"verify_after_apply,omitempty"`
 	ComparisonAdvance       *comparisonadvance.Review                 `json:"comparison_advance,omitempty"`
 	ComparisonAbort         *comparisonabort.Review                   `json:"comparison_abort,omitempty"`
 	Operation               *operationPlan                            `json:"operation,omitempty"`
@@ -107,6 +110,7 @@ type releasePlan struct {
 }
 
 type planDeployArgs struct {
+	PreflightDigest string `json:"preflight_digest,omitempty" jsonschema:"From gregale_preflight. Reject a changed candidate or release baseline."`
 	App             string `json:"app" jsonschema:"App slug"`
 	Image           string `json:"image" jsonschema:"Immutable OCI image reference ending in @sha256:<64 lowercase hex digits>"`
 	Reason          string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
@@ -116,26 +120,27 @@ type planDeployArgs struct {
 }
 
 type planRollbackArgs struct {
-	ComparisonID                string `json:"comparison_id,omitempty" jsonschema:"Failed repair comparison selects predecessor and GET"`
+	ExpectedAppID               string `json:"expected_app_id,omitempty" jsonschema:"Incident or release comparison"`
+	ComparisonID                string `json:"comparison_id,omitempty" jsonschema:"Failed repair and GET"`
 	ExpectedCurrentDeploymentID string `json:"expected_current_deployment_id,omitempty" jsonschema:"Must still be serving"`
-	PromotionAttemptID          string `json:"promotion_attempt_id,omitempty" jsonschema:"Selects the failed promotion and predecessor"`
-	LastPassingDeploymentID     string `json:"last_passing_deployment_id,omitempty" jsonschema:"Incident bundle baseline, requires promotion_attempt_id"`
-	IncidentID                  string `json:"incident_id,omitempty" jsonschema:"Regression incident selects failure, baseline and GET"`
-	App                         string `json:"app" jsonschema:"App slug"`
-	TargetDeploymentID          string `json:"target_deployment_id,omitempty" jsonschema:"Retained deployment to restore"`
-	Reason                      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
+	PromotionAttemptID          string `json:"promotion_attempt_id,omitempty"`
+	LastPassingDeploymentID     string `json:"last_passing_deployment_id,omitempty" jsonschema:"Needs promotion_attempt_id"`
+	IncidentID                  string `json:"incident_id,omitempty" jsonschema:"Regression baseline and GET"`
+	App                         string `json:"app"`
+	TargetDeploymentID          string `json:"target_deployment_id,omitempty"`
+	Reason                      string `json:"reason" jsonschema:"Max 280 chars"`
 }
 
 type applyArgs struct {
-	PlanID string `json:"plan_id" jsonschema:"Reuse the same reviewed plan ID"`
+	PlanID string `json:"plan_id" jsonschema:"Reuse reviewed ID"`
 }
 
 type waitArgs struct {
-	App                string `json:"app" jsonschema:"App slug"`
+	App                string `json:"app" jsonschema:"Slug"`
 	DeploymentID       string `json:"deployment_id"`
-	WaitSeconds        int    `json:"wait_seconds,omitempty" jsonschema:"1–45 seconds (default 20)"`
-	Project            string `json:"project,omitempty" jsonschema:"Required for named environments"`
-	Environment        string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	WaitSeconds        int    `json:"wait_seconds,omitempty" jsonschema:"1–45 (default 20)"`
+	Project            string `json:"project,omitempty"`
+	Environment        string `json:"environment,omitempty" jsonschema:"Requires project"`
 	Until              string `json:"until,omitempty" jsonschema:"production_verified checks serving identity"`
 	PromotionAttemptID string `json:"promotion_attempt_id,omitempty" jsonschema:"Reuse on resume"`
 }
@@ -144,15 +149,15 @@ func registerReleases(s *mcp.Server, m *management) {
 	registerWorkloadRollouts(s, m)
 	register(s, m, "gregale_plan_source_deploy", "Review a connected GitHub source deployment. Resolve a branch once to an exact commit, pin repository/installation identities and target configuration, then apply with gregale_apply_deploy at zero traffic for request mode. For service/worker specify rollout_mode and apply with gregale_apply_workload_rollout; activation follows native handoff/consumer replacement after build. Repository configuration declarations are not imported.", m.planSourceDeploy)
 	register(s, m, "gregale_plan_deploy", "Preview an immutable image deployment in the default or an explicitly selected named project environment. Plan pins account, environment identity, configuration revision and current release for 15 minutes. With managed PostgreSQL read access, postgres_pool_max estimates additional rollout connections. Apply stages at zero traffic; promotion is separate.", m.planDeploy)
-	register(s, m, "gregale_plan_rollback", "Preview a checked rollback to an exact retained release. Apply requires writes enabled and unchanged current release; Gregale enforces integrity and binding checks.", m.planRollback)
-	register(s, m, "gregale_wait_deployment", "Wait up to 45s for deployment readiness or exact production proof. Poll pending with the same ID. A live revision at 0% is staged. Services and workers wait for handoff.", m.waitDeployment)
+	register(s, m, "gregale_plan_rollback", "Review rollback by app slug to a retained release. Apply needs writes and an unchanged release.", m.planRollback)
+	register(s, m, "gregale_wait_deployment", "Poll the same deployment ID. At 0% it's staged. Check handoff for service or worker readiness.", m.waitDeployment)
 	registerPromotionPlans(s, m)
 	if !m.opts.AllowWrites {
 		return
 	}
 	registerTool(s, m, "gregale_apply_deploy", "Apply a reviewed deploy plan, creating an idempotent zero-traffic revision. This can incur build/runtime costs. Use wait, then explicit promotion. Retry with the same plan ID after ambiguous errors.", false, m.applyDeploy)
 	registerTool(s, m, "gregale_promote_deployment", "Promote a reviewed release if its predecessor still serves. Release gates and named-environment approvals apply.", false, m.promoteDeployment)
-	registerTool(s, m, "gregale_apply_rollback", "Restore the reviewed release if the current release matches. Reuse the plan after approval and follow rollback_status or resume_rollback.", false, m.applyRollback)
+	registerTool(s, m, "gregale_apply_rollback", "Restore if current release matches. Reuse approved plan. Follow rollback_status or resume_rollback.", false, m.applyRollback)
 }
 
 var immutableImage = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$`)
@@ -185,6 +190,9 @@ func (m *management) planDeploy(ctx context.Context, args planDeployArgs) (any, 
 	if err != nil {
 		return nil, err
 	}
+	if err := p.checkPreflight(args.PreflightDigest, deployCandidate{Image: args.Image}); err != nil {
+		return nil, err
+	}
 	p.Image, p.TrafficEffect = args.Image, "Stage a new revision at 0% traffic. Explicit promotion sends 100% to it only if the original serving release is unchanged."
 	var capacity *postgresdiagnosis.RolloutCapacityPreview
 	if m.hasCapability(api.ScopeManagedPostgresRead) && m.appIDAllowed(p.AppID) && p.ExpectedCurrentID != "" {
@@ -211,14 +219,23 @@ func (m *management) planRollback(ctx context.Context, args planRollbackArgs) (a
 		return nil, invalid("invalid_argument", "last_passing_deployment_id requires an exact deployment UUID and promotion_attempt_id")
 	}
 	if args.PromotionAttemptID != "" || args.IncidentID != "" || args.ComparisonID != "" {
+		if args.ExpectedAppID != "" {
+			return nil, invalid("invalid_argument", "expected_app_id requires an explicit retained rollback target")
+		}
 		return m.planEvidenceRollback(ctx, args)
 	}
 	if err := validateSegment(args.TargetDeploymentID, "target_deployment_id"); err != nil {
 		return nil, err
 	}
+	if args.ExpectedAppID != "" && args.ExpectedCurrentDeploymentID == "" {
+		return nil, invalid("invalid_argument", "include expected_current_deployment_id with the pinned app ID")
+	}
 	p, err := m.capturePlan(ctx, args.App, args.Reason, "rollback")
 	if err != nil {
 		return nil, err
+	}
+	if args.ExpectedAppID != "" && (args.ExpectedAppID != p.AppID || p.RolloutMode != api.ExecutionModeRequest) {
+		return nil, invalid("baseline_scope_changed", "the captured request app no longer matches this rollback")
 	}
 	if args.ExpectedCurrentDeploymentID != "" && !promotionServingMatches(p.ExpectedCurrentID, args.ExpectedCurrentDeploymentID) {
 		return nil, invalid("rollback_current_changed", "a different release is serving; inspect production before reviewing rollback")
@@ -227,7 +244,8 @@ func (m *management) planRollback(ctx context.Context, args planRollbackArgs) (a
 	if err != nil {
 		return nil, err
 	}
-	if d.AppID != p.AppID || normalizedScope(d.Scope) != p.Scope || d.ID == p.ExpectedCurrentID || (d.Status != "superseded" && (d.Status != "live" || d.TrafficPercent != 0)) {
+	if !promotionServingMatches(d.ID, args.TargetDeploymentID) || d.AppID != p.AppID || normalizedScope(d.Scope) != p.Scope ||
+		promotionServingMatches(d.ID, p.ExpectedCurrentID) || (d.Status != "superseded" && (d.Status != "live" || d.TrafficPercent != 0)) {
 		return nil, invalid("invalid_target", "rollback target must be a retained, non-serving release of this app and default scope")
 	}
 	if p.ExpectedCurrentID == "" {
@@ -235,7 +253,21 @@ func (m *management) planRollback(ctx context.Context, args planRollbackArgs) (a
 	}
 	p.TargetDeploymentID, p.TrafficEffect = d.ID, "Restore the exact retained release after server-side integrity and binding checks; replace the current serving release."
 	p.Image = d.ImageDigest
-	return m.savePlan(p)
+	saved, err := m.savePlan(p)
+	if err != nil || args.ExpectedAppID == "" {
+		return saved, err
+	}
+	// Return the verification inputs before apply so a lost reply cannot
+	// strand the caller. Keep this session's catalog hints out of the journal.
+	review := saved.(releasePlan)
+	if tool := m.incidentRollbackApplyTool(ctx); tool != "" {
+		review.ApplyIfApproved = &savedPlanReference{Tool: tool, Arguments: applyArgs{PlanID: review.ID}}
+	}
+	verify := m.reviewInputs(ctx, "gregale_verify_incident_recovery", map[string]string{
+		"app": review.App, "rollback_plan_id": review.ID,
+	}, "baseline")
+	review.VerifyAfterApply = &verify
+	return review, nil
 }
 
 func (m *management) capturePlan(ctx context.Context, slug, reason, action string) (*releasePlan, error) {
@@ -293,7 +325,9 @@ func (m *management) captureScopedPlan(ctx context.Context, slug, project, envir
 	if review.AppID != app.ID || normalizedScope(review.Scope) != normalizedScope(environment) || (env.ID != "" && (review.EnvironmentID != env.ID || review.ProjectID != env.ProjectID)) || len(review.ConfigurationHash) != 64 || review.LatestDeploymentID != health.LatestDeploymentID || len(review.ServingDeploymentIDs) != len(health.ServingDeploymentIDs) || (len(review.ServingDeploymentIDs) == 1 && review.ServingDeploymentIDs[0] != current) {
 		return nil, invalid("plan_stale", "App release changed during review; inspect and plan again")
 	}
-	return &releasePlan{RolloutMode: mode, RolloutPolicy: captureRolloutPolicy(app), review: &review, Action: action, AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, AppID: app.ID, App: slug, Scope: normalizedScope(environment), Project: project, ProjectID: env.ProjectID, EnvironmentID: env.ID, ConfigurationHash: review.ConfigurationHash, WorkloadRevision: review.WorkloadRevision, WorkloadConfigHash: review.WorkloadConfigHash, ExpectedCurrentID: current, Reason: reason, ExpiresAt: time.Now().Add(releasePlanTTL), appHash: hash, latestID: health.LatestDeploymentID}, nil
+	p := &releasePlan{RolloutMode: mode, RolloutPolicy: captureRolloutPolicy(app), review: &review, Action: action, AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, AppID: app.ID, App: slug, Scope: normalizedScope(environment), Project: project, ProjectID: env.ProjectID, EnvironmentID: env.ID, ConfigurationHash: review.ConfigurationHash, WorkloadRevision: review.WorkloadRevision, WorkloadConfigHash: review.WorkloadConfigHash, ExpectedCurrentID: current, Reason: reason, ExpiresAt: time.Now().Add(releasePlanTTL), appHash: hash, latestID: health.LatestDeploymentID}
+	p.RequestBaseline = p.captureReleaseBaseline(health, time.Now().UTC())
+	return p, nil
 }
 
 func appConfigurationHash(app api.AppResponse) ([32]byte, error) {

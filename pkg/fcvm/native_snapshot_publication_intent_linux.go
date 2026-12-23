@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/openat2"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"golang.org/x/sys/unix"
 )
@@ -51,7 +52,7 @@ func (j *linuxNativeSnapshotPublicationJournal) Acquire(ctx context.Context) (er
 	if err != nil {
 		return err
 	}
-	fd, err := unix.Openat2(unix.AT_FDCWD, j.root, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
+	fd, err := openat2.Open(unix.AT_FDCWD, j.root, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
 	if err != nil {
 		return err
 	}
@@ -127,7 +128,7 @@ func (j *linuxNativeSnapshotPublicationJournal) readLocked(ctx context.Context, 
 	if !canonicalNativeHelperID(capture) {
 		return r, errors.New("native snapshot publication: original canonical capture is required")
 	}
-	fd, err := unix.Openat2(int(j.owner.Fd()), capture+".json", &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
+	fd, err := openat2.Open(int(j.owner.Fd()), capture+".json", &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
 		return r, err
 	}

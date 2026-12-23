@@ -97,6 +97,9 @@ func (s *PostgresStore) ReserveCutover(ctx context.Context, request PrepareCutov
 	if target.RestoreSlotUntil.Valid {
 		return Cutover{}, false, ErrConflict
 	}
+	if err := checkRecoveryTarget(ctx, tx, request.TargetDatabaseID, request.ID); err != nil {
+		return Cutover{}, false, err
+	}
 	existing, err := q.GetManagedPostgresCutover(ctx, tx, sqlc.GetManagedPostgresCutoverParams{AccountID: request.AccountID, ID: request.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		existing, err = q.GetActiveManagedPostgresCutover(ctx, tx, sqlc.GetActiveManagedPostgresCutoverParams{AccountID: request.AccountID, AppID: request.AppID, Scope: request.Scope})
@@ -147,6 +150,9 @@ func (s *PostgresStore) ReserveCutover(ctx context.Context, request PrepareCutov
 	bindings, err := q.LockManagedPostgresCutoverBindings(ctx, tx, sqlc.LockManagedPostgresCutoverBindingsParams{AccountID: request.AccountID, DatabaseID: request.SourceDatabaseID, AppID: request.AppID, Scope: request.Scope})
 	if err != nil {
 		return Cutover{}, false, mapPostgresError(err)
+	}
+	if request.ExpectedSourceHash != "" && restoreSwitchSQLSourceHash(source, bindings) != request.ExpectedSourceHash {
+		return Cutover{}, false, ErrRestoreSwitchPlanChanged
 	}
 	if len(bindings) == 0 {
 		return Cutover{}, false, ErrConflict

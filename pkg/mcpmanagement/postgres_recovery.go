@@ -44,17 +44,19 @@ type postgresRecoveryList struct {
 }
 
 type postgresRecoveryRow struct {
-	DatabaseID     string                             `json:"database_id"`
-	Name           string                             `json:"name"`
-	Status         string                             `json:"status"`
-	Code           string                             `json:"code"`
-	NeedsAttention bool                               `json:"needs_attention"`
-	LatestRunID    string                             `json:"latest_run_id,omitempty"`
-	LastPassingAt  *time.Time                         `json:"last_passing_at,omitempty"`
-	Action         *api.ManagedPostgresRecoveryAction `json:"action,omitempty"`
-	PortableBackup *api.ManagedPostgresRecoveryBackup `json:"portable_backup,omitempty"`
-	BackupAlerts   []api.ManagedPostgresRecoveryAlert `json:"backup_alerts,omitempty"`
-	Bindings       []postgresRecoveryBinding          `json:"bindings"`
+	DatabaseID          string                                `json:"database_id"`
+	Name                string                                `json:"name"`
+	Status              string                                `json:"status"`
+	Code                string                                `json:"code"`
+	NeedsAttention      bool                                  `json:"needs_attention"`
+	LatestRunID         string                                `json:"latest_run_id,omitempty"`
+	LastPassingAt       *time.Time                            `json:"last_passing_at,omitempty"`
+	Action              *api.ManagedPostgresRecoveryAction    `json:"action,omitempty"`
+	PortableBackup      *api.ManagedPostgresRecoveryBackup    `json:"portable_backup,omitempty"`
+	BackupAlerts        []api.ManagedPostgresRecoveryAlert    `json:"backup_alerts,omitempty"`
+	ScheduledEvidence   *api.ManagedPostgresRestoreDrillCheck `json:"scheduled_evidence,omitempty"`
+	ScheduledGraceUntil *time.Time                            `json:"scheduled_grace_until,omitempty"`
+	Bindings            []postgresRecoveryBinding             `json:"bindings"`
 }
 
 type postgresRecoveryBinding struct {
@@ -120,15 +122,17 @@ func (m *management) listPostgresRecovery(ctx context.Context, args postgresReco
 			row.Status, row.Code, row.NeedsAttention = item.Status, item.Code, item.NeedsAttention
 			row.Action = managedpostgres.RecoveryAction(item, organization)
 			row.PortableBackup = item.PortableBackup
+			row.ScheduledEvidence, row.ScheduledGraceUntil = item.ScheduledEvidence, item.ScheduledGraceUntil
 			for _, alert := range item.Alerts {
 				if alert.ArchiveID != "" {
 					row.BackupAlerts = append(row.BackupAlerts, alert)
 				}
 			}
-			if attempt := item.Evidence.LatestAttempt; attempt != nil {
+			evidence := item.EffectiveEvidence()
+			if attempt := evidence.LatestAttempt; attempt != nil {
 				row.LatestRunID = attempt.RunID
 			}
-			if pass := item.Evidence.LastSuccess; pass != nil {
+			if pass := evidence.LastSuccess; pass != nil {
 				row.LastPassingAt = pass.CheckedAt
 			}
 			return nil

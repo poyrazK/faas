@@ -1,8 +1,9 @@
 from typing import Literal
 
-FlagExperimentMetricKind = Literal["conversion", "funnel", "mean", "percentile", "ratio", "retention"]
+FlagExperimentMetricKind = Literal["ai_cost", "conversion", "funnel", "mean", "percentile", "ratio", "retention"]
 
 FLAG_EXPERIMENT_METRIC_KIND_VALUES: set[FlagExperimentMetricKind] = {
+    "ai_cost",
     "conversion",
     "funnel",
     "mean",

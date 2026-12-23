@@ -92,6 +92,40 @@ func TestPostgresAgentRunCapabilities(t *testing.T) {
 	if err := a.RecordDecision(ctx, identity, api.AgentCapabilityWebFetch, CapabilityAllowed); err == nil {
 		t.Error("an allowed call was recorded as a decision")
 	}
+	taintOf := func() string {
+		t.Helper()
+		caps, ok, err := a.AgentRunCapabilities(ctx, identity)
+		if err != nil || !ok {
+			t.Fatalf("capabilities: %v %v", ok, err)
+		}
+		tainted, err := store.RunTainted(ctx, account, run.ID)
+		if err != nil || tainted != (caps.Taint != "") {
+			t.Fatalf("apid reads tainted=%v (%v), outboundd %q", tainted, err, caps.Taint)
+		}
+		return caps.Taint
+	}
+	if got := taintOf(); got != "" {
+		t.Fatalf("a fresh run is tainted by %q", got)
+	}
+	for i, tool := range []string{api.AgentCapabilityWebFetch, api.AgentCapabilityBrowse} {
+		if first, err := a.MarkTainted(ctx, identity, tool); err != nil || first != (i == 0) {
+			t.Fatalf("mark %s: first=%v %v", tool, first, err)
+		}
+	}
+	if got := taintOf(); got != api.AgentCapabilityWebFetch {
+		t.Fatalf("tainted by %q, want the first source", got)
+	}
+	for _, tc := range []struct{ set, want string }{
+		{`github_repository = 'octo/repo', github_number = 1, github_installation_id = 1`, api.AgentRunTaintGitHub},
+		{`input_untrusted = true`, api.AgentRunTaintInput},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET `+tc.set+` WHERE id = $1`, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := taintOf(); got != tc.want {
+			t.Errorf("tainted by %q, want %q", got, tc.want)
+		}
+	}
 	var calls, refused, rows int
 	if err := pool.QueryRow(ctx, `SELECT tool_calls, refused_calls, (SELECT count(*) FROM agent_run_capability_decisions WHERE run_id = $1)
 		FROM agent_run_capability_summaries WHERE run_id = $1`, run.ID).Scan(&calls, &refused, &rows); err != nil {

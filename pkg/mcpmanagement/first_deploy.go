@@ -13,8 +13,8 @@ import (
 const continueFirstDeployTool = "gregale_continue_first_deploy"
 
 type firstDeployArgs struct {
-	PlanID string `json:"plan_id" jsonschema:"Reuse the first_deploy upload plan ID"`
-	Apply  bool   `json:"apply,omitempty" jsonschema:"Apply after review or approval"`
+	PlanID string `json:"plan_id"`
+	Apply  bool   `json:"apply,omitempty"`
 	Path   string `json:"path,omitempty" jsonschema:"App-relative path (default /)"`
 }
 

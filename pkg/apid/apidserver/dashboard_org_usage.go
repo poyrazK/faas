@@ -35,13 +35,9 @@ func (s *server) renderOrgUsage(w http.ResponseWriter, r *http.Request, log *slo
 		renderProblem(w, log, err)
 		return
 	}
-	role, err := resolveCallerRole(r.Context(), s.store, org.ID, acct.ID)
-	if errors.Is(err, state.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		renderProblem(w, log, err)
+	role, problem := s.admittedOrgRole(r.Context(), org.ID, acct.ID)
+	if problem != nil {
+		writeDashboardOrgRefusal(w, r, problem)
 		return
 	}
 	now := time.Now().UTC()

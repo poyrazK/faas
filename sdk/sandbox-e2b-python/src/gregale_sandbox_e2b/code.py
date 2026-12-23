@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .connection import Connection
 from .errors import SandboxException, UnsupportedException
@@ -147,20 +147,27 @@ class CodeInterpreter:
             "language": language,
             "timeout_ms": int(timeout * 1000) if timeout else None,
         }
-        if on_stdout or on_stderr:
-            execution = self._stream(body, on_stdout, on_stderr, request_timeout)
+        # With callbacks the run streams: output as it comes, and each
+        # result as the kernel sends it.
+        if on_stdout or on_stderr or on_result:
+            execution, streamed = self._stream(body, on_stdout, on_stderr, on_result, request_timeout)
         else:
-            execution = _execution(self._conn.json("POST", "/code", json_body=body, timeout=request_timeout))
-        for r in execution.results:
+            execution, streamed = _execution(self._conn.json("POST", "/code", json_body=body, timeout=request_timeout)), 0
+        # The execution lists the streamed results again, first; an older
+        # session image streams none, so they all come here.
+        for r in execution.results[streamed:]:
             if on_result:
                 on_result(r)
         if execution.error and on_error:
             on_error(execution.error)
         return execution
 
-    def _stream(self, body: Dict[str, Any], on_stdout: Any, on_stderr: Any, request_timeout: Optional[float]) -> Execution:
+    def _stream(
+        self, body: Dict[str, Any], on_stdout: Any, on_stderr: Any, on_result: Any, request_timeout: Optional[float]
+    ) -> Tuple[Execution, int]:
         res = self._conn.call("POST", "/code", json_body=body, accept="text/event-stream", timeout=request_timeout)
         logs = Logs()
+        streamed = 0
         event: Optional[str] = None
         data: Optional[str] = None
         try:
@@ -178,8 +185,12 @@ class CodeInterpreter:
                             handler = on_stdout if event == "stdout" else on_stderr
                             if handler:
                                 handler(OutputMessage(value, time.time_ns() // 1000, event == "stderr"))
+                        elif event == "output":
+                            streamed += 1
+                            if on_result:
+                                on_result(Result(value.get("data") or {}, bool(value.get("is_main_result"))))
                         elif event == "result":
-                            return _execution(value, logs)
+                            return _execution(value, logs), streamed
                         elif event == "error":
                             raise SandboxException(value.get("detail") or "the run failed")
                     event, data = None, None

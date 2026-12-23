@@ -42,6 +42,9 @@ func defaultFlagExperimentGuardrails(req *api.FlagExperimentGuardrailsRequest) f
 	}
 	apply(&g.ServerErrorRate, req.ServerErrorRate)
 	apply(&g.P95Latency, req.P95Latency)
+	if a := req.AICost; a != nil && !a.Disabled && a.MaxIncrease != nil {
+		g.AICost = &flags.GuardrailSetting{MaxIncrease: *a.MaxIncrease}
+	}
 	return g
 }
 
@@ -54,11 +57,28 @@ func validFlagExperimentGuardrails(req *api.FlagExperimentGuardrailsRequest) err
 			return fmt.Errorf("guardrails.%s.max_increase is an absolute rate increase in (0, 1]", name)
 		}
 	}
+	if a := req.AICost; a != nil && !a.Disabled &&
+		(a.MaxIncrease == nil || *a.MaxIncrease < api.FlagExperimentAICostMaxIncreaseMin || *a.MaxIncrease > api.FlagExperimentAICostMaxIncreaseMax) {
+		return fmt.Errorf("guardrails.ai_cost.max_increase is a relative increase of the mean AI cost from %g to %g",
+			api.FlagExperimentAICostMaxIncreaseMin, api.FlagExperimentAICostMaxIncreaseMax)
+	}
 	return nil
 }
 
+// flagExperimentAICostArms reads the AI cost guardrail's arms: the
+// winsorized ai_cost arms, nil while the guardrail is off.
+func flagExperimentAICostArms(ctx context.Context, store state.FlagExperimentStore, x state.FlagExperiment) ([]flags.Arm, error) {
+	if !x.Guardrails.AICostOn() || x.SubjectUnits() {
+		return nil, nil
+	}
+	cost := x
+	cost.MetricKind = flags.ExperimentMetricAICost
+	arms, _, err := store.FlagExperimentArms(ctx, cost, api.FlagExperimentMinUnitsPerArm)
+	return arms, err
+}
+
 // flagExperimentGuardrails evaluates an experiment's enabled guardrails.
-func flagExperimentGuardrails(x state.FlagExperiment, errs, slow []flags.RatioArm) []flags.GuardrailResult {
+func flagExperimentGuardrails(x state.FlagExperiment, errs, slow []flags.RatioArm, aiCost []flags.Arm) []flags.GuardrailResult {
 	out := []flags.GuardrailResult{}
 	eval := func(name string, g flags.GuardrailSetting, arms []flags.RatioArm) {
 		if g.Disabled {
@@ -70,6 +90,17 @@ func flagExperimentGuardrails(x state.FlagExperiment, errs, slow []flags.RatioAr
 	}
 	eval(flags.GuardrailServerErrorRate, x.Guardrails.ServerErrorRate, errs)
 	eval(flags.GuardrailP95Latency, x.Guardrails.P95Latency, slow)
+	if x.Guardrails.AICostOn() {
+		arms := slices.Clone(aiCost)
+		for v, w := range x.Weights {
+			if w > 0 && !slices.ContainsFunc(arms, func(a flags.Arm) bool { return a.Variant == v }) {
+				arms = append(arms, flags.Arm{Variant: v})
+			}
+		}
+		out = append(out, flags.EvaluateAICostGuardrail(flags.AICostGuardrailInput{Tolerance: x.Guardrails.AICost.MaxIncrease,
+			Control: x.Control, Arms: arms, Alpha: api.FlagExperimentGuardrailAlpha,
+			MinUnits: api.FlagExperimentMinUnitsPerArm, MinCustomers: api.FlagExperimentAICostGuardrailMinCustomers}))
+	}
 	return out
 }
 
@@ -191,7 +222,12 @@ func guardrailSettingsResponse(g flags.GuardrailSettings) api.FlagExperimentGuar
 	one := func(s flags.GuardrailSetting) api.FlagExperimentGuardrailSetting {
 		return api.FlagExperimentGuardrailSetting{Enabled: !s.Disabled, MaxIncrease: s.MaxIncrease}
 	}
-	return api.FlagExperimentGuardrailSettings{ServerErrorRate: one(g.ServerErrorRate), P95Latency: one(g.P95Latency)}
+	out := api.FlagExperimentGuardrailSettings{ServerErrorRate: one(g.ServerErrorRate), P95Latency: one(g.P95Latency)}
+	if g.AICost != nil {
+		ai := one(*g.AICost)
+		out.AICost = &ai
+	}
+	return out
 }
 
 // breachRecord describes a guardrail breach for the experiment row and the

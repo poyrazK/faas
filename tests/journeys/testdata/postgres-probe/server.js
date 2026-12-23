@@ -289,6 +289,20 @@ function serve() {
         status = 502;
         payload = { error: err.message, code: err.code || "" };
       }
+    } else if (url.pathname === "/recovery-proof" && req.method === "GET") {
+      try {
+        const database = process.env.DATABASE_URL;
+        const [[canWrite]] = await query(database, "SELECT has_table_privilege(current_user, 'public.journey_notes', 'INSERT,UPDATE,DELETE');");
+        const rows = await query(database, "SELECT body FROM journey_notes ORDER BY id;");
+        payload = {
+          bodies: rows.map(([body]) => body),
+          can_write: canWrite === "t",
+          inherited_config: Boolean(process.env.REHEARSAL_SOURCE_ONLY || process.env.MIGRATION_DATABASE_URL),
+        };
+      } catch (err) {
+        status = 502;
+        payload = { error: "recovery SQL check failed", code: err.code || "" };
+      }
     } else if (url.pathname === "/fixture-revision" && existsSync("preview-revision.txt")) {
       payload = { revision: readFileSync("preview-revision.txt", "utf8").trim() };
     } else if (url.pathname !== "/" && url.pathname !== "/healthz") {

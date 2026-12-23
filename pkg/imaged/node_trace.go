@@ -175,12 +175,12 @@ func (h *Handler) splitLog() *slog.Logger {
 // command that needs the toolchain, and only the node_modules files the
 // commands load when the build's list covers them (ADR-20261130205742).
 // layers are those layers, unread; it reopens the artifact to copy them.
-func (h *Handler) nodeToolchainLayers(ctx context.Context, archivePath string, start int, layers []io.ReadCloser, commands []string) (sharedRuntimeLayers, error) {
-	if traced, ok := h.toolchainNodeTrace(ctx, archivePath, start, layers, commands); ok {
+func (h *Handler) nodeToolchainLayers(ctx context.Context, archivePath string, base runnerBaseLayers, start int, layers []io.ReadCloser, commands []string) (sharedRuntimeLayers, error) {
+	if traced, ok := h.toolchainNodeTrace(ctx, archivePath, base, start, layers, commands); ok {
 		return traced, nil
 	}
 	// The scan read the layers; reopen them.
-	_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+	_, all, allCleanup, err := loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, base)
 	if err != nil {
 		return sharedRuntimeLayers{}, fmt.Errorf("reload build artifact: %w", err)
 	}
@@ -246,7 +246,7 @@ func npxShimLayer() ([]byte, error) {
 // artifact at archivePath to filter them. It returns ok false, with nothing
 // to clean up, when the list is absent or does not cover commands, or the
 // artifact cannot be read again.
-func (h *Handler) toolchainNodeTrace(ctx context.Context, archivePath string, start int, layers []io.ReadCloser, commands []string) (sharedRuntimeLayers, bool) {
+func (h *Handler) toolchainNodeTrace(ctx context.Context, archivePath string, base runnerBaseLayers, start int, layers []io.ReadCloser, commands []string) (sharedRuntimeLayers, bool) {
 	list, err := scanNodeTrace(layers)
 	if err != nil {
 		h.splitLog().Info("imaged: dependency list unreadable; keeping every layer", "err", err)
@@ -258,7 +258,7 @@ func (h *Handler) toolchainNodeTrace(ctx context.Context, archivePath string, st
 			"commands", commands, "traced", nodeTraceCommandsIn(list))
 		return sharedRuntimeLayers{}, false
 	}
-	_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+	_, all, allCleanup, err := loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, base)
 	if err != nil || start > len(all) {
 		if err == nil {
 			allCleanup()

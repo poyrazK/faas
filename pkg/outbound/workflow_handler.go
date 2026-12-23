@@ -77,24 +77,25 @@ func (h *Handler) callerWorkflowIdentity(w http.ResponseWriter, r *http.Request,
 	return &identity, true
 }
 
-// Workflow outputs never receive authentication/cookie headers. Reflected host
-// assertions and managed credentials are rejected before any bytes are returned.
-func writeWorkflowOutboundResponse(w http.ResponseWriter, r *http.Request, response *http.Response, authorization string) {
-	body, err := io.ReadAll(io.LimitReader(response.Body, api.WorkflowOutboundBodyMaxBytes+1))
-	if err != nil || int64(len(body)) > api.WorkflowOutboundBodyMaxBytes {
-		writeProblem(w, http.StatusBadGateway, "outbound_response_too_large", "Workflow outbound response is incomplete or exceeds the limit", "")
+// Workflow and MCP outputs never receive authentication/cookie headers.
+// Reject literal echoes of host assertions and managed credentials before
+// returning any bytes. Only connect providers trusted with their credential.
+func writeBoundedOutboundResponse(w http.ResponseWriter, response *http.Response, authorization, assertion string, limit int64) {
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || int64(len(body)) > limit {
+		writeProblem(w, http.StatusBadGateway, "outbound_response_too_large", "Outbound response is incomplete or exceeds the limit", "")
 		return
 	}
 	credential := authorization
 	if _, suffix, ok := strings.Cut(authorization, " "); ok {
 		credential = suffix
 	}
-	if credential != "" && bytes.Contains(body, []byte(credential)) || bytes.Contains(body, []byte(r.Header.Get(WorkflowIdentityHeader))) {
-		writeProblem(w, http.StatusBadGateway, "outbound_response_sensitive", "Workflow outbound response contains sensitive authorization data", "")
+	if credential != "" && bytes.Contains(body, []byte(credential)) || assertion != "" && bytes.Contains(body, []byte(assertion)) {
+		writeProblem(w, http.StatusBadGateway, "outbound_response_sensitive", "Outbound response contains sensitive authorization data", "")
 		return
 	}
 	for _, name := range []string{"Content-Type", "Retry-After"} {
-		if value := response.Header.Get(name); value != "" && !strings.Contains(value, authorization) && !strings.Contains(value, r.Header.Get(WorkflowIdentityHeader)) && (credential == "" || !strings.Contains(value, credential)) {
+		if value := response.Header.Get(name); value != "" && !strings.Contains(value, authorization) && (assertion == "" || !strings.Contains(value, assertion)) && (credential == "" || !strings.Contains(value, credential)) {
 			w.Header().Set(name, value)
 		}
 	}

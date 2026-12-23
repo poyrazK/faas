@@ -4,6 +4,7 @@ Written from E2B's public documentation; it copies no E2B code and is not
 affiliated with E2B. Not published until sandbox sessions launch.
 """
 
+from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncVolume, AsyncWatchHandle
 from .api import DEFAULT_API_BASE, ApiError
 from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
 from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
@@ -18,8 +19,10 @@ from .errors import (
     RateLimitException,
     SandboxException,
     SandboxNotFoundException,
+    SyncConflictException,
     TimeoutException,
     UnsupportedException,
+    VolumeVersionBehindException,
 )
 from .filesystem import (
     OUTSIDE_MAX_BYTES,
@@ -33,6 +36,9 @@ from .filesystem import (
     WriteEntry,
     WriteInfo,
 )
+from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
+from .volume import Volume
+from .wsync import Conflict as SyncConflict
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -42,6 +48,14 @@ __all__ = [
     "OUTSIDE_MAX_BYTES",
     "WORKSPACE",
     "ApiError",
+    "AsyncCommandHandle",
+    "AsyncCommands",
+    "AsyncFilesystem",
+    "AsyncPty",
+    "AsyncSandbox",
+    "AsyncSandboxPaginator",
+    "AsyncVolume",
+    "AsyncWatchHandle",
     "AuthenticationException",
     "BrowserEndpoint",
     "CommandExitException",
@@ -78,10 +92,19 @@ __all__ = [
     "SandboxQuery",
     "SandboxState",
     "SnapshotInfo",
+    "SYNC_MAX_ENTRIES",
+    "SYNC_MAX_TRANSFER_BYTES",
+    "SyncConflict",
+    "SyncConflictException",
+    "SyncPlannedOp",
+    "SyncResult",
+    "SyncSide",
     "CheckpointInfo",
+    "Volume",
     "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",
+    "VolumeVersionBehindException",
     "WriteEntry",
     "WriteInfo",
 ]

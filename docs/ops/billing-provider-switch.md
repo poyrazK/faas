@@ -106,6 +106,47 @@ use USD, the billing currency (ADR-1430).
   only once every `apid` runs a release with daily steps: an older `apid`
   closing a month would bill the whole month again.
 
+Paused sandbox storage past the plan's included GiB (ADR-20261122132055 §8
+amendment 2) has its own default-off gate. Two settings work together:
+
+- `FAAS_SANDBOX_STORAGE_BILLING=record` makes `apid` close each ended UTC
+  month of paused sandbox storage into billing records. Without it nothing is
+  recorded and the variables below have nothing to send.
+- The Polar settings decide what happens to those records:
+
+| Variable | Purpose |
+|---|---|
+| `FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE` | `off` (default), `shadow` (recorded, never sent) or `live` |
+| `FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM` | RFC3339 UTC-month boundary, for example `2027-02-01T00:00:00Z`; earlier months are never sent |
+| `FAAS_POLAR_SANDBOX_STORAGE_METER_ID` | Separate meter that sums `charge_millicents`; must differ from every other meter |
+| `FAAS_POLAR_SANDBOX_STORAGE_USAGE_EVENT_NAME` | Event filter; default `faas_sandbox_storage_usage` |
+
+Put all of them in `/etc/faas/sealed.env` (and the Polar ones in
+`/etc/faas/secrets/meterd/billing.env`, so both daemons validate the same
+catalog). Those files survive a release; a value set any other way does not.
+Do the rollout in this order. A daemon that does not know the meter id refuses
+to start when a product carries a price on it, so the price comes last:
+
+1. Wait until every `apid` and `meterd` runs a release that reads these
+   variables (this change or later).
+2. Create a Polar meter that sums `charge_millicents` for the event name.
+3. Put `FAAS_POLAR_SANDBOX_STORAGE_METER_ID` (mode still `off`) in both
+   `/etc/faas/sealed.env` and `/etc/faas/secrets/meterd/billing.env`, and
+   restart both daemons.
+4. Add a metered USD price of `0.001` cents per unit on the meter to each paid
+   plan product.
+5. Set the mode to `shadow` and the start month in both files, set
+   `FAAS_SANDBOX_STORAGE_BILLING=record` in `/etc/faas/sealed.env`, and
+   restart both daemons.
+
+In `shadow` and `live` the daemons refuse to start without a UTC-month
+boundary, a separate meter, and that price on every product; they also check
+the meter's event filter and summed property. Use `shadow` for at least one
+month close before `live`.
+
+To roll back, set the mode to `off` first. Remove the meter id from either file
+only after the price is archived.
+
 Create one active monthly recurring product per paid plan in the selected
 Polar environment. Each product must contain the fixed monthly price and the
 enabled metered USD prices backed by their configured meters. The compute meter must sum the

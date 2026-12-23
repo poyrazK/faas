@@ -12,6 +12,7 @@ type App struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	DeletedAt pgtype.Timestamptz
+	ProjectID pgtype.UUID
 }
 
 type DataApiMcpAgentScope struct {
@@ -26,6 +27,29 @@ type DataApiMcpAgentScope struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type DataApiMcpEnvironmentAgentScope struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+	ConnectionID  pgtype.UUID
+	Name          string
+	Relations     []string
+	Functions     []string
+	Subject       string
+	ReadOnly      bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type DataApiMcpEnvironmentKey struct {
+	AppID            pgtype.UUID
+	EnvironmentID    pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	AgentsOnlyListed bool
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type DataApiMcpKey struct {
 	AppID            pgtype.UUID
 	SealedKey        []byte
@@ -33,4 +57,10 @@ type DataApiMcpKey struct {
 	ReadOnly         bool
 	UpdatedAt        pgtype.Timestamptz
 	AgentsOnlyListed bool
+}
+
+type ProjectEnvironment struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
 }

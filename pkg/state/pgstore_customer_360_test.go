@@ -37,9 +37,15 @@ func TestPgCustomer360Reads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Unbilled requests' execution time counts in the share
+	// (ADR-20261209093623 amendment 1).
+	if _, err := pool.Exec(ctx, `UPDATE platform_tenant_usage_minutes SET unbilled_compute_ms = 40
+		WHERE platform_tenant_id = $1 AND window_start = $2`, tenant, start); err != nil {
+		t.Fatal(err)
+	}
 	usage, err := s.Customer360TenantUsage(ctx, account.ID, tenant, start, now)
 	if err != nil || len(usage) != 1 || usage[0].AppID != app.ID || usage[0].Requests != 5 || usage[0].Errors != 2 ||
-		usage[0].ComputeMS != 500 || usage[0].ResponseBytes != 20 {
+		usage[0].ComputeMS != 540 || usage[0].ResponseBytes != 20 {
 		t.Fatalf("usage = %+v, %v", usage, err)
 	}
 
@@ -65,7 +71,7 @@ func TestPgCustomer360Reads(t *testing.T) {
 		t.Fatalf("account usage = %+v, %v", all, err)
 	}
 	for _, u := range all {
-		if (u.TenantID == tenant && u.Requests != 5) || (u.TenantID == other && u.Requests != 7) {
+		if (u.TenantID == tenant && (u.Requests != 5 || u.ComputeMS != 540)) || (u.TenantID == other && u.Requests != 7) {
 			t.Fatalf("account usage = %+v", all)
 		}
 	}

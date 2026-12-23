@@ -30,7 +30,7 @@ const (
 	operatorUserAgent    = "faas-cli/gregalectl"
 	// operatorStepUpTTL is apid's freshness window for an operator
 	// step-up (ADR-077, requireAdminMutationPolicy).
-	operatorStepUpTTL = 5 * time.Minute
+	operatorStepUpTTL = 2 * time.Hour
 	// operatorStepUpFresh is how long after a step-up 'auth step-up'
 	// skips asking again: the code on screen may still be the one just
 	// used, which apid refuses a second time.
@@ -164,7 +164,7 @@ func cmdOperatorAuthLogin(args []string) int {
 		_, _ = fmt.Fprintln(osStderr, "gregalectl auth login: save session:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(osStdout, "operator session ready for %s; step-up valid for 5 minutes\n", sess.Email)
+	_, _ = fmt.Fprintf(osStdout, "operator session ready for %s; step-up valid for 2 hours\n", sess.Email)
 	return 0
 }
 
@@ -202,7 +202,7 @@ func cmdOperatorAuthStepUp(args []string) int {
 		_, _ = fmt.Fprintln(osStderr, "gregalectl auth step-up: save session:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintln(osStdout, "operator step-up valid for 5 minutes")
+	_, _ = fmt.Fprintln(osStdout, "operator step-up valid for 2 hours")
 	return 0
 }
 
@@ -316,6 +316,10 @@ func (c *operatorHTTPClient) doJSON(ctx context.Context, method, path string, in
 	return c.doJSONWithHeaders(ctx, method, path, input, output, idempotent, extraCookies, nil)
 }
 
+// operatorResponseMaxBytes bounds one apid reply. GET /v1/admin/flags, which
+// every flags change reads first, passed 1 MiB in December 2026.
+const operatorResponseMaxBytes = 16 << 20
+
 func (c *operatorHTTPClient) doJSONWithHeaders(ctx context.Context, method, path string, input, output any, idempotent bool, extraCookies []*http.Cookie, extraHeaders http.Header) error {
 	var body io.Reader
 	if input != nil {
@@ -361,9 +365,12 @@ func (c *operatorHTTPClient) doJSONWithHeaders(ctx context.Context, method, path
 			c.session.ExpiresAt = cookie.Expires.UTC()
 		}
 	}
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, operatorResponseMaxBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(payload) > operatorResponseMaxBytes {
+		return fmt.Errorf("apid response is larger than %d MiB", operatorResponseMaxBytes>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var problem api.Problem

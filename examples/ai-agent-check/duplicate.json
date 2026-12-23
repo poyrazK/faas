@@ -1,0 +1,42 @@
+[
+  {
+    "id": "refund_timeout",
+    "steps": [
+      {
+        "tool": "lookup",
+        "arguments": {
+          "order": "demo"
+        }
+      },
+      {
+        "tool": "refund",
+        "arguments": {
+          "order": "demo",
+          "cents": "1200"
+        },
+        "idempotency_key": "refund_demo"
+      },
+      {
+        "tool": "refund",
+        "arguments": {
+          "order": "demo",
+          "cents": "1200"
+        },
+        "idempotency_key": "second_refund"
+      }
+    ],
+    "outcome": "resolved"
+  },
+  {
+    "id": "missing_order",
+    "steps": [
+      {
+        "tool": "lookup",
+        "arguments": {
+          "order": "unknown"
+        }
+      }
+    ],
+    "outcome": "escalated"
+  }
+]

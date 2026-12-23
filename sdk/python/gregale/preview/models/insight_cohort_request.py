@@ -39,6 +39,10 @@ class InsightCohortRequest:
     """The funnel's steps."""
     window: str | Unset = UNSET
     """funnel: Go duration from the first step to the last, 1h to 720h."""
+    events: bool | Unset = UNSET
+    """Publish gregale.analytics cohort.entered and cohort.left to the event bus when refreshes change the members
+    (default false). The first computation is a silent baseline; past 1,000 changes in one refresh, one
+    cohort.changed summary carries the counts."""
 
     def to_dict(self) -> dict[str, Any]:
         key = self.key
@@ -64,6 +68,8 @@ class InsightCohortRequest:
 
         window = self.window
 
+        events = self.events
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -83,6 +89,8 @@ class InsightCohortRequest:
             field_dict["steps"] = steps
         if window is not UNSET:
             field_dict["window"] = window
+        if events is not UNSET:
+            field_dict["events"] = events
 
         return field_dict
 
@@ -120,6 +128,8 @@ class InsightCohortRequest:
 
         window = d.pop("window", UNSET)
 
+        events = d.pop("events", UNSET)
+
         insight_cohort_request = cls(
             key=key,
             kind=kind,
@@ -129,6 +139,7 @@ class InsightCohortRequest:
             min_count=min_count,
             steps=steps,
             window=window,
+            events=events,
         )
 
         return insight_cohort_request

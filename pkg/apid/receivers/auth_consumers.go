@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -23,6 +24,12 @@ type OAuthConsumers interface {
 	// callee sets in's times. state.ErrAPIConsumerOAuthOff,
 	// state.ErrAPIConsumerSignupLimit and state.ErrNotFound.
 	EnrollOAuthConsumer(ctx context.Context, in state.APIConsumerEnrollment) (state.APIConsumer, bool, error)
+}
+
+// OAuthMembers is an OAuthConsumers that also names the caller's team
+// member (ADR-20261209184216 §3): apid's *consumersignup.Service.
+type OAuthMembers interface {
+	EnrollOAuthMember(ctx context.Context, in state.APIConsumerEnrollment) (consumersignup.OAuthEnrollment, error)
 }
 
 // UpgradeLinks mints a consumer's upgrade page link (ADR-20261124094745):
@@ -78,8 +85,17 @@ func (r *authReceiver) EnrollOAuthConsumer(ctx context.Context, req *apidpb.Enro
 		!utf8.ValidString(req.GetSubject()) {
 		return nil, status.Error(codes.InvalidArgument, "issuer or subject is too long")
 	}
-	consumer, created, err := r.consumers.EnrollOAuthConsumer(ctx, state.APIConsumerEnrollment{
-		AccountID: req.GetAccountId(), AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail()})
+	in := state.APIConsumerEnrollment{
+		AccountID: req.GetAccountId(), AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail(),
+		EmailVerified: req.GetEmailVerified()}
+	var e consumersignup.OAuthEnrollment
+	var err error
+	if members, ok := r.consumers.(OAuthMembers); ok {
+		e, err = members.EnrollOAuthMember(ctx, in)
+	} else {
+		e.Consumer, e.Created, err = r.consumers.EnrollOAuthConsumer(ctx, in)
+	}
+	consumer, created := e.Consumer, e.Created
 	switch {
 	case errors.Is(err, state.ErrAPIConsumerOAuthOff):
 		return nil, status.Error(codes.FailedPrecondition, "the app does not enroll OAuth callers")
@@ -92,7 +108,7 @@ func (r *authReceiver) EnrollOAuthConsumer(ctx context.Context, req *apidpb.Enro
 	case err != nil:
 		return nil, status.Error(codes.Unavailable, "could not enroll the consumer")
 	}
-	resp := &apidpb.EnrollOAuthConsumerResponse{ConsumerId: consumer.ID, Active: consumer.Active(), Created: created}
+	resp := &apidpb.EnrollOAuthConsumerResponse{ConsumerId: consumer.ID, Active: consumer.Active(), Created: created, MemberId: e.MemberID}
 	if r.accountTools != nil {
 		resp.AccountTools = r.accountTools.AccountToolsOn(ctx, req.GetAccountId(), req.GetAppId())
 	}
@@ -165,7 +181,8 @@ func (r *authReceiver) LinkOAuthConsumer(ctx context.Context, req *apidpb.LinkOA
 		return nil, status.Error(codes.InvalidArgument, "issuer or subject is too long")
 	}
 	identity, revoked, err := r.links.LinkOAuthConsumer(ctx, state.APIConsumerIdentityLink{AccountID: req.GetAccountId(),
-		AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail()}, req.GetKey())
+		AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail(),
+		EmailVerified: req.GetEmailVerified()}, req.GetKey())
 	switch {
 	case errors.Is(err, state.ErrAPIConsumerKeyRejected):
 		return nil, status.Error(codes.PermissionDenied, "the key is not a live key of this app's consumers")
@@ -181,4 +198,40 @@ func (r *authReceiver) LinkOAuthConsumer(ctx context.Context, req *apidpb.LinkOA
 		return nil, status.Error(codes.Unavailable, "could not link the consumer")
 	}
 	return &apidpb.LinkOAuthConsumerResponse{ConsumerId: identity.ConsumerID, RevokedConsumerId: revoked}, nil
+}
+
+// TenantUpgradeLinks mints a platform tenant's plan page link
+// (ADR-20261219084814 §5): apid's *tenantplans.Service.
+type TenantUpgradeLinks interface {
+	// UpgradeLink returns "" when the tenant has no bigger plan to move to
+	// that includes features.
+	UpgradeLink(ctx context.Context, accountID, tenantID string, features []string) (string, time.Time, error)
+}
+
+// WithTenantUpgradeLinks lets the Auth service mint tenant plan links.
+func WithTenantUpgradeLinks(links TenantUpgradeLinks) AuthOption {
+	return func(r *authReceiver) { r.tenantUpgrades = links }
+}
+
+// PlatformTenantUpgradeLink returns a tenant's plan page link for a gateway
+// or outboundd answering a tenant budget or plan AI limit refusal.
+func (r *authReceiver) PlatformTenantUpgradeLink(ctx context.Context, req *apidpb.PlatformTenantUpgradeLinkRequest) (*apidpb.ConsumerUpgradeLinkResponse, error) {
+	if r.tenantUpgrades == nil {
+		return nil, status.Error(codes.Unavailable, "tenant upgrade links are not configured")
+	}
+	if req.GetAccountId() == "" || req.GetTenantId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "account_id and tenant_id are required")
+	}
+	if len(req.GetFeatures()) > api.PlatformTenantFeaturesMax {
+		return nil, status.Error(codes.InvalidArgument, "too many features")
+	}
+	link, expires, err := r.tenantUpgrades.UpgradeLink(ctx, req.GetAccountId(), req.GetTenantId(), req.GetFeatures())
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "could not mint the upgrade link")
+	}
+	resp := &apidpb.ConsumerUpgradeLinkResponse{Url: link, CheckedFeatures: req.GetFeatures()}
+	if link != "" {
+		resp.ExpiresAtUnixMs = expires.UnixMilli()
+	}
+	return resp, nil
 }

@@ -204,11 +204,21 @@ func TestEnvPushJSONReportsActualWritesAndFreshRestart(t *testing.T) {
 					if r.URL.Query().Get("fresh") != "true" {
 						t.Error("restart must be fresh")
 					}
+					// --restart restarts only the pushed scope, not every
+					// workload of the app.
+					if r.URL.Query().Get("scope") != "staging" {
+						t.Errorf("restart must be scoped: %s", r.URL)
+					}
 					if tc.failRestart {
 						api.WriteProblem(w, api.NewProblem(409, api.CodeValidation, "Rejected", "synthetic restart rejection"))
 						return
 					}
 					main.WriteJSONTest(w, api.AppRestartResponse{WakeID: "wake-json"})
+					return
+				}
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo" {
+					// A failed restart checks whether the app is parked.
+					main.WriteJSONTest(w, map[string]string{"slug": "demo", "status": "running"})
 					return
 				}
 				t.Errorf("unexpected request %s", r.URL)

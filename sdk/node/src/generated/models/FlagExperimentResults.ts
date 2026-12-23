@@ -10,6 +10,7 @@ import type { FlagExperimentGuardrail } from './FlagExperimentGuardrail.js';
 import type { FlagExperimentLatency } from './FlagExperimentLatency.js';
 import type { FlagExperimentRecommendation } from './FlagExperimentRecommendation.js';
 import type { FlagExperimentSegment } from './FlagExperimentSegment.js';
+import type { FlagExperimentSpend } from './FlagExperimentSpend.js';
 import type { FlagExperimentVariantResult } from './FlagExperimentVariantResult.js';
 /**
  * A flag experiment's sequential results.
@@ -37,5 +38,13 @@ export type FlagExperimentResults = {
    * Results split by ?segment=COHORT: its members, then everyone else.
    */
   segments?: Array<FlagExperimentSegment>;
+  /**
+   * Each variant's AI gateway use and issue events per exposed customer since first exposure, control first; customer-unit experiments only.
+   */
+  spend?: Array<FlagExperimentSpend>;
+  /**
+   * How far spend is counted, about five minutes behind live traffic.
+   */
+  spend_through?: string;
 };
 

@@ -59,6 +59,12 @@ type AnalyticsCohort struct {
 	RefreshClaimedUntil *time.Time
 	// Plan is set on cohorts claimed for refresh.
 	Plan string
+	// Events publishes membership changes to the event bus
+	// (ADR-20261218100941).
+	Events bool
+	// membersComputed is MemStore's mirror of members_computed: a refresh
+	// has stored members, so the next one with events on publishes.
+	membersComputed bool
 }
 
 // AnalyticsCohortStore keeps cohorts, computes their members and answers
@@ -69,13 +75,18 @@ type AnalyticsCohortStore interface {
 	ListAnalyticsCohorts(ctx context.Context, environmentID string) ([]AnalyticsCohort, error)
 	DeleteAnalyticsCohort(ctx context.Context, environmentID, key string) (bool, error)
 	RequestAnalyticsCohortRefresh(ctx context.Context, environmentID, key string, now time.Time) (AnalyticsCohort, error)
+	// SetAnalyticsCohortEvents turns the cohort's membership events on or
+	// off (ADR-20261218100941 §2).
+	SetAnalyticsCohortEvents(ctx context.Context, environmentID, key string, events bool) (AnalyticsCohort, error)
 	// ClaimAnalyticsCohorts claims up to limit cohorts whose refresh was
 	// requested or is older than staleBefore and that no replica holds at
 	// now, requested and new ones first, until now+lease, with their
 	// account's plan. Replace and Fail release the claim.
 	ClaimAnalyticsCohorts(ctx context.Context, now, staleBefore time.Time, lease time.Duration, limit int) ([]AnalyticsCohort, error)
 	// ReplaceAnalyticsCohortMembers replaces the cohort's members with the
-	// listed customers of its account and notifies the gateway.
+	// listed customers of its account and notifies the gateway. With events
+	// on and an earlier computation, it publishes the membership difference
+	// in the same transaction (ADR-20261218100941).
 	ReplaceAnalyticsCohortMembers(ctx context.Context, c AnalyticsCohort, customers []string, truncated bool, now time.Time) error
 	// FailAnalyticsCohortRefresh records a failed refresh and keeps the
 	// previous members.
@@ -101,7 +112,7 @@ func analyticsCohortFromRow(r sqlc.AnalyticsCohort) AnalyticsCohort {
 	c := AnalyticsCohort{
 		ID: pgUUIDString(r.ID), AccountID: pgUUIDString(r.AccountID), EnvironmentID: pgUUIDString(r.EnvironmentID), Key: r.Key,
 		Members: int(r.Members), Truncated: r.Truncated, RefreshRequestedAt: r.RefreshRequestedAt.Time,
-		RefreshError: r.RefreshError, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time,
+		RefreshError: r.RefreshError, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Events: r.Events,
 	}
 	_ = json.Unmarshal(r.Definition, &c.Definition)
 	if r.RefreshedAt.Valid {
@@ -130,7 +141,7 @@ func (s *PgStore) CreateAnalyticsCohort(ctx context.Context, c AnalyticsCohort, 
 	}
 	row, err := sqlc.New().CreateAnalyticsCohort(ctx, s.pool, sqlc.CreateAnalyticsCohortParams{
 		AccountID: uuidToPgtype(c.AccountID), EnvironmentID: uuidToPgtype(c.EnvironmentID), Key: c.Key,
-		Definition: def, CreatedBy: c.CreatedBy, MaxCohorts: int64(maxCohorts)})
+		Definition: def, CreatedBy: c.CreatedBy, MaxCohorts: int64(maxCohorts), Events: c.Events})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AnalyticsCohort{}, ErrAnalyticsCohortLimit
 	}
@@ -218,6 +229,17 @@ func (s *PgStore) ReplaceAnalyticsCohortMembers(ctx context.Context, c Analytics
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New()
+		lock, err := q.LockAnalyticsCohortEvents(ctx, tx, uuidToPgtype(c.ID))
+		if err != nil {
+			return err
+		}
+		publish := lock.Events && lock.MembersComputed
+		var before []string
+		if publish {
+			if before, err = s.analyticsCohortMemberIDs(ctx, tx, c.ID); err != nil {
+				return err
+			}
+		}
 		if err := q.DeleteAnalyticsCohortMembers(ctx, tx, uuidToPgtype(c.ID)); err != nil {
 			return err
 		}
@@ -231,12 +253,50 @@ func (s *PgStore) ReplaceAnalyticsCohortMembers(ctx context.Context, c Analytics
 			ID: uuidToPgtype(c.ID), Truncated: truncated, Now: pgTimestamptzUTC(now), ServedRequest: pgTimestamptzUTC(c.RefreshRequestedAt), RefreshError: ""}); err != nil {
 			return err
 		}
+		if publish {
+			after, err := s.analyticsCohortMemberIDs(ctx, tx, c.ID)
+			if err != nil {
+				return err
+			}
+			if events := cohortMembershipEvents(c, before, after); len(events) > 0 {
+				raw, err := json.Marshal(events)
+				if err != nil {
+					return err
+				}
+				if err := q.PublishAnalyticsCohortEvents(ctx, tx, sqlc.PublishAnalyticsCohortEventsParams{
+					AccountID: uuidToPgtype(c.AccountID), EnvironmentID: uuidToPgtype(c.EnvironmentID), Events: raw}); err != nil {
+					return err
+				}
+			}
+		}
 		return q.NotifyAnalyticsCohortsChanged(ctx, tx, c.EnvironmentID)
 	})
 	if err != nil {
 		return fmt.Errorf("analytics cohort members: %w", err)
 	}
 	return nil
+}
+
+func (s *PgStore) analyticsCohortMemberIDs(ctx context.Context, tx pgx.Tx, cohortID string) ([]string, error) {
+	ids, err := sqlc.New().AnalyticsCohortMemberIDs(ctx, tx, uuidToPgtype(cohortID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = pgUUIDString(id)
+	}
+	return out, nil
+}
+
+// SetAnalyticsCohortEvents implements AnalyticsCohortStore.
+func (s *PgStore) SetAnalyticsCohortEvents(ctx context.Context, environmentID, key string, events bool) (AnalyticsCohort, error) {
+	row, err := sqlc.New().SetAnalyticsCohortEvents(ctx, s.pool, sqlc.SetAnalyticsCohortEventsParams{
+		EnvironmentID: uuidToPgtype(environmentID), Key: key, Events: events})
+	if err != nil {
+		return AnalyticsCohort{}, analyticsCohortErr("events", err)
+	}
+	return analyticsCohortFromRow(row), nil
 }
 
 // FailAnalyticsCohortRefresh implements AnalyticsCohortStore.
@@ -325,6 +385,21 @@ func (s *PgStore) AnalyticsCohortsForDeploymentCustomer(ctx context.Context, dep
 		CustomerID: uuidToPgtype(customerID), DeploymentID: uuidToPgtype(deploymentID)})
 	if err != nil {
 		return nil, fmt.Errorf("analytics cohorts for customer: %w", err)
+	}
+	return keys, nil
+}
+
+// AnalyticsCohortsForAppEnvironmentCustomer returns the cohort keys of the
+// app's project environment that contain the customer; edge-routed flags
+// use it before a deployment is chosen.
+func (s *PgStore) AnalyticsCohortsForAppEnvironmentCustomer(ctx context.Context, appID, environment, customerID string) ([]string, error) {
+	if !validUUIDs(appID, customerID) {
+		return nil, nil
+	}
+	keys, err := sqlc.New().AnalyticsCohortsForAppEnvironmentCustomer(ctx, s.pool, sqlc.AnalyticsCohortsForAppEnvironmentCustomerParams{
+		AppID: uuidToPgtype(appID), Environment: environment, CustomerID: uuidToPgtype(customerID)})
+	if err != nil {
+		return nil, fmt.Errorf("analytics cohorts for app customer: %w", err)
 	}
 	return keys, nil
 }

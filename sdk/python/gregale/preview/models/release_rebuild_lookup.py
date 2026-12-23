@@ -25,7 +25,7 @@ class ReleaseRebuildLookup:
     more: bool | Unset = UNSET
     """Additional accessible receipts match."""
     preview: ReleasePreview | Unset = UNSET
-    """One exact PR preview deployment with its readiness and retained evidence."""
+    """One exact repository or PR preview deployment with its readiness and retained evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

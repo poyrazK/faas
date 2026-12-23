@@ -46,13 +46,17 @@ class ManagedPostgresRestoreDrillPlan:
     """Evidence about restore bounds from the single-database metadata read. Provider retention settings establish
     a time limit. Recovering data at a given point is verified by restoring a copy."""
     point_in_time: datetime.datetime | Unset = UNSET
-    """Proposed point inside the reported bounds when confirmed."""
+    """Proposed point inside the reported bounds or the retention policy. An unknown verdict means the point still
+    requires verification."""
     expect_table: str | Unset = UNSET
     """Table check to request when the drill starts."""
     branch_capacity: ManagedPostgresRestoreDrillBranchCapacity | Unset = UNSET
     """Observed usage of the owner's short-lived branch allowance."""
     command_args: list[str] | Unset = UNSET
     """CLI argument vector including the executable and a reusable run ID. Present for a ready plan."""
+    verification_command_args: list[str] | Unset = UNSET
+    """Optional CLI argument vector for explicitly testing an unconfirmed restore point within the retention
+    policy. Starting the drill uses a short-lived branch slot and standard branch billing."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -90,6 +94,10 @@ class ManagedPostgresRestoreDrillPlan:
         if not isinstance(self.command_args, Unset):
             command_args = self.command_args
 
+        verification_command_args: list[str] | Unset = UNSET
+        if not isinstance(self.verification_command_args, Unset):
+            verification_command_args = self.verification_command_args
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -114,6 +122,8 @@ class ManagedPostgresRestoreDrillPlan:
             field_dict["branch_capacity"] = branch_capacity
         if command_args is not UNSET:
             field_dict["command_args"] = command_args
+        if verification_command_args is not UNSET:
+            field_dict["verification_command_args"] = verification_command_args
 
         return field_dict
 
@@ -164,6 +174,8 @@ class ManagedPostgresRestoreDrillPlan:
 
         command_args = cast(list[str], d.pop("command_args", UNSET))
 
+        verification_command_args = cast(list[str], d.pop("verification_command_args", UNSET))
+
         managed_postgres_restore_drill_plan = cls(
             source_database_id=source_database_id,
             status=status,
@@ -178,6 +190,7 @@ class ManagedPostgresRestoreDrillPlan:
             expect_table=expect_table,
             branch_capacity=branch_capacity,
             command_args=command_args,
+            verification_command_args=verification_command_args,
         )
 
         managed_postgres_restore_drill_plan.additional_properties = d

@@ -20,11 +20,13 @@ func cmdPostgresRecoveryAlerts(args []string) int {
 	verb := args[0]
 	fs := newFlagSet(command+" "+verb, flag.ContinueOnError)
 	var maxAge, blockedFor, backupGrace *string
+	var requireScheduledChecks *bool
 	switch verb {
 	case "set":
 		maxAge = fs.String("max-age", "7d", "maximum evidence age")
 		blockedFor = fs.String("blocked-for", "30m", "schedule blocker grace period")
 		backupGrace = fs.String("backup-grace", "", "enable portable backup alerts with a grace period, or turn them off with off")
+		requireScheduledChecks = fs.Bool("require-scheduled-checks", false, "require passing row checks from the current schedule")
 	case "status", "disable":
 	default:
 		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", "postgres")
@@ -48,6 +50,9 @@ func cmdPostgresRecoveryAlerts(args []string) int {
 			return 1
 		}
 		policy = api.ManagedPostgresRecoveryAlertPolicy{MaxAgeSeconds: int(age / time.Second), BlockedAfterSeconds: int(grace / time.Second)}
+		if flagSet(fs, "require-scheduled-checks") {
+			policy.RequireScheduledChecks = requireScheduledChecks
+		}
 		switch *backupGrace {
 		case "":
 		case "off":
@@ -94,6 +99,9 @@ func cmdPostgresRecoveryAlerts(args []string) int {
 	} else {
 		_, _ = fmt.Fprintf(osStdout, "Recovery alerts enabled. Maximum evidence age %s. Blocker grace period %s.\n",
 			time.Duration(view.Policy.MaxAgeSeconds)*time.Second, time.Duration(view.Policy.BlockedAfterSeconds)*time.Second)
+		if required := view.Policy.RequireScheduledChecks; required != nil && *required {
+			_, _ = fmt.Fprintln(osStdout, "Passing row checks from the current drill schedule are required.")
+		}
 		if seconds := view.Policy.BackupGraceSeconds; seconds != nil && *seconds > 0 {
 			_, _ = fmt.Fprintf(osStdout, "Portable backup alerts enabled. Grace period %s.\n", time.Duration(*seconds)*time.Second)
 		}
@@ -104,21 +112,35 @@ func cmdPostgresRecoveryAlerts(args []string) int {
 			state = alert.Resolution
 		}
 		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s  email %s  %s\n", alert.AlertID, alert.Code, state, alert.EmailStatus, alert.NextAction)
-		printRecoveryBackupAlertAction(alert)
+		printPostgresRecoveryAlertAction(alert)
 	}
 	return 0
 }
 
-func printRecoveryBackupAlertAction(alert api.ManagedPostgresRecoveryAlert) {
-	if alert.ArchiveID == "" {
+func printPostgresRecoveryAlertAction(alert api.ManagedPostgresRecoveryAlert) {
+	switch {
+	case alert.ArchiveID != "":
+		_, _ = fmt.Fprintf(osStdout, "  Archive %s", alert.ArchiveID)
+	case alert.ScheduledChecks:
+		_, _ = fmt.Fprint(osStdout, "  Scheduled row checks")
+		if alert.ScheduleRevision != "" {
+			_, _ = fmt.Fprintf(osStdout, "  revision %s", alert.ScheduleRevision)
+		}
+		if len(alert.FailedCheckNames) > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  failed checks %s", strings.Join(alert.FailedCheckNames, ", "))
+		}
+	default:
 		return
 	}
-	_, _ = fmt.Fprintf(osStdout, "  Archive %s", alert.ArchiveID)
 	if alert.RunID != "" {
 		_, _ = fmt.Fprintf(osStdout, "  run %s", alert.RunID)
 	}
 	_, _ = fmt.Fprintln(osStdout)
-	if alert.Action != nil {
-		_, _ = fmt.Fprintln(osStdout, "  "+strings.Join(alert.Action.CommandArgs, " "))
+	action := alert.Action
+	if alert.ScheduledChecks {
+		action = alert.ScheduledAction
+	}
+	if action != nil {
+		_, _ = fmt.Fprintln(osStdout, "  "+strings.Join(action.CommandArgs, " "))
 	}
 }

@@ -53,6 +53,15 @@ test('gateway attributes and withAttributes feed attribute rules', async () => {
   const forged = await flags.runRequest({ 'X-Faas-Platform-Tenant-Id': tenant, 'X-Faas-Flag-Cohorts': 'Not A Key' }, () => flags.boolean('power-tools', false));
   assert.equal(forged.reason, 'default');
 
+  // ADR-20261217171317 §1: the gateway's tenant plan header is gregale.tenant_plan.
+  assert.match(seen.capabilities, /tenant-plan-targeting-v1/);
+  const paid = await flags.runRequest({ 'X-Faas-Platform-Tenant-Id': tenant, 'X-Faas-Flag-Tenant-Plan': 'pro' }, () => flags.boolean('plan-tools', false));
+  assert.equal(paid.rule_id, 'paid');
+  const unplanned = await flags.runRequest({ 'X-Faas-Platform-Tenant-Id': tenant, 'X-Faas-Flag-Tenant-Plan': '-' }, () => flags.boolean('plan-tools', true));
+  assert.equal(unplanned.rule_id, 'unplanned');
+  const badPlan = await flags.runRequest({ 'X-Faas-Platform-Tenant-Id': tenant, 'X-Faas-Flag-Tenant-Plan': 'Not A Plan' }, () => flags.boolean('plan-tools', false));
+  assert.equal(badPlan.reason, 'default');
+
   // A malformed gateway value is ignored rather than matched.
   const malformed = await flags.runRequest({ 'X-Faas-Platform-Tenant-Id': tenant, 'X-Faas-Client-Country': 'de' }, () => flags.boolean('eu-checkout', false));
   assert.equal(malformed.value, false);

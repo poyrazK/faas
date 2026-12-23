@@ -5,6 +5,7 @@
 import type { InsightEventSeries } from './InsightEventSeries.js';
 import type { InsightFunnel } from './InsightFunnel.js';
 import type { InsightRetention } from './InsightRetention.js';
+import type { InsightTrendPeriodComparison } from './InsightTrendPeriodComparison.js';
 /**
  * One run of a saved insight.
  */
@@ -12,13 +13,15 @@ export type SavedInsightResult = {
   key: string;
   kind: 'events' | 'funnel' | 'retention';
   /**
-   * Absent when there is no data: a funnel without entrants, or retention before a period has ended.
+   * For event ratios, the first event total divided by the second over the effective lookback. Absent for a zero denominator, a funnel without entrants, or retention before a period has ended.
    */
   value?: number;
   from: string;
   until: string;
   events?: InsightEventSeries;
+  comparison_events?: InsightEventSeries;
   funnel?: InsightFunnel;
   retention?: InsightRetention;
+  period_comparison?: InsightTrendPeriodComparison;
 };
 

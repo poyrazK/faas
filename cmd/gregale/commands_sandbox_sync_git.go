@@ -1,0 +1,288 @@
+package main
+
+// The git fast path for `gregale sandbox session sync` (ADR-20261218140941
+// slice 5, decision 3). .git is never synced. Instead, on a first sync of a
+// repository's top level into an empty sandbox directory, the sandbox
+// fetches from origin the commit the local HEAD shares with its upstream
+// (a shallow fetch, so a large repository arrives at origin's speed, not
+// the uplink's), and sync then sends only what differs from it: local
+// commits' changes and the working tree's. After each sync, local commits
+// the sandbox lacks travel as a git bundle and the sandbox's branch and
+// index move to the local HEAD, so `git status` and `git log` there match
+// here. Anything the fast path cannot do (no origin, origin unreachable
+// from the sandbox, no git there) falls back to the plain sync.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/wsync"
+)
+
+const (
+	// sandboxSyncGitTimeoutMillis bounds one git step in the sandbox.
+	sandboxSyncGitTimeoutMillis = 120_000
+	// sandboxSyncBundleMaxBytes caps the local commits sent as a bundle.
+	sandboxSyncBundleMaxBytes = 32 << 20
+)
+
+var sandboxSyncCommit = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// sandboxSyncGit is the report's git part.
+type sandboxSyncGit struct {
+	// Fetched is the commit the sandbox fetched from origin.
+	Fetched string `json:"fetched,omitempty"`
+	// Head is the commit the sandbox's HEAD was moved to, Branch its branch.
+	Head   string `json:"head,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	// Note says why the fast path or the HEAD move did not run.
+	Note string `json:"note,omitempty"`
+}
+
+// localGitRepo is a local directory that is a repository's top level.
+type localGitRepo struct {
+	dir    string
+	origin string
+}
+
+// openLocalGitRepo answers the repository whose top level is dir, or false.
+func openLocalGitRepo(dir string) (localGitRepo, bool) {
+	top, err := runGitCmd(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return localGitRepo{}, false
+	}
+	a, errA := filepath.EvalSymlinks(strings.TrimSpace(top))
+	b, errB := filepath.EvalSymlinks(dir)
+	if errA != nil || errB != nil || a != b {
+		return localGitRepo{}, false
+	}
+	origin, err := gitRemoteOrigin(dir)
+	if err != nil || origin == "" {
+		return localGitRepo{dir: dir}, true
+	}
+	return localGitRepo{dir: dir, origin: sandboxFetchURL(origin)}, true
+}
+
+// sandboxFetchURL is the URL the sandbox fetches origin from: GitHub
+// over HTTPS for any GitHub form, other URLs without their credentials.
+func sandboxFetchURL(origin string) string {
+	if owner, repo, err := parseGitRemoteURL(origin); err == nil && owner != "" {
+		return "https://github.com/" + owner + "/" + repo + ".git"
+	}
+	if u, err := url.Parse(origin); err == nil && u.Scheme != "" {
+		u.User = nil
+		return u.String()
+	}
+	return origin
+}
+
+func (r localGitRepo) git(args ...string) (string, error) {
+	out, err := runGitCmd(r.dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+func (r localGitRepo) head() string {
+	h, err := r.git("rev-parse", "--verify", "-q", "HEAD^{commit}")
+	if err != nil || !sandboxSyncCommit.MatchString(h) {
+		return ""
+	}
+	return h
+}
+
+func (r localGitRepo) branch() string {
+	b, err := r.git("symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return b
+}
+
+// originBase is the newest commit of HEAD that origin holds, as far as
+// the local repository knows: its merge base with the upstream, or with
+// origin's default branch.
+func (r localGitRepo) originBase() string {
+	for _, other := range []string{"@{upstream}", "origin/HEAD"} {
+		if b, err := r.git("merge-base", "HEAD", other); err == nil && sandboxSyncCommit.MatchString(b) {
+			return b
+		}
+	}
+	return ""
+}
+
+// sandboxGitExec runs a shell script in the sandbox's workspace root.
+func sandboxGitExec(ctx context.Context, client *Client, session api.Sandbox, script string, args ...string) (api.SandboxForegroundExecResult, error) {
+	var res api.SandboxForegroundExecResult
+	req := sandboxExecRequest{Command: append([]string{"sh", "-c", script, "sh"}, args...), Workdir: "/workspace",
+		TimeoutMillis: sandboxSyncGitTimeoutMillis, MaxOutputBytes: 32 << 10}
+	raw, err := client.SandboxData(ctx, session.ID, session.Token, http.MethodPost, "/exec", nil, req)
+	if err != nil {
+		return res, err
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return res, err
+	}
+	if res.ExitCode != 0 || res.TimedOut || res.Killed {
+		msg := strings.TrimSpace(res.Stderr)
+		if msg == "" {
+			msg = fmt.Sprintf("exit %d", res.ExitCode)
+		}
+		return res, errors.New(msg)
+	}
+	return res, nil
+}
+
+// sandboxGitFetchScript checks out one commit of origin, shallow, into an
+// empty directory; it leaves nothing behind when it cannot, a half-written
+// checkout included. The marker in .git says the directory was empty when
+// the fetch began, so everything in it is the fetch's own:
+// sandboxGitFetchCleanupScript reads it when the script was killed (its
+// timeout) before it could clean up after itself.
+const sandboxGitFetchScript = `set -e
+dir=$1 url=$2 commit=$3
+mkdir -p -- "$dir"
+cd -- "$dir"
+if [ -n "$(ls -A)" ]; then echo "the directory is not empty" >&2; exit 3; fi
+command -v git >/dev/null || { echo "git is not installed in the sandbox" >&2; exit 4; }
+ok=
+cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; }
+trap cleanup EXIT
+git init -q .
+: > .git/gregale-sync-fetch
+if ! { git remote add origin "$url" && GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$commit" &&
+       git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD; }; then
+  exit 5
+fi
+git rev-parse HEAD
+rm -f .git/gregale-sync-fetch
+ok=1
+`
+
+// sandboxGitFetchCleanupScript empties a directory a killed
+// sandboxGitFetchScript left half checked out; it touches nothing else.
+const sandboxGitFetchCleanupScript = `dir=$1
+cd -- "$dir" 2>/dev/null || exit 0
+[ -f .git/gregale-sync-fetch ] || exit 0
+find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+`
+
+// sandboxGitFastPath fetches origin's base commit into the empty sandbox
+// directory rel. It answers the commit, or a note on why it did not; ran
+// says the sandbox was asked to fetch, so its directory may have changed.
+func sandboxGitFastPath(ctx context.Context, client *Client, session api.Sandbox, rel string, repo localGitRepo) (commit, note string, ran bool) {
+	if repo.origin == "" {
+		return "", "the repository has no origin", false
+	}
+	base := repo.originBase()
+	if base == "" {
+		return "", "no commit of HEAD is known to be on origin", false
+	}
+	_, _ = fmt.Fprintf(osStderr, "Fetching %s from origin in the sandbox...\n", base[:12])
+	res, err := sandboxGitExec(ctx, client, session, sandboxGitFetchScript, sandboxWorkspaceDir(rel), repo.origin, base)
+	if err != nil {
+		// A fetch killed at its timeout, or one whose connection dropped,
+		// did not clean up after itself.
+		_, _ = sandboxGitExec(ctx, client, session, sandboxGitFetchCleanupScript, sandboxWorkspaceDir(rel))
+		return "", "the sandbox could not fetch from origin (" + gitFirstLine(err.Error()) + "); sending the whole tree", true
+	}
+	if strings.TrimSpace(res.Stdout) != base {
+		return "", "the sandbox checked out another commit; sending the whole tree", true
+	}
+	return base, "", true
+}
+
+// sandboxGitMoveScript fetches a bundle of local commits (when given) and
+// moves HEAD, as a branch or detached, to the local HEAD without touching
+// the working tree, then resets the index to it. It refuses when the
+// sandbox's HEAD is no longer the one the last sync left: the sandbox has
+// commits of its own.
+const sandboxGitMoveScript = `set -e
+dir=$1 expect=$2 head=$3 branch=$4 bundle=$5
+cd -- "$dir"
+cleanup() { [ -z "$bundle" ] || rm -f -- "$bundle"; }
+trap cleanup EXIT
+if [ "$(git rev-parse -q --verify HEAD || :)" != "$expect" ]; then
+  echo "the sandbox's HEAD moved since the last sync" >&2; exit 3
+fi
+if [ -n "$bundle" ]; then
+  git fetch -q -- "$bundle" HEAD
+  [ "$(git rev-parse FETCH_HEAD)" = "$head" ] || { echo "the bundle holds another commit" >&2; exit 4; }
+fi
+git cat-file -e "$head^{commit}"
+if [ -n "$branch" ]; then
+  git update-ref "refs/heads/$branch" "$head"
+  git symbolic-ref HEAD "refs/heads/$branch"
+else
+  git update-ref --no-deref HEAD "$head"
+fi
+git reset -q
+`
+
+// moveSandboxGitHead brings the sandbox repository's HEAD to the local
+// HEAD after a sync: from expect, the HEAD the last sync left there.
+func moveSandboxGitHead(ctx context.Context, client *Client, session api.Sandbox, rel string, repo localGitRepo, expect string) sandboxSyncGit {
+	head, branch := repo.head(), repo.branch()
+	out := sandboxSyncGit{Head: expect}
+	if head == "" {
+		out.Note = "the local repository has no commits"
+		return out
+	}
+	if branch != "" {
+		if _, err := repo.git("check-ref-format", "--branch", branch); err != nil {
+			branch = ""
+		}
+	}
+	bundleArg := ""
+	if head != expect {
+		bundle, err := os.CreateTemp("", "gregale-sync-*.bundle")
+		if err != nil {
+			out.Note = err.Error()
+			return out
+		}
+		_ = bundle.Close()
+		defer func() { _ = os.Remove(bundle.Name()) }()
+		if _, err := repo.git("bundle", "create", "-q", bundle.Name(), "HEAD", "--not", expect); err != nil {
+			out.Note = "could not bundle the local commits (" + gitFirstLine(err.Error()) + ")"
+			return out
+		}
+		data, err := os.ReadFile(bundle.Name())
+		if err != nil || len(data) > sandboxSyncBundleMaxBytes {
+			out.Note = fmt.Sprintf("the local commits are over %s as a bundle; the sandbox keeps its HEAD", sandboxSessionBytes(sandboxSyncBundleMaxBytes))
+			return out
+		}
+		name := path.Join(sandboxWorkspaceDir(rel), wsync.StagingPrefix+"bundle-"+uuid.NewString())
+		if _, err := client.WriteSandboxFile(ctx, session.ID, session.Token, name, data, false); err != nil {
+			out.Note = "could not send the local commits (" + gitFirstLine(err.Error()) + ")"
+			return out
+		}
+		bundleArg = name
+	}
+	if _, err := sandboxGitExec(ctx, client, session, sandboxGitMoveScript, sandboxWorkspaceDir(rel), expect, head, branch, bundleArg); err != nil {
+		out.Note = "the sandbox keeps its HEAD: " + gitFirstLine(err.Error())
+		return out
+	}
+	return sandboxSyncGit{Head: head, Branch: branch}
+}
+
+func sandboxWorkspaceDir(rel string) string {
+	if rel == "." || rel == "" {
+		return "/workspace"
+	}
+	return "/workspace/" + rel
+}
+
+func gitFirstLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	return s
+}

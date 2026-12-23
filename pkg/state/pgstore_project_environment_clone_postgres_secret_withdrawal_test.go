@@ -32,7 +32,7 @@ func TestPgClonePostgresSecretWithdrawalMigrationGuards(t *testing.T) {
 	}
 	_ = tx.Rollback(t.Context())
 	limits, _ := api.LimitsFor(api.PlanPro)
-	if _, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits); err != nil {
+	if _, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Retained evidence must block Down regardless of its observation validity.

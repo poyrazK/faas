@@ -43,6 +43,9 @@ func cmdPostgresRestoreDrillPlan(args []string) int {
 	if len(plan.CommandArgs) != 0 {
 		plan.CommandArgs = devSetupProfileArgs(plan.CommandArgs)
 	}
+	if len(plan.VerificationCommandArgs) != 0 {
+		plan.VerificationCommandArgs = devSetupProfileArgs(plan.VerificationCommandArgs)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(plan))
 	}
@@ -63,7 +66,12 @@ func renderPostgresRestoreDrillPlan(w io.Writer, database string, plan api.Manag
 		_, _ = fmt.Fprintf(w, "  Short-lived branches %d of %d in use, %d available\n", capacity.Used, capacity.Limit, capacity.Available)
 	}
 	_, _ = fmt.Fprintf(w, "  A drill uses one short-lived branch slot with a %s expiry and standard branch usage billing.\n", time.Duration(plan.CopyTTLSeconds)*time.Second)
-	if len(plan.CommandArgs) != 0 {
+	switch {
+	case len(plan.CommandArgs) != 0:
 		_, _ = fmt.Fprintf(w, "  Start the drill with %s\n", devSetupShellCommand(plan.CommandArgs))
+	case len(plan.VerificationCommandArgs) != 0:
+		_, _ = fmt.Fprintf(w, "  Run a drill to verify this policy-based point with %s\n", devSetupShellCommand(plan.VerificationCommandArgs))
+	default:
+		_, _ = fmt.Fprintf(w, "  Next action %s\n", plan.NextAction)
 	}
 }

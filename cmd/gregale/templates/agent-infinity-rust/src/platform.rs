@@ -57,6 +57,15 @@ struct CallbackResponse {
     url: String,
 }
 
+// A generic 404 can come from an older API replica. Only the resolver
+// can tell us that this reference has permanently stopped working.
+fn inbox_gone(status: reqwest::StatusCode, headers: &reqwest::header::HeaderMap) -> bool {
+    status == reqwest::StatusCode::NOT_FOUND
+        && headers
+            .get("gregale-inbox-status")
+            .is_some_and(|v| v == "gone")
+}
+
 impl Platform {
     pub fn from_env() -> Arc<Self> {
         let api_url = std::env::var("GREGALE_API_URL")
@@ -106,6 +115,23 @@ impl Platform {
         *self.token.lock().expect("bug: token mutex poisoned") =
             Some((token.clone(), Instant::now()));
         Ok(token)
+    }
+
+    pub async fn resolve_inbox(
+        &self,
+        request: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, PlatformError> {
+        let res = self
+            .http
+            .post(format!("{}{TOOLSET_PATH}/inbox/resolve", self.api_url))
+            .bearer_auth(self.token().await?)
+            .json(&request)
+            .send()
+            .await?;
+        if inbox_gone(res.status(), res.headers()) {
+            return Ok(None);
+        }
+        Ok(Some(res.error_for_status()?.json().await?))
     }
 
     async fn call(
@@ -284,7 +310,17 @@ pub fn message_id(id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::message_id;
+    use super::{inbox_gone, message_id};
+
+    #[test]
+    fn a_generic_not_found_is_retryable() {
+        use reqwest::StatusCode;
+        let mut headers = reqwest::header::HeaderMap::new();
+        assert!(!inbox_gone(StatusCode::NOT_FOUND, &headers));
+        headers.insert("Gregale-Inbox-Status", "gone".parse().unwrap());
+        assert!(inbox_gone(StatusCode::NOT_FOUND, &headers));
+        assert!(!inbox_gone(StatusCode::SERVICE_UNAVAILABLE, &headers));
+    }
 
     #[test]
     fn message_ids_fit_the_callback_endpoint() {

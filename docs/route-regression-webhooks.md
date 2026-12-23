@@ -7,7 +7,7 @@ than on the previous deployment), or on both. Subscribe to either event
 or both:
 
 ```sh
-gregale webhooks add --app checkout-api \
+gregale webhook create --app checkout-api \
   --target-url https://ops.example.com/gregale/regressions \
   --secret "$WEBHOOK_SECRET" \
   --event debug.regression.detected \

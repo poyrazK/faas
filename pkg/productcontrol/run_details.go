@@ -47,7 +47,8 @@ func ValidateRunDetails(d api.ProductRunDetails, p api.ProductPermissions) error
 
 func validateRunCharge(d api.ProductRunDetails) error {
 	c := d.Charge
-	if !currency.MatchString(c.Currency) || c.UnitPriceMillicents < 0 || c.UnitPriceMillicents > api.ProductControlMaxUnitPriceMillicents || c.CreditCount < 0 || c.CreditMillicents > 0 || c.CreditMillicents < -c.UnitPriceMillicents || (c.CreditCount == 0) != (c.CreditMillicents == 0) {
+	if !currency.MatchString(c.Currency) || c.UnitPriceMillicents < 0 || c.UnitPriceMillicents > api.ProductControlMaxUnitPriceMillicents || c.CreditCount < 0 || c.CreditMillicents > 0 || c.CreditMillicents < -c.ChargeMillicents() || (c.CreditCount == 0) != (c.CreditMillicents == 0) ||
+		c.UsageAmountMillicents < 0 || c.Units < 0 || c.Units > c.MaxUnits || c.UsageAmountMillicents > c.Units*api.ProductControlMaxUsagePriceMillicents {
 		return errors.New("invalid customer charge terms")
 	}
 	if c.Statement != nil && (!activityUUID(c.Statement.ID) || c.Statement.CreatedAt.IsZero() || c.Statement.CreatedAt.Before(d.AdmittedAt) || c.Statement.CreatedAt.After(d.ObservedAt)) {
@@ -76,7 +77,7 @@ func validateRunCharge(d api.ProductRunDetails) error {
 		}
 	case "waived":
 	case "provisional", "finalized", "partially_credited", "credited":
-		amount = c.UnitPriceMillicents
+		amount = c.ChargeMillicents()
 		if d.Outcome.State != "succeeded" || (c.State == "provisional") != (c.Statement == nil) {
 			return errors.New("success charge lacks outcome or statement evidence")
 		}

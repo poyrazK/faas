@@ -98,7 +98,7 @@ def git_is_ancestor(ancestor, descendant, root="."):
 def plan(release, host, new, deps=None, is_ancestor=git_is_ancestor, previous_release=None, stateful=None,
          full=None):
     """new is host_roles.group_hashes at the release commit; deps its
-    notify_targets; stateful the roles that can restart a stateful service
+    dependencies; stateful the roles that can restart a stateful service
     (host_roles.restart_roles); full the group_hashes of the host's full
     release."""
     if release.get("kind") != KIND_RELEASE or release.get("format_version") != 2:
@@ -180,7 +180,7 @@ def plan_rollback(target, host, new, deps=None, is_ancestor=git_is_ancestor, sta
 
 def plan_full_release(commit, host, new, deps=None):
     """A full release's plan. new is host_roles.group_hashes at commit; deps
-    its notify_targets. The record it returns describes the host once the
+    its dependencies. The record it returns describes the host once the
     plan's convergence succeeded."""
     record, stale = usable_record(host)
     if record is not None:
@@ -252,7 +252,7 @@ def main():
             tree = host_roles.git_tree(args.full_release, args.repo)
             new = host_roles.group_hashes(tree, GROUP)
             result, record = plan_full_release(args.full_release, host, new,
-                                               host_roles.notify_targets(tree, new["order"]))
+                                               host_roles.dependencies(tree, GROUP))
         except (RuntimeError, ValueError, KeyError) as err:
             print(f"plan_host_config: {err}", file=sys.stderr)
             return 1
@@ -270,7 +270,7 @@ def main():
                 services = (json.load(fh).get("host_config") or {}).get("stateful_services") or []
             tree = host_roles.git_tree(args.rollback_to, args.repo)
             new = host_roles.group_hashes(tree, GROUP)
-            result, record = plan_rollback(args.rollback_to, host, new, host_roles.notify_targets(tree, new["order"]),
+            result, record = plan_rollback(args.rollback_to, host, new, host_roles.dependencies(tree, GROUP),
                                            lambda a, d: git_is_ancestor(a, d, args.repo),
                                            host_roles.restart_roles(tree, GROUP, services))
         except (Refused, RuntimeError, ValueError, KeyError) as err:
@@ -292,7 +292,7 @@ def main():
         tree = host_roles.git_tree(release["git_sha"], args.repo)
         new = host_roles.group_hashes(tree, GROUP)
         full = host_roles.group_hashes(host_roles.git_tree(release["base_sha"], args.repo), GROUP)
-        result, record = plan(release, host, new, host_roles.notify_targets(tree, new["order"]),
+        result, record = plan(release, host, new, host_roles.dependencies(tree, GROUP),
                               lambda a, d: git_is_ancestor(a, d, args.repo), args.previous_release or None,
                               host_roles.restart_roles(tree, GROUP, services), full)
     except (Refused, RuntimeError, ValueError, KeyError) as err:

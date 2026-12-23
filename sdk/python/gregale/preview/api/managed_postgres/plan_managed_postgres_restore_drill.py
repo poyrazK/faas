@@ -16,6 +16,7 @@ def _get_kwargs(
     *,
     point_in_time: datetime.datetime | Unset = UNSET,
     expect_table: str | Unset = UNSET,
+    app_rehearsal: bool | Unset = False,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -26,6 +27,8 @@ def _get_kwargs(
     params["point_in_time"] = json_point_in_time
 
     params["expect_table"] = expect_table
+
+    params["app_rehearsal"] = app_rehearsal
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -70,6 +73,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     point_in_time: datetime.datetime | Unset = UNSET,
     expect_table: str | Unset = UNSET,
+    app_rehearsal: bool | Unset = False,
 ) -> Response[ManagedPostgresRestoreDrillPlan | Problem]:
     """Plan a restore drill for a personal database
 
@@ -80,6 +84,7 @@ def sync_detailed(
         id (str):
         point_in_time (datetime.datetime | Unset):
         expect_table (str | Unset):
+        app_rehearsal (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -93,6 +98,7 @@ def sync_detailed(
         id=id,
         point_in_time=point_in_time,
         expect_table=expect_table,
+        app_rehearsal=app_rehearsal,
     )
 
     response = client.get_httpx_client().request(
@@ -108,6 +114,7 @@ def sync(
     client: AuthenticatedClient | Client,
     point_in_time: datetime.datetime | Unset = UNSET,
     expect_table: str | Unset = UNSET,
+    app_rehearsal: bool | Unset = False,
 ) -> ManagedPostgresRestoreDrillPlan | Problem | None:
     """Plan a restore drill for a personal database
 
@@ -118,6 +125,7 @@ def sync(
         id (str):
         point_in_time (datetime.datetime | Unset):
         expect_table (str | Unset):
+        app_rehearsal (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -132,6 +140,7 @@ def sync(
         client=client,
         point_in_time=point_in_time,
         expect_table=expect_table,
+        app_rehearsal=app_rehearsal,
     ).parsed
 
 
@@ -141,6 +150,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     point_in_time: datetime.datetime | Unset = UNSET,
     expect_table: str | Unset = UNSET,
+    app_rehearsal: bool | Unset = False,
 ) -> Response[ManagedPostgresRestoreDrillPlan | Problem]:
     """Plan a restore drill for a personal database
 
@@ -151,6 +161,7 @@ async def asyncio_detailed(
         id (str):
         point_in_time (datetime.datetime | Unset):
         expect_table (str | Unset):
+        app_rehearsal (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,6 +175,7 @@ async def asyncio_detailed(
         id=id,
         point_in_time=point_in_time,
         expect_table=expect_table,
+        app_rehearsal=app_rehearsal,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -177,6 +189,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     point_in_time: datetime.datetime | Unset = UNSET,
     expect_table: str | Unset = UNSET,
+    app_rehearsal: bool | Unset = False,
 ) -> ManagedPostgresRestoreDrillPlan | Problem | None:
     """Plan a restore drill for a personal database
 
@@ -187,6 +200,7 @@ async def asyncio(
         id (str):
         point_in_time (datetime.datetime | Unset):
         expect_table (str | Unset):
+        app_rehearsal (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -202,5 +216,6 @@ async def asyncio(
             client=client,
             point_in_time=point_in_time,
             expect_table=expect_table,
+            app_rehearsal=app_rehearsal,
         )
     ).parsed

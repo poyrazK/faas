@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -124,5 +125,35 @@ func TestPersistentCheckpointStartWithinPlan(t *testing.T) {
 	}
 	if cs.started != nil {
 		t.Fatalf("a refused start started %+v", cs.started)
+	}
+}
+
+// ADR-20261209094558: with apid's switches on, a create from a checkpoint
+// or with named volumes still needs the account's sandbox-checkpoints or
+// sandbox-named-volumes flag, since POST /v1/sandboxes belongs to agents.
+func TestCreateNeedsTheAccountsCheckpointAndVolumeFlags(t *testing.T) {
+	f, cs := checkpointFixture(t, readyCheckpoint())
+	f.h.NamedVolumes = true
+	on := map[string]bool{}
+	f.h.CapabilityOn = func(_ state.Account, capability string) bool { return on[capability] }
+	for _, body := range []string{
+		`{"checkpoint":"warm"}`,
+		`{"preset":"codex","volumes":[{"volume":"data","mount_path":"/data"}]}`,
+	} {
+		var p api.Problem
+		if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", &p); code < 400 ||
+			p.Code != api.CodeSandboxUnsupported {
+			t.Errorf("%s with the flags off = %d %+v", body, code, p)
+		}
+	}
+	if cs.started != nil {
+		t.Fatalf("a refused create started %+v", cs.started)
+	}
+	on["sandbox-checkpoints"], on["sandbox-named-volumes"] = true, true
+	if _, code := f.create(t, pro(), `{"checkpoint":"warm"}`); code != http.StatusCreated {
+		t.Fatalf("from a checkpoint with the flag on = %d", code)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","volumes":[{"volume":"data","mount_path":"/data"}]}`); code != http.StatusCreated {
+		t.Fatalf("with a volume and the flag on = %d", code)
 	}
 }

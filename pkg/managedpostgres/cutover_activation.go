@@ -221,6 +221,13 @@ func (s *MemoryStore) ActivateCutover(_ context.Context, a CutoverActivation) (A
 		}
 		out.RetiredSources = append(out.RetiredSources, source)
 	}
+	if r, ok := s.switchRecoveries[c.ID]; ok {
+		if !r.pending() || !r.sourceMatches(s.databases[c.Source.ID]) || !r.targetMatches(target) {
+			return ActivatedCutover{}, activationBlocked(ActivationDatabasesChanged)
+		}
+		r.Activated = a.Now
+		s.switchRecoveries[c.ID] = r
+	}
 	for i, m := range c.Credentials {
 		source := out.RetiredSources[i]
 		deletedAt := a.Now

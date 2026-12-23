@@ -28,8 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -81,7 +80,7 @@ type Orderer interface {
 // Issue orders a certificate for names with a new key and seals the key to
 // recipient. It checks that the CA signed this key for exactly these names
 // before anything is stored.
-func Issue(ctx context.Context, o Orderer, names []string, recipient *age.X25519Recipient) (Certificate, error) {
+func Issue(ctx context.Context, o Orderer, names []string, recipient *agekey.Recipient) (Certificate, error) {
 	if recipient == nil {
 		return Certificate{}, errors.New("edgecert: no recipient to seal the key to")
 	}
@@ -101,7 +100,7 @@ func Issue(ctx context.Context, o Orderer, names []string, recipient *age.X25519
 	if err != nil {
 		return Certificate{}, fmt.Errorf("edgecert: encode key: %w", err)
 	}
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{recipient}, KeyNamespace, der, 0)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{recipient}, KeyNamespace, der, 0)
 	clear(der)
 	if err != nil {
 		return Certificate{}, fmt.Errorf("edgecert: seal key: %w", err)

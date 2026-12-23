@@ -16,7 +16,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request, acct state.Account, req objectstorage.SignRequest) {
+func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request, acct state.Account,
+	req objectstorage.SignRequest, recovery *api.ObjectRecoveryReadProof,
+) {
 	if !s.ObjectStorageEnabled() {
 		BucketProblem(w, ErrObjectStorageDisabled)
 		return
@@ -64,6 +66,10 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 		BucketProblem(w, objectstorage.ErrInvalid)
 		return
 	}
+	if recovery != nil {
+		s.issueReplicaRecoveryRead(w, r, b, req, *recovery)
+		return
+	}
 	var manifest *api.ObjectMultipartDownloadChecksum
 	if req.VerifyMultipart {
 		layout, err := s.multipartDownloadLayout(r.Context(), b, provider, req, nativeVersion)
@@ -91,6 +97,36 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 	}
 	out.MultipartChecksum = manifest
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Service) issueReplicaRecoveryRead(w http.ResponseWriter, r *http.Request, b state.ObjectBucket,
+	req objectstorage.SignRequest, proof api.ObjectRecoveryReadProof,
+) {
+	store, ok := s.Host.Store().(state.ReplicaRecoveryURLStore)
+	principal, authenticated := httpkit.PrincipalFrom(r)
+	if !ok || !authenticated {
+		BucketProblem(w, objectstorage.ErrUnavailable)
+		return
+	}
+	actor := "dashboard:" + principal.Acct.ID
+	if principal.Key != nil {
+		actor = "api:" + principal.Key.ID
+	}
+	credential, _, secret, err := s.prepareObjectURLCredential(r, b, req, state.ObjectBucketPermissionRead)
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	out, err := s.presignBucketObjectCredential(r, b, credential, secret)
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	if err := store.IssueReplicaRecoveryURL(r.Context(), credential, b.AppID, actor, proof, s.Host.ObjectStorage().Accounting); err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, api.ObjectRecoverySignedRequest{ObjectSignedRequest: api.ObjectSignedRequest(out), AuditID: credential.ID})
 }
 
 func (s *Service) signedDownloadPart(r *http.Request, bucket state.ObjectBucket, provider objectstorage.Provider, req objectstorage.SignRequest, nativeVersion string) (*state.ObjectURLDownloadPart, error) {

@@ -37,6 +37,17 @@ die() {
     exit 1
 }
 
+# deployment_id_from_json prints the first deployment id in a queued receipt.
+# The API returns the id as a dashed UUID; 32 bare hex characters are accepted
+# too. It prints nothing and still succeeds when there is no id, so the caller
+# can report that: this script runs with `set -euo pipefail`, where a grep that
+# matches nothing would otherwise end the step without a message.
+deployment_id_from_json() {
+	printf '%s' "$1" |
+		grep -oE '"id"[[:space:]]*:[[:space:]]*"([0-9a-fA-F]{32}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"' |
+		head -1 | cut -d'"' -f4 || true
+}
+
 # GitHub-native visibility is deliberately best-effort. A customer may use a
 # token that cannot write Checks, or run the action outside GitHub Actions; in
 # either case the Gregale deployment must keep working and the deployment URL
@@ -509,7 +520,7 @@ cmd_deploy() {
     #    tiny grep-and-cut rather than jq to keep the dependency
     #    surface zero.
     local dep_id
-    dep_id="$(printf '%s' "$dep_json" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]{32}"' | head -1 | grep -oE '[0-9a-fA-F]{32}')"
+    dep_id="$(deployment_id_from_json "$dep_json")"
     if [ -z "$dep_id" ]; then
         die "could not extract deployment id from CLI output: $dep_json"
     fi

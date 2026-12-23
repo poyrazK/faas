@@ -45,6 +45,14 @@ const (
 	FlagCohortsHeader = "X-Faas-Flag-Cohorts"
 	// FlagSDKCohortCapability advertises an SDK that reads gregale.cohort.
 	FlagSDKCohortCapability = "cohort-targeting-v1"
+	// FlagTenantPlanHeader is the name of the verified customer's tenant
+	// plan in effect, or "-" for none. SDKs read it as the
+	// gregale.tenant_plan attribute (ADR-20261217171317 §1). Clients cannot
+	// author it.
+	FlagTenantPlanHeader = "X-Faas-Flag-Tenant-Plan"
+	// FlagSDKTenantPlanCapability advertises an SDK that reads
+	// gregale.tenant_plan.
+	FlagSDKTenantPlanCapability = "tenant-plan-targeting-v1"
 	// FlagSDKKillCapability advertises an SDK that understands killed flags;
 	// older SDKs get bundles without them, so they fall back as flag_missing.
 	FlagSDKKillCapability = "kill-v1"
@@ -172,18 +180,21 @@ const (
 // not provide them (for example, an image deploy has no Git commit). Callers
 // must never fill an unavailable value from customer-controlled input.
 type PlatformIdentity struct {
-	RequestID           string
-	AppID               string
-	DeploymentID        string
-	TenantID            string
-	PlatformTenantID    string
-	InstanceID          string
-	NodeID              string
-	Region              string
-	CommitSHA           string
-	DeploymentTag       string
-	DeploymentCreatedAt string
-	ImageDigest         string
+	RequestID        string
+	AppID            string
+	DeploymentID     string
+	TenantID         string
+	PlatformTenantID string
+	// PlatformTenantFeatures is the verified customer's
+	// PlatformTenantFeaturesHeader value (ADR-20261221215854 §6).
+	PlatformTenantFeatures string
+	InstanceID             string
+	NodeID                 string
+	Region                 string
+	CommitSHA              string
+	DeploymentTag          string
+	DeploymentCreatedAt    string
+	ImageDigest            string
 	// ClientCountry and ClientUAFamily are gateway-verified request
 	// attributes for Flags targeting (ADR 20261114150000 §2). They describe
 	// the public caller, so only public-ingress paths set them.
@@ -195,6 +206,9 @@ type PlatformIdentity struct {
 	// FlagCohorts is the cohorts of the verified customer in the target
 	// deployment's environment (ADR 20261119102741 §4).
 	FlagCohorts string
+	// FlagTenantPlan is the verified customer's tenant plan name, or "-"
+	// (ADR-20261217171317 §1).
+	FlagTenantPlan string
 }
 
 // ApplyGuestHeaders clears any inbound platform claims and stamps the
@@ -212,6 +226,7 @@ func (i PlatformIdentity) ApplyGuestHeaders(h http.Header) {
 		{DeploymentIDHeader, i.DeploymentID},
 		{TenantIDHeader, i.TenantID},
 		{PlatformTenantIDHeader, i.PlatformTenantID},
+		{PlatformTenantFeaturesHeader, i.PlatformTenantFeatures},
 		{InstanceIDHeader, i.InstanceID},
 		{NodeIDHeader, i.NodeID},
 		{RegionHeader, i.Region},
@@ -223,6 +238,7 @@ func (i PlatformIdentity) ApplyGuestHeaders(h http.Header) {
 		{ClientUAFamilyHeader, i.ClientUAFamily},
 		{FlagKillsHeader, i.FlagKills},
 		{FlagCohortsHeader, i.FlagCohorts},
+		{FlagTenantPlanHeader, i.FlagTenantPlan},
 		{"X-Faas-App", i.AppID},
 		{"X-Faas-Instance", i.InstanceID},
 		{"X-Faas-Node", i.NodeID},
@@ -342,10 +358,10 @@ func IsGuestIdentityHeader(name string) bool {
 // guestIdentityHeaderNames is IsGuestIdentityHeader's set, in lowercase.
 var guestIdentityHeaderNames = map[string]struct{}{
 	"x-faas-request-id": {}, "x-faas-app-id": {}, "x-faas-deployment-id": {},
-	"x-faas-tenant-id": {}, "x-faas-platform-tenant-id": {}, "x-faas-instance-id": {}, "x-faas-node-id": {},
+	"x-faas-tenant-id": {}, "x-faas-platform-tenant-id": {}, "x-faas-platform-tenant-features": {}, "x-faas-instance-id": {}, "x-faas-node-id": {},
 	"x-faas-region": {}, "x-faas-commit-sha": {}, "x-faas-deployment-tag": {},
 	"x-faas-deployment-created-at": {}, "x-faas-image-digest": {}, "x-faas-flag-context": {},
-	"x-faas-client-country": {}, "x-faas-client-ua-family": {}, "x-faas-flag-kills": {}, "x-faas-flag-cohorts": {},
+	"x-faas-client-country": {}, "x-faas-client-ua-family": {}, "x-faas-flag-kills": {}, "x-faas-flag-cohorts": {}, "x-faas-flag-tenant-plan": {},
 	"x-gregale-operation-id": {}, "x-gregale-operation-generation": {}, "x-gregale-operation-result-version": {},
 	"x-gregale-customer-operation-id": {}, "x-gregale-operation-attempt": {}, "x-gregale-operation-capability": {},
 }

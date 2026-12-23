@@ -28,6 +28,7 @@ type ExecutionTaskCallback struct {
 	ThreadID       string    `json:"thread_id"`
 	ToolCallID     string    `json:"tool_call_id"`
 	ProviderCallID string    `json:"provider_call_id,omitempty"`
+	Operation      string    `json:"operation,omitempty"` // trusted RAP operation recorded at admission
 	IssuedAt       time.Time `json:"issued_at"`
 }
 
@@ -78,7 +79,7 @@ func cloneExecutionTaskVersion(v ExecutionTaskVersion) ExecutionTaskVersion {
 	return v
 }
 func validateExecutionTaskVersion(v ExecutionTaskVersion) error {
-	if !validEnvironmentID(v.ID) || v.AccountID == "" || !runtask.ValidRef(v.Name, v.Version) || !validEnvironmentDigest(v.Digest) || !v.Runtime.Valid() || len(v.SealedDefinition) == 0 || len(v.SealedDefinition) > api.ExecutionTaskSealedMaxBytes || v.PayloadKID == "" || len(v.PayloadKID) > 200 {
+	if !validEnvironmentID(v.ID) || v.AccountID == "" || !runtask.ValidRef(v.Name, v.Version) || !validEnvironmentDigest(v.Digest) || !v.Runtime.Valid() || len(v.SealedDefinition) == 0 || len(v.SealedDefinition) > api.ExecutionTaskSealedMaxBytes || v.PayloadKID == "" || len(v.PayloadKID) > api.AgeRecipientMaxBytes {
 		return ErrExecutionInvalid
 	}
 	m := v.Metadata

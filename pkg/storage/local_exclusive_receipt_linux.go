@@ -11,6 +11,8 @@ import (
 	"path"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/onebox-faas/faas/pkg/openat2"
 )
 
 func (l *LocalStorageBackend) GetExclusiveArtifact(ctx context.Context, r ExclusiveArtifactReceipt) (reader io.ReadCloser, err error) {
@@ -44,7 +46,7 @@ func (l *LocalStorageBackend) GetExclusiveArtifact(ctx context.Context, r Exclus
 	if uint64(parentStat.Dev) != identity.ParentDevice || parentStat.Ino != identity.ParentInode || uint64(rootStat.Dev) != identity.RootDevice || rootStat.Ino != identity.RootInode {
 		return nil, ErrArtifactReceiptMismatch
 	}
-	fd, err := unix.Openat2(int(parent.Fd()), path.Base(r.ObjectKey), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
+	fd, err := openat2.Open(int(parent.Fd()), path.Base(r.ObjectKey), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
 		return nil, err
 	}

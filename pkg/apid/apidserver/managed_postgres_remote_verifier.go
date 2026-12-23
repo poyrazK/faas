@@ -10,6 +10,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/wire"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func configurePostgresCutoverVerifier(ctx context.Context, s *appSecretCredentialSink, getenv func(string) string) error {
@@ -51,9 +53,30 @@ func postgresRemoteVerifier(client secretdpb.SecretdClient) func(context.Context
 		sum := sha256.Sum256(m.Sealed.Ciphertext)
 		_, err := client.VerifyPostgresCutover(ctx, &secretdpb.VerifyPostgresCutoverRequest{AccountId: c.AccountID, CutoverId: c.ID, CredentialId: m.ID,
 			LeaseToken: c.LeaseToken, CiphertextSha256: sum[:], Kid: m.Sealed.Kid, ValueHash: m.Sealed.ValueHash, CredentialRef: m.Sealed.Ref})
-		if err != nil {
-			return fmt.Errorf("staged credential verification service: %w", managedpostgres.ErrUnavailable)
-		}
+		return remoteVerificationError(err)
+	}
+}
+
+// remoteVerificationError keeps secretd's refusal reason: its messages for
+// these codes are fixed strings it wrote, never credential material. Before
+// 2026-12-20 every failure read "managed postgres unavailable", which hid an
+// hour of SQL-probe refusals. Transport errors stay opaque. Only
+// FailedPrecondition and InvalidArgument are refusals of the credential:
+// secretd answers PermissionDenied for apid's own client certificate,
+// Aborted for a lease that moved on and Unavailable or DeadlineExceeded for a
+// copy it could not reach, and a later attempt can pass all of those.
+func remoteVerificationError(err error) error {
+	if err == nil {
 		return nil
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		return fmt.Errorf("staged credential verification service: %w", managedpostgres.ErrUnavailable)
+	}
+	switch st.Code() {
+	case codes.FailedPrecondition, codes.InvalidArgument:
+		return fmt.Errorf("staged credential verification service refused (%s: %s): %w", st.Code(), st.Message(), managedpostgres.ErrCredentialRefused)
+	default:
+		return fmt.Errorf("staged credential verification service (%s): %w", st.Code(), managedpostgres.ErrUnavailable)
 	}
 }

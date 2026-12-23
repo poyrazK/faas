@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -25,6 +26,12 @@ func TestCheckPrivateExclusiveRootRefusesSharedOrOpenTrees(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.Chmod(backend.root, tc.mode); err != nil {
+				if tc.mode&os.ModeSetgid != 0 && errors.Is(err, syscall.EPERM) {
+					// Under faas-vmmd.service's RestrictSUIDSGID no one may
+					// set the bit; production's root gets it from Ansible,
+					// outside the unit.
+					t.Skipf("cannot set setgid here (RestrictSUIDSGID): %v", err)
+				}
 				t.Fatal(err)
 			}
 			if err := CheckPrivateExclusiveRoot(backend.root); (err == nil) != tc.ok {

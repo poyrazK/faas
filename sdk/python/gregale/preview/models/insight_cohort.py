@@ -46,6 +46,10 @@ class InsightCohort:
     """The funnel's steps."""
     window: str | Unset = UNSET
     """funnel: Go duration from the first step to the last, 1h to 720h."""
+    events: bool | Unset = UNSET
+    """Publish gregale.analytics cohort.entered and cohort.left to the event bus when refreshes change the members
+    (default false). The first computation is a silent baseline; past 1,000 changes in one refresh, one
+    cohort.changed summary carries the counts."""
     refreshed_at: datetime.datetime | Unset = UNSET
     refresh_error: str | Unset = UNSET
     """Why the last refresh failed; the previous members are kept."""
@@ -87,6 +91,8 @@ class InsightCohort:
 
         window = self.window
 
+        events = self.events
+
         refreshed_at: str | Unset = UNSET
         if not isinstance(self.refreshed_at, Unset):
             refreshed_at = self.refreshed_at.isoformat()
@@ -118,6 +124,8 @@ class InsightCohort:
             field_dict["steps"] = steps
         if window is not UNSET:
             field_dict["window"] = window
+        if events is not UNSET:
+            field_dict["events"] = events
         if refreshed_at is not UNSET:
             field_dict["refreshed_at"] = refreshed_at
         if refresh_error is not UNSET:
@@ -171,6 +179,8 @@ class InsightCohort:
 
         window = d.pop("window", UNSET)
 
+        events = d.pop("events", UNSET)
+
         _refreshed_at = d.pop("refreshed_at", UNSET)
         refreshed_at: datetime.datetime | Unset
         if isinstance(_refreshed_at, Unset):
@@ -195,6 +205,7 @@ class InsightCohort:
             min_count=min_count,
             steps=steps,
             window=window,
+            events=events,
             refreshed_at=refreshed_at,
             refresh_error=refresh_error,
         )

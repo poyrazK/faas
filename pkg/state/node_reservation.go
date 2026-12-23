@@ -194,7 +194,7 @@ func (s *PgStore) insertInstanceWithReservationsOnce(
 		return insert(s.pool)
 	}
 
-	useAdmissionFunctions := s.admissionFunctionsUsable(ctx)
+	caps := s.availableAdmissionFunctions(ctx)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Instance{}, fmt.Errorf("state: node reservation: begin (node=%s): %w", nodeID, err)
@@ -202,10 +202,9 @@ func (s *PgStore) insertInstanceWithReservationsOnce(
 	defer func() { _ = tx.Rollback(ctx) }()
 	// ADR-1741: one statement when the database has the admission functions.
 	reserveNode := reserveNodeAndOwnerStatementsDB
-	if useAdmissionFunctions {
-		discount := s.admissionDiscountUsable()
+	if caps.ok {
 		reserveNode = func(ctx context.Context, tx pgx.Tx, nodeID, newState string, ramMB int) error {
-			return reserveNodeDB(ctx, tx, nodeID, newState, ramMB, discount)
+			return reserveNodeDB(ctx, tx, nodeID, newState, ramMB, caps.discount)
 		}
 	}
 	if err := reserveNode(ctx, tx, nodeID, newState, ramMB); err != nil {

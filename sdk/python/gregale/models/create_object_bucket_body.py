@@ -23,6 +23,10 @@ class CreateObjectBucketBody:
     object_lock: bool | Unset = False
     """Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts
     Object Lock only when the bucket is created, so choose it here."""
+    versioning: bool | Unset = False
+    """Create the bucket versioned, on the region's versioned storage. Permanent; versioning cannot be suspended
+    later, and noncurrent versions count as stored bytes. Refused with 409 object_storage_versioning_unavailable in
+    a region without versioned storage."""
 
     def to_dict(self) -> dict[str, Any]:
         name = self.name
@@ -36,6 +40,8 @@ class CreateObjectBucketBody:
         serve_at = self.serve_at
 
         object_lock = self.object_lock
+
+        versioning = self.versioning
 
         field_dict: dict[str, Any] = {}
 
@@ -54,6 +60,8 @@ class CreateObjectBucketBody:
             field_dict["serve_at"] = serve_at
         if object_lock is not UNSET:
             field_dict["object_lock"] = object_lock
+        if versioning is not UNSET:
+            field_dict["versioning"] = versioning
 
         return field_dict
 
@@ -72,6 +80,8 @@ class CreateObjectBucketBody:
 
         object_lock = d.pop("object_lock", UNSET)
 
+        versioning = d.pop("versioning", UNSET)
+
         create_object_bucket_body = cls(
             name=name,
             scope=scope,
@@ -79,6 +89,7 @@ class CreateObjectBucketBody:
             public=public,
             serve_at=serve_at,
             object_lock=object_lock,
+            versioning=versioning,
         )
 
         return create_object_bucket_body

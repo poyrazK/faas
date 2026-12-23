@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { InsightFunnelStepTiming } from './InsightFunnelStepTiming.js';
 /**
  * Units and conversion of one funnel step.
  */
@@ -10,5 +11,6 @@ export type InsightFunnelStep = {
   units: number;
   conversion_from_first: number;
   conversion_from_previous: number;
+  timing?: InsightFunnelStepTiming;
 };
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/openat2"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,7 +30,7 @@ type linuxNativeSnapshotMemoryIO struct {
 }
 
 func openNativeSnapshotMemoryCgroup(owner nativeLaunchRecord) (*os.File, nativeHostHelperGroup, error) {
-	fd, err := unix.Openat2(unix.AT_FDCWD, nativeCgroupScope(owner.Lease), &unix.OpenHow{
+	fd, err := openat2.Open(unix.AT_FDCWD, nativeCgroupScope(owner.Lease), &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
 	})
@@ -305,7 +306,7 @@ func (j *nativeHostHelperJournal) removeSnapshotMemoryCgroup(ctx context.Context
 				return true, errors.New("native snapshot memory: original scope retains child cgroups")
 			}
 		}
-		parent, err := unix.Openat2(unix.AT_FDCWD, filepath.Dir(nativeCgroupScope(owner.Lease)), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
+		parent, err := openat2.Open(unix.AT_FDCWD, filepath.Dir(nativeCgroupScope(owner.Lease)), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
 		if err != nil {
 			return true, err
 		}
@@ -332,7 +333,7 @@ func (j *nativeHostHelperJournal) removeSnapshotMemoryCgroup(ctx context.Context
 // or crossing mounts. Concurrent disappearance, changed hierarchy and parser
 // exhaustion all retain the scope for a later recovery pass.
 func requireNativeSnapshotMemoryInodeGone(ctx context.Context, original nativeHostHelperGroup) (result error) {
-	fd, err := unix.Openat2(unix.AT_FDCWD, cgroupRoot, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
+	fd, err := openat2.Open(unix.AT_FDCWD, cgroupRoot, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
 	if err != nil {
 		return err
 	}
@@ -383,7 +384,7 @@ func inspectNativeSnapshotMemoryDirectories(ctx context.Context, directory *os.F
 			if !entry.IsDir() {
 				continue
 			}
-			fd, err := unix.Openat2(int(directory.Fd()), entry.Name(), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
+			fd, err := openat2.Open(int(directory.Fd()), entry.Name(), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
 			if err != nil {
 				return err
 			}

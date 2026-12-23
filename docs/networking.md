@@ -304,6 +304,7 @@ reaches it over HTTP/2.
 
 ## More on this topic
 
+- [Session affinity](session-affinity.md) — Keep a client on one instance when an app runs several.
 - [Internal services](internal-services.md) — Call other apps by name, set deadlines and call scopes, and verify the caller.
 - [Service bindings](service-bindings.md) — The binding inventory, readiness checks in CI, canaries and release enforcement.
 - [Binding verification runs](binding-verification-runs.md) — Durable, resumable verification runs for one app or a whole project.

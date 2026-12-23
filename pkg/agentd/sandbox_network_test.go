@@ -21,6 +21,7 @@ type networkFakeStore struct {
 	policy  agentstore.SandboxNetworkPolicy
 	applied []int64
 	live    []bool
+	ipv6    []bool
 }
 
 func (f *networkFakeStore) SandboxNetworkPolicy(context.Context, string, string) (agentstore.SandboxNetworkPolicy, error) {
@@ -36,10 +37,11 @@ func (f *networkFakeStore) MarkSandboxNetworkApplied(_ context.Context, _, _ str
 	return nil
 }
 
-func (f *networkFakeStore) SetSandboxNetworkLive(_ context.Context, _, _ string, live, _ bool) error {
+func (f *networkFakeStore) SetSandboxNetworkLive(_ context.Context, _, _ string, boot agentstore.SandboxNetworkBoot) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.live = append(f.live, live)
+	f.live = append(f.live, boot.Live)
+	f.ipv6 = append(f.ipv6, boot.IPv6)
 	return nil
 }
 
@@ -67,7 +69,7 @@ func (h *networkHarness) send(r *scheddpb.SandboxRunRequest) error {
 func (h *networkHarness) closeVM() { h.closed++ }
 
 func (h *networkHarness) boot(live bool) {
-	h.s.networkBooted(context.Background(), h.ss, live, live)
+	h.s.networkBooted(context.Background(), h.ss, agentstore.SandboxNetworkBoot{Live: live, Credentials: live})
 	h.ss.mu.Lock()
 	h.ss.ready = true
 	h.ss.mu.Unlock()
@@ -88,6 +90,14 @@ func TestNetworkBootedRecordsClaimRevision(t *testing.T) {
 	h.boot(true)
 	if h.ss.network.applied != 3 || len(h.store.applied) != 1 || h.store.applied[0] != 3 || h.store.live[0] != true {
 		t.Fatalf("network = %+v, store applied %v live %v", h.ss.network, h.store.applied, h.store.live)
+	}
+}
+
+func TestNetworkBootedRecordsIPv6(t *testing.T) {
+	h := newNetworkHarness(agentstore.SandboxClaim{ID: "s1", LeaseToken: "t"})
+	h.s.networkBooted(context.Background(), h.ss, agentstore.SandboxNetworkBoot{Live: true, IPv6: true})
+	if len(h.store.ipv6) != 1 || !h.store.ipv6[0] {
+		t.Fatalf("store ipv6 = %v", h.store.ipv6)
 	}
 }
 

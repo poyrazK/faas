@@ -424,6 +424,12 @@ func (view capabilityView) discoverableCommands(commands []cliCommand) []cliComm
 	discoverable := make([]cliCommand, 0, len(commands))
 	for _, command := range commands {
 		if view.hidesPath(command.Name) {
+			// A hidden command still shows the verbs another released
+			// capability owns (flag-customers' `api tenant create` under
+			// platform-tenants, ADR-20261210122852 amendment 2).
+			if partial, ok := view.releasedPart(command); ok {
+				discoverable = append(discoverable, partial)
+			}
 			continue
 		}
 		command.Examples = view.withoutHiddenFlags(command.Examples, command.Flags)
@@ -433,6 +439,47 @@ func (view capabilityView) discoverableCommands(commands []cliCommand) []cliComm
 		discoverable = append(discoverable, command)
 	}
 	return discoverable
+}
+
+// splitCommands are the commands whose verbs another capability carves out
+// to release on its own (flag-customers under api-consumers and
+// platform-tenants, ADR-20261210122852 amendment 2). Only these show their
+// released verbs while hidden: elsewhere a verb owned by a shared capability
+// (`cron status` by resource-conditions) still needs its command released.
+var splitCommands = map[string]bool{"consumers": true, "platform-tenants": true}
+
+// releasedPart is a hidden split command cut down to the subcommands the
+// view shows, with only the examples that run one of them; false when it
+// shows none or the command is not split.
+func (v capabilityView) releasedPart(command cliCommand) (cliCommand, bool) {
+	if !splitCommands[command.Name] {
+		return cliCommand{}, false
+	}
+	subs := v.discoverableSubcommands(command.Name, command.Subcommands)
+	if len(subs) == 0 {
+		return cliCommand{}, false
+	}
+	command.Subcommands = subs
+	command.Examples = slices.DeleteFunc(slices.Clone(command.Examples), func(line string) bool {
+		return v.hidesPath(exampleCommandPath(line))
+	})
+	command.HelpNotes = nil
+	command.Flags = v.discoverableFlags(command.Flags)
+	return command, true
+}
+
+// exampleCommandPath is the command path a help example runs, resolved like
+// a typed command: tree words (`api consumer key create`) rewrite to today's
+// command first.
+func exampleCommandPath(line string) string {
+	words := strings.Fields(line)
+	if len(words) > 0 && words[0] == "gregale" {
+		words = words[1:]
+	}
+	if rewritten, err := rewriteTreePath(words); err == nil {
+		words = rewritten
+	}
+	return commandCapabilityPath(words)
 }
 
 func (v capabilityView) discoverableSubcommands(parent string, subs []cliSub) []cliSub {

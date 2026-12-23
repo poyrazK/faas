@@ -140,6 +140,13 @@ var longWaitRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/v1/orgs/*/projects/*/scan"},
 	{http.MethodPost, "/v1/orgs/*/projects/scan/source-ref"},
 	{http.MethodPost, "/v1/apps/*/deployments/dev-source"},
+	// An environment branch reset revokes the credentials of the branch's
+	// database copies at the provider before it deletes the branch. Two
+	// credentials took longer than 5 s, so on prod every reset of a branch
+	// with a database answered 503 until a later try found fewer left to
+	// revoke, and the reset's own retry never ran (2026-12-22).
+	{http.MethodPost, "/v1/projects/*/environments/*/branch/reset"},
+	{http.MethodPost, "/v1/orgs/*/projects/*/environments/*/branch/reset"},
 
 	{http.MethodPost, "/v1/notification-channels/*/test"},
 	{http.MethodPost, "/v1/apps/*/alert-presets/*/test"},

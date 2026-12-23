@@ -15,7 +15,7 @@ const repairSession = "gregale-internal-repair-patch"
 func RepairSession(s agentstore.Sandbox) bool { return s.Labels[repairSession] == "true" }
 
 func (h *Handler) RepairReady() bool {
-	return h != nil && h.Store != nil && h.Tokens != nil && (h.UbuntuBase || h.UbuntuImage != "")
+	return h != nil && h.Repair && h.Store != nil && h.Tokens != nil && (h.UbuntuBase || h.UbuntuImage != "")
 }
 
 func (h *Handler) AdmitRepair(ctx context.Context, acct state.Account) (string, error) {

@@ -38,8 +38,12 @@ const (
 type ReadOnlyQueryRequest struct {
 	ProviderResourceID string
 	SQL                string
+	Args               []any
 	MaxRows            int
 	MaxBytes           int
+	Arguments          []string
+	RestoreDrillTable  string // Require a local table and refuse row-security filtering.
+	RestoreDrillKey    string // With RestoreDrillTable: refuse a key type whose = is outside pg_catalog.
 }
 
 // QueryColumn is one result column: its name and PostgreSQL type name.
@@ -90,6 +94,16 @@ type SchemaReader interface {
 	ReadSchema(context.Context, string) (ReadOnlyQueryResult, error)
 }
 
+// RelationSchemaReader reads the fixed public catalog for a single relation.
+type RelationSchemaReader interface {
+	ReadRelationSchema(context.Context, string, string) (ReadOnlyQueryResult, error)
+}
+
+// MigrationSchemaReader reads the fixed schema and table identity catalog.
+type MigrationSchemaReader interface {
+	ReadMigrationSchema(context.Context, string) (ReadOnlyQueryResult, error)
+}
+
 func (s *Service) PreviewDataAPICatalog(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
 	return s.readFixedCatalog(ctx, database, api.DataAPICatalogPreviewSQL, func(provider Provider) fixedCatalogRead {
 		if p, ok := provider.(DataAPICatalogPreviewer); ok {
@@ -108,9 +122,35 @@ func (s *Service) ReadSchema(ctx context.Context, database Database) (ReadOnlyQu
 	})
 }
 
+func (s *Service) ReadRelationSchema(ctx context.Context, database Database, relation string) (ReadOnlyQueryResult, error) {
+	if relation == "" || len(relation) > 63 || strings.ContainsRune(relation, 0) {
+		return ReadOnlyQueryResult{}, ErrInvalid
+	}
+	return s.readFixedCatalog(ctx, database, api.ManagedPostgresRelationSchemaSQL, func(provider Provider) fixedCatalogRead {
+		p, ok := provider.(RelationSchemaReader)
+		if !ok {
+			return nil
+		}
+		return func(ctx context.Context, resource string) (ReadOnlyQueryResult, error) {
+			return p.ReadRelationSchema(ctx, resource, relation)
+		}
+	}, relation)
+}
+
+// ReadMigrationSchema uses the active data resource and captures the table
+// identities needed to review and subsequently guard a migration.
+func (s *Service) ReadMigrationSchema(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
+	return s.readFixedCatalog(ctx, database, api.ManagedPostgresMigrationSchemaSQL, func(provider Provider) fixedCatalogRead {
+		if p, ok := provider.(MigrationSchemaReader); ok {
+			return p.ReadMigrationSchema
+		}
+		return nil
+	})
+}
+
 type fixedCatalogRead func(context.Context, string) (ReadOnlyQueryResult, error)
 
-func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql string, fixedReader func(Provider) fixedCatalogRead) (ReadOnlyQueryResult, error) {
+func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql string, fixedReader func(Provider) fixedCatalogRead, args ...any) (ReadOnlyQueryResult, error) {
 	if database.State != StateReady || database.ProviderResourceID == "" {
 		return ReadOnlyQueryResult{}, ErrNotReady
 	}
@@ -137,7 +177,7 @@ func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql s
 	if read != nil {
 		result, err = read(callCtx, databaseDataResource(database))
 	} else {
-		result, err = query.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: databaseDataResource(database), SQL: sql, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
+		result, err = query.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: databaseDataResource(database), SQL: sql, Args: args, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
 	}
 	result.Duration = time.Since(started)
 	return result, err
@@ -164,13 +204,17 @@ func ValidateQuerySQL(sql string) error {
 // ErrUnsupported when the database's backend cannot run queries, and
 // ErrQueryBusy while another query of the database runs.
 func (s *Service) QueryReadOnly(ctx context.Context, database Database, sql string, maxRows int) (ReadOnlyQueryResult, error) {
-	if err := ValidateQuerySQL(sql); err != nil {
+	return s.queryReadOnly(ctx, database, ReadOnlyQueryRequest{SQL: sql, MaxRows: maxRows, MaxBytes: QueryMaxValueBytes})
+}
+
+func (s *Service) queryReadOnly(ctx context.Context, database Database, req ReadOnlyQueryRequest) (ReadOnlyQueryResult, error) {
+	if err := ValidateQuerySQL(req.SQL); err != nil {
 		return ReadOnlyQueryResult{}, err
 	}
-	if maxRows == 0 {
-		maxRows = QueryDefaultRows
+	if req.MaxRows == 0 {
+		req.MaxRows = QueryDefaultRows
 	}
-	if maxRows < 1 || maxRows > QueryMaxRows {
+	if req.MaxRows < 1 || req.MaxRows > QueryMaxRows {
 		return ReadOnlyQueryResult{}, fmt.Errorf("max_rows must be from 1 to %d: %w", QueryMaxRows, ErrInvalid)
 	}
 	if database.State != StateReady || database.ProviderResourceID == "" {
@@ -191,7 +235,8 @@ func (s *Service) QueryReadOnly(ctx context.Context, database Database, sql stri
 	callCtx, cancel := context.WithTimeout(ctx, queryCallTimeout)
 	defer cancel()
 	started := time.Now()
-	result, err := querier.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: database.ProviderResourceID, SQL: sql, MaxRows: maxRows, MaxBytes: QueryMaxValueBytes})
+	req.ProviderResourceID = database.ProviderResourceID
+	result, err := querier.QueryReadOnly(callCtx, req)
 	result.Duration = time.Since(started)
 	return result, err
 }

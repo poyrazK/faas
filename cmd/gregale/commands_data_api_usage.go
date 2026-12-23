@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	dataAPIUsageURLKey    = "DATA_API_USAGE_URL"
-	dataAPIMonthlyCapsKey = "DATA_API_MONTHLY_CAPS"
+	dataAPIUsageURLKey = "DATA_API_USAGE_URL"
+	// dataAPIEngineBatchingKey set to 0 turns engine batching off in the runtime.
+	dataAPIEngineBatchingKey = "DATA_API_ENGINE_BATCHING"
+	dataAPIMonthlyCapsKey    = "DATA_API_MONTHLY_CAPS"
 )
 
 // dataAPIUsageURL is the platform origin a runtime reports usage to. The

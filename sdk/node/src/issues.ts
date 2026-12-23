@@ -38,6 +38,7 @@ export interface IssueReporterOptions {
   maxQueue?: number;
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
+  /** Defaults to cause-chain-v1, which groups by the deepest Error.cause. */
   groupingStrategy?: 'legacy' | 'failure-site-v1' | 'cause-chain-v1';
   /** Deployment-local map artifacts; requires failure-site-v1 or cause-chain-v1 grouping. */
   sourceMaps?: readonly IssueSourceMap[];
@@ -102,24 +103,24 @@ export function createIssueReporter(options: IssueReporterOptions) {
   const workloadTokens = staticToken === undefined
     ? new BindingTokenSource({ identityEndpoint: options.identityEndpoint, audience: ISSUES_AUDIENCE, fetch: options.fetch })
     : undefined;
-  if (options.groupingStrategy !== undefined && !['legacy', 'failure-site-v1', 'cause-chain-v1'].includes(options.groupingStrategy)) {
+  const groupingStrategy = options.groupingStrategy ?? 'cause-chain-v1';
+  if (!['legacy', 'failure-site-v1', 'cause-chain-v1'].includes(groupingStrategy)) {
     throw new Error('Invalid issue grouping strategy');
   }
-  if ((options.sourceMaps !== undefined || options.sourceMapManifest !== undefined) && !['failure-site-v1', 'cause-chain-v1'].includes(options.groupingStrategy ?? '')) {
+  if ((options.sourceMaps !== undefined || options.sourceMapManifest !== undefined) && groupingStrategy === 'legacy') {
     throw new Error('Issue source maps require failure-site-v1 or cause-chain-v1 grouping');
   }
   if (options.sourceMaps !== undefined && options.sourceMapManifest !== undefined) {
     throw new Error('Configure sourceMaps or sourceMapManifest, not both');
   }
   if (options.symbolicationStrategy !== undefined && (options.symbolicationStrategy !== 'deployment-source-maps-v1' ||
-      !['failure-site-v1', 'cause-chain-v1'].includes(options.groupingStrategy ?? '') ||
+      groupingStrategy === 'legacy' ||
       options.sourceMaps !== undefined || options.sourceMapManifest !== undefined)) {
     throw new Error('Server symbolication requires failure-site-v1 or cause-chain-v1 without local source maps');
   }
   const serverSymbolication = options.symbolicationStrategy;
   const sourceMaps = registerIssueSourceMaps(options.sourceMapManifest === undefined
     ? options.sourceMaps : loadIssueSourceMapManifest(options.sourceMapManifest));
-  const groupingStrategy = options.groupingStrategy;
   const endpoint = new URL(`/v1/apps/${encodeURIComponent(options.app)}/issue-events`, base);
   if (options.maxQueue !== undefined && !Number.isFinite(options.maxQueue)) throw new Error('Invalid issue queue size');
   if (options.timeoutMs !== undefined && !Number.isFinite(options.timeoutMs)) throw new Error('Invalid issue timeout');

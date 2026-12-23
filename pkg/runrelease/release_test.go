@@ -327,3 +327,98 @@ func TestReleaseAbsentJournalDoesNotPermitLegacyRollback(t *testing.T) {
 		t.Fatal("empty journal granted downgrade")
 	}
 }
+
+// splitEvidence turns the fixture into ADR-171 amendment 3 split evidence:
+// checkpoint scenarios on a fault-injection vmmd, the rest on the candidate.
+func (f *fixture) splitEvidence(t *testing.T) {
+	t.Helper()
+	checkpoint := map[string]bool{}
+	for _, s := range CheckpointScenarios() {
+		checkpoint[s] = true
+	}
+	release, fault := []any{}, []any{}
+	for _, s := range RequiredScenarios() {
+		if !checkpoint[s] {
+			release = append(release, s)
+		}
+		if strings.HasPrefix(s, "TestSourceNativeRecoveryMetal/") {
+			fault = append(fault, s)
+		}
+	}
+	total := splitNativeReleaseRuns + 9 + 7
+	f.evidence["checks"] = map[string]any{"template-clones": map[string]any{"passed_tests": release}}
+	f.evidence["process_exits"] = map[string]any{"native_recovery": 0, "leakcheck_before": 0, "leakcheck_after": 0, "fault_injection": 0}
+	f.evidence["execution_ledger_assertions"] = map[string]any{"total_customer_runs": total, "native_recovery_customer_runs": splitNativeReleaseRuns, "template_cohort_customer_runs": 9, "warm_oom_customer_runs": 7, "usage_entries_per_customer_run": 1, "retained_payload_rows": 0, "template_account_runs": 0}
+	f.evidence["native_kvm_only_device_receipts"] = total
+	f.evidence["post_capture_crash_leakchecks"] = 0
+	f.evidence["pre_teardown_leakchecks"] = 3
+	f.evidence["fault_injection"] = map[string]any{
+		"vmmd_sha256":                     strings.Repeat("e", 64),
+		"passed_tests":                    fault,
+		"execution_ledger_assertions":     map[string]any{"customer_runs": splitFaultRuns, "total_customer_runs": splitFaultRuns, "usage_entries_per_customer_run": 1, "retained_payload_rows": 0, "template_account_runs": 0},
+		"native_kvm_only_device_receipts": splitFaultRuns, "post_capture_crash_leakchecks": 5, "pre_teardown_leakchecks": 1,
+	}
+	f.saveEvidence(t)
+}
+
+func TestReleaseSplitEvidenceAcceptsCheckpointsFromFaultBuild(t *testing.T) {
+	f := newFixture(t)
+	f.splitEvidence(t)
+	if r := Evaluate(t.Context(), "preflight", f.in); failed(r, "native_acceptance") {
+		t.Fatalf("split evidence refused: %+v", r)
+	}
+}
+
+func TestReleaseSplitEvidenceRefusesBorrowedOrMissingCoverage(t *testing.T) {
+	fault := func(f *fixture) map[string]any { return f.evidence["fault_injection"].(map[string]any) }
+	drop := func(list any, name string) []any {
+		kept := []any{}
+		for _, s := range list.([]any) {
+			if s != name {
+				kept = append(kept, s)
+			}
+		}
+		return kept
+	}
+	cases := map[string]func(f *fixture){
+		"fault_vmmd_is_candidate": func(f *fixture) { fault(f)["vmmd_sha256"] = f.in.Plan.Candidate.File.SHA256 },
+		"fault_vmmd_not_digest":   func(f *fixture) { fault(f)["vmmd_sha256"] = "metal" },
+		"fault_exit_missing": func(f *fixture) {
+			delete(f.evidence["process_exits"].(map[string]any), "fault_injection")
+		},
+		"fault_missing_checkpoint": func(f *fixture) {
+			fault(f)["passed_tests"] = drop(fault(f)["passed_tests"], "TestSourceNativeRecoveryMetal/crash_after_pause")
+		},
+		"fault_missing_native_scenario": func(f *fixture) {
+			fault(f)["passed_tests"] = drop(fault(f)["passed_tests"], "TestSourceNativeRecoveryMetal/published_template_survives_owner_restart")
+		},
+		"fault_build_stands_in_for_release_scenario": func(f *fixture) {
+			cohort := f.evidence["checks"].(map[string]any)["template-clones"].(map[string]any)
+			cohort["passed_tests"] = drop(cohort["passed_tests"], "TestSourceNativeRecoveryMetal/vmmd_restart_never_reexecutes_running_work")
+		},
+		"fault_build_stands_in_for_template_scenario": func(f *fixture) {
+			cohort := f.evidence["checks"].(map[string]any)["template-clones"].(map[string]any)
+			cohort["passed_tests"] = drop(cohort["passed_tests"], "TestSourceTemplateClonesMetal/four_live_clones_are_isolated")
+			fault(f)["passed_tests"] = append(fault(f)["passed_tests"].([]any), "TestSourceTemplateClonesMetal/four_live_clones_are_isolated")
+		},
+		"fault_crash_leakchecks_short": func(f *fixture) { fault(f)["post_capture_crash_leakchecks"] = 4 },
+		"fault_runs_short":             func(f *fixture) { fault(f)["native_kvm_only_device_receipts"] = splitFaultRuns - 1 },
+		"fault_retained_payload": func(f *fixture) {
+			fault(f)["execution_ledger_assertions"].(map[string]any)["retained_payload_rows"] = 1
+		},
+		"release_ledger_full_count": func(f *fixture) {
+			f.evidence["execution_ledger_assertions"].(map[string]any)["native_recovery_customer_runs"] = 11
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.splitEvidence(t)
+			change(f)
+			f.saveEvidence(t)
+			if !failed(Evaluate(t.Context(), "preflight", f.in), "native_acceptance") {
+				t.Fatal("split evidence accepted")
+			}
+		})
+	}
+}

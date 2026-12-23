@@ -108,13 +108,13 @@ func TestSharedRuntimeAppLayersNitro(t *testing.T) {
 			}
 			defer cleanup()
 			manifest := api.AppManifest{Entrypoint: []string{"/bin/bash", "-c", tt.start}, Env: map[string]string{"NODE_ENV": "production"}}
-			_, baseDiffIDs, err := h.runtimeBaseDiffIDs(t.Context(), RuntimeNode24, "")
+			_, runner, err := h.runtimeBaseLayers(t.Context(), RuntimeNode24, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			split := sharedRuntimeSplit{keepsApp: tt.release, plan: api.PlanFree, guestInitBytes: 1 << 20,
 				limitsFor: func(api.Plan) (api.Limits, bool) { return limits, true }}
-			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
+			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, runner, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -258,13 +258,13 @@ func TestSharedRuntimeAppLayersNitroYarnPnP(t *testing.T) {
 	}
 	defer cleanup()
 	manifest := api.AppManifest{Entrypoint: []string{"/bin/bash", "-c", "yarn start"}, Env: map[string]string{}}
-	_, baseDiffIDs, err := h.runtimeBaseDiffIDs(t.Context(), RuntimeNode24, "")
+	_, runner, err := h.runtimeBaseLayers(t.Context(), RuntimeNode24, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	split := sharedRuntimeSplit{plan: api.PlanFree, guestInitBytes: 1 << 20,
 		limitsFor: func(api.Plan) (api.Limits, bool) { return api.Limits{AppLayerMaxMB: 1}, true }}
-	got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
+	got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, runner, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
 	if err != nil {
 		t.Fatal(err)
 	}

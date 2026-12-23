@@ -169,6 +169,35 @@ func TestLoadOrg_UsesRouteSlugWithoutDuplicateHeader(t *testing.T) {
 	}
 }
 
+// TestLoadOrg_RouteSlugBeatsHints — a route that names an organization
+// acts on it: X-Active-Org and ?org= naming another organization the
+// caller belongs to must not swap in that organization's membership.
+func TestLoadOrg_RouteSlugBeatsHints(t *testing.T) {
+	resolver := newStubResolver()
+	resolver.orgs["acme"] = state.Org{ID: "org-1", Slug: "acme"}
+	resolver.orgs["mine"] = state.Org{ID: "org-2", Slug: "mine"}
+	resolver.members["org-1|acct-1"] = state.OrgMembership{OrgID: "org-1", AccountID: "acct-1", Role: state.OrgRoleViewer}
+	resolver.members["org-2|acct-1"] = state.OrgMembership{OrgID: "org-2", AccountID: "acct-1", Role: state.OrgRoleOwner}
+	for _, hint := range []string{"header", "query"} {
+		target := "/v1/orgs/acme/moves"
+		if hint == "query" {
+			target += "?org=mine"
+		}
+		req := reqWithPrincipal(t, http.MethodPost, target, "")
+		if hint == "header" {
+			req.Header.Set("X-Active-Org", "mine")
+		}
+		req.SetPathValue("slug", "acme")
+		rec, next := runLoadOrg(t, req, resolver, nil)
+		if rec.Code != http.StatusOK || !next.called {
+			t.Fatalf("%s: status = %d, next=%v", hint, rec.Code, next.called)
+		}
+		if next.membershipObserved == nil || next.membershipObserved.OrgID != "org-1" || next.membershipObserved.Role != state.OrgRoleViewer {
+			t.Fatalf("%s: membership = %+v, want the route's org-1 viewer", hint, next.membershipObserved)
+		}
+	}
+}
+
 // TestLoadOrg_HeaderPreferredOverQuery — both header and query set
 // → header wins. The good header resolves; the bad query is
 // ignored. This is the IDOR-safe precedence: a malicious query

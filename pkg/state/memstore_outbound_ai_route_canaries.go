@@ -17,6 +17,9 @@ func (m *MemStore) SetOutboundAIRouteCanary(_ context.Context, accountID, routeI
 	if !ok || route.AccountID != accountID {
 		return OutboundAIRouteCanary{}, ErrNotFound
 	}
+	if canary.ComparisonID != "" {
+		return OutboundAIRouteCanary{}, ErrComparisonChanged
+	}
 	if !validOutboundAIRouteCanary(canary, len(route.Targets)) {
 		return OutboundAIRouteCanary{}, ErrInvalidArgument
 	}

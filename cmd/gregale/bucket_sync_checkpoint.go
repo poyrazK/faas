@@ -230,16 +230,20 @@ func loadBucketSyncEntryCheckpoint(path string, entry bucketSyncEntry) (bucketSy
 }
 
 func readBucketSyncCheckpoint(path string, out any) error {
+	return readBucketSyncCheckpointLimit(path, out, bucketSyncCheckpointMaxBytes)
+}
+
+func readBucketSyncCheckpointLimit(path string, out any, limit int64) error {
 	file, err := openCustomerFile(path)
 	if err != nil {
 		return fmt.Errorf("open bucket sync checkpoint: %w", err)
 	}
 	defer closeBucketResource(file)
 	info, err := file.Stat()
-	if err != nil || info.Size() > bucketSyncCheckpointMaxBytes || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+	if err != nil || info.Size() > limit || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return errors.New("bucket sync checkpoint must be private and bounded")
 	}
-	decoder := json.NewDecoder(io.LimitReader(file, bucketSyncCheckpointMaxBytes+1))
+	decoder := json.NewDecoder(io.LimitReader(file, limit+1))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(out); err != nil {
 		return fmt.Errorf("decode bucket sync checkpoint: %w", err)
@@ -251,11 +255,15 @@ func readBucketSyncCheckpoint(path string, out any) error {
 }
 
 func writeBucketSyncCheckpoint(path string, state any) error {
+	return writeBucketSyncCheckpointLimit(path, state, bucketSyncCheckpointMaxBytes)
+}
+
+func writeBucketSyncCheckpointLimit(path string, state any, limit int64) error {
 	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("encode bucket sync checkpoint: %w", err)
 	}
-	if len(data)+1 > bucketSyncCheckpointMaxBytes {
+	if int64(len(data))+1 > limit {
 		return errors.New("bucket sync checkpoint exceeds its size limit")
 	}
 	return persistBucketCheckpoint(path, "bucket sync", data)

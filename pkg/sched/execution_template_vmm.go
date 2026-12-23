@@ -56,3 +56,36 @@ func (r *VMMRouter) RetireExecutionTemplate(ctx context.Context, capture Executi
 	}
 	return c.RetireExecutionTemplate(ctx, capture)
 }
+
+// ExecutionBase is the runtime base a node's vmmd boots for a code run
+// (ADR-171 amendment 7): bare sha256 hex digests.
+type ExecutionBase struct {
+	BaseDigest, GuestInitDigest string
+}
+
+// ExecutionBaseDescriber is implemented by a vmmd client that can name the
+// base it boots.
+type ExecutionBaseDescriber interface {
+	DescribeExecutionBase(context.Context, string) (ExecutionBase, error)
+}
+
+func (c *VMMClient) DescribeExecutionBase(ctx context.Context, baseKey string) (ExecutionBase, error) {
+	resp, err := c.cli.DescribeExecutionBase(ctx, &vmmdpb.DescribeExecutionBaseRequest{BaseKey: baseKey})
+	if err != nil {
+		return ExecutionBase{}, liftErr(err)
+	}
+	return ExecutionBase{BaseDigest: resp.GetBaseDigest(), GuestInitDigest: resp.GetGuestInitDigest()}, nil
+}
+
+// DescribeExecutionBase asks nodeID's vmmd which base it boots for baseKey.
+func (r *VMMRouter) DescribeExecutionBase(ctx context.Context, nodeID, baseKey string) (ExecutionBase, error) {
+	client, err := r.resolveFor(ctx, nodeID)
+	if err != nil {
+		return ExecutionBase{}, err
+	}
+	d, ok := client.(ExecutionBaseDescriber)
+	if !ok {
+		return ExecutionBase{}, ErrRuntimeSnapshotUnwired
+	}
+	return d.DescribeExecutionBase(ctx, baseKey)
+}

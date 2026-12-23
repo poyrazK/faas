@@ -105,3 +105,18 @@ Owner decisions, 2026-11-15:
 - **PG-03 restore-and-switch is GA.** `database-rollbacks` moves from preview to GA. It now covers both supported paths: a rollback that restores the database (bad migration) and `gregale postgres restore --switch` (bad data under the current code, ADR-20261023181931 amendment 3). The customer guide states the recovery objectives (`docs/postgres.md#recovery-objectives`): the data kept is everything up to the chosen point, the source keeps every later write, and the switch's downtime is under a minute plus a cold start, bounded by its settle (2 min) and drain (10 min) limits. Measuring them on production with the owner's account stays part of step 5 of the rollout.
 - **The always-on add-on leaves the gate.** It has no price (ADR-20261102072425 lists it open). Billed overage with its 2x ceiling and the spend cap is the priced continuation the gate requires; always-on follows the public release with its own price and ADR.
 - **Customer guide:** the plans section no longer says nothing past the allowances is billed; compute and egress overage are billed when turned on.
+
+## Amendment 2 (2026-12-21): PG-03's stated RPO and RTO
+
+Owner decisions, 2026-12-21. Amendment 1 described the recovery objectives but stated no target to measure PG-03 against. These are the targets:
+
+- **RPO for customer recovery** (`gregale postgres restore --switch`, `gregale rollback --restore-databases`): any second inside the database's restore window, which is 7 days on every plan with managed PostgreSQL and 24 hours while the subject's restore history is limited (ADR-20261123062111 D2). Writes after the chosen point are not lost: the source keeps them.
+- **No RPO or RTO for losing the provider.** A database runs in one zone of one Neon project, and there is no copy outside Neon (open item 2 above). The customer guide says so instead of implying a number.
+- **RTO for `restore --switch`, p95:**
+  - from the request until the app serves the copy: **15 minutes or less**;
+  - the app unavailable, from the admission fence until the first read on the copy: **5 minutes or less**.
+- **Why these numbers:** production restores took 41–80 seconds (rc.415, 2026-12-20). The switch's drain is capped at 10 minutes and its settle at 2. No switch had completed on production when the targets were set: every one had stopped in verification on a refused migration credential, fixed by #9058, and a refusal now fails the switch within minutes (#9076). A refused switch fails visibly and leaves the app serving, so it does not count against the RTO.
+- **Evidence:** `TestManagedPostgresRestoreSwitch` fails a run over either target and reports `postgres_restore_switch_s` and `postgres_restore_switch_unavailable_s`. PG-03 is green after at least three production runs within target. If those runs show the targets are loose or out of reach, the owner revisits them here.
+- **Rejected alternatives:**
+  - **A fixed RPO in minutes.** Restore already works to the second; a looser number promises less than the product does.
+  - **An off-provider copy before stating targets.** It stays an open item; the owner chose to state the provider-loss gap rather than block the gate on it.

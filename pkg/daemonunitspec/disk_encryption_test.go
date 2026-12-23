@@ -101,3 +101,25 @@ func TestTangServerListensOnThePrivateAddressOnly(t *testing.T) {
 		t.Error("bootstrap.yml must bring up Tang on every host before any storage role runs")
 	}
 }
+
+// vmmd rebuilds the host ruleset after every VM change from its own config,
+// so the drop-in must carry the Tang rule or the first rebuild drops it and
+// a host bound to this node's Tang cannot unlock at boot (found 2026-12-19:
+// bhs-1 could reach neither compute node's Tang).
+func TestVmmdDropInKeepsTheTangRule(t *testing.T) {
+	off := renderVmmdEgressDropIn(t, vmmdPeerVars(nil))
+	if strings.Contains(off, "FAAS_TANG_INGRESS") {
+		t.Errorf("Tang ingress rendered without disk encryption:\n%s", off)
+	}
+	on := renderVmmdEgressDropIn(t, vmmdPeerVars(map[string]any{
+		"faas_disk_encryption": true, "faas_tang_port": 7500, "faas_tang_allowed_cidrs": []string{"10.20.0.0/24"},
+	}))
+	for _, want := range []string{
+		`Environment="FAAS_TANG_INGRESS_CIDRS=10.20.0.0/24"`,
+		`Environment="FAAS_TANG_INGRESS_TCP_PORTS=7500"`,
+	} {
+		if !strings.Contains(on, want) {
+			t.Errorf("drop-in lacks %q:\n%s", want, on)
+		}
+	}
+}

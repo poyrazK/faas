@@ -7,7 +7,7 @@ import httpx
 from ...client import AuthenticatedClient, Client
 from ...models.managed_postgres_restore_drill_check import ManagedPostgresRestoreDrillCheck
 from ...models.problem import Problem
-from ...types import UNSET, Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -15,11 +15,14 @@ def _get_kwargs(
     id: str,
     *,
     max_age: str,
+    require_scheduled_checks: bool | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["max_age"] = max_age
+
+    params["require_scheduled_checks"] = require_scheduled_checks
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -65,6 +68,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     max_age: str,
+    require_scheduled_checks: bool | Unset = UNSET,
 ) -> Response[ManagedPostgresRestoreDrillCheck | Problem]:
     """Check restore drill freshness for an organization database
 
@@ -75,6 +79,7 @@ def sync_detailed(
         organization (str):
         id (str):
         max_age (str):
+        require_scheduled_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -88,6 +93,7 @@ def sync_detailed(
         organization=organization,
         id=id,
         max_age=max_age,
+        require_scheduled_checks=require_scheduled_checks,
     )
 
     response = client.get_httpx_client().request(
@@ -103,6 +109,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     max_age: str,
+    require_scheduled_checks: bool | Unset = UNSET,
 ) -> ManagedPostgresRestoreDrillCheck | Problem | None:
     """Check restore drill freshness for an organization database
 
@@ -113,6 +120,7 @@ def sync(
         organization (str):
         id (str):
         max_age (str):
+        require_scheduled_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -127,6 +135,7 @@ def sync(
         id=id,
         client=client,
         max_age=max_age,
+        require_scheduled_checks=require_scheduled_checks,
     ).parsed
 
 
@@ -136,6 +145,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     max_age: str,
+    require_scheduled_checks: bool | Unset = UNSET,
 ) -> Response[ManagedPostgresRestoreDrillCheck | Problem]:
     """Check restore drill freshness for an organization database
 
@@ -146,6 +156,7 @@ async def asyncio_detailed(
         organization (str):
         id (str):
         max_age (str):
+        require_scheduled_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +170,7 @@ async def asyncio_detailed(
         organization=organization,
         id=id,
         max_age=max_age,
+        require_scheduled_checks=require_scheduled_checks,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -172,6 +184,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     max_age: str,
+    require_scheduled_checks: bool | Unset = UNSET,
 ) -> ManagedPostgresRestoreDrillCheck | Problem | None:
     """Check restore drill freshness for an organization database
 
@@ -182,6 +195,7 @@ async def asyncio(
         organization (str):
         id (str):
         max_age (str):
+        require_scheduled_checks (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -197,5 +211,6 @@ async def asyncio(
             id=id,
             client=client,
             max_age=max_age,
+            require_scheduled_checks=require_scheduled_checks,
         )
     ).parsed

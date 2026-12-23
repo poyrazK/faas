@@ -11,26 +11,49 @@ import (
 
 // RollbackOperation describes durable intent and progress, never a reusable grant.
 type RollbackOperation struct {
-	ID                  string                        `json:"id"`
-	AppID               string                        `json:"app_id"`
-	Scope               string                        `json:"scope"`
-	TargetDeploymentID  string                        `json:"target_deployment_id"`
-	CurrentDeploymentID string                        `json:"current_deployment_id"`
-	Status              string                        `json:"status"`
-	Reason              string                        `json:"reason,omitempty"`
-	Code                string                        `json:"code,omitempty"`
-	Blockers            []BindingCheckFinding         `json:"blockers,omitempty"`
-	Service             bool                          `json:"service"`
-	CreatedAt           time.Time                     `json:"created_at"`
-	UpdatedAt           time.Time                     `json:"updated_at"`
-	CompletedAt         *time.Time                    `json:"completed_at,omitempty"`
-	AuditID             string                        `json:"audit_id,omitempty"`
-	ProjectRollbackID   string                        `json:"project_rollback_id,omitempty"`
-	PromotionAttemptID  string                        `json:"promotion_attempt_id,omitempty"`
-	ComparisonID        string                        `json:"comparison_id,omitempty"`
-	RestoreLastPassing  bool                          `json:"restore_last_passing,omitempty"`
-	VerificationPath    string                        `json:"verification_path,omitempty"`
-	ServingVerification *PromotionServingVerification `json:"serving_verification,omitempty"`
+	Progressive              bool                          `json:"progressive,omitempty"`
+	GuardRegressions         bool                          `json:"guard_regressions,omitempty"`
+	TrafficWindowSeconds     int32                         `json:"traffic_window_seconds,omitempty"`
+	Stages                   []RollbackStage               `json:"stages,omitempty"`
+	Restoration              *RollbackRouting              `json:"restoration,omitempty"`
+	Routing                  *RollbackRouting              `json:"routing,omitempty"`
+	LiveTraffic              *RollbackLiveTraffic          `json:"live_traffic,omitempty"`
+	UndoOnLiveTrafficFailure bool                          `json:"undo_on_live_traffic_failure,omitempty"`
+	UndoOnLatencyFailure     bool                          `json:"undo_on_latency_failure,omitempty"`
+	UndoOnHealthFailure      bool                          `json:"undo_on_health_failure,omitempty"`
+	AutoUndoStatus           string                        `json:"auto_undo_status,omitempty"`
+	AutoUndoCode             string                        `json:"auto_undo_code,omitempty"`
+	AutoUndoNextCheckAt      *time.Time                    `json:"auto_undo_next_check_at,omitempty"`
+	AutoUndoDeadline         *time.Time                    `json:"auto_undo_deadline,omitempty"`
+	CutoverDeadline          *time.Time                    `json:"cutover_deadline,omitempty"`
+	StoppedAt                *time.Time                    `json:"stopped_at,omitempty"`
+	CancelledBy              string                        `json:"cancelled_by,omitempty"`
+	UndoOf                   string                        `json:"undo_of,omitempty"`
+	UndoOperationID          string                        `json:"undo_operation_id,omitempty"`
+	UndoUntil                *time.Time                    `json:"undo_until,omitempty"`
+	PreCutoverHealth         *RollbackPreCutoverHealth     `json:"pre_cutover_health,omitempty"`
+	Verification             *DatabaseSwitchVerification   `json:"verification,omitempty"`
+	VerificationPaths        []string                      `json:"verification_paths,omitempty"`
+	ID                       string                        `json:"id"`
+	AppID                    string                        `json:"app_id"`
+	Scope                    string                        `json:"scope"`
+	TargetDeploymentID       string                        `json:"target_deployment_id"`
+	CurrentDeploymentID      string                        `json:"current_deployment_id"`
+	Status                   string                        `json:"status"`
+	Reason                   string                        `json:"reason,omitempty"`
+	Code                     string                        `json:"code,omitempty"`
+	Blockers                 []BindingCheckFinding         `json:"blockers,omitempty"`
+	Service                  bool                          `json:"service"`
+	CreatedAt                time.Time                     `json:"created_at"`
+	UpdatedAt                time.Time                     `json:"updated_at"`
+	CompletedAt              *time.Time                    `json:"completed_at,omitempty"`
+	AuditID                  string                        `json:"audit_id,omitempty"`
+	ProjectRollbackID        string                        `json:"project_rollback_id,omitempty"`
+	PromotionAttemptID       string                        `json:"promotion_attempt_id,omitempty"`
+	ComparisonID             string                        `json:"comparison_id,omitempty"`
+	RestoreLastPassing       bool                          `json:"restore_last_passing,omitempty"`
+	VerificationPath         string                        `json:"verification_path,omitempty"`
+	ServingVerification      *PromotionServingVerification `json:"serving_verification,omitempty"`
 	// Plain rollbacks (ADR-1446) also report what started them
 	// (manual, auto_5xx, alert), the measured time from request to serving,
 	// and a failure detail. Event-watch checked rollbacks also report their trigger.
@@ -50,8 +73,25 @@ type RollbackCacheStatus struct {
 
 // CheckedRequest reconstructs the request bound to an exact checked rollback.
 func (r RollbackOperation) CheckedRequest() RollbackRequest {
-	return RollbackRequest{TargetDeploymentID: &r.TargetDeploymentID, ExpectedCurrentDeploymentID: &r.CurrentDeploymentID,
+	req := RollbackRequest{TargetDeploymentID: &r.TargetDeploymentID, ExpectedCurrentDeploymentID: &r.CurrentDeploymentID,
 		Reason: r.Reason, PromotionAttemptID: r.PromotionAttemptID, RestoreLastPassing: r.RestoreLastPassing, ComparisonID: r.ComparisonID}
+	if r.CutoverDeadline != nil {
+		seconds := int32(r.CutoverDeadline.Sub(r.CreatedAt) / time.Second)
+		req.CutoverWithinSeconds = &seconds
+	}
+	if r.Verification != nil {
+		req.Verify, req.HealthPolicy = true, &r.Verification.Policy
+		req.VerifyBeforeCutover = r.PreCutoverHealth != nil
+		req.UndoOnHealthFailure = r.UndoOnHealthFailure
+		req.VerifyLiveTraffic = r.LiveTraffic != nil
+		req.VerifyLatency = r.LiveTraffic != nil && r.LiveTraffic.VerifyLatency
+		req.Progressive = r.Progressive
+		req.GuardRegressions = r.GuardRegressions
+		req.TrafficWindowSeconds = r.TrafficWindowSeconds
+		req.UndoOnLiveTrafficFailure = r.UndoOnLiveTrafficFailure
+		req.UndoOnLatencyFailure = r.UndoOnLatencyFailure
+	}
+	return req
 }
 
 // RollbackVerificationPath selects a GET from an attributed, retained failure.

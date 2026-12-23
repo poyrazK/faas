@@ -36,6 +36,82 @@ const deadlineContext = new AsyncLocalStorage<string | undefined>();
 /** Absolute Date.now() time the current request runs out. */
 const deadlineAtContext = new AsyncLocalStorage<number | undefined>();
 const asyncHopContext = new AsyncLocalStorage<string | undefined>();
+/** The verified customer (platform tenant) of the current request. */
+const customerContext = new AsyncLocalStorage<string | undefined>();
+
+/** Header Gregale stamps with the request's verified customer (platform tenant) ID; clients cannot author it. */
+export const GREGALE_PLATFORM_TENANT_HEADER = 'X-Faas-Platform-Tenant-Id';
+
+/** Header naming the customer an AI gateway call serves (ADR-20261212122309). */
+export const AI_CUSTOMER_HEADER = 'X-Gregale-AI-Customer';
+
+const TENANT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function cleanTenant(value: string | null | undefined): string | undefined {
+  const tenant = value?.trim();
+  return tenant && TENANT_UUID_PATTERN.test(tenant) ? tenant.toLowerCase() : undefined;
+}
+
+/**
+ * Whether a URL is a call through the app's AI gateway: an integration
+ * (`/i/`), route (`/r/`) or prompt (`/p/`) under GREGALE_OUTBOUND_URL.
+ */
+export function isAIGatewayURL(url: URL, env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.GREGALE_OUTBOUND_URL;
+  if (!raw) return false;
+  let base: URL;
+  try {
+    base = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.origin !== base.origin) return false;
+  const prefix = base.pathname.replace(/\/+$/, '');
+  return ['/i/', '/r/', '/p/'].some((kind) => url.pathname.startsWith(prefix + kind));
+}
+
+/**
+ * The verified customer (platform tenant UUID) of the request being handled,
+ * from the X-Faas-Platform-Tenant-Id header Gregale stamps. Undefined outside
+ * a request, or for an anonymous one.
+ */
+export function currentGregaleCustomer(): string | undefined {
+  return customerContext.getStore();
+}
+
+/**
+ * Header Gregale stamps with the plan features of the request's verified
+ * customer: comma-separated keys, `*` for every feature or `-` for none.
+ * Clients cannot author it (ADR-20261221215854).
+ */
+export const GREGALE_PLATFORM_TENANT_FEATURES_HEADER = 'X-Faas-Platform-Tenant-Features';
+
+/** Request headers: a Web Headers or the plain object Node and Express give. */
+export type GregaleRequestHeaders = Headers | Record<string, string | string[] | undefined>;
+
+const TENANT_FEATURE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+/**
+ * Whether the verified customer making this request has a plan feature.
+ * Pass the request (Web, Node or Express) or its headers. False when Gregale
+ * sent no feature list: no verified customer, API monetization off, or the
+ * features could not be read.
+ */
+export function tenantHasFeature(request: { headers: GregaleRequestHeaders } | GregaleRequestHeaders, feature: string): boolean {
+  if (!TENANT_FEATURE_PATTERN.test(feature)) return false;
+  const inner = request instanceof Headers ? undefined : request.headers;
+  const headers = (inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : request) as GregaleRequestHeaders;
+  let value: string | null | undefined;
+  if (headers instanceof Headers) {
+    value = headers.get(GREGALE_PLATFORM_TENANT_FEATURES_HEADER);
+  } else {
+    const name = GREGALE_PLATFORM_TENANT_FEATURES_HEADER.toLowerCase();
+    const raw = Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
+    value = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : undefined) : raw;
+  }
+  const features = value?.split(',').map((key) => key.trim()) ?? [];
+  return features.includes(feature) || (features.length === 1 && features[0] === '*');
+}
 
 /** A positive integer hop, or undefined; Gregale treats anything else as absent. */
 function cleanAsyncHop(value: string | null | undefined): string | undefined {
@@ -83,16 +159,16 @@ export function withGregaleReleaseContext<T>(release: string | null | undefined,
 
 /**
  * Capture the release, the signed deadline, the time the request has left
- * (`X-Faas-Deadline-Ms`) and the async hop from a Web Request or Headers
- * object and run a handler.
+ * (`X-Faas-Deadline-Ms`), the async hop and the verified customer from a Web
+ * Request or Headers object and run a handler.
  */
 export function withGregaleRequestContext<T>(headers: HeadersInit, handler: () => T): T {
   const inbound = new Headers(headers);
   const deadlineMs = parseDeadlineMs(inbound.get(GREGALE_DEADLINE_MS_HEADER));
-  return asyncHopContext.run(cleanAsyncHop(inbound.get(GREGALE_ASYNC_HOP_HEADER)), () =>
+  return customerContext.run(cleanTenant(inbound.get(GREGALE_PLATFORM_TENANT_HEADER)), () => asyncHopContext.run(cleanAsyncHop(inbound.get(GREGALE_ASYNC_HOP_HEADER)), () =>
     deadlineAtContext.run(deadlineMs === undefined ? undefined : Date.now() + deadlineMs, () =>
       deadlineContext.run(cleanDeadline(inbound.get(GREGALE_REQUEST_DEADLINE_HEADER)), () =>
-        withGregaleReleaseContext(inbound.get(GREGALE_RELEASE_HEADER), handler))));
+        withGregaleReleaseContext(inbound.get(GREGALE_RELEASE_HEADER), handler)))));
 }
 
 /**
@@ -257,6 +333,10 @@ export function createGregaleFetch(
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
     new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
     headers.delete(GREGALE_FLAG_PROPAGATION_HEADER);
+    // An AI gateway call made while handling a verified customer's request
+    // is that customer's spend (ADR-20261212122309). An explicit header wins.
+    const customer = currentGregaleCustomer();
+    if (customer && url && isAIGatewayURL(url) && !headers.has(AI_CUSTOMER_HEADER)) headers.set(AI_CUSTOMER_HEADER, customer);
     if (!url || !isManagedGregaleService(url)) {
       headers.delete(GREGALE_REQUEST_DEADLINE_HEADER);
       return fetchImpl(input, { ...init, headers });

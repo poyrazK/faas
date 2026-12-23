@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from ..models.request_analytics_compute_cost import RequestAnalyticsComputeCost
     from ..models.request_analytics_deployment_cost_breakdown import RequestAnalyticsDeploymentCostBreakdown
     from ..models.request_analytics_group import RequestAnalyticsGroup
+    from ..models.request_analytics_previous_period import RequestAnalyticsPreviousPeriod
     from ..models.request_analytics_route import RequestAnalyticsRoute
 
 
@@ -69,6 +70,11 @@ class RequestAnalyticsResponse:
     """RFC3339Nano UTC assembly timestamp."""
     omitted: list[str] | Unset = UNSET
     """Optional enrichment sections unavailable within their query budgets; traffic totals remain available."""
+    status: str | Unset = UNSET
+    """The `status` filter of the request (a code or a class); absent when every status is counted."""
+    previous: RequestAnalyticsPreviousPeriod | Unset = UNSET
+    """Totals of the window of the same length just before the analytics window (compare=previous). Past the minute
+    tier's horizon its edges widen to whole hours, so it can be up to an hour longer."""
     compute_cost: RequestAnalyticsComputeCost | Unset = UNSET
     """Estimated app compute value over the analytics window, allocated by observed request share. This is not an
     invoice amount; it values raw RAM-hours before the account's included allowance and excludes egress."""
@@ -142,6 +148,12 @@ class RequestAnalyticsResponse:
         if not isinstance(self.omitted, Unset):
             omitted = self.omitted
 
+        status = self.status
+
+        previous: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.previous, Unset):
+            previous = self.previous.to_dict()
+
         compute_cost: dict[str, Any] | Unset = UNSET
         if not isinstance(self.compute_cost, Unset):
             compute_cost = self.compute_cost.to_dict()
@@ -192,6 +204,10 @@ class RequestAnalyticsResponse:
         )
         if omitted is not UNSET:
             field_dict["omitted"] = omitted
+        if status is not UNSET:
+            field_dict["status"] = status
+        if previous is not UNSET:
+            field_dict["previous"] = previous
         if compute_cost is not UNSET:
             field_dict["compute_cost"] = compute_cost
         if deployment_costs is not UNSET:
@@ -210,6 +226,7 @@ class RequestAnalyticsResponse:
         from ..models.request_analytics_compute_cost import RequestAnalyticsComputeCost
         from ..models.request_analytics_deployment_cost_breakdown import RequestAnalyticsDeploymentCostBreakdown
         from ..models.request_analytics_group import RequestAnalyticsGroup
+        from ..models.request_analytics_previous_period import RequestAnalyticsPreviousPeriod
         from ..models.request_analytics_route import RequestAnalyticsRoute
 
         d = dict(src_dict)
@@ -267,6 +284,15 @@ class RequestAnalyticsResponse:
 
         omitted = cast(list[str], d.pop("omitted", UNSET))
 
+        status = d.pop("status", UNSET)
+
+        _previous = d.pop("previous", UNSET)
+        previous: RequestAnalyticsPreviousPeriod | Unset
+        if isinstance(_previous, Unset):
+            previous = UNSET
+        else:
+            previous = RequestAnalyticsPreviousPeriod.from_dict(_previous)
+
         _compute_cost = d.pop("compute_cost", UNSET)
         compute_cost: RequestAnalyticsComputeCost | Unset
         if isinstance(_compute_cost, Unset):
@@ -322,6 +348,8 @@ class RequestAnalyticsResponse:
             dependencies_truncated=dependencies_truncated,
             as_of=as_of,
             omitted=omitted,
+            status=status,
+            previous=previous,
             compute_cost=compute_cost,
             deployment_costs=deployment_costs,
             telemetry_complete=telemetry_complete,

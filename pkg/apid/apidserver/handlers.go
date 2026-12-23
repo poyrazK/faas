@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/projectapps"
 	"github.com/onebox-faas/faas/pkg/apid/release"
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -324,12 +325,14 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 	// the org-scoped route stamps the workspace attribution that activity
 	// producers, app quota admission and timeline reads treat as canonical.
 	app.OrgID = orgID
+	projectSlug := ""
 	if req.ProjectID != "" {
 		project, problem := s.projectForAppCreate(r.Context(), acct.ID, orgID, req.ProjectID)
 		if problem != nil {
 			api.WriteProblem(w, problem)
 			return
 		}
+		projectSlug = project.Slug
 		app.ProjectID = project.ID
 		app.AccountID = project.AccountID
 		app.OrgID = project.OrgID
@@ -359,7 +362,7 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	// The store serializes quota counting/insertion across creators and holds
 	// the organization plan stable. Personal pools exclude company apps.
-	created, err := s.createAppIfUnderQuotaWithActivity(r.Context(), r, acct, app, limits)
+	created, err := s.createAppIfUnderQuotaWithActivity(s.managedProjectContext(r.Context()), r, acct, app, limits)
 	if err == nil {
 		commitBudget()
 	}
@@ -371,8 +374,7 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 		case errors.As(err, &qe):
 			api.WriteProblem(w, appaccess.QuotaProblem(qe, limits))
 		case errors.Is(err, state.ErrProjectAppManaged):
-			api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Project manages its apps",
-				"Add the app through the project's repository or release workflow."))
+			api.WriteProblem(w, projectapps.Problem(err, app.Slug, projectSlug))
 		case req.ProjectID != "" && errors.Is(err, state.ErrNotFound):
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Project not found", "Choose a project in this workspace."))
 		case errors.Is(err, state.ErrOrgAppAdmissionUnavailable):

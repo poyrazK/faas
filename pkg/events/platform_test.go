@@ -15,6 +15,23 @@ func silentLog() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+func TestPlatformRuntimeObservationTime(t *testing.T) {
+	at := time.Now().UTC().Add(-3 * time.Second)
+	for _, event := range []WakeEvent{
+		WorkloadOOMFailed{EmitAt: at, AppID: "a", InstanceID: "i", DeploymentID: "d"},
+		LivenessFailed{EmitAt: at, AppID: "a", InstanceID: "i", DeploymentID: "d"},
+	} {
+		t.Run(event.Kind(), func(t *testing.T) {
+			store := state.NewMemStore()
+			NewPlatform("schedd", store, silentLog(), nil, nil).Emit(t.Context(), event)
+			rows, err := store.ListEvents(t.Context(), "", 2)
+			if err != nil || len(rows) != 1 || !rows[0].At.Equal(at) {
+				t.Fatalf("expected scheduler observation at %v, got %+v err=%v", at, rows, err)
+			}
+		})
+	}
+}
+
 // TestPlatform_Emit_StoresRow — the AppendEvent path lands the
 // events row in the underlying store. Mirrors the
 // pkg/audit/audit_test.go::TestAuditor_Emit_WritesRowWithActor

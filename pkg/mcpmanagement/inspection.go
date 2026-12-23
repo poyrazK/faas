@@ -11,18 +11,23 @@ import (
 )
 
 func registerInspection(s *mcp.Server, m *management) {
-	register(s, m, "gregale_list_app_deployments", "List a bounded deployment history for one app. Continue with next_before.", m.listAppDeployments)
+	register(s, m, "gregale_list_app_deployments", "List deployments by app slug. Combine commit, status, environment and creation time filters. Copy next_arguments even on empty pages, else use next_before. Count distinct IDs. Stop on repeated cursors.", m.listAppDeployments)
 	register(s, m, "gregale_list_instances", "Inspect a bounded page of app instances. Host addresses are excluded.", m.listInstances)
-	register(s, m, "gregale_get_health", "Read scoped health, serving releases, and the primary finding. Set routes for recurring 5xx with app consent.", m.getHealth)
+	register(s, m, "gregale_get_health", "Read health, serving releases and key finding. Set routes to rank 5xx with app diagnostic consent.", m.getHealth)
 	register(s, m, "gregale_get_routes", "Read observed app routes and telemetry coverage. An unavailable source is not evidence that there are no routes.", m.getRoutes)
 	register(s, m, "gregale_get_operational_summary", "Inspect independently observed monitoring and recovery operations, including checked rollback progress.", m.getOperationalSummary)
-	register(s, m, "gregale_get_rollback", "Inspect a checked rollback operation's progress and stable blocker codes.", m.getRollback)
+	register(s, m, "gregale_get_rollback", "Check rollback progress and blockers by app slug.", m.getRollback)
 }
 
 type appDeploymentsArgs struct {
-	App    string `json:"app" jsonschema:"App slug"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100; default 20"`
-	Before string `json:"before,omitempty" jsonschema:"Opaque next_before cursor"`
+	App         string `json:"app"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"1–100 (default 20)"`
+	Before      string `json:"before,omitempty"`
+	CommitSHA   string `json:"commit_sha,omitempty" jsonschema:"40 lowercase Git hex digits"`
+	Status      string `json:"status,omitempty" jsonschema:"Exact, e.g. failed"`
+	Environment string `json:"environment,omitempty" jsonschema:"Slug or default"`
+	Since       string `json:"since,omitempty" jsonschema:"RFC3339 inclusive"`
+	Until       string `json:"until,omitempty" jsonschema:"RFC3339 inclusive"`
 }
 
 func (m *management) listAppDeployments(ctx context.Context, args appDeploymentsArgs) (any, error) {
@@ -33,23 +38,15 @@ func (m *management) listAppDeployments(ctx context.Context, args appDeployments
 	if err != nil {
 		return nil, err
 	}
-	if len(args.Before) > maxDiagnosticBytes {
-		return nil, invalid("invalid_argument", "before cursor is too long")
-	}
-	page, err := m.client.ListAppDeployments(ctx, args.App, args.Before, limit)
+	filter, err := args.historyFilter(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(page.Items) > limit {
-		return nil, invalid("invalid_response", "API returned more deployments than requested")
+	if filter != (api.DeploymentHistoryFilter{}) {
+		args.Limit = limit
+		return m.listFilteredDeployments(ctx, args, filter)
 	}
-	items := make([]deploymentView, 0, len(page.Items))
-	for _, d := range page.Items {
-		if m.deploymentAccess(ctx, d) == nil {
-			items = append(items, projectDeployment(d))
-		}
-	}
-	return map[string]any{"items": items, "next_before": page.NextBefore}, nil
+	return m.deploymentPage(ctx, args.App, args.Before, limit)
 }
 
 type instancesArgs struct {
@@ -116,7 +113,7 @@ func (m *management) listInstances(ctx context.Context, args instancesArgs) (any
 
 type healthArgs struct {
 	appArgs
-	Routes bool `json:"routes,omitempty" jsonschema:"Include ranked route 5xx findings for the serving scope. Requires per-app request diagnostic consent."`
+	Routes bool `json:"routes,omitempty"`
 }
 
 func (m *management) getHealth(ctx context.Context, args healthArgs) (any, error) {
@@ -149,6 +146,18 @@ func (m *management) getHealth(ctx context.Context, args healthArgs) (any, error
 		return out, nil
 	}
 	routes := m.discoverDebugRoutes(ctx, args.appArgs, health)
+	if routes.Status == "failing_routes" {
+		// Keep the original pinned capture arguments across reconnects.
+		const capture = "gregale_get_scoped_incident_bundle"
+		switch {
+		case m.visibleTool(ctx, capture) != nil:
+			routes.CaptureStatus = "available"
+		case m.toolListedForContext(ctx, capture):
+			routes.CaptureStatus = "find_tool"
+		default:
+			routes.CaptureStatus = "select_diagnose"
+		}
+	}
 	out.Routes = &routes
 	if routes.WindowEnd == nil {
 		return out, nil
@@ -220,8 +229,8 @@ func (m *management) getOperationalSummary(ctx context.Context, args appArgs) (a
 }
 
 type rollbackArgs struct {
-	App         string `json:"app" jsonschema:"App slug"`
-	OperationID string `json:"operation_id" jsonschema:"Checked rollback operation ID"`
+	App         string `json:"app"`
+	OperationID string `json:"operation_id" jsonschema:"From checked rollback"`
 }
 
 func (m *management) getRollback(ctx context.Context, args rollbackArgs) (any, error) {

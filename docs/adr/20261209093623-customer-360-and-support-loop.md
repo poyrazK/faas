@@ -259,3 +259,63 @@ Each slice ships behind the `customer-360` capability (internal, under
 `platform-tenants`; its platform flag is off by default) and adds a journey
 in `tests/journeys` before beta. The endpoint stays out of the public OpenAPI
 and SDK contracts until then, like the ADR-1712 overview.
+
+## Amendments
+
+### Amendment 1 (2026-12-17): plan fee in cost, unbilled request time, margin alert
+
+Owner decisions 2026-12-17: a customer's cost is priced at the account's
+effective rate, the split uses every request's execution time, margin stays
+USD-to-USD, and an owner can be alerted when a customer loses money.
+
+1. **Plan fee in cost (`app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_v3`).**
+   v2 shared each app's net cost after the plan allowance, so while the
+   account stayed within its allowance every customer cost $0 and the plan
+   fee was nobody's. v3 adds the plan fee to the apps by their share of the
+   month's compute: an app's cost is its net allocation plus
+   `fee × app compute quantity ÷ account compute quantity`, rounded down,
+   where `fee` is the account plan's monthly price
+   (`api.MustLimitsFor(plan).PriceMillicents`), prorated to the elapsed part
+   of the current month (`as_of − start` over the month's length) and whole
+   for a closed month. Net compute is already allocated by compute quantity,
+   so an app's compute cost is its GB-hours at the effective rate (plan fee
+   plus overage, per GB-hour used). It is the list price: credits, discounts,
+   add-ons and tax stay out, as in the cost report. An account with no
+   compute in the month leaves the fee unallocated. The customer's share
+   of an app is unchanged; `cost.plan_fee_millicents` reports the part of the
+   cost that came from the fee.
+2. **Execution time of unbilled requests.** The gateway measured execution
+   time only for requests with billable units, so a customer's unbilled
+   requests (refused or error responses that are not billed) did not count
+   in its share. The usage event gains `unbilled_compute_ms` (proto field,
+   optional), set from the same measurement when a tenant-attributed request
+   carries no billable units; apid adds it to a new
+   `platform_tenant_usage_minutes.unbilled_compute_ms` column (expand
+   migration, default 0, `CHECK >= 0`). Billing never reads it: `compute_ms`
+   and every rate card are unchanged. Customer 360 shares by
+   `compute_ms + unbilled_compute_ms`. An older apid drops the field, so its
+   minutes share by billed time only, as before.
+3. **Negative margin alert.** A new alert metric,
+   `negative_margin_customers`, counts the customers whose month-to-date
+   margin (USD revenue minus USD cost, as the ranking computes it) is below
+   zero; the preset "Customer margin negative" fires on `gt 0`. Customers
+   billed in another currency have no margin and never count. Customers
+   belong to the account, so a rule on any app counts them all, like
+   `job_failures`; the rule is webhook-action only with windows `1h`, `6h`
+   and `24h`. apid computes
+   it, since it owns Customer 360: every `CustomerMarginCheckInterval` (1 h)
+   it ranks the current month for each account whose plan has platform
+   tenants and that has an enabled rule on the metric, records the pass in
+   `customer_margin_checks` (account, month, `checked_at`, count) and
+   replaces that account's rows in `customer_margin_negatives` (tenant,
+   margin, cost, revenue). A ranking with a part unavailable or more
+   customers than it lists records nothing, so it neither hides nor invents
+   a loss. meterd's alert evaluator reads the
+   count, and the notice lists up to `CustomerMarginAlertMaxListed` (5)
+   customers, most negative first. A check older than two intervals reads as
+   no data, so a stalled pass does not hold the alert open. Accounts without
+   such a rule are never ranked.
+
+Slices: (1) cost v3; (2) unbilled request time (proto, gateway, migration,
+apid); (3) margin table, apid pass, meterd metric, preset, docs. All stay
+behind the `customer-360` capability.

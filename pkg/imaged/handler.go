@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/abusescan"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/approval"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
@@ -48,8 +49,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/whycopy"
 	"github.com/onebox-faas/faas/pkg/wire"
-
-	"filippo.io/age"
 )
 
 const defaultHealthzPath = "/healthz"
@@ -380,12 +379,12 @@ type Handler struct {
 	// path apid loads for MFA unseal). Nil-safe: with no identity
 	// wired, the registry credential lookup is skipped and pulls
 	// stay anonymous (matches the Free plan / no-credential case).
-	secretboxIdentity   *age.X25519Identity
-	secretboxIdentities []*age.X25519Identity
+	secretboxIdentity   *agekey.Identity
+	secretboxIdentities []*agekey.Identity
 	// registryIdentities, when set, open private-registry passwords in
 	// place of the secretbox identities: the build seal-domain identity
 	// first, then the fleet and host identities (ADR 20261022111812).
-	registryIdentities []*age.X25519Identity
+	registryIdentities []*agekey.Identity
 	// registryProxy, when set, pulls private images through the control
 	// plane's secretd (ADR-20261110210000 slice 3j-2): this node never
 	// opens an app's registry password.
@@ -1022,7 +1021,7 @@ func (h *Handler) WithVMMClient(c VMMClientIface) *Handler {
 // FAAS_HOST_AGE_IDENTITY_PATH loading — same file, same key,
 // same in-process lifetime.
 //
-// The identity is the SAME age.X25519Identity vmmd uses for
+// The identity is the SAME *agekey.Identity vmmd uses for
 // seal/unseal across the box. imaged does NOT load the
 // recipient; that's apid-only. The identity is required only
 // when an app has a private-registry credential stored; nil =
@@ -1030,17 +1029,17 @@ func (h *Handler) WithVMMClient(c VMMClientIface) *Handler {
 // Hobby paths). Unit tests pass nil — the registry credential
 // path is exercised by a separate hermetic test file
 // (handler_auth_test.go).
-func (h *Handler) WithSecretboxIdentity(ident *age.X25519Identity) *Handler {
+func (h *Handler) WithSecretboxIdentity(ident *agekey.Identity) *Handler {
 	h.secretboxIdentity = ident
 	if ident != nil {
-		h.secretboxIdentities = []*age.X25519Identity{ident}
+		h.secretboxIdentities = []*agekey.Identity{ident}
 	}
 	return h
 }
 
 // WithRegistryIdentities sets the identities that open private-registry
 // passwords. Crash captures keep the secretbox identities.
-func (h *Handler) WithRegistryIdentities(identities []*age.X25519Identity) *Handler {
+func (h *Handler) WithRegistryIdentities(identities []*agekey.Identity) *Handler {
 	h.registryIdentities = identities
 	return h
 }
@@ -1054,21 +1053,21 @@ func (h *Handler) WithRegistryProxy(p *registryproxy.Proxy) *Handler {
 
 // registryCredentialIdentities returns the identities that open a
 // private-registry password; nil leaves pulls anonymous.
-func (h *Handler) registryCredentialIdentities() []*age.X25519Identity {
+func (h *Handler) registryCredentialIdentities() []*agekey.Identity {
 	switch {
 	case len(h.registryIdentities) > 0:
 		return h.registryIdentities
 	case len(h.secretboxIdentities) > 0:
 		return h.secretboxIdentities
 	case h.secretboxIdentity != nil:
-		return []*age.X25519Identity{h.secretboxIdentity}
+		return []*agekey.Identity{h.secretboxIdentity}
 	}
 	return nil
 }
 
 // WithSecretboxIdentities wires the fleet-first identity set while retaining
 // host identities for legacy ciphertext migration.
-func (h *Handler) WithSecretboxIdentities(identities []*age.X25519Identity) *Handler {
+func (h *Handler) WithSecretboxIdentities(identities []*agekey.Identity) *Handler {
 	h.secretboxIdentities = identities
 	if len(identities) > 0 {
 		h.secretboxIdentity = identities[0]
@@ -3854,6 +3853,28 @@ func hasEphemeralSecretForDeployment(ctx context.Context, store state.Store, app
 	return false, nil
 }
 
+// noSnapshotProofLost handles a deployment_ready whose STOPPED-instance proof
+// no longer holds. Before its hosting smoke began, that is the proof's own
+// error, as always. Once the smoke began (ADR-20261219120000), retries come
+// only by redelivery, and each re-checks the proof: a proof lost meanwhile
+// would leave the deployment snapshotting for good, its verification
+// deadline never read. It fails the deployment instead, as an unavailable
+// verification; a redeploy proves a fresh instance.
+func (h *Handler) noSnapshotProofLost(ctx context.Context, dep state.Deployment, proofErr error) error {
+	if !state.DeploymentHostingVerificationPending(dep) {
+		return proofErr
+	}
+	detail := "hosting verification unavailable: the deployment's readiness proof no longer holds; redeploy to verify a fresh instance (" + proofErr.Error() + ")"
+	if _, err := h.store.SetDeploymentFailed(ctx, dep.ID, api.CodeDeploymentVerificationUnavailable, detail); err != nil {
+		if errors.Is(err, state.ErrDeploymentActivationStale) {
+			return nil
+		}
+		return fmt.Errorf("imaged: fail deployment whose readiness proof was lost: %w", err)
+	}
+	h.notifyDeploymentState(ctx, dep.AppID, dep.ID, state.DeployFailed)
+	return nil
+}
+
 func (h *Handler) rejectEphemeralSnapshot(ctx context.Context, candidate snapshotWrittenPayload, stored state.Snapshot, policyErr error) error {
 	// If this notification already inserted its candidate row, make that row
 	// unusable before removing its objects. For an older conflicting row, stale
@@ -3957,7 +3978,19 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		}
 	}
 
+	// noSnapshotHTTP marks a deployment_ready activation of a request or
+	// service deployment with no snapshot (ephemeral secrets, or a failed
+	// prime capture): it is verified like a snapshot candidate.
+	noSnapshotHTTP := false
 	if ready != nil {
+		if dep.Status.IsTerminal() && len(dep.APIHostingReceipt) > 0 {
+			// ADR-20261219120000: its hosting smoke already failed it and
+			// recorded why. A redelivery has nothing left to decide; erroring
+			// would only redeliver it again until the retry cap.
+			h.log.Info("imaged: deployment_ready skipped for a deployment its hosting smoke failed",
+				"deployment_id", dep.ID, "status", dep.Status)
+			return nil
+		}
 		if dep.Status != state.DeploySnapshotting && dep.Status != state.DeployLive {
 			return fmt.Errorf("imaged: deployment_ready cannot activate deployment in %q", dep.Status)
 		}
@@ -4034,7 +4067,7 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 				}
 				ins, instanceErr := h.store.InstanceByID(ctx, ready.InstanceID)
 				if instanceErr != nil {
-					return fmt.Errorf("imaged: load ready ephemeral-secret instance: %w", instanceErr)
+					return h.noSnapshotProofLost(ctx, dep, fmt.Errorf("imaged: load ready ephemeral-secret instance: %w", instanceErr))
 				}
 				wantMode := state.InstanceModeNormal
 				if mode == api.ExecutionModeService {
@@ -4042,12 +4075,17 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 				}
 				if ins.AppID != dep.AppID || ins.DeploymentID != dep.ID ||
 					ins.Mode != string(wantMode) || ins.State != string(state.StateStopped) {
-					return fmt.Errorf("imaged: ephemeral-secret readiness proof does not match a stopped %s instance", mode)
+					return h.noSnapshotProofLost(ctx, dep, fmt.Errorf("imaged: ephemeral-secret readiness proof does not match a stopped %s instance", mode))
 				}
 				ctx, err = state.WithEphemeralDeploymentActivation(ctx, dep, ins)
 				if err != nil {
 					return err
 				}
+				// ADR-20261219120000: a public request or service deployment
+				// that goes live without a snapshot gets the same public hosting
+				// smoke and receipt as a snapshot candidate. The gateway cold
+				// boots its one deployment-scoped instance for the probe.
+				noSnapshotHTTP = true
 			default:
 				return fmt.Errorf("imaged: execution mode %q requires snapshot activation unless authorized ephemeral-secret readiness is supplied", mode)
 			}
@@ -4292,8 +4330,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	stagedResponseRequired := dep.StagedResponsePath() != ""
 	previewResponseRequired := dep.PreviewResponseContractSHA() != ""
 	smokeRequired := h.hostingSmokeRequired || stagedResponseRequired || previewResponseRequired || (ready == nil && dep.CanaryTotalSteps > 0)
-	hostingReceiptEnabled := stagedResponseRequired || previewResponseRequired || (ready == nil && (h.hostingSmoke != nil || smokeRequired))
-	if _, ok := h.store.(state.DeploymentHostingReceiptStore); ready == nil && ok {
+	verifiedLikeSnapshot := ready == nil || noSnapshotHTTP
+	hostingReceiptEnabled := stagedResponseRequired || previewResponseRequired || (verifiedLikeSnapshot && (h.hostingSmoke != nil || smokeRequired))
+	if _, ok := h.store.(state.DeploymentHostingReceiptStore); verifiedLikeSnapshot && ok {
 		hostingReceiptEnabled = true
 	}
 	if hostingReceiptEnabled {
@@ -4845,22 +4884,31 @@ func (h *Handler) releaseBuildCacheLease(parent context.Context, dep state.Deplo
 // schedd is asked to cold-boot the deployment. Empty runtime means a plain
 // OCI app, whose legacy minimal-base path does not use the runtime matrix.
 func (h *Handler) ensureDeploymentRuntimeBase(ctx context.Context, app state.App) error {
+	_, err := h.stageDeploymentRuntimeBase(ctx, app)
+	return err
+}
+
+// stageDeploymentRuntimeBase is ensureDeploymentRuntimeBase that also
+// returns the staged runner base's result (zero for the minimal base or with
+// staging disabled).
+func (h *Handler) stageDeploymentRuntimeBase(ctx context.Context, app state.App) (BaseStageResult, error) {
 	// Unit-test handlers without the production routed StorageBackend keep
 	// the historical in-memory build seam; production cmd/imaged always
 	// wires storage before accepting notifications.
 	if !h.runtimeBaseStagingEnabled {
-		return nil
+		return BaseStageResult{}, nil
 	}
 	if app.Runtime == "" {
 		if _, err := h.EnsureMinimalBase(ctx, oci.ImageArchitecture, os.Getenv); err != nil {
-			return fmt.Errorf("imaged: ensure minimal base: %w", runtimeBaseStagingError(err))
+			return BaseStageResult{}, fmt.Errorf("imaged: ensure minimal base: %w", runtimeBaseStagingError(err))
 		}
-		return nil
+		return BaseStageResult{}, nil
 	}
-	if _, err := h.EnsureRuntimeBase(ctx, app.Runtime, oci.ImageArchitecture, os.Getenv); err != nil {
-		return fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, runtimeBaseStagingError(err))
+	result, err := h.EnsureRuntimeBase(ctx, app.Runtime, oci.ImageArchitecture, os.Getenv)
+	if err != nil {
+		return BaseStageResult{}, fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, runtimeBaseStagingError(err))
 	}
-	return nil
+	return result, nil
 }
 
 // runtimeBaseStagingError marks a staging failure that another node's base
@@ -5039,6 +5087,13 @@ func (h *Handler) markDeployFailed(ctx context.Context, depID string, err error,
 	}
 	if code == "" {
 		code = api.CodeDeployFailed
+		if storage.IsBackendError(err) {
+			if h.log != nil {
+				h.log.Error("imaged: artifact storage failed a deployment", "deployment", depID, "step", prefix, "err", err)
+			}
+			detail = whycopy.ArtifactStorageFailedDetail
+			hint, why, fix = whycopy.ArtifactStorageFailure()
+		}
 	}
 	var row state.Deployment
 	if hint != "" || why != "" || fix != "" {

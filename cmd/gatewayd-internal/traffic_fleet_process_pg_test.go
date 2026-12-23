@@ -261,7 +261,7 @@ func TestTrafficFleetDaemonProcess(t *testing.T) {
 		deps.invalidationsReady = subscribed
 		go func() {
 			defer close(watched)
-			watchInvalidations(ctx, pool, invalidations, log, subscribed, config.NodeName)
+			watchInvalidations(ctx, pool, invalidations, log, subscribed, config.NodeName, nil)
 		}()
 		defer func() {
 			cancel()

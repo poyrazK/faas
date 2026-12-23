@@ -80,6 +80,22 @@ func TestPgStore_OutboundBindingCustomerLifecycle(t *testing.T) {
 		t.Fatalf("cross-account daily limit = %v, want ErrNotFound", err)
 	}
 
+	if err := s.CreateOutboundCredential(ctx, uuid.NewString(), offer.ID, []byte("wrong-account")); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, value := range []string{"first", "second"} {
+		go func() {
+			<-start
+			results <- s.CreateOutboundCredential(ctx, accountID, offer.ID, []byte(value))
+		}()
+	}
+	close(start)
+	one, two := <-results, <-results
+	if !(one == nil && errors.Is(two, state.ErrConflict) || two == nil && errors.Is(one, state.ErrConflict)) {
+		t.Fatalf("concurrent create: %v, %v", one, two)
+	}
 	if err := s.SetOutboundCredential(ctx, accountID, offer.ID, nil); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("empty credential = %v, want ErrNotFound", err)
 	}

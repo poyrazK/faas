@@ -726,3 +726,29 @@ project was refused for `github_deploy_policies`, which had no strategy.
   deploy where, which a stage copy must not duplicate.
 - Workflow webhook bindings and recovery policies keep no strategy; a source
   using them is still refused.
+
+## Amendment 2026-12-17: webhooks and recovery policies stay with production
+
+Status: accepted.
+
+A full clone refused any source with an inbound webhook endpoint, a workflow
+webhook binding or a workflow recovery policy (`clone_strategy_unavailable`):
+none had a copy strategy. They are now `production_only`, as the GitHub deploy
+settings are, and the stage starts without them.
+
+- Inbound webhook endpoints (`inbound_webhook_endpoints`) are keyed by app, not
+  environment, and delivery always runs production's live deployment and
+  production's stored workflows. A stage copy would share production's URL
+  and signing secret or need a new per-environment endpoint model; the clone
+  copies neither. Their workflow bindings (`workflow_webhook_bindings`) and
+  per-run callback bindings (`workflow_callback_webhook_bindings`) follow the
+  endpoint.
+- The workflow recovery policy (`workflow_recovery_policies`) is the app's one
+  policy, keyed by app; the clone writes no row for the stage.
+- A stage that needs its own webhooks waits for per-environment endpoints, a
+  separate change: endpoint ownership by environment, delivery to that
+  environment's live deployment and workflows, and an API to manage them.
+
+Verification: `TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled`
+(pkg/apid/apidserver) now holds an endpoint, a binding and a recovery policy,
+publishes, and leaves each with production.

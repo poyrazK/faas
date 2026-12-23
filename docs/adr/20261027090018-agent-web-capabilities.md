@@ -141,3 +141,185 @@ All steps stay on local branches, behind the internal `agents` capability. Web a
 1. Which search, scrape and crawl providers get first-class presets.
 2. A Gregale-run render pool for JavaScript pages, decided after measuring tier 2 cost.
 3. Whether monitors may run more often than the cron minimum on Scale.
+
+## Amendment · Opt-in web search for agent runs (2026-12-17)
+
+**Status** — dark implementation of the search portion of §3. The remaining
+proposal is unchanged. No deployment configuration turns this on.
+
+The capability gateway exposes `web_search` to VM agent runs over their
+existing relay. Presets discover it through the same MCP server as
+`web_fetch`. Stateless RAP tools and the management MCP server are separate.
+Search has no dependency on direct fetching. It does not open the returned URLs.
+
+### Gates and rollback
+
+- The existing internal agents entitlement and agent-run relay are prerequisites.
+- `FAAS_AGENT_WEB_SEARCH=1` on apid admits a new agent or version with
+  `web.search`. Other values leave the previous validation and discovery in place.
+- The same switch on outboundd enables the tool and its metrics. An agent
+  also needs a live lease, a usable integration and an explicit grant on its
+  immutable version. Only `allow` and `approve` expose a tool.
+- The CLI switch `GREGALE_EXPERIMENTAL_WEB_SEARCH=1` adds the setup command
+  to CLI dispatch and discovery. It uses the existing outbound integration
+  endpoints. The CLI switch alone can provision a generic integration,
+  but cannot grant an agent access. Upgrade all apid instances before
+  enabling the experimental CLI. The new CLI relies on the server honoring
+  `If-None-Match: *` for initial credential installation.
+- For an isolated test cell, restart outboundd with the switch first, then
+  apid. To stop new provider requests, unset it on all outboundd instances
+  and restart them, then disable admission on apid. In-flight calls may
+  finish. Stored policies remain readable. The gateway keeps the disabled
+  name internally to record a `disabled` decision for a saved grant without
+  listing the tool or opening a key. Remove the CLI opt-in to hide
+  setup. No production secrets, unit changes or migrations are required.
+
+### Configure an integration
+
+These examples are for an isolated test account with outbound integration
+access and credential sealing enabled. Each invocation prints the policy
+fragment to use in a new agent version. Pass `--json` for just that object.
+
+```sh
+export GREGALE_EXPERIMENTAL_WEB_SEARCH=1
+gregale add search --provider brave --key-env BRAVE_API_KEY --daily-limit 500 --json
+gregale add search --provider tavily --key-stdin
+gregale add search --provider exa --key-file "$KEY_FILE"
+gregale add search --provider searxng --endpoint https://search.example.org
+gregale add search --provider custom --endpoint https://research.example.org --key-env RESEARCH_KEY
+```
+
+The hosted defaults read `BRAVE_API_KEY`, `TAVILY_API_KEY` or `EXA_API_KEY`.
+Self-hosted adapters accept public HTTPS origins on the default port. Gregale
+validates the destination on creation and on new connections. The service must
+support POST to `/search`. SearXNG needs JSON enabled, accepts form data and
+can run without a key. The custom adapter uses a bearer token, accepts JSON
+`{"query":"example","limit":5}` and returns
+`{"results":[{"title":"Example","url":"https://example.org/","snippet":"Example text"}]}`.
+
+The search binding uses a dedicated customer integration named
+`search-<provider>` or `search-<provider>-<suffix>` with `--name <suffix>`.
+Its only route is POST to the adapter's path. Brave uses
+`/res/v1/web/search`. Other providers use `/search`. The account owns the
+key and pays the provider. No app binding or agent environment secret is
+created. Rerun setup with a valid key after a failed upload to finish it.
+Before creating an integration the CLI checks both the complete authorization
+value and the 10 KiB limit on the encoded credential request. For an existing
+integration with a stored key, omit the key flags to print the policy without
+a local key. The CLI skips ambient keys in that case, including malformed
+ones. This also retains authenticated SearXNG. An explicit key flag rotates
+an existing key. Initial uploads are conditional. If another setup installs
+a key first, apid returns HTTP 412 and keeps that key. Rerun without key
+flags to reuse it. Use a different name for another origin or daily budget.
+
+### Agent policy
+
+Example value of `capability_policy` in a new agent version, replacing both
+example IDs with the account's integration IDs. To keep queries with one
+provider, omit `fallback`.
+
+```json
+{
+  "tools": [{"name": "web_search", "mode": "approve"}],
+  "budgets": {"tool_calls": 20},
+  "web": {
+    "search": {
+      "provider": "brave",
+      "integration_id": "11111111-1111-1111-1111-111111111111",
+      "max_results": 5,
+      "allow_domains": ["example.org"],
+      "deny_domains": ["archive.example.org"],
+      "fallback": {
+        "provider": "searxng",
+        "integration_id": "22222222-2222-2222-2222-222222222222",
+        "anonymous": true
+      }
+    }
+  }
+}
+```
+
+- At version creation apid checks both account-owned integrations, fixed
+  paths, origins, daily limits and key presence inside the version transaction.
+  Discovery and pre-approval metadata checks have a two-second deadline.
+  They check current key presence without opening a credential. A missing
+  key or unavailable store hides the tool without recording a policy denial.
+  Calls to other tools skip search lookups. Search validates input before
+  approval. The approval transaction checks the run's remaining tool budget
+  before creating a request or webhook, without charging the call.
+  After approval outboundd checks
+  the live run, resolves the integration and prepares the authenticated request
+  before charging either budget. The atomic reservation uses the plan read
+  after approval. After admission the gateway rechecks the integration and
+  credential revisions, live lease and grant before each provider request.
+  A changed binding or cancelled run stops dispatch, records the outcome
+  and releases the admission lease.
+  The run call and the admitted attempt still count toward their limits.
+  Anonymous SearXNG requires no stored key.
+- One logical call uses the existing atomic per-run tool budget. Admission
+  rechecks the positive daily limit under the integration row lock. Each
+  admitted attempt also consumes its integration's UTC-day quota, shared
+  across all users of that integration. Use separate integrations for
+  independent agent quotas. Default CLI limit is 500 per day, subject to
+  plan ceilings. Ordinary rate, concurrency, circuit and cooldown gates apply.
+  Search counts live leases and computes retry times using the database
+  clock after acquiring the admission lock. The new lease starts after lock waits. Its remaining lifetime bounds
+  dispatch and reading the response. An expired grant cannot start a request.
+  A cooldown reset or write must match the currently stored policy revision.
+  Concurrent policy changes can commit in a different order from when they began.
+  For HTTP 429 and 503 the gateway honors a valid `Retry-After` in seconds
+  or HTTP-date form, up to the shared one-hour cooldown ceiling. The tool
+  returns a JSON error for rate limits, daily quota, concurrency, cooldown,
+  open circuits and transient provider responses. It includes a bounded
+  reason and, when known, a positive delay rounded up to seconds, for example
+  `{"error":"web_search","reason":"provider_cooldown","retry_after_seconds":60}`.
+  Calls refused by cooldown or an open circuit after admission still count
+  against quota. They neither extend the cooldown nor trigger fallback.
+- Only an explicit HTTP 429 or 5xx response can send the query to the one
+  configured fallback. The gateway checks the lease again. Local limits,
+  revocation, redirects, invalid bodies and transport errors do not trigger it.
+  If both providers fail, retry guidance describes the primary because
+  each call starts there. The delay reflects the time left after cleanup and
+  fallback. An elapsed delay is omitted. An optional `fallback_reason` records the second
+  failure. Authorization and audit failures take precedence.
+  No automatic retries, result cache or model-provider fallback.
+- The model supplies only `query` (1–512 Unicode code points, nonblank with
+  no control characters) and optional `limit` (1–10, default 5). The gateway
+  applies a conservative 400-character limit for Tavily and a 75-word limit
+  for Brave. The query must satisfy the limits of both the primary and any
+  fallback provider. The version may lower the result cap.
+- Each attempt has a 10-second deadline including up to 500 ms for cleanup.
+  A malformed or oversized response (over 1 MiB) counts as a circuit failure.
+  A null item or a missing, relative or malformed URL invalidates the
+  response, including entries beyond the result cap. Validation covers
+  empty DNS labels and out-of-range ports. An empty list or a
+  list entirely removed by domain filters is valid.
+  Titles, URLs and snippets are bounded at 256, 2048 and 768 bytes
+  respectively. Up to 32 combined domain rules filter
+  returned citations including subdomains. Deny takes precedence. These rules
+  neither limit the provider's underlying crawl nor authorize subsequent fetches.
+- The MCP text result contains JSON with a `provider:<adapter>` source, the
+  provider, result_count, untrusted, optional truncated and ranked results.
+  If SearXNG reports unresponsive engines, even an empty result carries
+  `"partial":true`. The gateway records a `partial` outcome, omits engine
+  diagnostics and treats the result as neutral for circuit health.
+  Treat all titles, links and snippets as untrusted. Send only public queries.
+  The selected services receive the query, and approval mode retains the
+  existing argument digest and bounded
+  summary for operator review. Search latency metrics record adapter and outcome only.
+  Use `outbound_agent_web_search_seconds_count` and the histogram buckets to
+  track volume, rejection and latency. Integration usage reports admissions.
+  Circuit, cooldown, lease release and audit writes have separate deadlines
+  within the cleanup window. `outbound_agent_web_search_cleanup_errors_total`
+  counts failed writes by provider and operation.
+- Each primary or fallback admission attempt writes an `agent.web_search.attempt`
+  event to the account's audit log with run ID, integration ID, provider,
+  fallback status, duration in milliseconds, outcome and returned result count.
+  The event excludes queries, credentials, lease tokens, URLs and response text.
+  A failed write produces the `audit_error` metric outcome and stops fallback.
+  A provider may already have received the query when this happens.
+
+For dark verification use the adapter fixtures, mock HTTP transport, MCP
+gateway tests and isolated Postgres grant tests. Confirm that an unflagged
+CLI rejects setup, unflagged apid rejects policy writes, and an unflagged
+gateway cannot list or invoke search even with a saved grant.

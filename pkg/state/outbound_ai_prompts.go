@@ -44,16 +44,17 @@ type OutboundAIPromptVersion struct {
 
 // OutboundAIPromptCanary is a prompt's canary.
 type OutboundAIPromptCanary struct {
-	Version                   int
-	Percent                   int
-	MaxErrorRateIncrease      int
-	MaxLatencyIncreasePercent *int
-	MinCalls                  int
-	WindowMinutes             int
-	State                     string
-	Reason                    string
-	StartedAt                 time.Time
-	DecidedAt                 *time.Time
+	MaxCostIncreasePercent, MaxFlaggedRateIncrease *int
+	Version                                        int
+	Percent                                        int
+	MaxErrorRateIncrease                           int
+	MaxLatencyIncreasePercent                      *int
+	MinCalls                                       int
+	WindowMinutes                                  int
+	State                                          string
+	Reason                                         string
+	StartedAt                                      time.Time
+	DecidedAt                                      *time.Time
 }
 
 // OutboundAIPromptPush stores a version: on a new prompt, ID names the
@@ -175,7 +176,7 @@ type OutboundAIPromptStore interface {
 // enforces the same ranges.
 func validOutboundAIPromptCanary(canary OutboundAIPromptCanary) bool {
 	return api.PutOutboundAIPromptCanaryRequest{Version: canary.Version, Percent: canary.Percent,
-		MaxErrorRateIncrease: &canary.MaxErrorRateIncrease, MaxLatencyIncreasePercent: canary.MaxLatencyIncreasePercent,
+		MaxErrorRateIncrease: &canary.MaxErrorRateIncrease, MaxCostIncreasePercent: canary.MaxCostIncreasePercent, MaxFlaggedRateIncrease: canary.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: canary.MaxLatencyIncreasePercent,
 		MinCalls: &canary.MinCalls, WindowMinutes: &canary.WindowMinutes}.Valid()
 }
 
@@ -221,6 +222,8 @@ func copyOutboundAIPrompt(in OutboundAIPrompt) OutboundAIPrompt {
 	if in.Canary != nil {
 		canary := *in.Canary
 		canary.MaxLatencyIncreasePercent = copyInt(in.Canary.MaxLatencyIncreasePercent)
+		canary.MaxCostIncreasePercent = copyInt(in.Canary.MaxCostIncreasePercent)
+		canary.MaxFlaggedRateIncrease = copyInt(in.Canary.MaxFlaggedRateIncrease)
 		out.Canary = &canary
 	}
 	return out

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -276,6 +277,9 @@ func (s *server) flagExperimentSegments(ctx context.Context, store state.FlagExp
 	if !flags.BinaryMetric(x.MetricKind) || x.SubjectUnits() {
 		return nil, invalidExperiment("segments split binary metrics of customer experiments")
 	}
+	if plan, isPlan := strings.CutPrefix(key, "plan:"); isPlan {
+		return s.flagExperimentPlanSegments(ctx, store, x, plan)
+	}
 	cohorts, ok1 := s.store.(state.AnalyticsCohortStore)
 	es, ok2 := store.(state.FlagExperimentExtrasStore)
 	if !ok1 || !ok2 {
@@ -293,4 +297,34 @@ func (s *server) flagExperimentSegments(ctx context.Context, store state.FlagExp
 		return nil, api.ErrInternal("flag experiments unavailable")
 	}
 	return segmentResults(x, c.Key, members, others), nil
+}
+
+// flagExperimentPlanSegments splits a binary customer experiment by the
+// tenant plan its customers are on now (ADR-20261217171317 §4).
+func (s *server) flagExperimentPlanSegments(ctx context.Context, store state.FlagExperimentStore, x state.FlagExperiment, plan string) ([]api.FlagExperimentSegment, *api.Problem) {
+	if !flags.ValidTenantPlanValue(plan) {
+		return nil, invalidExperiment("segment plan:NAME takes a tenant plan name or plan:- for customers without one")
+	}
+	es, ok := store.(state.FlagExperimentExtrasStore)
+	if !ok {
+		return nil, api.ErrInternal("flag experiments unavailable")
+	}
+	if plan != flags.TenantPlanNone {
+		missing, p := s.missingTenantPlans(ctx, x.AccountID, []string{plan})
+		if p != nil {
+			return nil, p
+		}
+		if len(missing) > 0 {
+			return nil, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Tenant plan not found", "no tenant plan of this account has that name")
+		}
+	}
+	members, others, err := es.FlagExperimentPlanSegmentArms(ctx, x, plan)
+	if err != nil {
+		return nil, api.ErrInternal("flag experiments unavailable")
+	}
+	out := segmentResults(x, "plan:"+plan, members, others)
+	for i := range out {
+		out[i].SegmentBasis = "current_plan"
+	}
+	return out, nil
 }

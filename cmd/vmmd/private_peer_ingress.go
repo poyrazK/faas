@@ -18,10 +18,13 @@ func validatePrivatePeerIngress(cn *ComputeNodeConfig) error {
 	if (len(cn.PrivatePeerIngressCIDRs) > 0) != (len(cn.PrivatePeerIngressTCPPorts) > 0) {
 		return fmt.Errorf("vmmd: private_peer_ingress_cidrs and private_peer_ingress_tcp_ports must be set together")
 	}
+	if (len(cn.TangIngressCIDRs) > 0) != (len(cn.TangIngressTCPPorts) > 0) {
+		return fmt.Errorf("vmmd: tang_ingress_cidrs and tang_ingress_tcp_ports must be set together")
+	}
 	for _, list := range []struct {
 		name  string
 		cidrs []string
-	}{{"private_control_ingress_cidrs", cn.PrivateControlIngressCIDRs}, {"private_peer_ingress_cidrs", cn.PrivatePeerIngressCIDRs}} {
+	}{{"private_control_ingress_cidrs", cn.PrivateControlIngressCIDRs}, {"private_peer_ingress_cidrs", cn.PrivatePeerIngressCIDRs}, {"tang_ingress_cidrs", cn.TangIngressCIDRs}} {
 		for i, raw := range list.cidrs {
 			prefix, err := netip.ParsePrefix(strings.TrimSpace(raw))
 			if err != nil {
@@ -33,6 +36,11 @@ func validatePrivatePeerIngress(cn *ComputeNodeConfig) error {
 	for _, port := range cn.PrivatePeerIngressTCPPorts {
 		if port < 1 || port > 65535 {
 			return fmt.Errorf("vmmd: private_peer_ingress_tcp_ports contains invalid TCP port %d", port)
+		}
+	}
+	for _, port := range cn.TangIngressTCPPorts {
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("vmmd: tang_ingress_tcp_ports contains invalid TCP port %d", port)
 		}
 	}
 	return nil

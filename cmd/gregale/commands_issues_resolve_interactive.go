@@ -60,6 +60,9 @@ func cmdIssuesResolveInteractive(args []string) int {
 	seen := map[string]bool{}
 	choice, err = chooseJobLogPage(ctx, prompt, "Choose the release that fixed this issue.", func(ctx context.Context, offset int) ([]string, int, error) {
 		page, err := client.ListAppDeployments(ctx, slug, releaseCursors[offset], 20)
+		if err != nil {
+			return nil, -1, err
+		}
 		releases = page.Items
 		labels := []string{}
 		for _, release := range releases {
@@ -68,16 +71,12 @@ func cmdIssuesResolveInteractive(args []string) int {
 			}
 			labels = append(labels, deploymentLabel(release)+" · "+oneLine(release.Status)+" · scope "+oneLine(scopeOrDefault(release.Scope))+" · "+oneLine(release.CreatedAt))
 		}
-		next := -1
-		if page.NextBefore != "" {
-			if seen[page.NextBefore] || page.NextBefore == releaseCursors[offset] {
-				return nil, -1, errors.New("repeated release cursor")
-			}
-			seen[page.NextBefore] = true
-			next = offset + 1
-			releaseCursors[next] = page.NextBefore
+		cursor, err := nextDeploymentCursor(page, releaseCursors[offset], seen)
+		if err != nil || cursor == "" {
+			return labels, -1, err
 		}
-		return labels, next, err
+		releaseCursors[offset+1] = cursor
+		return labels, offset + 1, nil
 	})
 	if err != nil {
 		return printErr("Could not select fixing release", err)

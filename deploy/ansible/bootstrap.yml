@@ -124,6 +124,10 @@
     # unless faas_zswap_enabled is set for the host.
     - role: zswap
       when: faas_cp_converge_roles | default(none) is none or 'zswap' in faas_cp_converge_roles
+    # CPU-capped VMs keep full clock between quota slices (code runs at
+    # 250 m timed out on down-clocked cores, 2026-12-20).
+    - role: cpu_energy_performance
+      when: faas_cp_converge_roles | default(none) is none or 'cpu_energy_performance' in faas_cp_converge_roles
     # Optional OTLP traces + metrics configuration. The role only validates
     # the operator-owned root-only env file and installs the example;
     # export stays disabled when /etc/faas/otel.env is absent.
@@ -332,6 +336,10 @@
     # unless faas_zswap_enabled is set for the host.
     - role: zswap
       when: faas_join_converge_roles | default(none) is none or 'zswap' in faas_join_converge_roles
+    # CPU-capped VMs keep full clock between quota slices (code runs at
+    # 250 m timed out on down-clocked cores, 2026-12-20).
+    - role: cpu_energy_performance
+      when: faas_join_converge_roles | default(none) is none or 'cpu_energy_performance' in faas_join_converge_roles
     # Keep the optional OTLP configuration tripwire consistent on compute nodes.
     - role: otlp_exporter
       when: faas_join_converge_roles | default(none) is none or 'otlp_exporter' in faas_join_converge_roles

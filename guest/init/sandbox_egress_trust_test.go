@@ -118,6 +118,13 @@ func TestReadSandboxEgressTrustBoot(t *testing.T) {
 	if !ok || err != nil || b.EgressCA != "pem" || b.Env["T"] != "gregale_ph_x" {
 		t.Fatalf("file: %+v ok %v err %v", b, ok, err)
 	}
+	withAuths := `{"egress_ca":"pem","docker_auths":[{"registry":"ghcr.io","username":"octo","placeholder":"gregale_ph_x","hosts":["ghcr.io"]}]}`
+	if err := os.WriteFile(p, []byte(withAuths), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, _, err := readSandboxEgressTrustBoot(root); err != nil || len(b.DockerAuths) != 1 || b.DockerAuths[0].Username != "octo" {
+		t.Fatalf("registry logins: %+v %v", b, err)
+	}
 	if err := os.WriteFile(p, []byte(`{`), 0o644); err != nil {
 		t.Fatal(err)
 	}

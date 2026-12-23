@@ -86,6 +86,11 @@ func executionResponse(row state.Execution) api.ExecutionResponse {
 		value := row.StartedAt.UTC().Format(time.RFC3339Nano)
 		resp.StartedAt = &value
 	}
+	resp.StartPath = row.StartPath
+	if row.OutputExpiredAt != nil && !row.OutputExpiredAt.IsZero() {
+		value := row.OutputExpiredAt.UTC().Format(time.RFC3339Nano)
+		resp.OutputExpiredAt = &value
+	}
 	if row.FinishedAt != nil && !row.FinishedAt.IsZero() {
 		value := row.FinishedAt.UTC().Format(time.RFC3339Nano)
 		resp.FinishedAt = &value

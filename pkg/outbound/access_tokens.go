@@ -18,6 +18,7 @@ var ErrAIAccessTokenNotFound = errors.New("outbound: AI access token not found")
 // AIAccessToken is a live access token (ADR-1431). An empty integration set
 // allows every AI integration bound to the app.
 type AIAccessToken struct {
+	development    *developmentCall
 	ID             string
 	AccountID      string
 	AppID          string
@@ -111,7 +112,14 @@ type PublicHandler struct {
 	known   map[[32]byte]cachedAccessToken
 	unknown map[[32]byte]time.Time
 	lookups chan struct{}
-	touched map[string]time.Time
+	// notToken remembers hashes that are no access token (development
+	// credentials, which are never cached so a revocation applies at once),
+	// so their calls skip the access-token lookup; devLookups bounds the
+	// development lookups apart from lookups, so a busy CI job cannot take
+	// the slots ordinary access tokens need.
+	notToken   map[[32]byte]time.Time
+	devLookups chan struct{}
+	touched    map[string]time.Time
 	// guesses refuses a client network that keeps presenting unknown
 	// tokens (bug hunt H82).
 	guesses accessTokenGuessLimiter
@@ -166,10 +174,20 @@ func (p *PublicHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusServiceUnavailable, "outbound_access_token_unavailable", "AI gateway access tokens are unavailable", "1")
 		return
 	}
-	p.touch(r.Context(), token.ID)
+	if d := token.development; d != nil {
+		if !strings.HasPrefix(path, Prefix) || r.Method != http.MethodPost || len(r.Header.Values(developmentEnvironment)) != 1 || r.Header.Get(developmentEnvironment) != d.token.Environment || r.URL.RawQuery != "" {
+			writeProblem(w, http.StatusForbidden, "outbound_ai_development_scope", "Use the credential's environment and direct integration endpoint", "")
+			return
+		}
+	} else {
+		p.touch(r.Context(), token.ID)
+	}
 	request := r.Clone(withAccessToken(r.Context(), token))
 	for _, name := range append(append([]string{}, accessTokenHeaders...), publicStrippedHeaders...) {
 		request.Header.Del(name)
+	}
+	if token.development != nil {
+		request.Header.Del(developmentEnvironment)
 	}
 	request.URL.RawQuery = withoutQueryKey(request.URL.RawQuery, "key")
 	p.Handler.ServeHTTP(w, request)
@@ -196,15 +214,31 @@ func (p *PublicHandler) lookup(ctx context.Context, hash [32]byte) (AIAccessToke
 	if p.lookups == nil {
 		p.lookups = make(chan struct{}, api.OutboundAIAccessTokenLookupsMax)
 	}
-	lookups := p.lookups
-	p.mu.Unlock()
-	select {
-	case lookups <- struct{}{}:
-		defer func() { <-lookups }()
-	default:
-		return AIAccessToken{}, errAccessTokenLookupsBusy
+	if p.devLookups == nil {
+		p.devLookups = make(chan struct{}, api.OutboundAIAccessTokenLookupsMax)
 	}
-	token, err := p.Tokens.AIAccessToken(ctx, hash)
+	lookups, devLookups := p.lookups, p.devLookups
+	expiry, skip := p.notToken[hash]
+	skip = skip && now.Before(expiry)
+	p.mu.Unlock()
+	err := ErrAIAccessTokenNotFound
+	var token AIAccessToken
+	if !skip {
+		token, err = p.lookupWithin(lookups, func() (AIAccessToken, error) { return p.Tokens.AIAccessToken(ctx, hash) })
+		if errors.Is(err, errAccessTokenLookupsBusy) {
+			return AIAccessToken{}, err
+		}
+	}
+	if errors.Is(err, ErrAIAccessTokenNotFound) {
+		token, err = p.lookupWithin(devLookups, func() (AIAccessToken, error) { return p.lookupDevelopment(ctx, hash) })
+		if err == nil {
+			p.rememberNotToken(hash, now)
+			return token, nil
+		}
+		if errors.Is(err, errAccessTokenLookupsBusy) {
+			return AIAccessToken{}, err
+		}
+	}
 	if err != nil && !errors.Is(err, ErrAIAccessTokenNotFound) {
 		return AIAccessToken{}, err
 	}
@@ -228,6 +262,31 @@ func (p *PublicHandler) lookup(ctx context.Context, hash [32]byte) (AIAccessToke
 		return AIAccessToken{}, ErrAIAccessTokenNotFound
 	}
 	return token, nil
+}
+
+// lookupWithin runs one database lookup while holding a slot of slots, or
+// reports the lookups busy when none is free.
+func (p *PublicHandler) lookupWithin(slots chan struct{}, lookup func() (AIAccessToken, error)) (AIAccessToken, error) {
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		return AIAccessToken{}, errAccessTokenLookupsBusy
+	}
+	return lookup()
+}
+
+// rememberNotToken records that hash is a development credential, not an
+// access token. Tokens are random, so the fact cannot go stale; the expiry
+// only bounds the cache.
+func (p *PublicHandler) rememberNotToken(hash [32]byte, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.notToken == nil {
+		p.notToken = make(map[[32]byte]time.Time)
+	}
+	trimCache(p.notToken, publicTokenCacheMax, func(e time.Time) bool { return !now.Before(e) })
+	p.notToken[hash] = now.Add(time.Hour)
 }
 
 // accessTokenLookupResult labels a lookup for the metric.

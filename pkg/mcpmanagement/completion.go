@@ -139,7 +139,7 @@ func completionFields(ref *mcp.CompleteReference) (map[string]bool, error) {
 		if ref.URI == regressionResourceTemplate {
 			return map[string]bool{"app": true}, nil
 		}
-		for _, view := range []string{"release", "health", "budgets"} {
+		for _, view := range []string{"release", "health", "budgets", incidentSignalsView} {
 			if ref.URI == "gregale://default/apps/{app}/"+view {
 				return map[string]bool{"app": true}, nil
 			}

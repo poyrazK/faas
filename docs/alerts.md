@@ -638,6 +638,29 @@ whose. The rule is notification-only and accepts windows `5m`, `15m`, `1h`,
 `6h` and `24h`. The preset "AI budget threshold" creates it with `gt 0` over
 15 minutes. It needs the AI gateway enabled for the account.
 
+## Negative margin alerts
+
+`negative_margin_customers` counts your platform tenants (customers) whose
+margin for the current month is below zero: what they paid you in USD minus
+their estimated cost, as the [customer ranking](platform-tenants.md) computes
+it. Customers billed in another currency have no margin and never count.
+Gregale ranks the month once an hour for accounts with a rule on the metric,
+so use windows `1h`, `6h` or `24h`. Customers belong to the account, so a
+rule on any app counts them all.
+
+```bash
+gregale alert create --app shop --name "Customer margin" \
+  --metric negative_margin_customers --comparison gt --threshold 0 --window-spec 1h \
+  --channel OPS_EMAIL_ID
+```
+
+A firing notification lists up to five customers, most negative first, with
+their margin, cost and revenue. If the hourly ranking could not read every
+part (usage, cost, AI spend or statements) or there are more customers than
+it ranks, it records nothing; a check older than two hours reads as no data,
+so the rule is degraded rather than quiet. The preset "Customer margin
+negative" creates the rule with `gt 0` over an hour and a daily cooldown.
+
 ## SLO alerts
 
 `slo_budget_burn` and `slo_budget_remaining_pct` watch one of the app's own

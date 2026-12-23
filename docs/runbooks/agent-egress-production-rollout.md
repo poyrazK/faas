@@ -124,6 +124,35 @@ Verify on that node:
 Leave it a day, then roll the drop-in to every agent-pool node. Move it into
 the manifest or env contract only once it has run clean.
 
+The manifest key is `egress.agent_gateway.sessions: true`: it renders
+`faas_agent_egress_gateway` for every client node and vmmd's egress drop-in
+(`99-faas-egress.conf`) carries `FAAS_AGENT_EGRESS_GATEWAY=1`. Drop
+`egress.sandbox_node_egress` in the same change. After the converge, check
+that the rendered drop-in itself carries the switch on each node (`grep
+FAAS_AGENT_EGRESS_GATEWAY=1
+/etc/systemd/system/faas-vmmd.service.d/99-faas-egress.conf`):
+`systemctl show` cannot tell, the hand drop-in sets the same value. Only then
+remove the hand drop-in (`sudo rm
+/etc/systemd/system/faas-vmmd.service.d/60-agent-egress.conf && sudo
+systemctl daemon-reload`); vmmd needs no restart, its environment is
+unchanged. Without the switch and with `sandbox_node_egress` gone, web-mode
+sessions on that node would be refused at the next vmmd restart.
+
+Production, 2026-12-18 (rc.409): on bhs-3 since 10:25 UTC
+(`60-agent-egress.conf`, vmmd restart adopted its three running VMs). The
+priority 95/96 rules appeared at the first session's wake, the handshake was
+96 s old. A `registries` session's `git ls-remote` and `pip download` and a
+`web` session's HTTPS request went through, each connection logged
+`accepted` with its sandbox, none `unregistered`; registries mode still
+refused other hosts. Traffic still leaves from bhs-3's own address
+(15.235.50.109): the gateway is node-placed. A day later bhs-3 had logged
+only `accepted` connections apart from names on the public suffix list
+(httpbin.org), refused `no_sni` until #8968 (rc.412).
+
+bhs-2 since 2026-12-19 10:27 UTC (rc.412, same drop-in): vmmd adopted its
+five running VMs; a `web` session reached example.com, httpbin.org and
+api.github.com through agentproxyd from 15.235.50.108.
+
 ## 6. Web mode
 
 The gating rule for customer features applies: the owner tests it in
@@ -191,9 +220,33 @@ Metal checks on gregale-internal-test-1, 2026-11-19 (#7620):
   refused with its outcome, other domains and accounts still carried, and
   slots returned once connections close.
 
+Node-placed gateway (`per_node`, ADR-20261117185346 N1/N5) on the EC2 KVM
+test host, 2026-12-16: the roles `agent_egress_node_gateway` and
+`agent_egress_client` run with the vars `gregalectl manifest ansible` renders
+for bhs-2 from the production manifest plus `agent_gateway: {per_node: true,
+tunnel_cidr: 10.78.0.0/16, proxy: true}`:
+
+- the namespace, firewall, tunnel, `agentproxyd` and metrics relay units come
+  up; the host's `wg-agent` and the namespace's `agw0` complete a real
+  WireGuard handshake, and the gateway answers over the tunnel;
+- traffic from the namespace leaves from the host's own address (with the
+  `nftables` role's uplink forward and masquerade rules, which the test host
+  took by hand);
+- a connection from the node's slice with no registration is refused and
+  logged `outcome: unregistered`;
+- `agentproxyd` resolves names through the host's upstream servers: the
+  host's `/etc/resolv.conf` is systemd-resolved's stub on 127.0.0.53, which
+  the namespace cannot reach, so the unit binds
+  `/run/systemd/resolve/resolv.conf` over it (a customer proxy named by host
+  failed to resolve before);
+- turning `faas_agent_egress_node_gateway` off removes the namespace, units,
+  links and keys.
+
+Not covered there: a sandbox VM booting through the node gateway (vmmd's
+registration and per-VM SNAT); the metal tests above cover those against the
+same gateway code.
+
 Still owed before or during step 5:
 
-- A real WireGuard handshake: the test host has no `wg`, so step 5's
-  handshake check is the first one.
 - Shipping the proxy log off the gateway host. Until then the log lives only
   on the gateway for 30 days.

@@ -2,13 +2,14 @@
   "id": null,
   "uid": "gregale-organic-conversions",
   "title": "Gregale · Organic search conversions",
-  "description": "Estimated counts from first-party browser events. Filter by original search group and landing page. Sessions expire after 24 hours. Empty panels can indicate missing telemetry or no qualifying visits.",
+  "description": "Estimated counts from first-party browser events. Filter by referral source and landing page. Sessions expire after 24 hours. Empty panels can indicate missing telemetry or no qualifying visits.",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "tags": [
     "gregale",
-    "seo"
+    "seo",
+    "aeo"
   ],
   "refresh": "15m",
   "timezone": "browser",
@@ -20,9 +21,9 @@
     "list": [
       {
         "name": "engine",
-        "label": "Search group",
+        "label": "Referral source",
         "type": "custom",
-        "query": "google,other",
+        "query": "google,other,chatgpt,claude,perplexity,gemini,copilot",
         "includeAll": true,
         "allValue": ".*",
         "multi": false,
@@ -45,6 +46,31 @@
             "text": "other",
             "value": "other",
             "selected": false
+          },
+          {
+            "text": "chatgpt",
+            "value": "chatgpt",
+            "selected": false
+          },
+          {
+            "text": "claude",
+            "value": "claude",
+            "selected": false
+          },
+          {
+            "text": "perplexity",
+            "value": "perplexity",
+            "selected": false
+          },
+          {
+            "text": "gemini",
+            "value": "gemini",
+            "selected": false
+          },
+          {
+            "text": "copilot",
+            "value": "copilot",
+            "selected": false
           }
         ]
       },
@@ -52,7 +78,7 @@
         "name": "landing",
         "label": "Landing page",
         "type": "custom",
-        "query": "home,docker_hosting,railway_alternatives,railway_migration,railway_comparison,postgres_pricing,postgres_docs,mcp_comparison,mcp_hosting,websocket_comparison,realtime_hosting,scale_to_zero,cloud_run_timeout,go_deadline,compatibility,pricing,templates,articles,docs,features,solutions,research,vs,tools",
+        "query": "home,docker_hosting,railway_alternatives,railway_migration,railway_comparison,postgres_pricing,postgres_docs,mcp_comparison,mcp_hosting,websocket_comparison,realtime_hosting,scale_to_zero,cloud_run_timeout,go_deadline,compatibility,pricing,templates,articles,docs,features,solutions,research,vs,tools,free_backend,discord_hosting,integration_claude_code,integration_chatgpt",
         "includeAll": true,
         "allValue": ".*",
         "multi": false,
@@ -184,6 +210,26 @@
           {
             "text": "tools",
             "value": "tools",
+            "selected": false
+          },
+          {
+            "text": "free_backend",
+            "value": "free_backend",
+            "selected": false
+          },
+          {
+            "text": "discord_hosting",
+            "value": "discord_hosting",
+            "selected": false
+          },
+          {
+            "text": "integration_claude_code",
+            "value": "integration_claude_code",
+            "selected": false
+          },
+          {
+            "text": "integration_chatgpt",
+            "value": "integration_chatgpt",
             "selected": false
           }
         ]

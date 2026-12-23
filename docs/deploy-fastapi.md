@@ -144,10 +144,19 @@ Point the migration tool at `MIGRATION_DATABASE_URL`. A failed release
 command leaves the previous version serving. See
 [Managed PostgreSQL](postgres.md#connect-an-app).
 
-## Example repository
+## Example repositories
+
+[gregale-dev/fastapi-postgres](https://github.com/gregale-dev/fastapi-postgres)
+is a small notes API with an async psycopg pool set up for the connection
+pooler, a migration run as the release command, and tests.
 
 [gregale-dev/fastapi-postgres-jobs](https://github.com/gregale-dev/fastapi-postgres-jobs)
 is a complete FastAPI app with a durable job queue in PostgreSQL, with no
 Redis and no always-on worker. Its `gregale.yaml` creates the database and
 runs the migration as the release command. Clone it, or create your own
 repository from it as a GitHub template.
+
+To serve a React frontend and FastAPI behind the same hostname, see
+[Deploy React and FastAPI on one domain](https://gregale.dev/articles/deploy-react-fastapi-same-domain).
+
+For incremental responses, [deploy a FastAPI SSE endpoint and check for buffering at the public URL](https://gregale.dev/articles/deploy-fastapi-sse-streaming).

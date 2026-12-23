@@ -21,6 +21,7 @@ var purgeBlockReasons = []string{
 	state.AppPurgeBlockedManagedPostgresBinding,
 	state.AppPurgeBlockedMultipartWrite,
 	state.AppPurgeBlockedObjectBucket,
+	state.AppPurgeBlockedRestoreSwitchRehearsal,
 	reasonRetainedResources,
 }
 

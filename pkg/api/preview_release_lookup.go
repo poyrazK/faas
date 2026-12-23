@@ -114,8 +114,7 @@ func (r PreviewReleaseLookup) Matches(q PreviewReleaseSelector) bool {
 	}
 	seen := make(map[string]bool, len(r.Choices))
 	for _, choice := range r.Choices {
-		slug, err := PRPreviewSlug(choice.App, choice.PRNumber)
-		if err != nil || choice.PreviewApp != slug || !ValidDeploymentResponseCheckID(choice.AppID) ||
+		if !validReleasePreviewApp(choice.App, choice.PreviewApp, choice.PRNumber) || !ValidDeploymentResponseCheckID(choice.AppID) ||
 			!ValidDeploymentResponseCheckID(choice.DeploymentID) || choice.Status == "" ||
 			q.App != "" && q.App != choice.App || seen[choice.DeploymentID] {
 			return false

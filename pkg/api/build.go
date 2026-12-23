@@ -66,7 +66,17 @@ const (
 // line "1.26" to 1.26.9, one patch behind. The go.mod go line still sets the
 // module's language version and GODEBUG defaults. Keep it equal to go.mod's
 // toolchain directive (TestGoToolchainVersionMatchesRepositoryToolchain).
-const GoBuildToolchain = "1.26.11"
+const GoBuildToolchain = "1.26.12"
+
+// FunctionBuildStartCommand is the placeholder start command guest-init
+// writes into railpack.json (deploy.startCommand) for every function build
+// that does not configure one. imaged starts a function through its runner,
+// never through the image command; the placeholder only keeps Railpack's
+// "No start command" advice out of the deploy log. Railpack applies it over
+// its Go provider's ./out, so the exported image names this command, not
+// the compiled handler, and imaged takes it to mean Railpack's /app/out for
+// go124 and go124-alpine.
+const FunctionBuildStartCommand = "/bin/true"
 
 var goCommandNameRE = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 

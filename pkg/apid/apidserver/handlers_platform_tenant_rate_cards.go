@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ func platformTenantRateCardResponse(card state.PlatformTenantRateCard) api.Platf
 		IncludedUnitsPerMonth: card.IncludedUnitsPerMonth, Tiers: apiRateCardTiers(card.Tiers), TierMode: rateCardTierMode(card.TierMode),
 		RouteWeights: card.RouteWeights, EffectiveFrom: card.EffectiveFrom.UTC(), CreatedAt: card.CreatedAt.UTC(),
 		BaseFeeMillicentsPerMonth: card.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: card.MinimumMillicentsPerMonth,
-		ProrateMonthlyFees: card.ProrateMonthlyFees}
+		ProrateMonthlyFees: card.ProrateMonthlyFees, AIMarkupBasisPoints: card.AIMarkupBasisPoints}
 }
 
 func (s *server) platformTenantRateCardStore(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, state.PlatformTenantRateCardStore, bool) {
@@ -93,7 +94,8 @@ func (s *server) createTenantRateCard(ctx context.Context, acct state.Account, t
 		"included_units_per_month":  card.IncludedUnitsPerMonth, "tiers": len(card.Tiers), "route_weight_count": len(card.RouteWeights),
 		"unit": card.Unit, "base_fee_millicents_per_month": card.BaseFeeMillicentsPerMonth,
 		"minimum_millicents_per_month": card.MinimumMillicentsPerMonth, "prorate_monthly_fees": card.ProrateMonthlyFees,
-		"effective_from": card.EffectiveFrom.UTC().Format(time.RFC3339),
+		"ai_markup_basis_points": card.AIMarkupBasisPoints,
+		"effective_from":         card.EffectiveFrom.UTC().Format(time.RFC3339),
 	})
 	return card, nil
 }
@@ -112,7 +114,7 @@ func platformTenantRateCardInput(req api.CreatePlatformTenantRateCardRequest, ac
 		IncludedUnitsPerMonth: req.IncludedUnitsPerMonth, Tiers: stateRateCardTiers(req.Tiers), RouteWeights: req.RouteWeights,
 		EffectiveFrom: time.Now().UTC().Truncate(time.Minute).Add(time.Minute), Unit: req.Unit, TierMode: req.TierMode,
 		BaseFeeMillicentsPerMonth: req.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: req.MinimumMillicentsPerMonth,
-		ProrateMonthlyFees: req.ProrateMonthlyFees}
+		ProrateMonthlyFees: req.ProrateMonthlyFees, AIMarkupBasisPoints: req.AIMarkupBasisPoints}
 	if in.Currency == "" {
 		in.Currency = "EUR"
 	}
@@ -141,6 +143,9 @@ func platformTenantRateCardInput(req api.CreatePlatformTenantRateCardRequest, ac
 		}
 	}
 	if detail := tenantCardUnitProblem(in); detail != "" {
+		return in, invalid(detail)
+	}
+	if detail := tenantCardAIMarkupProblem(in, time.Now().UTC()); detail != "" {
 		return in, invalid(detail)
 	}
 	monthly := state.PlatformTenantRateCard{IncludedUnitsPerMonth: in.IncludedUnitsPerMonth, Tiers: in.Tiers,
@@ -173,6 +178,31 @@ func tenantCardUnitProblem(in state.PlatformTenantRateCardInput) string {
 		return "tier_mode must be graduated or volume"
 	case in.TierMode == state.RateCardTierModeVolume && len(in.Tiers) == 0:
 		return "tier_mode volume needs tiers"
+	}
+	return ""
+}
+
+// tenantCardAIMarkupProblem checks ai_markup_basis_points
+// (ADR-20261212122309 slice 6): AI gateway cost is in USD and is billed
+// beside requests, so only a USD request card carries a markup, and only
+// from now on, so AI use a card never billed is not charged later.
+func tenantCardAIMarkupProblem(in state.PlatformTenantRateCardInput, now time.Time) string {
+	if in.AIMarkupBasisPoints == nil {
+		return ""
+	}
+	unit := in.Unit
+	if unit == "" {
+		unit = state.PlatformTenantRateCardUnitRequest
+	}
+	switch markup := *in.AIMarkupBasisPoints; {
+	case markup < 0 || markup > api.PlatformTenantAIMarkupMaxBasisPoints:
+		return fmt.Sprintf("ai_markup_basis_points must be 0 to %d (0 bills AI at cost)", api.PlatformTenantAIMarkupMaxBasisPoints)
+	case in.Currency != api.BillingCurrency:
+		return "ai_markup_basis_points needs a USD card: AI gateway cost is in USD and is not converted"
+	case unit != state.PlatformTenantRateCardUnitRequest:
+		return "ai_markup_basis_points goes on a request card"
+	case in.EffectiveFrom.Before(now.Truncate(time.Minute)):
+		return "effective_from cannot be in the past on a card with ai_markup_basis_points"
 	}
 	return ""
 }

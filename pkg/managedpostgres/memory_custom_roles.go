@@ -179,7 +179,9 @@ func (s *MemoryStore) FailCustomRoleApply(_ context.Context, accountID, database
 			continue
 		}
 		role.LastError, role.RetryAt, role.UpdatedAt = code, retryAt, now
-		role.AttemptCount++
+		if code != customRoleNotReady {
+			role.AttemptCount++
+		}
 		roles[name] = role
 	}
 	return nil
@@ -190,6 +192,9 @@ func (s *MemoryStore) DueCustomRoleDatabases(_ context.Context, limit int, now t
 	defer s.mu.Unlock()
 	var out []CustomRoleDatabase
 	for databaseID, roles := range s.customRoles {
+		if database, ok := s.databases[databaseID]; !ok || !customRolesMayApply(database.State) {
+			continue
+		}
 		for _, role := range roles {
 			if role.State != CustomRoleReady && !role.RetryAt.After(now) {
 				out = append(out, CustomRoleDatabase{AccountID: role.AccountID, DatabaseID: databaseID})
@@ -211,4 +216,36 @@ func (s *MemoryStore) HasBypassRLSCustomRole(_ context.Context, accountID, datab
 		return false, err
 	}
 	return s.hasBypassRLSRoleLocked(databaseID), nil
+}
+
+// inheritCustomRolesLocked gives a new copy its source's live declarations as
+// pending rows, as the Postgres catalog trigger does (ADR-20261116213000
+// amendment 3). The custom-role sweep adopts the roles the copy carried over
+// once it is ready. Environment clone targets keep none; mu is held.
+func (s *MemoryStore) inheritCustomRolesLocked(database Database) {
+	if database.RestoreSourceDatabaseID == "" || database.EnvironmentCloneOperationID != "" {
+		return
+	}
+	// The copy belongs to the caller and the source's organization, as in
+	// the catalog trigger.
+	source, ok := s.databases[database.RestoreSourceDatabaseID]
+	if !ok || source.OrgID != database.OrgID || source.OrgID == "" && source.AccountID != database.AccountID {
+		return
+	}
+	now := database.CreatedAt
+	for _, role := range s.customRoles[source.ID] {
+		if role.State == CustomRoleDeleting {
+			continue
+		}
+		copied := cloneCustomRole(role)
+		copied.AccountID, copied.DatabaseID, copied.State, copied.Revision = database.AccountID, database.ID, CustomRolePending, 1
+		copied.LastError, copied.AttemptCount, copied.RetryAt, copied.CreatedAt, copied.UpdatedAt = "", 0, now, now, now
+		s.customRolesOf(database.ID)[copied.Name] = copied
+	}
+}
+
+// customRolesMayApply reports a database state whose declarations are due:
+// one that is or may become ready.
+func customRolesMayApply(state State) bool {
+	return state == StateProvisioning || state == StateReady || state == StateUpdating
 }

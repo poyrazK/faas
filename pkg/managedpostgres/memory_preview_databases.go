@@ -105,6 +105,7 @@ func (s *MemoryStore) ReservePreview(ctx context.Context, database Database, lim
 	s.databases[database.ID] = cloneDatabase(database)
 	s.billingSubjects[database.ID] = PolicySubject(ctx, database.AccountID)
 	s.names[key] = database.ID
+	s.inheritCustomRolesLocked(database)
 	return cloneDatabase(database), true, nil
 }
 

@@ -21,6 +21,9 @@ type flagRequestAttributes struct {
 	// cohorts looks up the customer's cohorts in the target deployment's
 	// environment; nil when the backend does not stamp them.
 	cohorts flagCohortSource
+	// tenantPlans looks up the customer's tenant plan; nil when the backend
+	// does not stamp it.
+	tenantPlans flagTenantPlanSource
 }
 
 // withFlagRequestAttributes resolves the client's country and browser family
@@ -43,6 +46,9 @@ func (h *Handler) withFlagRequestAttributes(r *http.Request) *http.Request {
 	}
 	if source, ok := h.backend.(flagCohortSource); ok {
 		attrs.cohorts = source
+	}
+	if source, ok := h.backend.(flagTenantPlanSource); ok {
+		attrs.tenantPlans = source
 	}
 	return r.WithContext(context.WithValue(r.Context(), flagRequestAttributesKey{}, attrs))
 }

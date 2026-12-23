@@ -40,6 +40,17 @@
         ]
       },
       {
+        "key": "plan-tools",
+        "enabled": true,
+        "default": false,
+        "seed": "seed-plan",
+        "rules": [
+          {"id": "paid", "attributes": [{"attribute": "gregale.tenant_plan", "op": "in", "values": ["pro", "scale"]}], "value": true},
+          {"id": "unplanned", "attributes": [{"attribute": "gregale.tenant_plan", "op": "in", "values": ["-"]}], "value": false},
+          {"id": "not-free", "attributes": [{"attribute": "gregale.tenant_plan", "op": "not_in", "values": ["free"]}], "value": true}
+        ]
+      },
+      {
         "key": "eu-checkout",
         "enabled": true,
         "default": false,
@@ -109,6 +120,11 @@
     {"name": "cohort earlier rule wins", "flag": "power-tools", "customer": "00000000-0000-4000-8000-000000000001", "attributes": {"gregale.cohort": "churned,power"}, "fallback": true, "value": false, "reason": "rule_match", "rule_id": "churned-out"},
     {"name": "cohort none matches not_in", "flag": "power-tools", "customer": "00000000-0000-4000-8000-000000000001", "attributes": {"gregale.cohort": "-"}, "fallback": false, "value": true, "reason": "rule_match", "rule_id": "newcomers"},
     {"name": "cohort onboarded only falls to default", "flag": "power-tools", "customer": "00000000-0000-4000-8000-000000000001", "attributes": {"gregale.cohort": "onboarded"}, "fallback": true, "value": false, "reason": "default"},
-    {"name": "cohort missing header matches nothing", "flag": "power-tools", "customer": "00000000-0000-4000-8000-000000000001", "fallback": true, "value": false, "reason": "default"}
+    {"name": "cohort missing header matches nothing", "flag": "power-tools", "customer": "00000000-0000-4000-8000-000000000001", "fallback": true, "value": false, "reason": "default"},
+    {"name": "tenant plan in a listed plan", "flag": "plan-tools", "customer": "00000000-0000-4000-8000-000000000001", "attributes": {"gregale.tenant_plan": "scale"}, "fallback": false, "value": true, "reason": "rule_match", "rule_id": "paid"},
+    {"name": "tenant plan none matches -", "flag": "plan-tools", "customer": "00000000-0000-4000-8000-000000000001", "attributes": {"gregale.tenant_plan": "-"}, "fallback": true, "value": false, "reason": "rule_match", "rule_id": "unplanned"},
+    {"name": "tenant plan not_in another plan", "flag": "plan-tools", "customer": "00000000-0000-4000-8000-000000000001", "attributes": {"gregale.tenant_plan": "team"}, "fallback": false, "value": true, "reason": "rule_match", "rule_id": "not-free"},
+    {"name": "tenant plan excluded falls to default", "flag": "plan-tools", "customer": "00000000-0000-4000-8000-000000000001", "attributes": {"gregale.tenant_plan": "free"}, "fallback": true, "value": false, "reason": "default"},
+    {"name": "tenant plan missing header matches nothing", "flag": "plan-tools", "customer": "00000000-0000-4000-8000-000000000001", "fallback": true, "value": false, "reason": "default"}
   ]
 }

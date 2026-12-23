@@ -984,6 +984,15 @@ const rawStreamSessionDeadline = 24 * time.Hour
 // the raw session remains bounded by activity, the 24 h ceiling, and
 // the independent idle timer.
 func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.VmmdClient, log *slog.Logger, t Target, events *evts.Platform, sink *egresssink.EgressSink) {
+	if len(r.TransferEncoding) > 0 {
+		// net/http has removed the chunk framing the request head would
+		// still announce. The guest would then parse the body itself as
+		// framing, so it would read other bytes, or another request, than
+		// the edge rules checked (ADR-831 amendment 28).
+		api.WriteProblem(w, api.NewProblem(http.StatusLengthRequired, api.CodeRequestBodyReadFailed, "Length required",
+			"an upgrade request with a body must send Content-Length, not a chunked body"))
+		return
+	}
 	ctx, detachBudget, touch, cancel := newStreamSession(r.Context(), rawStreamSessionDeadline, streamIdleTimeout)
 	defer cancel()
 

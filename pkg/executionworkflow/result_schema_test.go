@@ -32,3 +32,29 @@ func TestCompileResultSchemaRejectsUnsupportedDraftAndRemoteReferences(t *testin
 		}
 	}
 }
+
+func TestExactResultNumbers(t *testing.T) {
+	for _, tc := range []struct{ schema, valid, invalid string }{
+		{`{"maximum":9007199254740992}`, "9007199254740992", "9007199254740993"},
+		{`{"const":9007199254740993}`, "9007199254740993", "9007199254740992"},
+		{`{"multipleOf":0.01}`, "0.29", "0.290000000000000001"},
+	} {
+		schema, err := CompileResultSchema(json.RawMessage(tc.schema))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if why := ValidateResult(json.RawMessage(tc.valid), schema); why != "" {
+			t.Errorf("%s rejected %s: %s", tc.schema, tc.valid, why)
+		}
+		for _, bad := range []string{tc.invalid, "1e99999999", "1 2"} {
+			if ValidateResult(json.RawMessage(bad), schema) == "" {
+				t.Errorf("%s accepted %s", tc.schema, bad)
+			}
+		}
+	}
+	for _, bad := range []string{`{"maximum":1e99999999}`, `{} {}`} {
+		if _, err := CompileResultSchema(json.RawMessage(bad)); err == nil {
+			t.Errorf("accepted schema %s", bad)
+		}
+	}
+}

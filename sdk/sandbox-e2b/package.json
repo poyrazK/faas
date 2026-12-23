@@ -1,6 +1,6 @@
 {
   "name": "@gregale/sandbox-e2b",
-  "version": "0.0.0",
+  "version": "0.1.0-beta.1",
   "private": true,
   "description": "An E2B-compatible client for Gregale sandbox sessions (ADR-20261027090013 §12). Written from E2B's public documentation; not affiliated with E2B. Not published until sandbox sessions launch.",
   "license": "Apache-2.0",

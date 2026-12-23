@@ -24,9 +24,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -34,6 +36,10 @@ import (
 // ChunkBytes is a chunk's size: large enough that a 10 GB volume's manifest
 // stays small, small enough that a scattered write uploads little.
 const ChunkBytes = 4 << 20
+
+// backupWorkers is how many chunks a backup checks and uploads at once. Each
+// holds one chunk in memory.
+const backupWorkers = 8
 
 // manifestVersion is the manifest format.
 const manifestVersion = 1
@@ -90,16 +96,23 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 	n := int((info.Size() + ChunkBytes - 1) / ChunkBytes)
 	m.Chunks = make([]string, n)
 	reuse := prev != nil && changed != nil && prev.ChunkBytes == ChunkBytes
-	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(backupWorkers))
 	if err != nil {
 		return Manifest{}, Stats{}, err
 	}
 	defer func() { _ = enc.Close() }()
 	var st Stats
-	buf := make([]byte, ChunkBytes)
+	var mu sync.Mutex
+	inFlight := map[string]struct{}{}
+	// Each chunk the backup reads costs the store an existence check and,
+	// for a new chunk, a put. One after another, those round trips were the
+	// whole of a small backup's time, so backupWorkers chunks go at once.
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(backupWorkers)
+	bufs := sync.Pool{New: func() any { b := make([]byte, ChunkBytes); return &b }}
 	for i := range n {
-		if err := ctx.Err(); err != nil {
-			return Manifest{}, st, err
+		if err := gctx.Err(); err != nil {
+			break
 		}
 		start := int64(i) * ChunkBytes
 		end := min(start+ChunkBytes, info.Size())
@@ -115,27 +128,53 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 		if prev == nil && changed != nil && !touches(changed, start, end) {
 			continue
 		}
-		chunk := buf[:end-start]
-		if _, err := f.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
-			return Manifest{}, st, fmt.Errorf("volbackup: read chunk %d: %w", i, err)
-		}
-		st.ChunksRead++
-		if allZero(chunk) {
-			continue
-		}
-		sum := sha256.Sum256(chunk)
-		hash := hex.EncodeToString(sum[:])
-		m.Chunks[i] = hash
-		key := ChunkKey(accountID, hash)
-		if exists, supported, err := storage.Exists(ctx, store, key); err == nil && supported && exists {
-			continue
-		}
-		packed := enc.EncodeAll(chunk, nil)
-		if err := store.Put(ctx, key, bytes.NewReader(packed)); err != nil {
-			return Manifest{}, st, fmt.Errorf("volbackup: put chunk %d: %w", i, err)
-		}
-		st.ChunksUploaded++
-		st.BytesUploaded += int64(len(packed))
+		g.Go(func() error {
+			buf := bufs.Get().(*[]byte)
+			defer bufs.Put(buf)
+			chunk := (*buf)[:end-start]
+			if _, err := f.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
+				return fmt.Errorf("volbackup: read chunk %d: %w", i, err)
+			}
+			mu.Lock()
+			st.ChunksRead++
+			mu.Unlock()
+			if allZero(chunk) {
+				return nil
+			}
+			sum := sha256.Sum256(chunk)
+			hash := hex.EncodeToString(sum[:])
+			m.Chunks[i] = hash
+			// Two chunks with the same content are one object. Only the
+			// first worker to claim the hash checks and uploads it: the
+			// granted store's Put is create-only and fails the second
+			// writer of a key. If that upload fails, so does the backup.
+			mu.Lock()
+			_, claimed := inFlight[hash]
+			inFlight[hash] = struct{}{}
+			mu.Unlock()
+			if claimed {
+				return nil
+			}
+			key := ChunkKey(accountID, hash)
+			if exists, supported, err := storage.Exists(gctx, store, key); err == nil && supported && exists {
+				return nil
+			}
+			packed := enc.EncodeAll(chunk, nil)
+			if err := store.Put(gctx, key, bytes.NewReader(packed)); err != nil {
+				return fmt.Errorf("volbackup: put chunk %d: %w", i, err)
+			}
+			mu.Lock()
+			st.ChunksUploaded++
+			st.BytesUploaded += int64(len(packed))
+			mu.Unlock()
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return Manifest{}, st, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, st, err
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {

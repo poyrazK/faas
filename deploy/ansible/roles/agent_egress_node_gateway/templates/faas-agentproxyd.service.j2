@@ -16,6 +16,20 @@ Type=simple
 User=faas-agentproxyd
 Group=faas-agentproxyd
 NetworkNamespacePath=/run/netns/{{ faas_agent_egress_node_netns }}
+# The host's /etc/resolv.conf names systemd-resolved's stub on 127.0.0.53,
+# which the namespace cannot reach. agentproxyd resolves a customer egress
+# proxy's host name (ADR-20261202083459 §1), so it reads the stub's upstream
+# servers instead; it reaches them over the uplink like its other traffic.
+# A host without systemd-resolved keeps its own /etc/resolv.conf.
+BindReadOnlyPaths=-/run/systemd/resolve/resolv.conf:/etc/resolv.conf
+{% if (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+# IPv6 (ADR-20261213134629 amendment 2026-12-18) goes in the environment,
+# not flags: an agentproxyd from before it ignores these and runs IPv4-only
+# after a runtime rollback, where unknown flags would stop it.
+Environment=AGENTPROXYD_ADDRESSES6={{ faas_agent_egress_node_uplink_gateway6 | regex_replace('/.*$', '') }}
+Environment=AGENTPROXYD_HTTP_LISTEN6=[{{ faas_agent_egress_gateway_address6 }}]:{{ faas_agentproxyd_http_port }}
+Environment=AGENTPROXYD_TLS_LISTEN6=[{{ faas_agent_egress_gateway_address6 }}]:{{ faas_agentproxyd_tls_port }}
+{% endif %}
 ExecStart=/opt/faas/current/bin/agentproxyd \
   -tunnel-cidr {{ faas_agent_egress_tunnel_cidr }} \
   -node-prefix {{ faas_agent_egress_node_prefix }} \
@@ -24,7 +38,7 @@ ExecStart=/opt/faas/current/bin/agentproxyd \
   -tls-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_tls_port }} \
   -registration-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_registration_port }} \
   -metrics-listen {{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}:9473 \
-  -blocklist /etc/faas/agentproxyd/blocklist.txt
+  -blocklist /etc/faas-agentproxyd/blocklist.txt
 ExecReload=/bin/kill -HUP $MAINPID
 # The connection log (ADR-20261117185346 §5): read it with
 # journalctl --namespace=agentproxyd.

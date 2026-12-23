@@ -50,6 +50,9 @@ type ConsumerAuthKey struct {
 	// EnvironmentID is the stage the key's consumer belongs to; empty for
 	// production (ADR-20261104120000 amendment 2026-11-22).
 	EnvironmentID string
+	// MemberID is the team member the key's usage is attributed to
+	// (ADR-20261209184216 §3); empty for a consumer without a team.
+	MemberID string
 }
 
 // Active reports whether a key is eligible for authentication at now. The
@@ -306,6 +309,7 @@ func (h *Handler) enforceConsumerAuth(w http.ResponseWriter, r *http.Request, re
 	authenticated := authenticatedFrom(r.Context())
 	authenticated.ConsumerID = consumer.ID
 	authenticated.ConsumerKeyID = key.ID
+	authenticated.ConsumerMemberID = key.MemberID
 	authenticated.ProductionConsumer = keyAppID != app.ID
 	authenticated.PlatformTenantID = consumer.PlatformTenantID
 	authenticated.StageConsumer = key.EnvironmentID != ""

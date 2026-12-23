@@ -18,6 +18,14 @@ const (
 	GuestGatewayIPv6 = "fd00:fa::1"
 	// TapPrefixV6 is tap0's side of the guest's /126.
 	TapPrefixV6 = "fd00:fa::1/126"
+	// TapIPv6MAC is tap0's MAC in every namespace with IPv6, as identical
+	// across VMs as TapPrefixV6. A guest restored from a snapshot keeps the
+	// neighbour entry for fd00:fa::1 it learned before the capture, marked
+	// reachable; a fresh random tap MAC would drop its IPv6 frames until
+	// neighbour unreachability detection gave up (~30 s). IPv4 recovers on
+	// its own because the readiness probe's ARP request refreshes the
+	// guest's entry; nothing sends the guest an IPv6 neighbour message.
+	TapIPv6MAC = "06:00:0a:00:00:01"
 	// tenantIPv6Bits is the length of TenantIPv6Prefix: the last 32 bits
 	// carry the VM's IPv4 host address.
 	tenantIPv6Bits = 96

@@ -288,3 +288,23 @@ SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
 -- name: InsertSandboxCredentialSealAudit :exec
 INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(group_id)::uuid, sqlc.arg(key)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);
+
+-- name: PostgresDatabaseTaskLogin :one
+-- A database task's sealed login and the lease secretd checks before opening
+-- it (ADR-20261204214006 amendment 2). The task's account must still own the
+-- database.
+SELECT t.account_id, t.status, t.lease_token, t.lease_owner, t.lease_expires_at,
+       (t.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+       (t.login_disabled_at IS NOT NULL)::boolean AS login_disabled,
+       t.credential_ciphertext
+  FROM postgres_database_tasks t
+  JOIN managed_postgres_databases d ON d.id = t.database_id AND d.account_id = t.account_id
+ WHERE t.id = sqlc.arg(id)::uuid;
+
+-- name: InsertPostgresDatabaseTaskLoginOpenAudit :exec
+INSERT INTO secret_open_audit (node_id, postgres_database_task_id, via, entries)
+VALUES (sqlc.arg(node_id)::uuid, sqlc.arg(task_id)::uuid, 'grant', 1);
+
+-- name: InsertSandboxRegistryCredentialSealAudit :exec
+INSERT INTO sandbox_registry_credential_seal_audit (account_id, project_id, registry, credential_set, created_by)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(project_id)::uuid, sqlc.arg(registry)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);

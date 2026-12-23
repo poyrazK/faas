@@ -40,8 +40,9 @@ import (
 //
 // Include private Python module filenames, which directory embedding omits.
 //
-//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth agent-stateless-node agent-infinity-rust flags-node
+//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth coding-agent agent-stateless-node agent-infinity-rust flags-node
 //go:embed rest-api-postgres-python/runtime/*.py object-storage-python object-storage-python/runtime/*.py
+//go:embed web-watch
 var FS embed.FS
 
 // agentsGuide is the AGENTS.md every materialized project receives, so a
@@ -135,9 +136,11 @@ var Names = []string{
 	"data-api-support-console",
 	"durable-entity-node",
 	"auth",
+	"coding-agent",
 	"agent-stateless-node",
 	"agent-infinity-rust",
 	"flags-node",
+	"web-watch",
 }
 
 // unlisted templates stay embedded and materializable by name but are left
@@ -147,11 +150,13 @@ var Names = []string{
 // application Auth, a dark launch (ADR-1190) that `gregale auth create`
 // materializes. agent-stateless-node and agent-infinity-rust scaffold a
 // stateless agent, behind the internal agents capability (ADR-20261030125501).
+// coding-agent needs the internal sandbox capability to run its checks.
 // The customer-operation-* starters install @gregale/sdk-node from npm. They
 // were unlisted while the SDK was unpublished (prod hunt r47); they stay
 // unlisted while Operations is in preview and are listed again when it reaches
 // beta (ADR-20261017102231, Stage C).
 var unlisted = map[string]bool{
+	"coding-agent":        true,
 	"durable-entity-node": true, "auth": true, "agent-stateless-node": true, "agent-infinity-rust": true,
 	"customer-operation-export": true, "customer-operation-job-export": true, "customer-operation-workflow-export": true,
 }
@@ -171,6 +176,15 @@ func ListedNames() []string {
 // //go:embed omits such names from a directory pattern, so Materialize
 // writes them instead.
 var generatedDotfiles = map[string]map[string]string{
+	"coding-agent": {
+		".gitignore":     "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
+		".gregaleignore": "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
+	},
+	"web-watch": {
+		".gregale/env.json": "{\"optional\":[\"MIGRATION_DATABASE_URL\",\"WATCH_SEARCH_URL\",\"WATCH_SEARCH_TOKEN\",\"WATCH_WEBHOOK_URL\",\"WATCH_WEBHOOK_SECRET\"]}\n",
+		".gitignore":        "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
+		".gregaleignore":    "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
+	},
 	"object-storage-python": {
 		".gitignore":     "__pycache__/\n*.pyc\n.venv/\n.gregale/\n.env\n.env.*\n*.secrets\n",
 		".gregaleignore": "/tests/\n**/__pycache__/\n*.pyc\n/.venv/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
@@ -672,9 +686,9 @@ func CategoryFor(name string) string {
 		return "event-driven"
 	case "s3-uploader", "object-storage-node", "object-storage-python", "slack-bot", "rest-api-postgres", "rest-api-postgres-python", "cron-worker", "webhook-receiver", "secret-reload-node", "customer-platform", "data-api", "data-api-starter", "data-api-teams", "data-api-support-console", "auth":
 		return "stateless-contract"
-	case "ai-chat", "agent-stateless-node", "agent-infinity-rust":
+	case "ai-chat", "coding-agent", "agent-stateless-node", "agent-infinity-rust":
 		return "ai"
-	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks":
+	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks", "web-watch":
 		return "mcp"
 	case "durable-entity-node":
 		return "durable-entities"
@@ -715,6 +729,7 @@ var summaries = map[string]string{
 	"customer-platform":                  "Node.js and PostgreSQL starter for multi-tenant apps",
 	"mcp-node":                           "Node.js MCP server with sample tools and prompts",
 	"flags-node":                         "Node.js app with a feature flag and a tracked event",
+	"web-watch":                          "MCP tools for scheduled web and search checks with PostgreSQL change history",
 	"mcp-node-tasks":                     "Node.js MCP server with durable MCP Tasks on PostgreSQL",
 	"mcp-go":                             "Go MCP server with sample tools",
 	"mcp-go-tasks":                       "Go MCP server with durable MCP Tasks on PostgreSQL",

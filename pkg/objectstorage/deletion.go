@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -64,10 +65,23 @@ func (s DeletionService) begin(ctx context.Context, j state.ObjectDeletion, p ap
 	}
 }
 func (s DeletionService) Start(ctx context.Context, b state.ObjectBucket, key, selector, id string, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
-	return s.start(ctx, b, key, selector, id, nil, p)
+	return s.StartRequest(ctx, b, api.ObjectDeletionRequest{ID: id, Key: key, VersionID: selector}, p)
 }
 
-func (s DeletionService) start(ctx context.Context, b state.ObjectBucket, key, selector, id string, binding *state.ObjectLifecycleDeletionBinding, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
+func (s DeletionService) StartRequest(ctx context.Context, b state.ObjectBucket, req api.ObjectDeletionRequest, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
+	if expected := req.ExpectedCurrentVersionID; expected != "" {
+		if req.VersionID != "" || expected != api.ObjectDeletionExpectAbsent && (expected == "null" || !state.ValidObjectVersionID(expected)) {
+			return state.ObjectDeletion{}, ErrInvalid
+		}
+		if provider, ok := s.Provider.(*S3); !ok || provider.unversioned {
+			return state.ObjectDeletion{}, ErrUnsupported
+		}
+	}
+	return s.start(ctx, b, req, nil, p)
+}
+
+func (s DeletionService) start(ctx context.Context, b state.ObjectBucket, req api.ObjectDeletionRequest, binding *state.ObjectLifecycleDeletionBinding, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
+	key, selector, id := req.Key, req.VersionID, req.ID
 	if !ValidKey(key) || selector != "" && !state.ValidObjectVersionID(selector) {
 		return state.ObjectDeletion{}, ErrInvalid
 	}
@@ -94,10 +108,17 @@ func (s DeletionService) start(ctx context.Context, b state.ObjectBucket, key, s
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.ObjectDeletionOperationTimeout)
 	defer cancel()
-	j, created, e := s.begin(ctx, state.ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: id, BucketID: b.ID, Key: key, Selector: selector}, AccountID: b.AccountID, AppID: b.AppID, Lifecycle: binding, NativeGCS: isGCSProvider(s.Provider)}, p)
+	j, created, e := s.begin(ctx, state.ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: id, BucketID: b.ID, Key: key, Selector: selector}, AccountID: b.AccountID, AppID: b.AppID, Lifecycle: binding, ExpectedCurrentVersionID: req.ExpectedCurrentVersionID, NativeGCS: isGCSProvider(s.Provider)}, p)
 	if e != nil || !created {
 		return j, e
 	}
+	return s.prepareAndDispatch(ctx, b, j)
+}
+
+// prepareAndDispatch binds a prepared journal's baseline and dispatches it.
+// Recovery re-enters here for guarded journals deferred by a transient
+// head-check error; nothing has reached the provider before dispatch.
+func (s DeletionService) prepareAndDispatch(ctx context.Context, b state.ObjectBucket, j state.ObjectDeletion) (state.ObjectDeletion, error) {
 	baseline, status, e := s.prepare(ctx, b, j)
 	if e != nil {
 		return s.failPreparation(ctx, j, e)
@@ -218,6 +239,11 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 			return nil, status, e
 		}
 		v, e := p.GetBucketVersioning(ctx, b.PhysicalName)
+		if e != nil && j.ExpectedCurrentVersionID != "" && retryableGuardError(e) {
+			// A failed provider call can heal; a guarded deletion defers
+			// rather than failing for good (metering refusals stay above).
+			return nil, status, deletionPreparationPending{e}
+		}
 		if e != nil {
 			return nil, status, e
 		}
@@ -240,7 +266,23 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 	// cannot disappear while preparation binds the complete prior history.
 	entries, e := s.history(ctx, b, j.Key, api.ObjectDeletionHistoryPages)
 	if e != nil {
+		// Only a failed provider call can heal on retry; a structurally
+		// unusable history, a metering refusal or a missing capability cannot.
+		var listing deletionListingError
+		if j.ExpectedCurrentVersionID != "" && errors.As(e, &listing) && retryableGuardError(listing.cause) {
+			return nil, status, deletionPreparationPending{e}
+		}
 		return nil, status, e
+	}
+	if j.ExpectedCurrentVersionID != "" {
+		if err := s.verifyExpectedDeletionHead(ctx, b, j, entries); errors.Is(err, ErrConflict) {
+			return nil, status, fmt.Errorf("%w: %w", errDeletionPreconditionFailed, err)
+		} else if err != nil && retryableGuardError(err) {
+			// A listing race or store hiccup is not a precondition verdict.
+			return nil, status, deletionPreparationPending{err}
+		} else if err != nil {
+			return nil, status, err
+		}
 	}
 	baseline := []string{}
 	for _, v := range entries {
@@ -248,6 +290,55 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 	}
 	return baseline, status, nil
 }
+
+// The journal fences writes to this key before history is read and until
+// the deletion settles. The expected public version resolves only on this key.
+func (s DeletionService) verifyExpectedDeletionHead(ctx context.Context, b state.ObjectBucket, j state.ObjectDeletion, entries []ListedObjectVersion) error {
+	if j.ExpectedCurrentVersionID == api.ObjectDeletionExpectAbsent {
+		// Absent means no current version: noncurrent history and a latest
+		// delete marker leave the key without one.
+		latest := 0
+		for _, entry := range entries {
+			if !entry.IsLatest {
+				continue
+			}
+			if latest++; latest > 1 {
+				return ErrUnavailable
+			}
+			if !entry.DeleteMarker {
+				return ErrConflict
+			}
+		}
+		return nil
+	}
+	refs, ok := s.Store.(state.ObjectVersionReferenceStore)
+	if !ok {
+		return ErrUnsupported
+	}
+	expected, err := refs.ResolveObjectVersion(ctx, b.AccountID, b.ID, j.Key, j.ExpectedCurrentVersionID)
+	if errors.Is(err, state.ErrNotFound) {
+		// An unknown expected version cannot be current: report the failed
+		// precondition, never that the key is absent.
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	var current string
+	for _, entry := range entries {
+		if entry.IsLatest {
+			if current != "" {
+				return ErrUnavailable
+			}
+			current = entry.ProviderVersionID
+		}
+	}
+	if current == "" || current != expected {
+		return ErrConflict
+	}
+	return nil
+}
+
 func deletionVersionHash(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(sum[:])
@@ -262,12 +353,14 @@ func (s DeletionService) history(ctx context.Context, b state.ObjectBucket, key 
 	identities := map[string]bool{}
 	cursors := map[string]bool{}
 	for range pages {
+		// Metering and budget refusals are verdicts, not provider failures:
+		// they fail the deletion rather than defer it.
 		if e := s.before(ctx); e != nil {
 			return nil, e
 		}
 		page, e := p.ListObjectVersionPage(ctx, b.PhysicalName, request)
 		if e != nil {
-			return nil, e
+			return nil, deletionListingError{e}
 		}
 		if len(page.Items) > api.MaxObjectS3ListItems || len(page.CommonPrefixes) != 0 {
 			return nil, ErrUnavailable
@@ -322,7 +415,39 @@ func (s DeletionService) failPreparation(ctx context.Context, j state.ObjectDele
 		}
 		return s.fail(ctx, j, "object_protected", cause)
 	}
+	if errors.Is(cause, errDeletionPreconditionFailed) {
+		return s.fail(ctx, j, "precondition_failed", cause)
+	}
+	var pending deletionPreparationPending
+	if errors.As(cause, &pending) {
+		return s.deferAttempt(ctx, j, pending.cause)
+	}
 	return s.fail(ctx, j, "preparation_failed", cause)
+}
+
+// errDeletionPreconditionFailed marks a guarded deletion whose expected
+// current version did not match; it fails as precondition_failed.
+var errDeletionPreconditionFailed = errors.New("object deletion: expected current version does not match")
+
+// deletionPreparationPending defers a guarded deletion whose head check could
+// not reach a verdict. Recovery re-runs preparation within
+// api.ObjectDeletionPreparationRetryWindow.
+type deletionPreparationPending struct{ cause error }
+
+func (e deletionPreparationPending) Error() string { return e.cause.Error() }
+func (e deletionPreparationPending) Unwrap() error { return e.cause }
+
+// deletionListingError marks a failed provider call while reading history,
+// as opposed to a history the deletion cannot use or a metering refusal.
+type deletionListingError struct{ cause error }
+
+func (e deletionListingError) Error() string { return e.cause.Error() }
+func (e deletionListingError) Unwrap() error { return e.cause }
+
+// retryableGuardError reports whether a guarded head check may succeed later.
+// Missing capabilities and invalid configuration never do.
+func retryableGuardError(err error) bool {
+	return !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrConfiguration) && !errors.Is(err, ErrInvalid)
 }
 func (s DeletionService) fail(ctx context.Context, j state.ObjectDeletion, code string, cause error) (state.ObjectDeletion, error) {
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectDeletionRetry)
@@ -368,6 +493,12 @@ func (s DeletionService) Recover(ctx context.Context, b state.ObjectBucket, id s
 	if e != nil {
 		return j, e
 	}
+	if guardedPreparationDeferred(j) {
+		if s.Provider == nil {
+			return s.deferAttempt(ctx, j, ErrConfiguration)
+		}
+		return s.prepareAndDispatch(ctx, b, j)
+	}
 	if j.State == "prepared" {
 		j.State = "failed"
 		j.LastErrorCode = "preparation_expired"
@@ -412,4 +543,14 @@ func (s DeletionService) Recover(ctx context.Context, b state.ObjectBucket, id s
 		return s.deferAttempt(ctx, j, ErrUnavailable)
 	}
 	return s.finish(ctx, j, MutableDeleteResult{ProviderVersionID: proof.ProviderVersionID, DeleteMarker: true})
+}
+
+// guardedPreparationDeferred reports whether a prepared guarded deletion was
+// deferred by a transient check and may still be prepared again. A replica
+// without a provider defers it again ("configuration") instead of expiring it.
+func guardedPreparationDeferred(j state.ObjectDeletion) bool {
+	return j.State == "prepared" && j.ExpectedCurrentVersionID != "" &&
+		(j.LastErrorCode == "provider_uncertain" || j.LastErrorCode == "configuration") &&
+		j.Lifecycle == nil && !j.ProtectionRequired &&
+		time.Since(j.CreatedAt) < api.ObjectDeletionPreparationRetryWindow
 }

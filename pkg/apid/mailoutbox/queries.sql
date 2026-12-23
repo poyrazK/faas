@@ -1156,6 +1156,13 @@ UPDATE managed_postgres_egress_hold_notices SET mail_intent_id=sqlc.arg(intent_i
 WHERE database_id=sqlc.arg(database_id)::uuid AND period_start=sqlc.arg(period_start)::timestamptz
   AND subject_id=sqlc.arg(subject_id)::uuid AND mail_intent_id IS NULL;
 
+-- name: LinkManagedPostgresHistoryLimitNotice :execrows
+-- ADR-20261123062111 D2: the history limit email is once per subject and
+-- month; its intent claims the subject's row for the month.
+UPDATE managed_postgres_history_limit_notices SET mail_intent_id=sqlc.arg(intent_id)::uuid
+WHERE subject_id=sqlc.arg(subject_id)::uuid AND period_start=sqlc.arg(period_start)::timestamptz
+  AND mail_intent_id IS NULL;
+
 -- name: ShareManagedPostgresCapSubmissionAccount :one
 SELECT a.email,a.status,a.deletion_requested_at,o.from_address,m.sender_address
 FROM internal_mail_messages m JOIN platform_mail_producer_outbox o

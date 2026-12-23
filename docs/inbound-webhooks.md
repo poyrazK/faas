@@ -119,6 +119,9 @@ returned.
 }
 ```
 
+To see what a sender's requests look like before you build the receiver,
+point it at the free [webhook tester](https://gregale.dev/tools/webhook-tester) first.
+
 ## Delivery
 
 After Stripe's signature verifies and the event is durable, Stripe receives:

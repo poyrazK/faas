@@ -230,3 +230,67 @@ func TestPgAPISandboxPartnerRunFencesRequestsAndClosesOnFailure(t *testing.T) {
 		t.Fatalf("failed run left the sandbox open: %v", err)
 	}
 }
+
+func TestPgPostgresAppRehearsalEvidenceSurvivesAppRename(t *testing.T) {
+	store, _, ctx := pgStoreWithPool(t)
+	acct, err := store.CreateAccount(ctx, "rehearsal-rename@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "rehearsal-source", Status: state.AppActive, RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := store.CreateDeployment(ctx, state.Deployment{AppID: parent.ID, Kind: state.DeploymentKindTarball, Status: state.DeployLive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	databaseID := uuid.NewString()
+	reserve := func() (state.App, string) {
+		t.Helper()
+		id := uuid.NewString()
+		expires := time.Now().UTC().Add(time.Hour)
+		app, err := store.CreateAppIfUnderQuota(ctx, state.App{
+			AccountID: acct.ID, Slug: api.APISandboxSlugPrefix + id, Status: state.AppActive, RAMMB: 256,
+			PreviewOfSlug: state.APISandboxPreviewParent(parent.Slug), PreviewPrState: state.PreviewPrStateOpen,
+			PreviewExpiresAt: &expires, APISandboxRunID: id,
+			APISandboxScenario: &api.APISandboxScenario{Revision: id, APISandboxScenarioInput: api.APISandboxScenarioInput{
+				Seed: json.RawMessage(`{}`), APISandboxScenarioGuide: api.APISandboxScenarioGuide{Name: "Restore rehearsal"},
+			}},
+			Manifest: state.AppManifest{APISandboxSourceDeploymentID: source.ID, APISandboxRun: true,
+				APISandboxReplay: &state.APISandboxReplayBinding{ParentAppID: parent.ID, PostgresRehearsal: &state.PostgresAppRehearsalPin{
+					Request: api.StartPostgresAppRehearsalRequest{AppID: parent.ID, SourceDatabaseID: databaseID},
+				}},
+			},
+		}, api.MustLimitsFor(acct.Plan))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return app, id
+	}
+	passing, id := reserve()
+	if _, err := store.SetPreviewPrState(ctx, passing.ID, state.PreviewPrStateTearingDown); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	run, err := store.ClaimAPISandboxRun(ctx, at, time.Minute)
+	if err != nil || run.ID != id {
+		t.Fatalf("claim rehearsal = %q, %v", run.ID, err)
+	}
+	run.Status = api.APISandboxRunPassed
+	if err := store.FinishAPISandboxRun(ctx, run, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SoftDeleteAppCascade(ctx, passing.ID); err != nil {
+		t.Fatal(err)
+	}
+	latest, _ := reserve()
+	parent, err = store.RenameApp(ctx, acct.ID, parent.Slug, "rehearsal-renamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := store.PostgresAppRehearsalEvidence(ctx, parent, databaseID, api.AppReleaseReview{Scope: api.DefaultEnvScope})
+	if err != nil || len(evidence) != 2 || evidence[0].ID != latest.ID || evidence[1].ID != passing.ID {
+		t.Fatalf("renamed app evidence = %+v, %v, want latest attempt and last passing rehearsal", evidence, err)
+	}
+}

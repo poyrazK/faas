@@ -830,7 +830,7 @@ def host_view(base_sha, head_sha, root=".", services=()):
         except (KeyError, ValueError):
             pass
         view[group] = {"owners": {p: sorted(r) for p, r in owners.items()},
-                       "changed": host_roles.changed(old, new, host_roles.notify_targets(head_tree, new["order"])),
+                       "changed": host_roles.changed(old, new, host_roles.dependencies(head_tree, group, roles)),
                        "restart_roles": sorted(restart)}
     return view
 

@@ -61,7 +61,25 @@ not interpret an operational component in a stale snapshot as fresh evidence.
     group by 1, 2, 3 order by 4 desc;
    ```
 
-6. List operator events and inspect their public pages:
+6. If the source says `platform wake p95 target breached`, the 30-minute
+   platform wake p95 is above 350 ms with at least 20 wakes, and the
+   over-target wakes came from apps of at least two accounts
+   (ADR-20261219122834). Find which apps set it, then compare their wake time
+   with their restore time:
+
+   ```promql
+   sum by (app) (increase(gateway_platform_wake_over_target_total[30m])) > 0
+   histogram_quantile(0.5, sum by (le) (increase(schedd_wake_rpc_duration_seconds_bucket{app="APP_ID"}[48h])))
+   histogram_quantile(0.5, sum by (le) (increase(gateway_app_wake_latency_seconds_bucket{app="APP_ID"}[48h])))
+   ```
+
+   A fast wake RPC with a slow app wake means the app's first reply is slow,
+   not the restore. The app's own time to first byte shows in
+   `gateway_wake_phase_duration_seconds{phase="internal_proxy"}`; slow
+   restores show in `vmmd_restore_phase_duration_seconds` and the scheduler
+   phases instead.
+
+7. List operator events and inspect their public pages:
 
    ```sh
    gregalectl status incident list --active

@@ -14,6 +14,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// XSecretEnvironment is the fixture for tests outside the package.
+var XSecretEnvironment = scopedSecretRuntimeFixture
+
 func scopedSecretRuntimeFixture(t *testing.T) (*state.MemStore, state.Account, state.App, state.Deployment) {
 	t.Helper()
 	store := state.NewMemStore()

@@ -144,7 +144,9 @@ func fixReviewHosts(apiBase string) (dashboard, apiHost string) {
 		return "", ""
 	}
 	if ip := net.ParseIP(u.Hostname()); strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback()) {
-		return wire.PlatformHost, ""
+		// A local API serves the platform's links, which name the
+		// signed-in dashboard on the API origin as production does.
+		return wire.PlatformHost, "api." + wire.PlatformHost
 	}
 	if u.Scheme != "https" {
 		return "", ""

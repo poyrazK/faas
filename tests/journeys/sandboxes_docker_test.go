@@ -140,3 +140,61 @@ func (j *sandboxJourney) dockerJob(t *testing.T) {
 		t.Errorf("docker job receipt %q (%v)", tail(string(res.stdout), 500), err)
 	}
 }
+
+// dockerPrivateImage: a docker session created with a project's stored
+// registry credentials (ADR-20261207161113 §12) pulls a private image,
+// while its Docker config holds only a placeholder and the same pull
+// without that config is refused. It needs a private image and a project
+// that stores its registry login (GREGALE_E2E_DOCKER_PRIVATE_IMAGE as
+// HOST/REPO[:TAG], GREGALE_E2E_DOCKER_PRIVATE_PROJECT), and skips without
+// them or where the feature is off.
+func (j *sandboxJourney) dockerPrivateImage(t *testing.T) {
+	image, project := os.Getenv("GREGALE_E2E_DOCKER_PRIVATE_IMAGE"), os.Getenv("GREGALE_E2E_DOCKER_PRIVATE_PROJECT")
+	registry, _, ok := strings.Cut(image, "/")
+	if project == "" || !ok || !strings.Contains(registry, ".") {
+		t.Skip("set GREGALE_E2E_DOCKER_PRIVATE_IMAGE (HOST/REPO[:TAG]) and GREGALE_E2E_DOCKER_PRIVATE_PROJECT to run this check")
+	}
+	j.skipDockerOff(t)
+	key, _ := j.tg.scopedKeyWithID(t, t, "sandbox-registry", "sandboxes:write", "registry_credentials:read")
+	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes", map[string]any{
+		"preset": "codex", "docker": true, "labels": map[string]string{"e2ej": j.label},
+		"registry_credentials": map[string]any{"project": project, "registries": []string{registry}},
+	}, key)
+	if res.err != nil {
+		t.Fatalf("create sandbox: %v", res.err)
+	}
+	if problemCode(res.body) == "sandbox_unsupported" {
+		t.Skipf("registry credentials for Docker sessions are off on this installation: %s", tail(string(res.body), 300))
+	}
+	var v struct {
+		ID          string `json:"id"`
+		Credentials []struct {
+			Registry    string `json:"registry"`
+			Placeholder string `json:"placeholder"`
+			Source      string `json:"source"`
+		} `json:"credentials"`
+	}
+	if res.status != http.StatusCreated || json.Unmarshal(res.body, &v) != nil || v.ID == "" {
+		t.Fatalf("create sandbox: %s", j.tg.redact(res.String()))
+	}
+	id := v.ID
+	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, key) })
+	if len(v.Credentials) != 1 || v.Credentials[0].Registry != registry || v.Credentials[0].Source != "project:"+project ||
+		!strings.HasPrefix(v.Credentials[0].Placeholder, "gregale_ph_") {
+		t.Fatalf("the session's credentials = %+v, want one for %s from project:%s", v.Credentials, registry, project)
+	}
+	placeholder := v.Credentials[0].Placeholder
+	token := j.waitReady(t, id)
+	// The config's auth is base64(username:placeholder): nothing else.
+	auth := j.mustRunIn(t, id, token, `node -e 'const c=require(process.env.HOME+"/.docker/config.json").auths;`+
+		`const a=Object.values(c)[0].auth;console.log(Buffer.from(a,"base64").toString().split(":").slice(1).join(":"))'`)
+	if auth != placeholder {
+		t.Errorf("the Docker config's password = %q, want the session's placeholder", tail(auth, 80))
+	}
+	start := time.Now()
+	j.mustRunIn(t, id, token, "docker pull -q "+image)
+	t.Logf("pulled private %s in %s", image, time.Since(start).Round(time.Millisecond))
+	if out := j.run(t, id, token, "", "docker rmi -f "+image+" >/dev/null; DOCKER_CONFIG=$(mktemp -d) docker pull -q "+image); out.ExitCode == 0 {
+		t.Errorf("%s pulled without credentials: it is not private, so the check above proved nothing", image)
+	}
+}

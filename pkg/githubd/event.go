@@ -70,6 +70,9 @@ type PullRequestEvent struct {
 	Repository   PushRepository      `json:"repository"`   // base repo (for the binding lookup)
 	Installation InstallationPayload `json:"installation"`
 	Sender       SenderPayload       `json:"sender"`
+
+	// Set after resolving an approved repository preview target.
+	requireRepositoryIdentity bool
 }
 
 // PullRequestPayload holds the fields githubd reads off the

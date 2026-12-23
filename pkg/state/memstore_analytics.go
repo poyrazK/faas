@@ -5,7 +5,10 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // MemStore keeps product analytics events in memory for apid tests
@@ -32,7 +35,7 @@ func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
 
 func (e memAnalyticsEvent) hasProperties(want map[string]string) bool {
 	for k, v := range want {
-		if e.properties[k] != v {
+		if value, found := e.properties[k]; !found || value != v {
 			return false
 		}
 	}
@@ -80,22 +83,69 @@ func (m *MemStore) memAddAnalyticsLocked(in FlagEventIngest, events []FlagConver
 	}
 }
 
+func (m *MemStore) AnalyticsEventCatalog(_ context.Context, environmentID string, from, until time.Time) ([]api.InsightEventName, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	latest := map[string]time.Time{}
+	for _, event := range m.flagEventsLocked().analytics {
+		if event.environmentID == environmentID && !event.at.Before(from) && event.at.Before(until) && event.at.After(latest[event.name]) {
+			latest[event.name] = event.at
+		}
+	}
+	events := make([]api.InsightEventName, 0, len(latest))
+	for name, at := range latest {
+		events = append(events, api.InsightEventName{Name: name, LastSeen: at.UTC()})
+	}
+	slices.SortFunc(events, func(a, b api.InsightEventName) int {
+		if order := b.LastSeen.Compare(a.LastSeen); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return events, nil
+}
+
 // AnalyticsEventSeries implements AnalyticsStore.
 func (m *MemStore) AnalyticsEventSeries(_ context.Context, q AnalyticsSeriesQuery) ([]AnalyticsSeriesRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return memAnalyticsSeries(q, m.analyticsTrendEventsLocked(q.LiveCohortID)), nil
+}
+
+func (m *MemStore) analyticsTrendEventsLocked(cohortID string) []memAnalyticsEvent {
+	events := m.flagEventsLocked()
+	if cohortID == "" {
+		return events.analytics
+	}
+	members := events.cohortMembers[cohortID]
+	var selected []memAnalyticsEvent
+	for _, event := range events.analytics {
+		if _, found := slices.BinarySearch(members, event.customerID); found {
+			selected = append(selected, event)
+		}
+	}
+	return selected
+}
+
+func memAnalyticsSeries(q AnalyticsSeriesQuery, events []memAnalyticsEvent) []AnalyticsSeriesRow {
 	type key struct {
 		bucket    time.Time
 		breakdown string
 	}
 	rows := map[key]*AnalyticsSeriesRow{}
 	units := map[key]map[string]bool{}
-	for _, e := range m.flagEventsLocked().analytics {
+	origin := q.bucketOrigin()
+	for _, e := range events {
 		u, ok := e.unit(q.Unit)
 		if !ok || !e.matches(q.AnalyticsMatch, false) {
 			continue
 		}
-		start := q.From.Add(e.at.Sub(q.From).Truncate(q.Bucket)).UTC()
+		elapsed := e.at.Sub(origin)
+		offset := elapsed.Truncate(q.Bucket)
+		if offset > elapsed {
+			offset -= q.Bucket // date_bin rounds down even before the origin.
+		}
+		start := origin.Add(offset).UTC()
 		breakdown := ""
 		switch q.ByKind {
 		case "property":
@@ -123,7 +173,7 @@ func (m *MemStore) AnalyticsEventSeries(_ context.Context, q AnalyticsSeriesQuer
 		}
 		return compareStrings(a.Breakdown, b.Breakdown)
 	})
-	return out, nil
+	return out
 }
 
 func valueOrNone(m map[string]string, key string) string {
@@ -137,8 +187,19 @@ func valueOrNone(m map[string]string, key string) string {
 func (m *MemStore) AnalyticsEntries(_ context.Context, match AnalyticsMatch, unit string, maxUnits int) ([]AnalyticsEntry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.analyticsEntriesLocked(match, unit, maxUnits, nil), nil
+}
+
+func (m *MemStore) analyticsEntriesLocked(match AnalyticsMatch, unit string, maxUnits int, members map[string]struct{}) []AnalyticsEntry {
 	first := map[string]AnalyticsEntry{}
 	for _, e := range m.flagEventsLocked().analytics {
+		if members != nil {
+			_, member := members[e.customerID]
+			_, exists := m.platformTenants[e.customerID]
+			if !member || !exists {
+				continue
+			}
+		}
 		u, ok := e.unit(unit)
 		if !ok || !e.matches(match, false) {
 			continue
@@ -151,7 +212,7 @@ func (m *MemStore) AnalyticsEntries(_ context.Context, match AnalyticsMatch, uni
 	if len(out) > maxUnits {
 		out = out[:maxUnits]
 	}
-	return out, nil
+	return out
 }
 
 // AnalyticsNextSteps implements AnalyticsStore.

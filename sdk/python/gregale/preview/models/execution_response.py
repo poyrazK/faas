@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 
 from ..models.execution_response_profile import ExecutionResponseProfile, check_execution_response_profile
 from ..models.execution_response_runtime import ExecutionResponseRuntime, check_execution_response_runtime
+from ..models.execution_response_start_path import ExecutionResponseStartPath, check_execution_response_start_path
 from ..models.execution_response_status import ExecutionResponseStatus, check_execution_response_status
 from ..types import UNSET, Unset
 
@@ -72,7 +73,14 @@ class ExecutionResponse:
     usage: ExecutionUsage | None | Unset = UNSET
     failure: ExecutionFailure | None | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
+    start_path: ExecutionResponseStartPath | Unset = UNSET
+    """How the Run's VM started: `template` restored a VM captured for the Run's runtime, memory and ephemeral
+    disk, `cold_boot` booted a new one. Both run the same program in the same isolation; a template only starts
+    sooner. Absent until the Run is running, and on Runs that never started."""
     finished_at: datetime.datetime | None | Unset = UNSET
+    output_expired_at: datetime.datetime | None | Unset = UNSET
+    """When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window.
+    Status, failure and usage remain."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -164,6 +172,10 @@ class ExecutionResponse:
         else:
             started_at = self.started_at
 
+        start_path: str | Unset = UNSET
+        if not isinstance(self.start_path, Unset):
+            start_path = self.start_path
+
         finished_at: None | str | Unset
         if isinstance(self.finished_at, Unset):
             finished_at = UNSET
@@ -171,6 +183,14 @@ class ExecutionResponse:
             finished_at = self.finished_at.isoformat()
         else:
             finished_at = self.finished_at
+
+        output_expired_at: None | str | Unset
+        if isinstance(self.output_expired_at, Unset):
+            output_expired_at = UNSET
+        elif isinstance(self.output_expired_at, datetime.datetime):
+            output_expired_at = self.output_expired_at.isoformat()
+        else:
+            output_expired_at = self.output_expired_at
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -218,8 +238,12 @@ class ExecutionResponse:
             field_dict["failure"] = failure
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
+        if start_path is not UNSET:
+            field_dict["start_path"] = start_path
         if finished_at is not UNSET:
             field_dict["finished_at"] = finished_at
+        if output_expired_at is not UNSET:
+            field_dict["output_expired_at"] = output_expired_at
 
         return field_dict
 
@@ -370,6 +394,13 @@ class ExecutionResponse:
 
         started_at = _parse_started_at(d.pop("started_at", UNSET))
 
+        _start_path = d.pop("start_path", UNSET)
+        start_path: ExecutionResponseStartPath | Unset
+        if isinstance(_start_path, Unset):
+            start_path = UNSET
+        else:
+            start_path = check_execution_response_start_path(_start_path)
+
         def _parse_finished_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -386,6 +417,23 @@ class ExecutionResponse:
             return cast(datetime.datetime | None | Unset, data)
 
         finished_at = _parse_finished_at(d.pop("finished_at", UNSET))
+
+        def _parse_output_expired_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                output_expired_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return output_expired_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        output_expired_at = _parse_output_expired_at(d.pop("output_expired_at", UNSET))
 
         execution_response = cls(
             id=id,
@@ -411,7 +459,9 @@ class ExecutionResponse:
             usage=usage,
             failure=failure,
             started_at=started_at,
+            start_path=start_path,
             finished_at=finished_at,
+            output_expired_at=output_expired_at,
         )
 
         execution_response.additional_properties = d

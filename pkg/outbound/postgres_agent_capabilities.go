@@ -20,13 +20,17 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 		return AgentRunCapabilities{}, false, nil
 	}
 	var policy []byte
-	var plan string
+	var plan, taint string
 	err := a.pool.QueryRow(ctx, `
-		SELECT version.capability_policy, account.plan
+		SELECT version.capability_policy, account.plan,
+		       CASE WHEN run.input_untrusted THEN '`+api.AgentRunTaintInput+`'
+		            WHEN run.github_repository IS NOT NULL THEN '`+api.AgentRunTaintGitHub+`'
+		            ELSE coalesce(summary.taint_source, '') END
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
 		  JOIN accounts account ON account.id = run.account_id
+		  LEFT JOIN agent_run_capability_summaries summary ON summary.run_id = run.id
 		 WHERE run.id = $1::uuid
 		   AND run.account_id = $2::uuid
 		   AND run.lease_token = $3
@@ -37,14 +41,14 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 		   AND run.lease_expires_at > clock_timestamp()
 		   AND run.cancel_requested_at IS NULL`,
 		run.RunID, run.AccountID, run.LeaseToken, run.AgentID, run.AgentVersion, run.TenantID,
-	).Scan(&policy, &plan)
+	).Scan(&policy, &plan, &taint)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunCapabilities{}, false, nil
 	}
 	if err != nil {
 		return AgentRunCapabilities{}, false, fmt.Errorf("read agent run capabilities: %w", err)
 	}
-	caps := AgentRunCapabilities{Plan: api.Plan(plan)}
+	caps := AgentRunCapabilities{Plan: api.Plan(plan), Taint: taint}
 	if len(policy) > 0 {
 		caps.Policy = &api.AgentCapabilityPolicy{}
 		if err := json.Unmarshal(policy, caps.Policy); err != nil {
@@ -98,6 +102,25 @@ func (a *PostgresAgentRuns) RecordDecision(ctx context.Context, run AgentRunIden
 		}
 		return nil
 	})
+}
+
+// MarkTainted records that a result of tool may have put content an outsider
+// wrote in front of the run. The first source stands; first reports that
+// this call set it.
+func (a *PostgresAgentRuns) MarkTainted(ctx context.Context, run AgentRunIdentity, tool string) (first bool, err error) {
+	err = a.pool.QueryRow(ctx, `
+		INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, tainted_at, taint_source)
+		VALUES ($1::uuid, $2::uuid, now(), $3)
+		ON CONFLICT (run_id) DO UPDATE SET tainted_at = now(), taint_source = excluded.taint_source
+		 WHERE s.taint_source IS NULL
+		RETURNING true`, run.RunID, run.AccountID, tool).Scan(&first)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("mark agent run tainted: %w", err)
+	}
+	return first, nil
 }
 
 var _ AgentCapabilityStore = (*PostgresAgentRuns)(nil)

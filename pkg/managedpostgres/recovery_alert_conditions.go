@@ -15,7 +15,15 @@ func recoveryAlertConditions(policy *recoveryAlertPolicy, evidence restoreDrillS
 			if code == "" {
 				code = "restore_drill_failed"
 			}
-			changes = append(changes, recoveryAlertChange{condition: "failed", code: code, nextAction: "inspect_restore_drill_run", runID: attempt.RunID})
+			change := recoveryAlertChange{condition: "failed", code: code, nextAction: "inspect_restore_drill_run", runID: attempt.RunID}
+			if policy.requiresScheduledChecks() {
+				for _, verdict := range attempt.CheckResults {
+					if verdict.Status == "failed" || verdict.Status == "error" {
+						change.failedCheckNames = append(change.failedCheckNames, verdict.Name)
+					}
+				}
+			}
+			changes = append(changes, change)
 		case "passed":
 			if _, ok := restoreDrillCheckAge(*attempt, now); ok {
 				changes = append(changes, recoveryAlertChange{condition: "failed", resolution: "verified"})

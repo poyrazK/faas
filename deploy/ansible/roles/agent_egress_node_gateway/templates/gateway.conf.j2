@@ -2,8 +2,10 @@
 # ADR-20261117185346 amendment 2026-12-06: the node-placed agent gateway.
 # Its one peer is this host's wg-agent client, whose slice of the tunnel it
 # routes back.
+{% set agent_ipv6 = (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
 [Interface]
-Address = {{ faas_agent_egress_node_gateway_tunnel_address }}
+Address = {{ faas_agent_egress_node_gateway_tunnel_address }}{% if agent_ipv6 %}, {{ faas_agent_egress_node_gateway_tunnel_address6 }}{% endif %}
+
 ListenPort = {{ faas_agent_egress_listen_port }}
 MTU = {{ faas_agent_egress_mtu }}
 PrivateKey = {{ faas_agent_egress_node_gateway_private_key }}
@@ -11,4 +13,5 @@ PrivateKey = {{ faas_agent_egress_node_gateway_private_key }}
 [Peer]
 # {{ faas_node_name | default(inventory_hostname) }}
 PublicKey = {{ faas_agent_egress_node_client_public_key }}
-AllowedIPs = {{ faas_agent_egress_node_slice }}
+AllowedIPs = {{ faas_agent_egress_node_slice }}{% if agent_ipv6 %}, {{ faas_agent_egress_node_slice6 }}{% endif %}
+

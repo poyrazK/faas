@@ -8,6 +8,10 @@ import type { WorkflowRetrySpec } from './WorkflowRetrySpec.js';
  */
 export type WorkflowCodeSpec = {
   /**
+   * Advertise this code workflow in the agent playground.
+   */
+  agent_session?: boolean;
+  /**
    * Handler name; the entry path is /<run>.
    */
   run?: string;

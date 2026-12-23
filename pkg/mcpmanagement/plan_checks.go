@@ -34,6 +34,14 @@ func (v *planCheck) observe(err error) {
 	if errors.As(err, &local) && local.code != "invalid_response" && local.code != "approval_not_checked" {
 		v.Blockers = append(v.Blockers, local.code)
 		v.ApplyEligibility = "blocked"
+		// A saved proposal cannot confer authority on a reconnected client.
+		// Preserve the original-attempt warning when a receipt is uncertain.
+		switch {
+		case local.code == "writes_disabled":
+			v.Instruction = "Stop. This connection is read-only. Inspect any earlier attempt without replaying or replacing it."
+		case local.code == "plan_stale" && len(v.Blockers) == 1 && v.BaselineCheck != "retry_preserved":
+			v.Instruction = "Stop. The reviewed target or baseline changed. Inspect the changes and obtain a new review before applying."
+		}
 		return
 	}
 	code := "native_state_unavailable"

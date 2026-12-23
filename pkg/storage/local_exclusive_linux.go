@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/onebox-faas/faas/pkg/openat2"
 )
 
 func (l *LocalStorageBackend) CheckExclusivePut(ctx context.Context, key string) (err error) {
@@ -105,7 +107,7 @@ func (l *LocalStorageBackend) exclusiveParent(ctx context.Context, key string, c
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	root, err := unix.Openat2(unix.AT_FDCWD, l.root, &unix.OpenHow{
+	root, err := openat2.Open(unix.AT_FDCWD, l.root, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
 	})
@@ -156,7 +158,7 @@ func (l *LocalStorageBackend) exclusiveParent(ctx context.Context, key string, c
 }
 
 func openExclusiveArtifactDirectory(parent *os.File, name string) (int, error) {
-	return unix.Openat2(int(parent.Fd()), name, &unix.OpenHow{
+	return openat2.Open(int(parent.Fd()), name, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
 	})

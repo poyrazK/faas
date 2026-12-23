@@ -1,0 +1,429 @@
+package wsync
+
+// adr: 20261218140941 slice 6 — the SDKs' sync ports (TypeScript, Python,
+// Go) must select, hash, plan and read streams exactly as this package
+// does. testdata/vectors.json records what this package answers for a
+// fixed set of inputs; each SDK's tests replay it. Regenerate with
+//
+//	go test ./pkg/wsync -run TestVectors -update
+//
+// which also refreshes the SDK copies listed in sdkVectorCopies.
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+var updateVectors = flag.Bool("update", false, "rewrite testdata/vectors.json and the SDK copies")
+
+// sdkVectorCopies are the SDK copies of the vectors, relative to this
+// package; each must equal testdata/vectors.json.
+var sdkVectorCopies = []string{
+	"../../sdk/sandbox-e2b/test/fixtures/wsync-vectors.json",
+	"../../sdk/sandbox-e2b-python/tests/wsync_vectors.json",
+	"../../sdk/go/sandboxsync/testdata/vectors.json",
+}
+
+type vectorIgnoreCase struct {
+	Path    string `json:"path"`
+	Dir     bool   `json:"dir"`
+	Ignored bool   `json:"ignored"`
+}
+
+type vectorIgnore struct {
+	Patterns []string           `json:"patterns"`
+	Cases    []vectorIgnoreCase `json:"cases"`
+}
+
+type vectorIgnoreFile struct {
+	Dir   string   `json:"dir"`
+	Data  string   `json:"data"`
+	Lines []string `json:"lines"`
+}
+
+type vectorVersion struct {
+	Entry   Entry  `json:"entry"`
+	Version string `json:"version"`
+}
+
+type vectorOp struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+	Base string `json:"base"`
+	// Version is the version a put leaves (the entry's).
+	Version string `json:"version,omitempty"`
+}
+
+type vectorPlanResult struct {
+	Push       []vectorOp `json:"push"`
+	Pull       []vectorOp `json:"pull"`
+	KeepBoth   []string   `json:"keep_both"`
+	Conflicts  []Conflict `json:"conflicts"`
+	LeftLocal  []string   `json:"left_local"`
+	LeftRemote []string   `json:"left_remote"`
+	InSync     int        `json:"in_sync"`
+}
+
+type vectorPlan struct {
+	Base      []Entry          `json:"base"`
+	Local     []Entry          `json:"local"`
+	Remote    []Entry          `json:"remote"`
+	Direction string           `json:"direction"`
+	Policy    string           `json:"policy"`
+	Plan      vectorPlanResult `json:"plan"`
+	NextBase  []Entry          `json:"next_base"`
+}
+
+type vectorTreeFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Exec    bool   `json:"exec,omitempty"`
+}
+
+type vectorTreeLink struct {
+	Path   string `json:"path"`
+	Target string `json:"target"`
+}
+
+type vectorScan struct {
+	Files []vectorTreeFile `json:"files"`
+	Links []vectorTreeLink `json:"links"`
+	// Entries is the manifest of the tree scanned with the root's ignore
+	// files and nested .gitignore files; Patterns the matcher's lines after.
+	Entries  []Entry  `json:"entries"`
+	Patterns []string `json:"patterns"`
+}
+
+type vectorStreamOp struct {
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Type    string `json:"type,omitempty"`
+	Mode    uint32 `json:"mode,omitempty"`
+	Hash    string `json:"hash,omitempty"`
+	Target  string `json:"target,omitempty"`
+	Content string `json:"content,omitempty"`
+	Base    string `json:"base,omitempty"`
+	Force   bool   `json:"force,omitempty"`
+}
+
+type vectorFetch struct {
+	// Stream is a gzip apply stream WriteFetchStream wrote, base64.
+	Stream string           `json:"stream"`
+	Ops    []vectorStreamOp `json:"ops"`
+}
+
+type vectors struct {
+	DefaultIgnore []string           `json:"default_ignore"`
+	StagingPrefix string             `json:"staging_prefix"`
+	Ignore        []vectorIgnore     `json:"ignore"`
+	IgnoreFiles   []vectorIgnoreFile `json:"ignore_files"`
+	Versions      []vectorVersion    `json:"versions"`
+	Plans         []vectorPlan       `json:"plans"`
+	Scan          vectorScan         `json:"scan"`
+	Fetch         vectorFetch        `json:"fetch"`
+}
+
+func hashOf(c byte) string { return strings.Repeat(string(c), 64) }
+
+func buildVectors(t *testing.T) vectors {
+	t.Helper()
+	v := vectors{DefaultIgnore: DefaultIgnore, StagingPrefix: StagingPrefix}
+
+	// Ignore grammar.
+	paths := []vectorIgnoreCase{
+		{Path: "a.log"}, {Path: "keep.log"}, {Path: "src/x.log"}, {Path: "build", Dir: true}, {Path: "build/out.js"},
+		{Path: "src/build", Dir: true}, {Path: "docs/a.tmp"}, {Path: "docs/sub/a.tmp"}, {Path: "cache", Dir: true},
+		{Path: "cache"}, {Path: "x/cache/y"}, {Path: "a/z"}, {Path: "a/b/c/z"}, {Path: "!bang"}, {Path: "#hash"},
+		{Path: "node_modules", Dir: true}, {Path: "pkg/node_modules/x.js"}, {Path: ".git", Dir: true}, {Path: "sub/.git/config"},
+		{Path: ".gregale-sync-abc", Dir: true}, {Path: "sub/.gregale-sync-abc"}, {Path: "file1.c"}, {Path: "fileA.c"},
+		{Path: "lib/a.o"}, {Path: "lib/b/c.o"}, {Path: "data/x"}, {Path: "data", Dir: true}, {Path: "notes.md"},
+		{Path: "star*name"}, {Path: "starXname"}, {Path: "q.txt"}, {Path: "qq.txt"}, {Path: "deep/q.txt"},
+		{Path: ".DS_Store"}, {Path: "a/.DS_Store"}, {Path: "x/__pycache__/m.pyc"},
+	}
+	for _, patterns := range [][]string{
+		{"*.log", "!keep.log", "/build", "docs/*.tmp", "cache/", "a/**/z", `\!bang`, `\#hash`, "# comment", ""},
+		append(append([]string{}, DefaultIgnore...), "!pkg/node_modules/", "file[0-9].c", "lib/**/*.o", "data/**"),
+		{`star\*name`, "?.txt", "/deep/*", "**/notes.md", "[^a-z]*.c"},
+		{"*", "!*/", "!*.md"},
+	} {
+		m, err := NewMatcher(patterns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vi := vectorIgnore{Patterns: patterns}
+		for _, c := range paths {
+			c.Ignored = m.Ignored(c.Path, c.Dir)
+			vi.Cases = append(vi.Cases, c)
+		}
+		v.Ignore = append(v.Ignore, vi)
+	}
+	for _, f := range []vectorIgnoreFile{
+		{Dir: ".", Data: "*.log\n/build\ndocs/x\nout/\n!keep\n\\!lit\n# c\n\n  \ntrail \\\n"},
+		{Dir: "src/pkg", Data: "*.o\n/gen\nsub/file\ncache/\n!important.o\r\n\\#x\n"},
+		{Dir: "app/[slug]", Data: "generated/\n/x*\n"},
+		{Dir: "notes[/a*b?\\c", Data: "tmp\n"},
+	} {
+		lines, err := ParseIgnoreFile(f.Dir, []byte(f.Data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Lines = lines
+		if f.Lines == nil {
+			f.Lines = []string{}
+		}
+		v.IgnoreFiles = append(v.IgnoreFiles, f)
+	}
+
+	// Versions.
+	for _, e := range []Entry{
+		{Path: "a", Type: TypeFile, Mode: 0o644, Hash: hashOf('a')},
+		{Path: "b", Type: TypeFile, Mode: 0o755, Hash: hashOf('b')},
+		{Path: "c", Type: TypeFile, Mode: 0o100, Hash: hashOf('c')},
+		{Path: "l", Type: TypeSymlink, Hash: HashLink("../target")},
+	} {
+		v.Versions = append(v.Versions, vectorVersion{Entry: e, Version: e.Version()})
+	}
+
+	// Plans: every combination of one path's base, local and remote
+	// versions, each direction and each policy, plus keep-both cases with
+	// a copy already present and several paths at once.
+	states := []*Entry{nil, {Type: TypeFile, Mode: 0o644, Size: 1, Hash: hashOf('1')},
+		{Type: TypeFile, Mode: 0o644, Size: 2, Hash: hashOf('2')}, {Type: TypeFile, Mode: 0o755, Size: 2, Hash: hashOf('2')}}
+	at := func(e *Entry, p string) []Entry {
+		if e == nil {
+			return []Entry{}
+		}
+		c := *e
+		c.Path = p
+		return []Entry{c}
+	}
+	for _, b := range states {
+		for _, l := range states {
+			for _, r := range states {
+				for _, dir := range []string{DirectionBoth, DirectionPush, DirectionPull} {
+					for _, pol := range []string{OnConflictFail, OnConflictLocal, OnConflictRemote, OnConflictKeepBoth} {
+						if ValidPolicy(dir, pol) != nil {
+							continue
+						}
+						v.Plans = append(v.Plans, planVector(at(b, "p"), at(l, "p"), at(r, "p"), dir, pol))
+					}
+				}
+			}
+		}
+	}
+	f1, f2 := *states[1], *states[2]
+	f1.Path, f2.Path = "p", "p"
+	cp := f2
+	cp.Path = ConflictCopy("p")
+	v.Plans = append(v.Plans,
+		planVector([]Entry{}, []Entry{f1}, []Entry{f2, cp}, DirectionBoth, OnConflictKeepBoth),
+		// keep-both resumed after a stopped push: the copy here is the sandbox's version.
+		planVector([]Entry{}, []Entry{f1, cp}, []Entry{f2}, DirectionBoth, OnConflictKeepBoth),
+		planVector([]Entry{}, []Entry{f1, withPath(f1, cp.Path)}, []Entry{f2}, DirectionBoth, OnConflictKeepBoth),
+		planVector([]Entry{withPath(f1, "a"), withPath(f1, "b"), withPath(f1, "c")},
+			[]Entry{withPath(f2, "a"), withPath(f1, "b"), withPath(f1, "d"), withPath(f2, "e")},
+			[]Entry{withPath(f1, "a"), withPath(f2, "b"), withPath(f2, "d"), withPath(f1, "e")}, DirectionBoth, OnConflictFail),
+	)
+
+	// A scanned tree.
+	v.Scan = vectorScan{
+		Files: []vectorTreeFile{
+			{Path: ".gitignore", Content: "*.log\n/dist\n"}, {Path: ".gregaleignore", Content: "secret.txt\n!keep.log\n"},
+			{Path: "a.txt", Content: "alpha"}, {Path: "run.sh", Content: "#!/bin/sh\n", Exec: true},
+			{Path: "x.log", Content: "log"}, {Path: "keep.log", Content: "kept"}, {Path: "secret.txt", Content: "s"},
+			{Path: "dist/out.js", Content: "o"}, {Path: "src/dist/in.js", Content: "i"},
+			{Path: "src/.gitignore", Content: "*.tmp\n/gen/\n"}, {Path: "src/a.tmp", Content: "t"}, {Path: "src/gen/g.go", Content: "g"},
+			{Path: "src/lib/gen/h.go", Content: "h"}, {Path: "src/lib/b.tmp", Content: "t"}, {Path: "other/a.tmp", Content: "kept"},
+			{Path: "node_modules/m/index.js", Content: "m"}, {Path: "empty", Content: ""},
+		},
+		Links: []vectorTreeLink{{Path: "link", Target: "a.txt"}, {Path: "src/up", Target: "../a.txt"}},
+	}
+	dir := t.TempDir()
+	for _, f := range v.Scan.Files {
+		p := filepath.Join(dir, filepath.FromSlash(f.Path))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mode := os.FileMode(0o644)
+		if f.Exec {
+			mode = 0o755
+		}
+		if err := os.WriteFile(p, []byte(f.Content), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, l := range v.Scan.Links {
+		if err := os.Symlink(l.Target, filepath.Join(dir, filepath.FromSlash(l.Path))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := openRoot(t, dir)
+	lines, err := RootIgnore(root, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewMatcher(lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Scan(context.Background(), root, ".", ScanOptions{Matcher: m, ReadIgnoreFiles: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Scan.Entries, v.Scan.Patterns = res.Entries, res.Matcher.Patterns()
+
+	// A fetch stream: a file, an executable, a link and a missing path.
+	var buf bytes.Buffer
+	if err := WriteFetchStream(&buf, root, ".", []string{"a.txt", "run.sh", "link", "gone.txt", "src/up"}, FetchOptions{MaxBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	v.Fetch = vectorFetch{Stream: base64.StdEncoding.EncodeToString(buf.Bytes()), Ops: readVectorStream(t, buf.Bytes())}
+	return v
+}
+
+func withPath(e Entry, p string) Entry {
+	e.Path = p
+	return e
+}
+
+func planVector(base, local, remote []Entry, dir, pol string) vectorPlan {
+	b, l, r := NewIndex(base), NewIndex(local), NewIndex(remote)
+	plan := PlanSync(b, l, r, dir, pol)
+	ops := func(in []Op) []vectorOp {
+		out := []vectorOp{}
+		for _, op := range in {
+			o := vectorOp{Kind: op.Kind, Path: op.Path, Base: op.Base}
+			if op.Kind == OpPut {
+				o.Version = op.Entry.Version()
+			}
+			out = append(out, o)
+		}
+		return out
+	}
+	orEmpty := func(s []string) []string {
+		if s == nil {
+			return []string{}
+		}
+		return s
+	}
+	conflicts := plan.Conflicts
+	if conflicts == nil {
+		conflicts = []Conflict{}
+	}
+	next := plan.NextBase(b, l, r)
+	nextEntries := make([]Entry, 0, len(next))
+	for _, e := range next {
+		nextEntries = append(nextEntries, e)
+	}
+	sort.Slice(nextEntries, func(i, j int) bool { return nextEntries[i].Path < nextEntries[j].Path })
+	return vectorPlan{Base: base, Local: local, Remote: remote, Direction: dir, Policy: pol, NextBase: nextEntries,
+		Plan: vectorPlanResult{Push: ops(plan.Push), Pull: ops(plan.Pull), KeepBoth: orEmpty(plan.KeepBoth), Conflicts: conflicts,
+			LeftLocal: orEmpty(plan.LeftLocal), LeftRemote: orEmpty(plan.LeftRemote), InSync: plan.InSync}}
+}
+
+func readVectorStream(t *testing.T, data []byte) []vectorStreamOp {
+	t.Helper()
+	sr, err := NewStreamReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sr.Close() }()
+	var out []vectorStreamOp
+	for {
+		op, body, err := sr.Next()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := vectorStreamOp{Kind: op.Kind, Path: op.Path, Type: op.Type, Mode: uint32(op.Mode), Hash: op.Hash, Target: op.Target, Base: op.Base, Force: op.Force}
+		if body != nil {
+			content, err := io.ReadAll(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Content = string(content)
+		}
+		out = append(out, o)
+	}
+}
+
+func TestVectors(t *testing.T) {
+	built := buildVectors(t)
+	path := filepath.Join("testdata", "vectors.json")
+	data, err := json.Marshal(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if *updateVectors {
+		for _, p := range append([]string{path}, sdkVectorCopies...) {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, p := range append([]string{path}, sdkVectorCopies...) {
+		got, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("%s: %v (run go test ./pkg/wsync -run TestVectors -update)", p, err)
+		}
+		if !bytes.Equal(got, data) {
+			t.Errorf("%s is out of date: run go test ./pkg/wsync -run TestVectors -update", p)
+		}
+	}
+}
+
+// sdkPushStreams are apply streams each SDK's writer made (its tests
+// rewrite them with UPDATE_WSYNC_FIXTURES=1).
+var sdkPushStreams = []string{
+	"../../sdk/sandbox-e2b/test/fixtures/wsync-push-stream.json",
+	"../../sdk/sandbox-e2b-python/tests/wsync_push_stream.json",
+	"../../sdk/go/sandboxsync/testdata/push_stream.json",
+}
+
+// TestVectorsPushStreamsFromSDKs reads the apply streams the SDKs wrote:
+// this package's reader, which guest-init uses, must see the ops each SDK
+// meant.
+func TestVectorsPushStreamsFromSDKs(t *testing.T) {
+	for _, p := range sdkPushStreams {
+		data, err := os.ReadFile(p)
+		if errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is missing: run that SDK's tests with UPDATE_WSYNC_FIXTURES=1", p)
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s vectorFetch
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		raw, err := base64.StdEncoding.DecodeString(s.Stream)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		got, _ := json.Marshal(readVectorStream(t, raw))
+		want, _ := json.Marshal(s.Ops)
+		if len(s.Ops) == 0 || !bytes.Equal(got, want) {
+			t.Errorf("%s reads as\n%s\nwant\n%s", p, got, want)
+		}
+	}
+}

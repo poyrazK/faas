@@ -36,6 +36,20 @@ type ProductPlanFeatureTerms struct {
 	// IncludedStarts come first at no charge (ADR-20261021154511); omitted
 	// when zero, so earlier previews hash as before.
 	IncludedStarts int64 `json:"included_starts,omitempty"`
+	// A usage-priced feature's unit terms (ADR-20261216100339), omitted
+	// for other features so their previews hash as before.
+	Unit                 string `json:"unit,omitempty"`
+	UsagePriceMillicents int64  `json:"usage_price_millicents,omitempty"`
+	IncludedUnits        int64  `json:"included_units,omitempty"`
+	MonthlyUnits         int64  `json:"monthly_units,omitempty"`
+}
+
+// WithUsage adds a usage-priced feature's unit terms.
+func (t ProductPlanFeatureTerms) WithUsage(feature ProductFeature, grant ProductFeatureGrant) ProductPlanFeatureTerms {
+	if feature.Usage != nil {
+		t.Unit, t.UsagePriceMillicents, t.IncludedUnits, t.MonthlyUnits = feature.Usage.Unit, grant.UsagePriceMillicents, grant.IncludedUnits, grant.MonthlyUnits
+	}
+	return t
 }
 
 type ProductPlanTerms struct {

@@ -136,7 +136,9 @@ func (s *PgStore) GetProductReceipt(ctx context.Context, account, appID, operati
 	if err != nil {
 		return ProductReceiptSnapshot{}, mapErr(err)
 	}
-	r := api.ProductOperationReceipt{Revision: row.Revision, Feature: row.Feature, Plan: row.Plan, Currency: row.Currency, Period: row.Period, UnitPriceMillicents: row.UnitPriceMillicents, AdmittedAt: row.AdmittedAt.Time}
+	r := api.ProductOperationReceipt{Revision: row.Revision, Feature: row.Feature, Plan: row.Plan, Currency: row.Currency, Period: row.Period, UnitPriceMillicents: row.UnitPriceMillicents, AdmittedAt: row.AdmittedAt.Time,
+		MaxUnits: row.MaxUnits, Unit: row.UsageUnit, ResultField: row.UsageResultField, UsagePriceMillicents: row.UsagePriceMillicents, IncludedUnits: row.IncludedUnits,
+		Units: row.Units, UnitsReported: row.UnitsReported, UnitsCapped: row.UnitsCapped, UsageAmountMillicents: row.UsageAmountMillicents}
 	if len(row.AdmissionEvidence) > 0 {
 		if err := json.Unmarshal(row.AdmissionEvidence, &r.Admission); err != nil {
 			return ProductReceiptSnapshot{}, err

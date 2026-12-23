@@ -429,7 +429,7 @@ func TestNativeDeviceTimingsPartition(t *testing.T) {
 				capture.notePrepare(start.Add(tc.prepareAt), waitsInputs{mntns: tc.mntns, chroot: tc.chroot})
 			}
 			got := capture.partition(start, start.Add(tc.total))
-			want := bindTunTimings{JournalChecksMs: tc.checks, WaitMntnsMs: tc.wm, WaitChrootMs: tc.wc, SetupJailMs: tc.setup}
+			want := bindTunTimings{JournalChecks: time.Duration(tc.checks) * time.Millisecond, WaitMntnsMs: tc.wm, WaitChrootMs: tc.wc, SetupJailMs: tc.setup}
 			if got != want {
 				t.Fatalf("partition = %+v, want %+v", got, want)
 			}
@@ -437,7 +437,7 @@ func TestNativeDeviceTimingsPartition(t *testing.T) {
 	}
 	var nilCapture *nativeDeviceTimings
 	nilCapture.notePrepare(start, nil) // a helper that is not a device setup passes no capture
-	if got := nilCapture.partition(start, start.Add(ms(4))); got.JournalChecksMs != 4 {
+	if got := nilCapture.partition(start, start.Add(ms(4))); got.JournalChecks != ms(4) {
 		t.Fatalf("nil capture = %+v", got)
 	}
 	var capture nativeDeviceTimings

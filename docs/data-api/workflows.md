@@ -5,10 +5,10 @@
 For an existing `storage_objects` installation, generate an owner migration:
 
 ```sh
-gregale data-api storage sql --upgrade --sessions > migrations/0014_upload_sessions.sql
+gregale data-api storage export --upgrade --sessions > migrations/sql/0014_upload_sessions.sql
 ```
 
-For a fresh installation use `storage sql --sessions`. Grant the serving login
+For a fresh installation use `storage export --sessions`. Grant the serving login
 access to the new session table and internal invoker functions, then apply the
 migration and refresh the Data API schema cache through your normal migration
 workflow. For example, with serving login `data_api` and schema `api`:
@@ -78,7 +78,7 @@ Generate matching types and explicitly select the SDK codec:
 ```sh
 gregale data-api types NAME --numeric-mode lossless --output database.types.ts
 # Local development and CI:
-gregale data-api dev --once --numeric-mode lossless --check-types
+gregale data-api serve --once --numeric-mode lossless --check-types
 ```
 
 ```ts
@@ -147,8 +147,8 @@ normal Job billing apply.
 Capture an owner-only local baseline after required authorization checks:
 
 ```sh
-gregale data-api dev --once --behavior-output behavior.before.json
-gregale data-api dev --once --behavior-baseline behavior.before.json \
+gregale data-api serve --once --behavior-output behavior.before.json
+gregale data-api serve --once --behavior-baseline behavior.before.json \
   --behavior-replays behavior-replays.json --behavior-output behavior.after.json
 ```
 
@@ -176,11 +176,11 @@ separate owner observation route; both retain the same outbox leases.
 Install the optional outbox observation helper for an existing installation:
 
 ```sh
-gregale data-api hooks sql --upgrade > migrations/0015_hook_observation.sql
+gregale data-api hooks export --upgrade > migrations/sql/0015_hook_observation.sql
 ```
 
 Grant `EXECUTE ON FUNCTION api.gregale_change_status()` to the serving login.
-Fresh `hooks sql` output includes the helper. Owner-only requests with an
+Fresh `hooks export` output includes the helper. Owner-only requests with an
 unrestricted backend server key expose `GET /__gregale/hooks/status` and
 `POST /__gregale/hooks/drain`. They report pending, failed and leased counts,
 oldest pending time and lag in seconds. Browser credentials cannot call them.
@@ -236,8 +236,8 @@ JavaScript JSON would round; use a text projection for exact replay captures.
 Install cleanup fences after storage and optional upload sessions:
 
 ```sh
-gregale data-api storage sql --upgrade --maintenance > migrations/0016_storage_cleanup.sql
-# For a fresh installation: storage sql --sessions --maintenance
+gregale data-api storage export --upgrade --maintenance > migrations/sql/0016_storage_cleanup.sql
+# For a fresh installation: storage export --sessions --maintenance
 ```
 
 Apply the migration with the owner login, then grant only the gateway function

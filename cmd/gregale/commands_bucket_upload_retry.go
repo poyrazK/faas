@@ -7,7 +7,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +20,7 @@ const (
 	bucketUploadRetryWindow  = 30 * time.Second
 )
 
-func transferBucketUploadPart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, u api.ObjectMultipartUpload, part int32, staged *os.File, size int64, fingerprint string) (string, error) {
+func transferBucketUploadPart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, u api.ObjectMultipartUpload, part int32, source io.ReaderAt, size int64, fingerprint string) (string, error) {
 	var request api.ObjectMultipartPartSignRequest
 	if u.ChecksumAlgorithm != "" {
 		request.ChecksumSHA256 = bucketUploadPartSHA256(fingerprint)
@@ -35,7 +34,7 @@ func transferBucketUploadPart(ctx context.Context, c bucketTransferClient, o buc
 		if !retryUntil.IsZero() && !time.Now().Before(retryUntil) {
 			return "", fmt.Errorf("multipart part %d remains throttled; resume the same upload", part)
 		}
-		response, err := sendBucketCapability(ctx, signed, http.MethodPut, io.NewSectionReader(staged, 0, size), size, "gzip")
+		response, err := sendBucketCapability(ctx, signed, http.MethodPut, io.NewSectionReader(source, 0, size), size, "gzip")
 		if err != nil {
 			if request.ChecksumSHA256 != "" && ctx.Err() == nil && errors.Is(err, errBucketCapabilityInterrupted) {
 				return recoverBucketUploadPart(ctx, c, o, u, part, size, request.ChecksumSHA256)

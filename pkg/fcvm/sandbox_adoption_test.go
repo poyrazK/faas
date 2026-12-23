@@ -242,7 +242,7 @@ func TestSandboxAdoptionBlockOnlyWhenAdoptable(t *testing.T) {
 	}{
 		{"switch off", false, func(*Instance) {}},
 		{"owner has not marked it", true, func(i *Instance) { i.sandboxSession = nil }},
-		{"agent tunnel", true, func(i *Instance) { i.agentEgressIP = netip.MustParseAddr("100.64.0.9") }},
+		{"agent tunnel with the gateway off", true, func(i *Instance) { i.agentEgressIP = netip.MustParseAddr("100.64.0.9") }},
 		{"not a session", true, func(i *Instance) { i.SandboxID = "" }},
 	}
 	for _, tc := range tests {
@@ -308,5 +308,18 @@ func TestSetSandboxAdoptable(t *testing.T) {
 	}
 	if got := m.AdoptedSandboxes(); len(got) != 0 {
 		t.Fatalf("switch off still records state: %+v", got)
+	}
+}
+
+// The guest CLI's port is bound only for a lease that names its session.
+func TestAdoptedSandboxKeepsItsCLIChannel(t *testing.T) {
+	inst := &Instance{}
+	adoptedSandboxInstance(inst, resourceAdoptionSandbox{SandboxID: "sandbox-1"})
+	if cli := inst.Lease.sandboxCLI; cli == nil || cli.sessionID != "sandbox-1" {
+		t.Fatalf("adopted session's CLI identity = %+v", cli)
+	}
+	// The journal's lease has none, and teardown compares the two.
+	if !resourceLeaseMatches(Lease{}, inst.Lease) || !resourceLeaseMatches(inst.Lease, Lease{}) {
+		t.Fatal("the adopted session's lease no longer matches its record, so its teardown fails")
 	}
 }

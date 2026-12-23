@@ -8,6 +8,9 @@ type CreateObjectBucketRequest struct {
 	Region  string `json:"region,omitempty"`
 	Public  bool   `json:"public,omitempty"`
 	ServeAt string `json:"serve_at,omitempty"`
+	// Versioning creates the bucket on its region's versioned storage,
+	// versioned from creation and never suspendable.
+	Versioning bool `json:"versioning,omitempty"`
 }
 
 type BucketObject struct {

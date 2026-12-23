@@ -1,6 +1,9 @@
 package appscaling
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -32,5 +35,14 @@ func TestValidateSettingsRefusesRAMBelowTheBootableMinimum(t *testing.T) {
 	concurrency := 1
 	if prob := validateSettings(account, old, api.UpdateAppRequest{MaxConcurrency: &concurrency}); prob != nil {
 		t.Fatalf("an app below the minimum could not change another setting: %+v", prob)
+	}
+}
+
+func TestScalingTrafficConflict(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeError(w, state.ErrTrafficServingChanged)
+	var p api.Problem
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || w.Code != http.StatusConflict || p.Code != api.CodeTrafficServingChanged {
+		t.Fatalf("unexpected scaling conflict %d: %s", w.Code, w.Body)
 	}
 }

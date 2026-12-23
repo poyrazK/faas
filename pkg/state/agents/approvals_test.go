@@ -23,6 +23,20 @@ func TestRunApprovalDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := admit(t, s, agents.Admission{})
+	lease := uuid.NewString()
+	if _, found, err := s.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 5 }); err != nil || !found {
+		t.Fatalf("claim: %v, found %t", err, found)
+	}
+	if err := s.MarkRunning(ctx, run.ID, lease, "n", "agent-"+run.ID, 1000); err != nil {
+		t.Fatal(err)
+	}
+	inbox := func(owner string, want int) {
+		t.Helper()
+		runs, err := s.Runs(ctx, owner, agents.RunFilter{AwaitingApproval: true, Limit: 10})
+		if err != nil || len(runs) != want || want == 1 && runs[0].ID != run.ID {
+			t.Fatalf("approval inbox: %v, want %d, err %v", runs, want, err)
+		}
+	}
 	insert := func(expires string) string {
 		t.Helper()
 		var id string
@@ -39,6 +53,8 @@ func TestRunApprovalDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	inbox(account, 1)
+	inbox(other, 0)
 	list, err := s.RunApprovals(ctx, account, run.ID)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("list: %v %+v", err, list)
@@ -67,6 +83,23 @@ func TestRunApprovalDecisions(t *testing.T) {
 	}
 	if _, err := s.DecideRunApproval(ctx, account, run.ID, "nope", "approve", "", "x"); !errors.Is(err, agents.ErrNotFound) {
 		t.Errorf("malformed id: %v", err)
+	}
+	inbox(account, 0)
+	first, second := insert("1 hour"), insert("1 hour")
+	inbox(account, 1) // one run, two open requests
+	if _, err := pool.Exec(ctx, "UPDATE agent_run_approvals SET released_at=now() WHERE id=$1", first); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.DecideRunApproval(ctx, account, run.ID, first, "approve", "", "x"); !errors.Is(err, agents.ErrApprovalClosed) || a.State(time.Now()) != api.AgentRunApprovalClosed {
+		t.Fatalf("released request: %+v %v", a, err)
+	}
+	inbox(account, 1)
+	if _, err := s.CancelRun(ctx, account, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	inbox(account, 0)
+	if _, err := s.DecideRunApproval(ctx, account, run.ID, second, "approve", "", "x"); !errors.Is(err, agents.ErrApprovalClosed) {
+		t.Fatalf("approval after cancellation: %v", err)
 	}
 }
 

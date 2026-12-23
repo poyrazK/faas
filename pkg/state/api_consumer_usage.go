@@ -156,6 +156,10 @@ func ValidateAPIConsumerUsageEvent(event APIConsumerUsageEvent) error {
 		event.ResponseBytes < 0 || event.ResponseBytes > event.RequestCount*MaxUsageResponseBytesPerRequest {
 		return fmt.Errorf("consumer usage: compute_ms and response_bytes must be non-negative and bounded per request")
 	}
+	if event.UnbilledComputeMS < 0 || event.UnbilledComputeMS > event.RequestCount*MaxUsageComputeMSPerRequest ||
+		(event.UnbilledComputeMS > 0 && (event.BillableUnits > 0 || event.PlatformTenantID == "")) {
+		return fmt.Errorf("consumer usage: unbilled_compute_ms belongs to unbilled tenant requests and is bounded per request")
+	}
 	if err := validateMeterUnits(event); err != nil {
 		return err
 	}

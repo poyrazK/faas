@@ -63,6 +63,11 @@ func (h *Handler) enforceTrafficRates(w http.ResponseWriter, r *http.Request, re
 	if !h.applyConsumerCredentials(w, r, rec, app) {
 		return false
 	}
+	// ADR-20261221215854 §5: a missing plan feature is refused before any
+	// plan or budget counts the request.
+	if !h.enforceTenantFeatures(w, r, rec, app) {
+		return false
+	}
 	if !h.enforceConsumerPlan(w, r, rec, app, false) {
 		return false
 	}

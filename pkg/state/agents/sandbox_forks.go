@@ -33,13 +33,16 @@ type SandboxForkAdmission struct {
 	// CreatedByKeyID is the API key forking, recorded on each fork as its
 	// creator (ADR-20261209153953 §1).
 	CreatedByKeyID string
-	SourceID       string
-	Count          int
-	Kind           string
-	Labels         map[string]string
-	ExpiresAt      time.Time
-	QueuedMax      int
-	PersistentMax  int
+	// Caps bounds the connection's and keyless run's open sessions
+	// (ADR-20261213183141).
+	Caps          CreatorCaps
+	SourceID      string
+	Count         int
+	Kind          string
+	Labels        map[string]string
+	ExpiresAt     time.Time
+	QueuedMax     int
+	PersistentMax int
 }
 
 // ForkSandbox queues a's forks and returns them. A paused source's forks
@@ -105,7 +108,8 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	for range a.Count {
 		id, err := s.q.InsertSandboxFork(ctx, tx, sqlc.InsertSandboxForkParams{Kind: a.Kind,
 			ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, ForkCaptureID: capture,
-			SourceID: a.SourceID, AccountID: a.AccountID, CreatedByKeyID: optText(a.CreatedByKeyID)})
+			SourceID: a.SourceID, AccountID: a.AccountID, CreatedByKeyID: optText(a.CreatedByKeyID),
+			CreatedByRunTokenID: optText(a.Caps.RunTokenID)})
 		if err != nil {
 			return nil, fmt.Errorf("insert fork: %w", err)
 		}
@@ -138,6 +142,9 @@ func forkable(src sqlc.GetSandboxForkSourceRow) bool {
 // checkForkLimits applies the plan's queued and persistent caps to the
 // whole request.
 func (s *Store) checkForkLimits(ctx context.Context, tx pgx.Tx, a SandboxForkAdmission) error {
+	if err := s.checkCreatorCaps(ctx, tx, a.CreatedByKeyID, a.Caps, a.Count); err != nil {
+		return err
+	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return fmt.Errorf("count queued runs: %w", err)
