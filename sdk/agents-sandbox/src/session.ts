@@ -65,7 +65,8 @@ export type GregaleBrowserAction = {
     | 'pdf'
     | 'extract'
     | 'drag'
-    | 'check';
+    | 'check'
+    | 'request_help';
   url?: string;
   ref?: number;
   /**
@@ -83,6 +84,11 @@ export type GregaleBrowserAction = {
   toSelector?: string;
   /** The state a check sets: true ticks, false unticks (ADR-20261211201414 §4). */
   checked?: boolean;
+  /**
+   * Why a request_help asks the account holder to help in the live view
+   * (ADR-20261202083459 amendment 1).
+   */
+  reason?: 'payment' | 'sign_in' | 'verification_code' | 'captcha' | 'confirmation' | 'other';
   text?: string;
   submit?: boolean;
   key?: string;
@@ -453,6 +459,7 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     to_ref: a.toRef,
     to_selector: a.toSelector,
     checked: a.checked,
+    reason: a.reason,
   };
 }
 

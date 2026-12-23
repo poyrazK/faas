@@ -123,7 +123,7 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 	}
 	approval, err := store.RequestApproval(ctx, cr.run, req)
 	if errors.Is(err, errApprovalBudget) && req.ToolCallBudget != nil {
-		return g.budgetExhausted(ctx, cr.run, tool, *req.ToolCallBudget, began), "", nil
+		return g.budgetExhausted(ctx, cr, tool, *req.ToolCallBudget, began), "", nil
 	}
 	if errors.Is(err, ErrApprovalRefused) {
 		g.Metrics.approval(ApprovalRefused)
