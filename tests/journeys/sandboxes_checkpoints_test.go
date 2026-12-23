@@ -143,7 +143,8 @@ func (j *sandboxJourney) waitCheckpoint(t *testing.T, id string) checkpointView 
 //     reader mounts that version read-only;
 //   - a version asked of a running writer reaches a new reader;
 //   - a volume made from a version holds its data;
-//   - a fork of a reader mounts the same version.
+//   - a fork of a reader mounts the same version;
+//   - a paused writer's version holds what it wrote just before the pause.
 //
 // Skips where named volumes are off or the plan has none.
 func (j *sandboxJourney) namedVolumes(t *testing.T) {
@@ -224,6 +225,32 @@ func (j *sandboxJourney) namedVolumes(t *testing.T) {
 		j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+fork, nil, j.key)
 	}
 	for _, id := range []string{reader, next, copied} {
+		j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
+	}
+	j.pausedWriterVersion(t, data)
+}
+
+// pausedWriterVersion pauses an idle persistent writer and reads its volume
+// from another session: the pause's version is all a reader has, and all
+// that is left when the writer is deleted while paused.
+func (j *sandboxJourney) pausedWriterVersion(t *testing.T, data volumeView) {
+	t.Helper()
+	j.waitVolume(t, data.ID, func(v volumeView) bool { return v.WriterSandboxID == "" })
+	writer := j.createPersistentWith(t, map[string]any{"volumes": []map[string]any{{"volume": data.Name, "mount_path": "/data", "mode": "rw"}}})
+	wtok := j.waitReady(t, writer)
+	j.mustRunIn(t, writer, wtok, "echo paused > /data/note.txt")
+	// Long enough to idle, too short for the guest to write back on its own.
+	time.Sleep(4 * time.Second)
+	if res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+writer+"/pause", map[string]any{}, j.key); res.err != nil || res.status/100 != 2 {
+		t.Fatalf("pause the writer: %s", j.tg.redact(res.String()))
+	}
+	j.waitState(t, writer, "paused", sandboxPauseWait, "pausing", "ready", "frozen")
+	reader := j.createVolumeSession(t, data.Name, "/data", "ro")
+	rtok := j.waitReady(t, reader)
+	if got := j.mustRunIn(t, reader, rtok, "cat /data/note.txt"); got != "paused" {
+		t.Errorf("a reader of the paused writer's volume reads %q, want paused", got)
+	}
+	for _, id := range []string{reader, writer} {
 		j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
 	}
 }
