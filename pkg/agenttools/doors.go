@@ -51,7 +51,7 @@ func ToolActions(t Tool) []string {
 
 // AllOptions are the Options with every switch on: the catalog as the
 // widest control plane declares it, which the parity test walks.
-var AllOptions = Options{BrowserExtract: true, BrowserFormActions: true,
+var AllOptions = Options{BrowserExtract: true, BrowserFormActions: true, BrowserHelp: true,
 	Desktop: DesktopOptions{Steps: true, Text: true, ChooseFile: true, Help: true, TypeSecret: true}}
 
 // The reasons a door gives for a whole class of tools.
@@ -69,6 +69,7 @@ var gatewayExcluded = map[string]map[string]string{
 		BrowserGatewayOmitsAction: "its pdf_url is read with an account credential, which a run in a VM does not hold",
 		"extract":                 "it calls a model through one of the account's AI gateway integrations, which a run's policy does not name",
 		"drag":                    "a switched form action (ADR-20261211201414 §8); the gateway lists only gregale_browser's first actions",
+		"request_help":            "nobody is watching a run to help it",
 		"check":                   "a switched form action (ADR-20261211201414 §8); the gateway lists only gregale_browser's first actions",
 	},
 	NameSandbox: {
@@ -135,6 +136,7 @@ var hostedOffered = map[string]map[string]string{
 		"pdf":          "gregale_sandbox_browser_pdf",
 		"extract":      "gregale_sandbox_browser_extract",
 		"drag":         "gregale_sandbox_browser_drag",
+		"request_help": "gregale_sandbox_browser_request_help",
 		"close":        hostedSessionClose,
 	},
 	NameSandbox: {
