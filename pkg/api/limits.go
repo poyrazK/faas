@@ -14753,17 +14753,22 @@ const (
 
 	// One-shot execution defaults and hard bounds. Per-plan maxima live in the
 	// arrays above or reuse the plan's existing RAM/disk source of truth.
-	ExecutionTimeoutDefaultMS       = 5_000
-	ExecutionTimeoutMinMS           = 100
-	ExecutionTimeoutHardMaxMS       = 30_000
-	ExecutionExtendedTimeoutMaxMS   = 300_000
-	ExecutionMemoryDefaultMB        = 128
-	ExecutionCPUMillicoresDefault   = 250
-	ExecutionCPUMillicoresMax       = DefaultAppCPUMillicores
-	ExecutionEphemeralDiskDefaultMB = 64
-	ExecutionOutputDefaultBytes     = 256 << 10
-	ExecutionOutputMinBytes         = 1 << 10
-	ExecutionOutputHardMaxBytes     = 16 << 20
+	ExecutionTimeoutDefaultMS = 5_000
+	// python-data-v1 spends about 2 s of CPU importing NumPy and pandas
+	// before the caller's code runs. On the standard quarter-CPU, 5 s default
+	// a Run that sets no limits would time out in the import.
+	ExecutionPythonDataTimeoutDefaultMS     = 15_000
+	ExecutionPythonDataCPUMillicoresDefault = 1000
+	ExecutionTimeoutMinMS                   = 100
+	ExecutionTimeoutHardMaxMS               = 30_000
+	ExecutionExtendedTimeoutMaxMS           = 300_000
+	ExecutionMemoryDefaultMB                = 128
+	ExecutionCPUMillicoresDefault           = 250
+	ExecutionCPUMillicoresMax               = DefaultAppCPUMillicores
+	ExecutionEphemeralDiskDefaultMB         = 64
+	ExecutionOutputDefaultBytes             = 256 << 10
+	ExecutionOutputMinBytes                 = 1 << 10
+	ExecutionOutputHardMaxBytes             = 16 << 20
 	// Artifact metadata and base64 content share the existing output budget.
 	ExecutionArtifactMaxFiles       = 8
 	ExecutionArtifactMaxPathBytes   = 256

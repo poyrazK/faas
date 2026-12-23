@@ -28,3 +28,35 @@ func TestExecutionProfilesAdmissionAndSnapshotShape(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonDataProfileDefaultsLeaveRoomForItsImports(t *testing.T) {
+	resolve := func(plan Plan, profile ExecutionProfile, limits *ExecutionLimitRequest) ResolvedExecutionLimits {
+		t.Helper()
+		request := CreateExecutionRequest{Runtime: ExecutionRuntimePython313, Profile: profile, Source: "def main(input, context): return input", Limits: limits}
+		resolved, problem := request.Resolve(plan)
+		if problem != nil {
+			t.Fatalf("%s/%s: %v", plan, profile, problem)
+		}
+		return resolved.Limits
+	}
+	for _, tc := range []struct {
+		name               string
+		plan               Plan
+		profile            ExecutionProfile
+		limits             *ExecutionLimitRequest
+		timeoutMS, cpuMill int
+	}{
+		{"pro_defaults", PlanPro, ExecutionProfilePythonDataV1, nil, 15_000, 1000},
+		{"hobby_is_capped_by_its_plan", PlanHobby, ExecutionProfilePythonDataV1, nil, 10_000, 1000},
+		{"explicit_limits_win", PlanPro, ExecutionProfilePythonDataV1, &ExecutionLimitRequest{TimeoutMS: 7000, CPUMillicores: 500}, 7000, 500},
+		{"extended_class_keeps_its_default", PlanPro, ExecutionProfilePythonDataV1, &ExecutionLimitRequest{Class: ExecutionClassExtended}, ExecutionExtendedTimeoutMaxMS, 1000},
+		{"standard_unchanged", PlanPro, ExecutionProfileStandard, nil, ExecutionTimeoutDefaultMS, ExecutionCPUMillicoresDefault},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolve(tc.plan, tc.profile, tc.limits)
+			if got.TimeoutMS != tc.timeoutMS || got.CPUMillicores != tc.cpuMill {
+				t.Fatalf("timeout=%d cpu=%d", got.TimeoutMS, got.CPUMillicores)
+			}
+		})
+	}
+}

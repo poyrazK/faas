@@ -356,7 +356,7 @@ func (r CreateExecutionRequest) Resolve(plan Plan) (ResolvedExecutionRequest, *P
 		}
 		seenInputs[file.Path] = true
 	}
-	limits, problem := resolveExecutionLimits(r.Limits, planLimits)
+	limits, problem := resolveExecutionLimits(r.Limits, planLimits.ForProfile(r.Profile))
 	if problem != nil {
 		return ResolvedExecutionRequest{}, problem
 	}

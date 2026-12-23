@@ -272,7 +272,7 @@ def files_contracts_verdict(host, root, exits):
                             "other runtimes/profiles and native production release qualification remain open"]}
 
 
-PYTHON_DATA_CASES = ("cold_boot_default_memory", "template_restores", "no_network", "payload_erasure_and_single_usage_entry")
+PYTHON_DATA_CASES = ("cold_boot_default_limits", "template_restores", "no_network", "payload_erasure_and_single_usage_entry")
 
 
 def python_data_verdict(host, root, exits):

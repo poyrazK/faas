@@ -26,7 +26,7 @@ def main(input, context):
 
 // TestSourcePythonDataMetal runs the python-data-v1 profile (ADR-383) on the
 // published profile image with this source's guest init: a cold boot at the
-// default memory, template restores and the closed network. It logs each run's
+// default limits, template restores and the closed network. It logs each run's
 // time and peak memory, which ADR-383 asks for before production.
 func TestSourcePythonDataMetal(t *testing.T) {
 	base := os.Getenv("FAAS_TEST_PYTHON_DATA_BASE")
@@ -81,8 +81,15 @@ func TestSourcePythonDataMetal(t *testing.T) {
 		}
 	}
 
-	t.Run("cold_boot_default_memory", func(t *testing.T) {
-		row := run(t, "data-cold-default", pythonDataSource, api.ExecutionMemoryDefaultMB, api.ExecutionStatusSucceeded)
+	t.Run("cold_boot_default_limits", func(t *testing.T) {
+		// No limits at all: the profile's own defaults must leave room for the
+		// imports, which alone outlast the standard defaults.
+		req := runRequest(pythonDataSource)
+		req.Runtime, req.Profile, req.Limits = api.ExecutionRuntimePython313, profile, nil
+		row := f.wait(t, f.submit(t, "data-cold-default", req).ID, api.ExecutionStatusSucceeded)
+		if row.Usage != nil {
+			t.Logf("default limits: wall_ms=%d cpu_ms=%d peak_mb=%d", row.Usage.WallTimeMS, row.Usage.CPUTimeMS, row.Usage.PeakMemoryMB)
+		}
 		f.requireWakeMethod(t, row.ID, "cold_boot")
 		requireTotals(t, row)
 	})

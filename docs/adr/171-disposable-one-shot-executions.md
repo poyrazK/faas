@@ -397,6 +397,9 @@ production never offered it.
 3. The deploy roles carry one switch each for the data profile, stored files,
    the five-minute class and dependency environments. All default off, and the
    role refuses combinations apid would not serve.
+4. A data run that sets no limits gets 15 s (10 s on Hobby, its maximum) and a full CPU. Importing NumPy and
+   pandas used about 2 s of CPU in the VM cohort, which on the standard
+   defaults (5 s, a quarter CPU) would end every such run in the import.
 
 **Unchanged.** ADR-383's gates before production: native residency, latency
 and peak memory measurements, `make test-metal` and `make leakcheck`. The
