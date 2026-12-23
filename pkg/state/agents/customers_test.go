@@ -408,7 +408,7 @@ func TestCustomerApprovals(t *testing.T) {
 	ctx := context.Background()
 	v := spec()
 	v.CapabilityPolicy = &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{
-		{Name: "web_fetch", Mode: api.AgentCapabilityApprove, Approver: api.AgentApproverCustomer}, {Name: "web_search", Mode: api.AgentCapabilityApprove}}}
+		{Name: "web_fetch", Mode: api.AgentCapabilityApprove, Approver: api.AgentApproverCustomer}, {Name: "gregale_sandbox", Mode: api.AgentCapabilityApprove}}}
 	if _, _, err := s.AddVersion(ctx, account, "triage", v, 5); err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestCustomerApprovals(t *testing.T) {
 		}
 		return id
 	}
-	mine, sellers := ask("web_fetch"), ask("web_search")
+	mine, sellers := ask("web_fetch"), ask("gregale_sandbox")
 	if list, err := s.CustomerApprovals(ctx, account, tenant, run.ID); err != nil || len(list) != 1 || list[0].ID != mine {
 		t.Fatalf("approvals = %+v, %v", list, err)
 	}
