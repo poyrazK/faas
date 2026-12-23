@@ -75,6 +75,13 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+type AgentContext struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	DeletedAt pgtype.Timestamptz
+}
+
 type AgentDelivery struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -454,6 +461,14 @@ type AgentRun struct {
 	InputUntrusted         bool
 }
 
+type AgentRunAiSpend struct {
+	RunID           pgtype.UUID
+	AccountID       pgtype.UUID
+	SpentMillicents int64
+	Calls           int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type AgentRunApproval struct {
 	ID               pgtype.UUID
 	RunID            pgtype.UUID
@@ -499,6 +514,24 @@ type AgentRunCapabilitySummary struct {
 	TaintSource  pgtype.Text
 }
 
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+}
+
+type AgentRunEvent struct {
+	RunID     pgtype.UUID
+	Seq       int64
+	Type      string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID
@@ -525,6 +558,15 @@ type AgentRunSandboxTaskCall struct {
 	CallID    string
 	Tool      string
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentRunTimeline struct {
+	RunID      pgtype.UUID
+	AccountID  pgtype.UUID
+	LastSeq    int64
+	Dropped    int64
+	FinishedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
 }
 
 type AgentRunUsage struct {
@@ -1587,6 +1629,29 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxWarmSnapshot struct {
+	CaptureID         string
+	SlotID            string
+	State             string
+	NodeID            pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	CpuPlatform       string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	ChangedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
 }
 
 type SandboxWorkflowStage struct {

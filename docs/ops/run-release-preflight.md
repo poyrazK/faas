@@ -125,6 +125,8 @@ evidence host's `virtualization` are relaxed; the summary must still pass
 functionally on KVM and match the source commit, every release pin, all
 required scenarios, the leak exits and the ledger counts, and the **target**
 node must still be bare metal. Beta or GA requires a plan without the policy.
+The code-runs beta does not use this preflight; its evidence is set by ADR-171
+amendment 10.
 
 Build that preview summary with `scripts/ci/run-native-summary.py` from the
 passing `native-recovery` cohort directory and the exact release files the

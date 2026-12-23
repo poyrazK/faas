@@ -43,6 +43,10 @@ export type PlatformTenantPlanResponse = {
    * Rank among the plans tenants may pick themselves; absent when the plan is not offered.
    */
   self_serve_rank?: number;
+  /**
+   * Feature keys the plan includes; null when it does not restrict features.
+   */
+  features?: any[] | null;
   created_at: string;
   updated_at: string;
 };

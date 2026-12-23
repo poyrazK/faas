@@ -96,12 +96,13 @@ func (s *Service) verifyUpgrade(token string, now time.Time) (upgradeClaims, err
 
 // UpgradeLink returns the hosted page link for the tenant, or "" when it
 // has no bigger plan to move to or monetization is not released
-// (ADR-20261219084814 §5). An unknown tenant is "".
-func (s *Service) UpgradeLink(ctx context.Context, accountID, tenantID string) (string, time.Time, error) {
+// (ADR-20261219084814 §5). With features, a bigger plan must include all of
+// them (ADR-20261221215854 §5). An unknown tenant is "".
+func (s *Service) UpgradeLink(ctx context.Context, accountID, tenantID string, features []string) (string, time.Time, error) {
 	if len(s.UpgradeKey) == 0 {
 		return "", time.Time{}, nil
 	}
-	ok, err := s.UpgradeAvailable(ctx, accountID, tenantID)
+	ok, err := s.UpgradeAvailable(ctx, accountID, tenantID, features)
 	if err != nil || !ok {
 		return "", time.Time{}, err
 	}

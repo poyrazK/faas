@@ -170,7 +170,7 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 	timeout := time.Duration(max(req.TimeoutS, 60)) * time.Second
 	began := time.Now()
 	id, _, err := d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
-		Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps}, nil, 100)
+		Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps}, nil, 100, 100)
 	if err != nil {
 		return res, fmt.Errorf("create run: %w", err)
 	}

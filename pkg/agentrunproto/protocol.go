@@ -121,6 +121,8 @@ const (
 	// the run's limits.
 	FailureCheckout         = "checkout"
 	FailureCheckoutTooLarge = "checkout_too_large"
+	// FailureContext: the context drives could not be mounted or overlaid.
+	FailureContext = "context"
 )
 
 var (
@@ -151,6 +153,9 @@ type Request struct {
 	// Checkout names the archive on the run's input drive, unpacked at
 	// /input/repo (ADR-20261027090010 §3). Absent: the run has no input drive.
 	Checkout *Checkout `json:"checkout,omitempty"`
+	// Context says the VM carries context drives, which guest-init overlays
+	// at the working directory (ADR-20261027090019 §3). Absent: none.
+	Context *Context `json:"context,omitempty"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -197,6 +202,9 @@ func (r Request) Validate() error {
 	}
 	if err := validateFiles(r.Files); err != nil {
 		return err
+	}
+	if r.Context != nil && r.Checkout != nil {
+		return fmt.Errorf("%w: a run takes a context or a checkout, not both", ErrInvalidRequest)
 	}
 	if r.Checkout != nil {
 		if err := r.Checkout.Validate(); err != nil {

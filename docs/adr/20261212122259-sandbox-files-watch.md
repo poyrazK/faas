@@ -51,6 +51,9 @@ and costs a call per poll.
    the session from freezing or pausing while it is open, and the session's
    running seconds are billed as usual. The timeout bound above is what
    stops a forgotten watch from holding a session awake.
+   *Amended by ADR-20261218140941 (slice 4):* a watch opened with
+   `passive=true` is not activity: vmmd neither counts it nor thaws or
+   resumes the session for it, and the session freezes and pauses under it.
 6. **Shims.** The TypeScript `watchDir(path, onEvent, {recursive, timeoutMs,
    onExit, signal})` resolves once the watch is ready and returns a handle
    whose `stop()` ends it. The Python `watch_dir(path, recursive=, timeout=)`
