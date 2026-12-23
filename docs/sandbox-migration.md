@@ -440,3 +440,19 @@ gregale sandbox egress policy clear    # each session's own rules decide again
 ```
 
 `set` replaces the whole policy; running sessions keep the one they started with.
+
+## Leave from a fixed address
+
+On a paid plan, a session can leave from a short, published list of addresses, so you can open a firewall to it (ADR-20261220090000):
+
+```sh
+gregale sandbox egress address list
+gregale sandbox session create --network web --static-egress shared
+```
+
+The API is `network.static_egress: "shared"` on `POST /v1/sandboxes`, and `GET /v1/sandbox-egress-addresses` returns the list.
+
+- **Allow every address.** A session leaves from any one of the shared addresses.
+- **Shared.** Other customers' sandboxes leave from the same addresses. Keep your own authentication in place; the address alone does not prove a request is yours.
+- **Network mode.** It needs `web` or `registries`, and it does not combine with an egress proxy.
+- **Free plan.** Not included; the create answers 403 `agent_limit`.
