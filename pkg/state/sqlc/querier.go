@@ -5724,6 +5724,12 @@ type Querier interface {
 	// first) and 'other' for branch captures, crash captures and in-flight live
 	// migrations, which reference captures outside the snapshots table. A warm
 	// sandbox snapshot is only in its node's cache, so it is 'live' until retired.
+	// A sandbox session's pause, fork or checkpoint capture is 'other', evicted
+	// before live deployments' snapshots. A consumed one is listed only while this
+	// node may still read it: a waiting fork restores it, a pause not yet uploaded
+	// is a delta against it, or it is the capture a running session came from,
+	// which its next pause may be a delta against. The rest (older delta bases,
+	// abandoned pauses) are needed in the shared store at most.
 	ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error)
 	// Approval policies whose only remaining approvals-capable channel is this
 	// one: deleting it would leave releases waiting for approval unannounced
