@@ -90,7 +90,13 @@ from .agent_connections_response import AgentConnectionsResponse
 from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResponse
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_human_answer_type_1 import AgentHumanAnswerType1
+from .agent_human_input import AgentHumanInput
+from .agent_human_input_fields_item import AgentHumanInputFieldsItem
+from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
+from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
+from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -165,6 +171,7 @@ from .analytics_release_review_request_kind import AnalyticsReleaseReviewRequest
 from .analytics_release_review_summary import AnalyticsReleaseReviewSummary
 from .analytics_release_review_summary_kind import AnalyticsReleaseReviewSummaryKind
 from .analytics_settings import AnalyticsSettings
+from .answer_agent_input_body import AnswerAgentInputBody
 from .api_consumer_list_response import APIConsumerListResponse
 from .api_consumer_member_webhook_payload import APIConsumerMemberWebhookPayload
 from .api_consumer_member_webhook_payload_role import APIConsumerMemberWebhookPayloadRole
@@ -2006,6 +2013,7 @@ from .list_account_workflow_readiness_follow_ups_impact_priority import (
 from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflowReadinessFollowUpsSort
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
+from .list_agent_inputs_response_200 import ListAgentInputsResponse200
 from .list_app_deployments_status import ListAppDeploymentsStatus
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_audit_events_response import ListAuditEventsResponse
@@ -5101,7 +5109,13 @@ __all__ = (
     "AgentConnectionsRevokeAllResponse",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentHumanAnswerType1",
+    "AgentHumanInput",
+    "AgentHumanInputFieldsItem",
+    "AgentHumanInputFieldsItemType",
+    "AgentHumanInputState",
     "AgentLimitValue",
+    "AgentMCPOAuthBinding",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -5176,6 +5190,7 @@ __all__ = (
     "AnalyticsReleaseReviewSummary",
     "AnalyticsReleaseReviewSummaryKind",
     "AnalyticsSettings",
+    "AnswerAgentInputBody",
     "APIConsumerListResponse",
     "APIConsumerMemberWebhookPayload",
     "APIConsumerMemberWebhookPayloadRole",
@@ -6969,6 +6984,7 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsSort",
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
+    "ListAgentInputsResponse200",
     "ListAppDeploymentsStatus",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAuditEventsResponse",

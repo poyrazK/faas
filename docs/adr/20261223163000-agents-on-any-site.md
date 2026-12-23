@@ -127,8 +127,8 @@ with the visitor's own sign-in and confirmation.
      `gregale ai traces` reads.
    - There is no `agent model` command: `agent.json` names the model, and
      running `agent create` again with a key flag replaces the key.
-   - The command is separate from the `agents` command, which belongs to an
-     internal capability.
+   - The command is separate from the `agents` command, which belongs to
+     hosted agents (internal when this was written, beta since #9234).
 3. **Free plan (built, switched off).** The gateway on Free for agents only
    (decision 5), with the developer's key. Limits (owner, 2026-12-23): 1 agent
    (Free's app limit), 1 AI integration, 1,000 model calls a day, 2 at the
