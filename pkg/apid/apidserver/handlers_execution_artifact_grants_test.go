@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
@@ -68,7 +67,7 @@ func TestExecutionArtifactGrantTransfersOnlyOneArtifactAcrossKeyFamilies(t *test
 	if err != nil || claim.ID != received.ID {
 		t.Fatalf("claim receiving run = %q, %v; want %q", claim.ID, err, received.ID)
 	}
-	payload, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	payload, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatalf("decode receiving run: %v", err)
 	}

@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
@@ -145,7 +145,7 @@ func TestObjectSignedURLE2EPG(t *testing.T) {
 	signedURLE2E(t, (*e.S()), (*e.Store()), (*e.Acct()), (*e.Key()), (*e.Pool()))
 }
 
-func newSignedURLTestGateway(t *testing.T, s *apidserver.Server, st state.Store, identity *age.X25519Identity) *s3gateway.Handler {
+func newSignedURLTestGateway(t *testing.T, s *apidserver.Server, st state.Store, identity *agekey.Identity) *s3gateway.Handler {
 	t.Helper()
 	h, err := s3gateway.New(s3gateway.Config{Registry: (*s.ObjectStorage()), Store: st.(s3gateway.Store), RequestMetrics: st.(state.ObjectStorageProviderUsageStore), SpoolDir: t.TempDir(), OpenSecret: func(blob []byte) (string, error) {
 		ns, plain, e := secretbox.OpenBytes(identity, blob)

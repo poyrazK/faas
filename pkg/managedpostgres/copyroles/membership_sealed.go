@@ -8,7 +8,7 @@ import (
 	"io"
 	"reflect"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -25,7 +25,7 @@ func (SealedMemberships) String() string            { return "sealed private Pos
 func (s SealedMemberships) GoString() string        { return s.String() }
 func (s SealedMemberships) ValidateMetadata() error { return Sealed(s).ValidateMetadata() }
 
-func SealMemberships(recipient *age.X25519Recipient, plan MembershipPlan) (SealedMemberships, error) {
+func SealMemberships(recipient *agekey.Recipient, plan MembershipPlan) (SealedMemberships, error) {
 	if recipient == nil {
 		return SealedMemberships{}, pgerrors.ErrInvalid
 	}
@@ -45,7 +45,7 @@ func SealMemberships(recipient *age.X25519Recipient, plan MembershipPlan) (Seale
 
 // Recover only with original source metadata, seed OIDs/time and recipient. A
 // changed membership catalogue or different role seed can never rebase this plan.
-func OpenMemberships(identities []*age.X25519Identity, source copyinventory.ExportPlan, seed Receipt, s SealedMemberships) (MembershipPlan, error) {
+func OpenMemberships(identities []*agekey.Identity, source copyinventory.ExportPlan, seed Receipt, s SealedMemberships) (MembershipPlan, error) {
 	if seed.validate() != nil {
 		return MembershipPlan{}, pgerrors.ErrConflict
 	}
@@ -63,14 +63,14 @@ func OpenMemberships(identities []*age.X25519Identity, source copyinventory.Expo
 // provider IO. The committed role plan supplies immutable input; the original
 // seed OIDs/time remain authenticated ciphertext. ApplyMemberships must still
 // authenticate that exact seed against the owned target journal before mutation.
-func RecoverMemberships(identities []*age.X25519Identity, source copyinventory.ExportPlan, roles Plan, s SealedMemberships) (MembershipPlan, error) {
+func RecoverMemberships(identities []*agekey.Identity, source copyinventory.ExportPlan, roles Plan, s SealedMemberships) (MembershipPlan, error) {
 	if err := s.ValidateMetadata(); err != nil {
 		return MembershipPlan{}, err
 	}
 	if roles.validate() != nil || !s.Scope.Equal(roles.body.Target.Scope) || s.InventoryFingerprint != roles.body.InventoryFingerprint || s.TargetFingerprint != roles.body.TargetFingerprint {
 		return MembershipPlan{}, pgerrors.ErrConflict
 	}
-	var matching []*age.X25519Identity
+	var matching []*agekey.Identity
 	for _, id := range identities {
 		if id != nil && id.Recipient().String() == s.KeyID {
 			matching = append(matching, id)

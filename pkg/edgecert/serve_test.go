@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/edgecert"
 )
@@ -29,7 +29,7 @@ type liveStore struct {
 func (s *liveStore) Live(context.Context, string) ([]edgecert.Stored, error) { return s.rows, s.err }
 
 // stored issues a certificate for names through the fake CA, sealed to id.
-func stored(t *testing.T, ca *fakeCA, names []string, id *age.X25519Identity, rowID int64) edgecert.Stored {
+func stored(t *testing.T, ca *fakeCA, names []string, id *agekey.Identity, rowID int64) edgecert.Stored {
 	t.Helper()
 	c, err := edgecert.Issue(t.Context(), ca, names, id.Recipient())
 	if err != nil {
@@ -40,7 +40,7 @@ func stored(t *testing.T, ca *fakeCA, names []string, id *age.X25519Identity, ro
 
 // newServed serves production certificates whose chains verify against
 // ca's root.
-func newServed(t *testing.T, ca *fakeCA, store edgecert.LiveStore, ids ...*age.X25519Identity) *edgecert.Served {
+func newServed(t *testing.T, ca *fakeCA, store edgecert.LiveStore, ids ...*agekey.Identity) *edgecert.Served {
 	t.Helper()
 	s, err := edgecert.NewServed(edgecert.CALetsEncrypt, ids, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -181,7 +181,7 @@ func TestNewServedNeedsAnIdentityAndAKnownCA(t *testing.T) {
 	if _, err := edgecert.NewServed(edgecert.CALetsEncrypt, nil, &liveStore{}, log); err == nil {
 		t.Fatal("no identity accepted")
 	}
-	if _, err := edgecert.NewServed("zerossl", []*age.X25519Identity{newIdentity(t)}, &liveStore{}, log); err == nil {
+	if _, err := edgecert.NewServed("zerossl", []*agekey.Identity{newIdentity(t)}, &liveStore{}, log); err == nil {
 		t.Fatal("an unknown CA accepted")
 	}
 }

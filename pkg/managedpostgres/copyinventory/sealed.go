@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -110,7 +110,7 @@ func (s Sealed) ValidateMetadata() error {
 	if len(s.Ciphertext) > api.PostgresCopyCiphertextMaxBytes {
 		return pgerrors.ErrQuotaExceeded
 	}
-	key, err := age.ParseX25519Recipient(s.KeyID)
+	key, err := agekey.ParseRecipient(s.KeyID)
 	if err != nil || key.String() != s.KeyID || len(s.Ciphertext) == 0 || !hexDigest(s.Fingerprint) || !hexDigest(s.CiphertextSHA256) {
 		return pgerrors.ErrInvalid
 	}
@@ -131,7 +131,7 @@ type privateEnvelope struct {
 
 // SealInventory binds the private key/config and payload to an exact frozen
 // scope. The caller must authenticate the SQL connection before Read.
-func SealInventory(recipient *age.X25519Recipient, scope Scope, cfg Config, inventory Inventory) (Sealed, error) {
+func SealInventory(recipient *agekey.Recipient, scope Scope, cfg Config, inventory Inventory) (Sealed, error) {
 	if recipient == nil || scope.Validate() != nil || !validConfig(cfg) {
 		return Sealed{}, pgerrors.ErrInvalid
 	}
@@ -163,7 +163,7 @@ func SealInventory(recipient *age.X25519Recipient, scope Scope, cfg Config, inve
 
 // OpenInventory recovers only committed private metadata, with current/previous
 // host identities. It neither reconnects to a source nor changes the data point.
-func OpenInventory(identities []*age.X25519Identity, expected Scope, sealed Sealed) (Inventory, error) {
+func OpenInventory(identities []*agekey.Identity, expected Scope, sealed Sealed) (Inventory, error) {
 	if expected.Validate() != nil {
 		return Inventory{}, pgerrors.ErrInvalid
 	}
@@ -173,7 +173,7 @@ func OpenInventory(identities []*age.X25519Identity, expected Scope, sealed Seal
 	if !expected.Equal(sealed.Scope) {
 		return Inventory{}, pgerrors.ErrConflict
 	}
-	var matching []*age.X25519Identity
+	var matching []*agekey.Identity
 	for _, identity := range identities {
 		if identity != nil && identity.Recipient().String() == sealed.KeyID {
 			matching = append(matching, identity)

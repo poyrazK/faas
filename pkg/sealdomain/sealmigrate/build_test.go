@@ -6,8 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -61,8 +60,8 @@ func (f *registryPasswords) ResealRegistryCredential(_ context.Context, c state.
 
 func TestMigrateBuild(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	password := func(ns string, to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	password := func(ns string, to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -84,7 +83,7 @@ func TestMigrateBuild(t *testing.T) {
 	} {
 		store.rows[c.Kind+"|"+c.ID] = c
 	}
-	report, err := sealmigrate.MigrateBuild(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateBuild(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +100,7 @@ func TestMigrateBuild(t *testing.T) {
 			t.Fatalf("%s still opens with the fleet identity", key)
 		}
 	}
-	again, err := sealmigrate.MigrateBuild(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateBuild(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +116,7 @@ func TestMigrateBuild_RequiresIdentities(t *testing.T) {
 	if _, err := sealmigrate.MigrateBuild(context.Background(), &registryPasswords{}, domain, nil); err == nil {
 		t.Fatal("migrating without legacy identities succeeded")
 	}
-	if _, err := sealmigrate.MigrateBuild(context.Background(), &registryPasswords{}, nil, []*age.X25519Identity{domain}); err == nil {
+	if _, err := sealmigrate.MigrateBuild(context.Background(), &registryPasswords{}, nil, []*agekey.Identity{domain}); err == nil {
 		t.Fatal("migrating without the domain identity succeeded")
 	}
 }
@@ -127,8 +126,8 @@ func TestMigrateBuild_RequiresIdentities(t *testing.T) {
 // the precondition for imaged dropping the fleet and host identities.
 func TestCheckBuild(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
-	password := func(to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	password := func(to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -151,7 +150,7 @@ func TestCheckBuild(t *testing.T) {
 		before[key] = c.Sealed
 	}
 	ctx := context.Background()
-	report, err := sealmigrate.CheckBuild(ctx, f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckBuild(ctx, f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +163,11 @@ func TestCheckBuild(t *testing.T) {
 			t.Fatalf("the check rewrote %s", key)
 		}
 	}
-	if _, err := sealmigrate.MigrateBuild(ctx, f, domain, []*age.X25519Identity{fleet}); err != nil {
+	if _, err := sealmigrate.MigrateBuild(ctx, f, domain, []*agekey.Identity{fleet}); err != nil {
 		t.Fatal(err)
 	}
 	f.captures = 0 // the capture expired
-	if report, err := sealmigrate.CheckBuild(ctx, f, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 || report.Current != 3 {
+	if report, err := sealmigrate.CheckBuild(ctx, f, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 || report.Current != 3 {
 		t.Fatalf("check after the re-seal = %+v, %v; want nothing left", report, err)
 	}
 }

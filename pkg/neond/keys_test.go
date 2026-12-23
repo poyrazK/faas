@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	neondpb "github.com/onebox-faas/faas/api/proto/onebox/faas/neond/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -206,7 +206,7 @@ func (n *keyedNeon) last() string {
 	return n.requests[len(n.requests)-1]
 }
 
-func newKeyedServer(t *testing.T) (*Server, *keyedNeon, *memKeys, *age.X25519Identity, *prometheus.Registry) {
+func newKeyedServer(t *testing.T) (*Server, *keyedNeon, *memKeys, *agekey.Identity, *prometheus.Registry) {
 	t.Helper()
 	neon := &keyedNeon{keys: map[string]string{}, projects: map[string]bool{}}
 	ts := httptest.NewServer(neon)
@@ -217,12 +217,12 @@ func newKeyedServer(t *testing.T) (*Server, *keyedNeon, *memKeys, *age.X25519Ide
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := &memKeys{rows: map[int64]keyRow{}}
-	if err := server.UseProjectKeys(ProjectKeys{Org: "org-1", Identities: []*age.X25519Identity{identity}, Store: store}); err != nil {
+	if err := server.UseProjectKeys(ProjectKeys{Org: "org-1", Identities: []*agekey.Identity{identity}, Store: store}); err != nil {
 		t.Fatal(err)
 	}
 	return server, neon, store, identity, reg
@@ -326,12 +326,12 @@ func TestUnstoredKeyIsRevoked(t *testing.T) {
 
 func TestUseProjectKeysValidates(t *testing.T) {
 	server, _, store, identity, _ := newKeyedServer(t)
-	ids := []*age.X25519Identity{identity}
+	ids := []*agekey.Identity{identity}
 	for _, keys := range []ProjectKeys{
 		{Identities: ids, Store: store},
 		{Org: "org/../x", Identities: ids, Store: store},
 		{Org: "org-1", Store: store},
-		{Org: "org-1", Identities: []*age.X25519Identity{nil}, Store: store},
+		{Org: "org-1", Identities: []*agekey.Identity{nil}, Store: store},
 		{Org: "org-1", Identities: ids},
 	} {
 		if err := server.UseProjectKeys(keys); err == nil {

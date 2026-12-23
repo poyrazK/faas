@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -19,13 +19,13 @@ func TestReleaseSecretRekeyMemory(t *testing.T) {
 
 func TestSecretRekeyFencesManagedOwnershipMemory(t *testing.T) {
 	store := NewMemStore()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	mustReleaseSecret(t, err)
 	cipher, err := secretbox.SealOne(id.Recipient(), "TOKEN", "managed-private", 4096)
 	mustReleaseSecret(t, err)
 	key := secretKey{AppID: "app", Scope: "production", Key: "TOKEN"}
 	store.secrets[key] = AppSecret{AccountID: "account", AppID: "app", Scope: "production", Key: "TOKEN", Kid: id.Recipient().String(), Ciphertext: cipher, ManagedCredentialRef: "original", ManagedCredentialGeneration: 1}
-	next, err := age.GenerateX25519Identity()
+	next, err := agekey.GenerateClassicIdentity()
 	mustReleaseSecret(t, err)
 	docs, err := store.ListSecretRekeyDocuments(t.Context(), next.Recipient().String(), "", 1)
 	mustReleaseSecret(t, err)
@@ -54,9 +54,9 @@ func testReleaseSecretRekey(t *testing.T, factory func(*testing.T) Store) {
 			mustReleaseSecret(t, err)
 			app, err := store.CreateApp(ctx, App{AccountID: account.ID, ProjectID: project.ID, Slug: "rekey-api", WorkloadName: "api", WorkloadClass: WorkloadClassHTTP, Manifest: AppManifest{RevisionPinTTLSeconds: 3600}})
 			mustReleaseSecret(t, err)
-			previous, err := age.GenerateX25519Identity()
+			previous, err := agekey.GenerateClassicIdentity()
 			mustReleaseSecret(t, err)
-			current, err := age.GenerateX25519Identity()
+			current, err := agekey.GenerateClassicIdentity()
 			mustReleaseSecret(t, err)
 			oldKid, newKid := previous.Recipient().String(), current.Recipient().String()
 			cipher, err := secretbox.SealOne(previous.Recipient(), "TOKEN", "baseline-private", 4096)
@@ -112,7 +112,7 @@ func testReleaseSecretRekey(t *testing.T, factory func(*testing.T) Store) {
 			}
 			transform := func(doc SecretRekeyDocument) json.RawMessage {
 				out, err := TransformSecretRekeyDocument(doc, func(e SecretRekeyEnvelope) (SecretRekeyEnvelope, error) {
-					values, err := secretbox.OpenMulti([]*age.X25519Identity{current, previous}, e.Ciphertext)
+					values, err := secretbox.OpenMulti([]*agekey.Identity{current, previous}, e.Ciphertext)
 					if err != nil {
 						return e, err
 					}

@@ -35,8 +35,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -57,7 +56,7 @@ import (
 // cmd/apid/handlers_secrets_rotate.go:117).
 func startHostedRecipient(t *testing.T) (recipientPath, identityPath string) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate test identity: %v", err)
 	}

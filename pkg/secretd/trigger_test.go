@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/triggerconfig"
 )
@@ -19,12 +19,12 @@ import (
 // granted peer.
 func TestOpenTriggerConfigByReference(t *testing.T) {
 	f := newFixture(t, 0)
-	delivery, err := age.GenerateX25519Identity()
+	delivery, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	plain := json.RawMessage(`{"brokers":["kafka:9092"],"topic":"orders","sasl":{"mechanism":"PLAIN","username":"u","password":"s3cret"}}`)
-	sealed, err := triggerconfig.Seal(api.TriggerKindKafka, plain, []*age.X25519Recipient{delivery.Recipient()})
+	sealed, err := triggerconfig.Seal(api.TriggerKindKafka, plain, []*agekey.Recipient{delivery.Recipient()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestOpenTriggerConfigByReference(t *testing.T) {
 	if _, code := open("app-a", "trig-1"); code != codes.FailedPrecondition {
 		t.Fatalf("without a delivery identity = %v, want FailedPrecondition", code)
 	}
-	f.server.WithDeliveryIdentities([]*age.X25519Identity{delivery})
+	f.server.WithDeliveryIdentities([]*agekey.Identity{delivery})
 	opened, code := open("app-a", "trig-1")
 	if code != codes.OK || !strings.Contains(string(opened), "s3cret") {
 		t.Fatalf("owner = %s, %v", opened, code)
