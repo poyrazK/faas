@@ -171,7 +171,8 @@ func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
 		if err := x.root.Symlink(filepath.FromSlash(h.Linkname), name); err != nil {
 			return fmt.Errorf("agent context sync: link %s: %w", p, err)
 		}
-		if target := path.Join(path.Dir(p), h.Linkname); !path.IsAbs(h.Linkname) && filepath.IsLocal(target) {
+		target := path.Join(path.Dir(p), h.Linkname) //nolint:gosec // G305: a name to look for in the archive, never opened.
+		if !path.IsAbs(h.Linkname) && filepath.IsLocal(target) {
 			x.links = append(x.links, target)
 		}
 		return nil
