@@ -19,15 +19,6 @@ WHERE d.app_id = sqlc.arg(app_id)::uuid
 SELECT EXISTS (SELECT 1 FROM project_environments
 WHERE project_id = sqlc.arg(project_id)::uuid AND slug NOT IN ('', 'default', 'production'))::boolean AS stages;
 
--- name: DeleteProjectCloneConfigurationOwnership :exec
--- The receipt restricts deleting its clone operation so cleanup can read it.
--- Callers hold the project lock and have checked that no clone is unfinished
--- and no stage is left, so nothing reads it again.
-DELETE FROM project_environment_clone_configuration_ownership ownership
-USING project_environment_clone_operations operation
-WHERE operation.id = ownership.operation_id
-  AND operation.account_id = sqlc.arg(account_id)::uuid AND operation.project_id = sqlc.arg(project_id)::uuid;
-
 -- name: DeleteOwnedProject :execrows
 DELETE FROM projects WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(project_id)::uuid;
 

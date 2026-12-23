@@ -15469,6 +15469,8 @@ type OutboundAiEvaluation struct {
 	CreatedAt               pgtype.Timestamptz
 	StartedAt               pgtype.Timestamptz
 	FinishedAt              pgtype.Timestamptz
+	Scheduled               bool
+	SamplesAfter            pgtype.Timestamptz
 }
 
 type OutboundAiEvaluationItem struct {
@@ -15483,6 +15485,26 @@ type OutboundAiEvaluationItem struct {
 	BaselineTtfbMs          pgtype.Int4
 	BaselineOutputText      string
 	CandidateOutputText     string
+}
+
+type OutboundAiEvaluationSchedule struct {
+	RouteID                pgtype.UUID
+	Position               int16
+	AccountID              pgtype.UUID
+	CandidateIntegrationID pgtype.UUID
+	CandidateModel         string
+	JudgeIntegrationID     pgtype.UUID
+	JudgeModel             string
+	SampleSize             int16
+	MaxLossRate            int16
+	EveryHours             int16
+	PausedReason           pgtype.Text
+	SkipReason             pgtype.Text
+	LastEvaluationID       pgtype.UUID
+	LastRunAt              pgtype.Timestamptz
+	NextRunAt              pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type OutboundAiLogExport struct {
@@ -21955,6 +21977,7 @@ type SandboxSession struct {
 	// ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
+	IdentityName             pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

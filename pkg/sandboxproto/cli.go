@@ -24,6 +24,11 @@ const (
 	CLIStatus      = "status"
 	CLIDeployments = "deployments"
 	CLILogs        = "logs"
+	// CLIIdentityToken mints an OIDC token for the session's identity
+	// (ADR-20261223213000).
+	CLIIdentityToken = "identity-token"
+	// CLIMaxAudienceBytes bounds its audience, so a request fits one line.
+	CLIMaxAudienceBytes = 512
 )
 
 // CLIRequest has no selectors for sessions, accounts, apps or deployments.
@@ -31,9 +36,20 @@ const (
 type CLIRequest struct {
 	Command string `json:"command"`
 	Limit   int    `json:"limit,omitempty"`
+	// Audience is who an identity token is for, on that command only.
+	Audience string `json:"audience,omitempty"`
 }
 
 func (r CLIRequest) Validate() error {
+	if r.Command == CLIIdentityToken {
+		if r.Limit != 0 || !validCLIAudience(r.Audience) {
+			return fmt.Errorf("give --audience: 1-%d printable ASCII characters without spaces", CLIMaxAudienceBytes)
+		}
+		return nil
+	}
+	if r.Audience != "" {
+		return fmt.Errorf("sandbox CLI command %q takes no audience", r.Command)
+	}
 	switch r.Command {
 	case CLIWhoami, CLIStatus:
 		if r.Limit == 0 {
@@ -49,9 +65,21 @@ func (r CLIRequest) Validate() error {
 	return fmt.Errorf("invalid limit for sandbox CLI command %q", r.Command)
 }
 
+func validCLIAudience(audience string) bool {
+	if audience == "" || len(audience) > CLIMaxAudienceBytes {
+		return false
+	}
+	for i := range len(audience) {
+		if audience[i] <= ' ' || audience[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
 	var req CLIRequest
-	line, err := bufio.NewReaderSize(r, 1024).ReadSlice('\n')
+	line, err := bufio.NewReaderSize(r, cliMaxRequestBytes).ReadSlice('\n')
 	if err != nil {
 		return req, err
 	}
@@ -66,7 +94,13 @@ func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
 	return req, req.Validate()
 }
 
+// cliMaxRequestBytes holds the longest audience with every byte escaped as
+// \u00XX, plus the rest of the request.
+const cliMaxRequestBytes = 6*CLIMaxAudienceBytes + 512
+
 type CLIReply struct {
+	// IdentityToken answers CLIIdentityToken.
+	IdentityToken *CLIIdentity    `json:"identity_token,omitempty"`
 	Error         string          `json:"error,omitempty"`
 	SandboxID     string          `json:"sandbox_id,omitempty"`
 	App           *CLIApp         `json:"app,omitempty"`
@@ -93,4 +127,10 @@ type CLILog struct {
 	Stream    string    `json:"stream"`
 	Line      string    `json:"line"`
 	WrittenAt time.Time `json:"written_at"`
+}
+
+// CLIIdentity is a minted OIDC token and its remaining life.
+type CLIIdentity struct {
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int64  `json:"expires_in"`
 }

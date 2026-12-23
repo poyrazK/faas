@@ -1290,6 +1290,7 @@ type SandboxSession struct {
 	PlacedNodeID                pgtype.Text
 	PlacedInstanceID            pgtype.Text
 	RequiresAppRead             bool
+	IdentityName                pgtype.Text
 	PinnedTemplateRootfsKey     pgtype.Text
 	PinnedRegistryRootfsKey     pgtype.Text
 	PinnedTemplateStartCmd      pgtype.Text

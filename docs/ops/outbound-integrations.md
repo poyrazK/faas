@@ -1907,10 +1907,13 @@ local development, CI or a notebook (ADR-1431).
 evaluates a route target against the route's first target before any user
 sees it (ADR-1431). It waits for the verdict; `gregale ai evaluate show
 <evaluation-id>` reads it again and `gregale ai evaluate list <route-id>` lists
-a route's evaluations.
+a route's evaluations. `--every 24h` (or `PUT
+/v1/outbound/ai-routes/{route}/evaluation-schedules/{target}`) repeats it on
+newly captured calls (ADR-20261223220000): outboundd starts the due runs, and
+`gregale ai evaluate schedules <route-id>` shows why one paused or was skipped.
 
 - **Samples:** the latest captured calls of the first target's integration
-  (default 20, at most 50):
+  (default 20, at most 200):
   - with a 2xx status and a whole capture;
   - OpenAI chat completions or Responses calls;
   - sent by apps or Runs, not by replays, moderation checks or evaluations.

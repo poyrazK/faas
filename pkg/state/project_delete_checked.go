@@ -2,19 +2,9 @@ package state
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
-
-// ErrProjectCloneRecordsRetained reports that a finished environment clone
-// still holds records of the managed data it copied, which block the delete.
-// Retrying does not help.
-var ErrProjectCloneRecordsRetained = fmt.Errorf("%w: environment clone records are retained", ErrConflict)
 
 // CheckedProjectDeleteStore serializes customer deletion with stage creation
 // and clone reservation. Raw DeleteProject remains for internal compensation.
@@ -73,27 +63,14 @@ func (s *PgStore) DeleteProjectIfNoStages(ctx context.Context, accountID, projec
 	if stages || clones > 0 {
 		return ErrConflict
 	}
-	if err := q.DeleteProjectCloneConfigurationOwnership(ctx, tx, sqlc.DeleteProjectCloneConfigurationOwnershipParams{
-		AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID),
-	}); err != nil {
-		return projectDeleteError(err)
-	}
 	deleted, err := q.DeleteOwnedProject(ctx, tx, sqlc.DeleteOwnedProjectParams{
 		AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID),
 	})
 	if err != nil {
-		return projectDeleteError(err)
+		return hostingParentDeleteError(err)
 	}
 	if deleted == 0 {
 		return ErrNotFound
 	}
 	return mapErr(tx.Commit(ctx))
-}
-
-func projectDeleteError(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23503" && strings.HasPrefix(pgErr.TableName, "project_environment_clone_") {
-		return ErrProjectCloneRecordsRetained
-	}
-	return hostingParentDeleteError(err)
 }

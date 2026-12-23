@@ -91,6 +91,11 @@ type fakeStore struct {
 	storage map[string][]agentstore.SandboxStorageHour
 	// usage is each session's measured usage record.
 	usage map[string]agentstore.SandboxUsage
+	// identities is the operator's identity switch (ADR-20261223213000).
+	identities bool
+	// usageReport is the last use-by-label read, and labelUses its answer.
+	usageReport usageReportCall
+	labelUses   agentstore.SandboxLabelUses
 	// recordings are browser recordings by session, and recordingSegs
 	// their stored segments by recording.
 	recordings    map[string]agentstore.BrowserRecording

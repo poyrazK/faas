@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -17,17 +18,18 @@ var _ AIEvaluationStore = (*PostgresBackend)(nil)
 // pending one with the route's two targets and the first target's latest
 // replayable captures (ADR-1431): the oldest of the accounts running the
 // fewest, so one account's queue of evaluations cannot hold every other
-// account's behind it. An evaluation whose target is gone fails without a
+// account's behind it, and scheduled ones after those someone waits for. An evaluation whose target is gone fails without a
 // claim.
 func (b *PostgresBackend) ClaimAIEvaluation(ctx context.Context) (AIEvaluationJob, bool, error) {
 	if _, err := b.pool.Exec(ctx, `
 		UPDATE outbound_ai_evaluations SET state = 'failed', error_code = 'outbound_ai_evaluation_interrupted', finished_at = now()
-		 WHERE state = 'running' AND started_at < now() - make_interval(mins => $1::int)`,
+		 WHERE state = 'running' AND started_at < now() - make_interval(mins => GREATEST($1::int, sample_size + 10))`,
 		api.OutboundAIEvaluationInterruptedAfterMinutes); err != nil {
 		return AIEvaluationJob{}, false, err
 	}
 	var id, accountID, routeID, judgeID uuid.UUID
 	var sampleSize int
+	var after, until *time.Time // a scheduled evaluation's captures
 	job := AIEvaluationJob{}
 	err := b.pool.QueryRow(ctx, `
 		UPDATE outbound_ai_evaluations evaluation SET state = 'running', started_at = now()
@@ -35,11 +37,12 @@ func (b *PostgresBackend) ClaimAIEvaluation(ctx context.Context) (AIEvaluationJo
 		                         WHERE pending.state = 'pending'
 		                         ORDER BY (SELECT count(*) FROM outbound_ai_evaluations running
 		                                    WHERE running.account_id = pending.account_id AND running.state = 'running'),
-		                                  pending.created_at
+		                                  pending.scheduled, pending.created_at
 		                         LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING evaluation.id, evaluation.account_id, evaluation.route_id, evaluation.position,
-		          evaluation.judge_integration_id, evaluation.judge_model, evaluation.sample_size, evaluation.max_loss_rate`).
-		Scan(&id, &accountID, &routeID, &job.Position, &judgeID, &job.JudgeModel, &sampleSize, &job.MaxLossRate)
+		          evaluation.judge_integration_id, evaluation.judge_model, evaluation.sample_size, evaluation.max_loss_rate,
+		          evaluation.samples_after, CASE WHEN evaluation.scheduled THEN evaluation.created_at END`).
+		Scan(&id, &accountID, &routeID, &job.Position, &judgeID, &job.JudgeModel, &sampleSize, &job.MaxLossRate, &after, &until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AIEvaluationJob{}, false, nil
 	}
@@ -74,16 +77,26 @@ func (b *PostgresBackend) ClaimAIEvaluation(ctx context.Context) (AIEvaluationJo
 		_, err := b.FinishAIEvaluation(ctx, job, nil, "outbound_ai_evaluation_target_unavailable")
 		return AIEvaluationJob{}, false, err
 	}
-	if job.Samples, err = b.aiEvaluationSamples(ctx, job.Baseline.IntegrationID, sampleSize); err != nil {
+	if job.Samples, err = b.aiEvaluationSamples(ctx, job.Baseline.IntegrationID, sampleSize, after, until); err != nil {
 		return AIEvaluationJob{}, false, err
 	}
 	return job, true, nil
 }
 
+// aiEvaluationCaptures selects the captured calls an evaluation can replay.
+const aiEvaluationCaptures = `FROM outbound_ai_request_log log
+		  JOIN outbound_ai_request_content content ON content.log_id = log.id
+		 WHERE log.status BETWEEN 200 AND 299
+		   AND log.caller NOT IN ('replay', 'moderation', 'evaluation', 'semantic_cache', 'sandbox_extract')
+		   AND NOT content.request_truncated AND NOT content.response_truncated
+		   AND (content.request_path LIKE '%/chat/completions' OR content.request_path LIKE '%/responses')`
+
 // aiEvaluationSamples reads an integration's latest captured calls that
 // can replay on any provider: 2xx, untruncated, OpenAI chat completions or
-// Responses, sent by an app rather than by the gateway itself.
-func (b *PostgresBackend) aiEvaluationSamples(ctx context.Context, integrationID string, limit int) ([]AIEvaluationSample, error) {
+// Responses, sent by an app rather than by the gateway itself. A scheduled
+// evaluation takes only those captured after its last run and before it was
+// started, so no call is judged twice.
+func (b *PostgresBackend) aiEvaluationSamples(ctx context.Context, integrationID string, limit int, after, until *time.Time) ([]AIEvaluationSample, error) {
 	id, err := uuid.Parse(integrationID)
 	if err != nil {
 		return nil, err
@@ -91,14 +104,11 @@ func (b *PostgresBackend) aiEvaluationSamples(ctx context.Context, integrationID
 	rows, err := b.pool.Query(ctx, `
 		SELECT log.id::text, log.model, content.request_path, content.request_body, content.response_body,
 		       COALESCE(content.response_content_type, ''), log.cost_millicents, log.ttfb_ms
-		  FROM outbound_ai_request_log log
-		  JOIN outbound_ai_request_content content ON content.log_id = log.id
-		 WHERE log.integration_id = $1 AND log.status BETWEEN 200 AND 299
-		   AND log.caller NOT IN ('replay', 'moderation', 'evaluation', 'semantic_cache', 'sandbox_extract')
-		   AND NOT content.request_truncated AND NOT content.response_truncated
-		   AND (content.request_path LIKE '%/chat/completions' OR content.request_path LIKE '%/responses')
+		  `+aiEvaluationCaptures+`
+		   AND log.integration_id = $1 AND ($3::timestamptz IS NULL OR log.created_at > $3)
+		   AND ($4::timestamptz IS NULL OR log.created_at <= $4)
 		 ORDER BY log.created_at DESC, log.id DESC
-		 LIMIT $2`, id, min(max(limit, 1), api.OutboundAIEvaluationSampleMax))
+		 LIMIT $2`, id, min(max(limit, 1), api.OutboundAIEvaluationSampleMax), after, until)
 	if err != nil {
 		return nil, err
 	}
