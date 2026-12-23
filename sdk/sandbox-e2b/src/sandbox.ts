@@ -744,7 +744,8 @@ export class Sandbox {
    * action throws its output. `fields` are the actions API's, in snake case:
    * url, ref, selector, text, submit, key, direction, values, wait_for,
    * wait_ms, paths, tab, max_chars, screenshot, full_page, dialog, button,
-   * click_count, to_ref, to_selector, checked (ADR-20261211201414). For
+   * click_count, to_ref, to_selector, checked (ADR-20261211201414), and
+   * request_help's reason (ADR-20261202083459 amendment 1). For
    * example `browserAct('click', { selector: '#row', click_count: 2 })` or
    * `browserAct('wait', { wait_for: 'network_idle' })`.
    */
