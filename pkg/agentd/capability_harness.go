@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -91,6 +92,6 @@ func wireCapabilities(env map[string]string, command []string, preset agentprese
 		return command
 	}
 	prepend, appendArgs := wiring.args(url)
-	out := prependArgs(command, prepend)
+	out := agentharness.PrependArgs(command, prepend)
 	return append(out[:len(out):len(out)], appendArgs...)
 }

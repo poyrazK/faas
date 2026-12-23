@@ -148,6 +148,9 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agen
 	if err := resolveSourceOperations(sourcePath, name, app.Slug, plan, m); err != nil {
 		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid operation schema", err.Error())
 	}
+	if err := resolveSourceAgents(sourcePath, name, m); err != nil {
+		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid agent", err.Error())
+	}
 	return m, nil
 }
 

@@ -35,6 +35,8 @@ type AgentRunSpec struct {
 	ContextSrcKey  string
 	ContextDepsKey string
 	ContextPkgKey  string
+	// ImageKey is the agent's own image, booted in place of LayerKey.
+	ImageKey string
 	// Snapshot is the preset snapshot to restore; vmmd cold-boots when it
 	// is nil, stale or fails (ADR-005).
 	Snapshot *AgentRunSnapshot
@@ -137,6 +139,7 @@ func (c *VMMClient) RunAgent(ctx context.Context, spec AgentRunSpec, run agentru
 		VcpuCount: int32(spec.VCPU), MemSizeMib: int32(spec.MemSizeMiB), CpuMillicores: int32(spec.CPUMillicores), Run: body,
 		Relay: relayToProto(spec.Relay), InputKey: spec.InputKey, Snapshot: snapshotToProto(spec.Snapshot),
 		ContextSrcKey: spec.ContextSrcKey, ContextDepsKey: spec.ContextDepsKey, ContextPkgKey: spec.ContextPkgKey,
+		ImageKey:              spec.ImageKey,
 		ModelWaitPauseAfterMs: int32(spec.ModelWaitPauseAfter / time.Millisecond), DeadlineSec: int32(spec.DeadlineSec),
 	}}}); err != nil {
 		return agentrunproto.Result{}, liftErr(err)
