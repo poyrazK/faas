@@ -117,6 +117,9 @@ func (h *Handler) startRun(ctx context.Context, grant CallbackToken, inv rapInvo
 		admission.Callback.ProviderCallID = *inv.CallID
 	}
 	run, existing, err := h.Store.AdmitRun(ctx, admission)
+	if err == nil {
+		noteMissionWork(ctx, run.ID)
+	}
 	if err != nil {
 		if problem := h.problem(caller.Account, "agent_run.create", err); problem.Status < http.StatusInternalServerError {
 			return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolRun, problem.Title, problem.Detail))
@@ -153,6 +156,9 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	}
 	if h.workerPools() != nil {
 		go h.runWorkerPools(ctx)
+	}
+	if h.handoffStore() != nil {
+		h.runA2AOutside(ctx)
 	}
 	ticker := time.NewTicker(runCallbackInterval)
 	defer ticker.Stop()
