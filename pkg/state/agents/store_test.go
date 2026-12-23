@@ -51,6 +51,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
 		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
 			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_plan_assignments (tenant_id uuid NOT NULL, plan_id uuid NOT NULL, effective_from timestamptz NOT NULL,
+			created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_spend_caps (platform_tenant_id uuid PRIMARY KEY, capped boolean NOT NULL DEFAULT false, month_start timestamptz);
+		CREATE TABLE platform_tenant_overdue_holds (platform_tenant_id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
@@ -262,7 +266,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
-	"20261223161804200_agent_offers.sql", "20261223161804300_platform_tenant_model_keys.sql"}
+	"20261223161804200_agent_offers.sql", "20261223161804300_platform_tenant_model_keys.sql", "20261223161804600_agent_customer_starts.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

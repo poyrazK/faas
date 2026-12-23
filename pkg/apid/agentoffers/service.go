@@ -7,6 +7,7 @@ package agentoffers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,7 @@ const (
 	offerDescriptionMax = 2000
 	waiverReasonMax     = 500
 	requestMaxBytes     = 16 << 10
+	offerMaxBytes       = requestMaxBytes + api.AgentOfferSchemaMaxBytes
 	chargePageDefault   = 50
 	chargePageMax       = 200
 )
@@ -39,12 +41,13 @@ type Store interface {
 	Offer(ctx context.Context, accountID, agentName string) (agentstore.Offer, error)
 	Offers(ctx context.Context, accountID string) ([]agentstore.Offer, error)
 	WithdrawOffer(ctx context.Context, accountID, agentName string) error
-	PutPlanAgent(ctx context.Context, accountID, planID, agentName string, included int64) error
+	PutPlanAgent(ctx context.Context, accountID, planID, agentName string, spec agentstore.PlanAgentSpec) error
 	DeletePlanAgent(ctx context.Context, accountID, planID, agentName string) error
 	PlanAgents(ctx context.Context, accountID, planID string) ([]agentstore.PlanAgent, error)
 	PutTenantModelKey(ctx context.Context, accountID, tenantID, provider string, sealed []byte) (agentstore.ModelKey, error)
 	TenantModelKeys(ctx context.Context, accountID, tenantID string) ([]agentstore.ModelKey, error)
 	DeleteTenantModelKey(ctx context.Context, accountID, tenantID, provider string) error
+	CustomerStore
 }
 
 var _ Store = (*agentstore.Store)(nil)
@@ -65,6 +68,12 @@ type Host interface {
 	// false it has written the problem.
 	SealCredential(w http.ResponseWriter, authorization string) ([]byte, bool)
 	Audit(ctx context.Context, event, accountID string, fields map[string]any)
+	// UpgradeLink is the page where the tenant moves to a bigger plan, or ""
+	// when there is none.
+	UpgradeLink(ctx context.Context, accountID, tenantID string) string
+	// ServeRunFile writes the contents of one of a run's output files, or
+	// the problem.
+	ServeRunFile(w http.ResponseWriter, r *http.Request, runID, name string, files []agentstore.OutputFile)
 }
 
 // Service serves the routes.
@@ -91,7 +100,7 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	var body api.AgentOfferRequest
-	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+	if !httpkit.DecodeJSONLimit(w, r, &body, offerMaxBytes) {
 		return
 	}
 	spec, prob := offerSpec(body)
@@ -141,6 +150,14 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 	default:
 		return spec, api.ErrValidation("model_key must be seller or customer")
 	}
+	schema, prob := offerSchema(body.InputSchema)
+	if prob != nil {
+		return spec, prob
+	}
+	if body.CustomerStart && schema == "" {
+		return spec, api.ErrValidation("customer_start needs an input_schema: it is all a customer can send to a run")
+	}
+	spec.InputSchema, spec.CustomerStart = schema, body.CustomerStart
 	return spec, nil
 }
 
@@ -222,7 +239,14 @@ func (s *Service) PutPlanAgent(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("included_runs_per_month must be 0 to %d", api.AgentPlanIncludedRunsMax)))
 		return
 	}
-	if err := store.PutPlanAgent(r.Context(), acct.ID, r.PathValue("plan_id"), r.PathValue("agent"), body.IncludedRunsPerMonth); err != nil {
+	for name, limit := range map[string]*int{"max_runs_per_day": body.MaxRunsPerDay, "max_concurrent": body.MaxConcurrent} {
+		if limit != nil && (*limit < 0 || *limit > api.AgentPlanStartLimitMax) {
+			api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("%s must be 0 to %d", name, api.AgentPlanStartLimitMax)))
+			return
+		}
+	}
+	spec := agentstore.PlanAgentSpec{IncludedRunsPerMonth: body.IncludedRunsPerMonth, MaxRunsPerDay: body.MaxRunsPerDay, MaxConcurrent: body.MaxConcurrent}
+	if err := store.PutPlanAgent(r.Context(), acct.ID, r.PathValue("plan_id"), r.PathValue("agent"), spec); err != nil {
 		s.fail(w, acct, "plan_agent.put", err)
 		return
 	}
@@ -262,7 +286,8 @@ func (s *Service) listPlanAgents(w http.ResponseWriter, r *http.Request, acct st
 	}
 	out := api.PlanAgentList{Items: make([]api.PlanAgent, 0, len(list))}
 	for _, a := range list {
-		out.Items = append(out.Items, api.PlanAgent{Agent: a.AgentName, IncludedRunsPerMonth: a.IncludedRunsPerMonth, UpdatedAt: a.UpdatedAt})
+		out.Items = append(out.Items, api.PlanAgent{Agent: a.AgentName, IncludedRunsPerMonth: a.IncludedRunsPerMonth,
+			MaxRunsPerDay: a.MaxRunsPerDay, MaxConcurrent: a.MaxConcurrent, UpdatedAt: a.UpdatedAt})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -378,6 +403,9 @@ func (s *Service) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentPlanNotFound, "Tenant plan not found", "the account has no such platform tenant plan")
 	case errors.Is(err, agentstore.ErrPresetNotOfferable):
 		return presetProblem()
+	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentDeliveryTargetMissing, "Customers cannot start this agent",
+			"the version delivers to a GitHub issue or pull request, which a customer cannot name; offer a version without a github_comment delivery")
 	case errors.Is(err, agentstore.ErrTenantCurrency):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Plan not in USD", "agent offers are priced in USD, so only a USD tenant plan can include runs")
 	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
@@ -408,10 +436,14 @@ func presetProblem() *api.Problem {
 func offerJSON(o agentstore.Offer) api.AgentOffer {
 	price := o.PriceMillicents
 	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
-		Pricing: api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &price}, ModelKey: o.ModelKey, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
+		Pricing: api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &price}, ModelKey: o.ModelKey,
+		CustomerStart: o.CustomerStart, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
 	if o.Version != 0 {
 		version := o.Version
 		out.Version = &version
+	}
+	if o.InputSchema != "" {
+		out.InputSchema = json.RawMessage(o.InputSchema)
 	}
 	return out
 }

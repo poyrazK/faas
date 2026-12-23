@@ -37,6 +37,11 @@ type OfferSpec struct {
 	// ModelKey is whose provider key a tenant's run uses: the seller's or
 	// the customer's own.
 	ModelKey string
+	// InputSchema is the JSON Schema a customer's inputs must match, as the
+	// seller wrote it; empty for none. CustomerStart lets customers whose
+	// plan lists the agent start runs, and needs a schema.
+	InputSchema   string
+	CustomerStart bool
 }
 
 // Offer is an agent's offer at its latest revision.
@@ -51,9 +56,17 @@ type Offer struct {
 
 // PlanAgent is how many runs of an agent a tenant plan includes.
 type PlanAgent struct {
-	AgentName            string
+	AgentName string
+	PlanAgentSpec
+	UpdatedAt time.Time
+}
+
+// PlanAgentSpec is what a tenant plan says of one agent. A nil start limit
+// leaves the platform's ceiling.
+type PlanAgentSpec struct {
 	IncludedRunsPerMonth int64
-	UpdatedAt            time.Time
+	MaxRunsPerDay        *int
+	MaxConcurrent        *int
 }
 
 // PutOffer offers an agent, or revises its offer. An offer equal to the
@@ -78,6 +91,9 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 				return err
 			}
 		}
+		if spec.CustomerStart && needsGitHubTarget(version) {
+			return ErrDeliveryTargetMissing
+		}
 		current, active, err := s.offer(ctx, tx, accountID, agent.ID)
 		if err != nil && !errors.Is(err, ErrOfferNotFound) {
 			return err
@@ -99,7 +115,8 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		}
 		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
 			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
-			PriceMillicents: spec.PriceMillicents, ModelKey: spec.ModelKey}); err != nil {
+			PriceMillicents: spec.PriceMillicents, ModelKey: spec.ModelKey,
+			InputSchema: []byte(spec.InputSchema), CustomerStart: spec.CustomerStart}); err != nil {
 			return fmt.Errorf("save agent offer revision: %w", err)
 		}
 		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
@@ -229,14 +246,15 @@ func (s *Store) checkOffer(ctx context.Context, tx pgx.Tx, a Admission, offer Of
 	return nil
 }
 
-// PutPlanAgent includes runs of an agent in a tenant plan.
-func (s *Store) PutPlanAgent(ctx context.Context, accountID, planID, agentName string, included int64) error {
+// PutPlanAgent lists an agent in a tenant plan: the runs it includes, and how
+// often a customer on the plan may start it.
+func (s *Store) PutPlanAgent(ctx context.Context, accountID, planID, agentName string, spec PlanAgentSpec) error {
 	return s.planAgent(ctx, accountID, planID, agentName, func(tx pgx.Tx, currency string, agent Agent) error {
 		if currency != api.BillingCurrency {
 			return ErrTenantCurrency
 		}
 		if err := s.q.PutTenantPlanAgent(ctx, tx, sqlc.PutTenantPlanAgentParams{PlanID: planID, AgentID: agent.ID, AccountID: accountID,
-			IncludedRunsPerMonth: included}); err != nil {
+			IncludedRunsPerMonth: spec.IncludedRunsPerMonth, MaxRunsPerDay: limitInt(spec.MaxRunsPerDay), MaxConcurrent: limitInt(spec.MaxConcurrent)}); err != nil {
 			return fmt.Errorf("save plan agent: %w", err)
 		}
 		return nil
@@ -268,7 +286,8 @@ func (s *Store) PlanAgents(ctx context.Context, accountID, planID string) ([]Pla
 	}
 	out := make([]PlanAgent, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, PlanAgent{AgentName: row.AgentName, IncludedRunsPerMonth: row.IncludedRunsPerMonth, UpdatedAt: row.UpdatedAt.Time})
+		out = append(out, PlanAgent{AgentName: row.AgentName, PlanAgentSpec: PlanAgentSpec{IncludedRunsPerMonth: row.IncludedRunsPerMonth,
+			MaxRunsPerDay: limitPtr(row.MaxRunsPerDay), MaxConcurrent: limitPtr(row.MaxConcurrent)}, UpdatedAt: row.UpdatedAt.Time})
 	}
 	return out, nil
 }
@@ -303,6 +322,7 @@ func (s *Store) planCurrency(ctx context.Context, db sqlc.DBTX, accountID, planI
 
 func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 	return Offer{OfferSpec: OfferSpec{Title: row.Title, Description: row.Description, Version: int(row.AgentVersion),
-		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, ModelKey: row.ModelKey},
+		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, ModelKey: row.ModelKey,
+		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart},
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
 }

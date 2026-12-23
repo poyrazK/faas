@@ -31,8 +31,13 @@ CREATE TABLE IF NOT EXISTS agent_offer_revisions (
     price_millicents bigint NOT NULL CHECK (price_millicents BETWEEN 0 AND 1000000000),
     -- Whose provider key a tenant's run calls models with (slice 3).
     model_key        text NOT NULL DEFAULT 'seller' CHECK (model_key IN ('seller', 'customer')),
+    -- What a customer may send when it starts a run itself (slice 4). json,
+    -- not jsonb: the order of its properties is the order a form shows them.
+    input_schema     json CHECK (json_typeof(input_schema) = 'object' AND octet_length(input_schema::text) <= 65536),
+    customer_start   boolean NOT NULL DEFAULT false,
     created_at       timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (agent_id, revision),
+    CONSTRAINT agent_offer_revisions_start_check CHECK (NOT customer_start OR input_schema IS NOT NULL),
     CONSTRAINT agent_offer_revisions_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES agent_versions(agent_id, version) ON DELETE CASCADE
 );
 
@@ -79,12 +84,16 @@ CREATE TABLE IF NOT EXISTS platform_tenant_statement_agent_runs (
 );
 CREATE INDEX IF NOT EXISTS platform_tenant_statement_agent_runs_run_idx ON platform_tenant_statement_agent_runs (run_id);
 
--- Agents a tenant plan includes runs of.
+-- The agents a tenant plan lists, and the runs it includes.
 CREATE TABLE IF NOT EXISTS platform_tenant_plan_agents (
     plan_id                 uuid NOT NULL REFERENCES platform_tenant_plans(id) ON DELETE CASCADE,
     agent_id                uuid NOT NULL,
     account_id              uuid NOT NULL,
     included_runs_per_month bigint NOT NULL DEFAULT 0 CHECK (included_runs_per_month BETWEEN 0 AND 1000000),
+    -- How often a customer on the plan may start the agent itself (slice 4);
+    -- null leaves the platform's ceilings.
+    max_runs_per_day        integer CHECK (max_runs_per_day >= 0),
+    max_concurrent          integer CHECK (max_concurrent >= 0),
     updated_at              timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (plan_id, agent_id),
     CONSTRAINT platform_tenant_plan_agents_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES agents(account_id, id) ON DELETE CASCADE

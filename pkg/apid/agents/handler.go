@@ -427,8 +427,13 @@ func (h *Handler) GetRunOutputFile(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	name := r.PathValue("name")
-	for _, f := range out.Files {
+	h.ServeRunFile(w, r, r.PathValue("id"), r.PathValue("name"), out.Files)
+}
+
+// ServeRunFile writes the contents of the run's output file of that name, or
+// the problem.
+func (h *Handler) ServeRunFile(w http.ResponseWriter, r *http.Request, runID, name string, files []agentstore.OutputFile) {
+	for _, f := range files {
 		if f.Name != name || f.Key == "" {
 			continue
 		}
@@ -438,7 +443,7 @@ func (h *Handler) GetRunOutputFile(w http.ResponseWriter, r *http.Request, acct 
 		}
 		body, err := h.Files.Get(r.Context(), f.Key)
 		if err != nil {
-			h.Log.Warn("agents: read output file", "run_id", r.PathValue("id"), "err", err)
+			h.Log.Warn("agents: read output file", "run_id", runID, "err", err)
 			api.WriteProblem(w, api.ErrCapacity("the output file could not be read"))
 			return
 		}

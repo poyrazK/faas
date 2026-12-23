@@ -159,7 +159,7 @@ func TestPlanAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, included := range []int64{10, 25} {
-		if err := s.PutPlanAgent(ctx, account, usd, "triage", included); err != nil {
+		if err := s.PutPlanAgent(ctx, account, usd, "triage", agents.PlanAgentSpec{IncludedRunsPerMonth: included}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,7 +175,7 @@ func TestPlanAgents(t *testing.T) {
 		"not an id":         {account, "gold", "triage", agents.ErrPlanNotFound},
 		"unknown agent":     {account, usd, "nobody", agents.ErrNotFound},
 	} {
-		if err := s.PutPlanAgent(ctx, tc.account, tc.plan, tc.agent, 1); !errors.Is(err, tc.want) {
+		if err := s.PutPlanAgent(ctx, tc.account, tc.plan, tc.agent, agents.PlanAgentSpec{IncludedRunsPerMonth: 1}); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}

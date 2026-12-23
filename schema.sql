@@ -40667,6 +40667,21 @@ COMMENT ON TABLE public.agent_contexts IS 'ADR-20261027090019 §1 declared agent
 
 
 --
+-- Name: agent_customer_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_settings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid,
+    starts_paused boolean DEFAULT false NOT NULL,
+    monthly_spend_millicents bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_settings_monthly_spend_millicents_check CHECK (((monthly_spend_millicents >= 0) AND (monthly_spend_millicents <= '1000000000000'::bigint)))
+);
+
+
+--
 -- Name: agent_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41810,12 +41825,16 @@ CREATE TABLE public.agent_offer_revisions (
     pricing_model text NOT NULL,
     price_millicents bigint NOT NULL,
     model_key text DEFAULT 'seller'::text NOT NULL,
+    input_schema json,
+    customer_start boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_offer_revisions_description_check CHECK ((char_length(description) <= 2000)),
+    CONSTRAINT agent_offer_revisions_input_schema_check CHECK (((json_typeof(input_schema) = 'object'::text) AND (octet_length((input_schema)::text) <= 65536))),
     CONSTRAINT agent_offer_revisions_model_key_check CHECK ((model_key = ANY (ARRAY['seller'::text, 'customer'::text]))),
     CONSTRAINT agent_offer_revisions_price_millicents_check CHECK (((price_millicents >= 0) AND (price_millicents <= 1000000000))),
     CONSTRAINT agent_offer_revisions_pricing_model_check CHECK ((pricing_model = 'per_run'::text)),
     CONSTRAINT agent_offer_revisions_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT agent_offer_revisions_start_check CHECK (((NOT customer_start) OR (input_schema IS NOT NULL))),
     CONSTRAINT agent_offer_revisions_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 120)))
 );
 
@@ -42475,6 +42494,7 @@ CREATE TABLE public.agent_runs (
     deadline_credit_max_sec integer DEFAULT 0 NOT NULL,
     input_untrusted boolean DEFAULT false NOT NULL,
     offer_revision integer,
+    customer_started boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -68937,7 +68957,7 @@ CREATE TABLE public.platform_tenant_access_tokens (
     CONSTRAINT platform_tenant_access_tokens_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT platform_tenant_access_tokens_name_check CHECK (((length(name) >= 1) AND (length(name) <= 64))),
     CONSTRAINT platform_tenant_access_tokens_prefix_check CHECK ((prefix ~ '^fp_tenant_[0-9a-f]{8}$'::text)),
-    CONSTRAINT platform_tenant_access_tokens_scopes_v4_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text, 'platform_tenant:agents:keys'::text])))
+    CONSTRAINT platform_tenant_access_tokens_scopes_v4_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text, 'platform_tenant:agents:keys'::text, 'platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text])))
 );
 
 
@@ -69265,8 +69285,12 @@ CREATE TABLE public.platform_tenant_plan_agents (
     agent_id uuid NOT NULL,
     account_id uuid NOT NULL,
     included_runs_per_month bigint DEFAULT 0 NOT NULL,
+    max_runs_per_day integer,
+    max_concurrent integer,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT platform_tenant_plan_agents_included_runs_per_month_check CHECK (((included_runs_per_month >= 0) AND (included_runs_per_month <= 1000000)))
+    CONSTRAINT platform_tenant_plan_agents_included_runs_per_month_check CHECK (((included_runs_per_month >= 0) AND (included_runs_per_month <= 1000000))),
+    CONSTRAINT platform_tenant_plan_agents_max_concurrent_check CHECK ((max_concurrent >= 0)),
+    CONSTRAINT platform_tenant_plan_agents_max_runs_per_day_check CHECK ((max_runs_per_day >= 0))
 );
 
 
@@ -84437,6 +84461,22 @@ ALTER TABLE ONLY public.agent_context_versions
 
 ALTER TABLE ONLY public.agent_contexts
     ADD CONSTRAINT agent_contexts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_customer_settings agent_customer_settings_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_key UNIQUE NULLS NOT DISTINCT (account_id, tenant_id);
+
+
+--
+-- Name: agent_customer_settings agent_customer_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_pkey PRIMARY KEY (id);
 
 
 --
@@ -104509,6 +104549,13 @@ CREATE INDEX agent_runs_live_idx ON public.agent_runs USING btree (account_id, s
 --
 
 CREATE INDEX agent_runs_queue_idx ON public.agent_runs USING btree (queued_at, id) WHERE (state = 'queued'::text);
+
+
+--
+-- Name: agent_runs_sold_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_sold_idx ON public.agent_runs USING btree (tenant_id, queued_at DESC, id DESC) WHERE (offer_revision IS NOT NULL);
 
 
 --
@@ -129630,6 +129677,22 @@ ALTER TABLE ONLY public.agent_context_versions
 
 ALTER TABLE ONLY public.agent_contexts
     ADD CONSTRAINT agent_contexts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_settings agent_customer_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_settings agent_customer_settings_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"time"
@@ -71,22 +72,28 @@ type AgentOfferRequest struct {
 	// ModelKey is seller (the default) or customer: whose provider key a
 	// tenant's run uses.
 	ModelKey string `json:"model_key,omitempty"`
+	// InputSchema is the JSON Schema of the inputs a customer sends, and
+	// CustomerStart lets customers whose plan lists the agent start runs.
+	InputSchema   json.RawMessage `json:"input_schema,omitempty"`
+	CustomerStart bool            `json:"customer_start,omitempty"`
 }
 
 // AgentOffer is an agent offered to the account's platform tenants. Every
 // change is a new revision; a run keeps the price of the revision it was
 // admitted under.
 type AgentOffer struct {
-	Agent       string              `json:"agent"`
-	Title       string              `json:"title"`
-	Description string              `json:"description,omitempty"`
-	Version     *int                `json:"version,omitempty"`
-	Pricing     AgentOfferPricing   `json:"pricing"`
-	ModelKey    string              `json:"model_key"`
-	Revision    int                 `json:"revision"`
-	CreatedAt   time.Time           `json:"created_at"`
-	RevisedAt   time.Time           `json:"revised_at"`
-	Warnings    []AgentOfferWarning `json:"warnings,omitempty"`
+	Agent         string              `json:"agent"`
+	Title         string              `json:"title"`
+	Description   string              `json:"description,omitempty"`
+	Version       *int                `json:"version,omitempty"`
+	Pricing       AgentOfferPricing   `json:"pricing"`
+	ModelKey      string              `json:"model_key"`
+	InputSchema   json.RawMessage     `json:"input_schema,omitempty"`
+	CustomerStart bool                `json:"customer_start"`
+	Revision      int                 `json:"revision"`
+	CreatedAt     time.Time           `json:"created_at"`
+	RevisedAt     time.Time           `json:"revised_at"`
+	Warnings      []AgentOfferWarning `json:"warnings,omitempty"`
 }
 
 type AgentOfferWarning struct {
@@ -102,13 +109,19 @@ type AgentOfferList struct {
 // PUT /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}.
 type PlanAgentRequest struct {
 	IncludedRunsPerMonth int64 `json:"included_runs_per_month"`
+	// MaxRunsPerDay and MaxConcurrent limit the runs one customer on the
+	// plan starts itself; absent leaves the platform's limits.
+	MaxRunsPerDay *int `json:"max_runs_per_day,omitempty"`
+	MaxConcurrent *int `json:"max_concurrent,omitempty"`
 }
 
-// PlanAgent is how many successful runs of an agent a tenant plan includes
-// in each UTC month.
+// PlanAgent is an agent a tenant plan lists: the successful runs it includes
+// in each UTC month, and how often a customer may start it.
 type PlanAgent struct {
 	Agent                string    `json:"agent"`
 	IncludedRunsPerMonth int64     `json:"included_runs_per_month"`
+	MaxRunsPerDay        *int      `json:"max_runs_per_day,omitempty"`
+	MaxConcurrent        *int      `json:"max_concurrent,omitempty"`
 	UpdatedAt            time.Time `json:"updated_at"`
 }
 

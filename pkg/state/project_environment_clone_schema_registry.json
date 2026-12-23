@@ -17982,6 +17982,8 @@
       "account_id",
       "agent_id",
       "included_runs_per_month",
+      "max_concurrent",
+      "max_runs_per_day",
       "plan_id",
       "updated_at"
     ],
@@ -25926,6 +25928,7 @@
       "checkout_commit",
       "checkout_installation_id",
       "checkout_repository",
+      "customer_started",
       "deadline_credit_max_sec",
       "dedupe_key",
       "exit_code",
@@ -25979,12 +25982,26 @@
       "agent_id",
       "agent_version",
       "created_at",
+      "customer_start",
       "description",
+      "input_schema",
       "model_key",
       "price_millicents",
       "pricing_model",
       "revision",
       "title"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_settings",
+    "columns": [
+      "account_id",
+      "id",
+      "monthly_spend_millicents",
+      "starts_paused",
+      "tenant_id",
+      "updated_at"
     ],
     "kind": "account_identity"
   },

@@ -73,6 +73,10 @@ func (f *fake) TenantsAllowed(http.ResponseWriter, state.Account) bool { return 
 func (f *fake) Audit(_ context.Context, event, _ string, fields map[string]any) {
 	f.audits = append(f.audits, fmt.Sprint(event, fields))
 }
+func (f *fake) UpgradeLink(context.Context, string, string) string { return "https://up.example" }
+func (f *fake) ServeRunFile(w http.ResponseWriter, _ *http.Request, runID, name string, _ []agentstore.OutputFile) {
+	_, _ = fmt.Fprint(w, runID, "/", name)
+}
 func (f *fake) TenantByPath(http.ResponseWriter, *http.Request, state.Account) (state.PlatformTenant, bool) {
 	return state.PlatformTenant{ID: "t"}, true
 }
@@ -91,17 +95,21 @@ func TestPutOffer(t *testing.T) {
 		body string
 		want string // part of the problem; empty for success
 	}{
-		"valid":         {`{"title":" Triage ","version":2,"pricing":{"model":"per_run","price_millicents":50000}}`, ""},
-		"free":          {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":0}}`, ""},
-		"no title":      {`{"title":" ","pricing":{"model":"per_run","price_millicents":1}}`, "title"},
-		"no price":      {`{"title":"Triage","pricing":{"model":"per_run"}}`, "price_millicents"},
-		"negative":      {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":-1}}`, "price_millicents"},
-		"too expensive": {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1000000001}}`, "price_millicents"},
-		"usage pricing": {`{"title":"Triage","pricing":{"model":"usage","price_millicents":1}}`, "pricing.model"},
-		"version zero":  {`{"title":"Triage","version":0,"pricing":{"model":"per_run","price_millicents":1}}`, "version"},
-		"customer key":  {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`, ""},
-		"other key":     {`{"title":"Triage","model_key":"mine","pricing":{"model":"per_run","price_millicents":1}}`, "model_key"},
-		"unknown field": {`{"title":"Triage","customer_start":true,"pricing":{"model":"per_run","price_millicents":1}}`, "customer_start"},
+		"valid":            {`{"title":" Triage ","version":2,"pricing":{"model":"per_run","price_millicents":50000}}`, ""},
+		"free":             {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":0}}`, ""},
+		"no title":         {`{"title":" ","pricing":{"model":"per_run","price_millicents":1}}`, "title"},
+		"no price":         {`{"title":"Triage","pricing":{"model":"per_run"}}`, "price_millicents"},
+		"negative":         {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":-1}}`, "price_millicents"},
+		"too expensive":    {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1000000001}}`, "price_millicents"},
+		"usage pricing":    {`{"title":"Triage","pricing":{"model":"usage","price_millicents":1}}`, "pricing.model"},
+		"version zero":     {`{"title":"Triage","version":0,"pricing":{"model":"per_run","price_millicents":1}}`, "version"},
+		"customer key":     {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`, ""},
+		"other key":        {`{"title":"Triage","model_key":"mine","pricing":{"model":"per_run","price_millicents":1}}`, "model_key"},
+		"schema":           {`{"title":"Triage","customer_start":true,"input_schema":{"type":"object"},"pricing":{"model":"per_run","price_millicents":1}}`, ""},
+		"start, no schema": {`{"title":"Triage","customer_start":true,"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
+		"schema of text":   {`{"title":"Triage","input_schema":{"type":"string"},"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
+		"remote schema":    {`{"title":"Triage","input_schema":{"type":"object","$ref":"https://example.com/s"},"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
+		"unknown field":    {`{"title":"Triage","prompt":"x","pricing":{"model":"per_run","price_millicents":1}}`, "prompt"},
 	} {
 		f := &fake{}
 		rec := call((&agentoffers.Service{Host: f}).PutOffer, "/", tc.body)

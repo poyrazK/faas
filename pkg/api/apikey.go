@@ -511,7 +511,23 @@ const (
 	// ScopePlatformTenantAgentKeysManage lets a tenant store and remove its
 	// own model provider keys for agents it buys (ADR-20261222164500 §5).
 	ScopePlatformTenantAgentKeysManage = "platform_tenant:agents:keys"
+	// The other agents scopes let a tenant see the agents its plan lists and
+	// its own runs, start and cancel runs, and decide the approvals the
+	// seller assigned to it (§8).
+	ScopePlatformTenantAgentsRead    = "platform_tenant:agents:read"
+	ScopePlatformTenantAgentsRun     = "platform_tenant:agents:run"
+	ScopePlatformTenantAgentsApprove = "platform_tenant:agents:approve"
 )
+
+// PlatformTenantAgentScope reports whether scope is one a tenant token may
+// carry for the agents the tenant buys.
+func PlatformTenantAgentScope(scope string) bool {
+	switch scope {
+	case ScopePlatformTenantAgentKeysManage, ScopePlatformTenantAgentsRead, ScopePlatformTenantAgentsRun, ScopePlatformTenantAgentsApprove:
+		return true
+	}
+	return false
+}
 
 // validScopes is the closed set of scope strings the API accepts. The
 // order is not significant — callers can pass scopes in any order.

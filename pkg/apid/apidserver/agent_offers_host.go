@@ -7,6 +7,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // agentOffersHost adapts *server to agentoffers.Host (ADR-982,
@@ -44,4 +45,19 @@ func (h agentOffersHost) Audit(ctx context.Context, event, accountID string, fie
 
 func (h agentOffersHost) SealCredential(w http.ResponseWriter, authorization string) ([]byte, bool) {
 	return sealOutboundCredential(w, authorization)
+}
+
+// UpgradeLink never fails a refusal: without a link the customer still
+// learns which limit it reached.
+func (h agentOffersHost) UpgradeLink(ctx context.Context, accountID, tenantID string) string {
+	link, _, err := h.s.tenantPlans.UpgradeLink(ctx, accountID, tenantID, nil)
+	if err != nil {
+		h.s.log.Warn("agent offers: upgrade link", "err", err)
+		return ""
+	}
+	return link
+}
+
+func (h agentOffersHost) ServeRunFile(w http.ResponseWriter, r *http.Request, runID, name string, files []agentstore.OutputFile) {
+	h.s.agentAPI.ServeRunFile(w, r, runID, name, files)
 }

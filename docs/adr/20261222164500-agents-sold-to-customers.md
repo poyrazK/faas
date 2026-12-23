@@ -1,7 +1,7 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
-- **Status:** accepted (owner, 2026-12-22); slices 1 to 3 built, see
-  Amendments 1 to 3
+- **Status:** accepted (owner, 2026-12-22); slices 1 to 4 built, see
+  Amendments 1 to 4
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -390,3 +390,61 @@ Slice 1 is useful alone: sellers see what each customer's runs cost.
   not built until Anthropic confirms in writing (question 3).
 - **Fixed from slice 2:** a stored workflow step whose agent the tenant cannot
   buy now fails with the reason. Before, it retried without end.
+
+## Amendment 4 (2026-12-23): slice 4 as built
+
+**Offers.** A revision also holds `input_schema`, a JSON Schema of at most
+32 KiB whose root is an object, and `customer_start`, which needs a schema.
+`customer_start` is refused for a version with a `github_comment` delivery: a
+customer cannot name the issue. A plan's agent gains optional
+`max_runs_per_day` and `max_concurrent`.
+
+**Settings.** `agent_customer_settings` holds the account's row and, per
+tenant, its own: `starts_paused` and `monthly_spend_millicents`. Starts are
+paused when either row says so. The tenant's spend limit beats the account's,
+which beats the default. Routes: `GET`, `PUT
+/v1/account/agent-customer-settings` and `GET`, `PUT
+/v1/account/platform-tenants/{id}/agent-settings`. To pause one agent, save its
+offer without `customer_start`.
+
+**Starts.**
+
+- `agent_runs.customer_started` marks them. The per-agent, daily, monthly and
+  share limits count only these runs; the seller's own runs for a tenant use
+  none of them up.
+- The monthly limit counts each unfinished run at its full price, also when
+  the plan may include it: which runs are included is known only when they
+  finish. A price of 0 is never refused by it.
+- `AgentCustomerStartSharePercent` applies to the account's concurrent, queued
+  and daily runs. agentd rechecks the concurrent share under the account lock
+  when it claims a run, and passes over customers' waiting runs to start the
+  seller's.
+- A tenant at its spend cap or with an overdue hold cannot start runs.
+- A customer's dedupe key is stored with the prefix `customer:`. Otherwise a
+  customer could take a key the seller's backend is about to use for it and
+  suppress that run.
+- When the account is at a limit the customer reads `agent_starts_busy`,
+  without the seller's limits. A fault only the seller can fix reads
+  `agent_unavailable` and is logged.
+
+**What a customer sees.**
+
+- Only runs admitted under an offer. A run the seller started for a tenant
+  with an agent it does not sell answers 404.
+- Inputs only of runs the customer started.
+- States `queued`, `running`, `succeeded`, `failed`, `timed_out`, `cancelled`.
+  A run whose only failure is a delivery to the seller's systems reads
+  `succeeded`, as its charge does.
+- The timeline holds state changes, cancel requests and the customer's own
+  approvals. It is read as pages; there is no event stream for customers.
+- `GET /agent-usage` and `GET /agent-runs/{id}/approvals` are added to §8's
+  routes. The approve scope reads approvals too.
+- **Deviation from §8:** an approval marked `customer` shows its customer the
+  tool's name and the argument summary. Nobody can approve a call they cannot
+  see. The seller opts in per tool, and `agent_run.approval_requested` carries
+  `approver` so the seller can tell who is asked.
+- The seller can still decide every approval. A customer cancels only the runs
+  it started.
+
+**Spend caps.** The check that skips an unchanged tenant now also looks for new
+agent charges and waivers.

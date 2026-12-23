@@ -14,7 +14,7 @@ ALTER TABLE platform_tenant_access_tokens DROP CONSTRAINT IF EXISTS platform_ten
 
 -- +goose Down
 SET lock_timeout = '5s';
--- v3 comes back NOT VALID: tokens with the agent keys scope may exist.
+-- v3 comes back NOT VALID: tokens with an agents scope may exist.
 -- +goose StatementBegin
 DO $$
 BEGIN

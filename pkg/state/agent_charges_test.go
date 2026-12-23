@@ -41,7 +41,7 @@ func TestPgAgentRunCharges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutPlanAgent(ctx, account.ID, plan.ID, "triage", 2); err != nil {
+	if err := store.PutPlanAgent(ctx, account.ID, plan.ID, "triage", agents.PlanAgentSpec{IncludedRunsPerMonth: 2}); err != nil {
 		t.Fatal(err)
 	}
 	card, err := s.CreatePlatformTenantRateCardVersion(ctx, state.PlatformTenantRateCardInput{AccountID: account.ID, TenantID: tenant.ID,
@@ -120,6 +120,19 @@ func TestPgAgentRunCharges(t *testing.T) {
 		BeforeRun: got[2].RunID, Limit: 2})
 	if err != nil || len(page) != 2 || page[0].RunID != got[3].RunID || page[1].RunID != got[4].RunID {
 		t.Fatalf("page after %s = %+v, %v", got[2].RunID, page, err)
+	}
+
+	// A spend cap's next check sees a new charge, and nothing without one.
+	changed := func(from, since time.Time) bool {
+		t.Helper()
+		got, err := s.PlatformTenantUsageChangedSince(ctx, account.ID, tenant.ID, from, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if hour := time.Hour; !changed(month, time.Now().Add(-hour)) || changed(month, time.Now().Add(hour)) || changed(month.AddDate(0, 3, 0), time.Now().Add(-hour)) {
+		t.Fatal("spend cap checks do not follow agent charges")
 	}
 
 	// The running run is charged, at its own revision's price, once it finishes.
