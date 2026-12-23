@@ -438,9 +438,9 @@ func TestPausedSandboxClosedWithoutAVM(t *testing.T) {
 }
 
 // adr: 20261207161113 §1, 20261223130000 §2 — a resume whose Docker or
-// private access did not start leaves the session paused with its workspace (never failed, which would delete the
-// volume), not retried on its own, and its outcome says why; a later resume
-// clears it.
+// private access did not start leaves the session paused with its workspace
+// (never failed, which would delete the volume), not retried on its own, and
+// its outcome says why; a later resume clears it.
 func TestSandboxResumeThatDidNotStartShowsWhy(t *testing.T) {
 	for _, tc := range []struct{ script, code, reason string }{
 		{"docker-refused", "docker_unavailable", "dockerd exited before it was ready"},

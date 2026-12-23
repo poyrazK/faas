@@ -118,7 +118,8 @@ on this node under that instance and its account is active.
 ### 4. Limits
 
 In `pkg/api/limits.go`: apps per session, sessions per group, and open private
-connections per session and per account on a node.
+connections per session, into one session from a node, and per account on a
+node.
 
 ### 5. Rollout
 
