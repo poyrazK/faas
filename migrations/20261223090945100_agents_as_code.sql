@@ -35,11 +35,6 @@ END
 $$;
 -- +goose StatementEnd
 
--- Two deploys of one agent serialize on the account's agent lock; the index
--- is the backstop. Internal capability: the table is empty on production.
-CREATE UNIQUE INDEX IF NOT EXISTS agent_versions_spec_digest_idx
-    ON agent_versions (agent_id, spec_digest) WHERE spec_digest IS NOT NULL;
-
 -- The agents an app has released in a scope: those of the deployment that
 -- serves, which during a rollout is still the one the rollout started from.
 -- +goose StatementBegin
@@ -95,7 +90,6 @@ DROP TRIGGER IF EXISTS deployments_agents_guard ON deployments;
 DROP FUNCTION IF EXISTS deployments_agents_guard();
 DROP FUNCTION IF EXISTS app_released_agents(uuid, text);
 ALTER TABLE deployments DROP COLUMN IF EXISTS agents;
-DROP INDEX IF EXISTS agent_versions_spec_digest_idx;
 ALTER TABLE agent_versions DROP CONSTRAINT IF EXISTS agent_versions_spec_digest_check;
 ALTER TABLE agent_versions DROP COLUMN IF EXISTS spec_digest;
 ALTER TABLE agents DROP COLUMN IF EXISTS app_id;
