@@ -2,3 +2,22 @@
 # ADR-171 amendment 1: POST /v1/executions (gregale run --runtime).
 [Service]
 Environment=FAAS_EXECUTION_API_ENABLED={{ (faas_code_runs_enabled | bool) | ternary('1', '0') }}
+{% if faas_code_runs_enabled | bool and faas_code_runs_python_data | bool %}
+# ADR-383: offer the python-data-v1 profile (NumPy, pandas).
+Environment=FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1
+{% endif %}
+{% if faas_code_runs_enabled | bool and faas_code_runs_files | bool %}
+# Stored input and output files, JSON Schema contracts (POST /v2/executions).
+Environment=FAAS_EXECUTION_V2_ENABLED=1
+{% if faas_code_runs_extended | bool %}
+# The five-minute execution class.
+Environment=FAAS_EXECUTION_EXTENDED_ENABLED=1
+{% endif %}
+{% if faas_code_runs_environments | bool %}
+# Dependency environments, and the installer image of each offered runtime.
+Environment=FAAS_EXECUTION_ENVIRONMENTS_ENABLED=1
+{% for runtime, ref in faas_code_runs_environment_bases | dictsort %}
+Environment=FAAS_EXECUTION_ENVIRONMENT_{{ runtime | upper }}_BASE_REF={{ ref }}
+{% endfor %}
+{% endif %}
+{% endif %}

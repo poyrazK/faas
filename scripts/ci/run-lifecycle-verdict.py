@@ -272,6 +272,23 @@ def files_contracts_verdict(host, root, exits):
                             "other runtimes/profiles and native production release qualification remain open"]}
 
 
+PYTHON_DATA_CASES = ("cold_boot_default_memory", "template_restores", "no_network", "payload_erasure_and_single_usage_entry")
+
+
+def python_data_verdict(host, root, exits):
+    validate_host(host)
+    if any(exits.get(name) != 0 for name in ("python_data", "leakcheck_before", "leakcheck_after")):
+        raise ValueError("python-data journey and both leakchecks must exit zero")
+    tests = coverage(root / "python-data.jsonl", SOURCE,
+        ["TestSourcePythonDataMetal"] + ["TestSourcePythonDataMetal/" + name for name in PYTHON_DATA_CASES])
+    return {"schema": "gregale.run-python-data-functional/v1", "cohort": "python-data", "functional_pass": True,
+            "bare_metal_host": host.get("virtualization") == "none", "runtime_release_eligibility": False,
+            "host": host, "tests": tests,
+            "limitations": ["published profile image with this source's guest init",
+                            "artifacts are pinned by the fixture; catalog resolution is covered by unit tests",
+                            "fixture scan is not runtime provenance or vulnerability evidence"]}
+
+
 def extended_environment_verdict(host, root, exits):
     validate_host(host)
     if any(exits.get(name) != 0 for name in ("extended_environments", "leakcheck_before", "leakcheck_after")):
@@ -423,7 +440,7 @@ def task_verdict(host, root, exits, cohort="tasks"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--cohort", choices=("controls", "tasks", "baseline", "warm-oom", "template-clones", "native-recovery", "files-contracts", "extended-environments", "system-environments", "report-agent-json", "report-agent-files", "report-agent-hosted", "report-agent-setup", "report-agent-recovery", "report-agent-background"), default="baseline")
+    parser.add_argument("--cohort", choices=("controls", "tasks", "baseline", "warm-oom", "template-clones", "native-recovery", "files-contracts", "python-data", "extended-environments", "system-environments", "report-agent-json", "report-agent-files", "report-agent-hosted", "report-agent-setup", "report-agent-recovery", "report-agent-background"), default="baseline")
     args = parser.parse_args()
     root = args.directory
     try:
@@ -440,6 +457,9 @@ def main():
         elif args.cohort == "extended-environments":
             result = extended_environment_verdict(host, root, exits)
             log_names = ("extended-environments.jsonl",)
+        elif args.cohort == "python-data":
+            result = python_data_verdict(host, root, exits)
+            log_names = ("python-data.jsonl",)
         elif args.cohort == "files-contracts":
             result = files_contracts_verdict(host, root, exits)
             log_names = ("files-contracts.jsonl",)

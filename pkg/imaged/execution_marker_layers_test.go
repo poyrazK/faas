@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/rootfs"
@@ -84,5 +85,14 @@ func TestExecutionMarkerLayersArePublishedOnceAndOptIn(t *testing.T) {
 
 	if got, err := hs.h.EnsureExecutionMarkerLayers(ctx, lookup); err != nil || len(got) != 0 {
 		t.Fatalf("second startup republished: %v, %v", got, err)
+	}
+
+	env[PythonDataBaseRefEnv] = "ghcr.io/poyrazk/execution-python-data-v1@sha256:" + strings.Repeat("a", 64)
+	const dataKey = "layers/run-python-data-v1.ext4"
+	if got, err := hs.h.EnsureExecutionMarkerLayers(ctx, lookup); err != nil || len(got) != 1 || got[0] != dataKey {
+		t.Fatalf("a node with the data base published %v, %v", got, err)
+	}
+	if builder.markers[dataKey] != pythonDataExecutionMarker {
+		t.Fatalf("data marker = %q", builder.markers[dataKey])
 	}
 }

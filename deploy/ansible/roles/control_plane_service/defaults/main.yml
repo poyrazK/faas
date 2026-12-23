@@ -36,6 +36,28 @@ faas_interactive_image_runs_enabled: true
 # release-mode template-clones evidence passes (ADR-171 am. 4,
 # docs/ops/run-release-preflight.md).
 faas_code_runs_enabled: false
+# Run extensions (docs/run-extensions.md), each off until its evidence passes.
+# They need faas_code_runs_enabled and stay behind the preview run-extensions
+# capability, except python_data, which any plan with code runs can request.
+#
+# python_data: offer NumPy and pandas (profile python-data-v1). Turn on only
+# after a converge has staged the base on every compute node
+# (compute_only_service's faas_code_runs_python_data_image); before that a
+# data run cannot start.
+faas_code_runs_python_data: false
+# files: stored input and output files and JSON Schema contracts (/v2).
+faas_code_runs_files: false
+# extended: the five-minute class. Needs files; such runs hold their node
+# memory up to ten times longer, so check node headroom first.
+faas_code_runs_extended: false
+# environments: customers' own locked packages. Needs files, and
+# compute_only_service's switch of the same name on every compute node first.
+# bases maps a runtime to its digest-pinned installer image
+# (images/execution-environment-*.Dockerfile), for example
+#   python313: registry/name@sha256:<64 hex>
+# A runtime without an entry takes no new environments.
+faas_code_runs_environments: false
+faas_code_runs_environment_bases: {}
 faas_dev_bridge_gateway_url: http://127.0.0.1:8080
 faas_dev_bridge_database_url: postgres:///faas?host=/run/postgresql&user=faas
 # Managed meterd configuration is enabled by the manifest-generated

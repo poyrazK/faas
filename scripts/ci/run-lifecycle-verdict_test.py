@@ -45,6 +45,14 @@ class CoverageTests(unittest.TestCase):
         self.write("files-contracts", gate.SOURCE, tests[:-1])
         with self.assertRaises(ValueError): gate.files_contracts_verdict(self.host, self.root, exits)
 
+    def test_python_data_journey_requires_all_cases(self):
+        tests = ["TestSourcePythonDataMetal"] + ["TestSourcePythonDataMetal/" + name for name in gate.PYTHON_DATA_CASES]
+        exits = {"python_data": 0, "leakcheck_before": 0, "leakcheck_after": 0}
+        self.write("python-data", gate.SOURCE, tests)
+        self.assertTrue(gate.python_data_verdict(self.host, self.root, exits)["functional_pass"])
+        self.write("python-data", gate.SOURCE, tests[:-1])
+        with self.assertRaises(ValueError): gate.python_data_verdict(self.host, self.root, exits)
+
     def test_extended_environment_journey_requires_all_cases(self):
         tests = ["TestSourceExtendedEnvironmentMetal"] + ["TestSourceExtendedEnvironmentMetal/" + name for name in gate.EXTENDED_ENVIRONMENT_CASES]
         exits = {"extended_environments": 0, "leakcheck_before": 0, "leakcheck_after": 0}

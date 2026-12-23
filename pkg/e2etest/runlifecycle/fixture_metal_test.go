@@ -338,6 +338,11 @@ func stageRunFile(t *testing.T, source, target string) string {
 
 func stageRunLayer(t *testing.T, path, skeleton string) {
 	t.Helper()
+	stageRunLayerProfile(t, path, skeleton, api.ExecutionProfileStandard)
+}
+
+func stageRunLayerProfile(t *testing.T, path, skeleton string, profile api.ExecutionProfile) {
+	t.Helper()
 	marker := filepath.Join(skeleton, "upper", "etc", "faas", "execution.json")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
@@ -352,7 +357,7 @@ func stageRunLayer(t *testing.T, path, skeleton string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(marker, []byte(`{"kind":"execution","version":1,"profile":"standard"}`), 0o644); err != nil {
+	if err := os.WriteFile(marker, []byte(`{"kind":"execution","version":1,"profile":"`+string(profile)+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, command := range [][]string{{"truncate", "-s", "64M", path}, {"mkfs.ext4", "-q", "-O", "^has_journal", "-d", skeleton, "-L", "run-layer", "-F", path}} {

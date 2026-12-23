@@ -204,6 +204,15 @@ the flags and reader gates in the native recovery cohort below. Catalogued
 retired templates remain retained until a separate
 release-retention policy authorizes deletion.
 
+## NumPy and pandas cohort
+
+Set `FAAS_RUN_LIFECYCLE_COHORT=python-data` and `FAAS_RUN_PYTHON_DATA_BASE` to
+an ext4 of the published `execution-python-data-v1` image. The runner replaces
+only its guest init with the source build. `TestSourcePythonDataMetal` cold
+boots the profile at the default Run memory, restores it from a template at
+512 MB, checks the closed network and settlement, and logs each Run's time and
+peak memory.
+
 ## Stored files and standalone contracts cohort
 
 Set `FAAS_RUN_LIFECYCLE_COHORT=files-contracts` with a fresh evidence directory.
