@@ -31,6 +31,7 @@ type SandboxWarmSnapshot struct {
 	CPUMillicores int
 	Network       string
 	Browser       bool
+	Docker        bool
 	// CPUPlatform is state.SnapshotCPUPlatform of the capturing node.
 	CPUPlatform       string
 	StorageKey        string
@@ -51,7 +52,7 @@ func (s *Store) SandboxWarmSnapshots(ctx context.Context, limit int) ([]SandboxW
 	for _, r := range rows {
 		out = append(out, SandboxWarmSnapshot{CaptureID: r.CaptureID, SlotID: r.SlotID, NodeID: r.NodeID, AccountID: r.AccountID,
 			BaseKey: r.BaseKey, DriveID: r.DriveID, DriveKey: r.DriveKey, VCPU: int(r.Vcpu), RAMMB: int(r.RamMb),
-			CPUMillicores: int(r.CpuMillicores), Network: r.Network, Browser: r.Browser, CPUPlatform: r.CpuPlatform,
+			CPUMillicores: int(r.CpuMillicores), Network: r.Network, Browser: r.Browser, Docker: r.Docker, CPUPlatform: r.CpuPlatform,
 			StorageKey: r.StorageKey, VMStateStorageKey: r.VmstateStorageKey, FCVersion: r.FcVersion, MemBytes: r.MemBytes,
 			LastUsedAt: r.LastUsedAt.Time})
 	}
@@ -73,7 +74,7 @@ func (s *Store) BeginSandboxWarmSnapshot(ctx context.Context, w SandboxWarmSnaps
 		began, err = s.q.BeginSandboxWarmSnapshot(ctx, tx, sqlc.BeginSandboxWarmSnapshotParams{
 			CaptureID: w.CaptureID, SlotID: w.SlotID, NodeID: w.NodeID, AccountID: w.AccountID, BaseKey: w.BaseKey, DriveID: w.DriveID,
 			DriveKey: w.DriveKey, Vcpu: int32(w.VCPU), RamMb: int32(w.RAMMB), CpuMillicores: int32(w.CPUMillicores), //nolint:gosec // G115: a session's machine shape.
-			Network: w.Network, Browser: w.Browser, CpuPlatform: w.CPUPlatform, StorageKey: w.StorageKey, VmstateStorageKey: w.VMStateStorageKey,
+			Network: w.Network, Browser: w.Browser, Docker: w.Docker, CpuPlatform: w.CPUPlatform, StorageKey: w.StorageKey, VmstateStorageKey: w.VMStateStorageKey,
 		})
 		return err
 	})
