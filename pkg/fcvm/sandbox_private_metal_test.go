@@ -32,6 +32,25 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+// guestFetch defines `fetch URL [BODY_BYTES]` in a guest shell: the agent base
+// has no curl. It prints the body, and exits 28 on a timeout as curl does.
+const guestFetch = `fetch() { python3 -c '
+import http.client, sys, urllib.parse
+u = urllib.parse.urlsplit(sys.argv[1])
+body = bytes(int(sys.argv[2])) if len(sys.argv) > 2 else None
+try:
+    c = http.client.HTTPConnection(u.netloc, timeout=20)
+    c.request("POST" if body else "GET", u.path or "/", body)
+    r = c.getresponse()
+    sys.stdout.write(r.read().decode())
+    sys.exit(0 if r.status == 200 else 22)
+except TimeoutError:
+    sys.exit(28)
+except (OSError, http.client.HTTPException):
+    sys.exit(7)
+' "$@"; }
+`
+
 func TestMetalSandboxPrivateCalls(t *testing.T) {
 	kernel := os.Getenv("FAAS_TEST_KERNEL")
 	base := os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
@@ -91,16 +110,16 @@ func TestMetalSandboxPrivateCalls(t *testing.T) {
 	begun := time.Now()
 	worker := wake(fcvm.SandboxWakeRequest{Instance: workerInstance, SandboxID: workerID, Network: api.SandboxNetworkNone,
 		PrivateDomains: []string{"billing.staging.internal", group},
-		ReadyCmd:       "curl -sf -m 5 http://billing.staging.internal/ready", ReadyTimeout: 20 * time.Second})
+		ReadyCmd:       guestFetch + "fetch http://billing.staging.internal/ready", ReadyTimeout: 20 * time.Second})
 	t.Logf("the worker was ready in %d ms", time.Since(begun).Milliseconds())
 
 	run := func(t *testing.T, script string) (string, int) {
 		t.Helper()
-		return fcvm.SandboxRootExecForTest(t, m, workerInstance, workerID, script)
+		return fcvm.SandboxRootExecForTest(t, m, workerInstance, workerID, guestFetch+script)
 	}
 	appCall := func(t *testing.T) {
 		t.Helper()
-		out, code := run(t, `curl -sS -m 10 http://billing.staging.internal/invoices?x=1 && echo && head -c 3000000 /dev/zero | curl -sS -m 20 --data-binary @- http://billing.staging.internal:10081/upload`)
+		out, code := run(t, `fetch http://billing.staging.internal/invoices && echo && fetch http://billing.staging.internal:10081/upload 3000000`)
 		if want := workerID + " billing-id /invoices 0\n" + workerID + " billing-id /upload 3000000"; code != 0 || strings.TrimSpace(out) != want {
 			t.Fatalf("app calls: exit %d %q, want %q", code, out, want)
 		}
@@ -137,10 +156,10 @@ python3 /tmp/peer.py`)
 		for name, script := range map[string]string{
 			"a name not given":        `getent hosts other.internal`,
 			"production not given":    `getent hosts billing.internal`,
-			"an app's other port":     `curl -s -m 10 http://billing.staging.internal:8080/`,
-			"a peer that is not here": `curl -s -m 10 http://nobody.sandbox.internal/`,
-			"a peer's closed port":    `curl -s -m 10 http://db.sandbox.internal:7001/`,
-			"an address without name": `curl -s -m 10 http://198.19.77.77/`,
+			"an app's other port":     `fetch http://billing.staging.internal:8080/`,
+			"a peer that is not here": `fetch http://nobody.sandbox.internal/`,
+			"a peer's closed port":    `fetch http://db.sandbox.internal:7001/`,
+			"an address without name": `fetch http://198.19.77.77/`,
 		} {
 			if out, code := run(t, script); code == 0 || code == 28 || out != "" {
 				t.Errorf("%s: exit %d %q, want a prompt failure", name, code, out)
