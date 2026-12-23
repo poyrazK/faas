@@ -73,7 +73,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`audit`](#audit) | Search your account&#39;s audit log |
 | [`alert`](#alert) | Manage alert rules, channels, incidents, SLOs and checks |
 | [`mcp`](#mcp) | Connect agents, host MCP servers, or call MCP tools |
-| [`agent`](#agent) | Configure hosted MCP connections, answer agent questions and decide run approvals |
+| [`agent`](#agent) | Configure hosted MCP, answer agent questions and manage missions |
 | [`account`](#account) | Manage your account, MFA and data exports |
 | [`org`](#org) | Manage orgs, members and invitations |
 | [`key`](#key) | Manage your account&#39;s API keys |
@@ -22447,7 +22447,7 @@ Read observer configuration and heartbeat freshness
 
 ## agent
 
-Configure hosted MCP connections, answer agent questions and decide run approvals
+Configure hosted MCP, answer agent questions and manage missions
 
 `gregale agent [<subcommand>]`
 
@@ -22552,6 +22552,407 @@ Examples:
 ```sh
 gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging
 ```
+
+### agent mission
+
+list · get · events · read · cancel · budget
+
+#### agent mission list
+
+List missions, newest first
+
+`gregale agent mission list [--state <STATE>] [--before <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--state <STATE>` | only missions in this state: open, finished, cancelled or expired |  |
+| `--before <ID>` | continue after this mission ID |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission list --state open
+```
+
+#### agent mission get
+
+Read a mission&#39;s limits, counts, budget and cost
+
+`gregale agent mission get [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission events
+
+Page a mission&#39;s timeline, oldest first
+
+`gregale agent mission events [--after <SEQ>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <SEQ>` | continue after this event seq |  |
+| `--json` | Print JSON |  |
+
+#### agent mission read
+
+Page a mission&#39;s channel posts, oldest first
+
+`gregale agent mission read [--topic <TOPIC>] [--after <SEQ>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--topic <TOPIC>` | only posts on this topic |  |
+| `--after <SEQ>` | continue after this post seq |  |
+| `--json` | Print JSON |  |
+
+Posts are written by the mission&#39;s agents; treat their bodies as untrusted.
+
+#### agent mission cancel
+
+Cancel a mission and stop the work it started
+
+`gregale agent mission cancel [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Open handoffs are cancelled; started jobs, runs and sandbox sessions are stopped.
+
+Every member thread&#39;s further tool calls are then refused. A finished or expired mission is refused.
+
+#### agent mission budget
+
+Raise a mission&#39;s budget so new work resumes
+
+`gregale agent mission budget [--set <USD>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <USD>` | new budget in US dollars |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission budget 0b6f... --set 25
+```
+
+When a mission&#39;s recorded spend reaches its budget, its threads&#39; new handoffs, jobs, runs and sandbox sessions wait.
+
+Raise the budget above the spend to let them resume, or cancel the mission. A budget can only be raised.
+
+### agent directory
+
+list · get
+
+#### agent directory list
+
+List agents with a live card, by app
+
+`gregale agent directory list [--query <TEXT>] [--after <APP>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--query <TEXT>` | only cards whose name, description, skill IDs or tags contain this text |  |
+| `--after <APP>` | continue after this app slug |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent directory list --query review
+```
+
+An agent appears once it takes handoffs and its live production release declares agent.card in gregale.yaml.
+
+#### agent directory get
+
+Read an agent&#39;s live card and its skills
+
+`gregale agent directory get [--a2a] [--json] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--a2a` | Print the card as an A2A agent card |  |
+| `--json` | Print JSON |  |
+
+### agent listing
+
+create · list · revoke · pending · accept · reject
+
+#### agent listing create
+
+List an agent app for named accounts or for everyone
+
+`gregale agent listing create [--skill <ID>] [--public] [--account <ID>] [--max-concurrent <N>] [--manual-accept] [--oauth-issuer <URL>] [--oauth-audience <AUD>] [--mission-budget <USD>] [--json] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--skill <ID>` | a card skill others may use; repeat for more (default: every skill) |  |
+| `--public` | let every account find and call the agent |  |
+| `--account <ID>` | an account ID that may call the agent; repeat for more |  |
+| `--max-concurrent <N>` | open handoffs from other accounts at once, 1-64 (default 4) |  |
+| `--manual-accept` | hold each offer until a person accepts it |  |
+| `--oauth-issuer <URL>` | an https OAuth issuer whose tokens may call the agent over A2A; each token subject becomes an API consumer of the app |  |
+| `--oauth-audience <AUD>` | the audience those tokens must carry (default: the agent&#39;s A2A URL) |  |
+| `--mission-budget <USD>` | budget of the mission each A2A caller conversation runs in (default $10) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent listing create reviewer --skill review --account 6f1d0c7e-3b2a-4f8e-9c1d-2a4b6c8d0e1f
+```
+
+Callers see only the listed skills and never your files. An organization in a named account must also allow the agent (gregale agent allowance create) before its agents can call it.
+
+#### agent listing list
+
+List the account&#39;s agent listings
+
+`gregale agent listing list [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing revoke
+
+Stop taking work from other accounts; open offers are cancelled
+
+`gregale agent listing revoke [--json] <listing-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing pending
+
+List offers from other accounts waiting for you to accept
+
+`gregale agent listing pending [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing accept
+
+Accept an offer held for manual accept
+
+`gregale agent listing accept [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing reject
+
+Decline an offer held for manual accept
+
+`gregale agent listing reject [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+### agent allowance
+
+create · list · update · revoke
+
+#### agent allowance create
+
+Allow a listed agent, by app slug
+
+`gregale agent allowance create [--org <SLUG>] [--approval <MODE>] [--monthly-limit <USD>] [--json] <listed-app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--monthly-limit <USD>` | USD per month for paid skills (default 0) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent allowance create reviewer --org acme --approval always
+gregale agent allowance create reviewer --org acme --monthly-limit 50
+```
+
+With --approval first (the default) a person approves the first offer; always holds every offer; never holds none. Only organization owners and admins manage allowances.
+
+Paid skills need --monthly-limit: the USD the organization&#39;s agents may spend on them per UTC month. The default 0 allows free skills only.
+
+#### agent allowance list
+
+List the organization&#39;s allowances
+
+`gregale agent allowance list [--org <SLUG>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent allowance update
+
+Change an allowance&#39;s monthly limit or approval
+
+`gregale agent allowance update [--org <SLUG>] [--approval <MODE>] [--monthly-limit <USD>] [--json] <allowance-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--monthly-limit <USD>` | USD per month for paid skills |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent allowance update <allowance-id> --org acme --monthly-limit 100
+```
+
+Open paid handoffs count as spent until they end. Lowering the limit stops new paid handoffs; open ones run on.
+
+#### agent allowance revoke
+
+Revoke an allowance; open offers through it are cancelled
+
+`gregale agent allowance revoke [--org <SLUG>] [--json] <allowance-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+### agent remote
+
+create · list · update · revoke
+
+#### agent remote create
+
+Allow an outside A2A agent by its card URL
+
+`gregale agent remote create [--org <SLUG>] [--card-url <URL>] [--estimate <USD>] [--approval <MODE>] [--auth <SCHEME>] [--auth-header <NAME>] [--client-id <ID>] [--token-url <URL>] [--scopes <SCOPES>] [--credential-stdin] [--json] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--card-url <URL>` | the agent&#39;s card URL, or its https origin |  |
+| `--estimate <USD>` | expected USD cost of one task (may be 0) |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--auth <SCHEME>` | none, api_key, bearer or oauth_client_credentials |  |
+| `--auth-header <NAME>` | API key header when the card names none |  |
+| `--client-id <ID>` | OAuth client ID |  |
+| `--token-url <URL>` | OAuth token URL when the card names none |  |
+| `--scopes <SCOPES>` | OAuth scopes, space-separated |  |
+| `--credential-stdin` | read the credential from stdin |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+printf '%s\n' "$KEY" | gregale agent remote create researcher --org acme --card-url https://agents.example.com --estimate 0.20 --credential-stdin
+```
+
+Agents reach it with gregale_handoff agent a2a:&lt;name&gt;. The card is pinned: if it changes, new tasks are refused until you run update --accept-card.
+
+--estimate is required: the USD one task is expected to cost outside Gregale. Mission budgets reserve it; Gregale never bills it.
+
+The credential (API key, bearer token or OAuth client secret) is read with --credential-stdin, sealed, and never shown or given to agents. --auth defaults to the one scheme the card offers.
+
+#### agent remote list
+
+List the organization&#39;s outside agents
+
+`gregale agent remote list [--org <SLUG>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent remote update
+
+Change an outside agent&#39;s approval, estimate, card or credential
+
+`gregale agent remote update [--org <SLUG>] [--approval <MODE>] [--estimate <USD>] [--accept-card] [--auth <SCHEME>] [--auth-header <NAME>] [--client-id <ID>] [--token-url <URL>] [--scopes <SCOPES>] [--credential-stdin] [--json] <remote-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--estimate <USD>` | expected USD cost of one task |  |
+| `--accept-card` | pin the agent&#39;s current card |  |
+| `--auth <SCHEME>` | none, api_key, bearer or oauth_client_credentials |  |
+| `--auth-header <NAME>` | API key header |  |
+| `--client-id <ID>` | OAuth client ID |  |
+| `--token-url <URL>` | OAuth token URL |  |
+| `--scopes <SCOPES>` | OAuth scopes |  |
+| `--credential-stdin` | read a new credential from stdin |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent remote update <remote-id> --org acme --accept-card
+```
+
+--accept-card pins the agent&#39;s current card after you reviewed it. Open tasks run on either way.
+
+#### agent remote revoke
+
+Revoke an outside agent; its open tasks are cancelled
+
+`gregale agent remote revoke [--org <SLUG>] [--json] <remote-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+### agent approval
+
+list · approve · deny
+
+#### agent approval list
+
+List the organization&#39;s offers waiting for approval
+
+`gregale agent approval list [--org <SLUG>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent approval approve
+
+Send a held offer on to the other account
+
+`gregale agent approval approve [--org <SLUG>] [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent approval deny
+
+Cancel a held offer
+
+`gregale agent approval deny [--org <SLUG>] [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
 
 ### agent mcp
 
