@@ -7008,6 +7008,7 @@ var cliCommands = []cliCommand{
 				Notes: []string{
 					"The run starts with the files of the directory that Git does not ignore, and Ctrl-C cancels it.",
 					"It uses the agent's real models and tools, costs what any run costs, and makes no deliveries unless --deliver is given.",
+					"With --local the agent runs in a Docker container on this machine and calls the model provider with OPENAI_API_KEY or ANTHROPIC_API_KEY. Gregale's tools, budgets and deliveries are not available there.",
 				},
 				Flags: []cliFlag{
 					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
@@ -7017,9 +7018,10 @@ var cliCommands = []cliCommand{
 					{Name: "no-files", Short: "start without working files", Bool: true},
 					{Name: "github", Short: "issue or pull request for github_comment deliveries", Value: "OWNER/REPO#NUMBER"},
 					{Name: "deliver", Short: "make the agent's deliveries", Bool: true},
+					{Name: "local", Short: "run in a container on this machine, with your own model key", Bool: true},
 					{Name: "json", Short: "Print the run and its outputs as JSON", Bool: true},
 				},
-				Examples: []string{"gregale agent dev pr-triage", "gregale agent dev pr-triage --input @event.json", "gregale agent dev pr-triage --github acme/shop#12 --deliver"}},
+				Examples: []string{"gregale agent dev pr-triage", "gregale agent dev pr-triage --input @event.json", "gregale agent dev pr-triage --github acme/shop#12 --deliver", "gregale agent dev pr-triage --local"}},
 			{Name: "test", Short: "Run an agent's test cases on Gregale without deploying it", Positionals: []string{"<name>"},
 				Notes: []string{
 					"Each case is a real run that costs what any run costs. It makes no deliveries and may use only the acting tools its allow_tools names.",

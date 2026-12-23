@@ -25,11 +25,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-const agentDevUsage = "usage: gregale agent dev <name> [--path DIR] [--app SLUG] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT | --no-files] [--github OWNER/REPO#NUMBER] [--deliver] [--json]"
+const agentDevUsage = "usage: gregale agent dev <name> [--path DIR] [--app SLUG] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT | --no-files] [--github OWNER/REPO#NUMBER] [--deliver] [--local] [--json]"
 
 type agentDevOptions struct {
 	name, dir, app, input, checkout, github string
-	noFiles, deliver                        bool
+	noFiles, deliver, local                 bool
 }
 
 // cmdAgentDev runs one agent of the local gregale.yaml on Gregale without
@@ -39,6 +39,9 @@ func cmdAgentDev(args []string) int {
 	if !ok {
 		PrintUsage(os.Stderr, agentDevUsage, "agents")
 		return 1
+	}
+	if o.local {
+		return cmdAgentDevLocal(o)
 	}
 	req, err := agentDevRequest(o)
 	if err != nil {
@@ -81,11 +84,13 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 	fs.StringVar(&o.github, "github", "", "issue or pull request for github_comment deliveries, as OWNER/REPO#NUMBER")
 	fs.BoolVar(&o.noFiles, "no-files", false, "start without working files")
 	fs.BoolVar(&o.deliver, "deliver", false, "make the agent's deliveries")
+	fs.BoolVar(&o.local, "local", false, "run in a container on this machine, with your own model key")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || fs.Arg(0) == "" || o.noFiles && o.checkout != "" {
 		return o, false
 	}
 	o.name = fs.Arg(0)
-	return o, true
+	// These need Gregale.
+	return o, !o.local || !o.deliver && o.app == "" && o.checkout == "" && o.github == ""
 }
 
 // agentDevRequest reads the manifest, the agent's prompt and the run's

@@ -14192,6 +14192,10 @@ const (
 	AgentRunDedupeKeyMaxLen = 200
 	// AgentHarnessArgsMax bounds a custom harness's argv.
 	AgentHarnessArgsMax = 64
+	// AgentImageDefaultRAMMB sizes the first run of an agent with an image of
+	// its own, before size history exists (ADR-20261027090010 §5); presets
+	// carry their own default.
+	AgentImageDefaultRAMMB = 1024
 	// AgentImageRefMaxBytes bounds a custom harness's image reference
 	// (agent_versions.harness_image).
 	AgentImageRefMaxBytes = 512
