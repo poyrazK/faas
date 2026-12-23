@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"math/big"
 	"net"
 	"net/http"
@@ -253,7 +254,7 @@ metrics_addr = %q
 [database_vms]
 jail_base = %q
 volume_root = %q
-kernel_path = "/srv/fc/kernel/1.7.0"
+kernel_path = %q
 base_dir = %q
 guest_init = %q
 parent_cgroup = %q
@@ -261,7 +262,7 @@ archive_socket = %q
 
 [database_vms.images]
 "17" = %q
-`, sock, metrics, filepath.Join(run, "j"), filepath.Join(run, "v"), bases, guestInit, cgroup, archiveSock, dbNodeImage))
+`, sock, metrics, filepath.Join(run, "j"), filepath.Join(run, "v"), dbvmtest.KernelPath(), bases, guestInit, cgroup, archiveSock, dbNodeImage))
 	startDbNodeProc(t, run, "vmmd", filepath.Join(bins, "vmmd"), nil, []string{"FAAS_VMMD_CONFIG=" + filepath.Join(run, "vmmd.toml"), "FAAS_VMMD_ROLE=database"})
 	// A fresh node builds its base before it serves.
 	deadline := time.Now().Add(10 * time.Minute)

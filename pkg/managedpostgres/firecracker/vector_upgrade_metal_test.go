@@ -25,22 +25,9 @@ func TestMetalManagedVectorUpgradeAndRestore(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
 	defer cancel()
-	digest, err := dbvm.FileDigest(guestInit)
-	if err != nil {
-		t.Fatal(err)
-	}
 	bases := make(map[int]string)
 	for _, major := range []int{vectorSourceMajor, 18, 17} {
-		image := dbvm.PostgresImages[major]
-		path := dbvm.BasePath(filepath.Join(workdir, "major-bases"), major, image, digest)
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			if err := dbvm.BuildBase(ctx, image, guestInit, path); err != nil {
-				t.Fatalf("build the PostgreSQL %d base: %v", major, err)
-			}
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		bases[major] = path
+		bases[major] = metalMajorBase(ctx, t, workdir, guestInit, major)
 	}
 
 	for _, targetMajor := range []int{18, 17} {
@@ -103,4 +90,36 @@ func TestMetalManagedVectorUpgradeAndRestore(t *testing.T) {
 			}
 		})
 	}
+}
+
+// metalVectorBase returns the metal work directory and the PostgreSQL 16 base
+// with managed pgvector.
+func metalVectorBase(t *testing.T) (workdir, base string) {
+	t.Helper()
+	workdir, guestInit := os.Getenv("FAAS_DBVM_WORKDIR"), os.Getenv("FAAS_GUEST_INIT")
+	if workdir == "" || guestInit == "" {
+		t.Skip("set FAAS_DBVM_WORKDIR and FAAS_GUEST_INIT to run the pgvector metal tests")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	return workdir, metalMajorBase(ctx, t, workdir, guestInit, vectorSourceMajor)
+}
+
+// metalMajorBase builds major's qualified base once per work directory.
+func metalMajorBase(ctx context.Context, t *testing.T, workdir, guestInit string, major int) string {
+	t.Helper()
+	digest, err := dbvm.FileDigest(guestInit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := dbvm.PostgresImages[major]
+	path := dbvm.BasePath(filepath.Join(workdir, "major-bases"), major, image, digest)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if err := dbvm.BuildBase(ctx, image, guestInit, path); err != nil {
+			t.Fatalf("build the PostgreSQL %d base: %v", major, err)
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

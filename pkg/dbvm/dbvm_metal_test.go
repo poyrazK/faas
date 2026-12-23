@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"io"
 	"net"
 	"os"
@@ -50,9 +51,9 @@ func loadMetalEnv(t *testing.T) metalEnv {
 	}
 	env := metalEnv{
 		workdir:     workdir,
-		kernel:      envOr("FAAS_DBVM_KERNEL", "/srv/fc/kernel/1.7.0"),
+		kernel:      dbvmtest.KernelPath(),
 		base:        filepath.Join(workdir, "base-postgres-17.ext4"),
-		firecracker: envOr("FAAS_FIRECRACKER", "firecracker"),
+		firecracker: dbvmtest.FirecrackerPath(),
 	}
 	if _, err := os.Stat(env.base); errors.Is(err, os.ErrNotExist) {
 		buildMetalBase(t, envOr("FAAS_DBVM_BASE_REF", defaultBaseRef), guestInit, env.base)

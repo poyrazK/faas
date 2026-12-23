@@ -9,6 +9,7 @@ package dbvm
 import (
 	"context"
 	"encoding/hex"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,7 +46,7 @@ func TestMetalSpareAdoption(t *testing.T) {
 	leases := &fakeLeaser{}
 	rt, err := NewRuntime(RuntimeConfig{
 		JailBase: filepath.Join(workdir, "spjail"), VolumeRoot: filepath.Join(workdir, "sparevolumes"),
-		KernelPath: envOr("FAAS_DBVM_KERNEL", "/srv/fc/kernel/1.7.0"), Bases: map[int]string{17: base}, ParentCgroup: parent,
+		KernelPath: dbvmtest.KernelPath(), Bases: map[int]string{17: base}, ParentCgroup: parent,
 		JailerBin: envOr("FAAS_JAILER", "jailer"), FirecrackerBin: envOr("FAAS_FIRECRACKER", "firecracker"), Leases: leases,
 		Spares: map[SpareShape]int{shape: 1},
 	})

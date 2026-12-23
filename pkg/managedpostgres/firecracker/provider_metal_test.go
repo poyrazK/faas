@@ -15,6 +15,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"math/big"
 	"net"
 	"net/netip"
@@ -359,8 +360,8 @@ func newMetalStackWith(t *testing.T, workdir string, bases map[int]string, confi
 	}()
 	runtime := dbvm.RuntimeConfig{
 		JailBase: filepath.Join(workdir, "djail"), VolumeRoot: filepath.Join(workdir, "drivervolumes"),
-		KernelPath: "/srv/fc/kernel/1.7.0", Bases: bases, ParentCgroup: parent,
-		JailerBin: "/usr/local/bin/jailer", FirecrackerBin: "/usr/local/bin/firecracker", Leases: &driverLeaser{},
+		KernelPath: dbvmtest.KernelPath(), Bases: bases, ParentCgroup: parent,
+		JailerBin: dbvmtest.JailerPath(), FirecrackerBin: dbvmtest.FirecrackerPath(), Leases: &driverLeaser{},
 		ArchiveSocket: archiveSock,
 	}
 	for _, option := range configure {

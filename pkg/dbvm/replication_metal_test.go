@@ -12,14 +12,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/dbguest"
 	"github.com/onebox-faas/faas/pkg/fcvm"
@@ -142,10 +141,8 @@ func TestMetalStandbyReplicationAndFailover(t *testing.T) {
 		t.Fatalf("standby never caught up: %v", err)
 	}
 	seed := time.Since(seedStarted)
-	if err := connectAttempt(ctx, standby, id, password); err == nil {
-		t.Fatal("a standby served a client session")
-	}
 	toSync := awaitSynchronous(ctx, t, primary, id)
+	requireReadOnlyStandby(ctx, t, standby, id, password)
 	if _, err := conn.Exec(ctx, "insert into rows values ('sync-1')"); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +189,10 @@ func TestMetalStandbyReplicationAndFailover(t *testing.T) {
 	}
 	_ = conn.Close(ctx)
 
-	// The primary's node dies: no clean shutdown, nothing more shipped.
+	// The primary's node dies: no clean shutdown, nothing more shipped. A
+	// session the standby was serving must not carry over to a writable
+	// primary.
+	reader := connectRuntime(ctx, t, standby, id, password)
 	killVM(t, primary, id)
 	promoteStarted := time.Now()
 	resp, err := standby.Control(ctx, id, dbguest.Request{Op: dbguest.OpPromote})
@@ -200,6 +200,9 @@ func TestMetalStandbyReplicationAndFailover(t *testing.T) {
 		t.Fatalf("promote: %+v %v", resp, err)
 	}
 	promote := time.Since(promoteStarted)
+	if _, err := reader.Exec(ctx, "select 1"); err == nil {
+		t.Fatal("a standby's read session survived its promotion")
+	}
 	conn = connectRuntime(ctx, t, standby, id, password)
 	var count int
 	var last, walFile string
@@ -226,21 +229,28 @@ func TestMetalStandbyReplicationAndFailover(t *testing.T) {
 		seed.Round(time.Millisecond), toSync.Round(time.Millisecond), resume.Round(time.Millisecond), promote.Round(time.Millisecond))
 }
 
-// connectAttempt reports the error of a session to a VM, nil if it
-// connected.
-func connectAttempt(ctx context.Context, rt *Runtime, id, password string) error {
-	cfg, err := pgx.ParseConfig("host=dbvm user=app dbname=app sslmode=disable connect_timeout=5 password=" + password)
-	if err != nil {
-		return err
+// requireReadOnlyStandby proves the standby serves the database's reads and
+// refuses a write even from a session that turned read-only mode off.
+func requireReadOnlyStandby(ctx context.Context, t *testing.T, rt *Runtime, id, password string) {
+	t.Helper()
+	conn := connectRuntime(ctx, t, rt, id, password)
+	defer func() { _ = conn.Close(ctx) }()
+	var recovering bool
+	var count int
+	if err := conn.QueryRow(ctx, "select pg_is_in_recovery(), count(*) from rows").Scan(&recovering, &count); err != nil {
+		t.Fatalf("read on the standby: %v", err)
 	}
-	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
-	cfg.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) { return rt.Dial(ctx, id) }
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		return err
+	if !recovering || count != 20000 {
+		t.Fatalf("standby read: in recovery %v, %d rows; want a standby holding 20000", recovering, count)
 	}
-	_ = conn.Close(ctx)
-	return nil
+	if _, err := conn.Exec(ctx, "set default_transaction_read_only = off"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := conn.Exec(ctx, "insert into rows values ('on-the-standby')")
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "25006" {
+		t.Fatalf("write on the standby = %v, want SQLSTATE 25006", err)
+	}
 }
 
 // killVM ends a VM the way a lost node does: its Firecracker is killed,

@@ -2405,3 +2405,39 @@ locked every database on the node out. pgproxyd now:
 Clients outside the trusted networks still share the handshake caps, so a
 large botnet can still crowd them out; that is the residual risk until a
 SYN-proxy or per-network caps are in front of the listener.
+
+## Amendment: the database's clock and the metal lane (2026-12-23)
+
+**Clock.** A database VM has no network, so no NTP, and nothing set its clock
+after boot. On the metal test host it started 176 ms behind its host and
+drifted about 2.5 ppm (0.2 s a day). PostgreSQL stamps commits with that
+clock, and a restore names a point in real time. A restore through the
+scheduler therefore kept a row committed after its target, on every major.
+The restore drill could not see it: its mark and its target both come from
+the guest's clock.
+
+- guest-init now reads the host's clock through KVM's PTP device
+  (`ptp_kvm`, built into the guest kernels). It needs no network and no host
+  protocol, and it works before any control op arrives.
+- It sets the clock once before PostgreSQL starts, and compares again every
+  30 s. A running database's time never goes backwards: small offsets and
+  any lead are slewed, and only a lag over 500 ms is stepped over.
+- A host without the device logs a warning and serves as before.
+- On metal the offset is 13 us after boot and 67 us 40 s later
+  (`TestMetalDatabaseClockFollowsTheHost`).
+- A running database gets this at its next start on the new base (see
+  "Rolling stale VMs"). Commits made before that keep the times they have.
+
+**Metal lane.** `make test-database-metal` runs the database suites on real
+VMs: runtime, RPCs, scheduler, proxy, driver with provider qualification,
+vmmd in database mode, and the API end to end. (pgproxyd's systemd test stays
+out: it installs units on the host.) No script ran them before. They skip
+without their settings, so two tests had gone stale unnoticed: one still
+upgraded from PostgreSQL 14, and one expected a standby to refuse reads. The
+lane fails on any skip. `FAAS_DBVM_KERNEL`, `FAAS_DBVM_FIRECRACKER` and
+`FAAS_DBVM_JAILER` choose the release it qualifies.
+
+**Read replica evidence.** `TestMetalStandbyReplicationAndFailover` now covers
+part of what the 2026-11-11 amendment owed: a read served by the standby, a
+write refused there (`25006`) even with read-only mode off, and a standby
+session ended by its promotion.

@@ -8,6 +8,7 @@ package dbsched
 import (
 	"context"
 	"crypto/tls"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"net"
 	"os"
 	"path/filepath"
@@ -123,8 +124,8 @@ func newMetalNodeWithArchives(t *testing.T, workdir string, bases map[int]string
 	t.Cleanup(func() { _ = os.Remove(filepath.Join("/sys/fs/cgroup", parent)) })
 	rt, err := dbvm.NewRuntime(dbvm.RuntimeConfig{
 		JailBase: filepath.Join(workdir, name+"j"), VolumeRoot: filepath.Join(dir, "volumes"),
-		KernelPath: "/srv/fc/kernel/1.7.0", Bases: bases, ParentCgroup: parent,
-		JailerBin: "/usr/local/bin/jailer", FirecrackerBin: "/usr/local/bin/firecracker", Leases: leases,
+		KernelPath: dbvmtest.KernelPath(), Bases: bases, ParentCgroup: parent,
+		JailerBin: dbvmtest.JailerPath(), FirecrackerBin: dbvmtest.FirecrackerPath(), Leases: leases,
 		ArchiveSocket: filepath.Join(dir, "a.sock"),
 		// Import tests trust their own source CA on loopback.
 		ImportRoots: metalImportRoots, ImportAllowPrivate: metalImportRoots != nil,

@@ -116,6 +116,9 @@ type databaseGuest struct {
 	migration              *liveMigration
 	primarySessions        replicaSessions
 
+	// clock is the host's, nil when KVM offers none (database_clock_linux.go).
+	clock *hostClock
+
 	mu         sync.Mutex
 	storage    storageGuard
 	state      dbguest.State
@@ -200,6 +203,7 @@ func runDatabaseGuest(log *slog.Logger, boot databaseBoot) error {
 		go g.serveArchiveImports(archiveImport)
 	}
 	go g.guardStorage()
+	go g.followHostClock()
 	state := g.currentState()
 	switch {
 	case g.standby && (state == dbguest.StateNeedsBootstrap || state == dbguest.StateStarting):
@@ -243,6 +247,7 @@ func (g *databaseGuest) prepareRuntime() bool {
 		g.fail(dbguest.ErrCodeVolumeFailed, "mount runtime filesystems", err)
 		return false
 	}
+	g.alignClock()
 	passwd, err := os.ReadFile("/etc/passwd")
 	uid, gid, ok := lookupPasswdUser(passwd, databaseOSUser)
 	if err != nil || !ok {
