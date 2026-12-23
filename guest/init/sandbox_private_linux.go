@@ -7,6 +7,7 @@ package main
 // firewall tool is needed in the session's image.
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -62,7 +63,10 @@ func listenPrivateRelay() (net.Listener, error) {
 	if err := addLocalRoute(netip.MustParsePrefix(privateNet)); err != nil {
 		return nil, fmt.Errorf("route: %w", err)
 	}
-	ln, err := net.Listen("tcp4", net.JoinHostPort(privateDNSAddr, privateRelayPort))
+	// Go listens with MPTCP by default, which a sockmap does not hold.
+	var lc net.ListenConfig
+	lc.SetMultipathTCP(false)
+	ln, err := lc.Listen(context.Background(), "tcp4", net.JoinHostPort(privateDNSAddr, privateRelayPort))
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
