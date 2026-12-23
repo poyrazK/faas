@@ -239,6 +239,8 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.DesktopRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUNS")) == "1"
 	// Amendment 1: a turn's actions in one call, and the screen after it.
 	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
+	// Amendment 5: a wait between them no longer ends the group.
+	scfg.DesktopRunWaitSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS")) == "1"
 	return scfg, nil
 }
 

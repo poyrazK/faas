@@ -68,6 +68,8 @@ type Claim struct {
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
 	Continue      *Continuation
+	// CancelRequested is a run that was asked to stop before this claim.
+	CancelRequested bool
 }
 
 // ClaimRun moves the oldest claimable queued run to starting under token.
@@ -487,7 +489,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls, RecordContent: row.RecordContent,
-		KeepWorkspace: row.KeepWorkspace}
+		KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String
 		c.Prompt = &prompt

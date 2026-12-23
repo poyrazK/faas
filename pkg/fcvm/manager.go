@@ -1107,6 +1107,7 @@ type Manager struct {
 	instanceStops     map[string]*instanceStop
 	pendingCleanup    map[string]*instanceCleanup
 	appAdmissionGuard func(context.Context, string) error // configured before serving
+	observedDrain     *hostAbsence                        // nil: only the native journal retires drain members
 	// pendingProcessExits closes the small hand-off race between
 	// JailerVMM reporting a child exit and Wake publishing the
 	// instance into live. A process can pass readiness and exit

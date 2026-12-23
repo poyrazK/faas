@@ -104,6 +104,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/servicemap"
 	"github.com/onebox-faas/faas/pkg/apid/statementinvoices"
+	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/apid/webproxy"
@@ -146,6 +147,7 @@ import (
 	budgetstore "github.com/onebox-faas/faas/pkg/state/dataapibudget"
 	usagestore "github.com/onebox-faas/faas/pkg/state/dataapiusage"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/tenantoauth"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
@@ -369,6 +371,8 @@ type server struct {
 	hostedMCP      *toolregistry.HostedMCP
 	// agentContexts serves agent context packages (ADR-20261218233807).
 	agentContexts *agentcontextsapi.Handler
+	// tenantConnections is nil while FAAS_OUTBOUND_AGENT_CONNECTIONS is off.
+	tenantConnections *tenantconnections.Handler
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
@@ -4455,6 +4459,21 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTemplate)))))
 	mux.HandleFunc("PUT /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutTemplate)))))))
 	mux.HandleFunc("DELETE /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTemplate)))))
+	// ADR-20261027090017: OAuth clients and what tenants connect with them.
+	// A start answers with a single-use link, so its response is not kept
+	// for an idempotent replay; a repeated start only leaves a link to lapse.
+	mux.HandleFunc("POST /v1/oauth-clients", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).CreateClient)))))
+	mux.HandleFunc("GET /v1/oauth-clients", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).ListClients)))))
+	mux.HandleFunc("DELETE /v1/oauth-clients/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).DeleteClient)))))
+	mux.HandleFunc("POST /v1/tenant-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).Start)))))
+	mux.HandleFunc("GET /v1/tenant-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).List)))))
+	mux.HandleFunc("GET /v1/tenant-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).Get)))))
+	mux.HandleFunc("DELETE /v1/tenant-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).Revoke)))))
+	// The customer's browser: the link, then the provider's cookie-bound
+	// answer, authorize it.
+	mux.HandleFunc("GET "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).ConnectPage))
+	mux.HandleFunc("POST "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).Connect))
+	mux.HandleFunc("GET "+tenantoauth.CallbackPath, s.tenantConnectionPage((*tenantconnections.Handler).Callback))
 	// ADR-20261218233807 §1–§2: agent context packages and the pull API.
 	// ADR-20261027090019 rollout step 2: agent contexts (code and dependency drives).
 	mux.HandleFunc("POST /v1/agent-contexts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CreateContext)))))

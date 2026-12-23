@@ -163,6 +163,24 @@
     group: root
     mode: "0644"
 
+# ADR-20261115100000: dependency environments for code runs.
+- name: builderd_service — install the code-run environments drop-in
+  notify: restart faas-builderd
+  ansible.builtin.template:
+    src: 99-faas-builderd-code-runs.conf.j2
+    dest: /etc/systemd/system/faas-builderd.service.d/99-faas-builderd-code-runs.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: (faas_code_runs_enabled | default(false) | bool) and (faas_code_runs_environments | bool)
+
+- name: builderd_service — remove the code-run environments drop-in while off
+  notify: restart faas-builderd
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-builderd.service.d/99-faas-builderd-code-runs.conf
+    state: absent
+  when: not ((faas_code_runs_enabled | default(false) | bool) and (faas_code_runs_environments | bool))
+
 # Mega-PR-C (issue #911 / ADR-110): wire the per-box role gate
 # through to builderd via FAAS_BUILDERD_ROLE so
 # cmd/builderd/config.go::LoadConfig picks up faas_box_role

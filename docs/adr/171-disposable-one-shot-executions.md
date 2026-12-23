@@ -379,3 +379,28 @@ the beta. Cold boot stays the fallback.
 release-mode cohort still applies to the release that carries this change.
 `vmmd run-release preflight` still accepts `preview-virtualized` only for a
 preview; it gates native process recovery, which production keeps off.
+
+## Amendment 11 (2026-12-23): dependency profiles resolve from the catalog
+
+ADR-383 had an operator hand-set eight artifact fields for `python-data-v1`
+and publish its marker layer by hand, so no release carried the profile and
+production never offered it.
+
+**Decision.**
+
+1. imaged publishes `layers/run-python-data-v1.ext4`, with the profile's
+   marker, on a node that stages the profile's base.
+2. schedd resolves a dependency profile from its own base's producer record,
+   as amendment 1 does for the plain runtimes. A missing base makes the profile
+   unavailable; the plain `python313` base never stands in for it. An explicit
+   `FAAS_EXECUTION_PYTHON313_PYTHON_DATA_V1_*` pin still wins.
+3. The deploy roles carry one switch each for the data profile, stored files,
+   the five-minute class and dependency environments. All default off, and the
+   role refuses combinations apid would not serve.
+4. A data run that sets no limits gets 15 s (10 s on Hobby, its maximum) and a full CPU. Importing NumPy and
+   pandas used about 2 s of CPU in the VM cohort, which on the standard
+   defaults (5 s, a quarter CPU) would end every such run in the import.
+
+**Unchanged.** ADR-383's gates before production: native residency, latency
+and peak memory measurements, `make test-metal` and `make leakcheck`. The
+extensions stay preview.
