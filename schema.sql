@@ -76936,6 +76936,7 @@ CREATE TABLE public.route_splits (
     lease_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    undo_requested_at timestamp with time zone,
     CONSTRAINT route_splits_error_check CHECK ((char_length(error) <= 1024)),
     CONSTRAINT route_splits_kind_check CHECK ((kind = ANY (ARRAY['memory'::text, 'cpu'::text]))),
     CONSTRAINT route_splits_main_ram_mb_check CHECK ((main_ram_mb > 0)),
