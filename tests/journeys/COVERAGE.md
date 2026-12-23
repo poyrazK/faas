@@ -247,7 +247,8 @@ skipped without the `mcp_consumer_credentials` flag: a required field declared
 customer's hosted page (`credential_required_elicits`), the value set on the
 page whose state never echoes it (`credential_set_on_page`), the app receiving
 `Gregale-Credential-github-token`, proved by a hash the patched starter reports
-(`tool_sees_credential`), and the field removed (`credential_removed`)), a
+(`tool_sees_credential`), including on a compute node that does not own the app
+(`credential_seen_off_owner`), and the field removed (`credential_removed`)), a
 revoked customer refused (`revoked_customer_refused`) and unpublishing
 (`listing_unpublished`). Not covered: paid plans, card checkout and upgrades
 (need a connected Stripe test account), the URL elicitation form of the plan

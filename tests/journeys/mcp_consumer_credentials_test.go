@@ -11,11 +11,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -24,7 +26,8 @@ const mcpCredentialField = "github_token"
 
 // instrumentCredentialProbe patches the generated Node server so the add
 // tool reports a hash of the Gregale-Credential-Github-Token header its
-// request carried. The value itself never leaves the app.
+// request carried, and the compute node that served it. The value itself
+// never leaves the app.
 func (j *mcpSellerJourney) instrumentCredentialProbe(t *testing.T) {
 	t.Helper()
 	server := filepath.Join(j.source, "server.js")
@@ -40,6 +43,7 @@ func (j *mcpSellerJourney) instrumentCredentialProbe(t *testing.T) {
 		strings.Replace(string(src), listen, `const listener = journeyServer((req, res) => {
   const v = req.headers['gregale-credential-github-token'];
   globalThis.journeyCredential = v ? journeyHash('sha256').update(String(v)).digest('hex').slice(0, 16) : 'none';
+  globalThis.journeyNode = req.headers['x-faas-node-id'] || 'unknown';
   app(req, res);
 }).listen(`, 1)
 	writeFile(t, j.source, "server.js", patched)
@@ -65,7 +69,7 @@ func (j *mcpSellerJourney) instrumentCredentialProbe(t *testing.T) {
 		}
 		found = true
 		out := strings.Replace(string(b), addText,
-			"content: [{ type: 'text', text: String(sum) + ' credential=' + (globalThis.journeyCredential || 'none') }]", 1)
+			"content: [{ type: 'text', text: String(sum) + ' credential=' + (globalThis.journeyCredential || 'none') + ' node=' + (globalThis.journeyNode || 'unknown') + ';' }]", 1)
 		return os.WriteFile(path, []byte(out), 0o644)
 	})
 	if walkErr != nil {
@@ -173,6 +177,56 @@ func (j *mcpSellerJourney) toolSeesCredential(t *testing.T) {
 	if strings.Contains(out, j.credentialValue) {
 		t.Fatal("the probe leaked the value")
 	}
+}
+
+// credentialSeenOffOwner: the app gets the value on every node it runs on. Only
+// the app's owner node may open its secrets by itself; a peer needs the owner's
+// grant, and on 2026-12-22 production answered 503 there while
+// tool_sees_credential passed on the owner. A floor of two instances spreads
+// over nodes, so calls served by two nodes include one that is not the owner.
+func (j *mcpSellerJourney) credentialSeenOffOwner(t *testing.T) {
+	if j.credentialValue == "" {
+		t.Skip("no credential set")
+	}
+	j.tg.ok(t, time.Minute, "app", j.app, "--max-concurrency", "2", "--min", "2")
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "app", j.app, "--min", "0", "--max-concurrency", "1") })
+	eventually(t, "two instances under min 2", 3*time.Minute, 5*time.Second, func() (bool, string) {
+		n := liveInstances(t, j.tg, j.app)
+		return n >= 2, fmt.Sprintf("%d live instance(s)", n)
+	})
+	want := "credential=" + credentialDigest(j.credentialValue)
+	nodes := map[string]int{}
+	// Pairs of concurrent calls, so the second instance gets traffic too; 40
+	// calls stay well inside the plan's 120 a minute.
+	for round := 0; round < 20 && len(nodes) < 2; round++ {
+		results := make([]httpResult, 2)
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				results[i] = j.session.post(map[string]any{"jsonrpc": "2.0", "id": 1000 + 2*round + i, "method": "tools/call",
+					"params": map[string]any{"name": "add", "arguments": map[string]any{"a": 1, "b": 2}}})
+			}()
+		}
+		wg.Wait()
+		for _, r := range results {
+			if r.err != nil || r.status != http.StatusOK || !strings.Contains(string(r.body), want) {
+				t.Fatalf("add with two instances (nodes answering so far: %v) = %s, want the app to report %s", nodes, r, want)
+			}
+			_, rest, _ := strings.Cut(string(r.body), " node=")
+			node, _, _ := strings.Cut(rest, ";")
+			if node == "" || node == "unknown" {
+				t.Fatalf("the app was not told its node: %s", r)
+			}
+			nodes[node]++
+		}
+		time.Sleep(time.Second)
+	}
+	if len(nodes) < 2 {
+		t.Skipf("every call was served by one node (%v), so the case was not reached", nodes)
+	}
+	t.Logf("credential seen on %d nodes: %v", len(nodes), nodes)
 }
 
 // credentialRemoved: removing the field deletes the customer's value, and

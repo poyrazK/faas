@@ -71,6 +71,7 @@ func TestMCPSeller(t *testing.T) {
 	s.step("credential_required_elicits", j.credentialRequiredElicits)
 	s.step("credential_set_on_page", j.credentialSetOnPage)
 	s.check("tool_sees_credential", j.toolSeesCredential)
+	s.check("credential_seen_off_owner", j.credentialSeenOffOwner)
 	s.step("credential_removed", j.credentialRemoved)
 	s.check("revoked_customer_refused", j.revokedCustomerRefused)
 	s.check("listing_unpublished", j.listingUnpublished)
