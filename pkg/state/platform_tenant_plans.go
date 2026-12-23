@@ -52,8 +52,12 @@ type PlatformTenantPlan struct {
 	// (ADR-20261219084814 §1): nil is not offered; a higher rank is a
 	// bigger plan. Ranks are unique in an account.
 	SelfServeRank *int
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Features are the catalog keys the plan includes, sorted
+	// (ADR-20261221215854 §1). Nil means the plan does not restrict
+	// features; empty and not nil means it includes none.
+	Features  []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // PlatformTenantPlanAssignment records one assignment and the card it
@@ -86,6 +90,8 @@ func validPlatformTenantPlanSource(s string) bool {
 type PlatformTenantPlanStore interface {
 	// CreatePlatformTenantPlan is ErrConflict for a taken name and
 	// ErrPlatformTenantPlanLimit past api.PlatformTenantPlansMax plans.
+	// It and the update are ErrPlatformTenantFeatureUnknown when Features
+	// names a key outside the catalog.
 	CreatePlatformTenantPlan(ctx context.Context, p PlatformTenantPlan) (PlatformTenantPlan, error)
 	ListPlatformTenantPlans(ctx context.Context, accountID string) ([]PlatformTenantPlan, error)
 	GetPlatformTenantPlan(ctx context.Context, accountID, planID string) (PlatformTenantPlan, error)
@@ -146,6 +152,9 @@ func ValidatePlatformTenantPlan(p PlatformTenantPlan) error {
 	if err := validatePlatformTenantPlanRank(p); err != nil {
 		return err
 	}
+	if err := validatePlatformTenantPlanFeatures(p.Features); err != nil {
+		return err
+	}
 	return validatePlatformTenantPlanAI(p)
 }
 
@@ -203,6 +212,7 @@ func normalizePlatformTenantPlan(p PlatformTenantPlan) PlatformTenantPlan {
 		rank := *p.SelfServeRank
 		p.SelfServeRank = &rank
 	}
+	p.Features = normalizeFeatureKeys(p.Features)
 	return p
 }
 
@@ -243,6 +253,9 @@ func (m *MemStore) CreatePlatformTenantPlan(_ context.Context, p PlatformTenantP
 	}
 	if m.memRankTaken(p) {
 		return PlatformTenantPlan{}, ErrPlatformTenantPlanRankTaken
+	}
+	if err := m.memFeaturesKnown(p.AccountID, p.Features); err != nil {
+		return PlatformTenantPlan{}, err
 	}
 	if m.platformTenantPlans == nil {
 		m.platformTenantPlans = map[string]PlatformTenantPlan{}
@@ -294,6 +307,9 @@ func (m *MemStore) UpdatePlatformTenantPlan(_ context.Context, p PlatformTenantP
 	}
 	if m.memRankTaken(p) {
 		return PlatformTenantPlan{}, ErrPlatformTenantPlanRankTaken
+	}
+	if err := m.memFeaturesKnown(p.AccountID, p.Features); err != nil {
+		return PlatformTenantPlan{}, err
 	}
 	p.CreatedAt, p.UpdatedAt = prior.CreatedAt, time.Now().UTC()
 	m.platformTenantPlans[p.ID] = p

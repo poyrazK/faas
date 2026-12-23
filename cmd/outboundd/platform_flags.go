@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/capflags"
 	"github.com/onebox-faas/faas/pkg/outbound"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
@@ -25,9 +26,14 @@ func startPlatformFlags(ctx context.Context, cfg *Config, pool *pgxpool.Pool, lo
 	if err != nil {
 		return nil, fmt.Errorf("outboundd: %w", err)
 	}
-	set := platformflags.NewSet(map[string]platformflags.Definition{
-		platformflags.AIGateway: outbound.AIGatewayFlagBootstrap(cfg.AIGateway(os.Getenv), rollout),
-	})
+	// Capability flags (ADR-20261023115741) ride the same watcher: the
+	// agent-contexts capability decides context-run turns.
+	bootstrap := capflags.Bootstrap(os.Getenv)
+	if bootstrap == nil {
+		bootstrap = map[string]platformflags.Definition{}
+	}
+	bootstrap[platformflags.AIGateway] = outbound.AIGatewayFlagBootstrap(cfg.AIGateway(os.Getenv), rollout)
+	set := platformflags.NewSet(bootstrap)
 	keys, apply := runtimeconfig.WithPlatformFlags(nil, nil, set)
 	watcher := runtimeconfig.New(state.NewPgStore(pool), pool, keys, apply, log)
 	watcher.Daemon = "outboundd"

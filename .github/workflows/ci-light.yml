@@ -486,6 +486,18 @@ jobs:
         run: make generate-check
       - name: sdk-check
         run: make sdk-check
+      - name: wsync SDK copy check
+        run: make check-wsync-sdk-sync
+      # The parts of service-binding-contract.yml that api/openapi.yaml and
+      # pkg/api/limits.go can break: seconds, no SDK install.
+      - name: service-binding schema snapshot and SDK limits
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/binding-contract"
+          py="$RUNNER_TEMP/binding-contract/bin/python"
+          "$py" -m pip install --quiet 'ruamel.yaml==0.18.6'
+          "$py" scripts/sync_binding_runner.py --check
+          "$py" scripts/ci/check-service-binding-sdk-contract.py
       - name: install sqlc
         run: |
           set -euo pipefail
@@ -564,7 +576,8 @@ jobs:
         run: python3 scripts/ci/check_migration_expand_contract.py --base "$LIGHT_DIFF_BASE"
       # Test types must not embed a state store and test interfaces must not
       # embed state.Store (CLAUDE.md, ADR-982): each regrows a test compile by
-      # tens of MB. Only this change's additions fail.
+      # tens of MB. An unnamed interface embedding state.Store fails in any code:
+      # each adds over 1 GB to the package archive. Only additions fail.
       - name: test store embedding check
         run: go run ./scripts/ci/teststorecheck -base "$LIGHT_DIFF_BASE"
       # Seal domains (ADR 20261022111812): new holders of private identities,

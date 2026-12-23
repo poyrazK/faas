@@ -3148,6 +3148,16 @@ message RunAgentStart {
   // deadline_sec plus the credit RunAgentExtend grants (ADR-20261027090016
   // amendment 3). 0 (an older schedd): the request's timeout_sec.
   int32 deadline_sec = 14;
+  // context_src_key and context_deps_key are the storage keys of the run's
+  // agent context images (ADR-20261027090019 §3): read-only drives after
+  // the input drive. Empty (or an older schedd): none. They are refused
+  // together with a snapshot: a context run cold boots.
+  string context_src_key = 15;
+  string context_deps_key = 16;
+  // context_pkg_key is the storage key of the context's package image
+  // (ADR-20261218233807 §2): a read-only drive after the others. Empty (or
+  // an older schedd): none. It needs context_src_key.
+  string context_pkg_key = 17;
 }
 
 // AgentRunSnapshot locates a preset snapshot CaptureAgentSnapshot made.
