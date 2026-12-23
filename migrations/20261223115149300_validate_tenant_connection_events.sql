@@ -1,6 +1,6 @@
--- filename: 20261223080832300_validate_tenant_connection_events.sql
+-- filename: 20261223115149300_validate_tenant_connection_events.sql
 -- migration-compat: expand
--- Validates the CHECK 20261223080832200 widened, in a later transaction, so
+-- Validates the CHECK 20261223115149200 widened, in a later transaction, so
 -- the scan does not hold the ADD's lock.
 
 -- +goose Up

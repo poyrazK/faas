@@ -1,4 +1,4 @@
--- filename: 20261223080832100_tenant_connections.sql
+-- filename: 20261223115149100_tenant_connections.sql
 -- migration-compat: expand
 
 -- +goose Up

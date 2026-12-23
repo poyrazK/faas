@@ -1,4 +1,4 @@
--- Compile-time projection of migration 20261223080832100 and of the columns
+-- Compile-time projection of migration 20261223115149100 and of the columns
 -- read from accounts and platform_tenants. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY, status text NOT NULL);
 CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL, external_ref text NOT NULL, name text NOT NULL, status text NOT NULL);

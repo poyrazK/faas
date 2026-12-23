@@ -1,10 +1,10 @@
--- filename: 20261223080832200_tenant_connection_events.sql
+-- filename: 20261223115149200_tenant_connection_events.sql
 -- migration-compat: expand
 
 -- ADR-20261027090017 amendment 1: account receivers may name the events of a
 -- customer's connection. agent_run.approval_requested joins them: the API has
 -- accepted it since ADR-20261027090016 amendment 2, but this CHECK refused
--- it. The CHECK is added NOT VALID and 20261223080832300 validates it. The
+-- it. The CHECK is added NOT VALID and 20261223115149300 validates it. The
 -- marker makes replay a no-op.
 
 -- +goose Up
