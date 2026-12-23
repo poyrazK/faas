@@ -8,11 +8,9 @@ import (
 	"time"
 )
 
-// pgJourneysDatabases is how many databases the PostgreSQL journeys hold at
-// once when they run together: TestManagedPostgres,
-// TestManagedPostgresRollbackRestore, TestManagedPostgresRollbackCancelled
-// and TestManagedPostgresRestoreSwitch two each (a database and its restored
-// copy), TestStatelessAgent and the Data API journey one each.
+// pgJourneysDatabases is the room a full run asks for: the most databases any
+// plan includes. The journeys' peaks (pgJourneyDatabases) add up to more, so
+// a full run can still find the account full at some moment.
 const pgJourneysDatabases = 10
 
 // pgSwitchWait bounds a rollback that restores the database: the restore,
