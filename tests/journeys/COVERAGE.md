@@ -464,6 +464,20 @@ browser recordings get` shows it, and `DELETE …/recording` removes it (then
 `browser_recording_not_found`). Where recordings are off or the plan has
 none, it skips.
 
+`TestSandboxDesktopRuns` (full tier, ADR-20261215080439) gives a desktop
+session goals with `gregale sandbox desktop run`. The model is the shared
+probe's Anthropic stand-in playing scripted turns, so it needs no provider key.
+`run_answers` types in a terminal and checks what the commands wrote, the
+screens the model got back and the usage; `trace_and_grouping` that a turn's
+actions ran as one, that its screenshot downloads as a JPEG and that nothing
+after a failed call ran; `schema_answer_retried` that an answer off the schema
+is asked for once more; `one_active_run_and_cancel` the refused second run
+(`sandbox_desktop_run_active`) and a cancel that sticks; `step_limit`
+(`sandbox_desktop_run_step_limit`), `unknown_integration_refused` and `list` the
+rest. `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
+skips where desktops or runs are not offered. It does not cover asking a person
+for help, OpenAI's computer tool or the account's active-run cap.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
