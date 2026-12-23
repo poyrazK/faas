@@ -103,6 +103,20 @@ SELECT installation_id FROM github_installations
   AND (sqlc.narg(installation_id)::bigint IS NULL OR installation_id=sqlc.narg(installation_id)::bigint)
  ORDER BY sealed_at DESC LIMIT 1;
 
+-- name: InsertAgentRunContext :execrows
+-- ADR-20261027090019 §3: the run names one of the account's live contexts.
+-- No row inserted: the account has no such context.
+INSERT INTO agent_run_contexts (run_id, account_id, context_id, requested_version)
+SELECT sqlc.arg(run_id)::text::uuid, c.account_id, c.id, sqlc.narg(requested_version)::integer
+ FROM agent_contexts c
+ WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.name=sqlc.arg(name)::text AND c.deleted_at IS NULL;
+
+-- name: AgentRunContextName :one
+-- The context a run names and the version it asked for (0: the newest ready).
+SELECT c.name, coalesce(rc.requested_version, 0)::integer AS requested_version
+ FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
+ WHERE rc.run_id=sqlc.arg(run_id)::text::uuid;
+
 -- name: GetAgentRun :one
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
@@ -5250,6 +5264,16 @@ SELECT id::text AS id FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid
  AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person');
 
+-- name: CountActiveAccountSandboxDesktopRuns :one
+-- The account's active runs across its live sessions (amendment 4), counted
+-- under LockAccountAgents. A run of an ended session holds no slot while it
+-- waits for outboundd's sweep to fail it.
+SELECT count(*)::integer FROM sandbox_desktop_runs r
+ JOIN sandbox_sessions sb ON sb.id = r.session_id
+ WHERE r.account_id = sqlc.arg(account_id)::text::uuid
+ AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+ AND sb.state NOT IN ('closed', 'expired', 'failed');
+
 -- name: SandboxDesktopRunCount :one
 SELECT count(*)::integer FROM sandbox_desktop_runs WHERE session_id = sqlc.arg(session_id)::text::uuid;
 
@@ -5496,6 +5520,15 @@ LIMIT sqlc.arg(batch)::int;
 INSERT INTO sandbox_running_billing_notices (account_id, live_date, mail_id)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(live_date)::date, sqlc.arg(mail_id)::uuid)
 ON CONFLICT (account_id, live_date) DO NOTHING;
+
+-- name: OpenSandboxByLabel :one
+-- ADR-20261218233807 amendment 9: the open session a suite trial started,
+-- found by the label it was started with, so a worker that stopped before
+-- recording the session's ID adopts it instead of starting a second one.
+SELECT id::text FROM sandbox_sessions
+WHERE account_id = sqlc.arg(account_id)::text::uuid AND closed_at IS NULL AND labels ->> sqlc.arg(label_key)::text = sqlc.arg(label_value)::text
+ORDER BY created_at DESC
+LIMIT 1;
 
 -- name: LockSandboxTool :one
 -- ADR-20261218142233 §2: the account's live tool of that name, locked so a

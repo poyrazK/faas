@@ -426,6 +426,19 @@ func truncateCheckpointMessage(m string) string {
 	return m[:cut]
 }
 
+// OpenSandboxByLabel returns the newest open session of the account whose
+// labels hold key=value; found is false when there is none.
+func (s *Store) OpenSandboxByLabel(ctx context.Context, accountID, key, value string) (id string, found bool, err error) {
+	id, err = s.q.OpenSandboxByLabel(ctx, s.pool, sqlc.OpenSandboxByLabelParams{AccountID: accountID, LabelKey: key, LabelValue: value})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("find sandbox by label: %w", err)
+	}
+	return id, true, nil
+}
+
 // SandboxCheckpointWarmth is what a session started from a checkpoint
 // prefers besides the capture's node (ADR-20261218142233 §8): the nodes
 // that most recently started other sessions from it, newest first, and

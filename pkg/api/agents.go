@@ -65,6 +65,9 @@ const (
 	// CodeAgentCheckoutUnavailable: a run asks for a checkout, but the
 	// account has no such GitHub installation.
 	CodeAgentCheckoutUnavailable = "agent_checkout_unavailable"
+	// CodeAgentRunContextUnavailable: a run names an agent context the
+	// account does not have (ADR-20261027090019 §3).
+	CodeAgentRunContextUnavailable = "agent_run_context_unavailable"
 	// CodeAgentGitHubUnavailable: a run names a GitHub delivery target, but
 	// the account has no such GitHub installation.
 	CodeAgentGitHubUnavailable = "agent_github_unavailable"
@@ -477,13 +480,18 @@ type AgentList struct {
 // Version 0 runs the latest version. Tenant is a platform tenant ID. GitHub
 // is where the version's github_comment deliveries go.
 type CreateAgentRunRequest struct {
-	Tenant    string             `json:"tenant,omitempty"`
-	Version   int                `json:"version,omitempty"`
-	Prompt    *string            `json:"prompt,omitempty"`
-	Inputs    json.RawMessage    `json:"inputs,omitempty"`
-	DedupeKey string             `json:"dedupe_key,omitempty"`
-	Checkout  *AgentCheckout     `json:"checkout,omitempty"`
-	GitHub    *AgentGitHubTarget `json:"github,omitempty"`
+	Tenant    string          `json:"tenant,omitempty"`
+	Version   int             `json:"version,omitempty"`
+	Prompt    *string         `json:"prompt,omitempty"`
+	Inputs    json.RawMessage `json:"inputs,omitempty"`
+	DedupeKey string          `json:"dedupe_key,omitempty"`
+	Checkout  *AgentCheckout  `json:"checkout,omitempty"`
+	// Context names an agent context, "name" or "name@version", whose
+	// source and dependencies the run finds in its working directory
+	// (ADR-20261027090019 §3). Without a version the run gets the newest
+	// ready one. A run takes a context or a checkout, not both.
+	Context string             `json:"context,omitempty"`
+	GitHub  *AgentGitHubTarget `json:"github,omitempty"`
 	// InputUntrusted marks the prompt and inputs as text an outsider may
 	// have written: the run starts tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool `json:"input_untrusted,omitempty"`
@@ -543,6 +551,7 @@ type AgentRun struct {
 	Trigger           string             `json:"trigger"`
 	DedupeKey         string             `json:"dedupe_key,omitempty"`
 	Checkout          *AgentCheckout     `json:"checkout,omitempty"`
+	Context           string             `json:"context,omitempty"`
 	GitHub            *AgentGitHubTarget `json:"github,omitempty"`
 	State             string             `json:"state"`
 	RAMMB             int                `json:"ram_mb,omitempty"`
@@ -645,7 +654,7 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" {
 		status = http.StatusTooManyRequests
 	}
 	return NewProblem(status, CodeAgentLimit, "Agent limit reached",

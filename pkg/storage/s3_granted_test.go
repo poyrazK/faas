@@ -339,3 +339,47 @@ func TestGrantedS3_StartsWithoutAKey(t *testing.T) {
 		t.Fatalf("read %q with %d grants", got, g.n)
 	}
 }
+
+type fixedGrant string
+
+func (u fixedGrant) GrantObjects(_ context.Context, rs []storagegrant.Request) ([]storagegrant.Grant, error) {
+	return []storagegrant.Grant{{Method: http.MethodGet, URL: string(u), Expires: time.Now().Add(time.Hour)}}, nil
+}
+
+// A granted store's failures are the platform's too, and none may show the
+// signed URL: until it expires, whoever reads it can make the request.
+func TestGrantedStoreFailuresAreBackendErrors(t *testing.T) {
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer busy.Close()
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.Header().Set("X-Goog-Generation", "1")
+		_, _ = w.Write([]byte("short"))
+	}))
+	defer cut.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	goneURL := gone.URL
+	gone.Close()
+	for name, base := range map[string]string{"refused": busy.URL, "cut short": cut.URL, "unreachable": goneURL} {
+		t.Run(name, func(t *testing.T) {
+			grant := fixedGrant(base + "/bucket/layers/a?X-Amz-Signature=secret")
+			read := func(body io.ReadCloser, err error) error {
+				if err != nil {
+					return err
+				}
+				defer func() { _ = body.Close() }()
+				_, err = io.ReadAll(body)
+				return err
+			}
+			s3 := &S3StorageBackend{store: newGrantedS3Store(grant, nil), bucket: "bucket"}
+			g, err := newGrantedGCSStore(grant, nil).Get(context.Background(), "bucket", "layers/a")
+			for store, err := range map[string]error{"s3": read(s3.Get(context.Background(), "layers/a")), "gcs": read(g.body, err)} {
+				if err == nil || !IsBackendError(fmt.Errorf("stage: %w", err)) || strings.Contains(err.Error(), "secret") {
+					t.Fatalf("%s: err = %v, want a store failure without the signature", store, err)
+				}
+			}
+		})
+	}
+}

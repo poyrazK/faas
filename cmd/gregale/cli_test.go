@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 )
 
 // --- apiBase / tokenPath / saveToken / loadToken ----------------------------
@@ -1291,6 +1292,49 @@ func TestMapFailureProblemIncludesWhyAndFix(t *testing.T) {
 	for _, want := range []string{"isn't accepting traffic", "why: ", "no listener on $PORT", "fix:", "process.env.PORT", "0.0.0.0"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("deploy failure copy = %q, want %q", got, want)
+		}
+	}
+}
+
+// The stores give every coded failure at least the catalog's copy, which
+// knows no status or exit code: the error itself is shown beside it.
+func TestGeneralExplanationKeepsTheError(t *testing.T) {
+	const detail = "sidecar \"db\" image refused: stateful pattern"
+	_, why, _ := whycopy.Explain(api.CodeDeployFailed, detail, "", "", "", whycopy.Values{})
+	dep := api.DeploymentResponse{ID: "d1", Status: "failed", ErrorCode: api.CodeDeployFailed, Error: detail, ErrorWhy: why}
+	for _, stored := range []string{why, ""} {
+		dep.ErrorWhy = stored
+		var out bytes.Buffer
+		old := osStderr
+		osStderr = &out
+		renderDeployFailure(dep)
+		osStderr = old
+		if !strings.Contains(out.String(), detail) {
+			t.Fatalf("deploy output lost the error: %q", out.String())
+		}
+	}
+	dep.ErrorWhy = why
+	var out bytes.Buffer
+	renderInspectFailureOverview(&out, inspectPersistedFailure(&dep, nil))
+	if !strings.Contains(out.String(), detail) {
+		t.Fatalf("inspect lost the error: %q", out.String())
+	}
+	dep.ErrorWhy = "the image runs a database"
+	if got := inspectPersistedFailure(&dep, nil); got.Error != "" || got.Cause != dep.ErrorWhy {
+		t.Fatalf("specific cause = %+v, want it alone", got)
+	}
+}
+
+// The server's explanation names what this deploy hit; the catalog's general
+// copy replaced it (2026-12-22: "playwright 131 MB" never reached the terminal).
+func TestMapFailureProblemKeepsTheServerExplanation(t *testing.T) {
+	got := mapFailureProblem(&api.Problem{Code: api.CodeAppStartupCrash, Hint: "your app crashed", Why: "it requires SUPABASE_URL", Fix: "set SUPABASE_URL"})
+	if !strings.Contains(got, "it requires SUPABASE_URL") || !strings.Contains(got, "set SUPABASE_URL") || strings.Contains(got, "restart policy") {
+		t.Fatalf("server explanation lost: %q", got)
+	}
+	for _, code := range []string{api.CodeBuildFailed, "code_without_catalog_copy"} {
+		if got := mapFailureProblem(&api.Problem{Code: code, Why: "own why", Fix: "own fix"}); !strings.Contains(got, "own why") || !strings.Contains(got, "own fix") {
+			t.Fatalf("%s: explanation without a hint lost: %q", code, got)
 		}
 	}
 }
