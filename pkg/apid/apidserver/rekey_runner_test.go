@@ -37,8 +37,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/rekey"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -56,13 +55,13 @@ func testLogger() *slog.Logger {
 // current identity (index 0); the OpenMulti overload is wired
 // for the eventual rotation-overlap case but the runner doesn't
 // need two identities to exercise the file-persistence path.
-func newTestIdentities(t *testing.T) []*age.X25519Identity {
+func newTestIdentities(t *testing.T) []*agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate test identity: %v", err)
 	}
-	return []*age.X25519Identity{id}
+	return []*agekey.Identity{id}
 }
 
 // newTestRunnerKey returns a fresh 32-byte random HMAC key

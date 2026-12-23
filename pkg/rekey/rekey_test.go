@@ -21,8 +21,7 @@ import (
 	"sync"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -156,7 +155,7 @@ func lessQuads(a1, a2, a3, a4, b1, b2, b3, b4 string) bool {
 
 // sealUnder is a one-shot seal helper using pkg/secretbox.Seal so
 // the test exercises the real envelope shape end-to-end.
-func sealUnder(t *testing.T, recipient *age.X25519Recipient, key, value string) []byte {
+func sealUnder(t *testing.T, recipient *agekey.Recipient, key, value string) []byte {
 	t.Helper()
 	blob, err := secretbox.Seal(recipient, secretbox.Envelope{key: value})
 	if err != nil {
@@ -169,7 +168,7 @@ func sealUnder(t *testing.T, recipient *age.X25519Recipient, key, value string) 
 func TestRun_EmptyStore(t *testing.T) {
 	id := mustIdentity(t)
 	store := newFakeStore()
-	r, err := New(store, []*age.X25519Identity{id}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 1000, BatchSize: 50})
+	r, err := New(store, []*agekey.Identity{id}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 1000, BatchSize: 50})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -204,7 +203,7 @@ func TestRun_RekeysRowsUnderPreviousKid(t *testing.T) {
 		})
 	}
 
-	r, err := New(store, []*age.X25519Identity{current, previous}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
+	r, err := New(store, []*agekey.Identity{current, previous}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -245,7 +244,7 @@ func TestRun_Idempotent(t *testing.T) {
 		Kid:        previous.Recipient().String(),
 	})
 
-	r, err := New(store, []*age.X25519Identity{current, previous}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
+	r, err := New(store, []*agekey.Identity{current, previous}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -292,7 +291,7 @@ func TestRun_CursorResumes(t *testing.T) {
 		})
 	}
 
-	r, err := New(store, []*age.X25519Identity{current, previous}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
+	r, err := New(store, []*agekey.Identity{current, previous}, newTestHMACKey(t), RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -320,10 +319,10 @@ func TestNew_RejectsEmptyIdentities(t *testing.T) {
 	if _, err := New(newFakeStore(), nil, newTestHMACKey(t), RekeyConfig{}); err == nil {
 		t.Fatal("expected error for empty identities slice")
 	}
-	if _, err := New(newFakeStore(), []*age.X25519Identity{nil}, newTestHMACKey(t), RekeyConfig{}); err == nil {
+	if _, err := New(newFakeStore(), []*agekey.Identity{nil}, newTestHMACKey(t), RekeyConfig{}); err == nil {
 		t.Fatal("expected error for nil current identity")
 	}
-	if _, err := New(newFakeStore(), []*age.X25519Identity{mustIdentity(t)}, nil, RekeyConfig{}); err == nil {
+	if _, err := New(newFakeStore(), []*agekey.Identity{mustIdentity(t)}, nil, RekeyConfig{}); err == nil {
 		t.Fatal("expected error for empty host HMAC key — refusing to run without value_hash key (ADR-117 PR-C)")
 	}
 }
@@ -333,7 +332,7 @@ func TestNew_RejectsEmptyIdentities(t *testing.T) {
 // doesn't get a runaway goroutine.
 func TestNew_FillsDefaults(t *testing.T) {
 	id := mustIdentity(t)
-	r, err := New(newFakeStore(), []*age.X25519Identity{id}, newTestHMACKey(t), RekeyConfig{})
+	r, err := New(newFakeStore(), []*agekey.Identity{id}, newTestHMACKey(t), RekeyConfig{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -349,9 +348,9 @@ func TestNew_FillsDefaults(t *testing.T) {
 }
 
 // mustIdentity generates a fresh X25519 identity for tests.
-func mustIdentity(t *testing.T) *age.X25519Identity {
+func mustIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)
 	}
@@ -413,7 +412,7 @@ func TestRun_CrashMidRow(t *testing.T) {
 		})
 	}
 
-	r, err := New(store, []*age.X25519Identity{current, previous}, newTestHMACKey(t),
+	r, err := New(store, []*agekey.Identity{current, previous}, newTestHMACKey(t),
 		RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -463,7 +462,7 @@ func TestRun_CrashMidRow(t *testing.T) {
 	// repeatedly attempted until the operator fixes the
 	// underlying failure (or runs an escape-hatch UPDATE on
 	// the kid column).
-	r2, err := New(store, []*age.X25519Identity{current, previous}, newTestHMACKey(t),
+	r2, err := New(store, []*agekey.Identity{current, previous}, newTestHMACKey(t),
 		RekeyConfig{RowsPerSecond: 5000, BatchSize: 50})
 	if err != nil {
 		t.Fatalf("New (resume): %v", err)

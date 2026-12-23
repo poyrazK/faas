@@ -9,8 +9,7 @@ import (
 	"os"
 	"slices"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/oci"
@@ -21,24 +20,24 @@ func (s *server) newPrivateTools() *toolregistry.PrivateExecutor {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = oci.EgressDialContext(nil)
-	return toolregistry.NewPrivateExecutor(s.store, toolregistry.PrivateExecutionOptions{TaskRehearsalProvisioner: s.taskRehearsalProvisioner(), TaskRehearsalRunner: s.taskRehearsalRunner(), RehearsalPlanEnabled: os.Getenv("FAAS_MCP_HOSTED_TASK_REHEARSAL_PLAN") == "1", BindingVerificationEnabled: os.Getenv("FAAS_MCP_HOSTED_TASK_BINDING_VERIFICATION") == "1", SourceRetentionEnabled: os.Getenv("FAAS_MCP_HOSTED_TASK_SOURCE_RETENTION") == "1", PublicationEnabled: os.Getenv("FAAS_MCP_PRIVATE_TOOL_PUBLICATION") == "1", PublicationProtocols: s.verifyPrivatePublicationProtocols, Enabled: os.Getenv("FAAS_MCP_PRIVATE_TOOL_INVOCATION") == "1", Identities: hostIdentitiesForUnseal, ConnectionIdentities: func(context.Context) []*age.X25519Identity {
-		return append([]*age.X25519Identity(nil), accountDomainIdentities...)
+	return toolregistry.NewPrivateExecutor(s.store, toolregistry.PrivateExecutionOptions{TaskRehearsalProvisioner: s.taskRehearsalProvisioner(), TaskRehearsalRunner: s.taskRehearsalRunner(), RehearsalPlanEnabled: os.Getenv("FAAS_MCP_HOSTED_TASK_REHEARSAL_PLAN") == "1", BindingVerificationEnabled: os.Getenv("FAAS_MCP_HOSTED_TASK_BINDING_VERIFICATION") == "1", SourceRetentionEnabled: os.Getenv("FAAS_MCP_HOSTED_TASK_SOURCE_RETENTION") == "1", PublicationEnabled: os.Getenv("FAAS_MCP_PRIVATE_TOOL_PUBLICATION") == "1", PublicationProtocols: s.verifyPrivatePublicationProtocols, Enabled: os.Getenv("FAAS_MCP_PRIVATE_TOOL_INVOCATION") == "1", Identities: hostIdentitiesForUnseal, ConnectionIdentities: func(context.Context) []*agekey.Identity {
+		return append([]*agekey.Identity(nil), accountDomainIdentities...)
 	}, ConnectionRecipients: toolConnectionRecipients, Endpoint: s.mcpReadinessPreview, VerifyPin: s.verifyPrivateToolPin, HTTP: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Audit: s.agentConnectionDeps().Audit})
 }
 
 // New execution credentials have no fleet-key legacy. Always seal exclusively
 // to a staged account key, independently of other account columns' rollout mode.
-func toolConnectionRecipients() ([]*age.X25519Recipient, error) {
+func toolConnectionRecipients() ([]*agekey.Recipient, error) {
 	account := accountDomainRecipient()
 	if account == nil {
 		return nil, errors.New("execution OAuth requires a staged account seal-domain identity")
 	}
-	for _, runtime := range []*age.X25519Recipient{hostSecretRecipient(), recipientOrNil(runtimeDomainRecipient)} {
+	for _, runtime := range []*agekey.Recipient{hostSecretRecipient(), recipientOrNil(runtimeDomainRecipient)} {
 		if runtime != nil && runtime.String() == account.String() {
 			return nil, errors.New("execution OAuth account identity must differ from runtime and fleet identities")
 		}
 	}
-	return []*age.X25519Recipient{account}, nil
+	return []*agekey.Recipient{account}, nil
 }
 func (s *server) stopPrivateTools() {
 	if s.privateTools != nil {

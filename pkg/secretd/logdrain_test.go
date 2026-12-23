@@ -3,11 +3,11 @@ package secretd_test
 import (
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
 )
@@ -16,7 +16,7 @@ import (
 // for a drain of the app, and only for its owner or a granted peer.
 func TestOpenLogDrainHeaderByReference(t *testing.T) {
 	f := newFixture(t, 0)
-	edge, err := age.GenerateX25519Identity()
+	edge, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestOpenLogDrainHeaderByReference(t *testing.T) {
 	if _, code := open("app-a", "drain-1"); code != codes.FailedPrecondition {
 		t.Fatalf("without an edge identity = %v, want FailedPrecondition", code)
 	}
-	f.server.WithEdgeIdentities([]*age.X25519Identity{edge})
+	f.server.WithEdgeIdentities([]*agekey.Identity{edge})
 	if header, code := open("app-a", "drain-1"); code != codes.OK || header != "Bearer drain-token" {
 		t.Fatalf("owner = %q, %v", header, code)
 	}

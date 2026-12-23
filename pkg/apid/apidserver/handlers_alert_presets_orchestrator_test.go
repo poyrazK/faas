@@ -28,8 +28,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -76,7 +75,7 @@ func TestSendTestAlertPresetCore_DispatchesTestTrue(t *testing.T) {
 	// production accessor resolves to mfaIdentities(); in tests
 	// we swap it via the hostIdentitiesForUnseal package var
 	// (mirrors the unseal unit-test pattern above).
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("gen identity: %v", err)
 	}
@@ -87,8 +86,8 @@ func TestSendTestAlertPresetCore_DispatchesTestTrue(t *testing.T) {
 	}
 	prev := (*apidserver.HostIdentitiesForUnseal)
 	t.Cleanup(func() { (*apidserver.HostIdentitiesForUnseal) = prev })
-	(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*age.X25519Identity {
-		return []*age.X25519Identity{ident}
+	(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*agekey.Identity {
+		return []*agekey.Identity{ident}
 	}
 
 	// Seed a complete MemStore.

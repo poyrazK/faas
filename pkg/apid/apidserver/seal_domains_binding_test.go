@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -31,7 +30,7 @@ func TestAppSecretsBindToTheAppAccount(t *testing.T) {
 	defer restore()
 	e := apidserver.SetupSecrets(t, api.PlanHobby)
 	prev := *apidserver.SetSecretRecipient
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet.Recipient() }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = prev })
 	prevBound := *apidserver.RuntimeSecretsBound
 	t.Cleanup(func() { *apidserver.RuntimeSecretsBound = prevBound })
@@ -59,7 +58,7 @@ func TestAppSecretsBindToTheAppAccount(t *testing.T) {
 				continue
 			}
 			found = true
-			env, binding, err := secretbox.OpenMultiBound([]*age.X25519Identity{fleet}, row.Ciphertext)
+			env, binding, err := secretbox.OpenMultiBound([]*agekey.Identity{fleet}, row.Ciphertext)
 			if err != nil || env[tc.key] != "v" || binding != tc.want {
 				t.Errorf("%s: %v, %+v, %v; want binding %+v", tc.key, env, binding, err, tc.want)
 			}

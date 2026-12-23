@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
@@ -76,7 +76,7 @@ func TestOpenPostgresDatabaseTaskLogin(t *testing.T) {
 		}),
 		"not-an-envelope": login(func(l *secretd.PostgresDatabaseTaskLogin) { l.Ciphertext = []byte("garbage") }),
 	}}
-	server := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	server := secretd.NewServer(store, []*agekey.Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return f.caller, nil }).
 		WithClock(func() time.Time { return f.now })
 	open := func(srv *secretd.Server, task, token string) (string, codes.Code) {

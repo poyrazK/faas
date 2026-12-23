@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -24,7 +24,7 @@ func TestPg_SlackOAuthInstallationLifecycle(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
 	owner, app := seedPgAccountAndApp(t, s, ctx)
 	other, app2 := seedPgAccountAndApp(t, s, ctx)
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestPg_SlackOAuthInstallationLifecycle(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})})
-	service := issueslack.OAuthService{Store: s, Client: client, Config: cfg, Recipients: []*age.X25519Recipient{id.Recipient()}, Identities: []*age.X25519Identity{id}}
+	service := issueslack.OAuthService{Store: s, Client: client, Config: cfg, Recipients: []*agekey.Recipient{id.Recipient()}, Identities: []*agekey.Identity{id}}
 	start := func(a state.App, actor string, rev int64) string {
 		t.Helper()
 		nonce, _, e := service.Start(ctx, a.ID, actor, rev)
@@ -104,7 +104,7 @@ func TestPg_SlackOAuthInstallationLifecycle(t *testing.T) {
 	if err != nil || strings.Contains(string(credential.TokenSealed), "xoxb-private-token") {
 		t.Fatal("unsealed token", err)
 	}
-	token, err := issueslack.OpenToken([]*age.X25519Identity{id}, credential.TokenSealed)
+	token, err := issueslack.OpenToken([]*agekey.Identity{id}, credential.TokenSealed)
 	if err != nil || token != "xoxb-private-token" {
 		t.Fatal("credential", err)
 	}

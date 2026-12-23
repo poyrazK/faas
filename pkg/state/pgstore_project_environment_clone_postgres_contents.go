@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -66,7 +66,7 @@ func readCloneContentsTx(ctx context.Context, tx pgx.Tx, p cloneContentsParents)
 		ArchiveOwnerID: pgUUIDString(r.ArchiveOwnerID), ArchiveReservationSHA256: r.ArchiveReservationSha256,
 		ReaderOwnerID: pgUUIDString(r.ReaderOwnerID), ReaderIdentitySHA256: r.ReaderIdentitySha256, ReservedBytes: r.ReservedBytes,
 		CreatedAt: r.CreatedAt.Time, CapturedAt: r.CapturedAt.Time}
-	key, keyErr := age.ParseX25519Recipient(a.KeyID)
+	key, keyErr := agekey.ParseRecipient(a.KeyID)
 	if err != nil || keyErr != nil || key.String() != a.KeyID || !stored.Equal(scope) || a.DatabaseOID != p.archive.DatabaseOID ||
 		!validCloneCredentialSourceID(a.OwnerID) || a.OwnerID == scope.OperationID || a.OwnerID == scope.SourceDatabaseID || a.OwnerID == scope.CaptureDatabaseID || a.OwnerID == a.ArchiveOwnerID || a.OwnerID == a.ReaderOwnerID ||
 		pgUUIDString(r.AccountID) != scope.AccountID || pgUUIDString(r.ProjectID) != scope.ProjectID || a.InventoryFingerprint != p.inventory.Sealed.Fingerprint || a.InventoryCiphertextSHA256 != p.inventory.Sealed.CiphertextSHA256 ||
@@ -110,7 +110,7 @@ func (s *PgStore) ProjectEnvironmentClonePostgresContentsForLease(ctx context.Co
 }
 
 func validCloneContentsRequest(r ProjectEnvironmentClonePostgresContentsRequest, limits ProjectEnvironmentClonePostgresContentsLimits) bool {
-	key, err := age.ParseX25519Recipient(r.KeyID)
+	key, err := agekey.ParseRecipient(r.KeyID)
 	return r.Scope.Validate() == nil && r.DatabaseOID != 0 && validCloneObjectSHA256(r.InventoryFingerprint) && err == nil && key.String() == r.KeyID &&
 		r.ReservedBytes > 0 && r.ReservedBytes <= api.PostgresCopyCiphertextMaxBytes && limits.Count > 0 && limits.Count <= api.PostgresCopyContentsManifestsPerAccountMax &&
 		limits.Bytes > 0 && limits.Bytes <= api.PostgresCopyContentsBytesPerAccountMax

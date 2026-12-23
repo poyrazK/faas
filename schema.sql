@@ -80019,6 +80019,7 @@ CREATE TABLE public.sandbox_warm_snapshots (
     mem_bytes bigint DEFAULT 0 NOT NULL,
     changed_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    docker boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_warm_snapshots_base_key_check CHECK ((base_key <> ''::text)),
     CONSTRAINT sandbox_warm_snapshots_capture_id_check CHECK ((capture_id ~ '^[0-9a-f]{32}$'::text)),
     CONSTRAINT sandbox_warm_snapshots_check CHECK (((state <> 'ready'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),

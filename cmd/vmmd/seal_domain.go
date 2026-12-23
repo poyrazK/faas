@@ -8,8 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 )
 
@@ -18,7 +17,7 @@ import (
 // host.age. vmmd is root and reads the file directly. A node that has not
 // been given the domain yet returns no identities and keeps opening
 // runtime secrets with the fleet identity.
-func loadRuntimeSealDomain(secretsDir string) ([]*age.X25519Identity, error) {
+func loadRuntimeSealDomain(secretsDir string) ([]*agekey.Identity, error) {
 	return loadSealDomain(secretsDir, sealdomain.Runtime)
 }
 
@@ -26,11 +25,11 @@ func loadRuntimeSealDomain(secretsDir string) ([]*age.X25519Identity, error) {
 // registry passwords a builder VM pulls its base images with
 // (ADR-20261026091500). A node without it keeps opening older passwords
 // with the fleet and host identities.
-func loadBuildSealDomain(secretsDir string) ([]*age.X25519Identity, error) {
+func loadBuildSealDomain(secretsDir string) ([]*agekey.Identity, error) {
 	return loadSealDomain(secretsDir, sealdomain.Build)
 }
 
-func loadSealDomain(secretsDir string, domain sealdomain.Domain) ([]*age.X25519Identity, error) {
+func loadSealDomain(secretsDir string, domain sealdomain.Domain) ([]*agekey.Identity, error) {
 	ids, err := sealdomain.LoadReaderIdentities(sealdomain.IdentityPath(filepath.Join(secretsDir, "domains"), domain))
 	if errors.Is(err, sealdomain.ErrNoIdentity) {
 		return nil, nil
@@ -49,7 +48,7 @@ func loadSealDomain(secretsDir string, domain sealdomain.Domain) ([]*age.X25519I
 // whose build identity is retired (slice 3g-3) pulls builder registries
 // through secretd and holds no build identity. Neither needs its retired
 // domain.
-func unsealIdentities(runtime, build, legacy []*age.X25519Identity, contracted, runtimeRetired, buildRetired bool) (host, registry []*age.X25519Identity, err error) {
+func unsealIdentities(runtime, build, legacy []*agekey.Identity, contracted, runtimeRetired, buildRetired bool) (host, registry []*agekey.Identity, err error) {
 	if contracted {
 		var missing []string
 		if !runtimeRetired && len(runtime) == 0 {
@@ -99,7 +98,7 @@ func checkBuildRetired(secretsDir string, contracted bool, mirrorMode string) er
 // opens a tenant's runtime secrets: it is contracted (no fleet or host
 // identity), opens through secretd, and has no runtime identity left on
 // disk; any leftover refuses the start rather than run with it.
-func runtimeRetiredRecipient(secretsDir string, contracted bool, openerMode string) (*age.X25519Recipient, error) {
+func runtimeRetiredRecipient(secretsDir string, contracted bool, openerMode string) (*agekey.Recipient, error) {
 	if !contracted {
 		return nil, errors.New("vmmd: FAAS_SEAL_DOMAIN_RUNTIME_RETIRED needs FAAS_SEAL_DOMAIN_RUNTIME_CONTRACTED: the fleet identity also opens runtime secrets")
 	}
@@ -121,7 +120,7 @@ func runtimeRetiredRecipient(secretsDir string, contracted bool, openerMode stri
 	if err != nil {
 		return nil, fmt.Errorf("vmmd: FAAS_SEAL_DOMAIN_RUNTIME_RETIRED needs the runtime recipient: %w", err)
 	}
-	recipient, err := age.ParseX25519Recipient(strings.TrimSpace(string(raw)))
+	recipient, err := agekey.ParseRecipient(strings.TrimSpace(string(raw)))
 	if err != nil {
 		return nil, fmt.Errorf("vmmd: parse the runtime recipient: %w", err)
 	}

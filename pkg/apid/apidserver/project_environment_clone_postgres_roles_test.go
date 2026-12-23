@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyroles"
@@ -190,8 +190,8 @@ func TestPGClonePostgresRoleWorkerRetainsPlanBeforeDDLAndRecoversOriginalKey(t *
 		t.Fatal(err)
 	}
 	previous := mfaIdentities()[0]
-	current, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, previous} }
+	current, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, previous} }
 	setSecretRecipient = nil
 	service := x.f.srv.managedPostgres
 	x.f.srv.managedPostgres = nil
@@ -277,8 +277,8 @@ func TestPGClonePostgresRoleWorkerRefusesUnreadablePlansAndBoundaryAuthorityDrif
 			calls := 1
 			switch fault {
 			case "key":
-				other, _ := age.GenerateX25519Identity()
-				mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{other} }
+				other, _ := agekey.GenerateClassicIdentity()
+				mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{other} }
 			case "damaged_plan":
 				if _, err := x.f.pool.Exec(t.Context(), "UPDATE project_environment_clone_postgres_role_plans SET ciphertext=decode('00','hex') WHERE operation_id=$1", x.f.lease.Operation.ID); err != nil {
 					t.Fatal(err)
@@ -330,8 +330,8 @@ func TestPGClonePostgresRoleWorkerRejectsUnopenableRecipientsAndTargetPostchecks
 			case "recipient":
 				setSecretRecipient = nil
 			case "unopenable":
-				other, _ := age.GenerateX25519Identity()
-				setSecretRecipient = func() *age.X25519Recipient { return other.Recipient() }
+				other, _ := agekey.GenerateClassicIdentity()
+				setSecretRecipient = func() *agekey.Recipient { return other.Recipient() }
 			case "postcheck":
 				x.p.targetSQLAfterError = managedpostgres.ErrUnavailable
 				calls = 1

@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
 	"github.com/onebox-faas/faas/pkg/daemonenv"
 	"github.com/onebox-faas/faas/pkg/datapipeline"
@@ -63,7 +63,7 @@ func runDataPipelineAlertWorker(ctx context.Context, log *slog.Logger) error {
 			current, err := cache.current()
 			return current.Accounts, err
 		},
-		Identities: func() ([]*age.X25519Identity, error) {
+		Identities: func() ([]*agekey.Identity, error) {
 			current, err := cache.current()
 			if err != nil {
 				return nil, err

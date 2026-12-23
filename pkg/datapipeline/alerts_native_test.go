@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/datapipeline/alertdelivery"
 )
@@ -20,7 +20,7 @@ import (
 // This runs inside the isolated TLS/native replication acceptance fixture.
 // PostgreSQL itself rejects a generated nonexistent login; no shared fixture
 // role is changed. The resulting engine observation goes through normal Finish.
-func assertNativeHealthAlerts(t *testing.T, ctx context.Context, s *Service, store *PostgresStore, engine *Engine, key *age.X25519Identity, raw string, current api.DataPipeline, await func(string) api.DataPipeline) api.DataPipeline {
+func assertNativeHealthAlerts(t *testing.T, ctx context.Context, s *Service, store *PostgresStore, engine *Engine, key *agekey.Identity, raw string, current api.DataPipeline, await func(string) api.DataPipeline) api.DataPipeline {
 	t.Helper()
 	var err error
 	var account string
@@ -57,7 +57,7 @@ func assertNativeHealthAlerts(t *testing.T, ctx context.Context, s *Service, sto
 		return local.Transport.RoundTrip(clone)
 	})}
 	monitor := func() *AlertWorker {
-		return &AlertWorker{Store: NewPostgresStore(store.pool), Accounts: []string{account}, Sender: alertdelivery.New(client, slog.New(slog.NewTextHandler(io.Discard, nil))), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Identities: func() ([]*age.X25519Identity, error) { return []*age.X25519Identity{key}, nil }}
+		return &AlertWorker{Store: NewPostgresStore(store.pool), Accounts: []string{account}, Sender: alertdelivery.New(client, slog.New(slog.NewTextHandler(io.Discard, nil))), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Identities: func() ([]*agekey.Identity, error) { return []*agekey.Identity{key}, nil }}
 	}
 	w := monitor()
 	if _, err = store.pool.Exec(ctx, `UPDATE data_pipelines SET retry_at=clock_timestamp() WHERE id=$1`, p.ID); err != nil {

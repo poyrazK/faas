@@ -24,10 +24,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
@@ -187,7 +187,7 @@ func managedPostgresE2EEnv(t *testing.T) ([]string, managedpostgres.Backend) {
 	if err := os.WriteFile(configPath, encoded, 0o600); err != nil {
 		t.Fatalf("write managed postgres config: %v", err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

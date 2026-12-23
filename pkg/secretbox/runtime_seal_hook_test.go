@@ -5,13 +5,13 @@ import (
 	"errors"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // adr: 20261028161502 — every runtime envelope SealBound returns has passed
 // the writer's signing hook.
 func TestRuntimeSealHookSeesEveryRuntimeEnvelope(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestRuntimeSealHookSeesEveryRuntimeEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unbound, err := SealBound([]*age.X25519Recipient{id.Recipient()}, Binding{}, Envelope{"KEY": "v"})
+	unbound, err := SealBound([]*agekey.Recipient{id.Recipient()}, Binding{}, Envelope{"KEY": "v"})
 	if err != nil {
 		t.Fatal(err)
 	}
