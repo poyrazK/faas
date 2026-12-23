@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/role"
 )
@@ -49,14 +48,14 @@ func computeGatewayRegistry(t *testing.T, gatewayCredential bool, bytesPerSecond
 // domain and a gateway credential, never the fleet identity or the
 // bucket-admin credential, and keeps to its port share.
 func TestComputeGatewayHoldsOnlyWhatTheNodeMay(t *testing.T) {
-	storage, err := age.GenerateX25519Identity()
+	storage, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	domain := []*age.X25519Identity{storage}
+	domain := []*agekey.Identity{storage}
 	for _, tc := range []struct {
 		name     string
-		storage  []*age.X25519Identity
+		storage  []*agekey.Identity
 		fleet    string
 		registry *objectstorage.Registry
 		want     string

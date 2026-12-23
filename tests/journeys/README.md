@@ -71,6 +71,11 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   `<name>-<suffix>` is allowed) and that the journey account does not own.
   It needs a CLI from a release that includes the blocklist. Without the
   variable the journey skips.
+- **Desktop run model** (optional): `TestSandboxDesktopRuns/real_model` has a
+  real model drive a desktop when `GREGALE_E2E_DESKTOP_RUN_INTEGRATION` names an
+  Anthropic or OpenAI integration of the account with a real key
+  (`GREGALE_E2E_DESKTOP_RUN_MODEL`, default `claude-sonnet-5-5`). The provider
+  bills those few calls. The rest of the journey uses a scripted model.
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
@@ -351,8 +356,8 @@ unless all three are set:
 - `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
   the registry user and a read-only token for it.
 
-`TestRunsFreePlanRefused` runs only on a Free account; the
-`free-plan-journeys` workflow runs it daily on the Free fixture.
+`TestRunsFreePlanRefused` and `TestSandboxFreePlan` run only on a Free account;
+the `free-plan-journeys` workflow runs them daily on the Free fixture.
 
 ### Secret sync
 

@@ -260,6 +260,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		if agentConnectionsEnabled() {
+			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			signIns, err := startTenantSignIns(ctx, pool, domainPath, fleetPath, log)
+			if err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			if signIns != nil {
+				capabilities.Connections.Grants = signIns
+			}
+			log.Info("capability gateway: connections are on")
+		}
 		handler.Capabilities = capabilities
 	}
 	if cfg.WorkflowOutboundEnabled || os.Getenv("FAAS_WORKFLOW_OUTBOUND_ENABLED") == "1" {

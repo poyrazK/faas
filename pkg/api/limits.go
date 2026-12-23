@@ -198,7 +198,7 @@ const (
 	ToolOAuthMaxTokenLifetimeSeconds           = 365 * 24 * 60 * 60
 	ToolOAuthAuthorizationLifetime             = 5 * time.Minute
 	ToolOAuthAuthorizationRequestMaxBytes      = 24 << 10
-	ToolOAuthAuthorizationCiphertextMaxBytes   = 16 << 10
+	ToolOAuthAuthorizationCiphertextMaxBytes   = 16<<10 + SealedHybridOverheadBytes
 	ToolOAuthCallbackTimeout                   = 5 * time.Second
 )
 
@@ -1147,7 +1147,7 @@ const (
 	ProductControlEmailPoll                               = time.Minute
 	ProductControlEmailRetryBase                          = time.Minute
 	ProductControlEmailSendTimeout                        = 15 * time.Second
-	ProductControlEmailCipherMaxBytes                     = 4096
+	ProductControlEmailCipherMaxBytes                     = 4096 + SealedHybridOverheadBytes
 	ProductControlEmailOwnerPageSize                      = 25
 	ProductControlEmailOwnerMaxDuration                   = 10 * time.Second
 	ProductControlEmailOwnerBodyMaxBytes                  = 1024
@@ -1537,6 +1537,13 @@ const MaxPostgresMigrationTrafficWorkloads = 2
 // compute allowance a paid account with overage on may run its managed
 // PostgreSQL databases before the cap suspends them (ADR-20261025094915).
 const ManagedPostgresOverageCeilingMultiplier = 2
+
+// ManagedPostgresLateUsageDeletedMax is how many deleted databases may still
+// owe usage readings while late readings do not refuse a restore. A deleted
+// database leaves the plan's database limit at once, so without it an account
+// could restore, purge and restore again through a provider gap, unseen by
+// every monthly ceiling (ADR-20261222122624).
+const ManagedPostgresLateUsageDeletedMax = 3
 
 // ManagedPostgresSuspendTimeoutMinSeconds and ...MaxSeconds bound the suspend
 // timeout a customer chooses for a scale-to-zero database (gregale postgres
@@ -2906,7 +2913,10 @@ const DatabaseSwitchRestoreTimeout = time.Hour
 // (prod 2026-12-20, migration credentials refused for an hour).
 const DatabaseSwitchCredentialRefusals = 3
 const DatabaseSwitchSettleTimeout = 2 * time.Minute
-const DatabaseSwitchDrainTimeout = 10 * time.Minute
+
+// DatabaseSwitchDrainTimeout and the settle timeout together keep a failed
+// switch inside the 5-minute unavailability target (ADR-20261222135238).
+const DatabaseSwitchDrainTimeout = 3 * time.Minute
 const DatabaseSwitchListMax = 50
 
 // DatabaseSwitchesActivePerAccount is how many unfinished database switches
@@ -4571,11 +4581,11 @@ const (
 	// Private dormant stage credentials retain one bounded encrypted envelope
 	// per durable owner until explicit terminal retirement.
 	PostgresCheckpointCredentialsPerAccountMax     = 4096
-	PostgresCheckpointCredentialCiphertextMaxBytes = 4 << 10
+	PostgresCheckpointCredentialCiphertextMaxBytes = 4<<10 + SealedHybridOverheadBytes
 	PostgresCheckpointCredentialPasswordBytes      = 32
 	PostgresCheckpointActivationPlanMaxBytes       = 16 << 20
 	PostgresCheckpointPublicationMaxBytes          = 24 << 20
-	PostgresCheckpointConnectionCiphertextMaxBytes = 4 << 10
+	PostgresCheckpointConnectionCiphertextMaxBytes = 4<<10 + SealedHybridOverheadBytes
 	PostgresCheckpointConnectionHostMaxBytes       = 253
 	PostgresCheckpointConnectionHostLabelMaxBytes  = 63
 	PostgresCheckpointConnectionDatabaseMaxBytes   = 63
@@ -13162,6 +13172,14 @@ var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
 
+	// OAuthClientsPerAccount caps the providers' OAuth clients an account
+	// registers for its tenants' connections (ADR-20261027090017).
+	OAuthClientsPerAccount = [4]int{0, 5, 25, 100}
+
+	// ConnectionsPerAccount caps an account's tenant connections that are
+	// not revoked.
+	ConnectionsPerAccount = [4]int{0, 100, 1_000, 10_000}
+
 	// AgentVersionsPerAgent caps the immutable versions kept per agent.
 	AgentVersionsPerAgent = [4]int{0, 50, 200, 1000}
 
@@ -13177,6 +13195,10 @@ var (
 	// AgentRunsPerDay is the runaway guard on admitted runs per account per
 	// UTC day.
 	AgentRunsPerDay = [4]int{0, 500, 10_000, 100_000}
+
+	// IssueExplanationsPerDay bounds the issue explanations an account starts
+	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
+	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
 
 	// AgentRunTimeoutMaxSec caps a run's wall clock. Matches
 	// JobTaskTimeoutSec.
@@ -13543,6 +13565,12 @@ var (
 	// window and a settle wait each. Its steps type at most
 	// SandboxDesktopActionTypeMaxChars together, as one type action does.
 	SandboxDesktopStepsTimeoutSec = 90
+	// A steps action's wait steps, which only a computer-use run records
+	// (ADR-20261215080439 amendment 5), pause at most
+	// SandboxDesktopStepsWaitMaxMS together, so the steps around them keep
+	// most of SandboxDesktopStepsTimeoutSec: one wait of
+	// SandboxDesktopRunWaitMaxSec, or several shorter ones.
+	SandboxDesktopStepsWaitMaxMS = SandboxDesktopRunWaitMaxSec * 1000
 	// On a desktop whose image predates act --wait, a step but the last runs
 	// alone and is followed by a pause of SandboxDesktopStepPauseMS in place
 	// of the settle wait (the MCP act tool's and gregale_desktop's steps).
@@ -13854,6 +13882,13 @@ var (
 	// millicents (100,000 per dollar). Another account owes it per
 	// succeeded call, on the owner's monthly statement for that grantee.
 	SandboxToolPriceMaxMillicents int64 = 10_000_000
+	// SandboxToolSpendCapMaxMillicents bounds the monthly cap an owner may
+	// set on what grantees' calls of a tool cost it (US$100,000). A call
+	// holds its version's memory for its timeout and
+	// SandboxToolSpendGraceSec of start and close against the cap until its
+	// session's use is measured (ADR-20261218142233 amendment 4).
+	SandboxToolSpendCapMaxMillicents int64 = 10_000_000_000
+	SandboxToolSpendGraceSec               = 60
 	// A session started from a checkpoint prefers, after the capture's
 	// node, the SandboxCheckpointWarmNodesMax nodes that most recently
 	// started sessions from it within SandboxCheckpointWarmWindowSec: their
@@ -14224,6 +14259,9 @@ const (
 	// SandboxWarmSnapshotsMax (ADR-20261128180407 amendment 3).
 	SandboxWarmSnapshotUnusedDays   = 7
 	SandboxWarmSnapshotEvictIdleMin = 60
+	// SandboxWarmSnapshotRetryMin is how long after a shape's failed capture
+	// its sessions may start another. The prewarm list keeps its own pace.
+	SandboxWarmSnapshotRetryMin = 10
 	// SandboxTemplateSnapshotSweepSec is how often schedd drops the warm
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).
@@ -14281,6 +14319,47 @@ const (
 	// AgentWebFetchMaxBytes of one response within AgentWebFetchTimeoutSec,
 	// following at most AgentWebFetchRedirectsMax redirects.
 	AgentCapabilityPolicyToolsMax = 64
+	// Tenant connections (ADR-20261027090017 amendment 1). A version names at
+	// most AgentPolicyConnectionsMax MCP servers and
+	// AgentPolicyConnectionToolsMax tools of each. One call, its admission
+	// and connection included, takes at most TenantConnectionCallTimeoutSec
+	// and returns at most TenantConnectionResultMaxBytes of text, read from
+	// at most TenantConnectionResponseMaxBytes. A server's tool list is
+	// reused for TenantConnectionCatalogTTLSec.
+	AgentPolicyConnectionsMax        = 8
+	AgentPolicyConnectionToolsMax    = 32
+	TenantConnectionCallTimeoutSec   = 60
+	TenantConnectionListTimeoutSec   = 10
+	TenantConnectionResultMaxBytes   = 1 << 20
+	TenantConnectionResponseMaxBytes = 8 << 20
+	TenantConnectionCatalogTTLSec    = 60
+	// A tenant has TenantConnectionStartTTLSec to open a connection link and
+	// finish signing in with it.
+	TenantConnectionStartTTLSec = 600
+	// TenantConnectionReturnWaitSec is how long the browser waits for
+	// outboundd's exchange before it goes back to the seller.
+	TenantConnectionReturnWaitSec = 8
+	// One exchange with a provider, and what it may answer.
+	TenantConnectionExchangeTimeoutSec = 20
+	// A grant is renewed this long before it expires. A refresh the
+	// provider did not take is tried again after the wait. Tokens to revoke
+	// are deleted after the last, whether or not the provider took them.
+	TenantConnectionRefreshAheadSec = 1800
+	TenantConnectionRefreshWaitSec  = 300
+	// A run whose token the provider refuses waits this long for a renewed
+	// one, unless the grant is newer than the quiet time.
+	TenantConnectionRenewWaitSec      = 25
+	TenantConnectionRenewQuietSec     = 60
+	TenantConnectionRevocationKeepSec = 86400
+	TenantConnectionTokenMaxBytes     = 16 << 10
+	TenantConnectionSealedMaxBytes    = 48 << 10
+	TenantConnectionPageMax           = 100
+	TenantConnectionReturnURLMaxBytes = 2048
+	// A seller's OAuth client at a provider.
+	TenantOAuthClientIDMaxBytes     = 512
+	TenantOAuthClientSecretMaxBytes = 4096
+	TenantOAuthClientNameMaxChars   = 100
+	TenantOAuthClientOriginsMax     = 10
 	// Agent web search bounds both the provider request and the content sent to a model.
 	AgentSearchMaxResults          = 10
 	AgentSearchDefaultResults      = 5
@@ -14768,17 +14847,22 @@ const (
 
 	// One-shot execution defaults and hard bounds. Per-plan maxima live in the
 	// arrays above or reuse the plan's existing RAM/disk source of truth.
-	ExecutionTimeoutDefaultMS       = 5_000
-	ExecutionTimeoutMinMS           = 100
-	ExecutionTimeoutHardMaxMS       = 30_000
-	ExecutionExtendedTimeoutMaxMS   = 300_000
-	ExecutionMemoryDefaultMB        = 128
-	ExecutionCPUMillicoresDefault   = 250
-	ExecutionCPUMillicoresMax       = DefaultAppCPUMillicores
-	ExecutionEphemeralDiskDefaultMB = 64
-	ExecutionOutputDefaultBytes     = 256 << 10
-	ExecutionOutputMinBytes         = 1 << 10
-	ExecutionOutputHardMaxBytes     = 16 << 20
+	ExecutionTimeoutDefaultMS = 5_000
+	// python-data-v1 spends about 2 s of CPU importing NumPy and pandas
+	// before the caller's code runs. On the standard quarter-CPU, 5 s default
+	// a Run that sets no limits would time out in the import.
+	ExecutionPythonDataTimeoutDefaultMS     = 15_000
+	ExecutionPythonDataCPUMillicoresDefault = 1000
+	ExecutionTimeoutMinMS                   = 100
+	ExecutionTimeoutHardMaxMS               = 30_000
+	ExecutionExtendedTimeoutMaxMS           = 300_000
+	ExecutionMemoryDefaultMB                = 128
+	ExecutionCPUMillicoresDefault           = 250
+	ExecutionCPUMillicoresMax               = DefaultAppCPUMillicores
+	ExecutionEphemeralDiskDefaultMB         = 64
+	ExecutionOutputDefaultBytes             = 256 << 10
+	ExecutionOutputMinBytes                 = 1 << 10
+	ExecutionOutputHardMaxBytes             = 16 << 20
 	// Artifact metadata and base64 content share the existing output budget.
 	ExecutionArtifactMaxFiles       = 8
 	ExecutionArtifactMaxPathBytes   = 256
@@ -18956,6 +19040,21 @@ const (
 	IssueRuntimeLogDeadline = 15 * time.Minute
 )
 
+// Issue explanations (ADR-20261223090000): one capped agent run per request.
+const (
+	// IssueExplanationAIBudgetMillicents caps one run's model spend at $0.50,
+	// billed by the customer's own model provider.
+	IssueExplanationAIBudgetMillicents = 50_000
+	// IssueExplanationTimeoutSec fits every paid plan's AgentRunTimeoutMaxSec.
+	IssueExplanationTimeoutSec = 300
+	// IssueExplanationListMax is how many explanations an issue shows.
+	IssueExplanationListMax = 10
+	// IssueExplanationIntegrationsMax bounds the integrations considered when
+	// a request names none.
+	IssueExplanationIntegrationsMax = 100
+	IssueExplanationRequestMaxBytes = 4 << 10
+)
+
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).
 const (
 	IssueGroupingEvaluationCasesMax         = 10000
@@ -22420,7 +22519,7 @@ const (
 	// ADR-1497: owner-bound Slack OAuth and bounded channel discovery.
 	IssueSlackOAuthFlowTTL          = 10 * time.Minute
 	IssueSlackOAuthTimeout          = 10 * time.Second
-	IssueSlackOAuthSealedMaxBytes   = 16 << 10
+	IssueSlackOAuthSealedMaxBytes   = 16<<10 + SealedHybridOverheadBytes
 	IssueSlackOAuthResponseMaxBytes = 256 << 10
 	IssueSlackOAuthChannelPageSize  = 200
 	IssueSlackOAuthChannelPages     = 5
@@ -23343,7 +23442,7 @@ const (
 	MCPReadinessPagerDutyWebhookFutureSkewSeconds = 300
 	MCPReadinessPagerDutyWebhookEventsPerIncident = 128
 	MCPReadinessPagerDutyKeyBytes                 = 32
-	MCPReadinessPagerDutyCiphertextMaxBytes       = 4096
+	MCPReadinessPagerDutyCiphertextMaxBytes       = 4096 + SealedHybridOverheadBytes
 	MCPReadinessPagerDutyResponseMaxBytes         = 64 * 1024
 	MCPReadinessPagerDutySummaryMaxBytes          = 1024
 	MCPReadinessPagerDutyTimeoutSeconds           = 30
@@ -24387,3 +24486,21 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 	}
 	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
 }
+
+// Post-quantum age keys (ADR-20261203090749). A hybrid ML-KEM-768 + X25519
+// recipient is 1,959 characters where a classic one is 62, and its stanza
+// makes a sealed value 1,459 bytes longer. Columns and validators that store
+// a recipient or key id, or a sealed value, leave room for both.
+const (
+	// AgeRecipientMaxBytes bounds a stored age recipient or key id (§3).
+	AgeRecipientMaxBytes = 2048
+	// SealedHybridOverheadBytes is added to every sealed-value cap up to
+	// 64 KiB (§4): two hybrid stanzas add 2,918 bytes.
+	SealedHybridOverheadBytes = 3072
+	// OutboundCredentialKeySealedMaxBytes bounds a sealed outbound credential
+	// key, as outbound_integration_credential_keys_sealed_chk does.
+	OutboundCredentialKeySealedMaxBytes = 64<<10 + SealedHybridOverheadBytes
+	// SnapshotSealedKeyMaxBytes bounds a sealed snapshot capture key, as
+	// snapshots_sealed_key_check does.
+	SnapshotSealedKeyMaxBytes = 4<<10 + SealedHybridOverheadBytes
+)

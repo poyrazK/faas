@@ -55,6 +55,31 @@ def current_gregale_customer() -> str | None:
     return _customer_context.get()
 
 
+# Gregale stamps the plan features of the request's verified customer:
+# comma-separated keys, "*" for every feature or "-" for none. Clients cannot
+# author it (ADR-20261221215854).
+GREGALE_PLATFORM_TENANT_FEATURES_HEADER = "X-Faas-Platform-Tenant-Features"
+_TENANT_FEATURE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+
+
+def tenant_has_feature(request: Any, feature: str) -> bool:
+    """Whether the verified customer making this request has a plan feature.
+
+    Pass the request (anything with ``headers``, such as Starlette, Flask or
+    Django) or its headers. ``False`` when Gregale sent no feature list: no
+    verified customer, API monetization off, or the features could not be read.
+    """
+    if not _TENANT_FEATURE.fullmatch(feature):
+        return False
+    headers = getattr(request, "headers", request)
+    inbound = httpx.Headers(list(headers.items()) if hasattr(headers, "items") else headers)
+    values = inbound.get_list(GREGALE_PLATFORM_TENANT_FEATURES_HEADER)
+    if len(values) != 1:
+        return False
+    features = [key.strip() for key in values[0].split(",")]
+    return features == ["*"] or feature in features
+
+
 def is_ai_gateway_url(url: httpx.URL | str, env: Mapping[str, str] | None = None) -> bool:
     """Whether a URL is an integration (/i/), route (/r/) or prompt (/p/) call under GREGALE_OUTBOUND_URL."""
     raw = (os.environ if env is None else env).get("GREGALE_OUTBOUND_URL")

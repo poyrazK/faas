@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -38,7 +38,7 @@ type hostedSourceFixture struct {
 	key      state.APIKey
 	review   tasktoolsource.Review
 	request  api.HostedTaskSourcePrepare
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	executor *toolregistry.PrivateExecutor
 }
 
@@ -95,11 +95,11 @@ func newHostedSourceFixture(t *testing.T, store state.Store) *hostedSourceFixtur
 	if _, err = sourcecheck.ValidatePrepare(f.account.ID, f.request); err != nil {
 		t.Fatal(err)
 	}
-	f.identity, err = age.GenerateX25519Identity()
+	f.identity, err = agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.executor = toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{SourceRetentionEnabled: true, ConnectionRecipients: func() ([]*age.X25519Recipient, error) { return []*age.X25519Recipient{f.identity.Recipient()}, nil }})
+	f.executor = toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{SourceRetentionEnabled: true, ConnectionRecipients: func() ([]*agekey.Recipient, error) { return []*agekey.Recipient{f.identity.Recipient()}, nil }})
 	t.Cleanup(f.executor.Close)
 	return f
 }

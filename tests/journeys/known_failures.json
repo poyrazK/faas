@@ -58,10 +58,5 @@
     "step": "TestDebugger/regression_detected",
     "bug": "a platform cold-boot health check reaching the old release after the rollout makes the regression detector compare the two releases side by side, where the old one has no baseline for GET /, so a 24x slowdown is not reported (ADR-127 amendment 2026-11-14); known until that fix is released. Passes when no such request lands",
     "since": "2026-11-14"
-  },
-  {
-    "step": "TestAITaskCanaries/launch_canary",
-    "bug": "rc.417 matches only deployments with scope 'prod' while a production deploy is stored as 'default', so every task canary launch is refused 409 conflict; fixed in pkg/aitasks, remove once that is released",
-    "since": "2026-12-22"
   }
 ]
