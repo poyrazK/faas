@@ -157,6 +157,7 @@ type Handler struct {
 	// Nil uses the process clock; the persisted deadline remains authoritative.
 	hostingVerificationNow func() time.Time
 	dependencyGateNow      func() time.Time
+	agentTests             AgentTestStore
 	// githubSourceRefVerifier is queried immediately before a source-ref branch
 	// deployment switches traffic. Nil fails closed for branch-backed rows.
 	githubSourceRefVerifier GitHubSourceRefVerifier
@@ -4313,6 +4314,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 
 	phase = "dependency"
 	if stop, gateErr := h.gateProjectDependencyActivation(ctx, dep); stop || gateErr != nil {
+		return gateErr
+	}
+	if stop, gateErr := h.gateAgentTests(ctx, dep); stop || gateErr != nil {
 		return gateErr
 	}
 	phase = "verification"

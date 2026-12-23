@@ -303,6 +303,28 @@ func TestRunAgentInputDrive(t *testing.T) {
 	}
 }
 
+// adr: 20261223120000 §6 — image_key names an image Gregale built, nothing else.
+func TestAgentRunImageKey(t *testing.T) {
+	const built = "apps/sbt-0123456789ab/11111111-1111-4111-8111-111111111111.ext4"
+	for key, want := range map[string]codes.Code{built: codes.OK, "apps/shop/11111111-1111-4111-8111-111111111111.ext4": codes.InvalidArgument,
+		"base/agent-base.ext4": codes.InvalidArgument} {
+		runner := &fakeAgentRunner{}
+		stream, err := agentRunScheddClient(t, runner).RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := agentRunStartFrame(t, "codex")
+		start.GetStart().ImageKey = key
+		_ = stream.Send(start)
+		if _, err := drainAgentRun(stream); status.Code(err) != want {
+			t.Errorf("%s: %v, want %v", key, err, want)
+		}
+		if want == codes.OK && runner.admission.ImageKey != key {
+			t.Errorf("admission %+v", runner.admission)
+		}
+	}
+}
+
 // A context and its image keys travel together, and each key must name one
 // of the account's context images of its kind.
 func TestRunAgentContextDrives(t *testing.T) {

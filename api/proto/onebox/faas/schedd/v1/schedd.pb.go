@@ -8022,6 +8022,10 @@ type AgentRunStart struct {
 	// (ADR-20261218233807 §2), attached read-only after the others and
 	// mounted at /context. Empty (or an older agentd): none. It needs src.
 	ContextPkgKey string `protobuf:"bytes,15,opt,name=context_pkg_key,json=contextPkgKey,proto3" json:"context_pkg_key,omitempty"`
+	// image_key is the storage key of the agent's own image, built from its
+	// repository (ADR-20261223120000 §6): the run boots it in place of the
+	// preset layer, and never from a snapshot. Empty: the preset.
+	ImageKey      string `protobuf:"bytes,16,opt,name=image_key,json=imageKey,proto3" json:"image_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8157,6 +8161,13 @@ func (x *AgentRunStart) GetContextDepsKey() string {
 func (x *AgentRunStart) GetContextPkgKey() string {
 	if x != nil {
 		return x.ContextPkgKey
+	}
+	return ""
+}
+
+func (x *AgentRunStart) GetImageKey() string {
+	if x != nil {
+		return x.ImageKey
 	}
 	return ""
 }
@@ -13725,7 +13736,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"-\n" +
 	"\x0eAgentRunExtend\x12\x1b\n" +
 	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x11\n" +
-	"\x0fAgentRunProceed\"\xa3\x04\n" +
+	"\x0fAgentRunProceed\"\xc0\x04\n" +
 	"\rAgentRunStart\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -13743,7 +13754,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\fdeadline_sec\x18\f \x01(\x05R\vdeadlineSec\x12&\n" +
 	"\x0fcontext_src_key\x18\r \x01(\tR\rcontextSrcKey\x12(\n" +
 	"\x10context_deps_key\x18\x0e \x01(\tR\x0econtextDepsKey\x12&\n" +
-	"\x0fcontext_pkg_key\x18\x0f \x01(\tR\rcontextPkgKey\"\x8d\x01\n" +
+	"\x0fcontext_pkg_key\x18\x0f \x01(\tR\rcontextPkgKey\x12\x1b\n" +
+	"\timage_key\x18\x10 \x01(\tR\bimageKey\"\x8d\x01\n" +
 	"\rAgentRunRelay\x12\x1f\n" +
 	"\vlease_token\x18\x01 \x01(\tR\n" +
 	"leaseToken\x12\x1b\n" +

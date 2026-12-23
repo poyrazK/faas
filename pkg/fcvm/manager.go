@@ -4308,6 +4308,9 @@ type WakeRequest struct {
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
 	sandboxManifest string
+	// agentRunManifest likewise marks an agent run that boots an image of its
+	// own (Lease.AgentRunManifest).
+	agentRunManifest string
 	// sandboxDockerBoot is Lease.SandboxDockerBoot.
 	sandboxDockerBoot string
 	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
@@ -5453,6 +5456,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
+	lease.AgentRunManifest = req.agentRunManifest
 	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly

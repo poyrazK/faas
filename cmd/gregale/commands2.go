@@ -9500,12 +9500,19 @@ func deployedAppURL(appID string) string {
 	return "https://" + appID + "." + domain
 }
 
+// appTypeAgents is the type of an app that only releases hosted agents
+// (ADR-20261223120000 §9).
+const appTypeAgents = "agents"
+
 // canonicalAppURL prefers the server-resolved customer-facing URL while
 // retaining compatibility with older API responses that only include url.
 // appGetURL is the url row of `app get`. An internal app's canonical URL
 // answers 404 on the public edge (prod hunt r26), so it says so instead of
 // printing a dead link.
 func appGetURL(app api.AppResponse) string {
+	if app.Type == appTypeAgents {
+		return "none (this app only releases agents)"
+	}
 	if api.NormalizeAppVisibility(api.AppVisibility(app.Visibility)) == api.AppVisibilityInternal {
 		return "none (internal: reached by service bindings only)"
 	}
@@ -9513,6 +9520,9 @@ func appGetURL(app api.AppResponse) string {
 }
 
 func canonicalAppURL(app api.AppResponse) string {
+	if app.Type == appTypeAgents {
+		return "" // releases agents only: nothing answers requests
+	}
 	if value := strings.TrimSpace(app.CanonicalURL); value != "" {
 		return value
 	}
@@ -9536,7 +9546,11 @@ func printDeployColdWakeSentence() {
 
 // printDeployNoHTTPSentence replaces the cold-wake line for a worker or job,
 // which never answers requests and does not scale to zero between them.
-func printDeployNoHTTPSentence(executionMode, appSlug string) {
+func printDeployNoHTTPSentence(appType, executionMode, appSlug string) {
+	if appType == appTypeAgents {
+		_, _ = fmt.Fprintln(osStdout, "  This app only releases agents; it runs no VM and has no URL.\n  Their triggers use this release from now on.")
+		return
+	}
 	if executionMode == api.ExecutionModeJob {
 		_, _ = fmt.Fprintf(osStdout, "  Your job runs to completion when triggered; it does not serve HTTP.\n  Follow it with: gregale logs %s\n", appSlug)
 		return

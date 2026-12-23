@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -30,6 +32,11 @@ var gitHubPullRequestEventActions = map[string]bool{
 // GitHubPullRequestEventAction reports whether a pull_request action is
 // published as a gregale.github event.
 func GitHubPullRequestEventAction(action string) bool { return gitHubPullRequestEventActions[action] }
+
+// GitHubPullRequestEventActions lists the published pull_request actions.
+func GitHubPullRequestEventActions() []string {
+	return slices.Sorted(maps.Keys(gitHubPullRequestEventActions))
+}
 
 // GitHubPullRequestEvent is the data of a gregale.github event of type
 // pull_request.<action>. It carries no pull request body or diff: an agent
