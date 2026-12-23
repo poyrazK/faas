@@ -2486,6 +2486,8 @@ paths:
       operationId: compareOutboundAIModels
       summary: Inspect a comparison or approve a quoted test run.
       description: Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD millicents.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3391,6 +3393,8 @@ paths:
       operationId: launchAITaskRollout
       summary: Approve enrollment in a pinned task canary.
       description: 'Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3438,6 +3442,8 @@ paths:
       operationId: decideAITaskRollout
       summary: Promote a reviewed revision or stop new candidate assignments.
       description: 'Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -52996,6 +53002,16 @@ components:
       description: 'Request to launch a task rollout from a reviewed plan.'
       allOf:
         - $ref: '#/components/schemas/AITaskRolloutConfig'
+    AITaskCIEvidence:
+      description: 'The CI run that passed an approved fixture suite.'
+      type: object
+      required: [run, suite, version, digest, passed]
+      properties:
+        run: {type: string, pattern: '^[0-9]{1,20}$'}
+        suite: {type: string}
+        version: {type: integer}
+        digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        passed: {type: boolean, description: Operator attestation for this reviewed manifest.}
     AITaskRolloutConfig:
       description: 'Arms, split and stop rules of a task rollout.'
       allOf:
@@ -53009,15 +53025,7 @@ components:
             enrollment_minutes: {type: integer, minimum: 1, maximum: 10080}
             success_rule: {type: string, pattern: '^[a-z][a-z0-9_-]{0,47}$'}
             comparison_id: {type: string, format: uuid}
-            ci:
-              type: object
-              required: [run, suite, version, digest, passed]
-              properties:
-                run: {type: string, pattern: '^[0-9]{1,20}$'}
-                suite: {type: string}
-                version: {type: integer}
-                digest: {type: string, pattern: '^[0-9a-f]{64}$'}
-                passed: {type: boolean, description: Operator attestation for this reviewed manifest.}
+            ci: {$ref: '#/components/schemas/AITaskCIEvidence'}
     AITaskRollout:
       description: 'A task rollout and its current state.'
       type: object

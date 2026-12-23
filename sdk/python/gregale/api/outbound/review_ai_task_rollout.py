@@ -7,6 +7,7 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.ai_task_rollout_review import AITaskRolloutReview
 from ...models.problem import Problem
 from ...types import Response
 
@@ -27,7 +28,14 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Problem | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> AITaskRolloutReview | Problem | None:
+    if response.status_code == 200:
+        response_200 = AITaskRolloutReview.from_dict(response.json())
+
+        return response_200
+
     if response.status_code == 400:
         response_400 = Problem.from_dict(response.json())
 
@@ -64,7 +72,9 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Response[Problem]:
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Response[AITaskRolloutReview | Problem]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -78,7 +88,7 @@ def sync_detailed(
     rollout: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Problem]:
+) -> Response[AITaskRolloutReview | Problem]:
     """Review a task canary decision and live evidence.
 
      Review a task canary decision and live evidence. Requires MFA and read scope.
@@ -92,7 +102,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Problem]
+        Response[AITaskRolloutReview | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -112,7 +122,7 @@ def sync(
     rollout: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Problem | None:
+) -> AITaskRolloutReview | Problem | None:
     """Review a task canary decision and live evidence.
 
      Review a task canary decision and live evidence. Requires MFA and read scope.
@@ -126,7 +136,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Problem
+        AITaskRolloutReview | Problem
     """
 
     return sync_detailed(
@@ -141,7 +151,7 @@ async def asyncio_detailed(
     rollout: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Problem]:
+) -> Response[AITaskRolloutReview | Problem]:
     """Review a task canary decision and live evidence.
 
      Review a task canary decision and live evidence. Requires MFA and read scope.
@@ -155,7 +165,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Problem]
+        Response[AITaskRolloutReview | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -173,7 +183,7 @@ async def asyncio(
     rollout: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Problem | None:
+) -> AITaskRolloutReview | Problem | None:
     """Review a task canary decision and live evidence.
 
      Review a task canary decision and live evidence. Requires MFA and read scope.
@@ -187,7 +197,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Problem
+        AITaskRolloutReview | Problem
     """
 
     return (

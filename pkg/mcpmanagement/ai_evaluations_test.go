@@ -149,7 +149,7 @@ func TestAIComparisonPlansThenRunsOnce(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	m.opts.Environments = &EnvironmentAccess{}
+	m.opts.Environments = &EnvironmentConsent{}
 	if _, err := m.planAIComparison(t.Context(), planAIComparisonArgs{Route: aiRouteA, Request: request, Reason: "x"}); err == nil {
 		t.Error("a connection with writes to no default environment planned account spend")
 	}

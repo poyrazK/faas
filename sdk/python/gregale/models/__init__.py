@@ -120,6 +120,7 @@ from .ai_development_token import AIDevelopmentToken
 from .ai_development_token_environment import AIDevelopmentTokenEnvironment
 from .ai_task_assignment import AITaskAssignment
 from .ai_task_assignment_arm import AITaskAssignmentArm
+from .ai_task_ci_evidence import AITaskCIEvidence
 from .ai_task_config import AITaskConfig
 from .ai_task_group import AITaskGroup
 from .ai_task_group_arm import AITaskGroupArm
@@ -130,8 +131,13 @@ from .ai_task_outcome_status import AITaskOutcomeStatus
 from .ai_task_recommendation import AITaskRecommendation
 from .ai_task_recommendation_action import AITaskRecommendationAction
 from .ai_task_report import AITaskReport
+from .ai_task_rollout import AITaskRollout
+from .ai_task_rollout_config import AITaskRolloutConfig
 from .ai_task_rollout_decision import AITaskRolloutDecision
 from .ai_task_rollout_decision_action import AITaskRolloutDecisionAction
+from .ai_task_rollout_list import AITaskRolloutList
+from .ai_task_rollout_review import AITaskRolloutReview
+from .ai_task_rollout_review_targets_item import AITaskRolloutReviewTargetsItem
 from .ai_task_rollout_state import AITaskRolloutState
 from .ai_task_study import AITaskStudy
 from .ai_task_study_list import AITaskStudyList
@@ -5166,6 +5172,7 @@ __all__ = (
     "AIDevelopmentTokenEnvironment",
     "AITaskAssignment",
     "AITaskAssignmentArm",
+    "AITaskCIEvidence",
     "AITaskConfig",
     "AITaskGroup",
     "AITaskGroupArm",
@@ -5176,8 +5183,13 @@ __all__ = (
     "AITaskRecommendation",
     "AITaskRecommendationAction",
     "AITaskReport",
+    "AITaskRollout",
+    "AITaskRolloutConfig",
     "AITaskRolloutDecision",
     "AITaskRolloutDecisionAction",
+    "AITaskRolloutList",
+    "AITaskRolloutReview",
+    "AITaskRolloutReviewTargetsItem",
     "AITaskRolloutState",
     "AITaskStudy",
     "AITaskStudyList",

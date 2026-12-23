@@ -10,7 +10,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.ai_task_rollout import AITaskRollout
 from ...models.ai_task_rollout_decision import AITaskRolloutDecision
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -18,8 +18,11 @@ def _get_kwargs(
     rollout: UUID,
     *,
     body: AITaskRolloutDecision,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -98,6 +101,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutDecision,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[AITaskRollout | Problem]:
     """Promote a reviewed revision or stop new candidate assignments.
 
@@ -106,6 +110,7 @@ def sync_detailed(
     Args:
         slug (str):
         rollout (UUID):
+        idempotency_key (str | Unset):
         body (AITaskRolloutDecision): Decision to promote, hold or stop a task rollout.
 
     Raises:
@@ -120,6 +125,7 @@ def sync_detailed(
         slug=slug,
         rollout=rollout,
         body=body,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -135,6 +141,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutDecision,
+    idempotency_key: str | Unset = UNSET,
 ) -> AITaskRollout | Problem | None:
     """Promote a reviewed revision or stop new candidate assignments.
 
@@ -143,6 +150,7 @@ def sync(
     Args:
         slug (str):
         rollout (UUID):
+        idempotency_key (str | Unset):
         body (AITaskRolloutDecision): Decision to promote, hold or stop a task rollout.
 
     Raises:
@@ -158,6 +166,7 @@ def sync(
         rollout=rollout,
         client=client,
         body=body,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -167,6 +176,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutDecision,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[AITaskRollout | Problem]:
     """Promote a reviewed revision or stop new candidate assignments.
 
@@ -175,6 +185,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         rollout (UUID):
+        idempotency_key (str | Unset):
         body (AITaskRolloutDecision): Decision to promote, hold or stop a task rollout.
 
     Raises:
@@ -189,6 +200,7 @@ async def asyncio_detailed(
         slug=slug,
         rollout=rollout,
         body=body,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -202,6 +214,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutDecision,
+    idempotency_key: str | Unset = UNSET,
 ) -> AITaskRollout | Problem | None:
     """Promote a reviewed revision or stop new candidate assignments.
 
@@ -210,6 +223,7 @@ async def asyncio(
     Args:
         slug (str):
         rollout (UUID):
+        idempotency_key (str | Unset):
         body (AITaskRolloutDecision): Decision to promote, hold or stop a task rollout.
 
     Raises:
@@ -226,5 +240,6 @@ async def asyncio(
             rollout=rollout,
             client=client,
             body=body,
+            idempotency_key=idempotency_key,
         )
     ).parsed

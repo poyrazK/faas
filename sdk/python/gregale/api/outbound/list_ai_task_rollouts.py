@@ -6,6 +6,7 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.ai_task_rollout_list import AITaskRolloutList
 from ...models.problem import Problem
 from ...types import Response
 
@@ -24,7 +25,14 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Problem | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> AITaskRolloutList | Problem | None:
+    if response.status_code == 200:
+        response_200 = AITaskRolloutList.from_dict(response.json())
+
+        return response_200
+
     if response.status_code == 400:
         response_400 = Problem.from_dict(response.json())
 
@@ -61,7 +69,9 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Response[Problem]:
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Response[AITaskRolloutList | Problem]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -74,7 +84,7 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Problem]:
+) -> Response[AITaskRolloutList | Problem]:
     """List task canaries for the app.
 
      List task canaries for the app. Requires MFA and read scope.
@@ -87,7 +97,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Problem]
+        Response[AITaskRolloutList | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -105,7 +115,7 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Problem | None:
+) -> AITaskRolloutList | Problem | None:
     """List task canaries for the app.
 
      List task canaries for the app. Requires MFA and read scope.
@@ -118,7 +128,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Problem
+        AITaskRolloutList | Problem
     """
 
     return sync_detailed(
@@ -131,7 +141,7 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Problem]:
+) -> Response[AITaskRolloutList | Problem]:
     """List task canaries for the app.
 
      List task canaries for the app. Requires MFA and read scope.
@@ -144,7 +154,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Problem]
+        Response[AITaskRolloutList | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -160,7 +170,7 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Problem | None:
+) -> AITaskRolloutList | Problem | None:
     """List task canaries for the app.
 
      List task canaries for the app. Requires MFA and read scope.
@@ -173,7 +183,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Problem
+        AITaskRolloutList | Problem
     """
 
     return (
