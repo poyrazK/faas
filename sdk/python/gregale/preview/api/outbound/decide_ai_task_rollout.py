@@ -101,8 +101,7 @@ def sync_detailed(
 ) -> Response[AITaskRollout | Problem]:
     """Promote a reviewed revision or stop new candidate assignments.
 
-     Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and
-    deploy-write scope.
+     Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -139,8 +138,7 @@ def sync(
 ) -> AITaskRollout | Problem | None:
     """Promote a reviewed revision or stop new candidate assignments.
 
-     Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and
-    deploy-write scope.
+     Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -172,8 +170,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskRollout | Problem]:
     """Promote a reviewed revision or stop new candidate assignments.
 
-     Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and
-    deploy-write scope.
+     Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -208,8 +205,7 @@ async def asyncio(
 ) -> AITaskRollout | Problem | None:
     """Promote a reviewed revision or stop new candidate assignments.
 
-     Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and
-    deploy-write scope.
+     Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):

@@ -111,8 +111,8 @@ def sync_detailed(
 ) -> Response[AIComparison | Any | Problem]:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):
@@ -147,8 +147,8 @@ def sync(
 ) -> AIComparison | Any | Problem | None:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):
@@ -178,8 +178,8 @@ async def asyncio_detailed(
 ) -> Response[AIComparison | Any | Problem]:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):
@@ -212,8 +212,8 @@ async def asyncio(
 ) -> AIComparison | Any | Problem | None:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):

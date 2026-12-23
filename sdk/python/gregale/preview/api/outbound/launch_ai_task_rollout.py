@@ -97,7 +97,7 @@ def sync_detailed(
 ) -> Response[AITaskRollout | Problem]:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -131,7 +131,7 @@ def sync(
 ) -> AITaskRollout | Problem | None:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -160,7 +160,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskRollout | Problem]:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -192,7 +192,7 @@ async def asyncio(
 ) -> AITaskRollout | Problem | None:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):

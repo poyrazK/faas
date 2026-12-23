@@ -6,6 +6,8 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="OutboundAIRouteTargetStats")
 
 
@@ -24,6 +26,7 @@ class OutboundAIRouteTargetStats:
     mean_ttfb_ms: int | None
     cost_millicents: int
     mean_cost_millicents: int | None
+    flagged_calls: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +46,8 @@ class OutboundAIRouteTargetStats:
         mean_cost_millicents: int | None
         mean_cost_millicents = self.mean_cost_millicents
 
+        flagged_calls = self.flagged_calls
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -56,6 +61,8 @@ class OutboundAIRouteTargetStats:
                 "mean_cost_millicents": mean_cost_millicents,
             }
         )
+        if flagged_calls is not UNSET:
+            field_dict["flagged_calls"] = flagged_calls
 
         return field_dict
 
@@ -86,6 +93,8 @@ class OutboundAIRouteTargetStats:
 
         mean_cost_millicents = _parse_mean_cost_millicents(d.pop("mean_cost_millicents"))
 
+        flagged_calls = d.pop("flagged_calls", UNSET)
+
         outbound_ai_route_target_stats = cls(
             target=target,
             calls=calls,
@@ -94,6 +103,7 @@ class OutboundAIRouteTargetStats:
             mean_ttfb_ms=mean_ttfb_ms,
             cost_millicents=cost_millicents,
             mean_cost_millicents=mean_cost_millicents,
+            flagged_calls=flagged_calls,
         )
 
         outbound_ai_route_target_stats.additional_properties = d
