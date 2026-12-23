@@ -3416,6 +3416,59 @@ func (q *Queries) BeginSandboxSessionPause(ctx context.Context, db DBTX, arg Beg
 	return result.RowsAffected(), nil
 }
 
+const beginSandboxWarmSnapshot = `-- name: BeginSandboxWarmSnapshot :execrows
+INSERT INTO sandbox_warm_snapshots (capture_id, slot_id, state, node_id, account_id, base_key, drive_id, drive_key, vcpu, ram_mb,
+  cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key)
+VALUES ($1::text, $2::text, 'capturing', $3::text::uuid,
+  nullif($4::text, '')::uuid, $5::text, $6::text, $7::text,
+  $8::integer, $9::integer, $10::integer, $11::text,
+  $12::boolean, $13::text, $14::text, $15::text)
+ON CONFLICT (slot_id) WHERE state IN ('capturing', 'ready') DO NOTHING
+`
+
+type BeginSandboxWarmSnapshotParams struct {
+	CaptureID         string
+	SlotID            string
+	NodeID            string
+	AccountID         string
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	CpuPlatform       string
+	StorageKey        string
+	VmstateStorageKey string
+}
+
+// Claims a slot for one capture; no row when the slot already has a live one.
+func (q *Queries) BeginSandboxWarmSnapshot(ctx context.Context, db DBTX, arg BeginSandboxWarmSnapshotParams) (int64, error) {
+	result, err := db.Exec(ctx, beginSandboxWarmSnapshot,
+		arg.CaptureID,
+		arg.SlotID,
+		arg.NodeID,
+		arg.AccountID,
+		arg.BaseKey,
+		arg.DriveID,
+		arg.DriveKey,
+		arg.Vcpu,
+		arg.RamMb,
+		arg.CpuMillicores,
+		arg.Network,
+		arg.Browser,
+		arg.CpuPlatform,
+		arg.StorageKey,
+		arg.VmstateStorageKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const bindSandboxToolGrant = `-- name: BindSandboxToolGrant :execrows
 UPDATE sandbox_tool_grants SET grantee_id=$1::text::uuid
  WHERE id=$2::text::uuid AND grantee_kind='account' AND grantee_id=$3::text::uuid
@@ -7008,6 +7061,15 @@ func (q *Queries) DeleteSandboxVolume(ctx context.Context, db DBTX, sessionID st
 	return result.RowsAffected(), nil
 }
 
+const deleteSandboxWarmSnapshot = `-- name: DeleteSandboxWarmSnapshot :exec
+DELETE FROM sandbox_warm_snapshots WHERE capture_id=$1::text AND state='deleting'
+`
+
+func (q *Queries) DeleteSandboxWarmSnapshot(ctx context.Context, db DBTX, captureID string) error {
+	_, err := db.Exec(ctx, deleteSandboxWarmSnapshot, captureID)
+	return err
+}
+
 const deletedSandboxNamedVolumeCopies = `-- name: DeletedSandboxNamedVolumeCopies :many
 SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::text AS node_id
  FROM sandbox_named_volumes v
@@ -9177,6 +9239,26 @@ func (q *Queries) FinishSandboxSession(ctx context.Context, db DBTX, arg FinishS
 		arg.SessionID,
 		arg.LeaseToken,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishSandboxWarmSnapshot = `-- name: FinishSandboxWarmSnapshot :execrows
+UPDATE sandbox_warm_snapshots SET state='ready', fc_version=$1::text, mem_bytes=$2::bigint,
+  changed_at=now(), last_used_at=now()
+ WHERE capture_id=$3::text AND state='capturing'
+`
+
+type FinishSandboxWarmSnapshotParams struct {
+	FcVersion string
+	MemBytes  int64
+	CaptureID string
+}
+
+func (q *Queries) FinishSandboxWarmSnapshot(ctx context.Context, db DBTX, arg FinishSandboxWarmSnapshotParams) (int64, error) {
+	result, err := db.Exec(ctx, finishSandboxWarmSnapshot, arg.FcVersion, arg.MemBytes, arg.CaptureID)
 	if err != nil {
 		return 0, err
 	}
@@ -15652,6 +15734,51 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 	return items, nil
 }
 
+const listRetiredSandboxWarmSnapshots = `-- name: ListRetiredSandboxWarmSnapshots :many
+SELECT capture_id, node_id::text AS node_id, storage_key, vmstate_storage_key
+  FROM sandbox_warm_snapshots
+ WHERE state='deleting' AND changed_at <= now() - $1::integer * interval '1 second'
+ ORDER BY changed_at, capture_id LIMIT $2::integer
+`
+
+type ListRetiredSandboxWarmSnapshotsParams struct {
+	GraceSec int32
+	MaxRows  int32
+}
+
+type ListRetiredSandboxWarmSnapshotsRow struct {
+	CaptureID         string
+	NodeID            string
+	StorageKey        string
+	VmstateStorageKey string
+}
+
+// Retired captures whose last restores have had time to start.
+func (q *Queries) ListRetiredSandboxWarmSnapshots(ctx context.Context, db DBTX, arg ListRetiredSandboxWarmSnapshotsParams) ([]ListRetiredSandboxWarmSnapshotsRow, error) {
+	rows, err := db.Query(ctx, listRetiredSandboxWarmSnapshots, arg.GraceSec, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRetiredSandboxWarmSnapshotsRow{}
+	for rows.Next() {
+		var i ListRetiredSandboxWarmSnapshotsRow
+		if err := rows.Scan(
+			&i.CaptureID,
+			&i.NodeID,
+			&i.StorageKey,
+			&i.VmstateStorageKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxActions = `-- name: ListSandboxActions :many
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
   coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
@@ -17365,6 +17492,75 @@ func (q *Queries) ListSandboxVolumeBackupIDs(ctx context.Context, db DBTX, sessi
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxWarmSnapshots = `-- name: ListSandboxWarmSnapshots :many
+SELECT capture_id, slot_id, node_id::text AS node_id, coalesce(account_id::text, '')::text AS account_id, base_key, drive_id,
+  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
+  last_used_at
+  FROM sandbox_warm_snapshots WHERE state='ready'
+ ORDER BY last_used_at DESC, capture_id LIMIT $1::integer
+`
+
+type ListSandboxWarmSnapshotsRow struct {
+	CaptureID         string
+	SlotID            string
+	NodeID            string
+	AccountID         string
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	CpuPlatform       string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	LastUsedAt        pgtype.Timestamptz
+}
+
+// The warm session snapshots a session may restore, last used first.
+func (q *Queries) ListSandboxWarmSnapshots(ctx context.Context, db DBTX, maxRows int32) ([]ListSandboxWarmSnapshotsRow, error) {
+	rows, err := db.Query(ctx, listSandboxWarmSnapshots, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxWarmSnapshotsRow{}
+	for rows.Next() {
+		var i ListSandboxWarmSnapshotsRow
+		if err := rows.Scan(
+			&i.CaptureID,
+			&i.SlotID,
+			&i.NodeID,
+			&i.AccountID,
+			&i.BaseKey,
+			&i.DriveID,
+			&i.DriveKey,
+			&i.Vcpu,
+			&i.RamMb,
+			&i.CpuMillicores,
+			&i.Network,
+			&i.Browser,
+			&i.CpuPlatform,
+			&i.StorageKey,
+			&i.VmstateStorageKey,
+			&i.FcVersion,
+			&i.MemBytes,
+			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -22731,6 +22927,33 @@ func (q *Queries) RetainLiveSandboxJobSource(ctx context.Context, db DBTX, arg R
 	return expires_at, err
 }
 
+const retireAbandonedSandboxWarmSnapshots = `-- name: RetireAbandonedSandboxWarmSnapshots :exec
+UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
+ WHERE state='capturing' AND changed_at < now() - $1::integer * interval '1 second'
+`
+
+// Captures whose schedd stopped before it could finish or retire them.
+func (q *Queries) RetireAbandonedSandboxWarmSnapshots(ctx context.Context, db DBTX, olderThanSec int32) error {
+	_, err := db.Exec(ctx, retireAbandonedSandboxWarmSnapshots, olderThanSec)
+	return err
+}
+
+const retireOldSandboxWarmSnapshotBuilds = `-- name: RetireOldSandboxWarmSnapshotBuilds :exec
+UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
+ WHERE slot_id=$1::text AND state='ready' AND drive_key<>$2::text
+`
+
+type RetireOldSandboxWarmSnapshotBuildsParams struct {
+	SlotID   string
+	DriveKey string
+}
+
+// A rebuilt template's capture replaces the last build's.
+func (q *Queries) RetireOldSandboxWarmSnapshotBuilds(ctx context.Context, db DBTX, arg RetireOldSandboxWarmSnapshotBuildsParams) error {
+	_, err := db.Exec(ctx, retireOldSandboxWarmSnapshotBuilds, arg.SlotID, arg.DriveKey)
+	return err
+}
+
 const retireSandboxBrowserProfileGeneration = `-- name: RetireSandboxBrowserProfileGeneration :exec
 INSERT INTO sandbox_browser_profile_saves (id, profile_id, account_id, sandbox_id, state, storage_key, reserved_bytes)
 SELECT gen_random_uuid(), p.id, p.account_id, $1::text::uuid, 'old', p.storage_key, greatest(p.bytes, 1)
@@ -22745,6 +22968,16 @@ type RetireSandboxBrowserProfileGenerationParams struct {
 // The generation a save replaces becomes an old save the sweep deletes.
 func (q *Queries) RetireSandboxBrowserProfileGeneration(ctx context.Context, db DBTX, arg RetireSandboxBrowserProfileGenerationParams) error {
 	_, err := db.Exec(ctx, retireSandboxBrowserProfileGeneration, arg.SandboxID, arg.ProfileID)
+	return err
+}
+
+const retireSandboxWarmSnapshot = `-- name: RetireSandboxWarmSnapshot :exec
+UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
+ WHERE capture_id=$1::text AND state<>'deleting'
+`
+
+func (q *Queries) RetireSandboxWarmSnapshot(ctx context.Context, db DBTX, captureID string) error {
+	_, err := db.Exec(ctx, retireSandboxWarmSnapshot, captureID)
 	return err
 }
 
@@ -26660,6 +26893,15 @@ UPDATE sandbox_session_captures SET checked_at=now() WHERE id = ANY($1::uuid[])
 // others first.
 func (q *Queries) TouchSandboxSessionCaptures(ctx context.Context, db DBTX, ids []pgtype.UUID) error {
 	_, err := db.Exec(ctx, touchSandboxSessionCaptures, ids)
+	return err
+}
+
+const touchSandboxWarmSnapshot = `-- name: TouchSandboxWarmSnapshot :exec
+UPDATE sandbox_warm_snapshots SET last_used_at=now() WHERE capture_id=$1::text AND state='ready'
+`
+
+func (q *Queries) TouchSandboxWarmSnapshot(ctx context.Context, db DBTX, captureID string) error {
+	_, err := db.Exec(ctx, touchSandboxWarmSnapshot, captureID)
 	return err
 }
 

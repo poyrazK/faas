@@ -174,6 +174,37 @@ func TestAppScaleApplySplit(t *testing.T) {
 	}
 }
 
+// An undo that still replaces the app's instances says the route has not
+// moved yet, and the status list shows it as undoing (amendment 9).
+func TestAppScaleUndoSplitUnderWay(t *testing.T) {
+	undoing := api.RouteSplitResponse{ID: "split-1", Slug: "shop", TargetSlug: "shop-exports", Kind: "memory", Route: "GET /exports/{id}",
+		PathGlob: "/exports/*", PreviousRAMMB: 2048, MainResized: true, Phase: "done", UndoRequestedAt: "2026-12-22T15:40:00Z", EdgeRuleIDs: []string{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			main.WriteJSONTest(w, undoing)
+			return
+		}
+		main.WriteJSONTest(w, api.RouteSplitsResponse{Splits: []api.RouteSplitResponse{undoing}})
+	}))
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--undo-split", "split-1"}, "shop-exports keeps serving GET /exports/{id} until shop runs at 2048 MB again"},
+		{[]string{"--split-status"}, "undoing"},
+	} {
+		out, stderr, restore := main.SwapIO(t)
+		code := main.Run(append([]string{"app", "scale", "shop"}, tc.flags...))
+		restore()
+		if code != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Fatalf("%v: exit %d, output:\n%s%s", tc.flags, code, out.String(), stderr())
+		}
+	}
+}
+
 // --apply-split with nothing to apply fails in JSON mode too, so a script
 // never reads an exit 0 as an applied split.
 func TestAppScaleApplySplitWithoutSuggestionFails(t *testing.T) {
