@@ -19,6 +19,8 @@ type validatedAgent struct {
 	Preset      string `json:"preset"`
 	Prompt      string `json:"prompt"`
 	PromptBytes int    `json:"prompt_bytes"`
+	// Workflows are the workflows the agent's triggers generate.
+	Workflows []string `json:"workflows,omitempty"`
 }
 
 // cmdAgentValidate checks the agents section and its prompt files with the
@@ -43,8 +45,11 @@ func cmdAgentValidate(args []string) int {
 	}
 	for _, a := range report.Agents {
 		_, _ = fmt.Fprintf(osStdout, "%s\t%s\t%s (%d bytes)\n", a.Name, a.Preset, terminalSafe(a.Prompt), a.PromptBytes)
+		for _, workflow := range a.Workflows {
+			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
+		}
 	}
-	PrintOK(osStdout, "%d agent(s) valid; the deploy checks integration and bucket names", len(report.Agents))
+	PrintOK(osStdout, "%d agent(s) valid; the deploy checks integration, bucket and endpoint names", len(report.Agents))
 	return 0
 }
 
@@ -81,7 +86,15 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 	report := agentValidation{Plan: plan, Agents: make([]validatedAgent, 0, len(manifest.Agents))}
 	for i := range manifest.Agents {
 		a := &manifest.Agents[i]
-		report.Agents = append(report.Agents, validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Prompt: a.Prompt, PromptBytes: len(a.PromptText)})
+		triggers, err := a.AgentTriggers()
+		if err != nil {
+			return agentValidation{}, fmt.Errorf("agents.%s: %w", a.Name, err)
+		}
+		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Prompt: a.Prompt, PromptBytes: len(a.PromptText)}
+		for _, t := range triggers {
+			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
+		}
+		report.Agents = append(report.Agents, validated)
 	}
 	return report, nil
 }

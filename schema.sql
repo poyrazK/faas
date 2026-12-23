@@ -1300,6 +1300,26 @@ $$;
 
 
 --
+-- Name: app_agent_triggers(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_agent_triggers(p_app uuid) RETURNS TABLE(deployment_id uuid, definition jsonb)
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT d.id, t.definition
+    FROM apps a
+    JOIN deployments d ON d.id = app_released_deployment(a.id, 'default')
+    CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents, '{}'::jsonb)) pin(name, version)
+    JOIN agents g ON g.account_id = a.account_id AND g.name = pin.name AND g.state = 'active' AND g.app_id = a.id
+    JOIN agent_versions v ON v.agent_id = g.id AND v.version = pin.version::integer
+    CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
+    WHERE a.id = p_app AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+      AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
+$$;
+
+
+--
 -- Name: app_openapi_docs_set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1419,12 +1439,23 @@ CREATE FUNCTION public.app_released_agents(p_app uuid, p_scope text) RETURNS jso
     LANGUAGE sql STABLE
     SET search_path TO '$user', 'public'
     AS $$
-    SELECT coalesce((
-        SELECT d.agents FROM deployments d
-        WHERE d.app_id = p_app AND d.scope = p_scope AND d.status = 'live'
-          AND d.traffic_percent > 0 AND d.deleted_at IS NULL
-        ORDER BY (d.rollout_state <> 'rolling_out') DESC, d.traffic_percent DESC, d.created_at DESC, d.id DESC
-        LIMIT 1), '{}'::jsonb)
+    SELECT coalesce((SELECT d.agents FROM deployments d WHERE d.id = app_released_deployment(p_app, p_scope)), '{}'::jsonb)
+$$;
+
+
+--
+-- Name: app_released_deployment(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_released_deployment(p_app uuid, p_scope text) RETURNS uuid
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT d.id FROM deployments d
+    WHERE d.app_id = p_app AND d.scope = p_scope AND d.status = 'live'
+      AND d.traffic_percent > 0 AND d.deleted_at IS NULL
+    ORDER BY (d.rollout_state <> 'rolling_out') DESC, d.traffic_percent DESC, d.created_at DESC, d.id DESC
+    LIMIT 1
 $$;
 
 
@@ -39054,7 +39085,22 @@ CREATE FUNCTION public.workflow_event_recipients(target_account uuid, event_sour
    AND definition->'trigger'->>'type' = 'event'
    AND coalesce(definition->'trigger'->>'enabled', 'true') = 'true'
    AND event_fanout_pattern_matches(definition->'trigger'->>'source', event_source)
-   AND event_fanout_pattern_matches(definition->'trigger'->>'event_type', event_type);
+   AND event_fanout_pattern_matches(definition->'trigger'->>'event_type', event_type)
+ UNION ALL
+ SELECT jsonb_build_object(
+   'id', md5('gregale.workflow.event:' || a.id::text || ':' || (t.definition->'workflow'->>'name'))::uuid,
+   'account_id', a.account_id, 'app_id', a.id, 'deployment_id', t.deployment_id,
+   'source', t.definition->'workflow'->'trigger'->>'source', 'type', event_type,
+   'filter', coalesce(t.definition->'workflow'->'trigger'->'filter', '{}'::jsonb), 'workflow', t.definition->'workflow')
+ FROM apps a JOIN app_resource_accounts ac ON ac.app_id=a.id
+ CROSS JOIN LATERAL app_agent_triggers(a.id) t
+ WHERE a.account_id = target_account
+   AND EXISTS (SELECT 1 FROM agents g WHERE g.account_id = target_account AND g.app_id = a.id AND g.state = 'active')
+   AND ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL AND ac.plan <> 'free'
+   AND t.definition->'workflow'->'trigger'->>'type' = 'event'
+   AND event_fanout_pattern_matches(t.definition->'workflow'->'trigger'->>'source', event_source)
+   AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(t.definition->'event_types') p(pattern)
+               WHERE event_fanout_pattern_matches(p.pattern, event_type));
 $$;
 
 
@@ -42514,6 +42560,7 @@ CREATE TABLE public.agent_versions (
     pause_during_model_calls boolean DEFAULT true NOT NULL,
     capability_policy jsonb,
     spec_digest text,
+    triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -84828,6 +84875,14 @@ ALTER TABLE ONLY public.agent_versions
 
 ALTER TABLE public.agent_versions
     ADD CONSTRAINT agent_versions_spec_digest_check CHECK (((spec_digest IS NULL) OR (spec_digest ~ '^[0-9a-f]{64}$'::text))) NOT VALID;
+
+
+--
+-- Name: agent_versions agent_versions_triggers_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_versions
+    ADD CONSTRAINT agent_versions_triggers_check CHECK ((jsonb_typeof(triggers) = 'array'::text)) NOT VALID;
 
 
 --

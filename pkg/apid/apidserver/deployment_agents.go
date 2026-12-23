@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -28,6 +29,10 @@ type bridgeAgentPinner func(ctx context.Context, acct state.Account, app state.A
 // deployment, where they never become the production app's live version.
 func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app state.App, scope string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem) {
 	target := agentstore.DeployTarget{AppID: app.ID, Scope: scope}
+	if app.PlatformTenantRequired && declaresAgentTriggers(m) {
+		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest",
+			"agents: triggers cannot start runs in an app that requires a platform tenant; remove them")
+	}
 	if target.Scope == "" {
 		target.Scope = api.DefaultEnvScope
 	}
@@ -40,6 +45,10 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 		target = agentstore.DeployTarget{AppID: parent.ID, Scope: api.DefaultEnvScope, Preview: true}
 	}
 	return s.agentAPI.ResolveDeployment(ctx, acct, target, m)
+}
+
+func declaresAgentTriggers(m *gregalemanifest.Manifest) bool {
+	return m != nil && slices.ContainsFunc(m.Agents, func(a gregalemanifest.AgentConfig) bool { return len(a.Triggers) > 0 })
 }
 
 // resolveSourceAgents loads the prompts the manifest's agents name from the

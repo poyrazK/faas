@@ -779,6 +779,32 @@ func (q *Queries) AgentHandoffRoute(ctx context.Context, db DBTX, arg AgentHando
 	return i, err
 }
 
+const agentInboundEndpointNamed = `-- name: AgentInboundEndpointNamed :one
+SELECT e.id::text AS id, e.provider::text AS provider, coalesce(b.workflow_name,'')::text AS bound_workflow
+ FROM inbound_webhook_endpoints e LEFT JOIN workflow_webhook_bindings b ON b.endpoint_id=e.id
+ WHERE e.account_id=$1::text::uuid AND e.app_id=$2::text::uuid AND e.name=$3::text
+`
+
+type AgentInboundEndpointNamedParams struct {
+	AccountID string
+	AppID     string
+	Name      string
+}
+
+type AgentInboundEndpointNamedRow struct {
+	ID            string
+	Provider      string
+	BoundWorkflow string
+}
+
+// An app's inbound endpoint, and the workflow a person bound to it, if any.
+func (q *Queries) AgentInboundEndpointNamed(ctx context.Context, db DBTX, arg AgentInboundEndpointNamedParams) (AgentInboundEndpointNamedRow, error) {
+	row := db.QueryRow(ctx, agentInboundEndpointNamed, arg.AccountID, arg.AppID, arg.Name)
+	var i AgentInboundEndpointNamedRow
+	err := row.Scan(&i.ID, &i.Provider, &i.BoundWorkflow)
+	return i, err
+}
+
 const agentLockCall = `-- name: AgentLockCall :one
 SELECT endpoint_id, thread_id, tool_call_id, account_id, issued_at, request_hash, result, created_at FROM agent_lock_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3
 `
@@ -8731,12 +8757,12 @@ func (q *Queries) InsertAgentRunOutputs(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,spec_digest)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,spec_digest,triggers)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
-  $14::boolean,$15::jsonb,$16::text)
+  $14::boolean,$15::jsonb,$16::text,$17::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
   model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy
 `
@@ -8758,6 +8784,7 @@ type InsertAgentVersionParams struct {
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
 	SpecDigest            pgtype.Text
+	Triggers              []byte
 }
 
 type InsertAgentVersionRow struct {
@@ -8795,6 +8822,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.PauseDuringModelCalls,
 		arg.CapabilityPolicy,
 		arg.SpecDigest,
+		arg.Triggers,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(

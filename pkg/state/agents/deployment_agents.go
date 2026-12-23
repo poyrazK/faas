@@ -31,8 +31,19 @@ type DeployTarget struct {
 	Preview bool
 }
 
-// ReferenceBucket is the ReferenceError kind of a delivery bucket.
-const ReferenceBucket = "bucket"
+// ReferenceError kinds other than AI integrations.
+const (
+	ReferenceBucket   = "bucket"
+	ReferenceEndpoint = "inbound endpoint"
+)
+
+// EndpointBoundError is a webhook trigger on an endpoint that a person bound
+// to another workflow. That binding would win, so the trigger would never fire.
+type EndpointBoundError struct{ Agent, Endpoint, Workflow string }
+
+func (e *EndpointBoundError) Error() string {
+	return fmt.Sprintf("agents: %s: endpoint %s already starts workflow %s", e.Agent, e.Endpoint, e.Workflow)
+}
 
 // ErrNotReleased is a run of a managed agent whose app has no release that
 // includes the agent.
@@ -202,6 +213,33 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 		deliveries[i].Bucket = id
 	}
 	d.Spec.Deliveries = deliveries
+	return s.resolveEndpoints(ctx, tx, t, d)
+}
+
+// resolveEndpoints replaces the endpoint each webhook trigger names with the
+// source of that endpoint's events. Endpoints are the deploying app's.
+func (s *Store) resolveEndpoints(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
+	triggers := append([]api.AgentTrigger(nil), d.Spec.Triggers...)
+	for i := range triggers {
+		name := triggers[i].Endpoint
+		if triggers[i].Kind != api.AgentTriggerWebhook {
+			continue
+		}
+		endpoint, err := s.q.AgentInboundEndpointNamed(ctx, tx, sqlc.AgentInboundEndpointNamedParams{AccountID: t.AccountID, AppID: t.AppID, Name: name})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &ReferenceError{Agent: d.Name, Kind: ReferenceEndpoint, Name: name}
+		}
+		if err != nil {
+			return fmt.Errorf("find inbound endpoint: %w", err)
+		}
+		if endpoint.BoundWorkflow != "" {
+			return &EndpointBoundError{Agent: d.Name, Endpoint: name, Workflow: endpoint.BoundWorkflow}
+		}
+		trigger := *triggers[i].Workflow.Trigger
+		trigger.Source = api.InboundWebhookEventSource(endpoint.Provider, endpoint.ID)
+		triggers[i].Workflow.Trigger = &trigger
+	}
+	d.Spec.Triggers = triggers
 	return nil
 }
 

@@ -1409,6 +1409,23 @@ func (q *Queries) AdvanceRuntimeUpgradeOperation(ctx context.Context, db DBTX, a
 	return i, err
 }
 
+const agentTriggerForSource = `-- name: AgentTriggerForSource :one
+SELECT t.definition::jsonb AS definition FROM app_agent_triggers($1::uuid) t
+WHERE t.definition->'workflow'->'trigger'->>'source' = $2::text LIMIT 1
+`
+
+type AgentTriggerForSourceParams struct {
+	AppID  pgtype.UUID
+	Source string
+}
+
+func (q *Queries) AgentTriggerForSource(ctx context.Context, db DBTX, arg AgentTriggerForSourceParams) ([]byte, error) {
+	row := db.QueryRow(ctx, agentTriggerForSource, arg.AppID, arg.Source)
+	var definition []byte
+	err := row.Scan(&definition)
+	return definition, err
+}
+
 const alertChannelStandDownPending = `-- name: AlertChannelStandDownPending :one
 WITH superseded AS (
     DELETE FROM alert_channel_stand_downs
@@ -1485,6 +1502,25 @@ func (q *Queries) AlertRuleEpisodeOpen(ctx context.Context, db DBTX, ruleID pgty
 	var open bool
 	err := row.Scan(&open)
 	return open, err
+}
+
+const appAgentTriggerWorkflows = `-- name: AppAgentTriggerWorkflows :one
+SELECT t.deployment_id::uuid AS deployment_id, jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
+FROM app_agent_triggers($1::uuid) t GROUP BY t.deployment_id
+`
+
+type AppAgentTriggerWorkflowsRow struct {
+	DeploymentID pgtype.UUID
+	Workflows    []byte
+}
+
+// The generated workflows of the agents an app has released
+// (ADR-20261223120000 §4), with the deployment they run on.
+func (q *Queries) AppAgentTriggerWorkflows(ctx context.Context, db DBTX, appID pgtype.UUID) (AppAgentTriggerWorkflowsRow, error) {
+	row := db.QueryRow(ctx, appAgentTriggerWorkflows, appID)
+	var i AppAgentTriggerWorkflowsRow
+	err := row.Scan(&i.DeploymentID, &i.Workflows)
+	return i, err
 }
 
 const appBindingRefreshInventory = `-- name: AppBindingRefreshInventory :many
@@ -48077,6 +48113,53 @@ func (q *Queries) ListAdoptionReportInstancesOnNode(ctx context.Context, db DBTX
 	return items, nil
 }
 
+const listAgentTriggerScheduleCandidates = `-- name: ListAgentTriggerScheduleCandidates :many
+SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
+       jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
+FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+JOIN apps a ON a.id = managed.app_id
+JOIN app_resource_accounts ac ON ac.app_id = a.id
+CROSS JOIN LATERAL app_agent_triggers(a.id) t
+WHERE ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL AND ac.plan <> 'free'
+  AND ($1::uuid IS NULL OR a.id > $1::uuid)
+  AND ($2::uuid IS NULL OR a.node_id = $2::uuid)
+  AND t.definition->>'kind' = 'schedule'
+GROUP BY a.id, t.deployment_id
+ORDER BY a.id LIMIT $3
+`
+
+type ListAgentTriggerScheduleCandidatesParams struct {
+	AfterAppID  pgtype.UUID
+	OwnerNodeID pgtype.UUID
+	BatchLimit  int32
+}
+
+type ListAgentTriggerScheduleCandidatesRow struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	Workflows    []byte
+}
+
+func (q *Queries) ListAgentTriggerScheduleCandidates(ctx context.Context, db DBTX, arg ListAgentTriggerScheduleCandidatesParams) ([]ListAgentTriggerScheduleCandidatesRow, error) {
+	rows, err := db.Query(ctx, listAgentTriggerScheduleCandidates, arg.AfterAppID, arg.OwnerNodeID, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentTriggerScheduleCandidatesRow{}
+	for rows.Next() {
+		var i ListAgentTriggerScheduleCandidatesRow
+		if err := rows.Scan(&i.AppID, &i.DeploymentID, &i.Workflows); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAlertRollbacks = `-- name: ListAlertRollbacks :many
 SELECT r.receipt FROM alert_rollback_actions r JOIN apps a ON a.id=r.app_id
  WHERE a.id=$1 AND a.account_id=$2 AND r.receipt->>'account_id'=a.account_id::text AND a.status<>'deleted'
@@ -63979,6 +64062,36 @@ SELECT pg_advisory_xact_lock(hashtextextended('app-forks:' || $1::uuid::text, 0)
 func (q *Queries) LockAccountAppForks(ctx context.Context, db DBTX, accountID pgtype.UUID) error {
 	_, err := db.Exec(ctx, lockAccountAppForks, accountID)
 	return err
+}
+
+const lockAgentTriggerTarget = `-- name: LockAgentTriggerTarget :one
+SELECT a.account_id, d.id AS deployment_id,
+       (SELECT coalesce(jsonb_agg(t.definition->'workflow'), '[]'::jsonb) FROM app_agent_triggers(a.id) t)::jsonb AS workflows, ac.plan
+FROM apps a JOIN LATERAL lock_app_resource_account(a.id,false,false) ac ON true
+JOIN deployments d ON d.app_id = a.id
+WHERE a.id = $1 AND a.status <> 'deleted' AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
+  AND ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL
+  AND d.id = app_released_deployment(a.id, 'default')
+FOR SHARE OF a,d
+`
+
+type LockAgentTriggerTargetRow struct {
+	AccountID    pgtype.UUID
+	DeploymentID pgtype.UUID
+	Workflows    []byte
+	Plan         string
+}
+
+func (q *Queries) LockAgentTriggerTarget(ctx context.Context, db DBTX, appID pgtype.UUID) (LockAgentTriggerTargetRow, error) {
+	row := db.QueryRow(ctx, lockAgentTriggerTarget, appID)
+	var i LockAgentTriggerTargetRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.DeploymentID,
+		&i.Workflows,
+		&i.Plan,
+	)
+	return i, err
 }
 
 const lockAlertFireApp = `-- name: LockAlertFireApp :one
@@ -87785,19 +87898,29 @@ func (q *Queries) PruneWorkflowEventArchive(ctx context.Context, db DBTX, arg Pr
 
 const pruneWorkflowScheduleCursors = `-- name: PruneWorkflowScheduleCursors :exec
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = $1
+AND starts_with(c.workflow_name, $2::text) = $3::boolean
 AND NOT EXISTS (
-    SELECT 1 FROM jsonb_array_elements($2::jsonb) definition
+    SELECT 1 FROM jsonb_array_elements($4::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
 )
 `
 
 type PruneWorkflowScheduleCursorsParams struct {
-	AppID     pgtype.UUID
-	Workflows []byte
+	AppID         pgtype.UUID
+	AgentPrefix   string
+	AgentTriggers bool
+	Workflows     []byte
 }
 
+// An app's own workflows and its agents' triggers are admitted from different
+// deployments, so each prunes only its own cursors.
 func (q *Queries) PruneWorkflowScheduleCursors(ctx context.Context, db DBTX, arg PruneWorkflowScheduleCursorsParams) error {
-	_, err := db.Exec(ctx, pruneWorkflowScheduleCursors, arg.AppID, arg.Workflows)
+	_, err := db.Exec(ctx, pruneWorkflowScheduleCursors,
+		arg.AppID,
+		arg.AgentPrefix,
+		arg.AgentTriggers,
+		arg.Workflows,
+	)
 	return err
 }
 

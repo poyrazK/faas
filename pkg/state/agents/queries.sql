@@ -30,12 +30,12 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,spec_digest)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,spec_digest,triggers)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.narg(spec_digest)::text)
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
   model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy;
 
@@ -73,6 +73,12 @@ SELECT coalesce((agents->>sqlc.arg(name)::text)::integer,0)::integer AS version 
 SELECT id::text AS id FROM outbound_integrations
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider=sqlc.arg(ai_provider)::text
   AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
+
+-- name: AgentInboundEndpointNamed :one
+-- An app's inbound endpoint, and the workflow a person bound to it, if any.
+SELECT e.id::text AS id, e.provider::text AS provider, coalesce(b.workflow_name,'')::text AS bound_workflow
+ FROM inbound_webhook_endpoints e LEFT JOIN workflow_webhook_bindings b ON b.endpoint_id=e.id
+ WHERE e.account_id=sqlc.arg(account_id)::text::uuid AND e.app_id=sqlc.arg(app_id)::text::uuid AND e.name=sqlc.arg(name)::text;
 
 -- name: AgentBucketNamed :one
 SELECT id::text AS id FROM object_buckets

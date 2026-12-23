@@ -84,6 +84,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
 			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
+		CREATE TABLE inbound_webhook_endpoints (id uuid PRIMARY KEY, app_id uuid NOT NULL, account_id uuid NOT NULL, name text NOT NULL, provider text NOT NULL);
+		CREATE TABLE workflow_webhook_bindings (endpoint_id uuid PRIMARY KEY, workflow_name text NOT NULL);
 		CREATE TABLE compute_node_db_logins (login text PRIMARY KEY, node_name text NOT NULL);
 		CREATE TABLE stored_workflows (app_id uuid NOT NULL, name text NOT NULL, draft jsonb NOT NULL, published jsonb);`); err != nil {
 		t.Fatal(err)

@@ -1543,6 +1543,7 @@ type AgentVersion struct {
 	// ADR-20261027090016 amendment 1: the tools a run of this version may call over the capability gateway, and its per-run tool-call budget. Written by apid; read by outboundd.
 	CapabilityPolicy []byte
 	SpecDigest       pgtype.Text
+	Triggers         []byte
 }
 
 type AgentWebhookReceipt struct {

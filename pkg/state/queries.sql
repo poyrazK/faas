@@ -22181,6 +22181,40 @@ WHERE a.id = sqlc.arg(app_id) AND a.status <> 'deleted' AND NOT a.maintenance_mo
   )
 FOR SHARE OF a,d;
 
+-- name: AppAgentTriggerWorkflows :one
+-- The generated workflows of the agents an app has released
+-- (ADR-20261223120000 §4), with the deployment they run on.
+SELECT t.deployment_id::uuid AS deployment_id, jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
+FROM app_agent_triggers(sqlc.arg(app_id)::uuid) t GROUP BY t.deployment_id;
+
+-- name: AgentTriggerForSource :one
+SELECT t.definition::jsonb AS definition FROM app_agent_triggers(sqlc.arg(app_id)::uuid) t
+WHERE t.definition->'workflow'->'trigger'->>'source' = sqlc.arg(source)::text LIMIT 1;
+
+-- name: ListAgentTriggerScheduleCandidates :many
+SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
+       jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
+FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+JOIN apps a ON a.id = managed.app_id
+JOIN app_resource_accounts ac ON ac.app_id = a.id
+CROSS JOIN LATERAL app_agent_triggers(a.id) t
+WHERE ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL AND ac.plan <> 'free'
+  AND (sqlc.narg(after_app_id)::uuid IS NULL OR a.id > sqlc.narg(after_app_id)::uuid)
+  AND (sqlc.narg(owner_node_id)::uuid IS NULL OR a.node_id = sqlc.narg(owner_node_id)::uuid)
+  AND t.definition->>'kind' = 'schedule'
+GROUP BY a.id, t.deployment_id
+ORDER BY a.id LIMIT sqlc.arg(batch_limit);
+
+-- name: LockAgentTriggerTarget :one
+SELECT a.account_id, d.id AS deployment_id,
+       (SELECT coalesce(jsonb_agg(t.definition->'workflow'), '[]'::jsonb) FROM app_agent_triggers(a.id) t)::jsonb AS workflows, ac.plan
+FROM apps a JOIN LATERAL lock_app_resource_account(a.id,false,false) ac ON true
+JOIN deployments d ON d.app_id = a.id
+WHERE a.id = sqlc.arg(app_id) AND a.status <> 'deleted' AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
+  AND ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL
+  AND d.id = app_released_deployment(a.id, 'default')
+FOR SHARE OF a,d;
+
 -- Replay reads and locks one retained occurrence inside the app admission lock.
 -- The replay run identity is separate from the original skipped outcome.
 -- name: GetWorkflowScheduleOccurrenceForReplay :one
@@ -22274,7 +22308,10 @@ SELECT * FROM workflow_schedule_cursors WHERE app_id = $1 AND workflow_name = $2
 SELECT * FROM workflow_schedule_cursors WHERE app_id = $1 ORDER BY workflow_name;
 
 -- name: PruneWorkflowScheduleCursors :exec
+-- An app's own workflows and its agents' triggers are admitted from different
+-- deployments, so each prunes only its own cursors.
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = sqlc.arg(app_id)
+AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text) = sqlc.arg(agent_triggers)::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(sqlc.arg(workflows)::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'

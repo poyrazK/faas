@@ -152,7 +152,7 @@ func workflowSchedulePreviewRequest(w http.ResponseWriter, r *http.Request) (wor
 }
 
 func (s *server) loadWorkflowScheduleForPreview(w http.ResponseWriter, r *http.Request, app state.App, name string) (state.Deployment, api.WorkflowTriggerSpec, bool) {
-	deployment, err := s.store.LiveDeploymentForScope(r.Context(), app.ID, "default")
+	deployment, err := s.scheduleDeployment(r.Context(), app.ID, name)
 	if errors.Is(err, state.ErrNotFound) {
 		s.notFound(w, "workflow schedule not found")
 		return state.Deployment{}, api.WorkflowTriggerSpec{}, false
@@ -161,7 +161,7 @@ func (s *server) loadWorkflowScheduleForPreview(w http.ResponseWriter, r *http.R
 		api.WriteProblem(w, api.ErrCapacity("failed to read workflow deployment"))
 		return state.Deployment{}, api.WorkflowTriggerSpec{}, false
 	}
-	if store, ok := s.store.(state.StoredWorkflowStore); ok {
+	if store, ok := s.store.(state.StoredWorkflowStore); ok && !api.IsAgentTriggerWorkflow(name) {
 		deployment.Workflows, err = store.EffectiveWorkflowDefinitions(r.Context(), app.ID, deployment.Workflows)
 		if err != nil {
 			api.WriteProblem(w, api.ErrCapacity("failed to read published stored workflows"))
@@ -180,6 +180,18 @@ func (s *server) loadWorkflowScheduleForPreview(w http.ResponseWriter, r *http.R
 	}
 	s.notFound(w, "workflow schedule not found")
 	return state.Deployment{}, api.WorkflowTriggerSpec{}, false
+}
+
+// scheduleDeployment is the deployment that serves the named schedule.
+func (s *server) scheduleDeployment(ctx context.Context, appID, name string) (state.Deployment, error) {
+	if !api.IsAgentTriggerWorkflow(name) {
+		return s.store.LiveDeploymentForScope(ctx, appID, "default")
+	}
+	deployment, err := s.agentTriggers(ctx, appID)
+	if err == nil && deployment.ID == "" {
+		err = state.ErrNotFound
+	}
+	return deployment, err
 }
 
 func buildWorkflowSchedulePreview(name string, deployment state.Deployment, trigger api.WorkflowTriggerSpec,

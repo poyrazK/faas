@@ -75,7 +75,7 @@ func webhookWorkflowSource(provider InboundWebhookProvider, endpointID string) s
 	if provider == "" {
 		provider = InboundWebhookProviderStripe
 	}
-	return "gregale.inbound." + string(provider) + "." + canonicalMemUUID(endpointID)
+	return api.InboundWebhookEventSource(string(provider), canonicalMemUUID(endpointID))
 }
 func webhookEventFromStripeBody(body json.RawMessage) (string, string, error) {
 	var event struct {

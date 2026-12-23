@@ -1,6 +1,7 @@
 package gregalemanifest
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -40,6 +41,8 @@ type AgentConfig struct {
 	ToolCalls             int                   `yaml:"tool_calls,omitempty"`
 	Deliver               []AgentDeliveryConfig `yaml:"deliver,omitempty"`
 	PauseDuringModelCalls *bool                 `yaml:"pause_during_model_calls,omitempty"`
+	// Triggers start the released version of the agent (§4).
+	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -62,6 +65,26 @@ type AgentDeliveryConfig struct {
 	Prefix string `yaml:"prefix,omitempty"`
 }
 
+// AgentTriggerConfig is one trigger. Exactly one of Schedule, GitHub and
+// Webhook says which kind it is; the other fields belong to one kind.
+type AgentTriggerConfig struct {
+	// Schedule is a cron expression in Timezone, UTC when empty.
+	Schedule string         `yaml:"schedule,omitempty"`
+	Timezone string         `yaml:"timezone,omitempty"`
+	Overlap  string         `yaml:"overlap,omitempty"`
+	Inputs   map[string]any `yaml:"inputs,omitempty"`
+	// GitHub is pull_request, for the Actions of Repository. Pull requests
+	// from forks are ignored unless Forks is set.
+	GitHub     string   `yaml:"github,omitempty"`
+	Repository string   `yaml:"repository,omitempty"`
+	Actions    []string `yaml:"actions,omitempty"`
+	Forks      bool     `yaml:"forks,omitempty"`
+	// Webhook names one of the app's inbound endpoints. Events narrows it to
+	// some event types.
+	Webhook string   `yaml:"webhook,omitempty"`
+	Events  []string `yaml:"events,omitempty"`
+}
+
 var (
 	manifestAgentName = regexp.MustCompile(fmt.Sprintf(`^[a-z][a-z0-9-]{0,%d}$`, api.AgentNameMaxLen-1))
 	agentBudgetAmount = regexp.MustCompile(`^[0-9]{1,8}(\.[0-9]{1,5})?$`)
@@ -80,6 +103,8 @@ func (m *Manifest) validateAgents(plan api.Plan) error {
 		return fmt.Errorf("agents: %d agents exceed the %s plan's limit of %d", len(m.Agents), plan, limit)
 	}
 	seen := map[string]bool{}
+	endpoints := map[string]string{}
+	workflows := len(m.Workflows)
 	for i := range m.Agents {
 		a := &m.Agents[i]
 		if !manifestAgentName.MatchString(a.Name) {
@@ -92,6 +117,20 @@ func (m *Manifest) validateAgents(plan api.Plan) error {
 		if err := a.validate(plan); err != nil {
 			return fmt.Errorf("agents.%s: %w", a.Name, err)
 		}
+		for _, t := range a.Triggers {
+			if t.Webhook == "" {
+				continue
+			}
+			// An endpoint accepts each event for one workflow.
+			if other, taken := endpoints[t.Webhook]; taken {
+				return fmt.Errorf("agents.%s: webhook %q already starts agent %s; an endpoint starts one trigger", a.Name, t.Webhook, other)
+			}
+			endpoints[t.Webhook] = a.Name
+		}
+		workflows += len(a.Triggers)
+	}
+	if limit := plan.WorkflowMaxPerApp(); workflows > limit {
+		return fmt.Errorf("agents: %d workflows, counting each trigger as one, exceed the %s plan's limit of %d per app", workflows, plan, limit)
 	}
 	return nil
 }
@@ -131,7 +170,82 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateModels(); err != nil {
 		return err
 	}
-	return a.validateDeliver()
+	if err := a.validateDeliver(); err != nil {
+		return err
+	}
+	_, err = a.AgentTriggers()
+	return err
+}
+
+// AgentTriggers generates the workflow of each trigger. A webhook trigger
+// still names its endpoint; the deploy looks it up.
+func (a *AgentConfig) AgentTriggers() ([]api.AgentTrigger, error) {
+	if len(a.Triggers) > api.AgentTriggersPerAgent {
+		return nil, fmt.Errorf("triggers: %d exceed the limit of %d per agent", len(a.Triggers), api.AgentTriggersPerAgent)
+	}
+	var out []api.AgentTrigger
+	kinds := map[string]int{}
+	for i, t := range a.Triggers {
+		kind, err := t.kind()
+		if err == nil {
+			kinds[kind]++
+			var trigger api.AgentTrigger
+			if trigger, err = t.generate(a.Name, kind, kinds[kind]); err == nil {
+				out = append(out, trigger)
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("triggers[%d]: %w", i, err)
+		}
+	}
+	return out, nil
+}
+
+// kind refuses fields another kind of trigger owns, which would otherwise do
+// nothing.
+func (t *AgentTriggerConfig) kind() (string, error) {
+	schedule := t.Timezone != "" || t.Overlap != "" || t.Inputs != nil
+	github := t.Repository != "" || t.Actions != nil || t.Forks
+	events := t.Events != nil
+	switch {
+	case t.Schedule != "" && t.GitHub == "" && t.Webhook == "":
+		if github || events {
+			return "", errors.New("a schedule takes only timezone, overlap and inputs")
+		}
+		return api.AgentTriggerSchedule, nil
+	case t.GitHub != "" && t.Schedule == "" && t.Webhook == "":
+		if schedule || events {
+			return "", errors.New("a github trigger takes only repository, actions and forks")
+		}
+		return api.AgentTriggerGitHub, nil
+	case t.Webhook != "" && t.Schedule == "" && t.GitHub == "":
+		if schedule || github {
+			return "", errors.New("a webhook trigger takes only events")
+		}
+		return api.AgentTriggerWebhook, nil
+	}
+	return "", errors.New("set exactly one of schedule, github and webhook")
+}
+
+func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigger, error) {
+	switch kind {
+	case api.AgentTriggerGitHub:
+		if t.GitHub != "pull_request" {
+			return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request", t.GitHub)
+		}
+		return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, t.Forks)
+	case api.AgentTriggerWebhook:
+		return api.NewAgentWebhookTrigger(agent, n, t.Webhook, t.Events)
+	}
+	var inputs json.RawMessage
+	if t.Inputs != nil {
+		raw, err := json.Marshal(t.Inputs)
+		if err != nil {
+			return api.AgentTrigger{}, fmt.Errorf("inputs: %w", err)
+		}
+		inputs = raw
+	}
+	return api.NewAgentScheduleTrigger(agent, n, t.Schedule, t.Timezone, t.Overlap, inputs)
 }
 
 func (a *AgentConfig) validateModels() error {

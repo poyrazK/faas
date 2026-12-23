@@ -161,6 +161,9 @@ type VersionSpec struct {
 	// CapabilityPolicy is what a run may do over the capability gateway
 	// (ADR-20261027090016 amendment 1); nil allows only the models.
 	CapabilityPolicy *api.AgentCapabilityPolicy
+	// Triggers are the generated workflows that start the version while its
+	// app has it released (ADR-20261223120000 §4). Only a deploy sets them.
+	Triggers []api.AgentTrigger
 }
 
 // Agent is an agent definition.
@@ -420,6 +423,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode capability policy: %w", err)
 		}
 	}
+	triggers := []byte("[]")
+	if len(spec.Triggers) > 0 {
+		if triggers, err = json.Marshal(spec.Triggers); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode triggers: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -430,7 +439,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
-		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, SpecDigest: optText(digest),
+		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, SpecDigest: optText(digest), Triggers: triggers,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)

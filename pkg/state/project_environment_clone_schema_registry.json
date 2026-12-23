@@ -25870,6 +25870,7 @@
       "ram_mb",
       "spec_digest",
       "timeout_sec",
+      "triggers",
       "version"
     ],
     "kind": "account_identity"

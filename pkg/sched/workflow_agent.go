@@ -105,7 +105,7 @@ func (o *WorkflowOrchestrator) admitAgentStepRun(ctx context.Context, run *state
 	}
 	_, _, err = o.agents.AdmitRun(ctx, agentstore.Admission{AccountID: account.ID, Agent: spec.Agent, Version: request.Version, DeploymentID: run.DeploymentID,
 		TenantID: run.PlatformTenantID, Trigger: "workflow", DedupeKey: workflowAgentDedupeKey(run.ID, step.StepName, attempt),
-		Prompt: request.Prompt, Inputs: request.Inputs, Checkout: agentCheckout(request.Checkout), GitHub: agentGitHub(request.GitHub),
+		Prompt: request.Prompt, Inputs: request.Inputs, Checkout: agentCheckout(request.Checkout), GitHub: agentGitHub(request.GitHub), InputUntrusted: request.InputUntrusted,
 		Workflow: &agentstore.WorkflowLink{RunID: run.ID, Step: step.StepName, Event: event}, Limits: agentstore.PlanLimits(account.Plan)})
 	if message := agentAdmissionFailure(err); message != "" {
 		return message, nil
@@ -127,7 +127,7 @@ func workflowAgentRequest(run *state.WorkflowRun, step *state.WorkflowStep, spec
 		decoder := json.NewDecoder(bytes.NewReader(rendered))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&request); err != nil {
-			return request, "agent step input must be a run request with version, prompt, inputs, checkout or github"
+			return request, "agent step input must be a run request with version, prompt, inputs, checkout, github or input_untrusted"
 		}
 	}
 	if err := request.Validate(); err != nil {

@@ -111,6 +111,7 @@ CREATE TABLE agent_versions (
  pause_during_model_calls boolean NOT NULL DEFAULT true,
  capability_policy jsonb,
  spec_digest text,
+ triggers jsonb NOT NULL DEFAULT '[]',
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -959,6 +960,17 @@ CREATE TABLE deployments (
  agents jsonb
 );
 CREATE FUNCTION app_released_agents(p_app uuid, p_scope text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
+CREATE TABLE inbound_webhook_endpoints (
+ id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ provider text NOT NULL
+);
+CREATE TABLE workflow_webhook_bindings (
+ endpoint_id uuid NOT NULL,
+ workflow_name text NOT NULL
+);
 CREATE TABLE layer_artifact_retention (
  storage_key text PRIMARY KEY,
  state text NOT NULL

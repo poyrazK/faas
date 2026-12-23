@@ -80,6 +80,9 @@ const (
 	// CodeAgentNotReleased: a run names no version, and no live release of
 	// the agent's app includes the agent.
 	CodeAgentNotReleased = "agent_not_released"
+	// CodeAgentEndpointNotFound: a webhook trigger of a gregale.yaml names
+	// an inbound endpoint the app does not have.
+	CodeAgentEndpointNotFound = "agent_endpoint_not_found"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).

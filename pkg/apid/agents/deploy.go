@@ -92,6 +92,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	for provider, name := range a.Models {
 		spec.Integrations[provider] = name
 	}
+	if spec.Triggers, err = a.AgentTriggers(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	for i, d := range a.Deliver {
 		spec.Deliveries[i].Bucket = d.Bucket
 	}
@@ -121,7 +124,11 @@ func deployProblem(err error) *api.Problem {
 	var managed *agentstore.ManagedError
 	var unmanaged *agentstore.UnmanagedError
 	var reference *agentstore.ReferenceError
+	var bound *agentstore.EndpointBoundError
 	switch {
+	case errors.As(err, &bound):
+		return api.NewProblem(http.StatusConflict, api.CodeWebhookWorkflowConflict, "Webhook endpoint in use",
+			fmt.Sprintf("agents.%s: inbound endpoint %q already starts workflow %q; unbind it, or name another endpoint", bound.Agent, bound.Endpoint, bound.Workflow))
 	case errors.As(err, &managed):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentManaged, "Agent managed by an app",
 			fmt.Sprintf("agent %q is managed by the gregale.yaml of app %q; change it there and deploy that app", managed.Agent, managed.App))
@@ -144,6 +151,10 @@ func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	detail := fmt.Sprintf("agents.%s: the account has no usable %s named %q", e.Agent, e.Kind, e.Name)
 	if e.Ambiguous {
 		detail = fmt.Sprintf("agents.%s: more than one %s is named %q; rename one", e.Agent, e.Kind, e.Name)
+	}
+	if e.Kind == agentstore.ReferenceEndpoint {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEndpointNotFound, "Inbound endpoint not found",
+			fmt.Sprintf("agents.%s: the app has no inbound webhook endpoint named %q", e.Agent, e.Name))
 	}
 	if e.Kind == agentstore.ReferenceBucket {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found", detail)

@@ -151,3 +151,9 @@ type WorkflowCallbackWebhookReceiptResponse struct {
 	Status     string `json:"status"`
 	Duplicate  bool   `json:"duplicate"`
 }
+
+// InboundWebhookEventSource is the event source of an inbound endpoint's
+// verified events.
+func InboundWebhookEventSource(provider, endpointID string) string {
+	return "gregale.inbound." + provider + "." + endpointID
+}

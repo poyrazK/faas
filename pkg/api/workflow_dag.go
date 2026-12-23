@@ -876,8 +876,12 @@ func validWorkflowPath(value string) bool {
 // unexpanded and `/../../admin` passed validation (prod hunt r116); only
 // outbound paths expand templates. It runs where a definition is written
 // (validate, publish, manifest deploy), never where a stored one is read
-// again, so a workflow saved before the rule keeps running.
+// again, so a workflow saved before the rule keeps running. It also refuses
+// the names of an agent's generated trigger workflows.
 func ValidateWorkflowAuthoredPaths(spec WorkflowSpec) error {
+	if IsAgentTriggerWorkflow(spec.Name) {
+		return ErrWorkflowNameReserved
+	}
 	check := func(where, path string) error {
 		if path != "" && !literalWorkflowPath(path) {
 			return fmt.Errorf("%w in %s and be sent as written, without {{templates}}, . or .. segments: %q", ErrWorkflowInvalidPath, where, path)

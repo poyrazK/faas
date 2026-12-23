@@ -271,3 +271,53 @@ func TestDeploymentAgentsGuard(t *testing.T) {
 		t.Fatalf("a compute node chose its pins: %s", got)
 	}
 }
+
+// adr: 20261223120000 §4 — a webhook trigger names one of the app's own
+// endpoints, and one that no person bound to another workflow.
+func TestResolveDeploymentEndpoints(t *testing.T) {
+	pool, s := deployFixture(t)
+	ctx := context.Background()
+	const crm, taken = "e0000000-0000-4000-8000-000000000001", "e0000000-0000-4000-8000-000000000002"
+	if _, err := pool.Exec(ctx, `INSERT INTO inbound_webhook_endpoints (id, app_id, account_id, name, provider)
+		VALUES ($1,$3,$5,'crm','generic'), ($2,$3,$5,'taken','stripe'), (gen_random_uuid(),$4,$5,'docs-only','generic')`,
+		crm, taken, shopApp, docsApp, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO workflow_webhook_bindings VALUES ($1,'orders')`, taken); err != nil {
+		t.Fatal(err)
+	}
+	resolveEndpoint := func(name string) (int, error) {
+		trigger, err := api.NewAgentWebhookTrigger("triage", 1, name, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := declared("one")
+		d[0].Spec.Triggers = []api.AgentTrigger{trigger}
+		pins, err := s.ResolveDeployment(ctx, agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10)
+		return pins["triage"], err
+	}
+	first, err := resolveEndpoint("crm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := resolveEndpoint("crm"); err != nil || again != first {
+		t.Fatalf("the same trigger made version %d after %d: %v", again, first, err)
+	}
+	var source string
+	if err := pool.QueryRow(ctx, `SELECT triggers->0->'workflow'->'trigger'->>'source' FROM agent_versions WHERE version=$1`, first).Scan(&source); err != nil || source != "gregale.inbound.generic."+crm {
+		t.Fatalf("source %q %v", source, err)
+	}
+	if plain := resolve(t, s, shopApp, "one"); plain == first {
+		t.Fatal("removing a trigger kept the version")
+	}
+	var missing *agents.ReferenceError
+	for _, name := range []string{"nope", "docs-only"} {
+		if _, err := resolveEndpoint(name); !errors.As(err, &missing) || missing.Kind != agents.ReferenceEndpoint {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	var bound *agents.EndpointBoundError
+	if _, err := resolveEndpoint("taken"); !errors.As(err, &bound) || bound.Workflow != "orders" {
+		t.Errorf("bound endpoint: %v", err)
+	}
+}

@@ -622,6 +622,7 @@ type AgentVersion struct {
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
 	SpecDigest            pgtype.Text
+	Triggers              []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -695,6 +696,14 @@ type IdempotencyKey struct {
 	ResponseStatus int32
 	ResponseBody   []byte
 	CreatedAt      pgtype.Timestamptz
+}
+
+type InboundWebhookEndpoint struct {
+	ID        pgtype.UUID
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	Provider  string
 }
 
 type Job struct {
@@ -1780,4 +1789,9 @@ type WorkflowStep struct {
 	Error       pgtype.Text
 	FinishedAt  pgtype.Timestamptz
 	NextRetryAt pgtype.Timestamptz
+}
+
+type WorkflowWebhookBinding struct {
+	EndpointID   pgtype.UUID
+	WorkflowName string
 }
