@@ -317,7 +317,7 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 	case sandboxproto.OpEgressTrust:
 		return s.egressTrust(req)
 	case sandboxproto.OpPrivateStart:
-		return s.privateStart(req)
+		return s.privateStart(req) //nolint:contextcheck // the relay outlives the request
 	case sandboxproto.OpDockerStart:
 		return s.dockerStart(ctx, req)
 	case sandboxproto.OpSessionState:

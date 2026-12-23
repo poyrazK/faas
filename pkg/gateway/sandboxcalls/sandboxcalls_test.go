@@ -107,7 +107,7 @@ func get(t *testing.T, c net.Conn, headers string) (*http.Response, string) {
 
 func TestAppCall(t *testing.T) {
 	dial, _, _ := serve(t, nil)
-	res, body := get(t, dial("billing.staging.internal", 80), "X-Faas-Caller-Sandbox: forged\r\nX-Gregale-Release: r\r\nX-Forwarded-For: 1.2.3.4\r\nX-Mine: yes\r\n")
+	res, body := get(t, dial("billing.staging.internal", 80), "X-Faas-Caller-Sandbox: forged\r\nX-Gregale-Release: r\r\nX-Forwarded-For: 1.2.3.4\r\nX-Mine: yes\r\n") //nolint:bodyclose // get reads and closes it
 	if res.StatusCode != http.StatusOK || body != callerID+" billing-id staging dep-"+callerID {
 		t.Fatalf("got %d %q", res.StatusCode, body)
 	}
@@ -122,7 +122,7 @@ func TestAppCallRefusals(t *testing.T) {
 		"other.internal":  "was not given access to other.internal",
 		"closed.internal": "does not accept sandbox calls in production",
 	} {
-		if res, body := get(t, dial(name, 80), ""); res.StatusCode != http.StatusForbidden || !strings.Contains(body, want) {
+		if res, body := get(t, dial(name, 80), ""); res.StatusCode != http.StatusForbidden || !strings.Contains(body, want) { //nolint:bodyclose // get reads and closes it
 			t.Errorf("%s: got %d %q", name, res.StatusCode, body)
 		}
 	}
@@ -140,7 +140,7 @@ func TestAppCallChecksEveryRequest(t *testing.T) {
 		}
 	})
 	c := dial("billing.internal", 80)
-	if res, _ := get(t, c, ""); res.StatusCode != http.StatusOK {
+	if res, _ := get(t, c, ""); res.StatusCode != http.StatusOK { //nolint:bodyclose // get reads and closes it
 		t.Fatalf("first request: %d", res.StatusCode)
 	}
 	allowed = false

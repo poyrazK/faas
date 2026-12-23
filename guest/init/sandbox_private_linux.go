@@ -236,7 +236,7 @@ func localRouteRequest(prefix netip.Prefix, lo int) []byte {
 // port, to ln. The descriptors stay open for guest-init's life: closing the
 // link would detach the program.
 func steerPrivateNet(ln *net.TCPListener) error {
-	mapFD, err := bpfCall(unix.BPF_MAP_CREATE, unsafe.Pointer(&bpfMapCreate{Type: unix.BPF_MAP_TYPE_SOCKMAP, KeySize: 4, ValueSize: 4, MaxEntries: 1}), unsafe.Sizeof(bpfMapCreate{}))
+	mapFD, err := bpfCall(unix.BPF_MAP_CREATE, unsafe.Pointer(&bpfMapCreate{Type: unix.BPF_MAP_TYPE_SOCKMAP, KeySize: 4, ValueSize: 4, MaxEntries: 1}), unsafe.Sizeof(bpfMapCreate{})) //nolint:gosec // G103: bpf(2) takes the attribute by pointer
 	if err != nil {
 		return fmt.Errorf("create map: %w", err)
 	}
@@ -248,7 +248,7 @@ func steerPrivateNet(ln *net.TCPListener) error {
 	if err := raw.Control(func(fd uintptr) {
 		key, value := uint32(0), uint32(fd)
 		attr := bpfMapUpdate{MapFD: uint32(mapFD), Key: uint64(uintptr(unsafe.Pointer(&key))), Value: uint64(uintptr(unsafe.Pointer(&value)))} //nolint:gosec // G103,G115: bpf(2) takes pointers as integers
-		_, updateErr = bpfCall(unix.BPF_MAP_UPDATE_ELEM, unsafe.Pointer(&attr), unsafe.Sizeof(attr))
+		_, updateErr = bpfCall(unix.BPF_MAP_UPDATE_ELEM, unsafe.Pointer(&attr), unsafe.Sizeof(attr)) //nolint:gosec // G103: bpf(2) takes the attribute by pointer
 		runtime.KeepAlive(&key)
 		runtime.KeepAlive(&value)
 	}); err != nil {
@@ -263,7 +263,7 @@ func steerPrivateNet(ln *net.TCPListener) error {
 	load := bpfProgLoad{Type: unix.BPF_PROG_TYPE_SK_LOOKUP, InsnCount: uint32(len(prog)), Insns: uint64(uintptr(unsafe.Pointer(&prog[0]))), //nolint:gosec // G103,G115: bpf(2) takes pointers as integers
 		License: uint64(uintptr(unsafe.Pointer(&license[0]))), LogLevel: 1, LogSize: uint32(len(verifier)), LogBuf: uint64(uintptr(unsafe.Pointer(&verifier[0]))), //nolint:gosec // G103,G115: as above
 		ExpectedAttachType: unix.BPF_SK_LOOKUP}
-	progFD, err := bpfCall(unix.BPF_PROG_LOAD, unsafe.Pointer(&load), unsafe.Sizeof(load))
+	progFD, err := bpfCall(unix.BPF_PROG_LOAD, unsafe.Pointer(&load), unsafe.Sizeof(load)) //nolint:gosec // G103: bpf(2) takes the attribute by pointer
 	runtime.KeepAlive(prog)
 	runtime.KeepAlive(license)
 	if err != nil {
