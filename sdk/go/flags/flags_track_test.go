@@ -235,3 +235,88 @@ func TestFlushReusesIdentityTokenAndGivesItsFetchRoom(t *testing.T) {
 		t.Fatalf("dropped = %d; want 1 (only the refused batch)", got)
 	}
 }
+
+// ADR-20261220100138 §1: Identify queues identities and Flush sends them,
+// alone or with events; invalid identifiers are refused and counted.
+func TestIdentifySendsIdentities(t *testing.T) {
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "test-workload-token"})
+	}))
+	t.Cleanup(identity.Close)
+	var mu sync.Mutex
+	var got []flagIdentity
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Events     []flagEvent    `json:"events"`
+			Identities []flagIdentity `json:"identities"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		got = append(got, body.Identities...)
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]int{"accepted": len(body.Events)})
+	}))
+	t.Cleanup(api.Close)
+	flags, err := NewGregaleFlags(GregaleFlagsOptions{APIURL: api.URL, IdentityEndpoint: identity.URL + "/identity", HTTPClient: api.Client(), Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !flags.Identify("anon-1", "user-1") {
+		t.Fatal("Identify refused valid identifiers")
+	}
+	if flags.Identify("bad id", "user-1") || flags.Identify("anon-2", "") {
+		t.Fatal("Identify accepted an invalid identifier")
+	}
+	if err := flags.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []flagIdentity{{AnonymousID: "anon-1", Subject: "user-1"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("identities = %+v; want %+v", got, want)
+	}
+	if flags.DroppedEvents() != 2 {
+		t.Fatalf("dropped = %d; want the 2 invalid identities", flags.DroppedEvents())
+	}
+}
+
+// ADR-20261220100138 §4: SetProfile queues profile changes and Flush sends
+// them; invalid changes are refused and counted.
+func TestSetProfileSendsProfiles(t *testing.T) {
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "test-workload-token"})
+	}))
+	t.Cleanup(identity.Close)
+	var mu sync.Mutex
+	var got []flagProfile
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Events   []flagEvent   `json:"events"`
+			Profiles []flagProfile `json:"profiles"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		got = append(got, body.Profiles...)
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]int{"accepted": len(body.Events)})
+	}))
+	t.Cleanup(api.Close)
+	flags, err := NewGregaleFlags(GregaleFlagsOptions{APIURL: api.URL, IdentityEndpoint: identity.URL + "/identity", HTTPClient: api.Client(), Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !flags.SetProfile("user-1", map[string]string{"plan": "pro"}, "company") {
+		t.Fatal("SetProfile refused a valid change")
+	}
+	if flags.SetProfile("bad id", map[string]string{"plan": "pro"}) || flags.SetProfile("user-1", nil) ||
+		flags.SetProfile("user-1", map[string]string{"Bad Key": "x"}) || flags.SetProfile("user-1", nil, "Bad Key") {
+		t.Fatal("SetProfile accepted an invalid change")
+	}
+	if err := flags.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []flagProfile{{Subject: "user-1", Properties: map[string]string{"plan": "pro"}, Unset: []string{"company"}}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("profiles = %+v; want %+v", got, want)
+	}
+	if flags.DroppedEvents() != 4 {
+		t.Fatalf("dropped = %d; want the 4 invalid changes", flags.DroppedEvents())
+	}
+}

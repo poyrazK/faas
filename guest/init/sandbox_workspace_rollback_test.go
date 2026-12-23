@@ -29,6 +29,9 @@ func guardedEditBatch() sandboxproto.Request {
 func rollbackWorker(t *testing.T, f *sandboxFixture, mode string, during func()) api.SandboxService {
 	t.Helper()
 	var once sync.Once
+	// The worker that exits on the edited file must have read the original
+	// before it counts as ready, or an edit can end it instead of restarting it.
+	started := filepath.Join(t.TempDir(), "started")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		content, err := os.ReadFile(filepath.Join(f.workspace, "src/a"))
 		if err != nil {
@@ -41,12 +44,16 @@ func rollbackWorker(t *testing.T, f *sandboxFixture, mode string, during func())
 				once.Do(during)
 			}
 			w.WriteHeader(503)
+			return
+		}
+		if _, err := os.Stat(started); mode == "exit" && err != nil {
+			w.WriteHeader(503)
 		}
 	}))
 	t.Cleanup(server.Close)
 	req := supervisedRequest("on_edit", "cat")
 	if mode == "exit" {
-		req.Argv = []string{"sh", "-c", `if [ "$(cat src/a)" = new ]; then exit 9; fi; exec cat`}
+		req.Argv = []string{"sh", "-c", `if [ "$(cat src/a)" = new ]; then exit 9; fi; : > "$0"; exec cat`, started}
 	}
 	if mode == "budget" {
 		req.RestartPolicy.MaxRestarts = 1
