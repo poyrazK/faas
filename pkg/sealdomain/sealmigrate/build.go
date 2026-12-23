@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -35,7 +34,7 @@ type BuildLister interface {
 // a password only the domain opens is already current. Run it only after
 // every imaged holds the domain identity: a re-sealed password no longer
 // opens with the fleet identity.
-func MigrateBuild(ctx context.Context, store BuildStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateBuild(ctx context.Context, store BuildStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: build migration needs the store, the domain identity and the legacy identities")
 	}
@@ -49,7 +48,7 @@ func MigrateBuild(ctx context.Context, store BuildStore, domain *age.X25519Ident
 // drop the fleet and host identities only once both counts are zero.
 // Captures are sealed at the source, by vmmd to the runtime domain, so
 // these only clear by expiring.
-func CheckBuild(ctx context.Context, store BuildLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckBuild(ctx context.Context, store BuildLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: build check needs the store and the domain identity")
 	}
@@ -66,7 +65,7 @@ func CheckBuild(ctx context.Context, store BuildLister, domain *age.X25519Identi
 }
 
 // walkBuild visits every registry password. With reseal nil it only counts.
-func walkBuild(ctx context.Context, store registryLister, domain *age.X25519Identity, legacy []*age.X25519Identity, reseal func(context.Context, state.RegistrySealedCredential, []byte) (bool, error)) (MigrationReport, error) {
+func walkBuild(ctx context.Context, store registryLister, domain *agekey.Identity, legacy []*agekey.Identity, reseal func(context.Context, state.RegistrySealedCredential, []byte) (bool, error)) (MigrationReport, error) {
 	report := MigrationReport{Domain: sealdomain.Build, Target: domain.Recipient().String()}
 	afterKind, afterID := "", ""
 	for {

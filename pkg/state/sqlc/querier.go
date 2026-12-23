@@ -1886,6 +1886,10 @@ type Querier interface {
 	// A customer deletes one capture of a live app; its profiles cascade.
 	DeleteProfileCapture(ctx context.Context, db DBTX, arg DeleteProfileCaptureParams) (int64, error)
 	DeleteProfileInvestigation(ctx context.Context, db DBTX, arg DeleteProfileInvestigationParams) (int64, error)
+	// The receipt restricts deleting its clone operation so cleanup can read it.
+	// Callers hold the project lock and have checked that no clone is unfinished
+	// and no stage is left, so nothing reads it again.
+	DeleteProjectCloneConfigurationOwnership(ctx context.Context, db DBTX, arg DeleteProjectCloneConfigurationOwnershipParams) error
 	DeleteProjectEnvironmentCloneTargetPolicies(ctx context.Context, db DBTX, arg DeleteProjectEnvironmentCloneTargetPoliciesParams) error
 	DeleteProjectEnvironmentSecret(ctx context.Context, db DBTX, arg DeleteProjectEnvironmentSecretParams) (int64, error)
 	DeleteProjectRegistryCredential(ctx context.Context, db DBTX, arg DeleteProjectRegistryCredentialParams) (int64, error)
@@ -4487,6 +4491,9 @@ type Querier interface {
 	IssueDeploymentScope(ctx context.Context, db DBTX, arg IssueDeploymentScopeParams) (IssueDeploymentScopeRow, error)
 	IssueEmailVerificationToken(ctx context.Context, db DBTX, arg IssueEmailVerificationTokenParams) error
 	IssueEnrichAttribution(ctx context.Context, db DBTX, arg IssueEnrichAttributionParams) (int64, error)
+	// ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+	// them. Clearing issue_id erases the run's evidence and answer.
+	IssueEraseExpiredExplanations(ctx context.Context, db DBTX, arg IssueEraseExpiredExplanationsParams) (int64, error)
 	// At the retained-events cap the oldest evidence makes room for new events,
 	// so a noisy issue can never stop the app from recording new failures.
 	IssueEvictOldestEvents(ctx context.Context, db DBTX, arg IssueEvictOldestEventsParams) (int64, error)
@@ -5707,7 +5714,8 @@ type Querier interface {
 	// a compute node can drop cached captures nothing references. use is 'live'
 	// for a non-stale snapshot (evicted last), 'stale' for a stale one (evicted
 	// first) and 'other' for branch captures, crash captures and in-flight live
-	// migrations, which reference captures outside the snapshots table.
+	// migrations, which reference captures outside the snapshots table. A warm
+	// sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 	ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error)
 	// Approval policies whose only remaining approvals-capable channel is this
 	// one: deleting it would leave releases waiting for approval unannounced

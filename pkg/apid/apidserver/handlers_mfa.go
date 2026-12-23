@@ -32,8 +32,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/mailoutbox"
 	"github.com/onebox-faas/faas/pkg/auth"
@@ -54,7 +53,7 @@ import (
 // MFA enrollment is refused; the handler 503s CodeCapacity
 // because there's no honest way to seal a TOTP secret without
 // a host key.
-var mfaRecipient func() *age.X25519Recipient
+var mfaRecipient func() *agekey.Recipient
 
 // errSessionMissingFromContext is returned by reissueSessionCookie
 // (IAM-3 / ADR-039) when sessionFrom(r) yields no session — i.e.
@@ -69,7 +68,7 @@ const mfaDisableEmailCooldown = api.MFADisableEmailCooldown
 // SetMFARecipient is the boot-time wire-up called by the apid
 // main() once the host age key has loaded. Tests call this
 // directly to inject an in-memory recipient.
-func SetMFARecipient(f func() *age.X25519Recipient) { mfaRecipient = f }
+func SetMFARecipient(f func() *agekey.Recipient) { mfaRecipient = f }
 
 // consumeRecoveryCodeSelector abstracts the atomic consume
 // primitive Store.ConsumeRecoveryCode. PgStore does this with
@@ -136,7 +135,7 @@ func (s *server) mfaEnroll(w http.ResponseWriter, r *http.Request, acct state.Ac
 	// mfaRecipient stays nil when apid boots without an age identity;
 	// calling it panicked (a recovered 500) instead of reporting 503. The
 	// TOTP secret is an account value (ADR 20261022111812).
-	var rec *age.X25519Recipient
+	var rec *agekey.Recipient
 	if mfaRecipient != nil {
 		rec = mfaRecipient()
 	}
@@ -883,7 +882,7 @@ func (s *server) mfaDisableEmailLink(r *http.Request, raw []byte) string {
 	return fmt.Sprintf("%s://%s/auth/reset/mfa?token=%s", scheme, host, base64.RawURLEncoding.EncodeToString(raw))
 }
 
-func (s *server) mfaHostIdentities() []*age.X25519Identity {
+func (s *server) mfaHostIdentities() []*agekey.Identity {
 	if mfaIdentities != nil {
 		if idents := mfaIdentities(); len(idents) > 0 {
 			return idents
@@ -891,7 +890,7 @@ func (s *server) mfaHostIdentities() []*age.X25519Identity {
 	}
 	if mfaIdentity != nil {
 		if id := mfaIdentity(); id != nil {
-			return []*age.X25519Identity{id}
+			return []*agekey.Identity{id}
 		}
 	}
 	return nil
@@ -1057,25 +1056,25 @@ func readSealedSecret(s *server, w http.ResponseWriter, r *http.Request, account
 // instead (issue #316 / ADR-057 rotation overlap). Kept as a
 // backward-compat seam so existing tests that inject a single
 // identity continue to work.
-var mfaIdentity func() *age.X25519Identity
+var mfaIdentity func() *agekey.Identity
 
 // SetMFAIdentity is the boot-time wire-up called by apid
 // main(). Tests call this directly to inject an in-memory
 // identity.
-func SetMFAIdentity(f func() *age.X25519Identity) { mfaIdentity = f }
+func SetMFAIdentity(f func() *agekey.Identity) { mfaIdentity = f }
 
 // mfaIdentities is the rotation-aware identity accessor: it
 // returns the slice loaded by secretbox.LoadHostKeys(dir) —
 // current first, previous second during the 30-day overlap
 // window. nil means "no host.age loaded yet"; the handler 503s
 // CodeCapacity, matching the single-identity contract.
-var mfaIdentities func() []*age.X25519Identity
+var mfaIdentities func() []*agekey.Identity
 
 // SetMFAIdentities wires the multi-identity accessor. Called
 // from cmd/apid/main.go after secretbox.LoadHostKeys returns.
 // Existing SetMFAIdentity callers (mostly tests) continue to
 // work unchanged — the single-identity accessor is still wired.
-func SetMFAIdentities(f func() []*age.X25519Identity) { mfaIdentities = f }
+func SetMFAIdentities(f func() []*agekey.Identity) { mfaIdentities = f }
 
 // reissueSessionCookie mints a fresh session cookie (with the
 // given mfa-pending flag) and sets it on the response. Used by

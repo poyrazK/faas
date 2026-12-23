@@ -14,8 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/edgecert"
 	"github.com/onebox-faas/faas/pkg/edgedns"
 )
@@ -33,7 +32,7 @@ func TestNewCertManagerReadsItsCredentials(t *testing.T) {
 	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o400); err != nil {
 		t.Fatal(err)
 	}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	recipientFile := filepath.Join(dir, "edge_tls_recipient")
 	if err := os.WriteFile(recipientFile, []byte(id.Recipient().String()+"\n"), 0o444); err != nil {
 		t.Fatal(err)

@@ -37,7 +37,6 @@ func (j *sandboxJourney) workspaceSync(t *testing.T) {
 		t.Fatalf("first sync: exit %d: %s", res.exit, j.tg.redact(tail(string(res.stderr), 500)))
 	}
 	report := object(t, res.stdout)
-	// object decodes numbers as json.Number, so compare through num.
 	if report["applied"] != true || num(report, "pushed.written") != 3 {
 		t.Fatalf("first sync report = %v, want 3 files pushed", report)
 	}

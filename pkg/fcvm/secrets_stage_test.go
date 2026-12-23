@@ -27,23 +27,22 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 // newIdentity returns a freshly generated X25519 identity. Each test
 // gets its own — pairs created here are NOT used in production.
-func newIdentity(t *testing.T) *age.X25519Identity {
+func newIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
 
-func sealEnv(t *testing.T, id *age.X25519Identity, env secretbox.Envelope) []byte {
+func sealEnv(t *testing.T, id *agekey.Identity, env secretbox.Envelope) []byte {
 	t.Helper()
 	blob, err := secretbox.Seal(id.Recipient(), env)
 	if err != nil {

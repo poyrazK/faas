@@ -5,15 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-func newEdgeTestIdentity(t *testing.T) *age.X25519Identity {
+func newEdgeTestIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +47,8 @@ func TestLoadEdgeSealDomain(t *testing.T) {
 
 func TestEdgeReaders(t *testing.T) {
 	edge, fleet, host := newEdgeTestIdentity(t), newEdgeTestIdentity(t), newEdgeTestIdentity(t)
-	got := edgeReaders([]*age.X25519Identity{edge}, []*age.X25519Identity{fleet, nil, host, fleet})
-	want := []*age.X25519Identity{edge, fleet, host}
+	got := edgeReaders([]*agekey.Identity{edge}, []*agekey.Identity{fleet, nil, host, fleet})
+	want := []*agekey.Identity{edge, fleet, host}
 	if len(got) != len(want) {
 		t.Fatalf("readers = %d, want %d", len(got), len(want))
 	}
@@ -65,8 +64,8 @@ func TestEdgeReaders(t *testing.T) {
 // credentials sealed to the domain and those still sealed to the fleet key.
 func TestEdgeReadersOpenBothGenerations(t *testing.T) {
 	edge, fleet, stranger := newEdgeTestIdentity(t), newEdgeTestIdentity(t), newEdgeTestIdentity(t)
-	readers := edgeReaders([]*age.X25519Identity{edge}, []*age.X25519Identity{fleet})
-	seal := func(to *age.X25519Identity, namespace, plain string) []byte {
+	readers := edgeReaders([]*agekey.Identity{edge}, []*agekey.Identity{fleet})
+	seal := func(to *agekey.Identity, namespace, plain string) []byte {
 		t.Helper()
 		blob, err := secretbox.SealBytes(to.Recipient(), namespace, []byte(plain), 0)
 		if err != nil {
@@ -94,7 +93,7 @@ func TestEdgeReadersOpenBothGenerations(t *testing.T) {
 		t.Error("an unsealer with no identities was built")
 	}
 
-	basic := newPublicAuthUnsealer(func() []*age.X25519Identity { return readers })
+	basic := newPublicAuthUnsealer(func() []*agekey.Identity { return readers })
 	for name, blob := range map[string][]byte{
 		"domain": seal(edge, api.AppPublicAuthBasicSealNamespace, "editor\npass"),
 		"fleet":  seal(fleet, api.AppPublicAuthBasicSealNamespace, "editor\npass"),

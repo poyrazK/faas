@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -79,7 +79,7 @@ func TestPostgresRealTaskWorkloadProvisioner(t *testing.T) {
 				ID: uuid.NewString(), ReservedAt: time.Now().UTC().Truncate(time.Microsecond),
 				ApprovalExpiresAt: time.Now().Add(time.Minute),
 			}
-			seal, err := age.GenerateX25519Identity()
+			seal, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}

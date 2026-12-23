@@ -113,6 +113,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	for _, name := range []string{"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
+		// ADR-20261128180713: the actions API's columns and kinds.
+		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
+		"20261130084554500_sandbox_actions_api_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261201164451100_sandbox_browser_recordings.sql",
 		"20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
@@ -176,6 +179,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
 		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
 		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
+		"20261211195818300_sandbox_desktop_help_challenges.sql", "20261211195818400_sandbox_desktop_help_challenges_validate.sql",
 		// ADR-20261211201414: drag and check (kind CHECK v14).
 		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
 		// ADR-20261214102716: browser request rules (kind CHECK v15).
@@ -184,6 +188,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// Kind CHECK v17: the artifact actions.
+		"20261217122042090_agent_artifact_actions.sql", "20261217122042100_agent_artifact_actions_validate.sql",
 		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
 		"20261219140324100_sandbox_network_ipv6.sql",
 		// ADR-20261206154100: session claims share dispatch turns with workflow stages.
@@ -199,6 +205,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261221232534100_sandbox_tools.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql",
+		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
+		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -616,6 +624,77 @@ func TestRunWithCheckout(t *testing.T) {
 	}
 	if !agentrunproto.ValidInputKey(fake.start.GetInputKey(), account) || fake.run.Checkout == nil || fake.run.Checkout.Bytes < 1 {
 		t.Fatalf("start %+v checkout %+v", fake.start, fake.run.Checkout)
+	}
+}
+
+// An explanation whose source can never be fetched goes on with the issue's
+// evidence; one whose issue was deleted while it waited never boots.
+func TestIssueExplanationWithoutSourceOrIssue(t *testing.T) {
+	const app, issue, erased = "a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002"
+	pool, store := openStore(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
+		INSERT INTO apps (id, account_id, slug) VALUES ('`+app+`', '`+account+`', 'shop');
+		INSERT INTO app_issues (id, app_id) VALUES ('`+issue+`', '`+app+`'), ('`+erased+`', '`+app+`');`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
+		PromptTemplate: "Explain", RAMMB: 1024, TimeoutSec: 60}
+	if _, _, err := store.CreateAgent(ctx, account, "explainer", "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(issueID string) string {
+		run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: account, Agent: "explainer", Trigger: "api",
+			Inputs:   json.RawMessage(`{"title":"boom","source_commit":"` + commit + `","omitted":["previous_release"]}`),
+			Checkout: &agentstore.Checkout{Repository: "acme/app", Commit: commit},
+			Issue:    &agentstore.IssueLink{AppID: app, IssueID: issueID, PerDay: 10},
+			Limits:   agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.ID
+	}
+	claim := func(fake *fakeSchedd, source *fakeSource) {
+		c, _ := checkouts(t, source)
+		if claimed, err := newAgentd(t, store, fake).WithCheckouts(c).ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %v %v", claimed, err)
+		}
+	}
+
+	fake := &fakeSchedd{}
+	id := admit(issue)
+	claim(fake, &fakeSource{err: status.Error(codes.NotFound, "no such commit")})
+	if run := runState(t, store, id); run.State != agentstore.StateSucceeded || run.Checkout != nil || strings.Contains(string(run.Inputs), commit) ||
+		!strings.Contains(string(run.Inputs), `"source"`) || !strings.Contains(string(run.Inputs), "previous_release") {
+		t.Fatalf("without its source: %+v inputs %s", run, run.Inputs)
+	}
+	if fake.start.GetInputKey() != "" || fake.run.Checkout != nil {
+		t.Fatalf("start %+v checkout %+v", fake.start, fake.run.Checkout)
+	}
+	for _, f := range fake.run.Files {
+		if strings.Contains(string(f.Content), commit) {
+			t.Fatalf("%s still names the commit: %s", f.Path, f.Content)
+		}
+	}
+
+	fake, source := &fakeSchedd{}, &fakeSource{archive: repoArchive(t)}
+	id = admit(erased)
+	if _, err := pool.Exec(ctx, `DELETE FROM app_issues WHERE id=$1`, erased); err != nil {
+		t.Fatal(err)
+	}
+	claim(fake, source)
+	if run := runState(t, store, id); run.State != agentstore.StateCancelled || fake.start != nil || source.calls != 0 {
+		t.Fatalf("issue deleted while queued: %s, started %v, %d fetches", run.State, fake.start != nil, source.calls)
 	}
 }
 

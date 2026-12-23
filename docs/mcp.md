@@ -1608,6 +1608,17 @@ Do not automatically rerun a receipt marked `review_required` or one that
 has no `outcome`. Older receipts may not include it. Nothing is rerun
 automatically by Gregale.
 
+`gregale_run_code` runs one piece of Python or Node.js code in a fresh
+isolated microVM and answers with its result, stdout and stderr, with no
+session to create or close. The code has no network and only the standard
+library, and nothing is kept between runs. It takes `runtime`, `source` and
+optional `input`, `timeout_ms` and `memory_mb` within the plan's
+[run limits](executions.md#limits). It waits up to 45 seconds; a run that is
+still queued or running answers with `pending: true` and a `next` call to
+`gregale_get_code_run`. Give a `request_id` UUID to retry safely: the same
+UUID and inputs return the first run. The tool needs a connection with
+writes and a Hobby, Pro or Scale plan.
+
 `gregale_run_sandbox_code` runs Python cells in a `code-interpreter`
 session; variables persist between calls. Large results such as images are
 left out of the answer: save them to a file and read the file.
@@ -1733,6 +1744,7 @@ higher) with the same tools. Create one with `gregale_create_sandbox`,
 | `gregale_sandbox_browser_screenshot` | `browser_take_screenshot` (answers with a JPEG image) |
 | `gregale_sandbox_browser_tabs` | `browser_tabs` |
 | `gregale_sandbox_browser_file_upload` | `browser_file_upload` (files under `/workspace`) |
+| `gregale_sandbox_browser_request_help` | none: asks a person to help in the live view |
 
 Snapshot refs such as `e12` stay valid from one call to the next. Each call
 is a browser action: it counts against the session's actions, is recorded on
