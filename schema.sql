@@ -82314,7 +82314,7 @@ CREATE TABLE public.tenant_connection_attempts (
     CONSTRAINT tenant_connection_attempts_browser_sha256_check CHECK ((browser_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT tenant_connection_attempts_check CHECK (((phase = 'authorizing'::text) <= ((state_sha256 IS NOT NULL) AND (browser_sha256 IS NOT NULL)))),
     CONSTRAINT tenant_connection_attempts_check1 CHECK (((phase = 'exchanging'::text) = (exchange_sealed IS NOT NULL))),
-    CONSTRAINT tenant_connection_attempts_exchange_sealed_check CHECK (((octet_length(exchange_sealed) >= 1) AND (octet_length(exchange_sealed) <= 65536))),
+    CONSTRAINT tenant_connection_attempts_exchange_sealed_check CHECK (((octet_length(exchange_sealed) >= 1) AND (octet_length(exchange_sealed) <= 68608))),
     CONSTRAINT tenant_connection_attempts_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT tenant_connection_attempts_phase_check CHECK ((phase = ANY (ARRAY['open'::text, 'authorizing'::text, 'exchanging'::text, 'done'::text]))),
     CONSTRAINT tenant_connection_attempts_return_url_check CHECK (((char_length(return_url) >= 1) AND (char_length(return_url) <= 2048))),
@@ -82344,7 +82344,7 @@ CREATE TABLE public.tenant_connection_revocations (
     next_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT tenant_connection_revocations_attempts_check CHECK ((attempts >= 0)),
-    CONSTRAINT tenant_connection_revocations_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 65536)))
+    CONSTRAINT tenant_connection_revocations_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 68608)))
 );
 
 
@@ -82386,7 +82386,7 @@ CREATE TABLE public.tenant_connections (
     CONSTRAINT tenant_connections_reason_check CHECK ((char_length(reason) <= 64)),
     CONSTRAINT tenant_connections_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 50))),
     CONSTRAINT tenant_connections_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'refreshing'::text, 'reconnect_required'::text, 'revoked'::text]))),
-    CONSTRAINT tenant_connections_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 65536)))
+    CONSTRAINT tenant_connections_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 68608)))
 );
 
 
@@ -82431,7 +82431,7 @@ CREATE TABLE public.tenant_oauth_clients (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT tenant_oauth_clients_client_id_check CHECK (((char_length(client_id) >= 1) AND (char_length(client_id) <= 512))),
-    CONSTRAINT tenant_oauth_clients_client_secret_sealed_check CHECK (((octet_length(client_secret_sealed) >= 1) AND (octet_length(client_secret_sealed) <= 16384))),
+    CONSTRAINT tenant_oauth_clients_client_secret_sealed_check CHECK (((octet_length(client_secret_sealed) >= 1) AND (octet_length(client_secret_sealed) <= 19456))),
     CONSTRAINT tenant_oauth_clients_display_name_check CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 100))),
     CONSTRAINT tenant_oauth_clients_provider_check CHECK ((provider ~ '^[a-z][a-z0-9_]{1,31}$'::text)),
     CONSTRAINT tenant_oauth_clients_return_origins_check CHECK (((cardinality(return_origins) >= 1) AND (cardinality(return_origins) <= 10)))
