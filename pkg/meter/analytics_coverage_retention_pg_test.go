@@ -60,3 +60,56 @@ func TestAnalyticsCoverageRetentionKeepsCurrentEvidence(t *testing.T) {
 		t.Fatalf("current windows/audit were lost: %d/%d", windows, audits)
 	}
 }
+
+// A pending marker is settled by its own minute, which expires days before the
+// marker does; clearing it only while the minute exists keeps the window from
+// turning incomplete later. Unproven and lost markers stay.
+func TestAnalyticsCoverageRetentionClearsSettledMarkers(t *testing.T) {
+	pool := pgtest.OpenMigrated(t)
+	store := state.NewPgStore(pool)
+	account, err := store.CreateAccount(t.Context(), "settled-markers-"+uuid.NewString()+"@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(t.Context(), state.App{AccountID: account.ID, Slug: "settled-markers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	minute := time.Now().UTC().Truncate(time.Minute)
+	counted, uncounted, recent := minute.Add(-time.Hour), minute.Add(-2*time.Hour), minute.Add(-5*time.Minute)
+	for _, at := range []time.Time{counted, recent} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO request_analytics_minutes(app_id,bucket_start,dimension_kind,dimension,method,status,deployment_id,
+			account_id,requests,error_requests,cold_boots,request_time_ms,latency_max_ms,latency_hist)
+			VALUES($1,$2,'route','/','GET',200,'00000000-0000-0000-0000-000000000000',$3,1,0,0,1,1,array_fill(0::bigint,ARRAY[45]))`, app.ID, at, account.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := map[uuid.UUID]string{}
+	for _, marker := range []struct {
+		label, state string
+		at           time.Time
+		keep         bool
+	}{
+		{"settled", "pending", counted, false},
+		{"lost", "lost", counted, true},
+		{"never counted", "pending", uncounted, true},
+		{"may still be in flight", "pending", recent, true},
+	} {
+		id := uuid.New()
+		if err := store.RecordRequestAnalyticsWindow(t.Context(), id, uuid.MustParse(app.ID), marker.at, marker.state); err != nil {
+			t.Fatal(err)
+		}
+		if marker.keep {
+			kept[id] = marker.label
+		}
+	}
+	if deleted, err := RetentionOnceAnalyticsCoverage(t.Context(), rollupRetentionPG{pool}); err != nil || deleted != 1 {
+		t.Fatalf("deleted=%d err=%v, want only the settled marker", deleted, err)
+	}
+	for id, label := range kept {
+		var exists bool
+		if err := pool.QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM request_analytics_rollup_windows WHERE id=$1)", id).Scan(&exists); err != nil || !exists {
+			t.Fatalf("%s marker was deleted (%v)", label, err)
+		}
+	}
+}

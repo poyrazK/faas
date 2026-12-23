@@ -142,15 +142,15 @@ func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) 
 	} else if !*response.TelemetryComplete {
 		_, _ = fmt.Fprintln(w, "Telemetry:  incomplete; totals may be missing requests")
 	}
+	for _, gap := range response.TelemetryGaps {
+		_, _ = fmt.Fprintf(w, "  - %s\n", gap)
+	}
 	if response.Status != "" {
 		// A filtered answer leaves the per-route detail out by design, so it
 		// is not listed as unavailable.
 		_, _ = fmt.Fprintf(w, "Status:     %s only\n", response.Status)
 	} else if len(response.Omitted) > 0 {
 		_, _ = fmt.Fprintf(w, "Unavailable: %s\n", strings.ReplaceAll(strings.Join(response.Omitted, ", "), "_", " "))
-	}
-	for _, gap := range response.TelemetryGaps {
-		_, _ = fmt.Fprintf(w, "  - %s\n", gap)
 	}
 	// Recorded request log, so it can trail the gateway counters that
 	// `gregale metric <app>` reads (Hunt 32 H32-27).

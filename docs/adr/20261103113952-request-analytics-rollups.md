@@ -432,3 +432,28 @@ that is removed.
 4. **Rollout.** A heartbeat without the analytics part, from an older
    gateway, or recorded by an older apid, leaves the node judged by raw
    delivery. The migration only adds tables and functions.
+
+## Amendment 7 (2026-12-23): releases no longer leave windows unknown
+
+A release drains each node, stops its gateway after everything was delivered
+and starts a new gateway, usually a minute or two later. That is longer than
+the 30 s silence grace, so coverage starts afresh, and every analytics window
+over a release read `telemetry_coverage_unknown` (prod 2026-12-23: any 24 h
+window). Release cohorts already treat a recorded clean drain
+(`request_analytics_clean_drains`) as time out of service.
+
+1. **Analytics answered by rollups does the same.** Each node must prove
+   coverage up to the delivery cutoff of a clean drain and again from its
+   resume. A node resumes just before its new gateway's first heartbeat
+   (about 2 s on prod), so coverage may begin up to 30 s after the resume,
+   the grace a clean restart already gets. A stop without a recorded drain,
+   or a later start, still reads unknown.
+2. **Raw completeness and release cohorts are unchanged**, including their
+   proof from the resume itself.
+3. **Settled rollup markers are cleared while their proof exists.** A
+   pending `request_analytics_rollup_windows` marker counts as settled when
+   its own minute rolled up, but minutes are kept 48 h and markers for days,
+   so a settled marker turned into `telemetry_window_incomplete` when its
+   minute expired (prod: 29 of 29 stale markers sat in hours whose rollup
+   equals the raw count). Retention now deletes settled markers. A marker
+   whose minute never rolled up stays, and still reads incomplete.
