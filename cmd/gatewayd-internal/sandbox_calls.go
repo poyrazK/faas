@@ -28,8 +28,9 @@ const sandboxCallsSocketMode = 0o600
 
 // startSandboxCalls serves sandbox sessions' private connections until ctx
 // ends (ADR-20261223130000 §3). It returns drain, which stops accepting and
-// waits, within its ctx, for the open ones.
-func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.ServiceProxy, errc chan<- error, log *slog.Logger) (func(context.Context) error, error) {
+// waits, within its ctx, for the open ones. A node that cannot open the socket
+// still serves everything else: only private calls fail there.
+func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.ServiceProxy, errc chan<- error, log *slog.Logger) func(context.Context) error {
 	srv := &sandboxcalls.Server{
 		Resolve: agentstore.New(deps.pool).ResolveSandboxPrivate,
 		App:     newSandboxCallApp(deps.pgStore),
@@ -42,7 +43,8 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 	}
 	ln, err := listenSandboxCalls(sandboxprivate.DefaultSocket)
 	if err != nil {
-		return nil, err
+		log.Error("sandbox private calls are unavailable on this node", "err", err)
+		return func(context.Context) error { return nil }
 	}
 	var draining atomic.Bool
 	done := make(chan struct{})
@@ -61,7 +63,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		case <-drainCtx.Done():
 			return drainCtx.Err()
 		}
-	}, nil
+	}
 }
 
 // listenSandboxCalls opens the socket, or takes the one the previous
