@@ -14,8 +14,23 @@ CREATE TABLE orgs (
  personal_org boolean NOT NULL,
  personal_owner_account_id uuid,
  deleted_pending boolean NOT NULL,
- plan text NOT NULL
+ plan text NOT NULL,
+ slug text NOT NULL
 );
+CREATE TABLE api_consumers (
+ id uuid NOT NULL DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ external_ref text NOT NULL,
+ name text NOT NULL,
+ status text NOT NULL DEFAULT 'active',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ revoked_at timestamptz,
+ environment_id uuid
+);
+CREATE UNIQUE INDEX api_consumers_app_environment_external_ref_uniq
+ ON api_consumers (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref);
 CREATE TABLE api_keys (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
@@ -109,6 +124,8 @@ CREATE TABLE agent_versions (
  deliveries jsonb NOT NULL DEFAULT '[]',
  pause_during_model_calls boolean NOT NULL DEFAULT true,
  capability_policy jsonb,
+ record_content boolean NOT NULL DEFAULT false,
+ keep_workspace boolean NOT NULL DEFAULT false,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -956,6 +973,8 @@ CREATE TABLE deployments (
  id uuid NOT NULL,
  app_id uuid NOT NULL,
  status text NOT NULL,
+ scope text NOT NULL DEFAULT '',
+ traffic_percent integer NOT NULL DEFAULT 100,
  error text,
  rootfs_key text NOT NULL DEFAULT '',
  deleted_at timestamptz,
@@ -1344,16 +1363,40 @@ CREATE TABLE agent_handoffs (
     recipient_revision bigint NOT NULL DEFAULT 0,
     request_body bytea NOT NULL CHECK (octet_length(request_body) BETWEEN 1 AND 2304),
     result_body bytea CHECK (octet_length(result_body) BETWEEN 1 AND 2304),
-    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','completed','cancelled','expired')),
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','completed','cancelled','expired','declined')),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
     accepted_at timestamptz,
     finished_at timestamptz,
     next_attempt_at timestamptz,
     UNIQUE (sender_endpoint, sender_thread, sender_call),
-    CHECK (sender_app_id <> recipient_app_id),
-    CHECK ((state IN ('completed','expired','cancelled')) = (finished_at IS NOT NULL)),
-    CHECK ((state = 'completed') = (result_body IS NOT NULL)),
+    CHECK (sender_app_id <> recipient_app_id OR a2a_consumer_id IS NOT NULL OR a2a_remote_id IS NOT NULL),
+    result_schema jsonb,
+    required_artifacts text[] NOT NULL DEFAULT '{}',
+    recipient_account_id uuid,
+    listing_id uuid,
+    allowance_id uuid,
+    holds text[] NOT NULL DEFAULT '{}',
+    share_topics text[] NOT NULL DEFAULT '{}',
+    skill text NOT NULL DEFAULT '',
+    price_cents bigint NOT NULL DEFAULT 0,
+    a2a_consumer_id uuid,
+    a2a_caller_account uuid,
+    a2a_context_id text NOT NULL DEFAULT '',
+    a2a_question bytea,
+    a2a_answer bytea,
+    a2a_answer_message text NOT NULL DEFAULT '',
+    a2a_question_key text NOT NULL DEFAULT '',
+    a2a_turns integer NOT NULL DEFAULT 0,
+    a2a_answered integer NOT NULL DEFAULT 0,
+    a2a_delivered integer NOT NULL DEFAULT 0,
+    a2a_remote_id uuid,
+    a2a_remote_state text NOT NULL DEFAULT '',
+    a2a_poll_at timestamptz,
+    a2a_depth integer NOT NULL DEFAULT 0,
+    a2a_ancestors uuid[] NOT NULL DEFAULT '{}',
+    CHECK ((state IN ('completed','expired','cancelled','declined')) = (finished_at IS NOT NULL)),
+    CHECK ((state IN ('completed','declined')) = (result_body IS NOT NULL)),
     CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
     CHECK (state NOT IN ('accepted','completed') OR accepted_at IS NOT NULL)
 );
@@ -1453,7 +1496,12 @@ CREATE TABLE agent_artifacts (
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
     deleted_at timestamptz,
-    sweep_after timestamptz NOT NULL
+    sweep_after timestamptz NOT NULL,
+    copy_of uuid,
+    copy_handoff_id uuid,
+    copied_by_account uuid,
+    copy_receipt bytea,
+    copied_at timestamptz
 );
 CREATE INDEX agent_artifact_owner_idx ON agent_artifacts(account_id,endpoint_id,thread_id,created_at DESC);
 CREATE INDEX agent_artifact_sweep_idx ON agent_artifacts(sweep_after);
@@ -1477,7 +1525,7 @@ CREATE INDEX agent_artifact_grant_handoff_idx ON agent_artifact_grants(handoff_i
 -- same thread can read saved work after the previous callback is retired.
 CREATE VIEW agent_artifact_readers AS
  SELECT f.id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account, f.issuer_revision,
-        f.expires_at, true AS owned
+        f.expires_at, (f.copy_of IS NULL)::boolean AS owned
  FROM agent_artifacts f
  UNION ALL
  SELECT f.id, g.endpoint_id, g.thread_id, g.issuer_org, g.issuer_account, g.issuer_revision,
@@ -1537,14 +1585,25 @@ CREATE TABLE agent_postgres_exports (
 );
 
 CREATE VIEW agent_ready_artifacts AS
- SELECT f.*, coalesce(x.receipt,a.output) AS receipt, r.app_slug
+ SELECT f.id, f.account_id, f.org_id, f.app_id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account,
+        f.issuer_revision, f.name, f.created_at, f.expires_at, f.deleted_at, f.sweep_after,
+        coalesce(x.receipt,a.output) AS receipt, r.app_slug
  FROM agent_artifacts f
  LEFT JOIN agent_postgres_exports x ON x.artifact_id=f.id
  LEFT JOIN sandbox_actions a ON a.id=f.id AND a.account_id=f.account_id AND a.endpoint_id=f.endpoint_id AND a.thread_id=f.thread_id
    AND a.kind='artifact_save' AND a.state='done' AND a.exit_code=0
  JOIN agent_lock_routes r ON r.account_id=f.account_id AND r.endpoint_id=f.endpoint_id AND r.app_id=f.app_id
    AND r.org_id IS NOT DISTINCT FROM f.org_id
- WHERE (x.receipt IS NOT NULL OR a.id IS NOT NULL) AND f.deleted_at IS NULL AND f.expires_at>now();
+ WHERE (x.receipt IS NOT NULL OR a.id IS NOT NULL) AND f.deleted_at IS NULL AND f.expires_at>now()
+ UNION ALL
+ SELECT f.id, f.account_id, f.org_id, f.app_id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account,
+        f.issuer_revision, f.name, f.created_at, f.expires_at, f.deleted_at, f.sweep_after,
+        f.copy_receipt AS receipt, r.app_slug
+ FROM agent_artifacts f
+ JOIN agent_handoffs h ON h.id=f.copy_handoff_id AND h.state IN ('accepted','completed') AND h.expires_at>now()
+ JOIN agent_lock_routes r ON r.account_id=f.account_id AND r.endpoint_id=f.endpoint_id AND r.app_id=f.app_id
+   AND r.org_id IS NOT DISTINCT FROM f.org_id
+ WHERE f.copy_of IS NOT NULL AND f.copied_at IS NOT NULL AND f.deleted_at IS NULL AND f.expires_at>now();
 
 CREATE TABLE projects (id uuid NOT NULL, account_id uuid NOT NULL, org_id uuid NOT NULL);
 CREATE TABLE agent_memories (
@@ -1616,6 +1675,313 @@ CREATE TABLE usage_minutes (
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
 );
+
+-- ADR-20261218143724 slice 1a: missions.
+CREATE TABLE agent_missions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    org_id uuid,
+    root_app_id uuid NOT NULL,
+    root_app text NOT NULL,
+    root_endpoint uuid NOT NULL,
+    root_thread text NOT NULL,
+    root_call text NOT NULL,
+    root_org text NOT NULL DEFAULT '',
+    root_account text NOT NULL DEFAULT '',
+    title text NOT NULL,
+    state text NOT NULL DEFAULT 'open',
+    max_depth integer NOT NULL,
+    max_threads integer NOT NULL,
+    max_handoffs integer NOT NULL,
+    max_jobs integer NOT NULL DEFAULT 512,
+    allow_revisits boolean NOT NULL DEFAULT false,
+    budget_cents bigint NOT NULL DEFAULT 1,
+    spent_millicents bigint NOT NULL DEFAULT 0,
+    spend_checked_at timestamptz,
+    budget_reached_at timestamptz,
+    created_at timestamptz NOT NULL,
+    deadline_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    posts integer NOT NULL DEFAULT 0,
+    topics integer NOT NULL DEFAULT 0,
+    a2a_consumer_id uuid,
+    a2a_context_id text NOT NULL DEFAULT '',
+    UNIQUE (root_endpoint, root_thread)
+);
+
+CREATE TABLE agent_mission_topics (
+    mission_id uuid NOT NULL,
+    name text NOT NULL,
+    audience text NOT NULL,
+    last_seq bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, name)
+);
+
+CREATE TABLE agent_mission_posts (
+    mission_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    topic text NOT NULL,
+    app text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    call_id text NOT NULL,
+    body jsonb NOT NULL,
+    artifacts text[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, seq),
+    UNIQUE (endpoint_id, thread_id, call_id)
+);
+
+CREATE TABLE agent_mission_subscriptions (
+    mission_id uuid NOT NULL,
+    topic text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    account_id uuid NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    issued_at timestamptz NOT NULL,
+    tool_call_id text NOT NULL,
+    notified_seq bigint NOT NULL DEFAULT 0,
+    due_seq bigint NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, topic, endpoint_id, thread_id)
+);
+
+CREATE TABLE agent_mission_threads (
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL,
+    depth integer NOT NULL,
+    lineage uuid[] NOT NULL DEFAULT '{}',
+    handoff_id uuid,
+    work_id uuid,
+    joined_at timestamptz NOT NULL,
+    outside boolean NOT NULL DEFAULT false,
+    member_ref uuid NOT NULL DEFAULT gen_random_uuid(),
+    PRIMARY KEY (endpoint_id, thread_id)
+);
+
+CREATE TABLE agent_mission_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
+    at timestamptz NOT NULL,
+    kind text NOT NULL,
+    app text NOT NULL DEFAULT '',
+    thread_id text NOT NULL DEFAULT '',
+    depth integer NOT NULL DEFAULT 0,
+    handoff_id uuid,
+    peer_app text NOT NULL DEFAULT '',
+    reason text NOT NULL DEFAULT '',
+    ref text NOT NULL DEFAULT '',
+    outside boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE agent_mission_work (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
+    kind text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    call_id text NOT NULL,
+    app_id uuid NOT NULL,
+    app text NOT NULL,
+    depth integer NOT NULL,
+    lineage uuid[] NOT NULL DEFAULT '{}',
+    units integer NOT NULL,
+    queue text NOT NULL DEFAULT '',
+    refs text[] NOT NULL DEFAULT '{}',
+    issued_at timestamptz NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    state text NOT NULL DEFAULT 'reserved',
+    created_at timestamptz NOT NULL,
+    cancel_attempt_at timestamptz,
+    cancelled_at timestamptz,
+    UNIQUE (endpoint_id, thread_id, call_id)
+);
+
+-- Slice 1c (ADR-20261218143724): the usage a mission's spend sums. Only
+-- the columns the mission queries read.
+CREATE TABLE executions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    memory_mb integer NOT NULL,
+    wall_time_ms bigint NOT NULL DEFAULT 0,
+    workflow_id text,
+    finished_at timestamptz
+);
+
+CREATE TABLE invocations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    state text NOT NULL DEFAULT 'pending',
+    completed_at timestamptz
+);
+
+CREATE TABLE agent_execution_workflows (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    workflow_id text NOT NULL,
+    finished_at timestamptz
+);
+
+CREATE TABLE outbound_ai_tag_usage_daily (
+    integration_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    tag text NOT NULL,
+    cost_millicents bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (integration_id, usage_date, tag)
+);
+
+-- Slice 2 (ADR-20261218143724 §2): cards stored with production deployments.
+CREATE TABLE agent_cards (
+    deployment_id uuid PRIMARY KEY,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    card jsonb NOT NULL,
+    search text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_mission_parked_calls (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    mission_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    call_id text NOT NULL,
+    operation text NOT NULL,
+    invocation bytea NOT NULL,
+    park_budget_cents bigint NOT NULL,
+    budget_full boolean NOT NULL DEFAULT false,
+    parked_at timestamptz NOT NULL,
+    lease_until timestamptz,
+    lease_token uuid,
+    attempts integer NOT NULL DEFAULT 0,
+    UNIQUE (endpoint_id, thread_id, call_id)
+);
+
+CREATE TABLE agent_mission_estimates (
+    handoff_id uuid PRIMARY KEY,
+    mission_id uuid NOT NULL,
+    app text NOT NULL,
+    estimate_cents bigint NOT NULL
+);
+
+CREATE TABLE agent_mission_budget_notices (
+    mission_id uuid NOT NULL,
+    budget_cents bigint NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    title text NOT NULL,
+    review_url text NOT NULL,
+    state text NOT NULL DEFAULT 'pending',
+    attempts integer NOT NULL DEFAULT 0,
+    available_at timestamptz NOT NULL,
+    lease_until timestamptz,
+    channels_notified_at timestamptz,
+    last_error text,
+    created_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    PRIMARY KEY (mission_id, budget_cents)
+);
+
+CREATE TABLE agent_listings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    skills text[] NOT NULL DEFAULT '{}',
+    public boolean NOT NULL DEFAULT false,
+    accounts uuid[] NOT NULL DEFAULT '{}',
+    max_concurrent integer NOT NULL DEFAULT 4,
+    manual_accept boolean NOT NULL DEFAULT false,
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz,
+    oauth_issuer text NOT NULL DEFAULT '',
+    oauth_audience text NOT NULL DEFAULT '',
+    oauth_jwks_url text NOT NULL DEFAULT '',
+    mission_budget_cents bigint NOT NULL DEFAULT 1000
+);
+
+CREATE TABLE agent_a2a_remotes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    name text NOT NULL,
+    card_url text NOT NULL,
+    endpoint_url text NOT NULL,
+    card jsonb NOT NULL,
+    card_digest text NOT NULL,
+    skills text[] NOT NULL DEFAULT '{}',
+    approval text NOT NULL DEFAULT 'first',
+    first_approved_at timestamptz,
+    estimate_cents bigint NOT NULL,
+    auth_scheme text NOT NULL,
+    auth_header text NOT NULL DEFAULT '',
+    token_url text NOT NULL DEFAULT '',
+    client_id text NOT NULL DEFAULT '',
+    scopes text NOT NULL DEFAULT '',
+    credential bytea,
+    secret_account uuid,
+    secret_group text NOT NULL DEFAULT '',
+    secret_key text NOT NULL DEFAULT '',
+    changed_digest text NOT NULL DEFAULT '',
+    changed_at timestamptz,
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz
+);
+CREATE TABLE agent_allowances (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    listing_id uuid NOT NULL,
+    approval text NOT NULL DEFAULT 'first',
+    first_approved_at timestamptz,
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz,
+    monthly_limit_cents bigint NOT NULL DEFAULT 0
+);
+
+CREATE TABLE agent_task_charges (
+    handoff_id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    caller_account_id uuid,
+    caller_org_id uuid,
+    allowance_id uuid,
+    mission_id uuid,
+    skill text NOT NULL,
+    price_cents bigint NOT NULL,
+    charged_at timestamptz NOT NULL
+);
+
+-- ADR-20261218143724 slice 5b-3.
+CREATE TABLE agent_a2a_push_configs (
+    handoff_id uuid NOT NULL,
+    config_id text NOT NULL,
+    consumer_id uuid NOT NULL,
+    url text NOT NULL,
+    token text NOT NULL DEFAULT '',
+    auth_scheme text NOT NULL DEFAULT '',
+    credentials bytea,
+    created_at timestamptz NOT NULL,
+    delivered_key text NOT NULL DEFAULT '',
+    attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz,
+    last_status integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (handoff_id, config_id)
+);
+
 -- ADR-20261027090019 §3: a run may name an agent context (migration
 -- 20261222214633100). Only the columns admission and claims read.
 CREATE TABLE agent_contexts (
@@ -1733,7 +2099,9 @@ CREATE TABLE agent_run_timelines (
  last_seq bigint NOT NULL DEFAULT 0,
  dropped bigint NOT NULL DEFAULT 0,
  finished_at timestamptz,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ content_bytes bigint NOT NULL DEFAULT 0,
+ content_dropped bigint NOT NULL DEFAULT 0
 );
 CREATE TABLE agent_run_events (
  run_id uuid NOT NULL,
@@ -1743,5 +2111,36 @@ CREATE TABLE agent_run_events (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY (run_id, seq)
 );
+CREATE TABLE agent_run_event_contents (
+ run_id uuid NOT NULL,
+ seq bigint NOT NULL,
+ input text,
+ input_truncated boolean NOT NULL DEFAULT false,
+ output text,
+ output_truncated boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY (run_id, seq)
+);
+CREATE TABLE agent_run_workspaces (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ status text NOT NULL,
+ reason text,
+ storage_key text,
+ sha256 text,
+ size_bytes bigint,
+ has_session boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_continuations (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ from_run_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint,
+ p_input text, p_input_truncated boolean, p_output text, p_output_truncated boolean, p_run_bytes bigint, p_day_bytes bigint)
+RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;
 CREATE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
 RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;

@@ -84,3 +84,45 @@ One event's `data` is at most 4 KiB.
   totals and refusals, not each call, and have no common order.
 - **`NOTIFY` for followers.** It adds a listener per apid for a delay users do
   not notice; the poll reads an indexed range.
+
+## Amendment 1 (2026-12-22): a version can record content
+
+Metadata shows that a run went wrong, not why. The owner approved full content
+as an opt-in of the agent version.
+
+1. **`record_content` on an agent version**, off by default. The SQL function
+   `append_agent_run_event_content` checks the run's version itself, so no
+   writer can record a run that did not opt in.
+2. **What is kept**, in `agent_run_event_contents`, beside the event it belongs
+   to: a tool call's arguments and result, a model call's new messages and
+   answer, and the text the harness printed. A harness resends its whole
+   conversation with every call, so a model call keeps only the messages since
+   the model's last answer. System prompts, tool declarations, thinking, pictures and
+   files are left out.
+3. **Always redacted, before it is bounded** (`pkg/agentcontent`): credentials
+   by `pkg/redact`'s rules, and emails, cards and IBANs by ADR-997's detectors.
+   JSON is redacted value by value. IP addresses and phone numbers stay. It
+   cannot be switched off, and it is best effort.
+4. **Read one event at a time**: `GET /v1/agent-runs/{id}/events/{seq}/content`,
+   with the run's read scope, as the log tail has. The timeline only says
+   `has_content`, so following a run stays light.
+5. **Stored in Postgres in plain form**, as the run's prompt, result and log
+   tail are, and deleted after `AgentRunContentRetentionDays` (7) on every plan.
+
+| Limit (`pkg/api/limits.go`) | Value |
+|---|---|
+| `AgentRunContentPartMaxBytes` | 32 KiB for each side of an event |
+| `AgentRunContentRunMaxBytes` | 4 MiB per run |
+| `AgentRunContentDayMaxBytes` | 0 / 32 MiB / 256 MiB / 1 GiB held by an account's runs of the last 24 hours, by plan, before a further run starts recording |
+| `AgentRunContentCaptureMaxBytes` | 1 MiB of a model's response read to find its answer |
+
+Past a limit events continue without content and `content_dropped` counts them.
+The daily limit is checked when a run records its first content, so runs already
+recording can pass it by at most one run's limit each.
+
+Consequences: a model answer served from the AI cache makes no `model_call`
+event, so it has no content either. A run's output waits for the end of its line
+before it is recorded, so a secret is seen whole.
+
+Rejected: recording on every run with an opt-out (content can hold a customer's
+personal data), and content inside the event (a follower would receive it all).

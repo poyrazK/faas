@@ -22,17 +22,19 @@ const (
 	BrowserChallengeSkipped = "skipped"
 )
 
-// Challenge kinds, as the table's check has them: a browser's CAPTCHA, or
-// a desktop agent's help request (ADR-20261124075005 amendment 27 §1).
+// Challenge kinds, as the table's check has them: a browser's CAPTCHA, a
+// desktop agent's help request (ADR-20261124075005 amendment 27 §1), or a
+// browser agent's (ADR-20261202083459 amendment 1).
 const (
 	ChallengeKindCaptcha     = "captcha"
 	ChallengeKindDesktopHelp = "desktop_help"
+	ChallengeKindBrowserHelp = "browser_help"
 )
 
 // BrowserChallenge is a challenge waiting to be delivered.
 type BrowserChallenge struct {
-	// Kind is ChallengeKindCaptcha or ChallengeKindDesktopHelp; Reason is a
-	// help request's reason word.
+	// Kind is one of the ChallengeKind constants; Reason is a help
+	// request's reason word.
 	Kind       string
 	Reason     string
 	ID         string
@@ -70,6 +72,20 @@ func (s *Store) RecordSandboxDesktopHelp(ctx context.Context, sandboxID, token, 
 		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second)})
 	if err != nil {
 		return false, fmt.Errorf("record sandbox desktop help: %w", err)
+	}
+	return n == 1, nil
+}
+
+// RecordSandboxBrowserHelp records that a browser session's agent asked a
+// person for help (ADR-20261202083459 amendment 1), under the session's
+// lease. It reports false when the session already asked within interval,
+// or its lease is gone. An alerted CAPTCHA counts as asked for reason
+// captcha.
+func (s *Store) RecordSandboxBrowserHelp(ctx context.Context, sandboxID, token, reason, pageOrigin string, interval time.Duration) (bool, error) {
+	n, err := s.q.RecordSandboxBrowserHelp(ctx, s.pool, sqlc.RecordSandboxBrowserHelpParams{PageOrigin: pageOrigin, Reason: reason,
+		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second)})
+	if err != nil {
+		return false, fmt.Errorf("record sandbox browser help: %w", err)
 	}
 	return n == 1, nil
 }

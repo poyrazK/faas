@@ -73,6 +73,7 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 		{"select", "--ref", "5", "--value", "M", "--value", "L"},
 		{"wait", "--wait-for", "network_idle"},
 		{"type", "--selector", "input[name=q]", "--text", "", "--submit"},
+		{"request_help", "--reason", "payment"},
 	}
 	for _, args := range runs {
 		// A wait whose condition never held exits 1; the rest exit 0.
@@ -108,8 +109,11 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 	if typed.Text == nil || *typed.Text != "" || !typed.Submit {
 		t.Errorf("type sent %+v", typed)
 	}
+	if help := f.reqs[6]; help.Reason != "payment" || help.Text != nil {
+		t.Errorf("request_help sent %+v", help)
+	}
 	out := stdout.String()
-	for _, want := range []string{"https://shop.example/cart Cart", "[1] checkbox Gift wrap", "more elements; name one with --selector",
+	for _, want := range []string{"Asked for help with entering payment details", "browser watch sbx-1 --control", "https://shop.example/cart Cart", "[1] checkbox Gift wrap", "more elements; name one with --selector",
 		"without its condition", `Dialog: confirm "Remove?" dismissed by policy`, "Download: /workspace/downloads/receipt.pdf completed (2048 bytes)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printed no %q:\n%s", want, out)
@@ -121,6 +125,9 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 		{"click", "--ref", "2", "--selector", "#buy"},
 		{"hover", "--ref", "2", "--button", "right"},
 		{"check", "--ref", "1"},
+		{"request_help"},
+		{"request_help", "--reason", "bored"},
+		{"snapshot", "--reason", "payment"},
 		{"check", "--ref", "1", "--checked", "--unchecked"},
 		{"drag", "--ref", "1"},
 		{"pdf"},

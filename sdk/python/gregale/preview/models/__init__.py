@@ -297,9 +297,15 @@ from .analytics_export_event import AnalyticsExportEvent
 from .analytics_export_event_flags import AnalyticsExportEventFlags
 from .analytics_export_event_properties import AnalyticsExportEventProperties
 from .analytics_export_event_source import AnalyticsExportEventSource
+from .analytics_identify import AnalyticsIdentify
+from .analytics_identify_properties import AnalyticsIdentifyProperties
+from .analytics_identities_result import AnalyticsIdentitiesResult
 from .analytics_ingest_key import AnalyticsIngestKey
 from .analytics_ingest_key_kind import AnalyticsIngestKeyKind
 from .analytics_ingest_key_list import AnalyticsIngestKeyList
+from .analytics_profile_set import AnalyticsProfileSet
+from .analytics_profile_set_properties import AnalyticsProfileSetProperties
+from .analytics_profiles_result import AnalyticsProfilesResult
 from .analytics_release_review import AnalyticsReleaseReview
 from .analytics_release_review_list import AnalyticsReleaseReviewList
 from .analytics_release_review_request import AnalyticsReleaseReviewRequest
@@ -348,6 +354,7 @@ from .api_consumer_response_status import APIConsumerResponseStatus
 from .api_consumer_route_usage import APIConsumerRouteUsage
 from .api_consumer_signed_up_webhook_payload import APIConsumerSignedUpWebhookPayload
 from .api_consumer_spend_cap_response import APIConsumerSpendCapResponse
+from .api_consumer_statement_agent_task_response import APIConsumerStatementAgentTaskResponse
 from .api_consumer_statement_fee_response import APIConsumerStatementFeeResponse
 from .api_consumer_statement_fee_response_kind import APIConsumerStatementFeeResponseKind
 from .api_consumer_trial_response import APIConsumerTrialResponse
@@ -9791,9 +9798,15 @@ __all__ = (
     "AnalyticsExportEventFlags",
     "AnalyticsExportEventProperties",
     "AnalyticsExportEventSource",
+    "AnalyticsIdentify",
+    "AnalyticsIdentifyProperties",
+    "AnalyticsIdentitiesResult",
     "AnalyticsIngestKey",
     "AnalyticsIngestKeyKind",
     "AnalyticsIngestKeyList",
+    "AnalyticsProfileSet",
+    "AnalyticsProfileSetProperties",
+    "AnalyticsProfilesResult",
     "AnalyticsReleaseReview",
     "AnalyticsReleaseReviewList",
     "AnalyticsReleaseReviewRequest",
@@ -9842,6 +9855,7 @@ __all__ = (
     "APIConsumerRouteUsage",
     "APIConsumerSignedUpWebhookPayload",
     "APIConsumerSpendCapResponse",
+    "APIConsumerStatementAgentTaskResponse",
     "APIConsumerStatementFeeResponse",
     "APIConsumerStatementFeeResponseKind",
     "APIConsumerTrialResponse",
