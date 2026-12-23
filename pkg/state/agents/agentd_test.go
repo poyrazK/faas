@@ -165,6 +165,37 @@ func TestRequeueAndExpiry(t *testing.T) {
 	}
 }
 
+// adr: 20261222164500 — a suspended tenant's queued run never starts and is
+// cancelled; the other runs are not touched.
+func TestSuspendedTenantRunsAreCancelled(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	const gone = "5b0c7a7e-9d11-4a53-8a0e-3f6c1b2d4e90"
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants (id, account_id, status) VALUES ($1, $2, 'active')`, gone, account); err != nil {
+		t.Fatal(err)
+	}
+	suspended := admit(t, s, agents.Admission{TenantID: gone})
+	kept := admit(t, s, agents.Admission{})
+	if n, err := s.CancelSuspendedTenantRuns(ctx); err != nil || n != 0 {
+		t.Fatalf("an active tenant's run was cancelled: %d %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = 'suspended' WHERE id = $1`, gone); err != nil {
+		t.Fatal(err)
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || !found || claim.RunID != kept.ID {
+		t.Fatalf("claim %+v %v %v, want the run without a tenant", claim, found, err)
+	}
+	if n, err := s.CancelSuspendedTenantRuns(ctx); err != nil || n != 1 {
+		t.Fatalf("cancelled %d %v", n, err)
+	}
+	if got, _ := s.Run(ctx, account, suspended.ID); got.State != agents.StateCancelled || got.OutcomeCode != "tenant_suspended" {
+		t.Fatalf("suspended tenant's run %+v", got)
+	}
+	if got, _ := s.Run(ctx, account, kept.ID); got.State != agents.StateStarting {
+		t.Fatalf("other run %s", got.State)
+	}
+}
+
 // The queue stats count every queued run and the oldest one's wait, and a
 // claim carries when its run was queued.
 func TestQueueStats(t *testing.T) {
