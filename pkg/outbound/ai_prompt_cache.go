@@ -21,6 +21,9 @@ const AIPromptCacheHeader = "X-Gregale-AI-Prompt-Cache"
 const (
 	promptCacheMarkPrefix       = "prefix"
 	promptCacheMarkConversation = "conversation"
+	// promptCacheMarkContext is the injected context's own breakpoint
+	// (ADR-20261218233807 §3).
+	promptCacheMarkContext = "context"
 )
 
 // AIPromptPrefixBackend shares prompt-prefix sightings across outboundd

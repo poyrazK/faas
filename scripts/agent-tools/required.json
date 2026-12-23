@@ -79,6 +79,7 @@
   "gregale_list_deployments": [],
   "gregale_list_environments": ["project"],
   "gregale_list_failed_work": ["queue"],
+  "gregale_get_issue": ["issue_id"],
   "gregale_list_issues": [],
   "gregale_list_job_run_artifacts": ["job_id", "run_id", "task_index"],
   "gregale_list_job_runs": ["job_id"],

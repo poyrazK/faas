@@ -3,6 +3,7 @@ package receivers
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -57,7 +59,7 @@ type fakeTenantUpgradeLinks struct {
 	err     error
 }
 
-func (f fakeTenantUpgradeLinks) UpgradeLink(context.Context, string, string) (string, time.Time, error) {
+func (f fakeTenantUpgradeLinks) UpgradeLink(context.Context, string, string, []string) (string, time.Time, error) {
 	return f.url, f.expires, f.err
 }
 
@@ -84,5 +86,20 @@ func TestAuthReceiver_PlatformTenantUpgradeLink(t *testing.T) {
 	failing := newAuthReceiver(nil, nil, nil, WithTenantUpgradeLinks(fakeTenantUpgradeLinks{err: errors.New("db down")}))
 	if _, err := failing.PlatformTenantUpgradeLink(t.Context(), req); status.Code(err) != codes.Unavailable {
 		t.Fatalf("failure = %v; want Unavailable", err)
+	}
+}
+
+// adr: 20261221215854 — the answer echoes the features it checked, so a
+// gateway can tell it from an apid that ignores the field.
+func TestAuthReceiver_PlatformTenantUpgradeLinkFeatures(t *testing.T) {
+	r := newAuthReceiver(nil, nil, nil, WithTenantUpgradeLinks(fakeTenantUpgradeLinks{url: "https://x/plans?token=t", expires: time.Now().Add(time.Hour)}))
+	req := &apidpb.PlatformTenantUpgradeLinkRequest{AccountId: "acct", TenantId: "tenant", Features: []string{"exports", "sso"}}
+	resp, err := r.PlatformTenantUpgradeLink(t.Context(), req)
+	if err != nil || resp.GetUrl() == "" || !slices.Equal(resp.GetCheckedFeatures(), req.Features) {
+		t.Fatalf("resp = %v, err = %v", resp, err)
+	}
+	req.Features = make([]string, api.PlatformTenantFeaturesMax+1)
+	if _, err := r.PlatformTenantUpgradeLink(t.Context(), req); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("too many features err = %v", err)
 	}
 }

@@ -19,6 +19,7 @@ from .errors import (
     RateLimitException,
     SandboxException,
     SandboxNotFoundException,
+    SyncConflictException,
     TimeoutException,
     UnsupportedException,
     VolumeVersionBehindException,
@@ -35,7 +36,9 @@ from .filesystem import (
     WriteEntry,
     WriteInfo,
 )
+from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
 from .volume import Volume
+from .wsync import Conflict as SyncConflict
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -89,6 +92,13 @@ __all__ = [
     "SandboxQuery",
     "SandboxState",
     "SnapshotInfo",
+    "SYNC_MAX_ENTRIES",
+    "SYNC_MAX_TRANSFER_BYTES",
+    "SyncConflict",
+    "SyncConflictException",
+    "SyncPlannedOp",
+    "SyncResult",
+    "SyncSide",
     "CheckpointInfo",
     "Volume",
     "VolumeAttach",

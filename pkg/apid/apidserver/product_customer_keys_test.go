@@ -196,6 +196,26 @@ func TestProductControlCustomerKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A key list totals each key's month; the charge shows only to a member
+	// who may view billing.
+	if body := call("GET", base+"/keys", "", nil, "").Body.String(); !strings.Contains(body, `"usage"`) || !strings.Contains(body, `"amount_millicents"`) {
+		t.Fatalf("key list without its month's totals: %s", body)
+	}
+	keysOnly := api.ProductAccessPolicy{Roles: map[string][]api.ProductPermission{"owner": {api.ProductPermissionViewWork}, "admin": {api.ProductPermissionManageKeys}, "member": {api.ProductPermissionViewWork}}}
+	spec.Access = &keysOnly
+	if _, err := store.PutProductCatalog(ctx, account.ID, app.ID, spec); err != nil {
+		t.Fatal(err)
+	}
+	w = call("GET", base+"/keys", "", nil, "")
+	check(w, 200, "")
+	if body := w.Body.String(); !strings.Contains(body, `"starts"`) || strings.Contains(body, "amount_millicents") {
+		t.Fatalf("keys:manage without billing:view saw charges: %s", body)
+	}
+	spec.Access = nil
+	if _, err := store.PutProductCatalog(ctx, account.ID, app.ID, spec); err != nil {
+		t.Fatal(err)
+	}
+
 	// A key a day from expiry with no replacement shows in the inbox of
 	// members who manage keys.
 	check(call("POST", base+"/keys", "", map[string]any{"name": "short", "permissions": []string{"work:read"}, "expires_in_days": 1}, ""), 201, "")

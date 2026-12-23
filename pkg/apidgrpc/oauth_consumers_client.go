@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -164,9 +165,19 @@ type TenantUpgradeLinks struct {
 // expires, or "" when it has no bigger plan (or apid predates the RPC).
 // Any error means apid could not answer.
 func (c TenantUpgradeLinks) TenantUpgradeLink(ctx context.Context, accountID, tenantID string) (string, time.Time, error) {
-	resp, err := c.Auth.cli.PlatformTenantUpgradeLink(ctx, &apidpb.PlatformTenantUpgradeLinkRequest{AccountId: accountID, TenantId: tenantID})
+	return c.TenantFeatureUpgradeLink(ctx, accountID, tenantID, nil)
+}
+
+// TenantFeatureUpgradeLink is TenantUpgradeLink for a bigger plan that
+// includes features (ADR-20261221215854 §5). It is "" when apid did not
+// check them: an older apid would link to a plan that may not help.
+func (c TenantUpgradeLinks) TenantFeatureUpgradeLink(ctx context.Context, accountID, tenantID string, features []string) (string, time.Time, error) {
+	resp, err := c.Auth.cli.PlatformTenantUpgradeLink(ctx, &apidpb.PlatformTenantUpgradeLinkRequest{AccountId: accountID, TenantId: tenantID, Features: features})
 	switch status.Code(err) {
 	case codes.OK:
+		if !slices.Equal(resp.GetCheckedFeatures(), features) {
+			return "", time.Time{}, nil
+		}
 		return resp.GetUrl(), time.UnixMilli(resp.GetExpiresAtUnixMs()), nil
 	case codes.Unimplemented, codes.NotFound:
 		return "", time.Time{}, nil

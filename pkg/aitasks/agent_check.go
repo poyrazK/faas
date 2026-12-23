@@ -61,7 +61,7 @@ func ResolveAgentPins(ctx context.Context, tx pgx.Tx, account, app string, c Rol
 	if !c.Valid() {
 		return agentcheck.Pins{}, ErrInvalid
 	}
-	r, err := pins(ctx, tx, account, app, c)
+	r, err := operatorPins(ctx, tx, account, app, c)
 	if err != nil {
 		return agentcheck.Pins{}, err
 	}

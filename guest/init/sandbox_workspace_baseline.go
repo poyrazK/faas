@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 type trackedFile struct {
@@ -162,7 +163,9 @@ func (q *workspaceScan) walk(dir string, depth int) error {
 		if err := q.check(); err != nil {
 			return err
 		}
-		if entry.IsDir() && q.excluded(entry.Name()) {
+		if entry.IsDir() && (q.excluded(entry.Name()) || wsync.IsSyncState(path.Join(dir, entry.Name()))) {
+			// A workspace sync's chunk store or staging directory is sync
+			// state, not a workspace change (ADR-20261218140941).
 			continue
 		}
 		if !entry.IsDir() && !entry.Type().IsRegular() {

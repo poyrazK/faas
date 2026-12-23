@@ -37,7 +37,10 @@ no rule requires run only when the pull request changes their own files
 `storage-node-starter.yml`, `data-api.yml`, and similar path-filtered
 workflows), or when it carries a label: `e2e-general` for the general-path
 and routes acceptance, `blast-radius` for the report below. `ci.yml` runs
-them all nightly; merges to `main` run none of them.
+them all nightly; merges to `main` run none of them. `deploy-config.yml`,
+`guest-init-stability.yml` and `internal-hosting-worker.yml` do not run on
+pull requests at all; dispatch `deploy-config.yml` on a branch that changes
+`deploy/ansible`, the Prometheus rules or the nftables renderers.
 
 `blast-radius.yml` runs on pull requests labelled `blast-radius` and is
 report-only (never required): `scripts/ci/blast_radius.py` lists the release binaries whose
