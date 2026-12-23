@@ -13172,6 +13172,14 @@ var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
 
+	// AgentsPerManifest caps the agents one gregale.yaml declares
+	// (ADR-20261223120000).
+	AgentsPerManifest = [4]int{0, 5, 20, 50}
+
+	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
+	// declares; each also counts toward the app's WorkflowMaxPerApp.
+	AgentTriggersPerAgent = 5
+
 	// OAuthClientsPerAccount caps the providers' OAuth clients an account
 	// registers for its tenants' connections (ADR-20261027090017).
 	OAuthClientsPerAccount = [4]int{0, 5, 25, 100}

@@ -7121,6 +7121,7 @@
   {
     "table": "deployments",
     "columns": [
+      "agents",
       "api_hosting_receipt",
       "app_id",
       "before_checkpoint_hook",
@@ -25910,6 +25911,7 @@
     "table": "agents",
     "columns": [
       "account_id",
+      "app_id",
       "created_at",
       "deleted_at",
       "description",
@@ -25938,7 +25940,9 @@
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
+      "spec_digest",
       "timeout_sec",
+      "triggers",
       "version"
     ],
     "kind": "account_identity"

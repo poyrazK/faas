@@ -25,6 +25,7 @@ type Agent struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+	AppID         pgtype.UUID
 }
 
 type AgentArtifact struct {
@@ -629,6 +630,8 @@ type AgentVersion struct {
 	Deliveries            []byte
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
+	SpecDigest            pgtype.Text
+	Triggers              []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -687,6 +690,7 @@ type Deployment struct {
 	RootfsKey string
 	DeletedAt pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
+	Agents    []byte
 }
 
 type GithubInstallation struct {
@@ -701,6 +705,14 @@ type IdempotencyKey struct {
 	ResponseStatus int32
 	ResponseBody   []byte
 	CreatedAt      pgtype.Timestamptz
+}
+
+type InboundWebhookEndpoint struct {
+	ID        pgtype.UUID
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	Provider  string
 }
 
 type Job struct {
@@ -743,6 +755,8 @@ type ObjectBucket struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
+	Name      string
+	Scope     string
 	State     string
 }
 
@@ -1785,4 +1799,9 @@ type WorkflowStep struct {
 	Error       pgtype.Text
 	FinishedAt  pgtype.Timestamptz
 	NextRetryAt pgtype.Timestamptz
+}
+
+type WorkflowWebhookBinding struct {
+	EndpointID   pgtype.UUID
+	WorkflowName string
 }

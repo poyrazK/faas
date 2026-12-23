@@ -114,7 +114,8 @@ func TestWorkflowAgentStepRunsAndContinues(t *testing.T) {
 		a := agents.admissions[0]
 		event := api.WorkflowAgentEventName(run.ID, "review", 1)
 		if a.Agent != "pr-triage" || a.Trigger != "workflow" || string(a.Inputs) != `{"pr":7}` || a.GitHub == nil || a.GitHub.Number != 7 ||
-			a.Workflow == nil || a.Workflow.Event != event || a.Workflow.RunID != run.ID || a.Limits != agentstore.PlanLimits(api.PlanPro) {
+			a.Workflow == nil || a.Workflow.Event != event || a.Workflow.RunID != run.ID || a.Limits != agentstore.PlanLimits(api.PlanPro) ||
+			a.DeploymentID != run.DeploymentID {
 			t.Fatalf("admission %+v", a)
 		}
 		if got := stepStatus(t, store, run.ID, "review"); got != state.WorkflowStepStatusAwaitingEvent || len(executor.inputs) != 0 {
@@ -169,6 +170,7 @@ func TestWorkflowAgentStepThatCannotRun(t *testing.T) {
 		for name, orchestrator := range map[string]*sched.WorkflowOrchestrator{
 			"no agents":     sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil),
 			"unknown agent": sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{err: agentstore.ErrNotFound}),
+			"not released":  sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{err: agentstore.ErrNotReleased}),
 		} {
 			run := agentStepRun(t, store)
 			if err := orchestrator.DispatchTick(ctx); err != nil {

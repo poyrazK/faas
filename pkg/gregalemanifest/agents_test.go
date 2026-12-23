@@ -1,0 +1,120 @@
+package gregalemanifest_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+)
+
+func oneAgent(extra string) string {
+	return "agents:\n  - name: triage\n    harness: { preset: codex }\n    prompt: agents/triage.md\n" + extra
+}
+
+func TestAgentsSection(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		plan       api.Plan
+		want       string // empty: valid
+	}{
+		{"minimal", oneAgent(""), api.PlanHobby, ""},
+		{"full", oneAgent("    ram_mb: 1024\n    timeout: 90s\n    models: { openai: main }\n    budget_usd: \"0.50\"\n    tools: { web_fetch: allow }\n    sensitive: [web_fetch]\n    tool_calls: 5\n    deliver: [{ type: bucket, bucket: reports, prefix: runs/ }, { type: email }]\n"), api.PlanPro, ""},
+		{"free plan", oneAgent(""), api.PlanFree, "limit of 0"},
+		{"declared twice", oneAgent("  - name: triage\n    harness: { preset: codex }\n    prompt: b.md\n"), api.PlanPro, "declared twice"},
+		{"bad name", strings.Replace(oneAgent(""), "triage\n", "Triage\n", 1), api.PlanPro, "agents[0].name"},
+		{"image", strings.Replace(oneAgent(""), "preset: codex", "image: x:1", 1), api.PlanPro, "image"},
+		{"unknown preset", strings.Replace(oneAgent(""), "codex", "aider", 1), api.PlanPro, "harness.preset"},
+		{"no prompt", strings.Replace(oneAgent(""), "    prompt: agents/triage.md\n", "", 1), api.PlanPro, "prompt is required"},
+		{"prompt escapes", strings.Replace(oneAgent(""), "agents/triage.md", "../triage.md", 1), api.PlanPro, "relative path"},
+		{"absolute prompt", strings.Replace(oneAgent(""), "agents/triage.md", "/etc/passwd", 1), api.PlanPro, "relative path"},
+		{"unclean prompt", strings.Replace(oneAgent(""), "agents/triage.md", "agents/../../x", 1), api.PlanPro, "relative path"},
+		{"odd ram", oneAgent("    ram_mb: 700\n"), api.PlanPro, "ram_mb"},
+		{"half seconds", oneAgent("    timeout: 1500ms\n"), api.PlanPro, "whole seconds"},
+		{"long timeout", oneAgent("    timeout: 100h\n"), api.PlanPro, "limit of"},
+		{"zero budget", oneAgent("    budget_usd: \"0\"\n"), api.PlanPro, "budget_usd"},
+		{"fine budget", oneAgent("    budget_usd: \"0.000001\"\n"), api.PlanPro, "budget_usd"},
+		{"exponent budget", oneAgent("    budget_usd: \"1e3\"\n"), api.PlanPro, "budget_usd"},
+		{"unknown tool", oneAgent("    tools: { shell: allow }\n"), api.PlanPro, `"shell"`},
+		{"unknown mode", oneAgent("    tools: { web_fetch: maybe }\n"), api.PlanPro, "tools.web_fetch"},
+		{"sensitive without the tool", oneAgent("    sensitive: [web_fetch]\n"), api.PlanPro, "sensitive"},
+		{"provider the harness does not read", oneAgent("    models: { anthropic: main }\n"), api.PlanPro, "models.anthropic"},
+		{"delivery twice", oneAgent("    deliver: [{ type: email }, { type: email }]\n"), api.PlanPro, "once"},
+		{"bucket without a name", oneAgent("    deliver: [{ type: bucket }]\n"), api.PlanPro, "bucket"},
+		{"triggers", oneAgent("    triggers:\n      - { schedule: \"0 6 * * 1\", timezone: Europe/Istanbul, inputs: { depth: 2 } }\n      - { github: pull_request, repository: acme/shop, actions: [opened, synchronize] }\n      - { webhook: crm, events: [\"deal.*\"] }\n"), api.PlanPro, ""},
+		{"trigger of two kinds", oneAgent("    triggers: [{ schedule: \"0 6 * * 1\", webhook: crm }]\n"), api.PlanPro, "triggers[0]: set exactly one"},
+		{"trigger of no kind", oneAgent("    triggers: [{ timezone: UTC }]\n"), api.PlanPro, "set exactly one"},
+		{"field of another kind", oneAgent("    triggers: [{ webhook: crm, timezone: UTC }]\n"), api.PlanPro, "takes only events"},
+		{"bad cron", oneAgent("    triggers: [{ schedule: daily }]\n"), api.PlanPro, "triggers[0]"},
+		{"bad timezone", oneAgent("    triggers: [{ schedule: \"0 6 * * 1\", timezone: Mars/Base }]\n"), api.PlanPro, "timezone"},
+		{"github without a repository", oneAgent("    triggers: [{ github: pull_request, actions: [opened] }]\n"), api.PlanPro, "owner/name"},
+		{"github without actions", oneAgent("    triggers: [{ github: pull_request, repository: acme/shop }]\n"), api.PlanPro, "actions is required"},
+		{"github action", oneAgent("    triggers: [{ github: pull_request, repository: acme/shop, actions: [labeled] }]\n"), api.PlanPro, `"labeled"`},
+		{"github push", oneAgent("    triggers: [{ github: push, repository: acme/shop, actions: [opened] }]\n"), api.PlanPro, "must be pull_request"},
+		{"endpoint used twice", oneAgent("    triggers: [{ webhook: crm }, { webhook: crm }]\n"), api.PlanPro, "starts one trigger"},
+		{"too many triggers", oneAgent("    triggers: [{ webhook: a }, { webhook: b }, { webhook: c }, { webhook: d }, { webhook: e }, { webhook: f }]\n"), api.PlanScale, "limit of 5 per agent"},
+		{"over the plan's workflows", oneAgent("    triggers: [{ webhook: a }, { webhook: b }, { webhook: c }, { webhook: d }]\n"), api.PlanHobby, "limit of 3 per app"},
+		{"unknown key", oneAgent("    schedule: daily\n"), api.PlanPro, `unknown key "schedule"`},
+		{"with functions", oneAgent("") + "functions:\n  - name: api\n    handler: a.mjs\n    runtime: node22\n", api.PlanPro, "cannot be combined with agents"},
+		{"with a function", oneAgent("") + "function:\n  runtime: node22\n", api.PlanPro, "function's manifest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := gregalemanifest.ParseBytes([]byte(tc.yaml))
+			if err == nil {
+				err = m.ValidateForPlan(tc.plan)
+			}
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The budget is exact: it never passes through a float.
+func TestAgentBudgetMillicents(t *testing.T) {
+	for in, want := range map[string]int64{"": 0, "0.50": 50_000, "0.29": 29_000, "1": 100_000, "0.00001": 1, "12.34567": 1_234_567} {
+		a := gregalemanifest.AgentConfig{BudgetUSD: in}
+		if got, err := a.BudgetMillicents(); err != nil || got != want {
+			t.Errorf("%q = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	// An unquoted YAML number keeps its text.
+	m, err := gregalemanifest.ParseBytes([]byte(oneAgent("    budget_usd: 0.29\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.Agents[0].BudgetMillicents(); err != nil || got != 29_000 {
+		t.Errorf("unquoted 0.29 = %d, %v", got, err)
+	}
+}
+
+func TestResolveAgents(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body []byte
+		err  error
+		want string
+	}{
+		{"text", []byte("Triage {{event.title}}"), nil, ""},
+		{"missing", nil, nil, "is not a file"},
+		{"blank", []byte(" \n"), nil, "is empty"},
+		{"binary", []byte("a\x00b"), nil, "UTF-8"},
+		{"too large", make([]byte, api.AgentPromptTemplateMaxBytes+1), nil, "exceeds"},
+		{"unreadable", nil, errors.New("boom"), "boom"},
+	} {
+		m, err := gregalemanifest.ParseBytes([]byte(oneAgent("")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = m.ResolveAgents(func(file string, _ int) ([]byte, error) {
+			if file != "agents/triage.md" {
+				t.Errorf("read %q", file)
+			}
+			return tc.body, tc.err
+		})
+		if tc.want == "" && (err != nil || m.Agents[0].PromptText != string(tc.body)) || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}

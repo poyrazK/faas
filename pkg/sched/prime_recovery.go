@@ -76,7 +76,7 @@ func (l *Loop) recoverPrimeCandidate(ctx context.Context, deploymentID string, c
 	if err != nil {
 		return err
 	}
-	if dep.EnvironmentWorkloadHeld() || dep.Status != state.DeploySnapshotting || dep.RootfsKey == "" || len(dep.StageState) == 0 {
+	if dep.EnvironmentWorkloadHeld() || dep.Status != state.DeploySnapshotting || len(dep.StageState) == 0 {
 		return nil
 	}
 	if allowed, err := l.engine.releaseAllowsPrime(ctx, dep); err != nil || !allowed {
@@ -106,6 +106,9 @@ func (l *Loop) recoverPrimeCandidate(ctx context.Context, deploymentID string, c
 	}
 	if err != nil {
 		return err
+	}
+	if dep.RootfsKey == "" && app.Type != state.AppTypeAgents {
+		return nil // nothing to boot yet
 	}
 	if app.Status == state.AppDeleted || !l.engine.ownsAppDecision(app) {
 		if app.Status != state.AppDeleted {
