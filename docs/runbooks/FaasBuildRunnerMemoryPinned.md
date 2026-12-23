@@ -2,7 +2,7 @@
 
 The unit-release build runner (`faas-build-runner.service`, installed by
 `deploy/ansible/build_runner.yml`) runs on the control plane, capped at
-MemoryHigh 6G and MemoryMax 8G. When it sits at MemoryHigh, the kernel
+MemoryHigh 12G and MemoryMax 13G. When it sits at MemoryHigh, the kernel
 throttles every process in the unit. A job's worker then stalls until GitHub
 reports "The self-hosted runner lost communication with the server", and no
 unit release builds.
@@ -13,8 +13,9 @@ unit release builds.
   (`memory.stat` `anon`) has been at 90% or more of `memory.high` for 30
   minutes. It ignores page cache: a warm Go build cache keeps
   `memory.current` near the limit on a healthy idle runner, and the kernel
-  reclaims that cache on demand. A build's compiles stay near 3 to 4 GB of
-  anon (`GOMEMLIMIT=4GiB`), so only stuck processes hold more.
+  reclaims that cache on demand. A release build stays near 4 GB of anon.
+  The tests of `pkg/apid/apidserver` take about 10 GB for a few minutes, only
+  when a merge needs them; nothing healthy holds that for 30 minutes.
 - `FaasBuildRunnerReaperStale` (warn): `faas-build-runner-reap.timer` has not
   written its gauges for 30 minutes.
 
@@ -53,6 +54,11 @@ ps -o pid,ppid,etime,rss,args -u faas-builder --sort=-rss | head
 
 ## Recovery
 
+- **`go test hit its 15-minute limit` in the build log:** a compile has
+  outgrown the limit. The largest is `pkg/apid/apidserver`'s tests (9.9 GB on
+  2026-12-23). Raise `faas_runner_memory_high` and `faas_runner_memory_max` in
+  `deploy/ansible/build_runner.yml` if the control plane has the memory free,
+  or split the package.
 - **The reaper killed something and memory fell:** nothing to do. The next push
   or the 10-minute schedule builds again.
 - **A large process the reaper does not match** (not a Go tool, or a young one

@@ -170,12 +170,32 @@ Budget, merge to new code serving on the control plane:
     label and a deployment runner without exactly one, so neither takes
     the other's jobs.
   - **Below the services.** CPU weight 10 and `CPUQuota=400%` (4 of the
-    Ryzen 5600X's 12 threads), IO weight 10, `MemoryHigh=6G`,
-    `MemoryMax=8G`, `GOMAXPROCS=4` (which also bounds `go build -p`),
+    Ryzen 5600X's 12 threads), IO weight 10, `MemoryHigh=12G`,
+    `MemoryMax=13G`, `GOMAXPROCS=4` (which also bounds `go build -p`),
     `ProtectSystem=strict`. Its Go build cache is trimmed by
     `go_cache_retention` at 70 % disk use (down to 60 %), well before
     PostgreSQL's disk fills. It never touches the deployment runner's
     `/etc/hosts` fleet block.
+  - **Memory** (amendment 2026-12-23). The limits were 6G and 8G. From
+    2026-12-22 nearly every eligible build sat at 6G, where the kernel
+    throttles instead of killing, until its 35-minute timeout or until
+    GitHub lost the runner. Measured on a GitHub-hosted runner under the
+    same cgroup limits:
+
+    | compile | peak |
+    | --- | --- |
+    | `pkg/apid/apidserver`, release flags, no `GOMEMLIMIT` | 6.0 GB |
+    | whole release build after a `pkg/api` change, `GOMEMLIMIT=3GiB`, `-p=2` | 3.8 GB |
+    | tests of `pkg/state`, `pkg/sched`, `pkg/apid/apidserver`, `-p 2`, 6G limit | hung |
+    | tests of `pkg/apid/apidserver` alone | 9.9 GB |
+
+    No compiler flag brings the last one below 8.8 GB (tried: no DWARF, one
+    backend worker, no inlining, no optimisation), so the build job sets the
+    soft limits above, compiles one test package at a time, ends a test run
+    after 15 minutes, and the runner may use 12G. The control plane has 32
+    GB and had at least 15.9 GB available in the two weeks before, with the
+    runner at 6G. The package's source grew 30 % in the month before, so
+    12G lasts until about the end of January 2027 unless it is split.
   - **Switched by a variable.** `UNIT_RELEASE_BUILD_RUNNER` (its labels as
     JSON) moves the build job to it; unset, the job runs on a
     GitHub-hosted runner with the restored caches, as before. The runner

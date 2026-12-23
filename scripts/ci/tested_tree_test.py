@@ -2,6 +2,7 @@
 """Unit tests for tested_tree.py (docs/adr/20261122170000-continuous-unit-lane.md)."""
 import importlib.util
 import pathlib
+import re
 import unittest
 
 HERE = pathlib.Path(__file__).parent
@@ -117,6 +118,35 @@ class MergedPullTest(unittest.TestCase):
     def test_normalise(self):
         self.assertEqual(tt.normalise("./pkg/apid"), "github.com/onebox-faas/faas/pkg/apid")
         self.assertEqual(tt.normalise("github.com/onebox-faas/faas/cmd/x"), "github.com/onebox-faas/faas/cmd/x")
+
+
+class BuildMemoryTest(unittest.TestCase):
+    """The build job stays inside the build runner's memory limit: at that
+    limit the kernel throttles the job instead of failing it, and from
+    2026-12-22 nearly every unit build hung there until its timeout."""
+
+    def setUp(self):
+        root = HERE.parent.parent
+        workflow = (root / ".github/workflows/release-units.yml").read_text(encoding="utf-8")
+        self.build = workflow[workflow.index("\n  build:\n"):workflow.index("\n  warm-build-cache:\n")]
+        makefile = (root / "Makefile").read_text(encoding="utf-8")
+        self.heavy = re.search(r"^TEST_HEAVY_PKGS \?= (.+)$", makefile, re.M).group(1).split()
+
+    def test_every_step_compiles_under_the_soft_limit(self):
+        job_env = self.build[self.build.index("\n    env:\n"):self.build.index("\n    steps:\n")]
+        self.assertRegex(job_env, r"\n      GOMEMLIMIT: 3GiB\n")
+        self.assertRegex(job_env, r"\n      GOFLAGS: -p=2\n")
+
+    def test_tests_compile_one_package_at_a_time_and_end(self):
+        runs = re.findall(r"^.*\bgo test\b.*$", self.build, re.M)
+        commands = [r.strip() for r in runs if not r.strip().startswith(("#", "echo"))]
+        self.assertEqual(commands, ['timeout -k 30s 15m go test -p 1 -ldflags=-w -count=1 "$@" || rc=$?'])
+
+    def test_heavy_test_packages_compile_bounded(self):
+        flags = re.search(r"^ +GOFLAGS: '(.+)'$", self.build, re.M).group(1)
+        for package in [*self.heavy, "pkg/api", "pkg/api_test"]:
+            with self.subTest(package=package):
+                self.assertIn(f'"-gcflags=github.com/onebox-faas/faas/{package}=-dwarf=false -c=1"', flags)
 
 
 if __name__ == "__main__":
