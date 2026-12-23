@@ -437,18 +437,28 @@ func TestPausedSandboxClosedWithoutAVM(t *testing.T) {
 	}
 }
 
-// adr: 20261207161113 §1 — a resume whose Docker did not start leaves the
-// session paused with its workspace (never failed, which would delete the
+// adr: 20261207161113 §1, 20261223130000 §2 — a resume whose Docker or
+// private access did not start leaves the session paused with its workspace (never failed, which would delete the
 // volume), not retried on its own, and its outcome says why; a later resume
 // clears it.
-func TestSandboxResumeWhoseDockerDidNotStartShowsWhy(t *testing.T) {
+func TestSandboxResumeThatDidNotStartShowsWhy(t *testing.T) {
+	for _, tc := range []struct{ script, code, reason string }{
+		{"docker-refused", "docker_unavailable", "dockerd exited before it was ready"},
+		{"private-refused", "private_unavailable", "cannot give private access yet"},
+	} {
+		t.Run(tc.script, func(t *testing.T) { testSandboxResumeShowsWhy(t, tc.script, tc.code, tc.reason) })
+	}
+}
+
+func testSandboxResumeShowsWhy(t *testing.T, script, code, reason string) {
+	t.Helper()
 	_, store := openStore(t)
 	ctx := context.Background()
 	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
 	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{})
 	id, _ := pausedSession(t, store, sbx, fake)
 	fake.mu.Lock()
-	fake.scripts[id] = "docker-refused"
+	fake.scripts[id] = script
 	fake.mu.Unlock()
 	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
 		t.Fatal(err)
@@ -458,10 +468,10 @@ func TestSandboxResumeWhoseDockerDidNotStartShowsWhy(t *testing.T) {
 	}
 	sb := sandboxState(t, store, id)
 	if sb.State != agentstore.SandboxPaused || sb.ResumeRequestedAt != nil {
-		t.Fatalf("after Docker failed on resume = %+v, want paused with no retry", sb)
+		t.Fatalf("after a refused resume = %+v, want paused with no retry", sb)
 	}
-	if sb.OutcomeCode != "docker_unavailable" || !strings.Contains(sb.OutcomeMessage, "dockerd exited before it was ready") {
-		t.Fatalf("outcome = %q %q, want docker_unavailable with the guest's reason", sb.OutcomeCode, sb.OutcomeMessage)
+	if sb.OutcomeCode != code || !strings.Contains(sb.OutcomeMessage, reason) {
+		t.Fatalf("outcome = %q %q, want %s with the guest's reason", sb.OutcomeCode, sb.OutcomeMessage, code)
 	}
 	fake.mu.Lock()
 	delete(fake.scripts, id)

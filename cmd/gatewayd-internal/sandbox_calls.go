@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
@@ -37,7 +38,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		Call: func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call sandboxcalls.AppCall) {
 			services.ServeSandboxCall(w, r, caller, call.Target, call.DeploymentID)
 		},
-		Peer:    (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache}).ServeConn,
+		Peer:    (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}).ServeConn,
 		PeerUID: connPeerUID,
 		Log:     log,
 	}
@@ -121,10 +122,17 @@ func newSandboxCallApp(store state.Store) func(ctx context.Context, appID, accou
 			resolved.AccountStatus == string(state.AccountSuspended) || resolved.AccountStatus == string(state.AccountDeletedPending) {
 			return sandboxcalls.AppCall{}, sandboxcalls.ErrAppUnavailable
 		}
-		target := serviceTargetFromApp(app, false)
-		target.Scope = deployment.Scope
-		return sandboxcalls.AppCall{Target: target, DeploymentID: deployment.ID}, nil
+		return sandboxcalls.AppCall{Target: sandboxCallServiceTarget(app, resolved, deployment.Scope), DeploymentID: deployment.ID}, nil
 	}
+}
+
+// sandboxCallServiceTarget is app in one environment. resolved holds that
+// environment's own workload settings, which the app row does not.
+func sandboxCallServiceTarget(app state.App, resolved gateway.App, scope string) gateway.ServiceTarget {
+	target := serviceTargetFromApp(app, false)
+	target.Scope = scope
+	target.AppProtocol, target.WebSocketEnabled = resolved.AppProtocol, resolved.WebSocketEnabled
+	return target
 }
 
 func sandboxCallTarget(ctx context.Context, store sandboxCallStore, appID, accountID, environment, stickyKey string) (state.App, state.Deployment, error) {

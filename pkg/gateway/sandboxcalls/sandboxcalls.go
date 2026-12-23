@@ -19,6 +19,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -161,7 +162,11 @@ func (s *Server) servePeer(ctx context.Context, conn net.Conn, h sandboxprivate.
 		target.PeerState != agentstore.SandboxReady && target.PeerState != agentstore.SandboxFrozen {
 		return
 	}
-	if err := s.Peer(ctx, conn, gateway.Target{AppID: target.PeerID, NodeID: target.PeerNode, InstanceID: target.PeerInstance, Port: h.Port}); err != nil {
+	err = s.Peer(ctx, conn, gateway.Target{AppID: target.PeerID, NodeID: target.PeerNode, InstanceID: target.PeerInstance, Port: h.Port})
+	switch {
+	case errors.Is(err, sandboxtcp.ErrSessionConns):
+		s.Log.Warn("sandbox private call: the peer has its most open connections from this node", "sandbox_id", h.SandboxID, "peer_id", target.PeerID)
+	case err != nil:
 		s.Log.Debug("sandbox private call: peer connection ended", "sandbox_id", h.SandboxID, "peer_id", target.PeerID, "err", err)
 	}
 }

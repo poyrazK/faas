@@ -77,6 +77,7 @@ psql -h db.sandbox.internal -U postgres
 | Apps a session can name | 20 |
 | Sessions in a group | 32 |
 | Open private connections per session | 48 |
+| Open private connections into one session, from the sessions on one machine | 256 |
 | Open private connections per account on one machine | 512 |
 
 Only TCP is carried. When either side closes its half of a connection, the
@@ -89,4 +90,4 @@ whole connection ends.
 | The name does not resolve | The session was not created with that app or group |
 | 403 `sandbox_private_denied` | The app does not list the environment, or the session has no access to it. The answer says which |
 | 503 `sandbox_private_denied` | The app has no deployment in that environment, or is in maintenance |
-| The connection closes at once | The group has no running session with that name, or nothing listens on the port |
+| The connection closes at once | The group has no running session with that name, nothing listens on the port, or a [limit](#limits) is reached |

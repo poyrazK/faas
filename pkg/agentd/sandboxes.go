@@ -789,6 +789,10 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// every request (ADR-20261207161113 §1).
 		s.returnResume(ctx, claim, false, recvErr, &agentstore.SandboxRefusal{Code: sandboxOutcomeDocker,
 			Message: "Docker did not start: " + dockerRefused(recvErr).Detail})
+	case claim.Resuming && !ready && privateRefused(recvErr) != nil:
+		// As for Docker: it stays paused and shows why (ADR-20261223130000 §2).
+		s.returnResume(ctx, claim, false, recvErr, &agentstore.SandboxRefusal{Code: sandboxOutcomePrivate,
+			Message: "private access did not start: " + privateRefused(recvErr).Detail})
 	case claim.Resuming && !ready:
 		// A resume that never booted goes back to paused with its capture; a
 		// refused one waits for the next request.

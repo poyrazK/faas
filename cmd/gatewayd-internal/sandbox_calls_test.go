@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -55,6 +56,18 @@ func TestSandboxCallTarget(t *testing.T) {
 		_, got, err := sandboxCallTarget(t.Context(), sandboxCallFake{tc.app, tc.live}, "app", tc.account, tc.environment, "session")
 		if got.ID != tc.want || !errors.Is(err, tc.err) {
 			t.Errorf("%s: got %q, %v", tc.name, got.ID, err)
+		}
+	}
+}
+
+// adr: 20261223130000 §3 — a call follows the environment's own protocol and
+// WebSocket setting, both on and off, not the app row's.
+func TestSandboxCallServiceTargetUsesTheEnvironmentsSettings(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		app := state.App{ID: "app", AccountID: "acct", AppProtocol: "http1", WebSocketEnabled: !on}
+		got := sandboxCallServiceTarget(app, gateway.App{AppProtocol: "grpc", WebSocketEnabled: on}, "staging")
+		if got.AppID != "app" || got.Scope != "staging" || got.AppProtocol != "grpc" || got.WebSocketEnabled != on {
+			t.Errorf("WebSockets on in staging = %v: got %+v", on, got)
 		}
 	}
 }
