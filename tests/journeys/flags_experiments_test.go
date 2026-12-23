@@ -50,7 +50,8 @@ type flagsJourney struct {
 // consumer keys:
 //
 //   - the SDK serves a variant flag the same way `flag inspect` explains it;
-//   - an experiment counts every customer's exposure and conversion;
+//   - an experiment counts every customer's exposure and conversion, and
+//     reports each variant's AI gateway spend per exposed customer;
 //   - a layer and the holdout can be managed, and the holdout is refused
 //     while an experiment runs;
 //   - promoting a variant serves it to every customer, and a kill serves
@@ -96,6 +97,8 @@ func TestFlagsAndExperiments(t *testing.T) {
 		return
 	}
 	s.check("results_count_exposures_and_conversions", j.results)
+	// Spend is folded only while the experiment runs: before promote.
+	s.check("results_report_variant_ai_spend", j.variantAISpend)
 	s.check("holdout_refused_while_running", j.holdoutRefused)
 	s.check("promote_serves_variant", j.promote)
 	s.check("layer_and_holdout", j.layerAndHoldout)

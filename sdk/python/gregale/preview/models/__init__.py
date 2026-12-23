@@ -6124,6 +6124,7 @@ from .platform_tenant_self_consumer_revocation_response import PlatformTenantSel
 from .platform_tenant_self_consumers_response import PlatformTenantSelfConsumersResponse
 from .platform_tenant_self_deployment_response import PlatformTenantSelfDeploymentResponse
 from .platform_tenant_self_deployment_response_status import PlatformTenantSelfDeploymentResponseStatus
+from .platform_tenant_self_features_response import PlatformTenantSelfFeaturesResponse
 from .platform_tenant_self_health_response import PlatformTenantSelfHealthResponse
 from .platform_tenant_self_health_response_band import PlatformTenantSelfHealthResponseBand
 from .platform_tenant_self_hostname_response import PlatformTenantSelfHostnameResponse
@@ -6132,6 +6133,7 @@ from .platform_tenant_self_plan import PlatformTenantSelfPlan
 from .platform_tenant_self_plan_change import PlatformTenantSelfPlanChange
 from .platform_tenant_self_plan_change_kind import PlatformTenantSelfPlanChangeKind
 from .platform_tenant_self_plan_change_request import PlatformTenantSelfPlanChangeRequest
+from .platform_tenant_self_plan_feature import PlatformTenantSelfPlanFeature
 from .platform_tenant_self_plan_response import PlatformTenantSelfPlanResponse
 from .platform_tenant_self_plan_tier_mode import PlatformTenantSelfPlanTierMode
 from .platform_tenant_self_statement_list_response import PlatformTenantSelfStatementListResponse
@@ -15328,6 +15330,7 @@ __all__ = (
     "PlatformTenantSelfConsumersResponse",
     "PlatformTenantSelfDeploymentResponse",
     "PlatformTenantSelfDeploymentResponseStatus",
+    "PlatformTenantSelfFeaturesResponse",
     "PlatformTenantSelfHealthResponse",
     "PlatformTenantSelfHealthResponseBand",
     "PlatformTenantSelfHostnameResponse",
@@ -15336,6 +15339,7 @@ __all__ = (
     "PlatformTenantSelfPlanChange",
     "PlatformTenantSelfPlanChangeKind",
     "PlatformTenantSelfPlanChangeRequest",
+    "PlatformTenantSelfPlanFeature",
     "PlatformTenantSelfPlanResponse",
     "PlatformTenantSelfPlanTierMode",
     "PlatformTenantSelfStatementListResponse",

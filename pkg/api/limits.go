@@ -14239,6 +14239,9 @@ const (
 	// SandboxWarmSnapshotsMax (ADR-20261128180407 amendment 3).
 	SandboxWarmSnapshotUnusedDays   = 7
 	SandboxWarmSnapshotEvictIdleMin = 60
+	// SandboxWarmSnapshotRetryMin is how long after a shape's failed capture
+	// its sessions may start another. The prewarm list keeps its own pace.
+	SandboxWarmSnapshotRetryMin = 10
 	// SandboxTemplateSnapshotSweepSec is how often schedd drops the warm
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).

@@ -543,6 +543,20 @@ func prewarmSandboxBrowser(ctx context.Context, dialer SandboxDialer, instance s
 	return prewarmSandbox(ctx, dialer, instance, "browser", []string{sandboxBrowserStartCmd, "--prewarm"}, sandboxBrowserPrewarmTimeout)
 }
 
+// sandboxDockerPrewarm reads the binaries a Docker Engine start runs, so they
+// are in the snapshot's page cache. It starts none of them: a running dockerd
+// would share its state with every session restored from the snapshot.
+const (
+	sandboxDockerPrewarm        = `for b in dockerd containerd containerd-shim-runc-v2 runc docker; do p=$(command -v "$b") && cat "$p" >/dev/null || exit 1; done`
+	sandboxDockerPrewarmTimeout = 60 * time.Second
+)
+
+// prewarmSandboxDocker reads the Docker Engine into a capture VM's page cache
+// (ADR-20261207161113 §13).
+func prewarmSandboxDocker(ctx context.Context, dialer SandboxDialer, instance string) error {
+	return prewarmSandbox(ctx, dialer, instance, "Docker", []string{"/bin/sh", "-c", sandboxDockerPrewarm}, sandboxDockerPrewarmTimeout)
+}
+
 // The desktop's prewarm (ADR-20261124075005 §3b): gregale-desktop in the
 // platform desktop image starts the desktop, waits for it, opens and closes
 // Chromium, then stops everything and removes the X server's socket and

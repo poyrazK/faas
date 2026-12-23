@@ -29738,6 +29738,7 @@
       "changed_at",
       "cpu_millicores",
       "cpu_platform",
+      "docker",
       "drive_id",
       "drive_key",
       "fc_version",
