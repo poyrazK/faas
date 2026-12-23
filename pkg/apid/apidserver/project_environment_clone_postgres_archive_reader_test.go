@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -55,7 +55,7 @@ func (p *cloneSnapshotProvider) WithSnapshotCopyReaderDatabaseSQL(ctx context.Co
 }
 
 func cloneOwnedReaderArchiveFixture(t *testing.T) (cloneCoordinatorFixture, *cloneSnapshotProvider, capturedProjectEnvironmentDatabasePlan, copyinventory.ExportPlan,
-	uint32, *age.X25519Identity, clonePostgresArchiveStorage, *archiveWorkerStorage, string) {
+	uint32, *agekey.Identity, clonePostgresArchiveStorage, *archiveWorkerStorage, string) {
 	t.Helper()
 	tool := os.Getenv("FAAS_COPY_PG_DUMP")
 	if tool == "" {
@@ -95,10 +95,10 @@ func cloneOwnedReaderArchiveFixture(t *testing.T) (cloneCoordinatorFixture, *clo
 		t.Fatalf("frozen capture plans: %v", err)
 	}
 	cloneInventorySQLConnection(t, f, p)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	previousRecipient, previousIdentities := setSecretRecipient, mfaIdentities
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities = previousRecipient, previousIdentities })
 	inventory, err := f.srv.readProjectEnvironmentClonePostgresInventory(t.Context(), f.lease, plans[0])
 	if err != nil {
@@ -168,7 +168,7 @@ func TestPGClonePostgresArchiveOwnedReaderExportsSelectedDatabaseAndRecoversWith
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := copyarchive.Open([]*age.X25519Identity{key}, selected, cipher)
+	plain, err := copyarchive.Open([]*agekey.Identity{key}, selected, cipher)
 	if err != nil {
 		t.Fatal(err)
 	}

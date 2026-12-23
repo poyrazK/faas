@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -19,13 +19,13 @@ func (s *server) projectEnvironmentClonePostgresArchiveFromReader(ctx context.Co
 	exports copyinventory.ExportPlan, oid uint32, artifact clonePostgresArchiveStorage, reserveBytes int64, limits state.ProjectEnvironmentClonePostgresArchiveLimits,
 	pgDump string, maxPlainBytes int64) (copyarchive.Receipt, error) {
 	return s.projectEnvironmentClonePostgresArchive(ctx, lease, exports, oid, artifact, reserveBytes, limits,
-		func(ctx context.Context, d copyinventory.DatabaseExport, key *age.X25519Recipient, w io.Writer) (copyarchive.Receipt, error) {
+		func(ctx context.Context, d copyinventory.DatabaseExport, key *agekey.Recipient, w io.Writer) (copyarchive.Receipt, error) {
 			return s.exportProjectEnvironmentClonePostgresArchiveFromReader(ctx, lease, source, d, pgDump, maxPlainBytes, key, w)
 		})
 }
 
 func (s *server) exportProjectEnvironmentClonePostgresArchiveFromReader(ctx context.Context, lease state.ProjectEnvironmentCloneLease, plan capturedProjectEnvironmentDatabasePlan,
-	d copyinventory.DatabaseExport, pgDump string, maxPlainBytes int64, key *age.X25519Recipient, w io.Writer) (copyarchive.Receipt, error) {
+	d copyinventory.DatabaseExport, pgDump string, maxPlainBytes int64, key *agekey.Recipient, w io.Writer) (copyarchive.Receipt, error) {
 	readers, readerOK := s.store.(state.ProjectEnvironmentClonePostgresCopyReaderStore)
 	snapshots, snapshotOK := s.store.(state.ProjectEnvironmentClonePostgresSnapshotStore)
 	captures, captureOK := s.store.(state.ProjectEnvironmentClonePostgresSnapshotRestoreStore)

@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -43,7 +42,7 @@ type sourceWriter interface {
 // ones only a legacy identity opens are reported as skipped. Run this only
 // after every githubd holds the domain identity: a re-sealed copy no longer
 // opens with the fleet identity.
-func MigrateSource(ctx context.Context, store SourceStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateSource(ctx context.Context, store SourceStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: source migration needs the store, the domain identity and the legacy identities")
 	}
@@ -55,7 +54,7 @@ func MigrateSource(ctx context.Context, store SourceStore, domain *age.X25519Ide
 // identity opens (Skipped) (ADR 20261022111812, the contract step's
 // precondition): githubd may drop the fleet and host identities only once
 // both are zero.
-func CheckSource(ctx context.Context, store SourceLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckSource(ctx context.Context, store SourceLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: source check needs the store and the domain identity")
 	}
@@ -64,8 +63,8 @@ func CheckSource(ctx context.Context, store SourceLister, domain *age.X25519Iden
 
 // walkSource visits every webhook secret, then counts the install tokens
 // left on legacy identities. With w nil it only counts.
-func walkSource(ctx context.Context, store SourceLister, domain *age.X25519Identity, legacy []*age.X25519Identity, w sourceWriter) (MigrationReport, error) {
-	recipients := []*age.X25519Recipient{domain.Recipient()}
+func walkSource(ctx context.Context, store SourceLister, domain *agekey.Identity, legacy []*agekey.Identity, w sourceWriter) (MigrationReport, error) {
+	recipients := []*agekey.Recipient{domain.Recipient()}
 	report := MigrationReport{Domain: sealdomain.Source, Target: recipients[0].String()}
 	var after int64
 	for {
@@ -96,11 +95,11 @@ func walkSource(ctx context.Context, store SourceLister, domain *age.X25519Ident
 // opens and the domain does not. githubd rehydrates such a token instead of
 // minting a new one, so a githubd without the legacy identities fails on it
 // until it expires, within the hour.
-func sourceTokensLeft(ctx context.Context, store SourceLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (int, error) {
+func sourceTokensLeft(ctx context.Context, store SourceLister, domain *agekey.Identity, legacy []*agekey.Identity) (int, error) {
 	if len(legacy) == 0 {
 		return 0, nil
 	}
-	opens := func(ids []*age.X25519Identity, blob []byte) bool {
+	opens := func(ids []*agekey.Identity, blob []byte) bool {
 		_, err := secretbox.OpenMulti(ids, blob)
 		return err == nil
 	}
@@ -113,7 +112,7 @@ func sourceTokensLeft(ctx context.Context, store SourceLister, domain *age.X2551
 		}
 		for _, t := range page {
 			afterAccount, afterInstallation = t.AccountID, t.InstallationID
-			if !opens([]*age.X25519Identity{domain}, t.Sealed) && opens(legacy, t.Sealed) {
+			if !opens([]*agekey.Identity{domain}, t.Sealed) && opens(legacy, t.Sealed) {
 				left++
 			}
 		}
@@ -125,7 +124,7 @@ func sourceTokensLeft(ctx context.Context, store SourceLister, domain *age.X2551
 
 // resealSourceRow seals or re-seals one webhook secret's copy. With w nil it
 // only counts: a row the migration would write is pending.
-func resealSourceRow(ctx context.Context, w sourceWriter, row state.GithubWebhookSecretRow, domain *age.X25519Identity, legacy []*age.X25519Identity, recipients []*age.X25519Recipient, report *MigrationReport) error {
+func resealSourceRow(ctx context.Context, w sourceWriter, row state.GithubWebhookSecretRow, domain *agekey.Identity, legacy []*agekey.Identity, recipients []*agekey.Recipient, report *MigrationReport) error {
 	var replaced bool
 	if len(row.Secret.Sealed) == 0 {
 		if len(row.Secret.Value) == 0 {
@@ -146,7 +145,7 @@ func resealSourceRow(ctx context.Context, w sourceWriter, row state.GithubWebhoo
 	} else {
 		secret, err := sealdomain.OpenGithubWebhookSecret(legacy, row.Secret.Sealed)
 		if err != nil {
-			if _, domainErr := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{domain}, row.Secret.Sealed); domainErr == nil {
+			if _, domainErr := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{domain}, row.Secret.Sealed); domainErr == nil {
 				report.Current++
 			} else {
 				report.Failed++

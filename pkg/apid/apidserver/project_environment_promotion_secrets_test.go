@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -26,7 +26,7 @@ func TestPromotionSecretsAPI(t *testing.T) {
 			mustSnapshotPromotionAPI(t, err)
 			_, err = store.SetRouteHealthGate(ctx, acct.ID, app.ID, api.SetRouteHealthGateRequest{Mode: "report", ExpectedRevision: &gate.Revision, Routes: []api.RouteHealthRoute{{Method: "GET", Path: "/database-health", Probe: &api.RouteHealthProbe{Path: "/database-health"}}}})
 			mustSnapshotPromotionAPI(t, err)
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			mustSnapshotPromotionAPI(t, err)
 			cipher, err := secretbox.SealOne(identity.Recipient(), "TOKEN", "private-production", 4096)
 			mustSnapshotPromotionAPI(t, err)

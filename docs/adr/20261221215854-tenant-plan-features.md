@@ -140,7 +140,9 @@ Outside a request, the owner reads
 it is allowed and why (`plan`, `grant` or `unrestricted`). A customer reads
 its own with `GET /v1/platform-tenant-self/features`. That uses the existing
 `platform_tenant:plan:read` scope, because a customer's features are part of
-its plan, and never shows who made a grant. The offered plans in
+its plan, and never shows who made a grant. It lists the features the customer
+has and those that a plan it can pick would add; the owner's other feature
+names stay private. The offered plans in
 `GET /v1/platform-tenant-self/plan` and the hosted upgrade page list their
 features by name.
 

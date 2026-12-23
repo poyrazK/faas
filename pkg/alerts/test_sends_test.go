@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -66,7 +66,7 @@ func TestEvaluator_RunTestSendsOnce(t *testing.T) {
 		Store:    store,
 		PromQL:   &selectivePromQL{fn: func(string) (float64, error) { return 0, nil }},
 		Audit:    audit.New(store, discardLog(), nil, "meterd"),
-		Identity: func() *age.X25519Identity { return ident },
+		Identity: func() *agekey.Identity { return ident },
 		Channels: channels,
 		Now:      time.Now,
 		Log:      discardLog(),
@@ -117,7 +117,7 @@ func TestEvaluator_RunTestSendsOnce(t *testing.T) {
 		Store:    store,
 		PromQL:   &selectivePromQL{fn: func(string) (float64, error) { return 0, nil }},
 		Audit:    audit.New(store, discardLog(), nil, "meterd"),
-		Identity: func() *age.X25519Identity { id, _ := age.GenerateX25519Identity(); return id },
+		Identity: func() *agekey.Identity { id, _ := agekey.GenerateClassicIdentity(); return id },
 		Channels: channels,
 		Now:      time.Now,
 		Log:      discardLog(),

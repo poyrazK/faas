@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/mcpcatalog"
@@ -26,11 +26,11 @@ type Handler struct {
 	FallbackURL                  func(context.Context, string) *api.Problem
 	FallbackSeal                 func(context.Context, string) ([]byte, *api.Problem)
 	Audit                        MaintenanceAudit
-	Identities                   func(context.Context) []*age.X25519Identity
+	Identities                   func(context.Context) []*agekey.Identity
 	// AccountIdentities open PagerDuty acknowledgement signing secrets, an
 	// account seal-domain value (ADR 20261022111812). They stay apart from
 	// Identities, whose first identity the catalog observer seals to.
-	AccountIdentities func(context.Context) []*age.X25519Identity
+	AccountIdentities func(context.Context) []*agekey.Identity
 	Loader            httpkit.AppLoader
 	Store             state.Store
 	Endpoint          func(context.Context, state.App, state.Deployment) (string, error)

@@ -4,14 +4,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-func newStorageTestIdentity(t *testing.T) *age.X25519Identity {
+func newStorageTestIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +45,8 @@ func TestLoadStorageSealDomain(t *testing.T) {
 
 func TestStorageReaders(t *testing.T) {
 	storage, fleet, host := newStorageTestIdentity(t), newStorageTestIdentity(t), newStorageTestIdentity(t)
-	got := storageReaders([]*age.X25519Identity{storage}, []*age.X25519Identity{fleet, nil, host, fleet})
-	want := []*age.X25519Identity{storage, fleet, host}
+	got := storageReaders([]*agekey.Identity{storage}, []*agekey.Identity{fleet, nil, host, fleet})
+	want := []*agekey.Identity{storage, fleet, host}
 	if len(got) != len(want) {
 		t.Fatalf("readers = %d, want %d", len(got), len(want))
 	}
