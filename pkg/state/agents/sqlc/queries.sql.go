@@ -1585,6 +1585,41 @@ func (q *Queries) CancelSandboxSessionPause(ctx context.Context, db DBTX, arg Ca
 	return result.RowsAffected(), nil
 }
 
+const cancelSuspendedTenantAgentRuns = `-- name: CancelSuspendedTenantAgentRuns :many
+UPDATE agent_runs r SET state='cancelled', cancel_requested_at=now(), finished_at=now(), outcome_code='tenant_suspended',
+  outcome_message='the customer this run was queued for is suspended', updated_at=now()
+ FROM platform_tenants t
+ WHERE r.state='queued' AND t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active'
+ RETURNING r.id::text AS id, r.account_id::text AS account_id
+`
+
+type CancelSuspendedTenantAgentRunsRow struct {
+	ID        string
+	AccountID string
+}
+
+// A suspended tenant's queued runs end here; a running one is refused at its
+// next model call (ADR-20261222164500 §2).
+func (q *Queries) CancelSuspendedTenantAgentRuns(ctx context.Context, db DBTX) ([]CancelSuspendedTenantAgentRunsRow, error) {
+	rows, err := db.Query(ctx, cancelSuspendedTenantAgentRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CancelSuspendedTenantAgentRunsRow{}
+	for rows.Next() {
+		var i CancelSuspendedTenantAgentRunsRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const chargeSandboxSessionBudgets = `-- name: ChargeSandboxSessionBudgets :many
 WITH totals AS (
   SELECT sb.id AS sandbox_id, sb.created_by_key_id AS key_id, k.account_id,
@@ -3320,6 +3355,23 @@ func (q *Queries) CountOpenSandboxToolGrantCalls(ctx context.Context, db DBTX, a
 	return count, err
 }
 
+const countOtherAgentOffers = `-- name: CountOtherAgentOffers :one
+SELECT count(*)::integer FROM agent_offers o JOIN agents a ON a.id=o.agent_id
+ WHERE o.account_id=$1::text::uuid AND o.state='active' AND a.state='active' AND o.agent_id<>$2::text::uuid
+`
+
+type CountOtherAgentOffersParams struct {
+	AccountID string
+	AgentID   string
+}
+
+func (q *Queries) CountOtherAgentOffers(ctx context.Context, db DBTX, arg CountOtherAgentOffersParams) (int32, error) {
+	row := db.QueryRow(ctx, countOtherAgentOffers, arg.AccountID, arg.AgentID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPersistentSandboxSessions = `-- name: CountPersistentSandboxSessions :one
 SELECT count(*)::bigint FROM sandbox_sessions
  WHERE account_id=$1::text::uuid AND kind='persistent'
@@ -4079,6 +4131,44 @@ DELETE FROM sandbox_warm_snapshots WHERE capture_id=$1::text AND state='deleting
 func (q *Queries) DeleteSandboxWarmSnapshot(ctx context.Context, db DBTX, captureID string) error {
 	_, err := db.Exec(ctx, deleteSandboxWarmSnapshot, captureID)
 	return err
+}
+
+const deleteTenantModelKey = `-- name: DeleteTenantModelKey :execrows
+DELETE FROM platform_tenant_model_keys
+ WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid AND provider=$3::text
+`
+
+type DeleteTenantModelKeyParams struct {
+	AccountID string
+	TenantID  string
+	Provider  string
+}
+
+func (q *Queries) DeleteTenantModelKey(ctx context.Context, db DBTX, arg DeleteTenantModelKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteTenantModelKey, arg.AccountID, arg.TenantID, arg.Provider)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteTenantPlanAgent = `-- name: DeleteTenantPlanAgent :execrows
+DELETE FROM platform_tenant_plan_agents
+ WHERE plan_id=$1::text::uuid AND agent_id=$2::text::uuid AND account_id=$3::text::uuid
+`
+
+type DeleteTenantPlanAgentParams struct {
+	PlanID    string
+	AgentID   string
+	AccountID string
+}
+
+func (q *Queries) DeleteTenantPlanAgent(ctx context.Context, db DBTX, arg DeleteTenantPlanAgentParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteTenantPlanAgent, arg.PlanID, arg.AgentID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deletedSandboxNamedVolumeCopies = `-- name: DeletedSandboxNamedVolumeCopies :many
@@ -5960,6 +6050,54 @@ func (q *Queries) GetActiveAgent(ctx context.Context, db DBTX, arg GetActiveAgen
 	return i, err
 }
 
+const getAgentOffer = `-- name: GetAgentOffer :one
+SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model,r.price_millicents,r.model_key,o.created_at,r.created_at AS revised_at
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE o.agent_id=$1::text::uuid AND o.account_id=$2::text::uuid
+`
+
+type GetAgentOfferParams struct {
+	AgentID   string
+	AccountID string
+}
+
+type GetAgentOfferRow struct {
+	AgentName       string
+	AgentID         string
+	State           string
+	Revision        int32
+	Title           string
+	Description     string
+	AgentVersion    int32
+	PricingModel    string
+	PriceMillicents int64
+	ModelKey        string
+	CreatedAt       pgtype.Timestamptz
+	RevisedAt       pgtype.Timestamptz
+}
+
+// The agent's offer, withdrawn or not, at its latest revision (ADR-20261222164500 §1).
+func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferParams) (GetAgentOfferRow, error) {
+	row := db.QueryRow(ctx, getAgentOffer, arg.AgentID, arg.AccountID)
+	var i GetAgentOfferRow
+	err := row.Scan(
+		&i.AgentName,
+		&i.AgentID,
+		&i.State,
+		&i.Revision,
+		&i.Title,
+		&i.Description,
+		&i.AgentVersion,
+		&i.PricingModel,
+		&i.PriceMillicents,
+		&i.ModelKey,
+		&i.CreatedAt,
+		&i.RevisedAt,
+	)
+	return i, err
+}
+
 const getAgentRun = `-- name: GetAgentRun :one
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
@@ -7570,6 +7708,22 @@ func (q *Queries) GetSandboxToolStatement(ctx context.Context, db DBTX, arg GetS
 	return i, err
 }
 
+const getTenantPlanCurrency = `-- name: GetTenantPlanCurrency :one
+SELECT currency FROM platform_tenant_plans WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type GetTenantPlanCurrencyParams struct {
+	PlanID    string
+	AccountID string
+}
+
+func (q *Queries) GetTenantPlanCurrency(ctx context.Context, db DBTX, arg GetTenantPlanCurrencyParams) (string, error) {
+	row := db.QueryRow(ctx, getTenantPlanCurrency, arg.PlanID, arg.AccountID)
+	var currency string
+	err := row.Scan(&currency)
+	return currency, err
+}
+
 const getTenantStatus = `-- name: GetTenantStatus :one
 SELECT status FROM platform_tenants WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
@@ -8256,6 +8410,37 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 	return i, err
 }
 
+const insertAgentOfferRevision = `-- name: InsertAgentOfferRevision :exec
+INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,model_key)
+ VALUES ($1::text::uuid,$2::integer,$3::text,$4::text,
+  $5::integer,$6::text,$7::bigint,$8::text)
+`
+
+type InsertAgentOfferRevisionParams struct {
+	AgentID         string
+	Revision        int32
+	Title           string
+	Description     string
+	AgentVersion    pgtype.Int4
+	PricingModel    string
+	PriceMillicents int64
+	ModelKey        string
+}
+
+func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg InsertAgentOfferRevisionParams) error {
+	_, err := db.Exec(ctx, insertAgentOfferRevision,
+		arg.AgentID,
+		arg.Revision,
+		arg.Title,
+		arg.Description,
+		arg.AgentVersion,
+		arg.PricingModel,
+		arg.PriceMillicents,
+		arg.ModelKey,
+	)
+	return err
+}
+
 const insertAgentPlatformSubscription = `-- name: InsertAgentPlatformSubscription :one
 INSERT INTO agent_platform_subscriptions
 (account_id, endpoint_id, inbox_app_id, app_id, org_id, thread_id, tool_call_id, source, event_type,
@@ -8322,13 +8507,13 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,input_untrusted)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted,offer_revision)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
   $11::text,$12::text,$13::bigint,
   $14::text,$15::bigint,$16::bigint,
   $17::text::uuid,$18::text,$19::text,
-  $20::boolean)
+  $20::boolean,$21::integer)
  RETURNING id::text AS id
 `
 
@@ -8353,6 +8538,7 @@ type InsertAgentRunParams struct {
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
 	InputUntrusted         bool
+	OfferRevision          pgtype.Int4
 }
 
 func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRunParams) (string, error) {
@@ -8377,6 +8563,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.WorkflowStep,
 		arg.WorkflowEvent,
 		arg.InputUntrusted,
+		arg.OfferRevision,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -10202,6 +10389,62 @@ func (q *Queries) ListAgentModelIntegrations(ctx context.Context, db DBTX, arg L
 	return items, nil
 }
 
+const listAgentOffers = `-- name: ListAgentOffers :many
+SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model,r.price_millicents,r.model_key,o.created_at,r.created_at AS revised_at
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE o.account_id=$1::text::uuid AND o.state='active' AND a.state='active'
+ ORDER BY a.name
+`
+
+type ListAgentOffersRow struct {
+	AgentName       string
+	AgentID         string
+	State           string
+	Revision        int32
+	Title           string
+	Description     string
+	AgentVersion    int32
+	PricingModel    string
+	PriceMillicents int64
+	ModelKey        string
+	CreatedAt       pgtype.Timestamptz
+	RevisedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentOffers(ctx context.Context, db DBTX, accountID string) ([]ListAgentOffersRow, error) {
+	rows, err := db.Query(ctx, listAgentOffers, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentOffersRow{}
+	for rows.Next() {
+		var i ListAgentOffersRow
+		if err := rows.Scan(
+			&i.AgentName,
+			&i.AgentID,
+			&i.State,
+			&i.Revision,
+			&i.Title,
+			&i.Description,
+			&i.AgentVersion,
+			&i.PricingModel,
+			&i.PriceMillicents,
+			&i.ModelKey,
+			&i.CreatedAt,
+			&i.RevisedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentRunApprovalWaits = `-- name: ListAgentRunApprovalWaits :many
 SELECT p.created_at,
        least(coalesce(p.released_at, now()), p.expires_at, coalesce(d.decided_at, 'infinity'::timestamptz))::timestamptz AS ended_at
@@ -10541,7 +10784,8 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 const listClaimableAgentRuns = `-- name: ListClaimableAgentRuns :many
 
 SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT $1::integer FOR UPDATE SKIP LOCKED
+ WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+   WHERE t.id=agent_runs.tenant_id AND t.account_id=agent_runs.account_id AND t.status<>'active') ORDER BY queued_at, id LIMIT $1::integer FOR UPDATE SKIP LOCKED
 `
 
 type ListClaimableAgentRunsRow struct {
@@ -10550,7 +10794,8 @@ type ListClaimableAgentRunsRow struct {
 }
 
 // agentd (ADR-20261027090014 §1) owns every transition after queued.
-// Oldest first. Rows another replica holds are skipped, not waited on.
+// Oldest first. Rows another replica holds are skipped, not waited on. A
+// suspended tenant's run never starts (ADR-20261222164500 §2).
 func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListClaimableAgentRunsRow, error) {
 	rows, err := db.Query(ctx, listClaimableAgentRuns, maxRows)
 	if err != nil {
@@ -13064,6 +13309,81 @@ func (q *Queries) ListSweepableSandboxSnapshots(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const listTenantModelKeys = `-- name: ListTenantModelKeys :many
+SELECT provider,created_at,updated_at FROM platform_tenant_model_keys
+ WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid ORDER BY provider
+`
+
+type ListTenantModelKeysParams struct {
+	AccountID string
+	TenantID  string
+}
+
+type ListTenantModelKeysRow struct {
+	Provider  string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Never the sealed value: only outboundd reads it.
+func (q *Queries) ListTenantModelKeys(ctx context.Context, db DBTX, arg ListTenantModelKeysParams) ([]ListTenantModelKeysRow, error) {
+	rows, err := db.Query(ctx, listTenantModelKeys, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTenantModelKeysRow{}
+	for rows.Next() {
+		var i ListTenantModelKeysRow
+		if err := rows.Scan(&i.Provider, &i.CreatedAt, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantPlanAgents = `-- name: ListTenantPlanAgents :many
+SELECT a.name AS agent_name,p.included_runs_per_month,p.updated_at
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id
+ WHERE p.plan_id=$1::text::uuid AND p.account_id=$2::text::uuid AND a.state='active'
+ ORDER BY a.name
+`
+
+type ListTenantPlanAgentsParams struct {
+	PlanID    string
+	AccountID string
+}
+
+type ListTenantPlanAgentsRow struct {
+	AgentName            string
+	IncludedRunsPerMonth int64
+	UpdatedAt            pgtype.Timestamptz
+}
+
+func (q *Queries) ListTenantPlanAgents(ctx context.Context, db DBTX, arg ListTenantPlanAgentsParams) ([]ListTenantPlanAgentsRow, error) {
+	rows, err := db.Query(ctx, listTenantPlanAgents, arg.PlanID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTenantPlanAgentsRow{}
+	for rows.Next() {
+		var i ListTenantPlanAgentsRow
+		if err := rows.Scan(&i.AgentName, &i.IncludedRunsPerMonth, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUndeliveredAgentRunCallbacks = `-- name: ListUndeliveredAgentRunCallbacks :many
 SELECT c.run_id::text AS run_id, c.account_id::text AS account_id, c.endpoint_id::text AS endpoint_id, c.thread_id,
   c.tool_call_id, c.provider_call_id, c.issued_at, r.state, r.outcome_code, r.outcome_message, o.result
@@ -15392,6 +15712,70 @@ type PutSandboxWorkspaceCancellationParams struct {
 
 func (q *Queries) PutSandboxWorkspaceCancellation(ctx context.Context, db DBTX, arg PutSandboxWorkspaceCancellationParams) error {
 	_, err := db.Exec(ctx, putSandboxWorkspaceCancellation, arg.CancellationKey, arg.AccountID)
+	return err
+}
+
+const putTenantModelKey = `-- name: PutTenantModelKey :one
+INSERT INTO platform_tenant_model_keys (account_id,tenant_id,provider,authorization_sealed)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::bytea)
+ ON CONFLICT (tenant_id,provider) DO UPDATE SET authorization_sealed=EXCLUDED.authorization_sealed, updated_at=now()
+ RETURNING provider,created_at,updated_at
+`
+
+type PutTenantModelKeyParams struct {
+	AccountID           string
+	TenantID            string
+	Provider            string
+	AuthorizationSealed []byte
+}
+
+type PutTenantModelKeyRow struct {
+	Provider  string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) PutTenantModelKey(ctx context.Context, db DBTX, arg PutTenantModelKeyParams) (PutTenantModelKeyRow, error) {
+	row := db.QueryRow(ctx, putTenantModelKey,
+		arg.AccountID,
+		arg.TenantID,
+		arg.Provider,
+		arg.AuthorizationSealed,
+	)
+	var i PutTenantModelKeyRow
+	err := row.Scan(&i.Provider, &i.CreatedAt, &i.UpdatedAt)
+	return i, err
+}
+
+const putTenantPlanAgent = `-- name: PutTenantPlanAgent :exec
+INSERT INTO platform_tenant_plan_agents (plan_id,agent_id,account_id,included_runs_per_month)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)
+ ON CONFLICT (plan_id,agent_id) DO UPDATE SET included_runs_per_month=EXCLUDED.included_runs_per_month, updated_at=now()
+`
+
+type PutTenantPlanAgentParams struct {
+	PlanID               string
+	AgentID              string
+	AccountID            string
+	IncludedRunsPerMonth int64
+}
+
+func (q *Queries) PutTenantPlanAgent(ctx context.Context, db DBTX, arg PutTenantPlanAgentParams) error {
+	_, err := db.Exec(ctx, putTenantPlanAgent,
+		arg.PlanID,
+		arg.AgentID,
+		arg.AccountID,
+		arg.IncludedRunsPerMonth,
+	)
+	return err
+}
+
+const queueAgentRunCharge = `-- name: QueueAgentRunCharge :exec
+INSERT INTO agent_run_charge_queue (run_id) VALUES ($1::text::uuid)
+`
+
+func (q *Queries) QueueAgentRunCharge(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, queueAgentRunCharge, runID)
 	return err
 }
 
@@ -21053,6 +21437,21 @@ func (q *Queries) TakeSandboxNamedVolumeWriter(ctx context.Context, db DBTX, arg
 	return result.RowsAffected(), nil
 }
 
+const tenantBillsOutsideUSD = `-- name: TenantBillsOutsideUSD :one
+SELECT EXISTS (SELECT 1 FROM (
+  SELECT DISTINCT ON (unit) currency FROM platform_tenant_rate_cards
+   WHERE platform_tenant_id=$1::text::uuid AND effective_from<=now()
+   ORDER BY unit, effective_from DESC) card WHERE card.currency<>'USD')::boolean
+`
+
+// Whether a tenant rate card in effect is in another currency than offers.
+func (q *Queries) TenantBillsOutsideUSD(ctx context.Context, db DBTX, tenantID string) (bool, error) {
+	row := db.QueryRow(ctx, tenantBillsOutsideUSD, tenantID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const touchSandboxJobCache = `-- name: TouchSandboxJobCache :one
 UPDATE sandbox_job_cache_entries c SET last_used_at = clock_timestamp(),
   restore_until = clock_timestamp() + make_interval(secs => $1::int)
@@ -21287,6 +21686,24 @@ func (q *Queries) UpdateSandboxTemplateCommands(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const upsertAgentOffer = `-- name: UpsertAgentOffer :one
+INSERT INTO agent_offers (agent_id,account_id) VALUES ($1::text::uuid,$2::text::uuid)
+ ON CONFLICT (agent_id) DO UPDATE SET latest_revision=agent_offers.latest_revision+1, state='active', updated_at=now()
+ RETURNING latest_revision
+`
+
+type UpsertAgentOfferParams struct {
+	AgentID   string
+	AccountID string
+}
+
+func (q *Queries) UpsertAgentOffer(ctx context.Context, db DBTX, arg UpsertAgentOfferParams) (int32, error) {
+	row := db.QueryRow(ctx, upsertAgentOffer, arg.AgentID, arg.AccountID)
+	var latest_revision int32
+	err := row.Scan(&latest_revision)
+	return latest_revision, err
+}
+
 const upsertSandboxPort = `-- name: UpsertSandboxPort :one
 INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
 VALUES ($1::text::uuid, $2::text::uuid, $3::integer, $4::text)
@@ -21331,6 +21748,55 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 	return i, err
 }
 
+const versionModelOrigins = `-- name: VersionModelOrigins :many
+SELECT named.key::text AS provider, coalesce(i.origin, '')::text AS origin,
+  EXISTS (SELECT 1 FROM platform_tenant_model_keys k WHERE k.account_id=v.account_id AND k.tenant_id=$1::text::uuid AND k.provider=named.key)::boolean AS has_key
+ FROM agent_versions v CROSS JOIN LATERAL jsonb_each_text(v.model_integrations) named
+ LEFT JOIN outbound_integrations i ON i.id=named.value::uuid AND i.account_id=v.account_id
+ WHERE v.account_id=$2::text::uuid AND v.agent_id=$3::text::uuid AND v.version=$4::integer
+ ORDER BY 1
+`
+
+type VersionModelOriginsParams struct {
+	TenantID  pgtype.Text
+	AccountID string
+	AgentID   string
+	Version   int32
+}
+
+type VersionModelOriginsRow struct {
+	Provider string
+	Origin   string
+	HasKey   bool
+}
+
+// Where each provider a version names is called, and whether the tenant
+// stored its own key for it (ADR-20261222164500 slice 3).
+func (q *Queries) VersionModelOrigins(ctx context.Context, db DBTX, arg VersionModelOriginsParams) ([]VersionModelOriginsRow, error) {
+	rows, err := db.Query(ctx, versionModelOrigins,
+		arg.TenantID,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Version,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VersionModelOriginsRow{}
+	for rows.Next() {
+		var i VersionModelOriginsRow
+		if err := rows.Scan(&i.Provider, &i.Origin, &i.HasKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const waitSandboxDesktopRun = `-- name: WaitSandboxDesktopRun :execrows
 UPDATE sandbox_desktop_runs SET state = 'waiting_for_person', help_reason = $1::text,
   help_asked_at = now(), updated_at = now()
@@ -21346,6 +21812,24 @@ type WaitSandboxDesktopRunParams struct {
 // agentd parks an acting run until a person hands the desktop back (§5).
 func (q *Queries) WaitSandboxDesktopRun(ctx context.Context, db DBTX, arg WaitSandboxDesktopRunParams) (int64, error) {
 	result, err := db.Exec(ctx, waitSandboxDesktopRun, arg.Reason, arg.RunID, arg.Steps)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const withdrawAgentOffer = `-- name: WithdrawAgentOffer :execrows
+UPDATE agent_offers SET state='withdrawn', updated_at=now()
+ WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND state='active'
+`
+
+type WithdrawAgentOfferParams struct {
+	AgentID   string
+	AccountID string
+}
+
+func (q *Queries) WithdrawAgentOffer(ctx context.Context, db DBTX, arg WithdrawAgentOfferParams) (int64, error) {
+	result, err := db.Exec(ctx, withdrawAgentOffer, arg.AgentID, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}

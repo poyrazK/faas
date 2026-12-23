@@ -522,6 +522,21 @@ var routeExclude = map[string]bool{
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND cmd/sdk-coverage/main.go::routeExclude.
 	"POST /v1/agents": true,
+	// ADR-20261222164500 slice 2: the internal agent-offers capability.
+	"GET /v1/agent-offers":                                                true,
+	"GET /v1/agent-offers/{agent}":                                        true,
+	"PUT /v1/agent-offers/{agent}":                                        true,
+	"DELETE /v1/agent-offers/{agent}":                                     true,
+	"GET /v1/account/platform-tenant-plans/{plan_id}/agents":              true,
+	"PUT /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":      true,
+	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":   true,
+	"GET /v1/account/platform-tenants/{id}/agent-charges":                 true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive": true,
+	"GET /v1/account/platform-tenants/{id}/agent-model-keys": true,
+	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}": true,
+	"GET /v1/platform-tenant-self/agent-model-keys": true,
+	"PUT /v1/platform-tenant-self/agent-model-keys/{provider}": true,
+	"DELETE /v1/platform-tenant-self/agent-model-keys/{provider}": true,
 	// ADR-20261116163508 customer-granted support access: dark behind the
 	// support_grants platform flag, so it stays out of the public OpenAPI spec
 	// and generated SDKs until launch. Mirror across this list AND

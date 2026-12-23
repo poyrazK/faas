@@ -44,11 +44,21 @@ func (b *PostgresBackend) ResolveAICustomer(ctx context.Context, accountID, cust
 	return tenantID.String(), nil
 }
 
+// aiCustomerRollupStatements is how many statements
+// queueAICustomerUsageRollups queues for the record.
+func aiCustomerRollupStatements(record AIUsageRecord) int {
+	if record.AgentRun {
+		return 1
+	}
+	return 2
+}
+
 // queueAICustomerUsageRollups adds a call that names a platform tenant to
 // that tenant's UTC-day row on the integration and to its UTC-minute row
 // per integration and calling app (ADR-20261212122309). A call from
-// outside an app (an access token, runs, replays) has no app. Both are
-// read back with Exec.
+// outside an app (an access token, runs, replays) has no app. An agent
+// run's call adds only the day row (AIUsageRecord.AgentRun). Each statement
+// is read back with Exec; aiCustomerRollupStatements counts them.
 func queueAICustomerUsageRollups(batch *pgx.Batch, integrationID, accountID uuid.UUID, record AIUsageRecord) {
 	var errorRequests int64
 	if record.Outcome == AIUsageOutcomeError {
@@ -92,6 +102,9 @@ func queueAICustomerUsageRollups(batch *pgx.Batch, integrationID, accountID uuid
 		 WHERE crossed.lim IS NOT NULL AND crossed.used * 100 >= crossed.lim * $9
 		ON CONFLICT DO NOTHING`,
 		append(append([]any{integrationID, tenantID}, counters...), api.OutboundAICustomerThresholdPercent)...)
+	if record.AgentRun {
+		return
+	}
 	var appID *uuid.UUID
 	if appCaller(record.Caller) {
 		if id, err := uuid.Parse(record.Caller); err == nil {

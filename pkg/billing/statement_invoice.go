@@ -223,6 +223,13 @@ func TenantStatementInvoice(statement state.PlatformTenantStatement, cards ...st
 	}
 	lines := map[invoiceLineKey]*StatementInvoiceLine{}
 	for _, line := range statement.Lines {
+		if line.AgentLine() {
+			// Hosted agent runs, one item per price (ADR-20261222164500).
+			if err := inv.add(invoiceLineKey{price: line.PriceMillicentsPerUnit, label: "agent runs"}, line.BillableUnits, lines); err != nil {
+				return inv, err
+			}
+			continue
+		}
 		if line.RateCardID == "" && line.PlatformTenantRateCardID == "" {
 			return inv, fmt.Errorf("%w: unpriced units", ErrStatementNotInvoiceable)
 		}

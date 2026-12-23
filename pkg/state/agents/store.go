@@ -571,9 +571,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return fmt.Errorf("find deduped run: %w", err)
 			}
 		}
-		number := a.Version
-		if number == 0 {
-			number = agent.LatestVersion
+		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
+		if err != nil {
+			return err
 		}
 		version, err := s.version(ctx, tx, a.AccountID, agent.ID, number)
 		if err != nil {
@@ -581,6 +581,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		}
 		if err := s.checkAdmission(ctx, tx, a, version); err != nil {
 			return err
+		}
+		if offer.Revision != 0 {
+			if err := s.checkOffer(ctx, tx, a, offer, version); err != nil {
+				return err
+			}
 		}
 		if a.Checkout != nil {
 			resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
@@ -592,7 +597,7 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
 			return err
 		}
-		if id, err = s.insertRun(ctx, tx, a, agent.ID, version); err != nil {
+		if id, err = s.insertRun(ctx, tx, a, agent.ID, version, offer.Revision); err != nil {
 			return err
 		}
 		if err := s.linkContext(ctx, tx, a, id); err != nil {
@@ -697,7 +702,7 @@ func (s *Store) resolveInstallation(ctx context.Context, tx pgx.Tx, accountID st
 	return installation, nil
 }
 
-func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version) (string, error) {
+func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offerRevision int) (string, error) {
 	inputs := a.Inputs
 	if len(inputs) == 0 {
 		inputs = json.RawMessage(`{}`)
@@ -710,6 +715,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
+		OfferRevision: optInt(offerRevision),
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -725,6 +731,12 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	id, err := s.q.InsertAgentRun(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
+	}
+	if offerRevision != 0 {
+		// meterd charges the run once it finishes (ADR-20261222164500 §3).
+		if err := s.q.QueueAgentRunCharge(ctx, tx, id); err != nil {
+			return "", fmt.Errorf("queue agent run charge: %w", err)
+		}
 	}
 	return id, nil
 }

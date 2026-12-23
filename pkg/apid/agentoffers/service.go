@@ -1,0 +1,426 @@
+// Package agentoffers serves the seller side of agents offered to platform
+// tenants (ADR-20261222164500 slice 2): offers, the runs a tenant plan
+// includes, and the charges of finished runs. Its routes belong to the
+// internal agent-offers capability. It reaches apid only through Host
+// (ADR-982).
+package agentoffers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+const (
+	offerTitleMax       = 120
+	offerDescriptionMax = 2000
+	waiverReasonMax     = 500
+	requestMaxBytes     = 16 << 10
+	chargePageDefault   = 50
+	chargePageMax       = 200
+)
+
+// Store holds offers and plan agents; *agentstore.Store implements it.
+type Store interface {
+	PutOffer(ctx context.Context, accountID, agentName string, spec agentstore.OfferSpec, maxOffers int) (agentstore.Offer, agentstore.Version, error)
+	Offer(ctx context.Context, accountID, agentName string) (agentstore.Offer, error)
+	Offers(ctx context.Context, accountID string) ([]agentstore.Offer, error)
+	WithdrawOffer(ctx context.Context, accountID, agentName string) error
+	PutPlanAgent(ctx context.Context, accountID, planID, agentName string, included int64) error
+	DeletePlanAgent(ctx context.Context, accountID, planID, agentName string) error
+	PlanAgents(ctx context.Context, accountID, planID string) ([]agentstore.PlanAgent, error)
+	PutTenantModelKey(ctx context.Context, accountID, tenantID, provider string, sealed []byte) (agentstore.ModelKey, error)
+	TenantModelKeys(ctx context.Context, accountID, tenantID string) ([]agentstore.ModelKey, error)
+	DeleteTenantModelKey(ctx context.Context, accountID, tenantID, provider string) error
+}
+
+var _ Store = (*agentstore.Store)(nil)
+
+// Host is what agent offers need from apid.
+type Host interface {
+	Log() *slog.Logger
+	// Offers is nil on a host without an agent store.
+	Offers() Store
+	Charges() (state.AgentChargeStore, bool)
+	// TenantsAllowed reports whether the account may use platform tenants;
+	// on false it has written the problem.
+	TenantsAllowed(w http.ResponseWriter, acct state.Account) bool
+	// TenantByPath resolves the {id} tenant; on false it has written the
+	// problem.
+	TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool)
+	// SealCredential seals a provider credential for outboundd only; on
+	// false it has written the problem.
+	SealCredential(w http.ResponseWriter, authorization string) ([]byte, bool)
+	Audit(ctx context.Context, event, accountID string, fields map[string]any)
+}
+
+// Service serves the routes.
+type Service struct {
+	Host Host
+}
+
+func (s *Service) offers(w http.ResponseWriter, acct state.Account) (Store, bool) {
+	if !s.Host.TenantsAllowed(w, acct) {
+		return nil, false
+	}
+	store := s.Host.Offers()
+	if store == nil {
+		api.WriteProblem(w, api.ErrCapacity("the agent API is unavailable on this control-plane host"))
+		return nil, false
+	}
+	return store, true
+}
+
+// PutOffer handles PUT /v1/agent-offers/{agent}.
+func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := s.offers(w, acct)
+	if !ok {
+		return
+	}
+	var body api.AgentOfferRequest
+	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+		return
+	}
+	spec, prob := offerSpec(body)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	offer, version, err := store.PutOffer(r.Context(), acct.ID, r.PathValue("agent"), spec, api.AgentOffersPerAccount[acct.Plan.PlanIndex()])
+	if err != nil {
+		s.fail(w, acct, "agent_offer.put", err)
+		return
+	}
+	s.Host.Audit(r.Context(), "agent_offer.saved", acct.ID, map[string]any{"agent_id": offer.AgentID, "revision": offer.Revision,
+		"price_millicents": offer.PriceMillicents, "model_key": offer.ModelKey})
+	out := offerJSON(offer)
+	out.Warnings = priceWarnings(offer, version, acct.Plan)
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+	spec := agentstore.OfferSpec{Title: strings.TrimSpace(body.Title), Description: strings.TrimSpace(body.Description), PricingModel: body.Pricing.Model}
+	if n := utf8.RuneCountInString(spec.Title); n < 1 || n > offerTitleMax {
+		return spec, api.ErrValidation(fmt.Sprintf("title must be 1 to %d characters", offerTitleMax))
+	}
+	if utf8.RuneCountInString(spec.Description) > offerDescriptionMax {
+		return spec, api.ErrValidation(fmt.Sprintf("description must be at most %d characters", offerDescriptionMax))
+	}
+	if body.Version != nil {
+		if *body.Version < 1 || *body.Version > 1<<30 {
+			return spec, api.ErrValidation("version must name an agent version, numbered from 1; leave it out for the latest")
+		}
+		spec.Version = *body.Version
+	}
+	if body.Pricing.Model != api.AgentPricingPerRun {
+		return spec, api.ErrValidation("pricing.model must be per_run")
+	}
+	price := body.Pricing.PriceMillicents
+	if price == nil || *price < 0 || *price > api.AgentOfferPriceMaxMillicents {
+		return spec, api.ErrValidation(fmt.Sprintf("pricing.price_millicents must be 0 to %d", api.AgentOfferPriceMaxMillicents))
+	}
+	spec.PriceMillicents = *price
+	switch body.ModelKey {
+	case "", api.AgentModelKeySeller:
+		spec.ModelKey = api.AgentModelKeySeller
+	case api.AgentModelKeyCustomer:
+		spec.ModelKey = api.AgentModelKeyCustomer
+	default:
+		return spec, api.ErrValidation("model_key must be seller or customer")
+	}
+	return spec, nil
+}
+
+// priceWarnings warns when one costly run could lose the seller money. On
+// the customer's own key the seller pays for no model call.
+func priceWarnings(offer agentstore.Offer, version agentstore.Version, plan api.Plan) []api.AgentOfferWarning {
+	if offer.ModelKey == api.AgentModelKeyCustomer {
+		return nil
+	}
+	budget := version.AIBudgetMillicents
+	if budget == 0 {
+		budget = api.AgentRunAIBudgetDefaultMillicents[plan.PlanIndex()]
+	}
+	if offer.PriceMillicents >= budget {
+		return nil
+	}
+	return []api.AgentOfferWarning{{Code: api.AgentWarningPriceBelowAICap,
+		Message: fmt.Sprintf("a run may spend up to %d millicents on models but is priced at %d; lower the version's AI budget or raise the price", budget, offer.PriceMillicents)}}
+}
+
+// GetOffer handles GET /v1/agent-offers/{agent}.
+func (s *Service) GetOffer(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := s.offers(w, acct)
+	if !ok {
+		return
+	}
+	offer, err := store.Offer(r.Context(), acct.ID, r.PathValue("agent"))
+	if err != nil {
+		s.fail(w, acct, "agent_offer.get", err)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, offerJSON(offer))
+}
+
+// ListOffers handles GET /v1/agent-offers.
+func (s *Service) ListOffers(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := s.offers(w, acct)
+	if !ok {
+		return
+	}
+	offers, err := store.Offers(r.Context(), acct.ID)
+	if err != nil {
+		s.fail(w, acct, "agent_offer.list", err)
+		return
+	}
+	out := api.AgentOfferList{Items: make([]api.AgentOffer, 0, len(offers))}
+	for _, offer := range offers {
+		out.Items = append(out.Items, offerJSON(offer))
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// WithdrawOffer handles DELETE /v1/agent-offers/{agent}.
+func (s *Service) WithdrawOffer(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := s.offers(w, acct)
+	if !ok {
+		return
+	}
+	if err := store.WithdrawOffer(r.Context(), acct.ID, r.PathValue("agent")); err != nil {
+		s.fail(w, acct, "agent_offer.withdraw", err)
+		return
+	}
+	s.Host.Audit(r.Context(), "agent_offer.withdrawn", acct.ID, map[string]any{"agent": r.PathValue("agent")})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// PutPlanAgent handles
+// PUT /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}.
+func (s *Service) PutPlanAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := s.offers(w, acct)
+	if !ok {
+		return
+	}
+	var body api.PlanAgentRequest
+	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+		return
+	}
+	if body.IncludedRunsPerMonth < 0 || body.IncludedRunsPerMonth > api.AgentPlanIncludedRunsMax {
+		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("included_runs_per_month must be 0 to %d", api.AgentPlanIncludedRunsMax)))
+		return
+	}
+	if err := store.PutPlanAgent(r.Context(), acct.ID, r.PathValue("plan_id"), r.PathValue("agent"), body.IncludedRunsPerMonth); err != nil {
+		s.fail(w, acct, "plan_agent.put", err)
+		return
+	}
+	s.Host.Audit(r.Context(), "platform_tenant_plan.agent_saved", acct.ID, map[string]any{"plan_id": r.PathValue("plan_id"),
+		"agent": r.PathValue("agent"), "included_runs_per_month": body.IncludedRunsPerMonth})
+	s.listPlanAgents(w, r, acct, store)
+}
+
+// DeletePlanAgent handles
+// DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}.
+func (s *Service) DeletePlanAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := s.offers(w, acct)
+	if !ok {
+		return
+	}
+	if err := store.DeletePlanAgent(r.Context(), acct.ID, r.PathValue("plan_id"), r.PathValue("agent")); err != nil {
+		s.fail(w, acct, "plan_agent.delete", err)
+		return
+	}
+	s.Host.Audit(r.Context(), "platform_tenant_plan.agent_deleted", acct.ID, map[string]any{"plan_id": r.PathValue("plan_id"), "agent": r.PathValue("agent")})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListPlanAgents handles
+// GET /v1/account/platform-tenant-plans/{plan_id}/agents.
+func (s *Service) ListPlanAgents(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if store, ok := s.offers(w, acct); ok {
+		s.listPlanAgents(w, r, acct, store)
+	}
+}
+
+func (s *Service) listPlanAgents(w http.ResponseWriter, r *http.Request, acct state.Account, store Store) {
+	list, err := store.PlanAgents(r.Context(), acct.ID, r.PathValue("plan_id"))
+	if err != nil {
+		s.fail(w, acct, "plan_agent.list", err)
+		return
+	}
+	out := api.PlanAgentList{Items: make([]api.PlanAgent, 0, len(list))}
+	for _, a := range list {
+		out.Items = append(out.Items, api.PlanAgent{Agent: a.AgentName, IncludedRunsPerMonth: a.IncludedRunsPerMonth, UpdatedAt: a.UpdatedAt})
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Service) charges(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, state.AgentChargeStore, bool) {
+	tenant, ok := s.Host.TenantByPath(w, r, acct)
+	if !ok {
+		return tenant, nil, false
+	}
+	store, ok := s.Host.Charges()
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("agent charges are unavailable on this control-plane host"))
+	}
+	return tenant, store, ok
+}
+
+// ListCharges handles GET /v1/account/platform-tenants/{id}/agent-charges:
+// the charges of runs that finished in one UTC month, newest first.
+func (s *Service) ListCharges(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	tenant, store, ok := s.charges(w, r, acct)
+	if !ok {
+		return
+	}
+	filter, prob := chargeFilter(r, time.Now())
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	limit := filter.Limit
+	filter.Limit++
+	charges, err := store.ListPlatformTenantAgentCharges(r.Context(), acct.ID, tenant.ID, filter)
+	if err != nil {
+		s.fail(w, acct, "agent_charge.list", err)
+		return
+	}
+	out := api.AgentRunChargeList{Currency: api.BillingCurrency, Items: make([]api.AgentRunCharge, 0, min(len(charges), limit))}
+	for i, charge := range charges {
+		if i == limit {
+			out.NextBefore = charges[i-1].RunID
+			break
+		}
+		out.Items = append(out.Items, chargeJSON(charge))
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+func chargeFilter(r *http.Request, now time.Time) (state.AgentRunChargeFilter, *api.Problem) {
+	query := r.URL.Query()
+	month := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	if raw := query.Get("month"); raw != "" {
+		parsed, err := time.Parse("2006-01", raw)
+		if err != nil {
+			return state.AgentRunChargeFilter{}, api.ErrValidation("month must be a UTC month such as 2026-12")
+		}
+		month = parsed
+	}
+	f := state.AgentRunChargeFilter{Since: month, Until: month.AddDate(0, 1, 0), BeforeRun: query.Get("before"), Limit: chargePageDefault}
+	if f.BeforeRun != "" && uuid.Validate(f.BeforeRun) != nil {
+		return f, api.ErrValidation("before must be the next_before of an earlier page")
+	}
+	if raw := query.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > chargePageMax {
+			return f, api.ErrValidation(fmt.Sprintf("limit must be 1 to %d", chargePageMax))
+		}
+		f.Limit = n
+	}
+	return f, nil
+}
+
+// WaiveCharge handles
+// POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive.
+func (s *Service) WaiveCharge(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	tenant, store, ok := s.charges(w, r, acct)
+	if !ok {
+		return
+	}
+	var body api.WaiveAgentRunChargeRequest
+	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+		return
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if n := utf8.RuneCountInString(reason); n < 1 || n > waiverReasonMax {
+		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("reason must be 1 to %d characters", waiverReasonMax)))
+		return
+	}
+	charge, created, err := store.WaiveAgentRunCharge(r.Context(), acct.ID, tenant.ID, r.PathValue("run_id"), reason)
+	if err != nil {
+		s.fail(w, acct, "agent_charge.waive", err)
+		return
+	}
+	if created {
+		s.Host.Audit(r.Context(), "agent_charge.waived", acct.ID, map[string]any{"tenant_id": tenant.ID, "run_id": charge.RunID,
+			"amount_millicents": charge.AmountMillicents, "credit_grant_id": charge.Waiver.CreditGrantID})
+	}
+	httpkit.WriteJSON(w, http.StatusOK, chargeJSON(charge))
+}
+
+func (s *Service) fail(w http.ResponseWriter, acct state.Account, operation string, err error) {
+	api.WriteProblem(w, s.problem(acct, operation, err))
+}
+
+func (s *Service) problem(acct state.Account, operation string, err error) *api.Problem {
+	var limit *agentstore.LimitError
+	switch {
+	case errors.As(err, &limit):
+		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
+	case errors.Is(err, agentstore.ErrNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentNotFound, "Agent not found", "the account has no such agent or version, or the plan does not include it")
+	case errors.Is(err, agentstore.ErrOfferNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentOfferNotFound, "Offer not found", "the agent is not offered to platform tenants")
+	case errors.Is(err, agentstore.ErrPlanNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentPlanNotFound, "Tenant plan not found", "the account has no such platform tenant plan")
+	case errors.Is(err, agentstore.ErrPresetNotOfferable):
+		return presetProblem()
+	case errors.Is(err, agentstore.ErrTenantCurrency):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Plan not in USD", "agent offers are priced in USD, so only a USD tenant plan can include runs")
+	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
+			"model_key customer needs a version that names a model integration, each on the provider's own API (https://api.openai.com or https://api.anthropic.com)")
+	case errors.Is(err, agentstore.ErrModelKeyNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentModelKeyNotFound, "Model key not found", "the tenant has no key for that provider")
+	case errors.Is(err, agentstore.ErrTenantInactive), errors.Is(err, agentstore.ErrTenantNotFound):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Tenant not active", "only an active platform tenant can store a model key")
+	case errors.Is(err, state.ErrAgentRunChargeFree):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentChargeFree, "Nothing to waive", "the run charged nothing")
+	case errors.Is(err, state.ErrNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentChargeNotFound, "Charge not found",
+			"the tenant has no charge for that run; a run is charged within a few minutes of finishing")
+	case errors.Is(err, state.ErrConflict):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Too many open credits",
+			fmt.Sprintf("a finalized statement bills this run, so waiving it grants credit, but the tenant already holds %d grants with credit left; void one first", api.ConsumerCreditOpenGrantsMax))
+	}
+	return httpkit.CustomerInternalProblem(s.Host.Log(), operation, "the agent offer request could not be completed", "retry the request", err)
+}
+
+// presetProblem explains why a Claude Code agent cannot be offered.
+func presetProblem() *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeAgentPresetNotOfferable, "Preset cannot be offered",
+		"an agent on the claude-code preset cannot be sold to platform tenants on your model key; use the codex or opencode preset, or your own image")
+}
+
+func offerJSON(o agentstore.Offer) api.AgentOffer {
+	price := o.PriceMillicents
+	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
+		Pricing: api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &price}, ModelKey: o.ModelKey, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
+	if o.Version != 0 {
+		version := o.Version
+		out.Version = &version
+	}
+	return out
+}
+
+func chargeJSON(c state.AgentRunCharge) api.AgentRunCharge {
+	out := api.AgentRunCharge{RunID: c.RunID, Agent: c.AgentName, AgentID: c.AgentID, OfferRevision: c.OfferRevision,
+		AmountMillicents: c.AmountMillicents, Reason: c.Reason, FinishedAt: c.FinishedAt, StatementID: c.StatementID}
+	if w := c.Waiver; w != nil {
+		out.Waiver = &api.AgentRunChargeWaiver{Reason: w.Reason, CreditGrantID: w.CreditGrantID, WaivedAt: w.WaivedAt}
+	}
+	return out
+}

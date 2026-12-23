@@ -130,6 +130,9 @@ func TestReadRelayPrincipalAcceptsAgentRuns(t *testing.T) {
 	}
 }
 
+// agentRunTenant is the platform tenant the stubbed run was started for.
+const agentRunTenant = "7a0f3c1e-52d4-4b8a-9c61-0e5d2f7b8a94"
+
 func agentRunHandler(t *testing.T, priced bool) (*Handler, *MemoryBackend, *agentRunAuthorizerStub, *agentRunLedgerStub) {
 	t.Helper()
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +164,7 @@ func agentRunHandler(t *testing.T, priced bool) (*Handler, *MemoryBackend, *agen
 		t.Fatal(err)
 	}
 	handler.CredentialResolver = &changingCredential{value: "Bearer provider-secret"}
-	authorizer := &agentRunAuthorizerStub{allowed: true, grant: AgentRunGrant{TenantID: "tenant-7", AIBudgetMillicents: 200_000}}
+	authorizer := &agentRunAuthorizerStub{allowed: true, grant: AgentRunGrant{TenantID: agentRunTenant, AIBudgetMillicents: 200_000}}
 	ledger := &agentRunLedgerStub{}
 	handler.AgentRunAuthorizer, handler.AgentRunSpend = authorizer, ledger
 	return handler, backend, authorizer, ledger
@@ -187,7 +190,7 @@ func TestAgentRunRelayCallsAreAuthorizedAttributedAndCapped(t *testing.T) {
 	if len(ledger.reserves) != 1 || ledger.reserves[0] < 1 || len(ledger.settled) != 1 || ledger.settled[0] < 1 || len(ledger.held) != 0 {
 		t.Fatalf("ledger reserves=%v settled=%v held=%v", ledger.reserves, ledger.settled, ledger.held)
 	}
-	if _, ok := backend.AIUserUsage("granted", "tenant-7"); !ok {
+	if _, ok := backend.AIUserUsage("granted", agentRunTenant); !ok {
 		t.Fatal("the call was not attributed to the run's tenant")
 	}
 	if _, ok := backend.AIUserUsage("granted", "guest-picked"); ok {
@@ -225,5 +228,58 @@ func TestAgentRunRelayRefusesUnpricedCalls(t *testing.T) {
 	}
 	if len(ledger.reserves) != 0 {
 		t.Fatalf("an unpriced call reserved spend: %v", ledger.reserves)
+	}
+}
+
+// adr: 20261222164500 — a run's customer is its own tenant: a customer the
+// guest names is ignored, so it can neither bill nor use up another
+// customer's limits.
+func TestAgentRunCustomerIsTheRunsTenant(t *testing.T) {
+	handler, backend, authorizer, _ := agentRunHandler(t, true)
+	other := "1d6b9f42-8c3e-4f57-a2b0-6e4c8d913f05"
+	backend.SetAICustomer("account-1", other, other)
+	call := func() *httptest.ResponseRecorder {
+		run := AgentRunIdentity{AccountID: "account-1", RunID: "run-1", LeaseToken: "lease-1", AgentID: "agent-1", AgentVersion: 1}
+		ctx := withRelayPrincipal(context.Background(), relayPrincipal{agentRun: &run})
+		req := httptest.NewRequest(http.MethodPost, Prefix+"granted/v1/chat/completions", bytes.NewReader([]byte(`{}`))).WithContext(ctx)
+		req.Header.Set(api.OutboundAICustomerHeader, other)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+	if resp := call(); resp.Code != http.StatusOK {
+		t.Fatalf("call = %d %s", resp.Code, resp.Body.String())
+	}
+	if row, ok := backend.AICustomerUsage("granted", agentRunTenant); !ok || row.Requests != 1 {
+		t.Fatalf("the run's tenant usage = %+v, %v", row, ok)
+	}
+	// A run started for nobody stays unattributed, whatever the guest says.
+	authorizer.grant.TenantID = ""
+	if resp := call(); resp.Code != http.StatusOK {
+		t.Fatalf("call without a tenant = %d %s", resp.Code, resp.Body.String())
+	}
+	if row, _ := backend.AICustomerUsage("granted", agentRunTenant); row.Requests != 1 {
+		t.Fatalf("an untenanted run was attributed: %+v", row)
+	}
+	if row, ok := backend.AICustomerUsage("granted", other); ok {
+		t.Fatalf("the guest chose its own customer: %+v", row)
+	}
+}
+
+// adr: 20261222164500 — a batch would settle after the run, outside its cap.
+func TestAgentRunCannotCreateBatches(t *testing.T) {
+	handler, backend, _, ledger := agentRunHandler(t, true)
+	run := AgentRunIdentity{AccountID: "account-1", RunID: "run-1", LeaseToken: "lease-1", AgentID: "agent-1", AgentVersion: 1}
+	req := httptest.NewRequest(http.MethodPost, Prefix+"granted/v1/batches",
+		bytes.NewReader([]byte(`{"input_file_id":"file-in","endpoint":"/v1/chat/completions","completion_window":"24h"}`))).
+		WithContext(withRelayPrincipal(context.Background(), relayPrincipal{agentRun: &run}))
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusForbidden || !bytes.Contains(recorder.Body.Bytes(), []byte("outbound_agent_run_batch_unsupported")) {
+		t.Fatalf("batch = %d %s", recorder.Code, recorder.Body.String())
+	}
+	if len(backend.AIBatches("granted")) != 0 || len(ledger.reserves) != 0 {
+		t.Fatal("a refused batch reserved spend")
 	}
 }
