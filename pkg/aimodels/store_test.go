@@ -106,3 +106,39 @@ func TestConnectNeedsAPaidPlan(t *testing.T) {
 		t.Fatal("a Free account connected")
 	}
 }
+
+// A seal-domain key rotation must reach supplier keys too.
+func TestSupplierKeyIsResealed(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	old, renewed := []byte("old-"+uuid.NewString()), []byte("new-"+uuid.NewString())
+	if err := aimodels.New(pool).PutSupplier(ctx, aimodels.SupplierUpdate{Name: "host-" + uuid.NewString()[:8],
+		Origin: "https://api.host.test", DailyCostLimitMillicents: 1000, SealedKey: old}); err != nil {
+		t.Fatal(err)
+	}
+	st := state.NewPgStore(pool)
+	reseal := func() bool {
+		rows, err := st.ListOutboundSealedCredentials(ctx, "primary", "zz", 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.Kind == state.OutboundSealedCredentialSupplier && string(row.Sealed) == string(old) {
+				if ok, err := st.ResealOutboundCredential(ctx, row, renewed); err != nil || !ok {
+					t.Fatalf("reseal = %t, %v", ok, err)
+				}
+				return true
+			}
+		}
+		return false
+	}
+	if !reseal() {
+		t.Fatal("the supplier key is not listed for resealing")
+	}
+	if reseal() {
+		t.Fatal("the old ciphertext is still stored")
+	}
+}

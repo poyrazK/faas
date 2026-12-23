@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS ai_model_suppliers (
     id uuid PRIMARY KEY,
     name text NOT NULL UNIQUE CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
     origin text NOT NULL CHECK (origin ~ '^https://[^/?#]+(/[^?#]*)?$'),
-    authorization_sealed bytea CHECK (octet_length(authorization_sealed) BETWEEN 1 AND 65536),
+    authorization_sealed bytea CHECK (octet_length(authorization_sealed) BETWEEN 1 AND 68608),
     resale_approval text NOT NULL DEFAULT '' CHECK (length(resale_approval) <= 500),
     daily_cost_limit_millicents bigint NOT NULL CHECK (daily_cost_limit_millicents BETWEEN 1 AND 1000000000000),
     enabled boolean NOT NULL DEFAULT false,
