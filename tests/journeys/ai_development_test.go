@@ -17,6 +17,7 @@ type aiDevelopmentJourney struct {
 	tokenID     string
 	token       string
 	revoked     bool
+	smallID     string // the credential the budget check uses up
 }
 
 // aiDevelopmentEnvironment is the header a development credential's calls
@@ -31,7 +32,8 @@ const aiDevelopmentEnvironment = "X-Gregale-AI-Environment"
 // the test process, outside Gregale like a laptop or a CI job, calls the
 // gateway's public host with it. A call for another environment or model is
 // refused, the app's development overview counts the call against the
-// credential's budget, an approved fixture suite verifies only with its
+// credential's budget, a second credential with a tiny budget is refused
+// once the budget is used up while the first still works, an approved fixture suite verifies only with its
 // reviewed digest, and a revoked credential stops working. The credential
 // and the suite are managed with `gregale ai dev`. Like
 // TestAIModelComparisons it does not skip while the feature is off:
@@ -51,6 +53,7 @@ func TestAIDevelopmentCredentials(t *testing.T) {
 	s.check("other_environment_refused", j.otherEnvironmentRefused)
 	s.check("other_model_refused", j.otherModelRefused)
 	s.check("overview_counts_the_call", j.overview)
+	s.check("used_up_budget_refused", j.budgetUsedUp)
 	s.check("suite_verifies_only_its_digest", j.suite)
 	s.step("revoke_credential", j.revoke)
 	s.check("revoked_credential_refused", j.revokedRefused)
@@ -66,6 +69,9 @@ func (j *aiDevelopmentJourney) cleanup(t *testing.T) {
 	if j.tokenID != "" && !j.revoked {
 		j.dev(t, "revoke", j.tokenID)
 	}
+	if j.smallID != "" {
+		j.dev(t, "revoke", j.smallID)
+	}
 	j.stack.cleanup(t)
 }
 
@@ -78,28 +84,43 @@ func (j *aiDevelopmentJourney) enabled(t *testing.T) {
 	}
 }
 
+// credential issues a one-hour credential for the stand-in's model with a
+// budget in US dollars, and stores its ID in id at once so cleanup revokes
+// it whatever fails next.
+func (j *aiDevelopmentJourney) credential(t *testing.T, name, budget string, id *string) (map[string]any, string) {
+	t.Helper()
+	res := j.dev(t, "issue", "--name", name, "--integration", j.integration, "--model", aiProbeModel, "--budget", budget, "--hours", "1")
+	// The credential is in stdout: record it before anything can print it.
+	var token string
+	doc, _ := decodeObjects(res.stdout)
+	if len(doc) == 1 {
+		token, *id = str(doc[0], "token"), str(doc[0], "access_token.id")
+		j.tg.addSensitive(token)
+	}
+	if res.exit != 0 || token == "" || *id == "" {
+		t.Fatalf("ai dev issue should print the credential once with its ID (exit %d): %s", res.exit, j.tg.redact(res.problem()))
+	}
+	return doc[0], token
+}
+
 // issue creates the credential: one hour, USD 0.05, the stand-in's model.
 // One call reserves well under a cent, so the budget holds every call here.
 func (j *aiDevelopmentJourney) issue(t *testing.T) {
 	j.stack.publicHost(t)
 	j.integration = j.stack.integration(t, "dev")
-	res := j.dev(t, "issue", "--name", "e2e-laptop", "--integration", j.integration, "--model", aiProbeModel, "--budget", "0.05", "--hours", "1")
-	// The credential is in stdout: record it before anything can print it.
-	doc, _ := decodeObjects(res.stdout)
-	if len(doc) == 1 {
-		j.token, j.tokenID = str(doc[0], "token"), str(doc[0], "access_token.id")
-		j.tg.addSensitive(j.token)
-	}
-	if res.exit != 0 || j.token == "" || j.tokenID == "" {
-		t.Fatalf("ai dev issue should print the credential once with its ID (exit %d): %s", res.exit, j.tg.redact(res.problem()))
-	}
-	if str(doc[0], "access_token.environment") != "development" || str(doc[0], "access_token.budget_millicents") != "5000" || str(doc[0], "access_token.pilot") != "false" {
-		t.Fatalf("the credential should carry its scope: %s", j.tg.redact(compact(doc[0])))
+	var doc map[string]any
+	doc, j.token = j.credential(t, "e2e-laptop", "0.05", &j.tokenID)
+	if str(doc, "access_token.environment") != "development" || str(doc, "access_token.budget_millicents") != "5000" || str(doc, "access_token.pilot") != "false" {
+		t.Fatalf("the credential should carry its scope: %s", j.tg.redact(compact(doc)))
 	}
 }
 
 func (j *aiDevelopmentJourney) chat(environment, model string) httpResult {
-	return j.stack.chatModel("/i/"+j.integration+"/v1/chat/completions", j.token, model, map[string]string{aiDevelopmentEnvironment: environment})
+	return j.chatWith(j.token, environment, model)
+}
+
+func (j *aiDevelopmentJourney) chatWith(token, environment, model string) httpResult {
+	return j.stack.chatModel("/i/"+j.integration+"/v1/chat/completions", token, model, map[string]string{aiDevelopmentEnvironment: environment})
 }
 
 func (j *aiDevelopmentJourney) call(t *testing.T) {
@@ -157,6 +178,46 @@ func (j *aiDevelopmentJourney) overview(t *testing.T) {
 	if str(call, "model") != aiProbeModel || str(call, "environment") != "development" {
 		t.Errorf("the call should name its model and environment: %s", compact(call))
 	}
+}
+
+// budgetUsedUp spends a USD 0.006 credential. A call settles 72 millicents
+// (12 tokens in, 30 out) but must first fit its worst case, some 440, in what
+// is left of the 600, so a few calls pass and then every call is refused,
+// without the spend ever passing the budget. The first credential, on the
+// same integration, is not affected.
+func (j *aiDevelopmentJourney) budgetUsedUp(t *testing.T) {
+	const budget = 600
+	_, token := j.credential(t, "e2e-small", "0.006", &j.smallID)
+	served := 0
+	eventually(t, "the small credential's budget runs out", 2*time.Minute, time.Second, func() (bool, string) {
+		r := j.chatWith(token, "development", aiProbeModel)
+		if r.status == http.StatusOK {
+			served++
+		}
+		return r.status == http.StatusTooManyRequests && strings.Contains(string(r.body), "outbound_ai_development_budget"), r.String()
+	})
+	if served == 0 || served > budget/72 {
+		t.Errorf("a USD 0.006 credential should serve between 1 and %d calls, served %d", budget/72, served)
+	}
+	if r := j.chatWith(token, "development", aiProbeModel); r.status != http.StatusTooManyRequests {
+		t.Errorf("a used-up credential should stay refused: %s", r)
+	}
+	if r := j.chat("development", aiProbeModel); r.status != http.StatusOK {
+		t.Errorf("another credential on the same integration should still work: %s", r)
+	}
+	eventually(t, "the used-up credential settles in the overview", time.Minute, 5*time.Second, func() (bool, string) {
+		res := j.dev(t, "status")
+		docs, err := decodeObjects(res.stdout)
+		if res.exit != 0 || err != nil || len(docs) != 1 {
+			return false, j.tg.redact(res.problem())
+		}
+		for _, item := range items(docs[0], "tokens") {
+			if str(item, "id") == j.smallID {
+				return intField(t, item, "used_millicents") == int64(72*served), compact(item)
+			}
+		}
+		return false, "the overview does not list the credential"
+	})
 }
 
 // suite approves version 1 of a fixture file, then checks it as a CI job

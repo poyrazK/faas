@@ -11,6 +11,13 @@ import (
 // aiProbeModel is the model the shared probe's OpenAI stand-in answers as.
 const aiProbeModel = "gpt-e2e-probe"
 
+// aiWorseModel's answers lose every comparison against aiProbeModel's, and
+// aiDownModel fails every call.
+const (
+	aiWorseModel = "gpt-e2e-worse"
+	aiDownModel  = "gpt-e2e-down"
+)
+
 // aiStack is what the AI evaluation journeys build on: AI integrations whose
 // provider is the run's shared probe (an OpenAI-compatible stand-in), priced
 // so calls settle a cost, optionally bound to one app of the journey's own,
@@ -60,7 +67,7 @@ func (a *aiStack) deployApp(t *testing.T) {
 }
 
 // integration makes one OpenAI integration on the stand-in with a throwaway
-// key the stand-in accepts, prices the stand-in's model at USD 10 in and 20
+// key the stand-in accepts, prices the stand-in's models at USD 10 in and 20
 // out per million tokens and, when the stack has an app, binds it to the app.
 func (a *aiStack) integration(t *testing.T, name string) string {
 	t.Helper()
@@ -92,7 +99,11 @@ func (a *aiStack) integration(t *testing.T, name string) string {
 		map[string]any{"authorization": "Bearer " + key}, a.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
 		t.Fatalf("PUT credential: %s", r)
 	}
-	a.tg.ok(t, time.Minute, "ai", "prices", "set", id, "--price", "model="+aiProbeModel+",input=10,output=20")
+	prices := []string{"ai", "prices", "set", id}
+	for _, model := range []string{aiProbeModel, aiWorseModel, aiDownModel} {
+		prices = append(prices, "--price", "model="+model+",input=10,output=20")
+	}
+	a.tg.ok(t, time.Minute, prices...)
 	if a.app != "" {
 		if r := a.tg.apiCall(http.MethodPut, "/v1/apps/"+a.app+"/outbound-bindings/"+id, nil, a.key); r.status != http.StatusOK && r.status != http.StatusCreated {
 			t.Fatalf("bind integration to %s: %s", a.app, r)
@@ -102,12 +113,22 @@ func (a *aiStack) integration(t *testing.T, name string) string {
 }
 
 // route makes an ordered OpenAI-format route over the integrations in
-// order, each pinned to the stand-in's model.
+// order, each pinned to the stand-in's usual model.
 func (a *aiStack) route(t *testing.T, name string, integrations ...string) string {
 	t.Helper()
+	targets := make([]string, len(integrations))
+	for i, id := range integrations {
+		targets[i] = id + ":" + aiProbeModel
+	}
+	return a.routeTo(t, name, targets...)
+}
+
+// routeTo is route over "<integration>:<model>" targets.
+func (a *aiStack) routeTo(t *testing.T, name string, targets ...string) string {
+	t.Helper()
 	args := []string{"ai", "routes", "create", "--name", a.tg.slug(name), "--format", "openai"}
-	for _, id := range integrations {
-		args = append(args, "--target", id+":"+aiProbeModel)
+	for _, target := range targets {
+		args = append(args, "--target", target)
 	}
 	doc := object(t, a.tg.ok(t, time.Minute, args...).stdout)
 	id := str(doc, "id")
