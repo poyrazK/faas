@@ -1538,6 +1538,13 @@ const MaxPostgresMigrationTrafficWorkloads = 2
 // PostgreSQL databases before the cap suspends them (ADR-20261025094915).
 const ManagedPostgresOverageCeilingMultiplier = 2
 
+// ManagedPostgresLateUsageDeletedMax is how many deleted databases may still
+// owe usage readings while late readings do not refuse a restore. A deleted
+// database leaves the plan's database limit at once, so without it an account
+// could restore, purge and restore again through a provider gap, unseen by
+// every monthly ceiling (ADR-20261222122624).
+const ManagedPostgresLateUsageDeletedMax = 3
+
 // ManagedPostgresSuspendTimeoutMinSeconds and ...MaxSeconds bound the suspend
 // timeout a customer chooses for a scale-to-zero database (gregale postgres
 // suspend-timeout): past an hour a database is close to always-on, which plans
