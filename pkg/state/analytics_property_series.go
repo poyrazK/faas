@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -21,13 +22,13 @@ type AnalyticsPropertySeriesStore interface {
 }
 
 func (s *PgStore) AnalyticsEventPropertyKeys(ctx context.Context, q AnalyticsSeriesQuery) ([]string, error) {
-	filter, err := analyticsFilter(q.Properties)
+	filter, profile, err := analyticsFilters(q.Properties)
 	if err != nil {
 		return nil, err
 	}
 	keys, err := sqlc.New().AnalyticsEventPropertyKeys(ctx, s.pool, sqlc.AnalyticsEventPropertyKeysParams{
 		EnvironmentID: uuidToPgtype(q.EnvironmentID), Name: q.Name, RangeFrom: pgTimestamptzUTC(q.From),
-		RangeUntil: pgTimestamptzUTC(q.Until), Filter: filter, Unit: q.Unit, CohortID: uuidToPgtype(q.LiveCohortID),
+		RangeUntil: pgTimestamptzUTC(q.Until), Filter: filter, ProfileFilter: profile, Unit: q.Unit, CohortID: uuidToPgtype(q.LiveCohortID),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("analytics event property keys: %w", err)
@@ -36,13 +37,13 @@ func (s *PgStore) AnalyticsEventPropertyKeys(ctx context.Context, q AnalyticsSer
 }
 
 func (s *PgStore) AnalyticsEventPropertySeries(ctx context.Context, q AnalyticsSeriesQuery, key string, selectedValues []string, maxValues int) ([]AnalyticsPropertySeriesRow, error) {
-	filter, err := analyticsFilter(q.Properties)
+	filter, profile, err := analyticsFilters(q.Properties)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := sqlc.New().AnalyticsEventPropertySeries(ctx, s.pool, sqlc.AnalyticsEventPropertySeriesParams{
 		PropertyKey: key, EnvironmentID: uuidToPgtype(q.EnvironmentID), Name: q.Name, RangeFrom: pgTimestamptzUTC(q.From),
-		RangeUntil: pgTimestamptzUTC(q.Until), Filter: filter, Unit: q.Unit, MaxValues: int32(maxValues),
+		RangeUntil: pgTimestamptzUTC(q.Until), Filter: filter, ProfileFilter: profile, Unit: q.Unit, MaxValues: int32(maxValues),
 		SelectedValues: selectedValues, BucketSeconds: q.Bucket.Seconds(), Origin: pgTimestamptzUTC(q.bucketOrigin()),
 		CohortID: uuidToPgtype(q.LiveCohortID),
 	})
@@ -65,12 +66,14 @@ func (m *MemStore) AnalyticsEventPropertyKeys(_ context.Context, q AnalyticsSeri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	keys := map[string]struct{}{}
-	for _, event := range m.analyticsTrendEventsLocked(q.LiveCohortID) {
+	for _, event := range m.unitEventsLocked(m.analyticsTrendEventsLocked(q.LiveCohortID), q.Unit) {
 		if _, ok := event.unit(q.Unit); !ok || !event.matches(q.AnalyticsMatch, false) {
 			continue
 		}
 		for key := range event.properties {
-			keys[key] = struct{}{}
+			if !strings.HasPrefix(key, AnalyticsProfilePrefix) {
+				keys[key] = struct{}{}
+			}
 		}
 	}
 	return slices.Sorted(maps.Keys(keys)), nil
@@ -79,7 +82,7 @@ func (m *MemStore) AnalyticsEventPropertyKeys(_ context.Context, q AnalyticsSeri
 func (m *MemStore) AnalyticsEventPropertySeries(_ context.Context, q AnalyticsSeriesQuery, key string, selectedValues []string, maxValues int) ([]AnalyticsPropertySeriesRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	events := m.analyticsTrendEventsLocked(q.LiveCohortID)
+	events := m.unitEventsLocked(m.analyticsTrendEventsLocked(q.LiveCohortID), q.Unit)
 	grouped := map[string][]memAnalyticsEvent{}
 	for _, event := range events {
 		if _, ok := event.unit(q.Unit); !ok || !event.matches(q.AnalyticsMatch, false) {

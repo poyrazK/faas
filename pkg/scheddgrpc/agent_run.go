@@ -121,12 +121,10 @@ func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmiss
 	if err := run.Validate(); err != nil {
 		return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "run fails the guest-boundary checks")
 	}
-	if key := start.GetInputKey(); key != "" || run.Checkout != nil {
-		if !agentrunproto.ValidInputKey(key, start.GetAccountId()) || run.Checkout == nil {
-			return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "a checkout and its input drive key go together")
-		}
-		admission.InputKey = key
+	if !run.ValidInputKey(start.GetInputKey(), start.GetAccountId()) {
+		return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "a checkout or workspace and its input drive key go together")
 	}
+	admission.InputKey = start.GetInputKey()
 	if src, deps, pkg := start.GetContextSrcKey(), start.GetContextDepsKey(), start.GetContextPkgKey(); src != "" || deps != "" || pkg != "" || run.Context != nil {
 		if run.Context == nil || !agentrunproto.ValidContextImageKey(src, start.GetAccountId(), agentrunproto.ContextImageSource) ||
 			run.Context.Deps != (deps != "") || run.Context.Packages != (pkg != "") ||

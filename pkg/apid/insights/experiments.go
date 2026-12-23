@@ -31,7 +31,9 @@ func ExperimentConversions(ctx context.Context, store Store, x state.FlagExperim
 		return state.AnalyticsUnitRef{CustomerID: u.CustomerID}
 	}
 	if x.SubjectUnits() {
-		kind = state.AnalyticsUnitSubject
+		// Experiments count subjects as exposed, never through identity
+		// links (ADR-20261220100138 §2).
+		kind = state.AnalyticsUnitExposureSubject
 		ref = func(u state.FlagExperimentUnitRef) state.AnalyticsUnitRef {
 			return state.AnalyticsUnitRef{SubjectHash: u.SubjectHash}
 		}
