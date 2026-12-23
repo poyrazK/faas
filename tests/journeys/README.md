@@ -380,6 +380,14 @@ skips unless both are set:
 
 Each uses one of the plan's secret syncs (Hobby has 2); Free has none.
 
+### Real AI provider
+
+`TestAIEvaluationRealProvider` runs a model comparison and a task canary
+against Gemini instead of the suite's stand-in. It skips unless
+`GREGALE_E2E_GEMINI_KEY_FILE` names a file holding a Gemini API key. A run
+makes about ten short calls and costs well under a cent. The key is stored in
+two integrations of the test account, which the journey deletes at the end.
+
 ### Payment journeys
 
 `TestBillingCheckout` and `TestBillingSubscription` change a subscription,

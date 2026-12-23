@@ -170,11 +170,19 @@ arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
 `stop_canary`, `stopped_canary_serves_normal_traffic`, `launch_failing_canary`
 (a candidate whose model fails every call), `failing_candidate_stops_canary`
 (three failed calls: stopped by the gateway, `operational_regression`) and
-`rolled_back_canary_serves_normal_traffic`. Not covered: the
+`rolled_back_canary_serves_normal_traffic`.
+`TestAITaskCanaryPromotion` (about 1,300 enrolled tasks, six minutes): the
+cheaper candidate's canary gathers 55 finished tasks per arm
+(`app_finishes_enough_tasks`), then `review_suggests_candidate`,
+`outdated_approval_refused` (a conflict), `promote_candidate`,
+`promoted_canary_serves_candidate_route`, `stop_canary` and
+`stopped_canary_serves_normal_traffic`. `TestAIEvaluationRealProvider` (skips
+without `GREGALE_E2E_GEMINI_KEY_FILE`) runs a comparison with a real judge and
+a canary against Gemini through the gateway's translation. Not covered: the
 Free pilot's own OpenAI key, preview credentials, `--token-out`,
 `ai task-canaries plan`, a canary
 launched from a comparison, CI evidence or an agent rehearsal, the planner,
-agent trials, a promotion, quality-cost and fallback reviews.
+agent trials, late evidence after a promotion, quality-cost and fallback reviews.
 
 Gregale Flags (inventory row 154, beta on every plan) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node

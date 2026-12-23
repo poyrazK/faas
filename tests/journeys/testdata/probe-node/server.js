@@ -54,7 +54,9 @@
 //                     in one of this app's own task canaries through the
 //                     helper at GREGALE_OUTBOUND_URL and reports how many
 //                     landed in each arm, with the control and candidate
-//                     assignments and one unmeasured one
+//                     assignments and one unmeasured one; &finish=1 also
+//                     makes each measured task's call and reports it
+//                     completed, answering how many finished
 //   GET  /ai-rollout?rollout=ID&op=call&task=ID  makes the task's AI call
 //                     through the canary's prompt on the task's route
 //   GET  /ai-rollout?rollout=ID&op=outcome&task=ID&event=ID&status=completed|failed
@@ -384,7 +386,7 @@ async function rolloutHelper(method, rollout, task, suffix, body) {
 // arms they landed in. Nine in ten tasks stay outside a canary ("normal"),
 // so a journey asks for a batch and uses the measured ones; normal is the
 // batch's last unmeasured assignment.
-async function enrollRollout(rollout, count) {
+async function enrollRollout(rollout, count, finish) {
   const out = { configured: true, enrolled: 0, arms: {}, measured: [] };
   for (let i = 0; i < count; i++) {
     const r = await rolloutHelper("PUT", rollout, randomUUID(), "");
@@ -403,7 +405,20 @@ async function enrollRollout(rollout, count) {
       out.normal = r.body;
     }
   }
+  if (finish) {
+    const done = await Promise.all(out.measured.map((a) => finishTask(rollout, a.task_id)));
+    out.finished = done.filter((r) => r.status === 204).length;
+    out.failure ??= done.find((r) => r.status !== 204);
+  }
   return out;
+}
+
+// finishTask makes a task's call and reports it completed with good quality;
+// it answers with the step that failed, or the outcome's 204.
+async function finishTask(rollout, task) {
+  const call = await rolloutHelper("POST", rollout, task, "/call", {});
+  if (call.status !== 200) return call;
+  return rolloutHelper("PUT", rollout, task, "/outcome", { event_id: randomUUID(), status: "completed", quality_passed: true });
 }
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
@@ -597,7 +612,7 @@ const server = http.createServer((req, res) => {
         if (!(Number.isInteger(count) && count >= 1 && count <= 50)) {
           return json(res, 400, { error: "count must be 1 to 50" });
         }
-        enrollRollout(rollout, count).then((out) => json(res, 200, out));
+        enrollRollout(rollout, count, q.get("finish") === "1").then((out) => json(res, 200, out));
         return;
       }
       if (op === "call") {
