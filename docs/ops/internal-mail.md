@@ -230,6 +230,54 @@ New senders ramp: a tenant's first sending day allows `ramp.first_day`
 up to the tenant daily limit (`internal_mail_tenant_ramp`). While warned the
 cap does not grow. Past the cap a send is refused with `ramp_limit`.
 
+## Install maild on the control plane
+
+The release ships `maild`, `mailctl` and `mail-report`. The manifest installs
+and starts `faas-maild` on the control plane only when it manages it:
+
+```yaml
+internal_mail:
+  service: managed
+  env_src: /operator/secrets/maild.env
+  age_identity_src: /operator/secrets/mail.age
+```
+
+Both paths are on the converge controller (on OVH, bhs-1, owned by
+`faas-runner`, mode 0600); the `internal_mail_service` role copies them to
+`/etc/faas/secrets/internal-mail/`. Create them before the block lands in the
+manifest, or the converge fails on the missing files:
+
+- `maild.env` from `deploy/internal-mail.env.example`, with fresh tokens of
+  at least 32 random bytes for `FAAS_INTERNAL_MAIL_TOKEN`,
+  `FAAS_INTERNAL_MAIL_TENANT_TOKEN` and `FAAS_INTERNAL_MAIL_OPERATIONS_TOKEN`
+  (all different).
+- `mail.age` from `age-keygen`.
+
+A converge does not notice an edited env file (role hashes cover the role,
+not the operator's files): after changing `maild.env`, copy it into place
+and `systemctl restart faas-maild`.
+
+apid reaches maild only on `/run/faas/maild.sock`. Customer email turns on
+in apid when `/etc/faas/sealed.env` carries `FAAS_INTERNAL_MAIL_ENABLED=1`,
+`FAAS_INTERNAL_MAIL_TENANTS_ENABLED=1` and the same
+`FAAS_INTERNAL_MAIL_TENANT_TOKEN` as maild; restart apid after adding them.
+The `email` capability is a preview: release it per account with
+`gregalectl flags allow --key email --account-id <uuid>`.
+
+### Owner preview without delivery
+
+The first production preview (ADR-20261209094951 slice 8) runs with
+`FAAS_INTERNAL_MAIL_ENABLED=1` and `FAAS_INTERNAL_MAIL_TENANTS_ENABLED=1`
+but `FAAS_INTERNAL_MAIL_DELIVERY_ENABLED=0`: the API, CLI, SDK, SMTP
+submission, the Auth `gregale` provider, domains, the test domain, events
+and usage all work, and accepted mail stays queued. Nothing leaves the host
+until the dedicated sending IPs, their PTR records and the inbound bounce MX
+are in place. Customer domains and the test domain still need the DKIM key
+zone's Cloudflare zone ID and scoped token. maild refuses to start without a
+public `FAAS_INTERNAL_MAIL_SENDING_IP` even with delivery off; it appears only
+in platform-domain DNS records, so set the planned sending IP, never the
+control plane's own address.
+
 ## Prepare Gregale's SMTP relay
 
 Run a maintained Postfix installation with persistent spool storage. The
