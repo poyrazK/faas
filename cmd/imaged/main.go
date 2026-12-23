@@ -927,13 +927,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	profileBases, err := h.EnsureExecutionProfileBases(ctx, arch, getenv)
-	if err != nil {
-		return err
-	}
-	for _, base := range profileBases {
-		log.Info("imaged execution profile base ready", "profile", base.Runtime, "digest", base.ConfigDigest, "skipped", base.Skipped)
-	}
+	h.StageExecutionProfiles(ctx, arch, getenv)
 	markerLayers, err := h.EnsureExecutionMarkerLayers(ctx, getenv)
 	if err != nil {
 		return err

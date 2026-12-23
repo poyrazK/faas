@@ -42,6 +42,15 @@ const (
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
 	// CodeAgentRunNotFinished: the run has no outputs until it finishes.
 	CodeAgentRunNotFinished = "agent_run_not_finished"
+	// CodeAgentRunWorkspaceUnavailable: the run to continue left no
+	// workspace, or it expired.
+	CodeAgentRunWorkspaceUnavailable = "agent_run_workspace_unavailable"
+	// CodeAgentRunWorkspacesUnavailable: runs cannot keep or continue
+	// workspaces on this platform yet.
+	CodeAgentRunWorkspacesUnavailable = "agent_run_workspaces_unavailable"
+	// CodeAgentRunContentNotFound: the event has no recorded content, or it
+	// has expired.
+	CodeAgentRunContentNotFound = "agent_run_content_not_found"
 	// CodeAgentOutputFileNotFound: the run kept no such output file.
 	CodeAgentOutputFileNotFound = "agent_output_file_not_found"
 	CodeAgentTenantNotFound     = "agent_tenant_not_found"
@@ -194,6 +203,14 @@ type AgentVersionSpec struct {
 	// without one, or any version created with an empty policy ({}),
 	// reaches nothing but its models.
 	CapabilityPolicy *AgentCapabilityPolicy `json:"capability_policy,omitempty"`
+	// RecordContent keeps what the version's runs read and wrote, redacted,
+	// beside their timelines (ADR-20261222121500 amendment 1). Off by
+	// default.
+	RecordContent bool `json:"record_content,omitempty"`
+	// KeepWorkspace keeps each finished run's files and harness session for
+	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
+	// continue_from (ADR-20261223080000). Off by default.
+	KeepWorkspace bool `json:"keep_workspace,omitempty"`
 }
 
 // Capability tool modes (ADR-20261027090016 §3). A tool in approve mode
@@ -495,7 +512,31 @@ type CreateAgentRunRequest struct {
 	// InputUntrusted marks the prompt and inputs as text an outsider may
 	// have written: the run starts tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool `json:"input_untrusted,omitempty"`
+	// ContinueFrom is a finished run of the same agent to continue: the new
+	// run starts from its workspace and needs a prompt
+	// (ADR-20261223080000). Version, tenant, checkout and github come from
+	// that run and must be omitted; so do its inputs unless given.
+	ContinueFrom string `json:"continue_from,omitempty"`
 }
+
+// AgentRunWorkspace says whether a finished run can be continued. Status is
+// kept, not_kept with a Reason, or expired.
+type AgentRunWorkspace struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	Bytes  int64  `json:"bytes,omitempty"`
+	// Session: the harness's conversation was kept too, so a follow-up run
+	// resumes it. Otherwise a follow-up starts a new one on the same files.
+	Session   bool       `json:"session,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// Statuses of an AgentRunWorkspace.
+const (
+	AgentRunWorkspaceKept    = "kept"
+	AgentRunWorkspaceNotKept = "not_kept"
+	AgentRunWorkspaceExpired = "expired"
+)
 
 // AgentRunFinishedWebhookPayload is the agent_run.finished delivery body:
 // the run, its outcome and, for a run that succeeded, its outputs. A result
@@ -563,6 +604,10 @@ type AgentRun struct {
 	StartedAt         *time.Time         `json:"started_at,omitempty"`
 	RunningAt         *time.Time         `json:"running_at,omitempty"`
 	FinishedAt        *time.Time         `json:"finished_at,omitempty"`
+	// ContinuedFrom is the run this one continues, and Workspace what this
+	// one left for the next, when its version keeps workspaces.
+	ContinuedFrom string             `json:"continued_from,omitempty"`
+	Workspace     *AgentRunWorkspace `json:"workspace,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
 }
@@ -597,23 +642,43 @@ const (
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never
-// holds a prompt, a tool's arguments or result, or output text.
+// holds a prompt, a tool's arguments or result, or output text. HasContent:
+// the version records content, and AgentRunEventContent holds this event's.
 type AgentRunEvent struct {
 	Seq  int64           `json:"seq"`
 	Type string          `json:"type"`
 	At   time.Time       `json:"at"`
 	Data json.RawMessage `json:"data"`
+
+	HasContent bool `json:"has_content,omitempty"`
+}
+
+// AgentRunEventContent is what one event of a run read and wrote, redacted:
+// a tool's arguments (Input, on tool_started) or result (Output, on
+// tool_finished), a model call's new messages and answer, or the text the
+// harness printed (Output, on output). A nil side was not recorded.
+type AgentRunEventContent struct {
+	Seq             int64     `json:"seq"`
+	Type            string    `json:"type"`
+	Input           *string   `json:"input,omitempty"`
+	InputTruncated  bool      `json:"input_truncated,omitempty"`
+	Output          *string   `json:"output,omitempty"`
+	OutputTruncated bool      `json:"output_truncated,omitempty"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 // AgentRunEventList is a page of a run's timeline, oldest first. NextAfter
 // is the cursor of the next page. Finished: the run has ended and this page
 // reaches the end of its timeline. Dropped counts events left out because
-// the timeline was full.
+// the timeline was full, and ContentDropped events kept without their
+// content because a content limit was reached.
 type AgentRunEventList struct {
 	Items     []AgentRunEvent `json:"items"`
 	NextAfter int64           `json:"next_after"`
 	Dropped   int64           `json:"dropped"`
-	Finished  bool            `json:"finished"`
+
+	ContentDropped int64 `json:"content_dropped,omitempty"`
+	Finished       bool  `json:"finished"`
 }
 
 // ErrAgentRunEventStreams refuses following one more run live.

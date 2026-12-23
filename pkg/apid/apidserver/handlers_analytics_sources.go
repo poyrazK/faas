@@ -16,6 +16,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -282,9 +283,8 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONLimit(w, r, &req, api.FlagEventsMaxBodyBytes) {
 		return
 	}
-	if len(req.Events) == 0 || len(req.Events) > api.FlagEventsMaxBatch {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid event batch", "a batch carries 1 to 100 events").
-			WithLimit(api.FlagEventsMaxBatch, int64(len(req.Events))))
+	if problem := eventBatchProblem(len(req.Events), len(req.Identities), len(req.Profiles), 0); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	now := time.Now().UTC()
@@ -305,12 +305,75 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
 		return
 	}
+	identities, profiles, err := s.applyAnalyticsIdentities(r, key.EnvironmentID, source, api.Plan(acct.Plan), req.Identities, req.Profiles, now)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
+		return
+	}
 	if sources, ok := s.store.(state.AnalyticsSourceStore); ok {
 		_ = sources.TouchAnalyticsIngestKey(r.Context(), key.ID, now)
 	}
-	writeJSON(w, http.StatusOK, api.FlagEventsResponse{Accepted: res.Accepted,
+	writeJSON(w, http.StatusOK, api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities, Profiles: profiles,
 		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid},
 		Month:   api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}})
+}
+
+// eventBatchProblem bounds an event batch: at most FlagEventsMaxBatch
+// events, AnalyticsIdentitiesPerBatch identities, AnalyticsProfilesPerBatch
+// profiles and FlagExposuresPerRequest exposures, and at least one of them.
+func eventBatchProblem(events, identities, profiles, exposures int) *api.Problem {
+	switch {
+	case events > api.FlagEventsMaxBatch || events+identities+profiles+exposures == 0:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid event batch",
+			"a batch carries 1 to 100 events, or only identities, profiles or exposures").WithLimit(api.FlagEventsMaxBatch, int64(events))
+	case profiles > api.AnalyticsProfilesPerBatch:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid profile batch",
+			"a batch carries at most 100 profiles").WithLimit(api.AnalyticsProfilesPerBatch, int64(profiles))
+	case identities > api.AnalyticsIdentitiesPerBatch:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid identity batch",
+			"a batch carries at most 100 identities").WithLimit(api.AnalyticsIdentitiesPerBatch, int64(identities))
+	case exposures > api.FlagExposuresPerRequest:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid exposure batch",
+			"a batch carries at most 100 exposures").WithLimit(api.FlagExposuresPerRequest, int64(exposures))
+	}
+	return nil
+}
+
+// linkAnalyticsIdentities records a batch's identities
+// (ADR-20261220100138 §1) and returns the ones whose link holds; it
+// returns nil when there are none.
+func (s *server) linkAnalyticsIdentities(r *http.Request, environmentID, source string, in []api.AnalyticsIdentify, now time.Time) (*api.AnalyticsIdentitiesResult, []api.AnalyticsIdentify, error) {
+	if len(in) == 0 {
+		return nil, nil, nil
+	}
+	store, ok := s.store.(state.AnalyticsIdentityStore)
+	if !ok {
+		return nil, nil, errors.New("analytics identities unavailable")
+	}
+	res, accepted, err := insights.LinkIdentities(r.Context(), store, environmentID, source, in, now)
+	if err != nil {
+		s.log.Error("analytics identities", "err", err, "environment", environmentID)
+	}
+	return res, accepted, err
+}
+
+// applyAnalyticsIdentities records a batch's identities, then its profile
+// changes (ADR-20261220100138 §1, §4), so a profile set for an anonymous
+// identifier linked in the same batch reaches the user.
+func (s *server) applyAnalyticsIdentities(r *http.Request, environmentID, source string, plan api.Plan, ids []api.AnalyticsIdentify, sets []api.AnalyticsProfileSet, now time.Time) (*api.AnalyticsIdentitiesResult, *api.AnalyticsProfilesResult, error) {
+	identities, accepted, err := s.linkAnalyticsIdentities(r, environmentID, source, ids, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	store, ok := s.store.(state.AnalyticsProfileStore)
+	if !ok {
+		return identities, nil, nil
+	}
+	profiles, err := insights.ApplyProfiles(r.Context(), store, environmentID, source, plan.AnalyticsProfilesMax(), accepted, sets, now)
+	if err != nil {
+		s.log.Error("analytics profiles", "err", err, "environment", environmentID)
+	}
+	return identities, profiles, err
 }
 
 // analyticsIngestKeyAuth checks the key, its origin rule, its rate limit,

@@ -603,6 +603,38 @@ def plan_sync(base: Index, local: Index, remote: Index, direction: str, policy: 
     return plan
 
 
+#: The most files a sync loses on one side unasked (pkg/wsync's BulkDeleteMax).
+BULK_DELETE_MAX = 50
+#: The most of the agreed tree it loses unasked, once it loses BULK_DELETE_MIN files.
+BULK_DELETE_PERCENT = 25
+BULK_DELETE_MIN = 10
+
+
+@dataclass
+class BulkDelete:
+    """One side's deletes, over the limit."""
+
+    side: str  # "push": files in the sandbox; "pull": local ones
+    #: Deletes whose contents the sync writes nowhere else on that side.
+    lost: int
+    #: Files both sides last agreed on.
+    of: int
+    #: Every delete planned on that side, moved files included.
+    paths: List[str]
+
+
+def bulk_deletes(plan: SyncPlan, base: Index) -> List[BulkDelete]:
+    """pkg/wsync's BulkDeletes: the sides whose deletes are over the limit."""
+    out = []
+    for side, ops in (("pull", plan.pull), ("push", plan.push)):
+        written = {version(op.entry) for op in ops if op.kind == "put"}
+        deletes = [op for op in ops if op.kind == "delete"]
+        lost = sum(1 for op in deletes if op.base not in written)
+        if lost > BULK_DELETE_MAX or (lost >= BULK_DELETE_MIN and lost * 100 > len(base) * BULK_DELETE_PERCENT):
+            out.append(BulkDelete(side, lost, len(base), [op.path for op in deletes]))
+    return out
+
+
 def next_base(plan: SyncPlan, base: Index, local: Index, remote: Index) -> Index:
     """pkg/wsync's NextBase: what both sides agree on once the plan applied."""
     pushed = {op.path for op in plan.push}

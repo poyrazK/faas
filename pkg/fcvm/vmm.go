@@ -98,6 +98,8 @@ type JailerVMM struct {
 	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
 	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
 	sandboxBalloonSqueeze bool
+	// sandboxCores: see WithSandboxCoreScheduling.
+	sandboxCores sandboxCoreGroups
 	// cpuTemplate is the Firecracker CPU template every boot uses
 	// (ADR-20261024225612). Empty boots with the host's CPUID.
 	cpuTemplate string
@@ -6101,6 +6103,8 @@ func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...str
 			slog.Default().Warn("vmm: borrowed builder keeps the default OOM priority", "instance", l.Instance, "err", err)
 		}
 	}
+	// Before Wait too: the PID still names this child.
+	leaveCoreGroup := v.isolateSandboxCores(l, cmd.Process.Pid)
 	// Capture before starting Wait: even an immediately exiting child retains
 	// its PID until reaped, so a reused PID cannot enter this checkpoint.
 	v.mu.Lock()
@@ -6145,6 +6149,7 @@ func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...str
 		} else {
 			state, waitErr = cmd.Process.Wait()
 		}
+		leaveCoreGroup()
 		if consoleWriter != nil {
 			// cmd.Wait has drained stdout; after Process.Wait a late write
 			// still arrives, just as its own line.

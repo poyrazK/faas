@@ -240,6 +240,7 @@ func TestNativeCleanupArchivesRetainedLinesAfterConfirmedExit(t *testing.T) {
 		t.Fatalf("ring closed while the guest could still write: %v", err)
 	}
 	close(rec.done)
+	v.destroyWait = 10 * time.Second // the short budget was for the missing exit
 	if err := v.Kill(t.Context(), l); err != nil {
 		t.Fatal(err)
 	}

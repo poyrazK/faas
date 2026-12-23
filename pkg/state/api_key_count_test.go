@@ -3,6 +3,7 @@ package state_test
 import (
 	"crypto/sha256"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -58,5 +59,39 @@ func countAPIKeysLeavesCompanyKeysOut(t *testing.T, store state.Store) {
 	}
 	if got != 2 {
 		t.Fatalf("CountAPIKeys = %d, want 2 (personal + legacy org; the owning org's keys are capped by its plan)", got)
+	}
+}
+
+func TestMemCountAPIKeysLeavesExpiredKeysOut(t *testing.T) {
+	countAPIKeysLeavesExpiredKeysOut(t, state.NewMemStore())
+}
+
+func TestPostgresCountAPIKeysLeavesExpiredKeysOut(t *testing.T) {
+	countAPIKeysLeavesExpiredKeysOut(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}
+
+// A key past its expires_at keeps status active until something presents it.
+// It can neither sign in nor be rotated, so it must not use up the plan's
+// keys: a CI that mints short-lived keys would lock its account out.
+func countAPIKeysLeavesExpiredKeysOut(t *testing.T, store state.Store) {
+	t.Helper()
+	ctx := t.Context()
+	res, err := store.CreateAccountWithPersonalOrg(ctx, state.CreateAccountWithPersonalOrgParams{Email: "key-expiry@example.com", Plan: api.PlanFree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	for label, expiresAt := range map[string]*time.Time{"key-expiry-past": &past, "key-expiry-future": &future, "key-expiry-never": nil} {
+		hash := sha256.Sum256([]byte(label))
+		if _, err := store.CreateOrgAPIKey(ctx, res.PersonalOrg.ID, res.Account.ID, hash[:], label, api.ScopesAdminOnly, expiresAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.CountAPIKeys(ctx, res.Account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 2 {
+		t.Fatalf("CountAPIKeys = %d, want 2 (the expired key is left out)", got)
 	}
 }

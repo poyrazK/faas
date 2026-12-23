@@ -40,47 +40,87 @@ func (h *Handler) liveToolOwner(ctx context.Context, p agentstore.EventOwner, is
 	return g, nil
 }
 
-// DeliverHandoffs runs on every apid. A lost publish acknowledgement
+// DeliverHandoffs runs on every apid. Tasks to outside A2A agents and push
+// webhooks are runA2AOutside's, so a slow outside server delays none of the
+// deliveries here. A lost publish acknowledgement
 // retries with the same inbox key after the database lease elapses.
 func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 	store := h.handoffStore()
 	if store == nil || !h.callbacksConfigured() {
 		return 0, nil
 	}
-	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)
-	if err != nil {
-		return 0, err
+	// Close missions past their deadline first: their cancelled handoffs
+	// are then delivered in this same pass.
+	if missions := h.missionStore(); missions != nil {
+		if err := missions.SweepMissions(ctx, h.now()); err != nil {
+			// Deliveries do not wait for the sweep: it runs again next pass.
+			h.warn("sweep missions", "err", err)
+		}
+		if err := h.CancelMissionWork(ctx); err != nil {
+			h.warn("cancel mission work", "err", err)
+		}
+		if err := h.deliverMissionWakeups(ctx); err != nil {
+			h.warn("deliver mission wake-ups", "err", err)
+		}
+		if err := h.resumeParkedMissionCalls(ctx); err != nil {
+			h.warn("resume parked mission calls", "err", err)
+		}
+		if err := h.queueMissionBudgetNotices(ctx); err != nil {
+			h.warn("queue mission budget notices", "err", err)
+		}
 	}
-	var failures []error
+	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)
+	failures := []error{err}
 	n := 0
 	for _, leased := range batch {
-		owner := leased.Sender.EventOwner
-		if leased.State == agentstore.HandoffPending {
-			owner = leased.Recipient.EventOwner
-		}
-		r, err := store.Handoff(ctx, owner, leased.ID, h.now())
-		// A disabled or paused inbox can come back. Leave the lease for
-		// retry. New transitions schedule their own delivery immediately.
-		if errors.Is(err, agentstore.ErrNotFound) || err == nil && r.State != leased.State {
-			continue
-		}
-		if err == nil {
-			err = h.deliverHandoff(ctx, r)
-			if err == nil || errors.Is(err, agentstore.ErrNotFound) {
-				if err == nil {
-					n++
-				}
-				err = store.MarkHandoffDelivered(ctx, r.ID, r.State)
-			}
+		ok, err := h.deliverClaimedHandoff(ctx, store, leased)
+		if ok {
+			n++
 		}
 		if err != nil {
-			failures = append(failures, fmt.Errorf("handoff %s: %w", leased.ID, err))
+			failures = append(failures, err)
 		}
 	}
 	return n, errors.Join(failures...)
 }
 
+// deliverClaimedHandoff rereads one claimed handoff, delivers it and ends
+// its lease.
+func (h *Handler) deliverClaimedHandoff(ctx context.Context, store handoffStore, leased agentstore.Handoff) (bool, error) {
+	owner := leased.Sender.EventOwner
+	if leased.State == agentstore.HandoffPending && leased.Remote == "" {
+		owner = leased.Recipient.EventOwner
+	}
+	r, err := store.Handoff(ctx, owner, leased.ID, h.now())
+	if a2a, ok := h.Store.(a2aStore); ok && leased.A2AConsumer != "" && leased.State != agentstore.HandoffPending {
+		r, err = a2a.A2ATask(ctx, leased.A2AConsumer, leased.ID, h.now())
+	}
+	// A disabled or paused inbox can come back. Leave the lease for
+	// retry. New transitions schedule their own delivery immediately.
+	if errors.Is(err, agentstore.ErrNotFound) || err == nil && r.State != leased.State {
+		return false, nil
+	}
+	delivered := false
+	if err == nil {
+		err = h.deliverHandoff(ctx, r)
+		delivered = err == nil
+		if err == nil || errors.Is(err, agentstore.ErrNotFound) {
+			err = store.MarkHandoffDelivered(ctx, leased)
+		}
+	}
+	if err != nil {
+		return delivered, fmt.Errorf("handoff %s: %w", leased.ID, err)
+	}
+	return delivered, nil
+}
+
 func (h *Handler) deliverHandoff(ctx context.Context, r agentstore.Handoff) error {
+	if r.A2AConsumer != "" {
+		return h.deliverA2A(ctx, r)
+	}
+	if r.Remote != "" {
+		return h.deliverA2AOutbound(ctx, r)
+	}
 	sender, err := h.liveHandoffParty(ctx, r.Sender)
 	if err != nil {
 		return err
@@ -137,4 +177,58 @@ func (h *Handler) publishHandoffOffer(ctx context.Context, r agentstore.Handoff)
 		return errors.New(problem.Title)
 	}
 	return nil
+}
+
+// deliverA2A delivers an inbound A2A task (ADR-20261218143724 slice 5a).
+// Its caller reads state with GetTask or a stream, so only the receiving
+// thread is told: of the offer, and of a cancellation or expiry.
+func (h *Handler) deliverA2A(ctx context.Context, r agentstore.Handoff) error {
+	if r.State == agentstore.HandoffPending {
+		return h.publishHandoffOffer(ctx, r)
+	}
+	if r.State == agentstore.HandoffAccepted && r.Answered > r.AnswersDelivered {
+		return h.deliverA2AAnswer(ctx, r)
+	}
+	if r.Recipient.CallID == "" || r.State != agentstore.HandoffCancelled && r.State != agentstore.HandoffExpired {
+		return nil
+	}
+	recipient, err := h.liveHandoffParty(ctx, r.Recipient)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	body, err := handoffBody(r, "")
+	if err != nil {
+		return err
+	}
+	return h.notifyHandoff(ctx, recipient, r, r.Recipient.CallID, body)
+}
+
+// deliverA2AAnswer gives the receiving thread the caller's answer on the
+// subscription its acceptance opened (input-required, slice 5b).
+func (h *Handler) deliverA2AAnswer(ctx context.Context, r agentstore.Handoff) error {
+	store, ok := h.Store.(a2aInputStore)
+	if !ok {
+		return errors.New("a2a input unavailable")
+	}
+	recipient, err := h.liveHandoffParty(ctx, r.Recipient)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return store.MarkA2AAnswerDelivered(ctx, r.ID, r.Answered)
+	}
+	if err != nil {
+		return err
+	}
+	body, err := handoffBody(r, "")
+	if err != nil {
+		return err
+	}
+	if problem := h.admit(ctx, recipient); problem != nil {
+		return errors.New(problem.Title)
+	}
+	if problem := h.publishSubscriptionEvent(ctx, recipient, "handoff-"+r.ID, r.Recipient.CallID, fmt.Sprintf("answer-%d", r.Answered), body); problem != nil {
+		return errors.New(problem.Title)
+	}
+	return store.MarkA2AAnswerDelivered(ctx, r.ID, r.Answered)
 }

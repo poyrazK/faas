@@ -2,6 +2,7 @@ package agents
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agenttools"
 )
@@ -30,7 +31,7 @@ func DesktopToolSchemaChooseFile(chooseFile bool) string {
 // BrowserToolProperties is gregale_browser's input schema properties with
 // the form actions on or off, for its test.
 func BrowserToolProperties(form bool) map[string]any {
-	return agenttools.Browser(false, form).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
+	return agenttools.Browser(false, form, false).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
 }
 
 // DesktopToolSchemaHelp is gregale_desktop's description and input schema
@@ -39,4 +40,14 @@ func BrowserToolProperties(form bool) map[string]any {
 func DesktopToolSchemaHelp(on bool) string {
 	t := agenttools.Desktop(agenttools.DesktopOptions{Steps: true, Help: on, TypeSecret: on})
 	return t.Description + fmt.Sprint(t.InputSchema)
+}
+
+// SignA2AChainForTest signs a mission chain extension for app, as an
+// outbound send does (slice 5d), for its test.
+func SignA2AChainForTest(s *CallbackSigner, app string, depth int, ancestors []string, exp time.Time) string {
+	tok, err := s.signA2AChain(a2aChainClaims{Aud: app, Depth: depth, Ancestors: ancestors, Exp: exp})
+	if err != nil {
+		panic(err)
+	}
+	return tok
 }

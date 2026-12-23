@@ -1145,7 +1145,10 @@ A typical loop:
    step instead, sending only what changed each way since the last sync, as
    `gregale sandbox session sync` does (ADR-20261218140941). A path changed
    on both sides answers `applied: false` with the `conflicts`; call again
-   with `on_conflict` `local`, `remote` or `keep-both`. A first sync of a Git
+   with `on_conflict` `local`, `remote` or `keep-both`. A sync
+   that would delete more than 50 files on one side, or over a quarter of the
+   synced files, changes nothing and answers `sandbox_sync_bulk_delete`; check
+   with the user, then call again with `allow_deletes`. A first sync of a Git
    repository lets the sandbox fetch its commit from origin.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
@@ -1744,6 +1747,7 @@ higher) with the same tools. Create one with `gregale_create_sandbox`,
 | `gregale_sandbox_browser_screenshot` | `browser_take_screenshot` (answers with a JPEG image) |
 | `gregale_sandbox_browser_tabs` | `browser_tabs` |
 | `gregale_sandbox_browser_file_upload` | `browser_file_upload` (files under `/workspace`) |
+| `gregale_sandbox_browser_request_help` | none: asks a person to help in the live view |
 
 Snapshot refs such as `e12` stay valid from one call to the next. Each call
 is a browser action: it counts against the session's actions, is recorded on
