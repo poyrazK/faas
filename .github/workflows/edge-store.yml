@@ -15,15 +15,26 @@ on:
   pull_request:
     paths:
       - "**/*.go"
+      # Never linked into the edge daemons: tests, other commands (package
+      # main cannot be imported), the SDK modules and CI tools.
+      - "!**/*_test.go"
+      - "!cmd/**"
+      - "!sdk/**"
+      - "!scripts/**"
+      - "cmd/gatewayd-public/**/*.go"
+      - "!cmd/gatewayd-public/**/*_test.go"
       - go.mod
       - go.sum
       - Makefile
       - scripts/ci/check_edge_store.sh
       - .github/workflows/edge-store.yml
+  # Nightly: ci.yml calls this workflow; it always links then.
+  workflow_call:
+  workflow_dispatch:
 
 concurrency:
   group: edge-store-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -66,6 +77,9 @@ jobs:
         id: gate
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
           if grep -qE '^(go\.(mod|sum)|Makefile|scripts/ci/check_edge_store\.sh|\.github/workflows/edge-store\.yml)$' <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -74,7 +88,7 @@ jobs:
           tags="$(sed -n 's/^DAEMON_TAGS := //p' Makefile)"
           deps="$(GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go list -deps -tags "$tags" -f '{{.ImportPath}}' ./cmd/gatewayd-public \
             | sed -n -e "s|^${module}$|.|p" -e "s|^${module}/||p")"
-          dirs="$(grep -E '\.go$' <<<"$changed" | xargs -r -n1 dirname | sort -u || true)"
+          dirs="$(grep -E '\.go$' <<<"$changed" | grep -vE '_test\.go$' | xargs -r -n1 dirname | sort -u || true)"
           if [[ -n "$dirs" ]] && grep -qxFf <(printf '%s\n' "$dirs") <<<"$deps"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else

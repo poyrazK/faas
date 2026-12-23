@@ -180,18 +180,21 @@ const (
 // not provide them (for example, an image deploy has no Git commit). Callers
 // must never fill an unavailable value from customer-controlled input.
 type PlatformIdentity struct {
-	RequestID           string
-	AppID               string
-	DeploymentID        string
-	TenantID            string
-	PlatformTenantID    string
-	InstanceID          string
-	NodeID              string
-	Region              string
-	CommitSHA           string
-	DeploymentTag       string
-	DeploymentCreatedAt string
-	ImageDigest         string
+	RequestID        string
+	AppID            string
+	DeploymentID     string
+	TenantID         string
+	PlatformTenantID string
+	// PlatformTenantFeatures is the verified customer's
+	// PlatformTenantFeaturesHeader value (ADR-20261221215854 §6).
+	PlatformTenantFeatures string
+	InstanceID             string
+	NodeID                 string
+	Region                 string
+	CommitSHA              string
+	DeploymentTag          string
+	DeploymentCreatedAt    string
+	ImageDigest            string
 	// ClientCountry and ClientUAFamily are gateway-verified request
 	// attributes for Flags targeting (ADR 20261114150000 §2). They describe
 	// the public caller, so only public-ingress paths set them.
@@ -223,6 +226,7 @@ func (i PlatformIdentity) ApplyGuestHeaders(h http.Header) {
 		{DeploymentIDHeader, i.DeploymentID},
 		{TenantIDHeader, i.TenantID},
 		{PlatformTenantIDHeader, i.PlatformTenantID},
+		{PlatformTenantFeaturesHeader, i.PlatformTenantFeatures},
 		{InstanceIDHeader, i.InstanceID},
 		{NodeIDHeader, i.NodeID},
 		{RegionHeader, i.Region},
@@ -354,7 +358,7 @@ func IsGuestIdentityHeader(name string) bool {
 // guestIdentityHeaderNames is IsGuestIdentityHeader's set, in lowercase.
 var guestIdentityHeaderNames = map[string]struct{}{
 	"x-faas-request-id": {}, "x-faas-app-id": {}, "x-faas-deployment-id": {},
-	"x-faas-tenant-id": {}, "x-faas-platform-tenant-id": {}, "x-faas-instance-id": {}, "x-faas-node-id": {},
+	"x-faas-tenant-id": {}, "x-faas-platform-tenant-id": {}, "x-faas-platform-tenant-features": {}, "x-faas-instance-id": {}, "x-faas-node-id": {},
 	"x-faas-region": {}, "x-faas-commit-sha": {}, "x-faas-deployment-tag": {},
 	"x-faas-deployment-created-at": {}, "x-faas-image-digest": {}, "x-faas-flag-context": {},
 	"x-faas-client-country": {}, "x-faas-client-ua-family": {}, "x-faas-flag-kills": {}, "x-faas-flag-cohorts": {}, "x-faas-flag-tenant-plan": {},

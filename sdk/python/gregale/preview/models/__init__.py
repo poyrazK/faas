@@ -1444,6 +1444,10 @@ from .create_platform_tenant_access_token_request import CreatePlatformTenantAcc
 from .create_platform_tenant_access_token_request_scopes_item import CreatePlatformTenantAccessTokenRequestScopesItem
 from .create_platform_tenant_access_token_response import CreatePlatformTenantAccessTokenResponse
 from .create_platform_tenant_access_token_response_scopes_item import CreatePlatformTenantAccessTokenResponseScopesItem
+from .create_platform_tenant_feature_request import CreatePlatformTenantFeatureRequest
+from .create_platform_tenant_feature_route_request import CreatePlatformTenantFeatureRouteRequest
+from .create_platform_tenant_feature_route_request_method import CreatePlatformTenantFeatureRouteRequestMethod
+from .create_platform_tenant_feature_route_response import CreatePlatformTenantFeatureRouteResponse
 from .create_platform_tenant_rate_card_request import CreatePlatformTenantRateCardRequest
 from .create_platform_tenant_rate_card_request_route_weights import CreatePlatformTenantRateCardRequestRouteWeights
 from .create_platform_tenant_rate_card_request_tier_mode import CreatePlatformTenantRateCardRequestTierMode
@@ -3224,6 +3228,7 @@ from .github_recovery_status_response import GithubRecoveryStatusResponse
 from .github_webhook_delivery_record import GithubWebhookDeliveryRecord
 from .github_webhook_delivery_record_status import GithubWebhookDeliveryRecordStatus
 from .grace_window_response import GraceWindowResponse
+from .grant_platform_tenant_feature_request import GrantPlatformTenantFeatureRequest
 from .guarded_debug_regression_action_request import GuardedDebugRegressionActionRequest
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
 from .held_link_review import HeldLinkReview
@@ -3241,9 +3246,14 @@ from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesIt
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
+from .hosted_agent_run_event import HostedAgentRunEvent
+from .hosted_agent_run_event_data import HostedAgentRunEventData
+from .hosted_agent_run_event_list import HostedAgentRunEventList
+from .hosted_agent_run_event_type import HostedAgentRunEventType
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_state import HostedAgentRunState
+from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -6046,6 +6056,15 @@ from .platform_tenant_customer_lifecycle_webhook_payload_customer_status import 
 )
 from .platform_tenant_detail_response import PlatformTenantDetailResponse
 from .platform_tenant_detail_response_status import PlatformTenantDetailResponseStatus
+from .platform_tenant_feature_access import PlatformTenantFeatureAccess
+from .platform_tenant_feature_access_source import PlatformTenantFeatureAccessSource
+from .platform_tenant_feature_grant_response import PlatformTenantFeatureGrantResponse
+from .platform_tenant_feature_list_response import PlatformTenantFeatureListResponse
+from .platform_tenant_feature_response import PlatformTenantFeatureResponse
+from .platform_tenant_feature_route_list_response import PlatformTenantFeatureRouteListResponse
+from .platform_tenant_feature_route_response import PlatformTenantFeatureRouteResponse
+from .platform_tenant_feature_route_response_method import PlatformTenantFeatureRouteResponseMethod
+from .platform_tenant_features_response import PlatformTenantFeaturesResponse
 from .platform_tenant_hostname_policy_response import PlatformTenantHostnamePolicyResponse
 from .platform_tenant_hostname_verified_webhook_payload import PlatformTenantHostnameVerifiedWebhookPayload
 from .platform_tenant_invocation_response import PlatformTenantInvocationResponse
@@ -7672,6 +7691,7 @@ from .release_traffic_snapshot import ReleaseTrafficSnapshot
 from .remove_consumer_team_member_response import RemoveConsumerTeamMemberResponse
 from .remove_environment_git_ops_override_request import RemoveEnvironmentGitOpsOverrideRequest
 from .rename_app_request import RenameAppRequest
+from .rename_platform_tenant_feature_request import RenamePlatformTenantFeatureRequest
 from .reopen_support_ticket_request import ReopenSupportTicketRequest
 from .reorder_deployment_body import ReorderDeploymentBody
 from .reorder_deployment_response_200 import ReorderDeploymentResponse200
@@ -8221,6 +8241,7 @@ from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWor
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
 from .sandbox_job_revision_summary import SandboxJobRevisionSummary
 from .sandbox_job_revision_summary_definition import SandboxJobRevisionSummaryDefinition
+from .sandbox_sync_conflict import SandboxSyncConflict
 from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
@@ -10890,6 +10911,10 @@ __all__ = (
     "CreatePlatformTenantAccessTokenRequestScopesItem",
     "CreatePlatformTenantAccessTokenResponse",
     "CreatePlatformTenantAccessTokenResponseScopesItem",
+    "CreatePlatformTenantFeatureRequest",
+    "CreatePlatformTenantFeatureRouteRequest",
+    "CreatePlatformTenantFeatureRouteRequestMethod",
+    "CreatePlatformTenantFeatureRouteResponse",
     "CreatePlatformTenantRateCardRequest",
     "CreatePlatformTenantRateCardRequestRouteWeights",
     "CreatePlatformTenantRateCardRequestTierMode",
@@ -12603,6 +12628,7 @@ __all__ = (
     "GithubWebhookDeliveryRecord",
     "GithubWebhookDeliveryRecordStatus",
     "GraceWindowResponse",
+    "GrantPlatformTenantFeatureRequest",
     "GuardedDebugRegressionActionRequest",
     "GuardedDebugRegressionActionRequestAction",
     "HeldLinkReview",
@@ -12619,9 +12645,14 @@ __all__ = (
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
     "HostedAgentRunCheckout",
+    "HostedAgentRunEvent",
+    "HostedAgentRunEventData",
+    "HostedAgentRunEventList",
+    "HostedAgentRunEventType",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
     "HostedAgentRunState",
+    "HostedAgentRunUsage",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
@@ -15231,6 +15262,15 @@ __all__ = (
     "PlatformTenantCustomerLifecycleWebhookPayloadCustomerStatus",
     "PlatformTenantDetailResponse",
     "PlatformTenantDetailResponseStatus",
+    "PlatformTenantFeatureAccess",
+    "PlatformTenantFeatureAccessSource",
+    "PlatformTenantFeatureGrantResponse",
+    "PlatformTenantFeatureListResponse",
+    "PlatformTenantFeatureResponse",
+    "PlatformTenantFeatureRouteListResponse",
+    "PlatformTenantFeatureRouteResponse",
+    "PlatformTenantFeatureRouteResponseMethod",
+    "PlatformTenantFeaturesResponse",
     "PlatformTenantHostnamePolicyResponse",
     "PlatformTenantHostnameVerifiedWebhookPayload",
     "PlatformTenantInvocationResponse",
@@ -16753,6 +16793,7 @@ __all__ = (
     "RemoveConsumerTeamMemberResponse",
     "RemoveEnvironmentGitOpsOverrideRequest",
     "RenameAppRequest",
+    "RenamePlatformTenantFeatureRequest",
     "ReopenSupportTicketRequest",
     "ReorderDeploymentBody",
     "ReorderDeploymentResponse200",
@@ -17288,6 +17329,7 @@ __all__ = (
     "SalesInquiryChallengeResponse200",
     "SandboxJobRevisionSummary",
     "SandboxJobRevisionSummaryDefinition",
+    "SandboxSyncConflict",
     "SandboxUsageSummaryResponse",
     "SandboxUsageSummaryResponseBillingMode",
     "SaveAppRouteReleaseReviewScope",

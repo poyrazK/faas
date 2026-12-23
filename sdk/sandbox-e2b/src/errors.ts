@@ -121,3 +121,17 @@ export class CommandExitError extends SandboxError implements CommandResult {
     return this.#result.truncated;
   }
 }
+
+/**
+ * Gregale only: a path the sandbox changed since the sync read it
+ * (ADR-20261218140941). Nothing changed; sync again.
+ */
+export class SyncConflictError extends SandboxError {
+  readonly code = 'sandbox_sync_conflict';
+  readonly conflicts: { path: string; local: string; remote: string; base: string }[];
+  constructor(message: string, conflicts: { path: string; local: string; remote: string; base: string }[]) {
+    super(message);
+    this.name = 'SyncConflictError';
+    this.conflicts = conflicts;
+  }
+}

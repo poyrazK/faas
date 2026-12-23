@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/aidev"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
+	"github.com/onebox-faas/faas/pkg/capflags"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/gateway"
@@ -22,6 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -285,6 +287,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	// ADR-1700: the gate and rollout are the live ai_gateway platform flag.
 	handler.AIGatewayFlags = aiGatewayFlags
+	// ADR-20261218233807 §4–5: AI calls of context runs become turns while
+	// the agent-contexts capability is on for the account.
+	capabilityFlags, err := capflags.Load(aiGatewayFlags.Snapshot)
+	if err != nil {
+		return fmt.Errorf("outboundd: load capability catalog: %w", err)
+	}
+	contextStore := agentcontextstore.New(pool)
+	handler.AgentContextTurns = contextStore
+	handler.AgentContextPins = contextStore
+	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
+		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+	}
 	handler.Development = aidev.New(pool)
 	// The subject carries the plan, as apid's check does, so a flag rule
 	// targeted by plan decides the same way in both daemons. Callers read
@@ -340,6 +354,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	go batchWorker.Run(ctx)
 	evaluationWorker := &outbound.AIEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go evaluationWorker.Run(ctx)
+	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
+	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
+	go draftWorker.Run(ctx)
+	// ADR-20261218233807 §7.1: replay evaluations of context versions.
+	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
+	go contextEvaluationWorker.Run(ctx)
 	go backend.RunComparisons(ctx, handler)
 	go backend.RunAgentTrials(ctx, handler)
 	promptEvaluationWorker := &outbound.AIPromptEvaluationWorker{Store: backend, Handler: handler, Log: log}

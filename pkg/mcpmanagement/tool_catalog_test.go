@@ -178,3 +178,32 @@ func TestSandboxSubCapabilitiesHideOnlyTheirTools(t *testing.T) {
 		}
 	}
 }
+
+// ADR-20261215080439 amendment 4: starting a desktop run follows
+// desktop-runs, which apid hides while its flag or FAAS_SANDBOX_DESKTOP_RUNS
+// is off; reading and cancelling a run stay, as do the other desktop tools.
+func TestDesktopRunToolsFollowTheirCapability(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/capabilities" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["desktop-runs"]}`))
+	}))
+	defer backend.Close()
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, HideUnavailableCapabilities: true}, "2026-07-28")
+	catalog, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := toolNamesOf(catalog.Tools)
+	if slices.Contains(names, desktopRunStartTool) {
+		t.Errorf("%s listed while desktop-runs is hidden", desktopRunStartTool)
+	}
+	for _, tool := range []string{desktopRunGetTool, desktopRunCancelTool, "gregale_create_sandbox"} {
+		if !slices.Contains(names, tool) {
+			t.Errorf("%s hidden with desktop-runs", tool)
+		}
+	}
+}
