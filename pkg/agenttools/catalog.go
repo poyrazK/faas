@@ -78,6 +78,9 @@ type Options struct {
 	// BrowserFormActions lists gregale_browser's form and page actions
 	// (ADR-20261211201414 §8).
 	BrowserFormActions bool
+	// BrowserHelp lists gregale_browser's request_help
+	// (ADR-20261202083459 amendment 1).
+	BrowserHelp bool
 	// Desktop are gregale_desktop's optional actions.
 	Desktop DesktopOptions
 }
@@ -86,6 +89,6 @@ type Options struct {
 // Whether a door lists a tool is the door's decision: the catalog includes
 // tools a control plane has switched off.
 func Catalog(o Options) []Tool {
-	return []Tool{Sleep(), Run(), GitHubSubscribe(), Browse(), Browser(o.BrowserExtract, o.BrowserFormActions), Desktop(o.Desktop),
+	return []Tool{Sleep(), Run(), GitHubSubscribe(), Browse(), Browser(o.BrowserExtract, o.BrowserFormActions, o.BrowserHelp), Desktop(o.Desktop),
 		Sandbox(), Pipeline(), Task()}
 }

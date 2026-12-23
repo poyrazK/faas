@@ -62,6 +62,18 @@ SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
  AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
  AND i.daily_request_limit>0;
 
+-- name: AgentConnectionIntegration :one
+-- An integration that can serve a version's connection to the seller's own
+-- MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+-- not an AI one, and with a sealed credential.
+SELECT i.allowed_methods, i.allowed_path_prefixes
+ FROM outbound_integrations i
+ JOIN accounts a ON a.id=i.account_id AND a.status NOT IN ('suspended','deleted_pending')
+ JOIN outbound_integration_credentials c ON c.integration_id=i.id AND c.account_id=i.account_id
+ WHERE i.id=sqlc.arg(id)::text::uuid AND i.account_id=sqlc.arg(account_id)::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed';
+
 -- name: CountLiveAgentRuns :one
 SELECT count(*)::integer FROM agent_runs
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
@@ -2769,13 +2781,27 @@ UPDATE sandbox_browser_recordings SET delete_requested_at=now()
 -- name: RecordSandboxBrowserChallenge :execrows
 -- agentd asks a person to solve a CAPTCHA a session's action reached
 -- (ADR-20261202083459 §3), under the session's lease and at most once per
--- interval per session.
+-- interval per session. A help request for a CAPTCHA already asked; one for
+-- anything else did not (amendment 1).
 INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin)
 SELECT sb.account_id, sb.id, sqlc.arg(provider)::text, sqlc.arg(page_origin)::text
   FROM sandbox_sessions sb
  WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+                    WHERE c.sandbox_id=sb.id AND (c.kind='captcha' OR c.reason='captcha')
+                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+
+-- name: RecordSandboxBrowserHelp :execrows
+-- agentd asks a person to help a browser session's agent (ADR-20261202083459
+-- amendment 1), under the session's lease and at most once per interval per
+-- session. A CAPTCHA alert already asked for reason captcha.
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
+SELECT sb.account_id, sb.id, 'browser', sqlc.arg(page_origin)::text, 'browser_help', sqlc.arg(reason)::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND (c.kind='browser_help' OR (c.kind='captcha' AND sqlc.arg(reason)::text='captcha'))
+                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
 
 -- name: RecordSandboxDesktopHelp :execrows
 -- agentd asks a person to help a desktop session's agent (ADR-20261124075005
