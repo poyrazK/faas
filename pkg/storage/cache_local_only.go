@@ -84,6 +84,11 @@ func (c *LocalCacheBackend) putLocal(ctx context.Context, key string, r io.Reade
 	keep = true
 	if pin {
 		c.rememberMemDeltaBaseLocked(key, src)
+	} else {
+		if c.nodeOnly == nil {
+			c.nodeOnly = map[string]struct{}{}
+		}
+		c.nodeOnly[cacheEvictionGroup(key)] = struct{}{}
 	}
 	_ = os.Chmod(path, 0o644)
 	_ = os.Remove(path + ".generation")
@@ -263,10 +268,30 @@ func (b NodeFirstBackend) Delete(ctx context.Context, key string) error {
 type NodeOnlyBackend struct{ NodeFirstBackend }
 
 // NodeOnly wraps root for node-only writes. ok is false when root keeps key
-// in no node cache: its objects then have to go to root itself.
+// in no node cache, or in one over a local store: that store is on the node
+// already and names the key's path, so its objects have to go to root itself.
 func NodeOnly(root StorageBackend, key string) (backend NodeOnlyBackend, ok bool) {
-	cache, _, err := CacheBackendForKey(root, key)
-	return NodeOnlyBackend{NodeFirst(root)}, err == nil && cache != nil
+	cache, rel, err := CacheBackendForKey(root, key)
+	if err != nil || cache == nil {
+		return NodeOnlyBackend{}, false
+	}
+	if resolver, isLocal := cache.parent.(LocalPathResolver); isLocal {
+		if _, local, err := resolver.LocalPath(rel); err != nil || local {
+			return NodeOnlyBackend{}, false
+		}
+	}
+	return NodeOnlyBackend{NodeFirst(root)}, true
+}
+
+// Holds reports whether this node's cache still has key. A node-only write
+// can be evicted at once when the cache is over its budget.
+func (b NodeOnlyBackend) Holds(key string) bool {
+	cache, rel, err := CacheBackendForKey(b.Root, key)
+	if err != nil || cache == nil {
+		return false
+	}
+	_, ok := cache.localPathWithoutTouch(rel)
+	return ok
 }
 
 func (b NodeOnlyBackend) Put(ctx context.Context, key string, r io.Reader) error {

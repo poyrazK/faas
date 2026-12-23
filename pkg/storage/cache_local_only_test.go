@@ -256,3 +256,74 @@ func TestNodeOnlyEntryYieldsToTheBudget(t *testing.T) {
 		t.Fatal("a node-only entry survived eviction over budget")
 	}
 }
+
+// A cache over a store on this node names that store's path for the key, so a
+// node-only entry would never be restored: such a node writes to the store.
+func TestNodeOnlyIsNotOfferedOverALocalStore(t *testing.T) {
+	local, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := storage.NewLocalCacheBackend(local, filepath.Join(t.TempDir(), "cache"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := storage.NodeOnly(cache, "snap/sandbox-preset-n1/captures/c1/v2/mem"); ok {
+		t.Fatal("node-only writes offered over a local store")
+	}
+}
+
+// A new node-only capture outranks what the last sweep ranked: older live
+// captures, which the parent also holds, make room for it. Once the sweep
+// calls it stale it goes first, and Holds says when it is gone.
+func TestNewNodeOnlyCaptureIsKeptOverOlderLiveOnes(t *testing.T) {
+	cache, err := storage.NewLocalCacheBackend(newFakeBackend(), filepath.Join(t.TempDir(), "cache"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		live = "snap/dep/captures/x/v2/mem"
+		warm = "snap/sandbox-preset-n1/captures/c1/v2/"
+	)
+	tiers := map[string]int{live: storage.EvictLast}
+	cache.SetEvictionTier(func(key string) int {
+		if tier, ok := tiers[key]; ok {
+			return tier
+		}
+		return storage.EvictNormal
+	})
+	ctx := context.Background()
+	big := strings.Repeat("x", 600<<10)
+	if err := cache.Put(ctx, live, strings.NewReader(big)); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(storage.CacheFileForKey(cache.Root(), live), old, old); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := storage.NodeOnly(cache, warm+"mem")
+	for key, body := range map[string]string{warm + "vmstate": "state", warm + "mem": big} {
+		if err := store.Put(ctx, key, strings.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cache.EnforceBudget(); err != nil {
+		t.Fatal(err)
+	}
+	if !store.Holds(warm+"mem") || !store.Holds(warm+"vmstate") {
+		t.Fatal("the new capture was evicted")
+	}
+	if _, local, _ := cache.LocalPath(live); local {
+		t.Fatal("the older live capture should have made room")
+	}
+	tiers[warm+"mem"], tiers[warm+"vmstate"] = storage.EvictFirst, storage.EvictFirst
+	if err := cache.Put(ctx, live, strings.NewReader(big)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.EnforceBudget(); err != nil {
+		t.Fatal(err)
+	}
+	if store.Holds(warm+"mem") || store.Holds(warm+"vmstate") {
+		t.Fatal("a retired capture outlived a live one")
+	}
+}

@@ -86,12 +86,18 @@ func (m *Manager) CaptureSandboxSnapshot(ctx context.Context, c SandboxCapture) 
 	}
 	// Only this node restores the capture, and a lost one is captured again,
 	// so it is not uploaded (ADR-20261128180407 amendment 4).
-	if store, ok := storage.NodeOnly(m.storage, memKey); ok {
-		spec.Storage = store
+	nodeStore, nodeOnly := storage.NodeOnly(m.storage, memKey)
+	if nodeOnly {
+		spec.Storage = nodeStore
 	}
 	info, err := m.WarmSnapshot(ctx, c.Wake.Instance, spec)
 	if err != nil {
 		return nil, SnapshotInfo{}, fmt.Errorf("fcvm: sandbox capture: %w", err)
+	}
+	if nodeOnly {
+		if err := nodeHoldsCapture(nodeStore, memKey); err != nil {
+			return nil, SnapshotInfo{}, err
+		}
 	}
 	return &Snapshot{StorageKey: memKey, VMStateStorageKey: spec.VMStateStorageKey, FCVersion: m.fcVersion,
 		MemBytes: info.MemBytes, Networkless: c.Wake.Network == api.SandboxNetworkNone}, info, nil
@@ -130,4 +136,17 @@ func (m *Manager) prewarmCapture(ctx context.Context, wake SandboxWakeRequest) e
 // WaitSandboxReady waits for guest-init's sandbox-ready console line.
 func (v *JailerVMM) WaitSandboxReady(ctx context.Context, instance string, deadline time.Duration) error {
 	return v.waitConsoleMarker(ctx, instance, sandboxReadyMarker, deadline)
+}
+
+// nodeHoldsCapture fails a node-only capture that the node's cache had no room
+// to keep. Reported as captured, it would cold-boot the next session and be
+// captured again after it, every time; a failed capture is retried later.
+func nodeHoldsCapture(store storage.NodeOnlyBackend, memKey string) error {
+	snap := state.Snapshot{StorageKey: memKey}
+	for _, key := range []string{memKey, state.SnapshotVMStateKey(snap), state.SnapshotDriveKey(snap)} {
+		if !store.Holds(key) {
+			return fmt.Errorf("fcvm: sandbox capture: the node cache had no room to keep %s", key)
+		}
+	}
+	return nil
 }
