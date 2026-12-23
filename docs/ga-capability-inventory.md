@@ -171,7 +171,8 @@ internal hosting service and Gregale Agents are already unreachable.
 | 50 | Warm pool and warm snapshots | app `warm_pool_size` | **MISSING** | plan: `WarmPoolAllowed` (Hobby+) | beta |
 | 51 | Reserved concurrency and eviction priority | app `eviction_priority` | **MISSING** | plan: `ReservedConcurrencyPerAccount` | preview |
 | 52 | Application companions (sidecars) | `sidecars` | `companions` preview | — | preview |
-| 53 | Disposable isolated runs, execution workflows, artifact grants and durable output delivery | `/v1/executions`, `/v1/apps/{slug}/run-artifact-deliveries` | `disposable-runs` preview | `env: FAAS_EXECUTION_API_ENABLED=0` | preview |
+| 53 | Disposable isolated runs and artifact grants (beta, ADR-171 amendment 10) | `/v1/executions`, `/v1/execution-artifact-grants` | `disposable-runs` beta | `env: FAAS_EXECUTION_API_ENABLED=0` | beta |
+| 183 | Run extensions: stored files, dependency environments, five-minute class, tasks, pipelines, run controls, durable output delivery (ADR-171 amendment 10) | `/v2/executions`, `/v1/execution-files`, `/v1/execution-environments`, `/v1/execution-pipelines`, `/v1/run-tasks`, `/v1/run-controls`, `/v1/run-history`, `/v1/apps/{slug}/run-artifact-deliveries` | `run-extensions` preview (child of `disposable-runs`) | — | preview |
 | 54 | MCP hosting: readiness, catalog monitor, OAuth, tasks | `mcp-*` | `mcp-hosting` preview | — | preview |
 | 55 | Production forks | `forks` | `production-forks` preview | `env: FAAS_APP_FORKS` | preview |
 | 56 | Crash snapshots | `crash-snapshots` | `crash-snapshots` preview | `env: FAAS_CRASH_SNAPSHOTS` | preview |
@@ -334,5 +335,5 @@ internal hosting service and Gregale Agents are already unreachable.
 | 164 | Internal mail service | maild, mailctl | **MISSING** | `env: FAAS_INTERNAL_MAIL_*=0` | internal |
 | 165 | Operator admin, compute nodes, `gregalectl` | `/v1/admin`, `/v1/compute-nodes` | n/a | admin auth | internal |
 | 166 | Platform OCI registry: internal snapshot and image storage backend | `pkg/oci/registry.go` (`/v2/`) | n/a | internal | internal |
-| 167 | Gregale Agents: agent runs, the stored workflow agent step, agent triggers | `/v1/agents`, `/v1/agent-runs`, `/v1/agent-callbacks`, `/v1/agent-tools`, `/v1/apps/{slug}/agent-artifacts/{id}`, `/v1/sandboxes`, `/v1/sandbox-snapshots`, `/v1/sandbox-templates`, agentd | `agents` internal | `pf: agents` | internal |
+| 167 | Gregale Agents: agent runs, the stored workflow agent step, agent triggers | `/v1/agents`, `/v1/agent-runs`, `/v1/agent-callbacks`, `/v1/agent-tools`, `/v1/apps/{slug}/agent-artifacts/{id}`, `/v1/sandboxes`, `/v1/sandbox-snapshots`, `/v1/sandbox-templates`, agentd; hosted desktop runs `/v1/sandboxes/{id}/runs` | `agents` internal; `desktop-runs` beta | `pf: agents, desktop_runs`; `env: FAAS_SANDBOX_DESKTOP_RUNS=0` | internal |
 | 172 | Sales workspace and lead management | `sales.gregale.dev`, `/v1/sales/*`; explicit staff lists, CRM, reports, activity, qualification and message templates | **MISSING** | `env: FAAS_SALES_ENABLED=0`; verified email and session MFA | internal |

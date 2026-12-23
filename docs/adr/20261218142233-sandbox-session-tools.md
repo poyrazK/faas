@@ -173,7 +173,7 @@ Known gaps in slice 1:
 
 Known gaps in slice 2:
 
-- **Large archives.** The archive is written within one step (45 s under a 60 s lease, without renewal); a slower archive fails the call with `files_failed` unless the snapshot is committed by the time of the lookup.
+- **Large archives.** ~~The archive is written within one step (45 s under a 60 s lease).~~ Fixed before release: the archive step has `SandboxToolCallFilesSec` (600) and the worker renews its lease meanwhile. How large an archive fits in that time is not measured.
 - **Stale run state on a reclaim before dispatch.** ~~A worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute).~~ Fixed, see amendment 2.
 
 Not in this slice: the MCP toolset and grants (slice 3).
@@ -224,7 +224,7 @@ Owner's choices, 2026-12-19: **the owner's own provider** (Gregale never holds t
 
 Known gaps in slice 5:
 
-- **No billing runs.** A month's statements are finalized and invoiced by hand (or from a script); ADR-1503's billing runs and ADR-1315's overdue blocking do not cover source `sandbox_tool` yet.
+- **No billing runs.** A month's statements are finalized and invoiced by hand (or from a script); ADR-1503's billing runs do not cover source `sandbox_tool` yet. Overdue blocking: see amendment 4.
 - **USD only.** Prices are in USD; an owner whose provider bills in another currency converts there.
 - **The grantee's view.** A grantee sees what each call charged, not a monthly total; the owner's statement is the record.
 - **A revoked grant's calls stay billable.** Charges belong to the month they were made in, whatever happens to the grant later.
@@ -254,3 +254,17 @@ A worker that died between starting a session and saving its id left that sessio
 - **What the person sees.** The approval page shows a request's URL and the agent's own reason, not its body. A grant's terms (grantee, daily cap, versions, expiry, price) are therefore repeated as query parameters, and apid refuses an agent's grant without them, or anyone's whose URL and body differ. The CLI, the Go client and MCP add them.
 
 Known gap: an agent that sends its grant without the parameters is refused only after a person approved it.
+
+## Amendment 4 (2026-12-22): spend caps and overdue grantees
+
+The owner pays for every granted call, and until now only each grant's calls per day bounded that.
+
+- **Spend cap.** `PUT /v1/sandbox-tools/{name}/spend-cap {monthly_millicents}` (at most `SandboxToolSpendCapMaxMillicents`, US$100,000) and `DELETE` bound what grantees' calls of one tool may cost its owner in a UTC month, across all its grants. No cap by default. CLI `gregale sandbox tool spend-cap set NAME USD | delete NAME`. The owner's own calls never count, so a cap cannot lock the owner out.
+- **What counts.** Sessions are billed by measured use, so the cap counts that: a call's `sandbox_session_usage.billable_mb_ms` at the overage rate (`OverageMillicentsPerGBHour`), as agent budgets price sandbox use (ADR-20261209153953 §3). Included plan usage is not subtracted, so the owner's bill may be lower.
+- **Held, then settled.** Measured use is known only once a session closed. A grantee's call therefore holds the most it may use (`sandbox_tool_calls.reserved_mb_ms`: its version's memory for `timeout_sec` plus `SandboxToolSpendGraceSec`, 60) from the moment it is recorded, under the owner's agent lock, and is refused when spent, held and its own hold together pass the cap. A pass every 15 seconds settles finished calls into `sandbox_tool_spend` (tool, month of the call) once their session closed and its last usage frame came, or after 10 minutes without one. So calls made at once cannot pass the cap together; a tool with a long timeout reaches it early instead.
+- **The refusal.** `403 sandbox_tool_spend_cap_reached`, naming the day it resets. It does not carry the limit and observed amounts limit errors normally do: the caller is another account, and the owner's budget is not its business. The owner reads both on the tool (`spend_cap_millicents`, `grantee_spend`), in the CLI's `get` and in `gregale_describe_sandbox_tool`.
+- **Overdue grantees.** `PUT /v1/sandbox-tool-statements/billing-policy {block_overdue_after_days}` (0 to 365), `GET`, which also lists whom it refuses, and `DELETE`; CLI `gregale sandbox tool billing-policy get|set|delete`. One rule per owner, off by default, like ADR-1315's for API consumers. While a grantee's exported statement invoice is open or uncollectible that many days past its due date, its calls of any of the owner's tools, free ones too, answer `402 sandbox_tool_invoice_overdue`. Calls already queued finish.
+- **Getting back in.** The rule is read at each call, so there is no hold to lift. A refusal asks for the invoice's payment to be read again within `ConsumerOverdueHeldSyncInterval` (15 minutes), and a payment status older than `ConsumerOverdueStatusMaxAge` refuses no one (ADR-20261019180000).
+- **Approval.** Both routes, their DELETE included, are in the `billing` category, since loosening either lets calls cost more; an agent's PUT repeats its value in the URL as a grant does (amendment 3).
+
+Known gaps: archiving a call's files after its command ended runs past the grace minute when it is slow, so a call can use a little more than it held; no notice is sent as a cap nears; a deleted and republished tool starts a new month and has no cap.

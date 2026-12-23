@@ -155,3 +155,28 @@ func TestAddQuietPauseStateCarriesIdleLadderLevel(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261218140941 slice 4 — a passive watch does not resume a
+// quiet-paused VM: it is refused (the caller retries) rather than left
+// dialing a guest whose vCPUs are stopped.
+func TestAdmitPassiveRefusesQuietPaused(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		report   fcvm.QuietPauseReport
+		wantCode codes.Code
+	}{
+		{name: "running", wantCode: codes.OK},
+		{name: "quiet-paused", report: fcvm.QuietPauseReport{Paused: true, Since: time.Unix(1_700_000_000, 0)}, wantCode: codes.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &quietStubVMM{report: tc.report}
+			s := New(q, nil, "1.17.0", nil)
+			if err := s.admitPassive(t.Context(), "vm-a"); status.Code(err) != tc.wantCode {
+				t.Fatalf("admitPassive err = %v, want code %v", err, tc.wantCode)
+			}
+			if len(q.resumed) != 0 {
+				t.Fatalf("a passive admission resumed the VM: %v", q.resumed)
+			}
+		})
+	}
+}

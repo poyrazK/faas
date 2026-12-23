@@ -29,10 +29,15 @@ and the compute nodes (#8966). Free is not entitled.
   python312 377 ms, python313 391 ms, node22 569 ms, node24 571 ms. The alerts
   `FaasExecutionTemplateNotReady` and `FaasExecutionTemplateUnused` are
   loaded.
-- **Unreleased:** #9101 (amendment 7). It keeps node24 templates ready on
-  both nodes while they run different releases.
-- **Open for beta:** a native run-lifecycle qualification on bare metal. The
-  customer page `docs/executions.md` stays unpublished until then.
+- **rc.417 (2026-12-22):** adds #9101 (amendment 7: node24 templates stay
+  ready on both nodes while they run different releases) and #9122 (16
+  concurrent runs per node; timed-out and cancelled runs are billed). The
+  journey passed 14/15. CPU time and peak memory read 0 until #9138 ships.
+- **Beta (amendment 10):** the owner accepted the nested-KVM `template-clones`
+  cohort plus the production journey in place of bare-metal evidence
+  ([evidence](ops/evidence/20261222-run-template-clones-beta/README.md)). The
+  journey must pass 15/15 on the first release that carries the beta and
+  #9138. GA still needs bare metal.
 - **Open on Free:** the daily `free-plan-journeys` step
   `TestRunsFreePlanRefused/code_runs_not_entitled` has failed since
   2026-12-11. The capability gate hides `GET /v1/executions/capabilities` from

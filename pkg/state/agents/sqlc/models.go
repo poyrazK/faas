@@ -75,6 +75,13 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+type AgentContext struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	DeletedAt pgtype.Timestamptz
+}
+
 type AgentDelivery struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -505,6 +512,16 @@ type AgentRunCapabilitySummary struct {
 	LastCallAt   pgtype.Timestamptz
 	TaintedAt    pgtype.Timestamptz
 	TaintSource  pgtype.Text
+}
+
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
 }
 
 type AgentRunEvent struct {
@@ -1484,12 +1501,20 @@ type SandboxTemplate struct {
 }
 
 type SandboxTool struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	Name      string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	Name               string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	DeletedAt          pgtype.Timestamptz
+	SpendCapMillicents pgtype.Int8
+}
+
+type SandboxToolBillingPolicy struct {
+	AccountID             pgtype.UUID
+	BlockOverdueAfterDays int32
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
 }
 
 type SandboxToolCall struct {
@@ -1517,6 +1542,9 @@ type SandboxToolCall struct {
 	UpdatedAt       pgtype.Timestamptz
 	StartedAt       pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
+	SessionID       pgtype.UUID
+	ReservedMbMs    int64
+	SettledAt       pgtype.Timestamptz
 }
 
 type SandboxToolCharge struct {
@@ -1546,6 +1574,13 @@ type SandboxToolGrant struct {
 	ExpiresAt       pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	RevokedAt       pgtype.Timestamptz
+}
+
+type SandboxToolSpend struct {
+	ToolID       pgtype.UUID
+	PeriodStart  pgtype.Timestamptz
+	BillableMbMs int64
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type SandboxToolStatement struct {
@@ -1614,6 +1649,30 @@ type SandboxVolumeBackup struct {
 	DeletedAt     pgtype.Timestamptz
 }
 
+type SandboxWarmSnapshot struct {
+	CaptureID         string
+	SlotID            string
+	State             string
+	NodeID            pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	CpuPlatform       string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	ChangedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+	Docker            bool
+}
+
 type SandboxWorkflowStage struct {
 	EventName        string
 	RunID            pgtype.UUID
@@ -1665,6 +1724,19 @@ type UsageMinute struct {
 	MbSeconds  int64
 	MeterKind  string
 	SandboxID  pgtype.UUID
+}
+
+type UsageStatementInvoiceExport struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	SourceKind           string
+	StatementID          pgtype.UUID
+	Status               string
+	PaymentStatus        pgtype.Text
+	AmountRemainingMinor pgtype.Int8
+	DueAt                pgtype.Timestamptz
+	StatusSyncedAt       pgtype.Timestamptz
+	NextStatusSyncAt     pgtype.Timestamptz
 }
 
 type WorkflowEvent struct {
