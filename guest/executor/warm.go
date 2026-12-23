@@ -20,26 +20,46 @@ import (
 	"github.com/onebox-faas/faas/pkg/executionproto"
 )
 
-// warmPythonPrelude imports the profile, reports it on descriptor 3 and waits
-// on stdin for one Run. Every guest restored from one template continues from
-// this same point, so before any Run byte reaches the interpreter's modules it
-// redraws the generators the imports seeded: random, NumPy's global generator
-// and tempfile's names (invariant 5). os.urandom, secrets, uuid4 and
-// numpy.random.default_rng read the kernel's pool, which guest-init's resume
-// hook reseeds before the Run is sent. pythonWrapper then runs unchanged.
-const warmPythonPrelude = `
-import importlib.metadata, json, os, sys
+// The warm interpreter imports the profile, reports it on descriptor 3 and
+// waits on stdin for one Run. Its own output goes nowhere until the imports are
+// done, so nothing they print can reach a customer's Run. Every guest restored
+// from one template continues from this same point, so before any Run byte
+// reaches the interpreter's modules it redraws the generators the imports
+// seeded: random, NumPy's global generator and tempfile's names (invariant 5).
+// os.urandom, secrets, uuid4 and numpy.random.default_rng read the kernel's
+// pool, which guest-init's resume hook reseeds before the Run is sent.
+// pythonWrapper then runs unchanged.
+const (
+	warmPythonPrelude = warmPythonQuiet + warmPythonImports + warmPythonReceive
+
+	warmPythonQuiet = `
+import json, os, sys
+_null = os.open(os.devnull, os.O_RDWR)
+_out, _err = os.dup(1), os.dup(2)
+os.dup2(_null, 1)
+os.dup2(_null, 2)
+`
+	warmPythonImports = `
+import importlib.metadata
 if sys.version_info[:2] != (3, 13): raise RuntimeError("profile interpreter mismatch")
 for _package, _expected in json.loads(sys.argv[1]).items():
     if importlib.metadata.version(_package) != _expected: raise RuntimeError("profile package mismatch")
 import numpy, pandas
+del _package, _expected
+`
+	warmPythonReceive = `
+sys.stdout.flush()
+sys.stderr.flush()
+os.dup2(_out, 1)
+os.dup2(_err, 2)
+os.close(_out)
+os.close(_err)
 os.write(3, b"1")
 os.close(3)
 _chunks = []
 while _chunk := os.read(0, 65536): _chunks.append(_chunk)
 if not _chunks: os._exit(0)
 _run = json.loads(b"".join(_chunks))
-_null = os.open(os.devnull, os.O_RDONLY)
 os.dup2(_null, 0)
 os.close(_null)
 if "random" in sys.modules: sys.modules["random"].seed()
@@ -48,8 +68,9 @@ if "tempfile" in sys.modules: sys.modules["tempfile"]._name_sequence = None
 os.environ.update(_run["env"])
 os.chdir(_run["dir"])
 sys.argv = ["-c"] + _run["args"]
-del _chunks, _chunk, _run, _null, _package, _expected
+del _chunks, _chunk, _run, _null, _out, _err
 `
+)
 
 // warmRun is what a warm interpreter needs to become one Run's process.
 type warmRun struct {
@@ -68,8 +89,8 @@ type warmInterpreter struct {
 	ready   bool
 }
 
-// lateWriter drops what the interpreter prints before its Run is bound:
-// nothing printed by an import belongs to a customer.
+// lateWriter is the interpreter's output, which has no destination until its
+// Run arrives.
 type lateWriter struct {
 	mu  sync.Mutex
 	dst io.Writer

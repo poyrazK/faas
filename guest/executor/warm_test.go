@@ -14,15 +14,17 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// fakeWarm replaces the profile check and imports, so the hand-over is tested
-// with any Python 3; seeded stands for state every restored guest shares.
+// fakeWarmImports replaces the profile check and imports, so the hand-over is
+// tested with any Python 3. The seeds stand for state every
+// restored guest shares.
 const fakeWarmImports = `
-import json, os, random, sys, tempfile
+import random, tempfile
 random.seed(1)
 tempfile._name_sequence = tempfile._RandomNameSequence()
 tempfile._name_sequence._rng_pid, tempfile._name_sequence._rng = os.getpid(), random.Random(1)
 print("printed by an import")
-os.write(3, b"1")
+print("warned by an import", file=sys.stderr)
+os.write(1, b"written by an import")
 `
 
 func warmTestExecutor(t *testing.T, imports string) *Executor {
@@ -30,11 +32,6 @@ func warmTestExecutor(t *testing.T, imports string) *Executor {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not installed")
 	}
-	_, afterReady, ok := strings.Cut(warmPythonPrelude, "os.write(3, b\"1\")\n")
-	if !ok {
-		t.Fatal("the prelude no longer reports readiness on descriptor 3")
-	}
-	afterReady = strings.Replace(afterReady, ", _package, _expected", "", 1)
 	_, runBody, ok := strings.Cut(pythonWrapper, "outbound = None\n")
 	if !ok {
 		t.Fatal("the wrapper no longer starts its outbound section as expected")
@@ -46,7 +43,7 @@ func warmTestExecutor(t *testing.T, imports string) *Executor {
 		for i, arg := range args {
 			switch arg {
 			case warmPythonPrelude + pythonWrapper:
-				args[i] = imports + afterReady + head + "outbound = None\n" + runBody
+				args[i] = warmPythonQuiet + imports + warmPythonReceive + head + "outbound = None\n" + runBody
 			case pythonWrapper:
 				args[i] = head + "outbound = None\n" + runBody
 			}
