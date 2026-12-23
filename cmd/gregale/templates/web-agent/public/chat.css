@@ -1,0 +1,15 @@
+:root { color-scheme: light dark; --accent: #1f6feb; --line: #8884; --bubble: #8882; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 16px; margin: 0; }
+main { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bubble); align-self: flex-start; }
+.msg.user { background: var(--accent); color: #fff; align-self: flex-end; }
+.msg.error { background: none; border: 1px solid #d1242f; }
+#status { min-height: 1.5em; margin: 0; padding: 0 14px; opacity: .7; font-size: 13px; }
+form { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+textarea { flex: 1; resize: none; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: Field; color: FieldText; }
+button { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; background: none; color: inherit; cursor: pointer; }
+#send { background: var(--accent); color: #fff; border-color: transparent; }
+button:disabled { opacity: .5; cursor: default; }

@@ -440,6 +440,7 @@ func TestCmdInit_NextStepsFor(t *testing.T) {
 		{"cron-worker", []string{"--create-only", "cron-worker", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY", "UPSTASH_REDIS_REST_URL", "gregale env set", "cd <dest>"}},
 		{"webhook-receiver", []string{"WEBHOOK_SECRET", "openssl rand", "gregale env set", "cd <dest>"}},
 		{"ai-chat", []string{"--create-only", "ai-chat", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "gregale env set", "cd <dest>"}},
+		{"web-agent", []string{"--create-only", "AGENT_SECRET", "gregale add ai", "--daily-cost", "agent.js", "cd <dest>"}},
 		{"hello-node", []string{"cd <dest>", "gregale deploy"}}, // default branch
 	}
 	for _, c := range cases {
@@ -622,7 +623,7 @@ func TestCmdInit_List_GroupsByCategory(t *testing.T) {
 		"function":           {"function-node", "function-python", "function-go", "function-node24", "function-python313", "function-rust", "cron-example"},
 		"event-driven":       {"event-worker", "queue-worker"},
 		"stateless-contract": {"s3-uploader", "slack-bot", "rest-api-postgres", "cron-worker", "webhook-receiver", "secret-reload-node", "customer-platform"},
-		"ai":                 {"ai-chat"},
+		"ai":                 {"ai-chat", "web-agent"},
 		"mcp":                {"mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks", "web-watch"},
 	}
 	for cat, names := range wantPerCat {

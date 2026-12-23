@@ -1,0 +1,147 @@
+# ADR-20261223163000: Put an agent on any site or app
+
+- **Status:** accepted (owner decisions 2026-12-23); slice 1 built
+- **Date:** 2026-12-23
+- **Amends:** ADR-20261030125501 and ADR-20261027090010 on one point: owner
+  decision D2 ("Gregale supplies the platform around the loop, not the loop")
+  no longer covers this product
+- **Builds on:** ADR-991 and ADR-20261208115402 (AI gateway),
+  ADR-20261211080000 (durable agent loop in the SDK)
+- **Related:** ADR-20261222164500 (agents sold to customers) and
+  ADR-20261223120000 (agents as code), both on their own branches
+
+## Context
+
+A developer who wants an agent on their website today writes the server, the
+chat window, the conversation storage, visitor limits and a proxy that hides
+the model key. Hosted agents do not help: harness runs are background tasks,
+and both agent shapes are internal.
+
+The goal: one agent, one URL, usable from a website, a desktop or mobile app,
+or any HTTP client, live within minutes of having an idea.
+
+## Owner decisions (2026-12-23)
+
+1. **Gregale ships a default agent loop** for this product.
+2. **Trial model usage:** Gregale pays for a small, capped, one-time allowance
+   on one low-cost model, for verified accounts, under a platform-wide daily
+   cap. Afterwards the agent asks its developer for a key.
+3. **Web first.** The hosted chat page covers desktop and mobile through a
+   webview.
+4. **The AI gateway is the only path to a model.** Customers bring their key
+   first; models billed by Gregale come later.
+5. **The gateway opens to Free for agents only,** with low limits.
+
+## Decision
+
+### 1. An agent is an ordinary app
+
+The agent is a Gregale app built from a starter, `web-agent`. The loop, the
+chat page and the script tag are files in the developer's project.
+
+- It needs no new daemon, table, public listener or conversation store.
+- An idle agent parks, like any app, and costs nothing.
+- Deploys, rollbacks, previews, logs, custom domains, edge rules and billing
+  already work.
+- The developer can change any part, and can leave.
+
+This replaces the plan first discussed with the owner, which used stateless
+agents. Their inbox takes messages through a realtime consumer group and
+leaves the answer in Postgres, so a browser cannot receive tokens as the model
+writes them. A chat message is one short request that streams its own answer.
+Work that outlives a request can still use workflows or stateless agents.
+
+### 2. The conversation is held by the client, signed
+
+Each answer ends with a `state`: the conversation's text and its counters,
+under an HMAC with the app's `AGENT_SECRET`. The client sends it back with the
+next message.
+
+- Any instance can continue any conversation, and no database is needed.
+- A visitor cannot invent what the agent said earlier.
+- A visitor can replay an older state. That repeats a conversation they already
+  had, so a counter in the state is not a spend limit.
+- Only text is kept between messages. Tool results and thinking blocks are used
+  within one message. Tool results may hold data the visitor should not see,
+  and thinking blocks are refused when the prompt around them changes, which a
+  deploy can do in the middle of a conversation.
+
+### 3. Who may use it
+
+- **Sites.** The chat runs in a frame on the agent's own origin.
+  `frame-ancestors` lists the allowed sites and the browser enforces it. The
+  chat route sends no CORS headers and requires a JSON body, so a page on
+  another site cannot call it.
+- **Everything else** (scripts, desktop and mobile apps) cannot be verified by
+  origin. The limits below are what protects the developer there.
+- **A visitor is a network address,** hashed with the app's secret, IPv6 by
+  /64. A cookie would let a visitor start over by clearing it. The cost is that
+  people behind one address share limits.
+
+### 4. The AI gateway does the metering
+
+The app sets these headers itself. The browser never sees a key and cannot set
+the model or any header.
+
+| Agent | Gateway |
+|---|---|
+| Visitor | `X-Gregale-AI-User`: the per-user daily token cap |
+| One message with its tool calls | `X-Gregale-AI-Trace`: limits on calls, cost and repeated tool calls |
+| Agent and surface | `X-Gregale-AI-Tags` |
+| The whole agent | The integration's daily and monthly caps |
+
+- **One trace per message, never per conversation.** Trace limits do not reset,
+  so a long conversation would lock itself for good.
+- **Hard limits live in the gateway.** The app's own counters are in memory;
+  they start over when it parks and are separate in each instance.
+- **Refusals become chat.** The visitor reads "I've reached my limit", and the
+  cause goes to the app's log.
+- **The semantic cache stays off by default,** since it can serve an old answer
+  about live data.
+- **The prompt has one owner.** It is a file released with the app. Managed
+  prompts would add a second rollback for the same text.
+- **The default model needs a price in the catalog.** Under a cost cap the
+  gateway refuses a model without one. That is why the starter names
+  `claude-opus-5-5`: on 2026-12-23 the catalog has no price for
+  `claude-opus-5-6`. A test compares the two.
+
+### 5. Tools are read-only for anonymous visitors
+
+The starter's tools run on the server and take untrusted input. Tools that
+change something wait for slice 4, where they run in the visitor's own page
+with the visitor's own sign-in and confirmation.
+
+## Slices
+
+1. **The starter** (built): loop, chat page, script tag, limits, gateway
+   headers, docs.
+2. **One command.** `gregale agent create <name>` reserves the app, sets up the
+   gateway and its caps, creates the secret, deploys, and prints the URL and
+   the script tag. `gregale agent model` changes the provider or key.
+3. **Trial model.** A Gregale-paid integration with the caps of decision 2, and
+   the gateway on Free for agents. It needs its own amendment first for the
+   amount, the abuse checks and the provider's terms.
+4. **In-page tools and signed-in users.** `agent.tool(name, fn)` in the page, a
+   React component and hook, and a token from the site's backend that names the
+   user.
+5. **Gateway in previews,** so an agent in a pull request is capped too.
+6. **More places:** knowledge from a URL, Slack and Discord, native SDKs.
+
+## Consequences
+
+- Agents already created do not get later fixes to the starter by themselves.
+  Slice 2 needs an update path before it is announced.
+- Until slice 3, a developer needs a paid plan for the gateway and a provider
+  key. That is not yet the two-minute start this ADR aims for.
+- The starter supports Claude only. Other providers can follow through the
+  gateway's OpenAI-format routes.
+
+## Rejected alternatives
+
+- **A hosted, multi-tenant agent service with an ID in the script tag.** It
+  needs a public ingress, a conversation store and tenant isolation that apps
+  already have. It can come later behind the same script tag.
+- **Calling the gateway from the browser with a short-lived token.** The
+  visitor could then change the prompt and the model.
+- **A managed Postgres per agent.** It costs setup time and is not available on
+  Free.

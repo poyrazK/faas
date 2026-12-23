@@ -13,6 +13,42 @@ while it handles requests and parks it in between, so an idle agent costs
 nothing to keep deployed; model tokens are billed by the model provider per
 request.
 
+To add a chat to a website without writing the server, start from
+[Put an agent on your website](#put-an-agent-on-your-website).
+
+## Put an agent on your website
+
+The `web-agent` starter is a ready agent with a chat page, a script tag for
+your site and limits for anonymous visitors. It needs no database:
+
+```bash
+gregale init --template web-agent --path my-agent
+cd my-agent
+gregale deploy --create-only --name my-agent
+ANTHROPIC_API_KEY=sk-ant-... gregale add ai --app my-agent --provider anthropic
+(umask 077 && echo "AGENT_SECRET=$(openssl rand -hex 32)" > ../web-agent.secrets)
+gregale deploy --name my-agent --secrets-file ../web-agent.secrets --no-require-authn
+```
+
+Write its instructions in `agent.md`, put what it should know in `knowledge/`,
+and list your site in `allowed_origins` in `agent.json`. Then add one line to
+your pages, with your app's URL:
+
+```html
+<script src="https://<your-app-url>/agent.js" data-label="Ask us" defer></script>
+```
+
+For a desktop or mobile app, open the app's URL in a webview. The model key
+stays in the [AI gateway](ai-gateway.md), which needs a Hobby, Pro or Scale
+plan. Cap what the agent can spend, in total and per visitor, before you share
+it:
+
+```bash
+gregale ai policy <integration-id> --daily-cost 5 --user-daily-tokens 200000
+```
+
+The rest of this page covers an agent API you write yourself.
+
 ## Prepare the app
 
 - **A health path that never calls the model.** Health checks run often;

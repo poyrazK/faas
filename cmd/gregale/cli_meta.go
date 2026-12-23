@@ -565,6 +565,7 @@ var templateNames13 = []string{
 	"data-api-support-console",
 	"flags-node",
 	"web-watch",
+	"web-agent",
 }
 
 var rolloutRecoverFlags = []cliFlag{

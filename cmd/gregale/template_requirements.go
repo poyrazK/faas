@@ -33,6 +33,7 @@ var templateRequiredSecrets = map[string][]string{
 	"secret-reload-node":       {"DATABASE_URL"},
 	"customer-platform":        {"DATABASE_URL"},
 	"web-watch":                {"WATCH_TOKEN"},
+	"web-agent":                {"AGENT_SECRET"},
 	"cron-worker":              {"QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"},
 }
 
@@ -43,6 +44,7 @@ var templateRequiredSecrets = map[string][]string{
 // The handler checks the caller's secret or signature itself.
 var templatesPublicOnPurpose = map[string]bool{
 	"web-watch":             true,
+	"web-agent":             true,
 	"webhook-receiver":      true,
 	"slack-bot":             true,
 	"cron-worker":           true,
@@ -166,6 +168,9 @@ func templateShown(view capabilityView, name string) bool {
 func templateNeedsNote(name string) string {
 	if name == "web-watch" {
 		return "needs PostgreSQL, a cron and WATCH_TOKEN"
+	}
+	if name == "web-agent" {
+		return "needs ANTHROPIC_API_KEY and AGENT_SECRET"
 	}
 	if name == "ai-chat" {
 		return "needs OPENAI_API_KEY or ANTHROPIC_API_KEY"
