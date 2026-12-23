@@ -70,18 +70,24 @@ type GithubWebhookSecretRow struct {
 	Secret         GithubWebhookSecret
 }
 
-// Outbound credential envelope kinds: the integration's primary credential,
-// the extra keys of its pool (ADR-991), and the key of a supplier of
-// Gregale's own models (ADR-20261223123851).
+// Outbound credential envelope kinds: the integration's primary credential
+// and the extra keys of its pool (ADR-991), and a seller's OAuth client
+// secrets, its tenants' tokens and their sign-ins in progress
+// (ADR-20261027090017), and the key of a supplier of Gregale's own models
+// (ADR-20261223123851).
 const (
-	OutboundSealedCredentialPrimary  = "primary"
-	OutboundSealedCredentialPoolKey  = "pool"
-	OutboundSealedCredentialSupplier = "supplier"
+	OutboundSealedCredentialPrimary         = "primary"
+	OutboundSealedCredentialPoolKey         = "pool"
+	OutboundSealedCredentialTenantClient    = "tenant_client"
+	OutboundSealedCredentialTenantTokens    = "tenant_tokens"
+	OutboundSealedCredentialTenantExchanges = "tenant_exchange"
+	OutboundSealedCredentialTenantRevoked   = "tenant_revoked"
+	OutboundSealedCredentialSupplier        = "supplier"
 )
 
 // OutboundSealedCredential is one sealed outbound provider credential,
 // listed for a seal-domain re-seal. ID is the integration ID for a primary
-// credential, the key ID for a pool key and the supplier ID for a supplier's.
+// credential, the key ID for a pool key, and otherwise the row's own ID.
 type OutboundSealedCredential struct {
 	Kind   string
 	ID     string
@@ -105,6 +111,17 @@ func (s *PgStore) ListOutboundSealedCredentials(ctx context.Context, afterKind, 
 			SELECT 'supplier', id::text, authorization_sealed
 			  FROM ai_model_suppliers
 			 WHERE authorization_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_client', id::text, client_secret_sealed
+			  FROM tenant_oauth_clients WHERE client_secret_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_tokens', id::text, tokens_sealed
+			  FROM tenant_connections WHERE tokens_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_exchange', connection_id::text, exchange_sealed
+			  FROM tenant_connection_attempts WHERE exchange_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_revoked', id::text, tokens_sealed FROM tenant_connection_revocations
 		) credential
 		 WHERE (kind, id) > ($1, $2)
 		 ORDER BY kind, id
@@ -147,6 +164,18 @@ func (s *PgStore) ResealOutboundCredential(ctx context.Context, c OutboundSealed
 	case OutboundSealedCredentialSupplier:
 		query = `UPDATE ai_model_suppliers SET authorization_sealed = $3
 		          WHERE id = $1::uuid AND authorization_sealed = $2`
+	case OutboundSealedCredentialTenantClient:
+		query = `UPDATE tenant_oauth_clients SET client_secret_sealed = $3
+		          WHERE id = $1::uuid AND client_secret_sealed = $2`
+	case OutboundSealedCredentialTenantTokens:
+		query = `UPDATE tenant_connections SET tokens_sealed = $3
+		          WHERE id = $1::uuid AND tokens_sealed = $2`
+	case OutboundSealedCredentialTenantExchanges:
+		query = `UPDATE tenant_connection_attempts SET exchange_sealed = $3
+		          WHERE connection_id = $1::uuid AND exchange_sealed = $2`
+	case OutboundSealedCredentialTenantRevoked:
+		query = `UPDATE tenant_connection_revocations SET tokens_sealed = $3
+		          WHERE id = $1::uuid AND tokens_sealed = $2`
 	default:
 		return false, fmt.Errorf("state: reseal outbound credential: unknown kind %q", c.Kind)
 	}
