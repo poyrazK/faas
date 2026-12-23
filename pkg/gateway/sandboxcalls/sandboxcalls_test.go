@@ -144,7 +144,7 @@ func TestAppCallChecksEveryRequest(t *testing.T) {
 		t.Fatalf("first request: %d", res.StatusCode)
 	}
 	allowed = false
-	if res, _ := get(t, c, ""); res.StatusCode != http.StatusForbidden {
+	if res, _ := get(t, c, ""); res.StatusCode != http.StatusForbidden { //nolint:bodyclose // get reads and closes it
 		t.Fatalf("second request: %d", res.StatusCode)
 	}
 }

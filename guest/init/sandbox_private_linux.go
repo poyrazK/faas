@@ -275,7 +275,7 @@ func steerPrivateNet(ln *net.TCPListener) error {
 	}
 	defer func() { _ = unix.Close(netns) }()
 	link := bpfLinkCreate{ProgFD: uint32(progFD), TargetFD: uint32(netns), AttachType: unix.BPF_SK_LOOKUP} //nolint:gosec // G115: descriptors
-	if _, err := bpfCall(unix.BPF_LINK_CREATE, unsafe.Pointer(&link), unsafe.Sizeof(link)); err != nil {
+	if _, err := bpfCall(unix.BPF_LINK_CREATE, unsafe.Pointer(&link), unsafe.Sizeof(link)); err != nil { //nolint:gosec // G103: bpf(2) takes the attribute by pointer
 		return fmt.Errorf("attach: %w", err)
 	}
 	return nil
