@@ -153,7 +153,7 @@ func TestDevRunImageAnswers(t *testing.T) {
 		"building":   {state: agentstore.ImageBuilding, status: http.StatusConflict, code: api.CodeAgentImageBuilding},
 		"failed":     {state: agentstore.ImageFailed, status: http.StatusUnprocessableEntity, code: api.CodeAgentImageFailed},
 		"missing":    {state: agentstore.ImageMissing, status: http.StatusUnprocessableEntity, code: api.CodeAgentImageMissing},
-		"bad source": {state: agentstore.ImageMissing, source: "nope", status: http.StatusUnprocessableEntity},
+		"bad source": {state: agentstore.ImageMissing, source: "nope", status: http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &fakeImageStore{images: map[string]agentstore.Image{digest: {AppID: "app-1", State: tc.state, Error: "exit 1"}}}
