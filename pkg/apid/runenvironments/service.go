@@ -52,7 +52,7 @@ func (s Service) Create(ctx context.Context, a Access, r api.CreateExecutionEnvi
 
 func systemPackageLimits(pins []string) *api.Problem {
 	problem := func(detail string) *api.Problem {
-		return api.NewProblem(http.StatusUnprocessableEntity, "execution_environment_recipe_invalid", "Invalid dependency recipe", detail).WithDocs("https://gregale.dev/docs/executions#system-package-environments")
+		return api.NewProblem(http.StatusUnprocessableEntity, "execution_environment_recipe_invalid", "Invalid dependency recipe", detail).WithDocs("https://gregale.dev/docs/run-extensions#system-package-environments")
 	}
 	if len(pins) > api.ExecutionEnvironmentMaxSystemPackages {
 		return problem("too many system package pins").WithLimit(api.ExecutionEnvironmentMaxSystemPackages, int64(len(pins)))
@@ -104,7 +104,7 @@ func Problem(err error) *api.Problem {
 	}
 	var quota *state.ExecutionEnvironmentQuotaError
 	if errors.As(err, &quota) {
-		return api.NewProblem(http.StatusTooManyRequests, "execution_environment_quota", "Run environment quota exceeded", "retire an environment and wait for physical deletion before building another").WithLimit(int64(quota.Limit), int64(quota.Observed)).WithDocs("https://gregale.dev/docs/executions#dependency-environments")
+		return api.NewProblem(http.StatusTooManyRequests, "execution_environment_quota", "Run environment quota exceeded", "retire an environment and wait for physical deletion before building another").WithLimit(int64(quota.Limit), int64(quota.Observed)).WithDocs("https://gregale.dev/docs/run-extensions#dependency-environments")
 	}
 	return api.ErrCapacity("Run environment service unavailable")
 }
