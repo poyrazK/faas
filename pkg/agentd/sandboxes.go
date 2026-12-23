@@ -49,6 +49,9 @@ type SandboxStore interface {
 	RenewSandbox(ctx context.Context, id, token string, ttl time.Duration, lastActivity time.Time) (agentstore.SandboxLease, error)
 	SetSandboxFrozen(ctx context.Context, id, token string, frozen bool) error
 	RequeueSandbox(ctx context.Context, id, token string) error
+	// SandboxPrivateDomains are the names a session may call
+	// (ADR-20261223130000 §2).
+	SandboxPrivateDomains(ctx context.Context, id string) ([]string, error)
 	FinishSandbox(ctx context.Context, id, token, state, code, message string) error
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
