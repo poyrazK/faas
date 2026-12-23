@@ -1526,6 +1526,11 @@ type MemStore struct {
 	// platformTenantPlanChanges logs tenants' own plan changes
 	// (ADR-20261219084814).
 	platformTenantPlanChanges []PlatformTenantPlanChange
+	// platformTenantFeatures, their routes (by ID) and customers' grants
+	// back plan features (ADR-20261221215854).
+	platformTenantFeatures      map[platformTenantFeatureKey]PlatformTenantFeature
+	platformTenantFeatureRoutes map[string]PlatformTenantFeatureRoute
+	platformTenantFeatureGrants map[platformTenantFeatureKey]PlatformTenantFeatureGrant
 	// platformTenantHealth (by tenant) and platformTenantHealthDays keep
 	// tenants' health scores (ADR-20261220191127).
 	platformTenantHealth     map[string]PlatformTenantHealth
@@ -8834,6 +8839,7 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 		m.holdSlugLocked(purged.Slug, purged.AccountID)
 	}
 	delete(m.apps, id)
+	m.purgeFeatureRoutesLocked(func(r PlatformTenantFeatureRoute) bool { return r.AppID == id })
 	delete(m.applicationStandardEnrollments, id)
 	m.eraseStandardAppExceptionsLocked(id)
 	m.deleteStandardMaterializationControlsLocked(id)
@@ -25777,6 +25783,7 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 			delete(m.platformTenantConsumerPolicies, tid)
 		}
 	}
+	m.purgeAccountFeaturesLocked(id)
 	for surfaceID, tenantID := range m.platformTenantBySurface {
 		if _, exists := m.platformTenants[tenantID]; !exists {
 			delete(m.platformTenantBySurface, surfaceID)

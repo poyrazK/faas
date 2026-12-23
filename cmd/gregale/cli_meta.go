@@ -4955,6 +4955,7 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
 				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
+				{Name: "features", Short: "feature keys the plan includes, comma-separated; none includes nothing, any does not restrict features. Applies to customers on the plan at once", Value: "KEYS|none|any"},
 			}, Examples: []string{"gregale api tenant plan create --name growth --currency EUR --price-millicents 20 --weight \"POST /generate=5\" --max-requests-per-minute 600 --max-requests-per-day 100000"}},
 			{Name: "plan-update", Short: "Change a tenant plan; omitted flags keep their value", Notes: []string{"Tenants get price and budget changes when the plan is assigned again; AI daily limits apply to them at once."}, Flags: []cliFlag{
 				{Name: "plan", Short: "plan to change", Value: "NAME", Req: true},
@@ -4975,12 +4976,44 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
 				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
+				{Name: "features", Short: "feature keys the plan includes, comma-separated; none includes nothing, any does not restrict features. Applies to customers on the plan at once", Value: "KEYS|none|any"},
 			}},
 			{Name: "set-plan", Short: "Move a tenant onto a plan", Notes: []string{"Its rate card applies from the next minute, with free cards for its other priced units and its request budget at once."}, Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "plan", Short: "tenant plan name", Value: "NAME", Req: true},
 			}},
 			{Name: "plan-history", Short: "List a tenant's plan assignments, newest first", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "features", Short: "List the features tenant plans can include, and the plans that do"},
+			{Name: "feature-create", Short: "Add a named feature that tenant plans can include", Flags: []cliFlag{
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "name", Short: "display name", Value: "TEXT", Req: true},
+			}, Examples: []string{"gregale api tenant feature create --feature exports --name \"CSV exports\""}},
+			{Name: "feature-rename", Short: "Change a feature's display name", Notes: []string{"The key never changes."}, Flags: []cliFlag{
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "name", Short: "display name", Value: "TEXT", Req: true},
+			}},
+			{Name: "feature-delete", Short: "Delete a feature that no plan or route uses, and its grants", Flags: []cliFlag{{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true}}},
+			{Name: "feature-routes", Short: "List the paths of an app that need a feature", Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}}},
+			{Name: "feature-route-create", Short: "Make an app's requests on a path need a feature", Notes: []string{"Customers without a plan, or on a plan without a feature list, have every feature; the command names those plans."}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "path", Short: "path glob; a trailing /** covers everything below", Value: "GLOB", Req: true},
+				{Name: "method", Short: "HTTP method (default every method)", Value: "METHOD"},
+			}, Examples: []string{"gregale api tenant route create --app my-api --path '/exports/**' --feature exports"}},
+			{Name: "feature-route-delete", Short: "Stop a path of an app needing a feature", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "route-id", Short: "feature route UUID", Value: "UUID", Req: true},
+			}},
+			{Name: "feature-show", Short: "Show which features a tenant has now, and why", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "feature-grant", Short: "Give a tenant a feature outside its plan", Notes: []string{"The grant outlives plan changes."}, Flags: []cliFlag{
+				platformTenantIDFlag,
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "expires", Short: "when the grant ends (default never)", Value: "RFC3339"},
+			}, Examples: []string{"gregale api tenant feature grant --id TENANT_ID --feature exports --expires 2027-01-31T00:00:00Z"}},
+			{Name: "feature-revoke", Short: "Remove a tenant's grant of a feature", Flags: []cliFlag{
+				platformTenantIDFlag,
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+			}},
 			{Name: "upgrade-link", Short: "Mint a 24-hour link to the tenant's hosted plan page", Notes: []string{"Whoever holds the link picks among the plans you ranked with --self-serve-rank; upgrades apply at once, downgrades next UTC month."}, Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial", Short: "Show a tenant's free trial", Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial-set", Short: "Start a tenant's free trial, or move the end of a running one", Notes: []string{"A trial starts at the next minute; each tenant gets one."}, Flags: []cliFlag{

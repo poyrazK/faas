@@ -68962,6 +68962,53 @@ COMMENT ON TABLE public.platform_tenant_credit_grants IS 'Prepaid credit granted
 
 
 --
+-- Name: platform_tenant_feature_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_feature_grants (
+    tenant_id uuid NOT NULL,
+    feature_key text NOT NULL,
+    account_id uuid NOT NULL,
+    granted_by text NOT NULL,
+    expires_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_feature_grants_by_chk CHECK (((char_length(granted_by) >= 1) AND (char_length(granted_by) <= 200)))
+);
+
+
+--
+-- Name: platform_tenant_feature_routes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_feature_routes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    method text DEFAULT ''::text NOT NULL,
+    path text NOT NULL,
+    feature_key text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_feature_routes_method_chk CHECK ((method = ANY (ARRAY[''::text, 'GET'::text, 'HEAD'::text, 'POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text, 'OPTIONS'::text]))),
+    CONSTRAINT platform_tenant_feature_routes_path_chk CHECK (((path ~~ '/%'::text) AND (char_length(path) <= 1024)))
+);
+
+
+--
+-- Name: platform_tenant_features; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_features (
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    name text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_features_key_chk CHECK ((key ~ '^[a-z0-9][a-z0-9_-]{0,39}$'::text)),
+    CONSTRAINT platform_tenant_features_name_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 80)))
+);
+
+
+--
 -- Name: platform_tenant_health; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -69151,9 +69198,11 @@ CREATE TABLE public.platform_tenant_plans (
     ai_customer_daily_cost_limit_millicents bigint,
     ai_markup_basis_points bigint,
     self_serve_rank integer,
+    features text[],
     CONSTRAINT platform_tenant_plans_ai_chk CHECK ((((ai_customer_daily_token_limit IS NULL) OR ((ai_customer_daily_token_limit >= 1) AND (ai_customer_daily_token_limit <= '100000000000'::bigint))) AND ((ai_customer_daily_cost_limit_millicents IS NULL) OR ((ai_customer_daily_cost_limit_millicents >= 1) AND (ai_customer_daily_cost_limit_millicents <= '1000000000000'::bigint))) AND ((ai_markup_basis_points IS NULL) OR ((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))))),
     CONSTRAINT platform_tenant_plans_budget_chk CHECK ((((max_requests_per_minute IS NULL) = (max_requests_per_day IS NULL)) AND ((max_requests_per_minute IS NULL) OR ((max_requests_per_minute >= 0) AND (max_requests_per_day >= 0))))),
     CONSTRAINT platform_tenant_plans_currency_chk CHECK ((currency ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT platform_tenant_plans_features_chk CHECK (((features IS NULL) OR (cardinality(features) <= 50))),
     CONSTRAINT platform_tenant_plans_monthly_fees_chk CHECK (((base_fee_millicents_per_month >= 0) AND (minimum_millicents_per_month >= 0))),
     CONSTRAINT platform_tenant_plans_name_chk CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT platform_tenant_plans_price_chk CHECK (((price_millicents_per_unit >= 0) AND (included_units_per_month >= 0))),
@@ -96606,6 +96655,38 @@ ALTER TABLE ONLY public.platform_tenant_credit_grants
 
 
 --
+-- Name: platform_tenant_feature_grants platform_tenant_feature_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_grants
+    ADD CONSTRAINT platform_tenant_feature_grants_pkey PRIMARY KEY (tenant_id, feature_key);
+
+
+--
+-- Name: platform_tenant_feature_routes platform_tenant_feature_routes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_routes
+    ADD CONSTRAINT platform_tenant_feature_routes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_tenant_feature_routes platform_tenant_feature_routes_uniq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_routes
+    ADD CONSTRAINT platform_tenant_feature_routes_uniq UNIQUE (app_id, method, path, feature_key);
+
+
+--
+-- Name: platform_tenant_features platform_tenant_features_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_features
+    ADD CONSTRAINT platform_tenant_features_pkey PRIMARY KEY (account_id, key);
+
+
+--
 -- Name: platform_tenant_health_days platform_tenant_health_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -114139,6 +114220,20 @@ CREATE INDEX platform_tenant_credit_applications_statement_idx ON public.platfor
 --
 
 CREATE INDEX platform_tenant_credit_grants_tenant_idx ON public.platform_tenant_credit_grants USING btree (platform_tenant_id, currency, created_at);
+
+
+--
+-- Name: platform_tenant_feature_grants_feature_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_feature_grants_feature_idx ON public.platform_tenant_feature_grants USING btree (account_id, feature_key);
+
+
+--
+-- Name: platform_tenant_feature_routes_feature_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_feature_routes_feature_idx ON public.platform_tenant_feature_routes USING btree (account_id, feature_key);
 
 
 --
@@ -143447,6 +143542,54 @@ ALTER TABLE ONLY public.platform_tenant_credit_grants
 
 ALTER TABLE ONLY public.platform_tenant_credit_grants
     ADD CONSTRAINT platform_tenant_credit_grants_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_feature_grants platform_tenant_feature_grants_feature_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_grants
+    ADD CONSTRAINT platform_tenant_feature_grants_feature_fkey FOREIGN KEY (account_id, feature_key) REFERENCES public.platform_tenant_features(account_id, key) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_feature_grants platform_tenant_feature_grants_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_grants
+    ADD CONSTRAINT platform_tenant_feature_grants_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_feature_routes platform_tenant_feature_routes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_routes
+    ADD CONSTRAINT platform_tenant_feature_routes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_feature_routes platform_tenant_feature_routes_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_routes
+    ADD CONSTRAINT platform_tenant_feature_routes_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_feature_routes platform_tenant_feature_routes_feature_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_feature_routes
+    ADD CONSTRAINT platform_tenant_feature_routes_feature_fkey FOREIGN KEY (account_id, feature_key) REFERENCES public.platform_tenant_features(account_id, key);
+
+
+--
+-- Name: platform_tenant_features platform_tenant_features_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_features
+    ADD CONSTRAINT platform_tenant_features_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

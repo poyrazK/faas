@@ -16382,6 +16382,33 @@ type PlatformTenantCreditGrant struct {
 	CreatedAt           pgtype.Timestamptz
 }
 
+type PlatformTenantFeature struct {
+	AccountID pgtype.UUID
+	Key       string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type PlatformTenantFeatureGrant struct {
+	TenantID   pgtype.UUID
+	FeatureKey string
+	AccountID  pgtype.UUID
+	GrantedBy  string
+	ExpiresAt  pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+}
+
+type PlatformTenantFeatureRoute struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	AppID      pgtype.UUID
+	Method     string
+	Path       string
+	FeatureKey string
+	CreatedAt  pgtype.Timestamptz
+}
+
 type PlatformTenantHealth struct {
 	TenantID      pgtype.UUID
 	AccountID     pgtype.UUID
@@ -16467,6 +16494,7 @@ type PlatformTenantPlan struct {
 	AiCustomerDailyCostLimitMillicents pgtype.Int8
 	AiMarkupBasisPoints                pgtype.Int8
 	SelfServeRank                      pgtype.Int4
+	Features                           []string
 }
 
 type PlatformTenantPlanAssignment struct {

@@ -228,7 +228,7 @@ RULES = [
     # --- account, billing, identity
     (r"api-monetization|monetization-funnel|consumer-billing|consumer-plan|consumer-signup|rate-card|billing-run|consumer-overdue|consumer-credit|consumer-meter|consumer-route-usage|api-consumer-(billing|credit|meter|plan|rate|route|signup|overdue)|lagoinvoice|automatic-tax|billing-connection", "API monetization"),
     (r"consumers?|consumer-keys|api-consumer|end-user", "API consumers"),
-    (r"platform-tenant", "Platform tenants"),
+    (r"platform-tenant|^tenant-features$", "Platform tenants"),
     (r"tenant-surface|tenant-hostname|wildcard", "Tenant surfaces"),
     (r"financial-budget|budget|financial", "Budgets:"),
     (r"billing|invoice|plan$|^plan|pricing|upgrade|overage|usage|meter|paddle|stripe|polar|credit|price|included-gb|subscription|dunning|payment|cost", "Plans, usage, invoices"),

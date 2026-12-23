@@ -183,10 +183,17 @@ export type Problem = {
   checkout_url?: string;
   /**
    * On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-   * where the consumer moves to another plan.
+   * where the consumer moves to another plan. On a platform tenant's
+   * request budget or missing feature refusal, the tenant's plan page.
    *
    */
   upgrade_url?: string;
+  /**
+   * On a `tenant_feature_not_included` 403, the key of the plan
+   * feature the platform tenant lacks.
+   *
+   */
+  feature?: string;
   billing_portal_url?: string;
   /**
    * Legacy Paddle-hosted checkout URL on a `payment_required`
