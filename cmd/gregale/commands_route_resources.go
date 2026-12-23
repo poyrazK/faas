@@ -237,7 +237,11 @@ func renderRouteSplits(w io.Writer, slug string, splits []api.RouteSplitResponse
 		if note == "" {
 			note = s.Warning
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Route, s.TargetSlug, s.Kind, s.Phase, note)
+		phase := s.Phase
+		if s.UndoRequestedAt != "" {
+			phase = "undoing"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Route, s.TargetSlug, s.Kind, phase, note)
 	}
 	_ = tw.Flush()
 }
@@ -257,6 +261,12 @@ func appRouteSplitUndo(client *api.Client, slug, id string) int {
 		if out.Error != "" {
 			_, _ = fmt.Fprintf(osStdout, "  %s\n", out.Error)
 		}
+		return 0
+	}
+	if out.UndoRequestedAt != "" {
+		_, _ = fmt.Fprintf(osStdout, "Undoing split %s: %s keeps serving %s until %s runs at %d MB again, then the route moves back and %s is deleted.\n",
+			out.ID, out.TargetSlug, out.Route, slug, out.PreviousRAMMB, out.TargetSlug)
+		_, _ = fmt.Fprintf(osStdout, "Follow it: gregale app scale %s --split-status\n", slug)
 		return 0
 	}
 	_, _ = fmt.Fprintf(osStdout, "Split %s is %s: %s serves %s again", out.ID, out.Phase, slug, out.Route)
