@@ -27526,6 +27526,26 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/platform-tenant-self/features:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantSelfFeatures
+      summary: Read which features this tenant has now.
+      description: |
+        Requires a tenant-bound access token with platform_tenant:plan:read.
+        Lists the features the tenant has, and those that a plan it may pick
+        would add with `allowed: false`. Other features of the provider are
+        left out.
+      responses:
+        '200':
+          description: The tenant's features.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfFeaturesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/platform-tenant-self/health:
     get:
       tags: [platform-tenants]
@@ -131681,6 +131701,25 @@ components:
         request_budget: { $ref: '#/components/schemas/PlatformTenantPlanBudget' }
         ai_customer_daily_token_limit: { type: integer, format: int64 }
         ai_customer_daily_cost_limit_millicents: { type: integer, format: int64 }
+        features: { type: [array, 'null'], items: { $ref: '#/components/schemas/PlatformTenantSelfPlanFeature' }, description: "What the plan includes; null when it includes everything." }
+
+    PlatformTenantSelfPlanFeature:
+      description: "A feature a plan includes."
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string }
+        name: { type: string, description: "The provider's display name." }
+
+    PlatformTenantSelfFeaturesResponse:
+      description: "What the calling tenant has now."
+      type: object
+      required: [tenant_id, restricted, features]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        restricted: { type: boolean, description: "False when the tenant has every feature." }
+        features: { type: array, items: { $ref: '#/components/schemas/PlatformTenantFeatureAccess' } }
+        next_change_at: { type: string, format: date-time, description: "When this answer may next change: a new plan starts or a granted feature ends." }
 
     PlatformTenantSelfPlanChange:
       description: "A tenant's plan change: an upgrade applies from the next minute, a downgrade from the next UTC month, and a cancel drops a pending downgrade."

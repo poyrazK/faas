@@ -24,7 +24,7 @@ type aiStudyTask struct{ id, trace, route, event string }
 
 // TestAITaskStudies is a customer's task-outcome study journey (ADR
 // 20261217151500, dark behind ai_gateway_task_outcomes): an app gets two
-// routes over AI integrations on the run's shared probe, the account opens a
+// routes over AI integrations on its own OpenAI stand-in, the account opens a
 // study that compares them, starts tasks until one lands in each arm, makes
 // each task's AI call on its assigned route with the trace the study issued
 // (from the test process, through the gateway's public host, as the app),
@@ -110,7 +110,7 @@ func (j *aiTaskStudiesJourney) createStudy(t *testing.T) {
 // unboundRouteRefused opens a study on a route whose integration the app is
 // not bound to: a study only compares routes the app may call.
 func (j *aiTaskStudiesJourney) unboundRouteRefused(t *testing.T) {
-	other := &aiStack{tg: j.tg, key: j.stack.key}
+	other := &aiStack{tg: j.tg, key: j.stack.key, provider: j.stack.provider}
 	t.Cleanup(func() { other.cleanup(t) })
 	stray := other.route(t, "tsk-x", other.integration(t, "tsk-x"))
 	refused(t, j.tg, j.create(t, j.control, stray), "validation_failed", "a study on a route the app is not bound to")
