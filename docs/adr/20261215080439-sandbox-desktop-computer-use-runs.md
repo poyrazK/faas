@@ -464,3 +464,32 @@ account has runs exactly when it has `agents` and apid's
 `FAAS_SANDBOX_DESKTOP_RUNS` is on: accounts that use runs today keep them. The
 flag withdraws runs from one account, or from all, without touching the rest
 of `agents`. Amendment 3's open checks on OpenAI integrations stay open.
+
+## Amendment 5 (2026-12-23): a wait is a step of the group
+
+On production (rc.420) `claude-sonnet-5-5` put a `wait` between its actions
+unprompted: click, wait, type, wait, screenshot. Amendment 1 lets a `wait` end
+the chain, so that turn ran as three actions instead of one.
+
+1. **The step.** A `wait` after a chain's first action joins the
+   `desktop_steps` action as a `desktop_wait` step with `wait_ms`, clamped as
+   §4 clamps a `wait`. The step runs no command: vmmd pauses for the full
+   time. The settle wait between steps does not replace it, because a program
+   may show its window after the screen was already quiet. As the last step it
+   comes before the action's screenshot, so a turn ending in click, wait now
+   answers with the screen after the wait (amendment 1 §2).
+2. **What stays alone.** A `wait` with no action before it in the chain, and
+   one with neither a step nor a `screenshot` or `zoom` nor the turn's end
+   after it, is paused by agentd as before.
+3. **Bounds.** A wait counts toward `SandboxDesktopActionStepsMax`, and an
+   action's waits pause at most `SandboxDesktopStepsWaitMaxMS` (30 s)
+   together, within `SandboxDesktopStepsTimeoutSec`; past either the chain is
+   cut there.
+4. **Not an agent's step.** `desktop_wait` is no action kind and not one of
+   `SandboxDesktopStepKinds`: `gregale_desktop` and the MCP act tool do not
+   offer it.
+5. **Rollout.** The relay needs no change: the kind passes through schedd and
+   the pause travels in the step's `settle_ms`. A vmmd from before refuses the
+   kind, and with it the whole action, so agentd's
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS` is off by default and goes on
+   after every agent-run node has the release.

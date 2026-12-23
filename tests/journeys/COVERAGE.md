@@ -51,6 +51,17 @@ preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
 approval expiry and deadline credit; a run on a GitHub issue; the presets'
 default policy.
 
+Agent connections (internal `agents` capability, ADR-20261027090017) have
+`TestAgentConnections` (full tier; skips while `agents` is hidden for the
+account or `FAAS_OUTBOUND_AGENT_CONNECTIONS` is off). The seller's own MCP
+server is an app of the suite: `run_calls_the_server` (only listed tools are
+offered, the server learns the tenant and run, the run never sees the
+credential), `write_waits_for_approval` (approved once, denied once, one
+refund at the server), `sign_in_page` (the CLI makes a link, the page names
+seller and customer, revoking ends the link) and `run_without_a_connection`.
+Not covered: a sign-in at a real provider, and so its tokens, refresh and
+revocation; the connection webhooks.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
@@ -464,6 +475,20 @@ browser recordings get` shows it, and `DELETE …/recording` removes it (then
 `browser_recording_not_found`). Where recordings are off or the plan has
 none, it skips.
 
+`TestSandboxDesktopRuns` (full tier, ADR-20261215080439) gives a desktop
+session goals with `gregale sandbox desktop run`. The model is the shared
+probe's Anthropic stand-in playing scripted turns, so it needs no provider key.
+`run_answers` types in a terminal and checks what the commands wrote, the
+screens the model got back and the usage; `trace_and_grouping` that a turn's
+actions ran as one, that its screenshot downloads as a JPEG and that nothing
+after a failed call ran; `schema_answer_retried` that an answer off the schema
+is asked for once more; `one_active_run_and_cancel` the refused second run
+(`sandbox_desktop_run_active`) and a cancel that sticks; `step_limit`
+(`sandbox_desktop_run_step_limit`), `unknown_integration_refused` and `list` the
+rest. `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
+skips where desktops or runs are not offered. It does not cover asking a person
+for help, OpenAI's computer tool or the account's active-run cap.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
@@ -513,6 +538,15 @@ file through `outputs.marker` and checks `template` and `template_build_id`,
 then deletes the template). It skips where jobs, steps, queueing, job secrets,
 pipelines or job templates are not offered (`sandbox_unsupported`).
 `free-plan-journeys` runs it daily on the Hobby fixture and requires every step
+to pass.
+
+`TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
+what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
+a command and closes), `paid_features_refused` (persistent, browser, Docker,
+`web` network and template sessions each get 403 `agent_limit` naming the limit)
+and `jobs_refused` (a sandbox job from a local directory or a repository gets
+`sandbox_unsupported` with a plans link, because Free stores no job source).
+`free-plan-journeys` runs it daily on the Free fixture and requires every step
 to pass.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.

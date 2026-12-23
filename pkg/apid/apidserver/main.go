@@ -1985,6 +1985,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+	if srv.agentAPI.ConnectionsEnabled {
+		srv.configureTenantConnections(deps.pool)
+	}
 	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
 	if err != nil {
 		return fmt.Errorf("apid agents: %w", err)

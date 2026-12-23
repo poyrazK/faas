@@ -1255,6 +1255,36 @@ func (q *Queries) AgentCallbacksRevokedAt(ctx context.Context, db DBTX, arg Agen
 	return revoked_at, err
 }
 
+const agentConnectionIntegration = `-- name: AgentConnectionIntegration :one
+SELECT i.allowed_methods, i.allowed_path_prefixes
+ FROM outbound_integrations i
+ JOIN accounts a ON a.id=i.account_id AND a.status NOT IN ('suspended','deleted_pending')
+ JOIN outbound_integration_credentials c ON c.integration_id=i.id AND c.account_id=i.account_id
+ WHERE i.id=$1::text::uuid AND i.account_id=$2::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
+`
+
+type AgentConnectionIntegrationParams struct {
+	ID        string
+	AccountID string
+}
+
+type AgentConnectionIntegrationRow struct {
+	AllowedMethods      []string
+	AllowedPathPrefixes []string
+}
+
+// An integration that can serve a version's connection to the seller's own
+// MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+// not an AI one, and with a sealed credential.
+func (q *Queries) AgentConnectionIntegration(ctx context.Context, db DBTX, arg AgentConnectionIntegrationParams) (AgentConnectionIntegrationRow, error) {
+	row := db.QueryRow(ctx, agentConnectionIntegration, arg.ID, arg.AccountID)
+	var i AgentConnectionIntegrationRow
+	err := row.Scan(&i.AllowedMethods, &i.AllowedPathPrefixes)
+	return i, err
+}
+
 const agentCrossAccountRoute = `-- name: AgentCrossAccountRoute :one
 SELECT s.id AS sender_id, s.slug AS sender_app, s.org_id, a.id AS recipient_id, a.account_id AS recipient_account,
  e.id AS recipient_endpoint, l.id AS listing_id, l.skills, l.max_concurrent, l.manual_accept,
