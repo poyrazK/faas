@@ -68,9 +68,12 @@ after section 3 passes.
    account both must read `false`. Before section 2 (or on an account without
    the flags) the same step passes with both hidden, and the other three
    skip.
-2. By hand once: create a session with a volume, write a file, pause it,
-   checkpoint it, create a second session from the checkpoint, read the file
-   back, then delete both sessions, the checkpoint and the volume.
+2. By hand once: write a file from a persistent session that writes a
+   volume, wait a few seconds, pause it, and read the file from a second,
+   read-only session. Delete the writer. Pause, resume and checkpoint a
+   persistent reader (a writer cannot be checkpointed), start a session from
+   the checkpoint and read the file back. Then delete the sessions, the
+   checkpoint and the volume.
 3. Watch agentd for a day:
    - `sandbox_sessions_volume_behind` stays 0
      ([FaasSandboxSessionsVolumeBehind](FaasSandboxSessionsVolumeBehind.md));
