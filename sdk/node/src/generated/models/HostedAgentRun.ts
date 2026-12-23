@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
+import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
 /**
  * A run of a hosted agent.
  */
@@ -34,5 +35,6 @@ export type HostedAgentRun = {
   cancel_requested_at?: string;
   finished_at?: string;
   outcome?: HostedAgentOutcome;
+  usage?: HostedAgentRunUsage;
 };
 
