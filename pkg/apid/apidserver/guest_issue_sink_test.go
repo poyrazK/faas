@@ -2,7 +2,7 @@
 
 package apidserver
 
-// adr: 20261223170000 — captured events are recorded like SDK events, and
+// adr: 20261223211542 — captured events are recorded like SDK events, and
 // only while the setting, plan and flag all allow it.
 
 import (

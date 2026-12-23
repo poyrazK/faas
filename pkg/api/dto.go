@@ -620,7 +620,7 @@ type CreateAppRequest struct {
 	Pause string `json:"pause,omitempty"`
 	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
 	// for new deployments. Omitted, new apps on a plan with Issues get auto
-	// while the feature is released (ADR-20261223170000).
+	// while the feature is released (ADR-20261223211542).
 	IssueCapture     string           `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
@@ -1161,7 +1161,7 @@ type UpdateAppRequest struct {
 	// Pause replaces the declared pause value; "" restores the default.
 	Pause *string `json:"pause,omitempty"`
 	// IssueCapture replaces the automatic issue capture setting: "auto" or
-	// "off" (ADR-20261223170000). It applies from the next deployment;
+	// "off" (ADR-20261223211542). It applies from the next deployment;
 	// "off" also refuses events from running instances at once.
 	IssueCapture     *string          `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
@@ -1859,6 +1859,15 @@ type APIConsumerStatementFeeResponse struct {
 	AmountMillicents int64  `json:"amount_millicents"`
 }
 
+// APIConsumerStatementAgentTaskResponse is one completed paid handoff from
+// the consumer's agents, at the skill's card price (USD).
+type APIConsumerStatementAgentTaskResponse struct {
+	HandoffID        string    `json:"handoff_id"`
+	Skill            string    `json:"skill"`
+	ChargedAt        time.Time `json:"charged_at"`
+	AmountMillicents int64     `json:"amount_millicents"`
+}
+
 // APIConsumerUsageStatementResponse is an immutable, auditable usage
 // snapshot that can be exported to a customer's payment system through the
 // usage_statement.finalized webhook. Revision orders the snapshots of one
@@ -1879,10 +1888,13 @@ type APIConsumerUsageStatementResponse struct {
 	Buckets          []APIConsumerUsageStatementBucketResponse `json:"buckets"`
 	// Fees are the month's base fee and minimum top-up (ADR-1316);
 	// amount_millicents includes them.
-	Fees        []APIConsumerStatementFeeResponse `json:"fees,omitempty"`
-	AsOf        string                            `json:"as_of"`
-	CreatedAt   time.Time                         `json:"created_at"`
-	FinalizedAt *time.Time                        `json:"finalized_at,omitempty"`
+	Fees []APIConsumerStatementFeeResponse `json:"fees,omitempty"`
+	// AgentTasks are paid handoffs to the app's agent card skills;
+	// amount_millicents includes them.
+	AgentTasks  []APIConsumerStatementAgentTaskResponse `json:"agent_tasks,omitempty"`
+	AsOf        string                                  `json:"as_of"`
+	CreatedAt   time.Time                               `json:"created_at"`
+	FinalizedAt *time.Time                              `json:"finalized_at,omitempty"`
 	// CreditAppliedMillicents is prepaid credit drawn when the statement was
 	// finalized; AmountDueMillicents is what is left to bill (ADR-1306).
 	CreditAppliedMillicents int64 `json:"credit_applied_millicents"`
@@ -2166,7 +2178,7 @@ type AppEffectiveLimits struct {
 	// network are never paused whatever they declare.
 	Pause string `json:"pause,omitempty"`
 	// IssueCapture is "auto" when unhandled framework errors become Gregale
-	// Issues without code (ADR-20261223170000).
+	// Issues without code (ADR-20261223211542).
 	IssueCapture string `json:"issue_capture,omitempty"`
 }
 

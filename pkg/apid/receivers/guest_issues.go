@@ -1,5 +1,5 @@
 // apid-side receiver for automatically captured issue events
-// (ADR-20261223170000, over the ADR-958 bridge).
+// (ADR-20261223211542, over the ADR-958 bridge).
 //
 // Direction: vmmd → apid IngestGuestIssue on the SpansWriter service, with
 // the same host-owned identity as trace, log and metric exports. The frame

@@ -365,7 +365,7 @@ class IssueReporter:
             self._queue.append(event)
             self._cv.notify_all()
         try:
-            # Gregale's automatic capture hook (ADR-20261223170000) leaves an
+            # Gregale's automatic capture hook (ADR-20261223211542) leaves an
             # exception marked like this to the application's own report.
             error.__gregale_issue_reported__ = True  # type: ignore[attr-defined]
         except (AttributeError, TypeError):

@@ -14,7 +14,7 @@ import (
 )
 
 // guestIssueSink records automatically captured issue events
-// (ADR-20261223170000) for the deployment vmmd resolved from the instance,
+// (ADR-20261223211542) for the deployment vmmd resolved from the instance,
 // exactly as ingestIssueEvent records an event the SDK posts.
 type guestIssueSink struct{ s *server }
 

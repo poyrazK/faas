@@ -59,7 +59,7 @@ type traceAppEntry struct {
 	// metrics is tracing.metrics: the app may send metric frames
 	// (ADR-20261108160000 slice B).
 	metrics bool
-	// issues is issue_capture: auto (ADR-20261223170000), which does not need
+	// issues is issue_capture: auto (ADR-20261223211542), which does not need
 	// tracing.
 	issues  bool
 	expires time.Time

@@ -1,5 +1,5 @@
 'use strict';
-// Gregale automatic issue capture for Node (ADR-20261223170000).
+// Gregale automatic issue capture for Node (ADR-20261223211542).
 //
 // guest-init injects this file with NODE_OPTIONS=--require when the app has
 // automatic issue capture on. It notes the errors Express, Fastify, Hono and

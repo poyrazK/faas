@@ -1,6 +1,6 @@
 package receivers
 
-// adr: 20261223170000 — captured issue events are decoded strictly and the
+// adr: 20261223211542 — captured issue events are decoded strictly and the
 // sink's verdict becomes the outcome guest-init acts on.
 
 import (

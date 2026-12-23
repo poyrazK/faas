@@ -142,7 +142,7 @@ const (
 const TraceCodecMetricsSignal byte = 0x40
 
 // TraceCodecIssuesSignal marks a frame that carries one JSON issue event from
-// the automatic capture hooks (ADR-20261223170000). A host that predates it
+// the automatic capture hooks (ADR-20261223211542). A host that predates it
 // rejects the frame as an unknown codec, which guest-init does not retry.
 const TraceCodecIssuesSignal byte = 0x80
 

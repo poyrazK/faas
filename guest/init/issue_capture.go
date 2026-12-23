@@ -20,7 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// Automatic issue capture (ADR-20261223170000).
+// Automatic issue capture (ADR-20261223211542).
 //
 // guest-init preloads a small hook into the app's Node and Python processes.
 // A hook writes one JSON issue event per unhandled framework error into a

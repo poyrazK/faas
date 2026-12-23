@@ -705,7 +705,7 @@ def test_route_does_not_change_trimmed_cause_evidence():
 
 
 def test_reported_exception_is_left_to_this_reporter():
-    # The automatic capture hook (ADR-20261223170000) skips marked exceptions.
+    # The automatic capture hook (ADR-20261223211542) skips marked exceptions.
     reporter = IssueReporter("https://api.example.test", "exports", "g_issue_test", max_queue=1)
     reporter._send = lambda event: None  # keep the queue full
     first, second = ValueError("first"), ValueError("second")

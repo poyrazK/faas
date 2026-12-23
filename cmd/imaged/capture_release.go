@@ -31,7 +31,7 @@ type platformReleases struct {
 	profileCaptures    func(platformflags.Subject) bool
 	postgresPoolSizing func(platformflags.Subject) bool
 	// issueCapture is issue_auto_capture with the issue-ingest capability
-	// (ADR-20261223170000).
+	// (ADR-20261223211542).
 	issueCapture func(platformflags.Subject) bool
 	// verificationContracts releases gregale.verify.yaml checks
 	// (ADR-20261122220000).

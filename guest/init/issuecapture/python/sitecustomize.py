@@ -1,4 +1,4 @@
-# Gregale automatic issue capture for Python (ADR-20261223170000).
+# Gregale automatic issue capture for Python (ADR-20261223211542).
 #
 # guest-init puts this directory on PYTHONPATH when the app has automatic
 # issue capture on. It notes the exceptions Starlette/FastAPI, Flask, Django

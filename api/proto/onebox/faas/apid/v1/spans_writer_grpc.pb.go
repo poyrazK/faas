@@ -89,7 +89,7 @@ type SpansWriterClient interface {
 	// stores the app's custom metrics. Outcomes ride on the response.
 	IngestGuestMetrics(ctx context.Context, in *IngestGuestSpansRequest, opts ...grpc.CallOption) (*IngestGuestMetricsResponse, error)
 	// IngestGuestIssue accepts one JSON issue event from the automatic capture
-	// hooks (ADR-20261223170000), for apps whose issue_capture is auto. Same
+	// hooks (ADR-20261223211542), for apps whose issue_capture is auto. Same
 	// host-owned identity as IngestGuestSpans; codec is JSON (issues signal bit
 	// cleared). apid checks the release flag and plan, then records the event
 	// exactly like POST /v1/apps/{slug}/issue-events. Outcomes ride on the
@@ -216,7 +216,7 @@ type SpansWriterServer interface {
 	// stores the app's custom metrics. Outcomes ride on the response.
 	IngestGuestMetrics(context.Context, *IngestGuestSpansRequest) (*IngestGuestMetricsResponse, error)
 	// IngestGuestIssue accepts one JSON issue event from the automatic capture
-	// hooks (ADR-20261223170000), for apps whose issue_capture is auto. Same
+	// hooks (ADR-20261223211542), for apps whose issue_capture is auto. Same
 	// host-owned identity as IngestGuestSpans; codec is JSON (issues signal bit
 	// cleared). apid checks the release flag and plan, then records the event
 	// exactly like POST /v1/apps/{slug}/issue-events. Outcomes ride on the

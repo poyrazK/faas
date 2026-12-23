@@ -18,7 +18,7 @@ import (
 var activeIssueSpool atomic.Pointer[issueSpool]
 
 // startIssueCapture prepares the hooks and the spool for an app with
-// issue_capture: auto (ADR-20261223170000) and starts delivering events.
+// issue_capture: auto (ADR-20261223211542) and starts delivering events.
 func startIssueCapture(m api.AppManifest, log *slog.Logger) error {
 	if m.IssueCapture != api.IssueCaptureAuto {
 		return nil

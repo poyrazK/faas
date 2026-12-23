@@ -1,5 +1,5 @@
 'use strict';
-// Runs the automatic issue capture hook (ADR-20261223170000) against real
+// Runs the automatic issue capture hook (ADR-20261223211542) against real
 // framework releases. Install them first: npm ci --prefix tests/issuecapture
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');

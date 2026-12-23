@@ -106,7 +106,7 @@ func TestStampProfilingFollowsCapabilityRelease(t *testing.T) {
 	}
 }
 
-// adr: 20261223170000 — a guest loads the capture hooks only for an app that
+// adr: 20261223211542 — a guest loads the capture hooks only for an app that
 // asks, on a plan with Issues, where the feature is released.
 func TestStampIssueCapture(t *testing.T) {
 	released := func(s platformflags.Subject) bool { return s.AccountID == "released" && s.OrgID == "org-1" }

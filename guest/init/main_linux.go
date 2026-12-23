@@ -439,7 +439,7 @@ func boot() error {
 	if err := startTraceBridge(manifest.Tracing, slog.Default()); err != nil {
 		slog.Default().Warn("trace bridge unavailable", "err", err)
 	}
-	// ADR-20261223170000: without the spool no hook is stamped, so a failure
+	// ADR-20261223211542: without the spool no hook is stamped, so a failure
 	// only leaves errors uncaptured.
 	if err := startIssueCapture(manifest, slog.Default()); err != nil {
 		slog.Default().Warn("automatic issue capture unavailable", "err", err)

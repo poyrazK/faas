@@ -1,4 +1,4 @@
-# ADR-20261223170000 · Automatic issue capture for Node and Python apps
+# ADR-20261223211542 · Automatic issue capture for Node and Python apps
 
 - **Status:** proposed, built dark behind the platform flag `issue_auto_capture`
 - **Date:** 2026-12-23

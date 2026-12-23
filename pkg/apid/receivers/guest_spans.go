@@ -62,7 +62,7 @@ type GuestSpansIngester struct {
 	// (ADR-20261108160000 slice B); nil reports them unavailable.
 	metrics *guestMetricsIngester
 	// issues records automatically captured issue events
-	// (ADR-20261223170000).
+	// (ADR-20261223211542).
 	issues GuestIssueSink
 	// binding, when set by WithPeerNodes, accepts a mutual-TLS caller's
 	// frames only for instances on its node.

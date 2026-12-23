@@ -280,7 +280,7 @@ type AppManifest struct {
 	// the app's type (EffectivePause).
 	Pause string `json:"pause,omitempty"`
 	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
-	// for new deployments (ADR-20261223170000).
+	// for new deployments (ADR-20261223211542).
 	IssueCapture string           `json:"issue_capture,omitempty"`
 	Profiling    *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing      *TracingConfig   `json:"tracing,omitempty"`

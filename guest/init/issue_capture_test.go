@@ -1,6 +1,6 @@
 package main
 
-// adr: 20261223170000 — the guest side of automatic issue capture: env
+// adr: 20261223211542 — the guest side of automatic issue capture: env
 // stamping, and a spool that treats everything the app wrote as untrusted.
 
 import (

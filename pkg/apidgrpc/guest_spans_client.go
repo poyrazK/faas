@@ -22,7 +22,7 @@ type GuestSpansClient interface {
 	// (ADR-20261108160000 slice B).
 	IngestGuestMetrics(ctx context.Context, req *apidpb.IngestGuestSpansRequest) (*apidpb.IngestGuestMetricsResponse, error)
 	// IngestGuestIssue forwards one automatically captured issue event
-	// (ADR-20261223170000).
+	// (ADR-20261223211542).
 	IngestGuestIssue(ctx context.Context, req *apidpb.IngestGuestSpansRequest) (*apidpb.IngestGuestIssueResponse, error)
 	Close() error
 }

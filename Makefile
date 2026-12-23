@@ -1220,7 +1220,7 @@ test-runtime-bootstraps: ## Startup-safety checks for the guest Node/Python prof
 	python3 tests/tracing/bootstrap_test.py
 
 .PHONY: test-issue-capture
-test-issue-capture: ## Automatic issue capture hooks against real framework releases (ADR-20261223170000)
+test-issue-capture: ## Automatic issue capture hooks against real framework releases (ADR-20261223211542)
 	npm ci --prefix tests/issuecapture --ignore-scripts --no-audit --no-fund
 	node --test tests/issuecapture/node_frameworks_test.cjs
 	python3 -m venv tests/issuecapture/.venv

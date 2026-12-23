@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// issue_capture values an app declares (ADR-20261223170000). Empty means the
+// issue_capture values an app declares (ADR-20261223211542). Empty means the
 // app never chose: an app created before the feature stays uncaptured.
 const (
 	IssueCaptureAuto = "auto"

@@ -90,7 +90,7 @@ interface FailureEvent extends IssueContext {
 }
 
 /** Set by Gregale's automatic capture hook inside an app's VM
- * (ADR-20261223170000). claim() leaves an error to this reporter. */
+ * (ADR-20261223211542). claim() leaves an error to this reporter. */
 function automaticCapture(): { claim(error: unknown): void } | undefined {
   return (globalThis as Record<symbol, unknown>)[Symbol.for('gregale.issueCapture')] as { claim(error: unknown): void } | undefined;
 }

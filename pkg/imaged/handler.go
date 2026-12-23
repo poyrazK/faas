@@ -701,7 +701,7 @@ func (h *Handler) stampProfiling(manifest api.AppManifest, app state.App, acct s
 }
 
 // WithIssueCaptureRelease installs the per-account decision of the
-// issue_auto_capture platform flag (ADR-20261223170000). Without it no guest
+// issue_auto_capture platform flag (ADR-20261223211542). Without it no guest
 // gets the capture hooks.
 func (h *Handler) WithIssueCaptureRelease(released func(platformflags.Subject) bool) *Handler {
 	h.issueCaptureReleased = released

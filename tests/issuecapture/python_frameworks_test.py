@@ -1,4 +1,4 @@
-"""Runs the automatic issue capture hook (ADR-20261223170000) against real frameworks.
+"""Runs the automatic issue capture hook (ADR-20261223211542) against real frameworks.
 
 Install them first: pip install -r tests/issuecapture/requirements.txt
 """

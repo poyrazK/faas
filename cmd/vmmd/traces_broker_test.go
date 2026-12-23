@@ -187,7 +187,7 @@ func TestTraceBrokerRoutesMetricFrames(t *testing.T) {
 	}
 }
 
-// adr: 20261223170000 — an issue frame needs issue_capture: auto, not
+// adr: 20261223211542 — an issue frame needs issue_capture: auto, not
 // tracing, and goes to IngestGuestIssue with the signal bit cleared.
 func TestTraceBrokerRoutesIssueFrames(t *testing.T) {
 	frame := traceTestFrame(api.TraceCodecJSON|api.TraceCodecIssuesSignal, []byte("issue"))
