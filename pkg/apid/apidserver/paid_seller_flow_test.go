@@ -257,7 +257,7 @@ type paidSellerFlow struct {
 	appID  string
 	pro    string
 	team   string
-	start  time.Time // prices and statements begin here
+	start  time.Time // the first price and statements begin here
 	clock  time.Time // what the invoice service takes for now
 }
 
@@ -282,8 +282,7 @@ func paidCall[T any](f *paidSellerFlow, method, path, key string, body any, want
 func newPaidSellerFlow(t *testing.T) *paidSellerFlow {
 	t.Helper()
 	withBillingKeys(t)
-	f := &paidSellerFlow{t: t, e: apidserver.Setup(t, api.PlanPro), stripe: newSellerStripe(), clock: time.Now(),
-		start: time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)}
+	f := &paidSellerFlow{t: t, e: apidserver.Setup(t, api.PlanPro), stripe: newSellerStripe(), clock: time.Now()}
 	srv := httptest.NewServer(f.stripe)
 	t.Cleanup(srv.Close)
 	client := &stripeinvoice.Client{BaseURL: srv.URL, HTTP: srv.Client()}
@@ -291,6 +290,9 @@ func newPaidSellerFlow(t *testing.T) *paidSellerFlow {
 	(*f.e.S()).StatementInvoices().Now = func() time.Time { return f.clock }
 	(*f.e.S()).ConsumerSignup().Stripe = client
 	(*f.e.S()).ConsumerBilling().Stripe = client
+	// Prices and the sign-up's plan start at the next minute. A minute ahead,
+	// the customer is on that plan and a change starts the minute after.
+	(*f.e.S()).ConsumerBilling().Now = func() time.Time { return time.Now().Add(time.Minute) }
 	f.appID = apidserver.MustSeedApp(t, f.e, "paid")
 	for _, p := range []struct {
 		name  string
@@ -299,8 +301,11 @@ func newPaidSellerFlow(t *testing.T) *paidSellerFlow {
 	}{{"pro", 50000, &f.pro}, {"team", 100000, &f.team}} {
 		*p.id = paidCall[api.APIConsumerPlanResponse](f, http.MethodPost, "/v1/apps/paid/consumer-plans", "",
 			api.CreateAPIConsumerPlanRequest{Name: p.name, MaxUnitsPerMonth: 1000}, http.StatusCreated).ID
-		paidCall[api.APIConsumerRateCardResponse](f, http.MethodPost, "/v1/apps/paid/rate-cards", "", api.CreateAPIConsumerRateCardRequest{
-			Currency: "USD", PriceMillicentsPerUnit: p.price, PlanID: *p.id, EffectiveFrom: &f.start}, http.StatusCreated)
+		card := paidCall[api.APIConsumerRateCardResponse](f, http.MethodPost, "/v1/apps/paid/rate-cards", "",
+			api.CreateAPIConsumerRateCardRequest{Currency: "USD", PriceMillicentsPerUnit: p.price, PlanID: *p.id}, http.StatusCreated)
+		if f.start.IsZero() {
+			f.start = card.EffectiveFrom
+		}
 	}
 	conn := paidCall[api.BillingConnectionResponse](f, http.MethodPut, "/v1/account/billing-connections/stripe", "",
 		api.PutBillingConnectionRequest{SecretKey: paidSellerKey, Collection: "charge"}, http.StatusOK)
@@ -450,7 +455,7 @@ func TestPaidSellerFlow(t *testing.T) {
 func TestPaidSellerFlowDeclinedCard(t *testing.T) {
 	f := newPaidSellerFlow(t)
 	buyer := f.signUp("pm_declined")
-	at := time.Now().UTC().Truncate(time.Minute)
+	at := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
 	f.use(buyer.ConsumerID, at, 3)
 	export := f.bill(buyer.ConsumerID, f.draft(buyer.ConsumerID, at.Add(time.Minute)).ID)
 	f.stripe.collect()
