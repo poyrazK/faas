@@ -2075,5 +2075,5 @@ func copyPromotedArtifactStamps(ctx context.Context, store state.Store, source s
 			return fmt.Errorf("copy secret reload signal to promoted deployment: %w", err)
 		}
 	}
-	return nil
+	return copyDeploymentAgentCard(ctx, store, source.ID, createdID)
 }

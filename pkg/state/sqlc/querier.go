@@ -1196,6 +1196,9 @@ type Querier interface {
 	// or clock rollback behavior relative to ConsumeTrafficRateToken.
 	ConsumeTrafficRateTokens(ctx context.Context, db DBTX, arg ConsumeTrafficRateTokensParams) (ConsumeTrafficRateTokensRow, error)
 	ControlApplicationStandardOperation(ctx context.Context, db DBTX, arg ControlApplicationStandardOperationParams) (int64, error)
+	// ADR-20261218143724 §2.1: a deployment made from another one's artifact
+	// serves the same agent card.
+	CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error
 	CopyDeploymentPublicBuildURLs(ctx context.Context, db DBTX, arg CopyDeploymentPublicBuildURLsParams) error
 	CopyDeploymentRuntimeUpgradeBaseline(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeBaselineParams) error
 	CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeTargetParams) error
@@ -9286,6 +9289,10 @@ type Querier interface {
 	RecordAPISandboxReleaseAdmission(ctx context.Context, db DBTX, arg RecordAPISandboxReleaseAdmissionParams) error
 	RecordAPISandboxWebhookPartnerOutcome(ctx context.Context, db DBTX, arg RecordAPISandboxWebhookPartnerOutcomeParams) (int64, error)
 	RecordAgentApprovalEmailSent(ctx context.Context, db DBTX, arg RecordAgentApprovalEmailSentParams) error
+	// ADR-20261218143724 slice 1b: a mission member's enqueue names its jobs on
+	// its reservation in the transaction that makes them claimable, so a worker
+	// that claims one at once still joins the mission.
+	RecordAgentMissionJobs(ctx context.Context, db DBTX, arg RecordAgentMissionJobsParams) error
 	RecordAgentWorkValidation(ctx context.Context, db DBTX, arg RecordAgentWorkValidationParams) (int64, error)
 	// A failed recovery notice for one channel (ADR-20261031144636). The first
 	// failure keeps the observation and time it reports; each later one counts
