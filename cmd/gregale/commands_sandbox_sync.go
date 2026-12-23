@@ -81,7 +81,7 @@ type sandboxSyncReport struct {
 	Pushed    sandboxSyncSide `json:"pushed"`
 	Pulled    sandboxSyncSide `json:"pulled"`
 	// KeptAs names the local files the pull replaced or deleted, for
-	// sync-restore.
+	// undo.
 	KeptAs     string                    `json:"kept_as,omitempty"`
 	InSync     int                       `json:"in_sync"`
 	Planned    []sandboxSyncPlannedOp    `json:"planned,omitempty"`
@@ -733,7 +733,7 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 			printSandboxSyncChunks(p.Chunks, "received")
 		}
 		if report.KeptAs != "" {
-			_, _ = fmt.Fprintf(osStdout, "  The local files it replaced or deleted are kept for 7 days: gregale sandbox session sync-restore %q --from %s\n", report.Local, report.KeptAs)
+			_, _ = fmt.Fprintf(osStdout, "  The local files it replaced or deleted are kept for 7 days: gregale sandbox session undo %q --from %s\n", report.Local, report.KeptAs)
 		}
 	}
 	if g := report.Git; g != nil && !report.DryRun {

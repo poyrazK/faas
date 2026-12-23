@@ -230,7 +230,7 @@ the sync left. `wsync.Apply` calls `Preserve` after every check and before
 the first change, so a sync that cannot keep them stops with nothing
 changed. Runs are kept 7 days, up to 2 GiB in all, oldest first out.
 
-`gregale sandbox session sync-restore [local-directory]` lists them;
+`gregale sandbox session undo [local-directory]` lists them;
 `--from ID|latest [--path PATH]` restores them through the same apply engine:
 all or nothing, a file edited since is a conflict unless `--force`, and what
 a restore replaces is kept as a run of its own. A restored file differs from

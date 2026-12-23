@@ -1074,20 +1074,20 @@ func TestSandboxSessionSyncRestore(t *testing.T) {
 	if err := os.Chmod(filepath.Join(local, "dir/gone.txt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := sync(); code != 0 || strings.Contains(stdout.String(), "sync-restore") {
+	if code := sync(); code != 0 || strings.Contains(stdout.String(), "undo") {
 		t.Fatalf("a push replaces nothing here: %d %s%s", code, stdout, stderr)
 	}
 	writeFiles(t, remote, map[string]string{"app/edit.txt": "agent"})
 	if err := os.Remove(filepath.Join(remote, "app/dir/gone.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "sync-restore") {
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "undo") {
 		t.Fatalf("pull: %d %s%s", code, stdout, stderr)
 	}
 	restore := func(extra ...string) int {
 		stdout.Reset()
 		stderr.Reset()
-		return main.Run(append([]string{"sandbox", "session", "sync-restore", local}, extra...))
+		return main.Run(append([]string{"sandbox", "session", "undo", local}, extra...))
 	}
 	read := func(p string) string {
 		data, err := os.ReadFile(filepath.Join(local, p))
