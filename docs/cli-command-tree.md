@@ -69,6 +69,7 @@ touch them. The tables below map each earlier name.
 
 | Earlier | Now |
 |---|---|
+| `gregale agent-contexts` | `gregale agent context` |
 | `gregale agents` | `gregale agent` |
 | `gregale alerts` | `gregale alert` |
 | `gregale analytics` | `gregale metric requests` |
@@ -184,6 +185,15 @@ touch them. The tables below map each earlier name.
 | `gregale account dpa` | `gregale account dpa get` |
 | `gregale account health` | `gregale account health get` |
 | `gregale account slo` | `gregale alert slo list --account` |
+| `gregale agent-contexts bindings` | `gregale agent context binding list` |
+| `gregale agent-contexts build` | `gregale agent context refresh` |
+| `gregale agent-contexts builds` | `gregale agent context build list` |
+| `gregale agent-contexts needs answer` | `gregale agent context needs respond` |
+| `gregale agent-contexts package proposals discard` | `gregale agent package proposals reject` |
+| `gregale agent-contexts package propose` | `gregale agent package proposals create` |
+| `gregale agent-contexts package` | `gregale agent package` |
+| `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
+| `gregale agent-contexts versions` | `gregale agent context version list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
 | `gregale agents mcp-generate` | `gregale agent mcp generate` |

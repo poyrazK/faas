@@ -367,6 +367,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerSecretSyncTools(s, m)
 	registerExecution(s, m)
 	registerSandboxes(s, m)
+	registerAgentContexts(s, m)
 	registerSandboxSessionTools(s, m)
 	registerSandboxDesktop(s, m)
 	registerSandboxDesktopRuns(s, m)

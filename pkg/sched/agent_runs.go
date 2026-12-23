@@ -99,6 +99,12 @@ type AgentRunAdmission struct {
 	Relay *AgentRunRelay
 	// InputKey is the run's input drive; empty: none.
 	InputKey string
+	// ContextSrcKey and ContextDepsKey are the run's context images
+	// (ADR-20261027090019 §3); empty: none. Such a run cold boots.
+	ContextSrcKey  string
+	ContextDepsKey string
+	// ContextPkgKey is the context's package image (ADR-20261218233807 §2).
+	ContextPkgKey string
 	// PauseDuringModelCalls is the version's model-wait pause opt-in.
 	PauseDuringModelCalls bool
 	// HistoryPeakMB is the version's p95 private peak (ADR-20261027090015
@@ -245,7 +251,14 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 	shape := agentSnapshotShape{node: placement.NodeID, vcpu: a.VCPU, memMiB: a.RAMMB, cpuMilli: a.CPUMillicores}
 	spec := AgentRunSpec{Instance: placement.Instance, AccountID: a.AccountID, Plan: a.Plan, BaseKey: r.cfg.BaseKey,
 		LayerKey: r.cfg.LayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Relay: a.Relay,
-		InputKey: a.InputKey, Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
+		InputKey: a.InputKey, ContextSrcKey: a.ContextSrcKey, ContextDepsKey: a.ContextDepsKey, ContextPkgKey: a.ContextPkgKey,
+		Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
+	if spec.ContextSrcKey != "" {
+		// Preset snapshots carry no context drives yet, so a run with a
+		// context cold boots (ADR-20261027090019 §3). Sending the snapshot
+		// would also drop it below as if it had failed.
+		spec.Snapshot = nil
+	}
 	var method string
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, m string, bootMs int64) error {

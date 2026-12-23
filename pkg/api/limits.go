@@ -6505,6 +6505,23 @@ type Limits struct {
 	// OutboundAIPromptsMax bounds an account's managed AI prompts
 	// (ADR 20261114180740).
 	OutboundAIPromptsMax int
+	// AgentContextPackagesMax bounds an account's agent context packages, and
+	// AgentContextStoredBytesMax the distinct file bytes they store
+	// (ADR-20261218233807 §1 and §10). Zero means the plan has none.
+	AgentContextPackagesMax    int
+	AgentContextStoredBytesMax int64
+	// AgentContextRunRetentionDays is how long context runs, their turns,
+	// events and outcomes are kept (ADR-20261218233807 §4).
+	AgentContextRunRetentionDays int
+	// AgentContextsMax bounds an account's agent contexts (the code and
+	// dependency drives of ADR-20261027090019), AgentContextSourcesMax the
+	// sources one declares, AgentContextImageMaxMB a version's source and
+	// dependency images together, and AgentContextVersionsRetained how many
+	// versions a context keeps besides any a run pinned. Zero means none.
+	AgentContextsMax             int
+	AgentContextSourcesMax       int
+	AgentContextImageMaxMB       int
+	AgentContextVersionsRetained int
 	// DeploysPerHour is the account-wide number of deployment admissions in a
 	// fixed one-hour window. It applies across every app and source path.
 	DeploysPerHour int
@@ -8265,7 +8282,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranches:       1, // one 24 h branch without data (ADR-20261031193635 amendment 2026-12-22)
 		EnvironmentBranchMaxHours: 24,
 		OutboundRequestsPerDayMax: 100_000,
-		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0,
+		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0, AgentContextPackagesMax: 0, AgentContextStoredBytesMax: 0, AgentContextRunRetentionDays: 0, AgentContextsMax: 0, AgentContextSourcesMax: 0, AgentContextImageMaxMB: 0, AgentContextVersionsRetained: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        10,
@@ -8707,7 +8724,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranchPRPreviewsAllowed: true,
 		ProjectEnvironmentsAllowed:         true,
 		OutboundRequestsPerDayMax:          1_000_000,
-		OutboundRatePerSecondMax:           20, OutboundBurstMax: 100, OutboundMaxInFlightMax: 50, OutboundRequestTimeoutMSMax: 60_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 120, OutboundAIAccountRatePerSecondMax: 40, OutboundAIPromptsMax: 25,
+		OutboundRatePerSecondMax:           20, OutboundBurstMax: 100, OutboundMaxInFlightMax: 50, OutboundRequestTimeoutMSMax: 60_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 120, OutboundAIAccountRatePerSecondMax: 40, OutboundAIPromptsMax: 25, AgentContextPackagesMax: 10, AgentContextStoredBytesMax: 64 << 20, AgentContextRunRetentionDays: 7, AgentContextsMax: 5, AgentContextSourcesMax: 10, AgentContextImageMaxMB: 1024, AgentContextVersionsRetained: 5,
 		DeveloperLeaseMaxHours: 72, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        50,
@@ -9172,7 +9189,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranchPRPreviewsAllowed: true,
 		ProjectEnvironmentsAllowed:         true,
 		OutboundRequestsPerDayMax:          10_000_000,
-		OutboundRatePerSecondMax:           100, OutboundBurstMax: 500, OutboundMaxInFlightMax: 250, OutboundRequestTimeoutMSMax: 120_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 600, OutboundAIAccountRatePerSecondMax: 200, OutboundAIPromptsMax: 100, OutboundAISemanticCacheAllowed: true,
+		OutboundRatePerSecondMax:           100, OutboundBurstMax: 500, OutboundMaxInFlightMax: 250, OutboundRequestTimeoutMSMax: 120_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 600, OutboundAIAccountRatePerSecondMax: 200, OutboundAIPromptsMax: 100, AgentContextPackagesMax: 100, AgentContextStoredBytesMax: 512 << 20, AgentContextRunRetentionDays: 30, AgentContextsMax: 25, AgentContextSourcesMax: 20, AgentContextImageMaxMB: 4096, AgentContextVersionsRetained: 10, OutboundAISemanticCacheAllowed: true,
 		DeveloperLeaseMaxHours: 168, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        250,
@@ -9603,7 +9620,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranchPRPreviewsAllowed: true,
 		ProjectEnvironmentsAllowed:         true,
 		OutboundRequestsPerDayMax:          MaxOutboundRequestsPerDay,
-		OutboundRatePerSecondMax:           500, OutboundBurstMax: 2000, OutboundMaxInFlightMax: 1000, OutboundRequestTimeoutMSMax: 300_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 3000, OutboundAIAccountRatePerSecondMax: 1000, OutboundAIPromptsMax: 500, OutboundAISemanticCacheAllowed: true,
+		OutboundRatePerSecondMax:           500, OutboundBurstMax: 2000, OutboundMaxInFlightMax: 1000, OutboundRequestTimeoutMSMax: 300_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 3000, OutboundAIAccountRatePerSecondMax: 1000, OutboundAIPromptsMax: 500, AgentContextPackagesMax: 500, AgentContextStoredBytesMax: 2 << 30, AgentContextRunRetentionDays: 90, AgentContextsMax: 100, AgentContextSourcesMax: 50, AgentContextImageMaxMB: 10240, AgentContextVersionsRetained: 20, OutboundAISemanticCacheAllowed: true,
 		DeveloperLeaseMaxHours: 336, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        1000,
@@ -14379,6 +14396,134 @@ const (
 	AgentMemoryQueryBytes    = 128
 	AgentMemoryMaxTTLSeconds = 365 * 24 * 3600
 	AgentMemoryPageSize      = 5
+
+	// Agent context packages (ADR-20261218233807 §1–§2): a version's files
+	// and bytes, the pushed archive (compressed or not), path and description
+	// lengths, the versions one package keeps, manifest glob lists,
+	// resolution depth and size, and search bounds.
+	AgentContextFilesMax              = 1024
+	AgentContextVersionBytesMax       = 16 << 20
+	AgentContextArchiveMaxBytes       = 20 << 20
+	AgentContextPathMaxLen            = 512
+	AgentContextDescriptionMaxLen     = 280
+	AgentContextNoteMaxLen            = 280
+	AgentContextVersionsMax           = 200
+	AgentContextGlobsMax              = 64
+	AgentContextResolutionDepthMax    = 8
+	AgentContextResolutionPackagesMax = 32
+	AgentContextSearchQueryMaxLen     = 256
+	AgentContextSearchTermsMax        = 8
+	AgentContextSearchHitsMax         = 50
+	AgentContextSearchLineMaxLen      = 240
+	AgentContextFileReadMaxBytes      = 1 << 20
+	AgentContextSearchBytesMax        = 32 << 20
+	// Context runs and the inspector (ADR-20261218233807 §4–5).
+	AgentContextRunKeyMaxLen      = 128
+	AgentContextTurnSegmentsMax   = 256
+	AgentContextRunsListMax       = 100
+	AgentContextRunTurnsShownMax  = 200
+	AgentContextRunEventsShownMax = 500
+	AgentContextRunEventsMax      = 5000
+	AgentContextRunSweepBatch     = 500
+	AgentContextTurnBodyMaxBytes  = 8 << 20
+	AgentContextRunTurnsMax       = 10_000
+	// Opt-in injection (ADR-20261218233807 §3): the most pinned text a call
+	// may inject (about 32,000 tokens), and how long outboundd reuses a
+	// rendered resolution of name@live before resolving it again.
+	AgentContextInjectMaxBytes     = 128 << 10
+	AgentContextInjectCacheSeconds = 15
+	AgentContextInjectCacheEntries = 1024
+	// Needs and proposals (ADR-20261218233807 §6, §8). A run records at most
+	// AgentContextNeedsPerRunMax needs and an account holds at most
+	// AgentContextOpenNeedsMax open ones; needs are kept
+	// AgentContextNeedRetentionDays. An answer or correction is at most
+	// AgentContextAnswerMaxBytes; an account has at most
+	// AgentContextProposalsPendingMax proposals still drafting.
+	AgentContextNeedTopicMaxLen     = 120
+	AgentContextNeedQuestionMaxLen  = 2000
+	AgentContextNeedReasonMaxLen    = 1000
+	AgentContextNeedHitsMax         = 5
+	AgentContextNeedsPerRunMax      = 50
+	AgentContextOpenNeedsMax        = 1000
+	AgentContextNeedRetentionDays   = 90
+	AgentContextNeedGroupsMax       = 200
+	AgentContextAnswerMaxBytes      = 16 << 10
+	AgentContextProposalsListMax    = 100
+	AgentContextProposalsPendingMax = 20
+	AgentContextProposalRunsShown   = 20
+	// draft_with (§8): the most live-file text sent to the drafting model,
+	// its output cap, the call's timeout, and how long a claimed draft may
+	// run before another worker may take it.
+	AgentContextDraftInputMaxBytes      = 96 << 10
+	AgentContextDraftOutputMaxTokens    = 8192
+	AgentContextDraftCallTimeoutSeconds = 120
+	AgentContextDraftLeaseSeconds       = 300
+	// Replay evaluations (ADR-20261218233807 §7.1): turns replayed per
+	// evaluation, evaluations an account may start per day, and how long
+	// finished ones are kept. Calls follow the route evaluation's timeout
+	// and parallelism (OutboundAIEvaluation*).
+	AgentContextEvaluationSampleDefault  = 20
+	AgentContextEvaluationSampleMax      = 50
+	AgentContextEvaluationsPerDay        = 20
+	AgentContextEvaluationRetentionDays  = 30
+	AgentContextEvaluationsListMax       = 50
+	AgentContextEvaluationTurnsScanned   = 200
+	AgentContextEvaluationInterruptedMin = 90
+	// Suite evaluations (§7.3): tasks per suite, trials per task and arm,
+	// trials per suite in all (tasks x trials x two arms), suites an
+	// account may start per day, each trial's command timeout, the size of
+	// a task's prompt and of a command, the trials one suite runs at once,
+	// the trial lease and how long finished suites are kept.
+	AgentContextSuiteTasksMax          = 20
+	AgentContextSuiteTrialsDefault     = 3
+	AgentContextSuiteTrialsPerTaskMax  = 10
+	AgentContextSuiteTrialsMax         = 100
+	AgentContextSuitesPerDay           = 5
+	AgentContextSuiteTimeoutDefaultSec = 600
+	AgentContextSuiteTimeoutMaxSec     = 1800
+	AgentContextSuitePromptMaxBytes    = 16 << 10
+	AgentContextSuiteCommandArgsMax    = 64
+	AgentContextSuiteCommandMaxBytes   = 8 << 10
+	AgentContextSuiteConcurrentTrials  = 2
+	AgentContextSuiteLeaseSeconds      = 120
+	AgentContextSuiteRetentionDays     = 30
+	AgentContextSuitesListMax          = 50
+	// Package canaries (§7.2): the share of new runs, rollback thresholds
+	// (success rate in percentage points, tokens and cost per run in
+	// percent over live), the runs each arm needs before it is judged, and
+	// how often apid judges active canaries.
+	AgentContextCanaryPercentMax           = 50
+	AgentContextCanarySuccessDropDefault   = 10
+	AgentContextCanaryIncreaseDefault      = 25
+	AgentContextCanaryIncreaseMax          = 1_000
+	AgentContextCanaryMinRunsMin           = 10
+	AgentContextCanaryMinRunsDefault       = 50
+	AgentContextCanaryMinRunsMax           = 100_000
+	AgentContextCanaryMinOutcomesMin       = 5
+	AgentContextCanaryMinOutcomesDefault   = 20
+	AgentContextCanaryJudgeIntervalSeconds = 30
+
+	// Agent contexts (ADR-20261027090019 §2, §5): a build gets the ADR-791
+	// build VM limit, a node's context cache stays within this share of its
+	// data disk, and an account's build history is listed and kept this far.
+	// A resolve lease that lapses is claimed again; a build request still
+	// unresolved after AgentContextBuildExpireMinutes fails.
+	AgentContextBuildTimeoutSec     = 900
+	AgentContextCacheNodeMaxPercent = 50
+	AgentContextDescriptionMaxBytes = 280
+	AgentContextBuildsListMax       = 50
+	AgentContextBuildRetentionDays  = 30
+	AgentContextResolveLeaseSeconds = 300
+	AgentContextBuildExpireMinutes  = 60
+	AgentContextLockfilesMax        = 8
+	AgentContextDeliveriesMax       = 16
+	AgentContextCommandMaxBytes     = 1024
+	AgentContextBuildPollSeconds    = 2
+	// A version's images (rollout step 3): builderd holds a build lease it
+	// renews while working, and a version whose builds keep dying fails
+	// after AgentContextImageBuildAttempts.
+	AgentContextImageLeaseSeconds  = 300
+	AgentContextImageBuildAttempts = 3
 
 	// Hosted pull queue tools (ADR-20261214193800). Bound parked claims,
 	// replay storage and the escaped JSON carried by one RAP result.

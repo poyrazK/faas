@@ -202,6 +202,62 @@ func TestColdBootInputDrive(t *testing.T) {
 	}
 }
 
+// Context images are read-only and follow the input drive, so the guest
+// finds them as drives agentrunproto.ContextSourceDrive and ContextDepsDrive;
+// only an agent run guest may carry them, and deps needs src.
+func TestColdBootContextDrives(t *testing.T) {
+	spec := ColdBootSpec{KernelKey: "k", BaseKey: "b", LayerKey: "l", VcpuCount: 1, MemSizeMiB: 512, Networkless: true, SkipReady: true,
+		AgentInput: true, ContextSrcKey: "agent-contexts/acct/images/src/a.ext4", ContextDepsKey: "agent-contexts/acct/images/deps/b.ext4"}
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	drives := BuildColdBootConfig(spec, 3).Drives
+	if len(drives) != 5 || drives[2].DriveID != DriveAgentInput ||
+		drives[agentrunproto.ContextSourceDrive].DriveID != DriveContextSrc || drives[agentrunproto.ContextSourceDrive].PathOnHost != spec.ContextSrcKey ||
+		drives[agentrunproto.ContextDepsDrive].DriveID != DriveContextDeps || drives[agentrunproto.ContextDepsDrive].PathOnHost != spec.ContextDepsKey ||
+		!drives[3].IsReadOnly || !drives[4].IsReadOnly {
+		t.Fatalf("drives %+v", drives)
+	}
+	srcOnly := spec
+	srcOnly.ContextDepsKey = ""
+	if err := srcOnly.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if drives := BuildColdBootConfig(srcOnly, 3).Drives; len(drives) != 4 || drives[3].DriveID != DriveContextSrc {
+		t.Fatalf("source only: %+v", drives)
+	}
+	// The package image comes last, wherever that is.
+	withPkg := spec
+	withPkg.ContextPkgKey = "agent-contexts/acct/images/pkg/c.ext4"
+	if err := withPkg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	at := agentrunproto.Context{Deps: true, Packages: true}.PackagesDrive()
+	if drives := BuildColdBootConfig(withPkg, 3).Drives; len(drives) != 6 || drives[at].DriveID != DriveContextPkg ||
+		drives[at].PathOnHost != withPkg.ContextPkgKey || !drives[at].IsReadOnly {
+		t.Fatalf("with packages: %+v", drives)
+	}
+	withPkg.ContextDepsKey = ""
+	at = agentrunproto.Context{Packages: true}.PackagesDrive()
+	if drives := BuildColdBootConfig(withPkg, 3).Drives; len(drives) != 5 || drives[at].DriveID != DriveContextPkg {
+		t.Fatalf("packages without deps: %+v", drives)
+	}
+	withPkg.ContextSrcKey = ""
+	if err := withPkg.Validate(); err == nil {
+		t.Fatal("a package image without its source image was accepted")
+	}
+	depsOnly := spec
+	depsOnly.ContextSrcKey = ""
+	if err := depsOnly.Validate(); err == nil {
+		t.Fatal("a dependency image without its source image was accepted")
+	}
+	app := spec
+	app.AgentInput = false
+	if err := app.Validate(); err == nil {
+		t.Fatal("a guest that is not an agent run got context drives")
+	}
+}
+
 // The staged input drive always has the fixed capacity, the image first,
 // and sits beside the writable layer on disk.
 func TestFillAgentInput(t *testing.T) {
