@@ -196,13 +196,20 @@ detections" about a rule that was flagging a sibling app's real traffic,
 which block would then refuse.
 
 1. The offer reads the candidate rules' detections by rule id, whichever app
-   served the request. The bound, the window and the assessment are
-   unchanged, so any covered app's undecided or likely false-positive group
-   holds the offer back.
-2. This replaces amendment 3's second point. An app the public edge does not
-   serve still gets no recipes, but is offered block for its host-pattern
-   rules, now that the evidence includes the apps they reach. Its app-wide
-   (`@app`) rules match nothing and are not offered.
+   served the request, within the same bound and window.
+2. Each serving app's detections are reviewed on their own, as that app's
+   review page does, and any app's undecided or likely false-positive group
+   holds the offer back. Pooled, a client flagged on a few paths in each of
+   several apps would count as a scanner, and a scan of one app would hide
+   another app's false positives on the same path.
+3. Only rules that could be offered (enabled, enforced, not in block mode, old
+   enough, unchanged) are read, so a busy blocking rule cannot fill the bound
+   and hide the other rules' offers.
+4. This replaces amendment 3's second point. An app the public edge does not
+   serve still gets no recipes. Its host-pattern rules are offered block only
+   when they have detections in the window: without one, nothing shows that
+   the rule reaches a public app at all. Its app-wide (`@app`) rules match
+   none of its own traffic and are not offered.
 
 The WAF review page and `gregale edge rule waf review` still show one app's
 detections. An offer can be held back by a detection that is visible only in
