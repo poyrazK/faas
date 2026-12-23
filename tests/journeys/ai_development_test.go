@@ -26,8 +26,8 @@ const aiDevelopmentEnvironment = "X-Gregale-AI-Environment"
 
 // TestAIDevelopmentCredentials is a customer's AI development-credential
 // journey (ADR 20261217151500, dark behind
-// ai_gateway_dev_credentials_and_ci): an app gets an AI integration on the
-// run's shared probe; the account issues a credential scoped to that app,
+// ai_gateway_dev_credentials_and_ci): an app gets an AI integration on its
+// own OpenAI stand-in; the account issues a credential scoped to that app,
 // integration, one model, the development environment and a small budget;
 // the test process, outside Gregale like a laptop or a CI job, calls the
 // gateway's public host with it. A call for another environment or model is

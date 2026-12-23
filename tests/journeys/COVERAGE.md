@@ -136,7 +136,7 @@ conflict). Not covered: captures from an app, JSON assertions, cost and
 flagged-rate canary rollback.
 
 The same ADR's three app-level surfaces each have a full-tier journey on an
-app of their own with AI integrations on the shared probe, driven with
+app of their own, which is also the AI integrations' provider, driven with
 `gregale ai studies`, `ai dev` and `ai task-canaries` (the integrations,
 bindings and prompt cleanup stay on the API). `TestAITaskStudies` (dark behind
 `ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,

@@ -28,7 +28,7 @@ type aiTaskRolloutsJourney struct {
 
 // TestAITaskCanaries is a customer's task-canary journey (ADR
 // 20261217151500, dark behind ai_gateway_task_canaries): an app gets two
-// routes over AI integrations on the run's shared probe and a managed prompt
+// routes over AI integrations on its own OpenAI stand-in and a managed prompt
 // on the first; the account launches a canary of the second route for that
 // prompt, pinned to the app's live deployment. The app itself, through the
 // helper at GREGALE_OUTBOUND_URL, enrolls tasks until one lands in each

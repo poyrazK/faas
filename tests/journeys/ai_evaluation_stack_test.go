@@ -19,13 +19,14 @@ const (
 )
 
 // aiStack is what the AI evaluation journeys build on: AI integrations whose
-// provider is the run's shared probe (an OpenAI-compatible stand-in), priced
+// provider is a probe app (an OpenAI-compatible stand-in): the journey's own
+// app when it has one, the run's shared probe otherwise. They are priced
 // so calls settle a cost, optionally bound to one app of the journey's own,
 // with routes over them. It needs no real model or provider key.
 type aiStack struct {
 	tg           *target
 	key          string // an API key for the calls the CLI does not expose
-	provider     string // the shared probe's base URL, every integration's origin
+	provider     string // the stand-in's base URL, every integration's origin
 	app          string // "" for an account-level journey
 	appID        string
 	deployment   string // the app's live production deployment
@@ -35,12 +36,11 @@ type aiStack struct {
 	tokenID      string
 }
 
-// newAIStackWithApp makes a stack with an app of the journey's own. The shared
-// probe comes first, so the journey never waits for it while holding a slot.
+// newAIStackWithApp makes a stack with an app of the journey's own. Once
+// deployed the app is also the provider, so the journey needs one app slot.
 func newAIStackWithApp(t *testing.T, tg *target, key, app string) *aiStack {
 	t.Helper()
-	_, provider := tg.sharedProbe(t)
-	return &aiStack{tg: tg, key: tg.scopedKey(t, key), provider: provider, app: tg.app(t, app)}
+	return &aiStack{tg: tg, key: tg.scopedKey(t, key), app: tg.app(t, app)}
 }
 
 // cleanup removes what the stack made, newest first.
@@ -56,13 +56,18 @@ func (a *aiStack) cleanup(t *testing.T) {
 	}
 }
 
-// deployApp deploys the stack's app and records its ID and live deployment.
+// deployApp deploys the stack's app, records its ID and live deployment and
+// makes it the stack's provider.
 func (a *aiStack) deployApp(t *testing.T) {
 	t.Helper()
 	receipt := a.tg.deployVersion(t, a.app, "v1")
 	a.appID, a.deployment = str(receipt, "app_id"), str(receipt, "id")
 	if a.appID == "" || a.deployment == "" {
 		t.Fatalf("the deploy receipt for %s carries no app_id or deployment id: %s", a.app, compact(receipt))
+	}
+	a.provider = strings.TrimRight(str(receipt, "app_url"), "/")
+	if a.provider == "" {
+		a.provider = a.tg.appURL(a.app)
 	}
 }
 
