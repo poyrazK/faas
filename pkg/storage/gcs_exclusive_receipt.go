@@ -166,12 +166,12 @@ func (s *googleGCSArtifactStore) PutExclusiveReceipt(ctx context.Context, bucket
 	defer cancel()
 	w := s.client.Bucket(bucket).Object(key).If(gcs.Conditions{DoesNotExist: true}).NewWriter(writeCtx)
 	w.ContentType, w.Metadata, w.ChunkSize = gcsContentType, metadata, 256<<10
-	if _, err := copyContext(ctx, w, body); err != nil {
+	if _, err := copyContext(ctx, storeWriter{w}, body); err != nil {
 		cancel()
 		return gcsExclusiveObjectReceipt{}, errors.Join(err, w.Close())
 	}
 	if err := w.Close(); err != nil {
-		return gcsExclusiveObjectReceipt{}, err
+		return gcsExclusiveObjectReceipt{}, storeFailure(err)
 	}
 	attrs := w.Attrs() // Original successful writer response, never a later key lookup.
 	if attrs == nil || attrs.Bucket != bucket || attrs.Name != key || attrs.Generation <= 0 || attrs.Size <= 0 {
@@ -183,12 +183,12 @@ func (s *googleGCSArtifactStore) PutExclusiveReceipt(ctx context.Context, bucket
 func (s *googleGCSArtifactStore) GetGeneration(ctx context.Context, bucket, key string, generation, size int64) (io.ReadCloser, error) {
 	r, err := s.client.Bucket(bucket).Object(key).Generation(generation).NewReader(ctx)
 	if err != nil {
-		return nil, err
+		return nil, storeFailure(err)
 	}
 	if r.Attrs.Generation != generation || r.Attrs.Size != size || r.Attrs.StartOffset != 0 || r.Attrs.Decompressed {
 		return nil, errors.Join(ErrArtifactReceiptMismatch, r.Close())
 	}
-	return r, nil
+	return &storeBody{r}, nil
 }
 
 func (s *googleGCSArtifactStore) RetireGeneration(ctx context.Context, bucket, key string, generation int64) error {

@@ -303,11 +303,11 @@ func TestSharedRuntimeAppLayers(t *testing.T) {
 			}
 			defer cleanup()
 			manifest := api.AppManifest{Entrypoint: []string{"/bin/bash", "-c", "npm run start"}, Env: map[string]string{"PATH": "/mise/shims:/usr/bin", "NODE_ENV": "production"}}
-			_, baseDiffIDs, err := h.runtimeBaseDiffIDs(t.Context(), RuntimeNode24, "")
+			_, base, err := h.runtimeBaseLayers(t.Context(), RuntimeNode24, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, sharedRuntimeSplit{keepsToolchain: tt.releaseKeeps})
+			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, base, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, sharedRuntimeSplit{keepsToolchain: tt.releaseKeeps})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -558,11 +558,11 @@ func TestSharedRuntimeAppLayersNextAndBun(t *testing.T) {
 			env := map[string]string{"NODE_ENV": "production"}
 			maps.Copy(env, tt.env)
 			manifest := api.AppManifest{Entrypoint: slices.Clone(entry), Env: env}
-			_, baseDiffIDs, err := h.runtimeBaseDiffIDs(t.Context(), RuntimeNode24, "")
+			_, base, err := h.runtimeBaseLayers(t.Context(), RuntimeNode24, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, sharedRuntimeSplit{keepsApp: tt.release})
+			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, base, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, sharedRuntimeSplit{keepsApp: tt.release})
 			if err != nil {
 				t.Fatal(err)
 			}

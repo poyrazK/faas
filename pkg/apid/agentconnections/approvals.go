@@ -123,31 +123,41 @@ func GetApproval(d Deps) httpkit.AccountHandler {
 // first, or the pending requests a person may decide.
 func ListApprovals(d Deps) httpkit.AccountHandler {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		out := api.AgentApprovalsResponse{Items: []api.AgentApprovalResponse{}}
-		store, ok := d.Store.(state.AgentApprovalStore)
-		if !ok {
-			httpkit.WriteJSON(w, http.StatusOK, out)
-			return
-		}
-		var approvals []state.AgentApproval
-		var err error
-		if key, isAgent := agentKey(r); isAgent {
-			approvals, err = store.ListAgentApprovalsForKey(r.Context(), key.ID, approvalListMax)
-		} else {
-			var orgs []string
-			if orgs, err = decidableOrgs(r.Context(), d.Store, acct.ID); err == nil {
-				approvals, err = store.ListPendingAgentApprovals(r.Context(), acct.ID, orgs, approvalListMax)
-			}
-		}
+		items, _, err := CallerApprovals(d, r, acct)
 		if err != nil {
 			api.WriteProblem(w, api.ErrCapacity("could not list approval requests"))
 			return
 		}
-		for _, approval := range approvals {
-			out.Items = append(out.Items, d.approvalResponse(r.Context(), approval))
-		}
-		httpkit.WriteJSON(w, http.StatusOK, out)
+		httpkit.WriteJSON(w, http.StatusOK, api.AgentApprovalsResponse{Items: items})
 	}
+}
+
+// CallerApprovals is what GET /v1/agent-approvals lists: an agent's own
+// requests, or the pending requests a person may decide. asAgent reports
+// which (GET /v1/unfinished, ADR-20261219224215 amendment 1).
+func CallerApprovals(d Deps, r *http.Request, acct state.Account) (items []api.AgentApprovalResponse, asAgent bool, err error) {
+	items = []api.AgentApprovalResponse{}
+	store, ok := d.Store.(state.AgentApprovalStore)
+	if !ok {
+		return items, false, nil
+	}
+	var approvals []state.AgentApproval
+	key, asAgent := agentKey(r)
+	if asAgent {
+		approvals, err = store.ListAgentApprovalsForKey(r.Context(), key.ID, approvalListMax)
+	} else {
+		var orgs []string
+		if orgs, err = decidableOrgs(r.Context(), d.Store, acct.ID); err == nil {
+			approvals, err = store.ListPendingAgentApprovals(r.Context(), acct.ID, orgs, approvalListMax)
+		}
+	}
+	if err != nil {
+		return nil, asAgent, err
+	}
+	for _, approval := range approvals {
+		items = append(items, d.approvalResponse(r.Context(), approval))
+	}
+	return items, asAgent, nil
 }
 
 // approvals lists the kinds of action a connection must have a person

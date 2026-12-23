@@ -24,11 +24,24 @@ type closedByKey struct{ key, code string }
 type fakeSandboxKeys struct {
 	accountID string
 	dead      []string
+	suspended []string
 	charges   []agentstore.SandboxBudgetCharge
 
-	mu     sync.Mutex
-	closed []closedByKey
-	modes  []api.SandboxRunningBillingMode
+	mu      sync.Mutex
+	closed  []closedByKey
+	stopped []string
+	modes   []api.SandboxRunningBillingMode
+}
+
+func (f *fakeSandboxKeys) FreeQuotaSuspendedAccountsWithRunningSandboxes(context.Context, int) ([]string, error) {
+	return f.suspended, nil
+}
+
+func (f *fakeSandboxKeys) StopAccountSandboxesForAllowance(_ context.Context, accountID, _ string) ([]agentstore.SandboxRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = append(f.stopped, accountID)
+	return []agentstore.SandboxRef{{ID: "00000000-0000-4000-8000-0000000000cc", AccountID: accountID}}, nil
 }
 
 func (f *fakeSandboxKeys) CloseSandboxesCreatedByKey(_ context.Context, keyID, code, _ string) ([]agentstore.SandboxRef, error) {
@@ -114,6 +127,28 @@ func TestSandboxKeyGuard(t *testing.T) {
 		// sets sandbox_running_billing_mode (ADR-20261214155209 am. 1).
 		if !slices.Equal(fake.modes, []api.SandboxRunningBillingMode{api.SandboxRunningBillingOff}) {
 			t.Fatalf("metered under %v, want [off]", fake.modes)
+		}
+	})
+
+	// adr: 20261214155209 amendment 1, decision 2 — an account suspended for
+	// a used-up Free allowance has its sessions stopped by the pass.
+	t.Run("guard pass stops sessions past the Free allowance", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			suspended []string
+		}{
+			{"no suspended account", nil},
+			{"one suspended account", []string{e.acct.ID}},
+		} {
+			fake := &fakeSandboxKeys{accountID: e.acct.ID, suspended: tc.suspended}
+			e.s.SetSandboxKeyGuardForTest(fake)
+			e.s.GuardSandboxKeysForTest(ctx)
+			if !slices.Equal(fake.stopped, tc.suspended) {
+				t.Fatalf("%s: stopped %v, want %v", tc.name, fake.stopped, tc.suspended)
+			}
+			if got := fake.closes(); len(got) != 0 {
+				t.Fatalf("%s: closes = %+v, want none", tc.name, got)
+			}
 		}
 	})
 

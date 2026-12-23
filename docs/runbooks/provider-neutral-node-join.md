@@ -255,8 +255,8 @@ The canonical `cd-platform` rollout splits existing managed nodes into two
 phases automatically. `--prepare-only` verifies and stages the signed release
 and runtime bases without draining the node; `--activate-prepared` later
 requires the same durable desired state and on-host release marker before it
-can drain or restart anything. Fleet preparation may run in parallel, but
-activation stays serialized. Direct repair runs keep the default full path.
+can drain or restart anything. Both phases take one node at a time
+(ADR-20261025095348, amendment 1). Direct repair runs keep the default full path.
 If the release changes the bootstrap contract itself, dispatch `cd-platform`
 with `compute_rollout_mode=full`. That skips the incompatible preparation
 phase and runs the full join path serially while retaining the same fail-fast

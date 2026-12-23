@@ -12,7 +12,7 @@ name.
 
 Which tools you have depends on what the user chose when they connected. The
 default, "Core tools", covers steps 1 and 2, error groups and logs. The
-request, regression and latency tools in steps 3 to 5 come with "Diagnose and
+issue, request, regression and latency tools in steps 3 to 5 come with "Diagnose and
 recover" or "All available tools". When a tool below isn't available, run its
 CLI command instead, and tell the user they can reconnect Gregale with
 "Diagnose and recover" to give you the tools.
@@ -48,6 +48,10 @@ Build and start-up failures usually end the investigation there.
 
 ## 3. Errors
 
+- `gregale_list_issues` and `gregale_get_issue`: grouped exceptions and
+  crashes, then one issue's stack trace, crash logs and first release
+  (`gregale --non-interactive --json debug issue list --app <app>`). Compare its
+  `first_release` with `previous_release` before blaming a release.
 - `gregale_list_error_groups`: which errors recur, and since when.
   `gregale debug status <app>` lists recent failures.
 - `gregale_list_error_requests`: requests that hit one error group

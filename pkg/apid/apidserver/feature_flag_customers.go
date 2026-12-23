@@ -1,10 +1,13 @@
 package apidserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -168,6 +171,46 @@ func (s *server) resolveFlagCustomerRef(w http.ResponseWriter, r *http.Request, 
 		return "", false
 	}
 	return tenant.ID, true
+}
+
+// inspectCustomerAttributes adds what the gateway stamps for a verified
+// customer, its tenant plan and cohorts now, to the attributes an inspect
+// request simulates (ADR-20261217171317 amendment 1). A supplied value wins,
+// and only attributes the configuration's rules use are read.
+func (s *server) inspectCustomerAttributes(ctx context.Context, environmentID string, req inspectFeatureFlagRequest, defs []flags.Flag) (map[string]string, error) {
+	reader, ok := s.store.(state.FlagCustomerReader)
+	if req.CustomerID == "" || !ok {
+		return req.Attributes, nil
+	}
+	needs := func(attribute string) bool {
+		if _, supplied := req.Attributes[attribute]; supplied {
+			return false
+		}
+		return slices.ContainsFunc(defs, func(f flags.Flag) bool {
+			return slices.ContainsFunc(f.Rules, func(rule flags.Rule) bool {
+				return slices.ContainsFunc(rule.Attributes, func(c flags.Condition) bool { return c.Attribute == attribute })
+			})
+		})
+	}
+	out := maps.Clone(req.Attributes)
+	if out == nil {
+		out = map[string]string{}
+	}
+	if needs(flags.AttributeTenantPlan) {
+		plan, err := reader.FlagTenantPlanForCustomer(ctx, req.CustomerID)
+		if err != nil {
+			return nil, err
+		}
+		out[flags.AttributeTenantPlan] = cmp.Or(plan, flags.TenantPlanNone)
+	}
+	if needs(flags.AttributeCohort) {
+		cohorts, err := reader.FlagCohortsForCustomer(ctx, environmentID, req.CustomerID)
+		if err != nil {
+			return nil, err
+		}
+		out[flags.AttributeCohort] = flags.FormatCohorts(cohorts)
+	}
+	return out, nil
 }
 
 // withFlagCustomerQuery resolves a ref: customer_id query parameter in place.

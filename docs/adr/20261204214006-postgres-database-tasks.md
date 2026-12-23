@@ -194,6 +194,35 @@ How the providers implement the capability:
   replaces the last one in the database and in `pgproxyd`. Turning the login
   off removes the verifier first, as revocation does.
 
+### Amendment 2 (2026-12-16): secretd opens the login for the task's node
+
+§4 says schedd delivers the sealed login into the task VM as its only
+secret. On a node that opens sealed values through secretd
+(ADR-20261110210000), vmmd cannot open it locally. `OpenAppSecrets` also
+answers only for an app, from the app's owner node or a node the owner
+granted, and a database task has no app.
+
+secretd therefore gains `OpenPostgresDatabaseTaskLogin(task_id,
+lease_token)`. It reads the task's sealed login itself, by reference, and
+never takes ciphertext from the caller. It answers only when all of these
+hold:
+
+- the caller is an active compute node, and it is the task's lease owner;
+- the task is `starting`, its lease is unexpired, and the lease token
+  matches;
+- the task has no cancel request, and its login is issued and not turned
+  off;
+- the envelope is bound to the task's account and holds only
+  `DATABASE_URL`.
+
+The open is recorded first, in `secret_open_audit` under the task's id. A
+row now names exactly one of an app, a job or a database task. An open that
+cannot be recorded does not happen.
+
+The login can be opened only by the node whose schedd claimed the task and
+holds the lease, so the task's VM runs on that node. Once the task is
+`running`, its login can no longer be opened.
+
 ## Consequences
 
 - A new database takes SQL in one command. An agent no longer needs an app

@@ -72,13 +72,21 @@ type Result struct {
 //     rules that score a body sent without a Content-Type (920340, 920640),
 //     as Python's requests.post(url, data=json.dumps(...)) sends it. 920470
 //     still flags a malformed Content-Type header.
+//   - Content-Range, Expect and a Content-Encoding the checks decode are not
+//     restricted headers (920450, amendment 28). It scored every compressed
+//     or resumable upload and curl's large uploads as critical. Any other
+//     Content-Encoding still is one: its body is not scored as the app
+//     reads it. The pattern is api.EdgeWAFInlineBodyCodings'
+//     (TestRestrictedHeaders).
 //   - 921150 (CR/LF in an argument name) looks at query argument names
 //     only. CRS parses a body of unknown type as URL-encoded so its rules
 //     still see it (901340), which makes any multi-line body without "=" one
 //     argument name containing a newline. The rule keeps its ID, so
 //     exclude_rule_ids and the rule_id metric label are unchanged.
 const (
-	platformPolicy    = `SecAction "id:900200,phase:1,pass,t:none,nolog,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE'"`
+	platformPolicy = `SecAction "id:900200,phase:1,pass,t:none,nolog,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE'"
+SecAction "id:900250,phase:1,pass,t:none,nolog,setvar:'tx.restricted_headers_basic=/proxy/ /lock-token/ /if/ /x-http-method-override/ /x-http-method/ /x-method-override/ /x-middleware-subrequest/'"
+SecRule REQUEST_HEADERS:Content-Encoding "!@rx ^[\s,]*(?:identity[\s,]*)*(?:(?:x-gzip|gzip|deflate|br)[\s]*(?:,[\s,]*(?:identity[\s,]*)*|$)){0,2}$" "id:900251,phase:1,pass,t:none,t:lowercase,nolog,setvar:'tx.restricted_headers_basic=%{tx.restricted_headers_basic} /content-encoding/'"`
 	platformOverrides = `SecRuleRemoveById 920340 920420 920640
 SecRuleRemoveById 921150
 SecRule ARGS_GET_NAMES "@rx [\n\r]" "id:921150,phase:2,block,capture,t:none,msg:'HTTP Header Injection Attack via payload (CR/LF detected)',tag:'attack-protocol',tag:'paranoia-level/1',tag:'OWASP_CRS',tag:'OWASP_CRS/PROTOCOL-ATTACK',severity:'CRITICAL',setvar:'tx.http_violation_score=+%{tx.critical_anomaly_score}',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"`

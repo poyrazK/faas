@@ -33,7 +33,7 @@ func (m *management) sandboxStats(ctx context.Context, a sandboxStatsArgs) (any,
 		return nil, err
 	}
 	out := map[string]any{"sandbox_id": a.SandboxID, "usage": usage,
-		"note": "estimate is priced at the GB-hour overage rate; sandbox sessions are not billed yet"}
+		"note": "usage.charge is the session's cost: included plan GB-hours first, then the overage rate; its billed field says whether it is billed. usage.estimate prices all of it at the overage rate and is never billed"}
 	sb, err := m.client.GetSandbox(ctx, a.SandboxID)
 	if err != nil {
 		return nil, err

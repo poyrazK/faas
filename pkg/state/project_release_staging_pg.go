@@ -35,7 +35,7 @@ func releaseStageSnapshotPG(ctx context.Context, db sqlc.DBTX, account, project,
 	}
 	out.Apps = slices.DeleteFunc(out.Apps, func(app App) bool { return !slices.Contains(members, app.ID) })
 	if IsProductionScope(scope) {
-		if out.Pending, err = unjoinedPendingMembersTx(ctx, db, project); err != nil {
+		if out.Pending, err = outsidePendingMembersTx(ctx, db, project); err != nil {
 			return out, err
 		}
 	}

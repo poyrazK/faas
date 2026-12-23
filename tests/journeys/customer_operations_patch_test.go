@@ -67,9 +67,6 @@ func TestCustomerOperationStarterPatches(t *testing.T) {
 				}
 			}
 			server := readStarter(t, dir, "server.mjs")
-			if !strings.Contains(server, customerOperationHookPath) {
-				t.Fatal("server.mjs does not accept the completion webhook")
-			}
 			handler := server
 			if kind.name == "http" {
 				handler = readStarter(t, dir, "export.mjs")

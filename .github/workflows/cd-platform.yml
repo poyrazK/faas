@@ -294,8 +294,11 @@ jobs:
     strategy:
       # Claims, signed enrollment bundles, and explicit preflight skips retain
       # the single-target path until the fleet command supports those inputs.
+      # One node at a time: two nodes that build the same new runtime base at
+      # once supersede each other's publication and one of them fails (rc.314,
+      # rc.373). The next node reuses the bases this one published.
       fail-fast: true
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
     uses: ./.github/workflows/cd-compute.yml

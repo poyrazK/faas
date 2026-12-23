@@ -643,7 +643,10 @@ gregale flag rollback --project exports --expected-version 2 --version 1
 An explanation contains value, matched rule ID, configuration version, source,
 and the allocation bucket when a percentage or weighted variant rule matched.
 Variant decisions identify their type and show a separate rollout eligibility
-bucket when both percentage eligibility and weighted allocation apply. Inspector
+bucket when both percentage eligibility and weighted allocation apply. For a
+`--customer-id`, the inspector uses the customer's tenant plan and cohorts as
+they are now, unless you pass `--attr tenant_plan=` or `--attr cohort=`; pass
+other attributes a rule needs, such as `country`, with `--attr`. Inspector
 subject simulations require a verified `--customer-id` and use the same
 tenant-scoped allocation as the SDK. Simulations do not record exposure.
 Historical versions remain available; rollback publishes a new version. History returns up to 100 versions; continue using

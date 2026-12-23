@@ -114,6 +114,12 @@ func testOperationResultBlobRetention(t *testing.T, s resultBlobStore) {
 	if _, err := s.ClaimOperationArtifactCleanup(ctx, "pin", next); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("collected retained successful result: %v", err)
 	}
+	// An organization with live apps cannot be marked for deletion (org_has_apps).
+	if err := s.(interface {
+		DeleteApp(context.Context, string) error
+	}).DeleteApp(ctx, op.AppID); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.UpdateAccountStatus(ctx, op.AccountID, state.AccountDeletedPending); err != nil {
 		t.Fatal(err)
 	}

@@ -1,10 +1,16 @@
 from typing import Literal
 
-UnfinishedItemKind = Literal["first_git_preview", "release"]
+UnfinishedItemKind = Literal[
+    "agent_approval", "environment_promotion", "first_git_preview", "release", "release_approval", "scheduled_release"
+]
 
 UNFINISHED_ITEM_KIND_VALUES: set[UnfinishedItemKind] = {
+    "agent_approval",
+    "environment_promotion",
     "first_git_preview",
     "release",
+    "release_approval",
+    "scheduled_release",
 }
 
 

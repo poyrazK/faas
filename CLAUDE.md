@@ -225,3 +225,7 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
   fails a change that adds either kind; a fake that must keep an embedding, because it implements
   an optional interface a statetest wrapper would hide, marks the field
   `// teststorecheck:allow <reason>`.
+- No code, production included, may embed `state.Store` in an unnamed interface
+  (`s.store.(interface{ state.Store; ... })`): the compiler spells the full method list out in
+  every wrapper symbol, over 1 GB of archive each. List the methods needed or name the type;
+  `teststorecheck` fails new ones.

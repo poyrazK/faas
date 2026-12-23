@@ -332,6 +332,23 @@ func (j *sandboxToolJourney) grantedCall(t *testing.T) {
 		t.Errorf("the owner's open statement has %d calls for %d millicents, want 1 for %d", calls, amount, sandboxToolPriceMillicents)
 	}
 
+	history := object(t, j.tg.ok(t, time.Minute, "sandbox", "tool", "history", j.tool, "--caller", email, "--json").stdout)
+	calls, _ := field(history, "calls").([]any)
+	totals, _ := field(history, "totals").(map[string]any)
+	if len(calls) != 2 || totals["succeeded"] != float64(1) || totals["failed"] != float64(1) || totals["charged_millicents"] != float64(sandboxToolPriceMillicents) {
+		t.Errorf("the owner's history of the second account has %d calls, totals %v; want one succeeded and charged, one failed", len(calls), totals)
+	}
+
+	// The smallest cap has no room for another call; the owner's own calls
+	// and a removed cap are not refused.
+	j.tg.ok(t, time.Minute, "sandbox", "tool", "spend-cap", "set", j.tool, "0.00001", "--json")
+	if _, res := j.callAs(t, other, name, `{"text":"capped"}`); res.exit == 0 || res.problemCode() != "sandbox_tool_spend_cap_reached" {
+		t.Errorf("a granted call past the cap: exit %d, code %q; want sandbox_tool_spend_cap_reached", res.exit, res.problemCode())
+	}
+	own, res := j.callAs(t, j.tg.token, j.tool, `{"text":"own"}`)
+	j.succeeded(t, own, res, "OWN")
+	j.tg.ok(t, time.Minute, "sandbox", "tool", "spend-cap", "delete", j.tool)
+
 	if res := j.tg.run(t, time.Minute, "sandbox", "tool", "revoke", j.tool, id); res.exit != 0 {
 		t.Fatalf("revoke: exit %d, code %q", res.exit, res.problemCode())
 	}

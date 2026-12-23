@@ -31,7 +31,15 @@ func (s *testTenantBudgetStore) AdmitTenantRequest(_ context.Context, _, _ strin
 	return TenantRequestBudgetDecision{Allowed: true}, nil
 }
 
-type testTenantLinker struct{ accountID, tenantID string }
+type testTenantLinker struct {
+	accountID, tenantID string
+	features            []string
+}
+
+func (l *testTenantLinker) TenantFeatureUpgradeLink(ctx context.Context, accountID, tenantID string, features []string) (string, time.Time, error) {
+	l.features = features
+	return l.TenantUpgradeLink(ctx, accountID, tenantID)
+}
 
 func (l *testTenantLinker) TenantUpgradeLink(_ context.Context, accountID, tenantID string) (string, time.Time, error) {
 	l.accountID, l.tenantID = accountID, tenantID

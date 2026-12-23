@@ -163,6 +163,17 @@ ADR-20261122132055 §8's "prices" open question for running time.
    reason `allowance_exhausted`. Today Free cannot open sessions at all
    (`AgentRunConcurrentPerAccount[Free] = 0`), so this rule is recorded for
    when it can; nothing is built for it now.
+
+   **As built (2026-12-22).** The stop follows meterd's existing Free
+   allowance suspension (`accounts.suspended_reason = 'free_quota'`) rather
+   than a second measurement: sandbox use counts in the same month total
+   once `sandbox_running_billing_mode` is `live`. meterd parks a suspended
+   account's apps; apid's 30 s sandbox pass stops its sessions. A queued
+   session is closed and a running one that keeps nothing is asked to close,
+   both with `allowance_exhausted`. A running persistent session is asked to
+   pause instead, so a downgraded account keeps its disk and memory, and a
+   paused one is left alone. A new session is already refused: a suspended
+   account's API calls answer 402.
 3. **Stored sessions bill too.** Storage billing is already built: amendment 2
    to ADR-20261122132055 §8, $0.03/GiB-month over 10 / 50 / 250 GiB, PRs
    #8765 #8769 #8793 #8795 #8800. Its provider mode

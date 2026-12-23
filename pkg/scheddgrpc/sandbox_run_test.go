@@ -119,6 +119,7 @@ func TestRunSandboxWaitsForProceedAndRelays(t *testing.T) {
 	}
 	start := sandboxRunStart()
 	start.GetStart().WebDomainLog = true
+	start.GetStart().Resume = &scheddpb.SandboxRunResume{StorageKey: "mem", Fork: true, ForkedFrom: "src", DiskOnly: true}
 	if err := stream.Send(start); err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +172,9 @@ func TestRunSandboxWaitsForProceedAndRelays(t *testing.T) {
 	}
 	if runner.admission.RAMMB != 1024 || runner.admission.Plan != api.PlanPro || !runner.admission.WebDomainLog {
 		t.Fatalf("admission = %+v", runner.admission)
+	}
+	if r := runner.admission.Resume; r == nil || !r.Fork || r.ForkedFrom != "src" || !r.DiskOnly {
+		t.Fatalf("admitted resume = %+v", r)
 	}
 }
 

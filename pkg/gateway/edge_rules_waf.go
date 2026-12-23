@@ -83,6 +83,9 @@ type WAFSample struct {
 	Header           http.Header
 	Body             []byte
 	BodyTruncated    bool
+	// bodyLimit is how much decoded body the off-path check scores
+	// (DecodeBody); 0 applies api.EdgeWAFDefaultInspectBodyBytes.
+	bodyLimit int
 	// SentBody is the body as sent when Body is a decoding of it that
 	// differs (inflated, or converted from the declared charset;
 	// ADR-20261202210153 amendment 9), else nil. Not every app decodes what
@@ -316,12 +319,12 @@ type wafInlineBody struct {
 	// rest is the body after buf; total is the admission-like deadline.
 	rest  io.ReadCloser
 	total time.Time
+	// err is what ended an in-path read early.
+	err error
 	// The decoding of buf, made once per request at the largest limit
 	// inspected (decodedLimit; 0 before the first).
-	decoded        []byte
-	decodedLimit   int
-	decodedTrunc   bool
-	decodedChanged bool
+	decoded      wafBodyView
+	decodedLimit int
 }
 
 // wafBodyView is a body as the in-path checks score it.
@@ -341,11 +344,14 @@ func (v wafBodyView) apply(s *WAFSample) {
 // longer, and puts the bytes it read back in front of the rest, so the app
 // and the off-path sample receive the body unchanged.
 //
-// It reads only a body that upload admission (admitRequestBody) would read
-// to the end before the app wakes anyway, under the same deadlines: the
-// size-derived total and the sliding idle read deadline. So a client that
-// stalls is held no longer than admission would hold it, and a stream that
-// expects a reply before it ends (native gRPC, an upgrade) is never read.
+// It reads under upload admission's deadlines (admitRequestBody): the
+// size-derived total and the sliding idle read deadline, so a client that
+// stalls is held no longer than admission would hold it. Native gRPC, which
+// expects a reply before its body ends, is never read. An upgrade request is
+// read when it declares a body, though admission leaves it alone: a real
+// handshake has none, any client can add Connection: Upgrade, and servers
+// that do not speak the named protocol run the request as usual (ADR-831
+// amendment 28).
 // Every Content-Encoding is read: one the WAF cannot undo is scored as sent
 // (ADR-20261202210153 amendment 9). It returns nothing when the connection
 // cannot take a read deadline, and
@@ -354,7 +360,7 @@ func (v wafBodyView) apply(s *WAFSample) {
 func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App, limit int) ([]byte, bool) {
 	if !b.started {
 		b.started = true
-		if !requestHasBody(r) || requestBodyStreams(r, app) {
+		if !requestHasBody(r) || nativeGRPCBody(r, app) {
 			b.skip = true
 		}
 		b.rest = r.Body
@@ -419,20 +425,20 @@ func (b *wafInlineBody) inspect(w http.ResponseWriter, r *http.Request, app App,
 		}
 		if ok {
 			start := time.Now()
-			b.decoded, b.decodedTrunc, b.decodedChanged = decodeWAFBody(raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
+			b.decoded = decodeWAFBody(wafBrotliDecodes, raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
 			if charge != nil {
 				charge(time.Since(start))
 			}
 		} else {
-			b.decoded, b.decodedTrunc, b.decodedChanged = raw, truncated, false
+			b.decoded = wafBodyView{Body: raw, Truncated: truncated}
 		}
 	}
-	v := wafBodyView{Body: b.decoded, Truncated: b.decodedTrunc}
+	v := b.decoded
 	if len(v.Body) > limit {
 		v.Body, v.Truncated = v.Body[:limit], true
 	}
-	if b.decodedChanged {
-		v.Sent, v.SentTruncated = raw, truncated
+	if len(v.Sent) > limit {
+		v.Sent, v.SentTruncated = v.Sent[:limit], true
 	}
 	return v
 }
@@ -462,11 +468,24 @@ func (b *wafInlineBody) fill(w http.ResponseWriter, r *http.Request, want int) b
 	b.buf = buf[:n]
 	if err != nil && !errors.Is(err, io.EOF) {
 		r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(b.buf), wafErrReader{err}), Closer: b.rest}
-		b.skip = true
+		b.skip, b.err = true, err
 		return false
 	}
 	b.eof = errors.Is(err, io.EOF) || (r.ContentLength >= 0 && int64(n) >= r.ContentLength)
 	r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(b.buf), b.rest), Closer: b.rest}
+	return true
+}
+
+// refuseUpgradeReadError answers an upgrade request whose body failed to
+// read in-path, reporting whether it did. Upload admission answers the error
+// put back for any other request, but passes upgrades on, so the bytes that
+// did arrive would reach the app unscored (ADR-831 amendment 28).
+func (b *wafInlineBody) refuseUpgradeReadError(w http.ResponseWriter, r *http.Request) bool {
+	if b.err == nil || !isUpgradeRequest(r) {
+		return false
+	}
+	_ = b.rest.Close()
+	writeRequestBodyReadError(w, r, b.err, !time.Now().Before(b.total), api.RequestUploadTimeoutForBytes(max(r.ContentLength, 0)))
 	return true
 }
 
@@ -606,18 +625,21 @@ func (h *Handler) sampleEdgeRuleWAF(r *http.Request, rule *EdgeRuleWAFResolved, 
 		return nil
 	}
 	var recorder *wafBodyRecorder
-	if r.Body != nil && r.Body != http.NoBody && !isUpgradeRequest(r) {
+	if requestHasBody(r) {
 		limit := rule.InspectBodyBytes
 		if limit < 1 || limit > api.MaxEdgeWAFInspectBodyBytes {
 			limit = api.EdgeWAFDefaultInspectBodyBytes
 		}
+		sample.bodyLimit = limit
 		recorder = &wafBodyRecorder{ReadCloser: r.Body, limit: limit}
 		r.Body = recorder
 	}
 	inspector := h.wafInspector
 	return func() {
 		if recorder != nil {
+			// As sent: the inspector decodes it on its own time (DecodeBody).
 			sample.Body, sample.BodyTruncated = recorder.snapshot()
+			sample.SentBody, sample.SentBodyTruncated = nil, false
 		}
 		inspector.Submit(sample)
 	}

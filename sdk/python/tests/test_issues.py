@@ -338,8 +338,9 @@ def test_issue_reporter_captures_context_without_locals():
         assert received[0]["frames"]
         assert "tenant_id" not in received[0]
         assert "locals" not in received[0]
-        assert "grouping_strategy" not in received[0]
-        assert "frame_order" not in received[0]
+        assert received[0]["grouping_strategy"] == "cause-chain-v1"
+        assert received[0]["frame_order"] == "oldest-first"
+        assert received[0]["causes"] == []
     finally:
         reporter.close()
         server.shutdown()

@@ -193,6 +193,9 @@ export async function printPdf(d: BrowserDeps, opts: BrowserPdfOpts = {}): Promi
 export async function screenshot(d: BrowserDeps, fullPage = false): Promise<Uint8Array> {
   const res = await browserAction(d, defined({ kind: 'snapshot', screenshot: true, full_page: fullPage || undefined }));
   if (!res.screenshot_url) {
+    if ((res.result ?? {}).screenshot_withheld) {
+      throw new SandboxError('card details on the page could not be covered; try again once the page has settled');
+    }
     const tooLarge = (res.result ?? {}).screenshot_too_large;
     throw new SandboxError(tooLarge ? "the page's image is over 1 MiB; take the viewport instead" : 'the screenshot was not kept');
   }

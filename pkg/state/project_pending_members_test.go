@@ -3,6 +3,7 @@ package state_test
 // adr: 20261219113705 — amendment 3, pending members of managed projects.
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -98,6 +99,59 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 		t.Fatalf("create with the flag: %v", err)
 	}
 	wantPending(web.ID, auth.ID)
+	// wantServing checks every reader of the active release: a member resolves
+	// to its release, an app outside it to no release, so the gateway and the
+	// scheduler use its own weighted deployment.
+	wantServing := func(app state.App, member string) {
+		t.Helper()
+		release, got, err := releases.ResolveProjectRelease(ctx, app.ID, "production", "")
+		if err != nil || got != member || (release == "") != (member == "") {
+			t.Fatalf("%s resolves to release %q deployment %q %v, want deployment %q", app.Slug, release, got, err, member)
+		}
+		serving, candidate, err := store.(interface {
+			ReadProductionGraphDeployments(context.Context, state.App) (string, string, error)
+		}).ReadProductionGraphDeployments(ctx, state.App{ID: app.ID, AccountID: acct.ID, ProjectID: project.ID})
+		if err != nil || serving != member || candidate != "" {
+			t.Fatalf("%s production graph = %q %q %v, want %q", app.Slug, serving, candidate, err, member)
+		}
+		outside, err := store.(state.ProjectReleaseOutsideReader).AppOutsideProductionRelease(ctx, app.ID)
+		if err != nil || outside != (member == "") {
+			t.Fatalf("%s outside the release = %v %v", app.Slug, outside, err)
+		}
+		// The gateway reads the same answers in its own snapshots.
+		if err := store.(interface {
+			WithInvocationVersionSnapshot(context.Context, func(state.InvocationVersionReader) error) error
+		}).WithInvocationVersionSnapshot(ctx, func(reader state.InvocationVersionReader) error {
+			_, got, err := reader.(interface {
+				ResolveProjectRelease(context.Context, string, string, string) (string, string, error)
+			}).ResolveProjectRelease(ctx, app.ID, "production", "")
+			if err == nil && got != member {
+				t.Errorf("%s snapshot resolves to %q, want %q", app.Slug, got, member)
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("%s routing snapshot: %v", app.Slug, err)
+		}
+		if hosts, ok := store.(state.PublicHostPolicySnapshotStore); ok {
+			if err := hosts.WithPublicHostPolicySnapshot(ctx, func(reader state.PublicHostPolicyReader) error {
+				outside, err := reader.(state.ProjectReleaseOutsideReader).AppOutsideProductionRelease(ctx, app.ID)
+				if err == nil && outside != (member == "") {
+					t.Errorf("%s host snapshot outside = %v", app.Slug, outside)
+				}
+				return err
+			}); err != nil {
+				t.Fatalf("%s host snapshot: %v", app.Slug, err)
+			}
+		}
+	}
+	wantServing(apiApp, apiDeploy.ID)
+	wantServing(web, "")
+	// Calls between a member and a pending app are routed by weights too.
+	for _, call := range [][3]string{{web.ID, webDeploy.ID, apiApp.ID}, {apiApp.ID, apiDeploy.ID, web.ID}, {web.ID, "", apiApp.ID}} {
+		if release, target, err := releases.ResolveServiceRelease(ctx, call[0], call[1], call[2], ""); err != nil || release != "" || target != "" {
+			t.Fatalf("service call %v = %q %q %v, want no release", call, release, target, err)
+		}
+	}
 
 	// Releases that leave the pending apps out still publish.
 	if err := publish(apiMember); err != nil {
@@ -110,6 +164,7 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 		t.Fatalf("release with web: %v", err)
 	}
 	wantPending(auth.ID)
+	wantServing(web, webDeploy.ID)
 	// A new release that leaves the joined web out is incomplete.
 	newerAPI := state.ProjectReleaseMember{AppID: apiApp.ID, DeploymentID: liveProduction(apiApp).ID}
 	if err := publish(newerAPI); !errors.Is(err, state.ErrConflict) {
@@ -119,7 +174,13 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 	if err := publish(apiMember); err != nil {
 		t.Fatalf("roll back to the release before web joined: %v", err)
 	}
-	wantPending(auth.ID)
+	// The rollback leaves web pending again, serving its own deployment, and
+	// later releases may leave it out.
+	wantPending(web.ID, auth.ID)
+	wantServing(web, "")
+	if err := publish(newerAPI); err != nil {
+		t.Fatalf("release without web after the rollback: %v", err)
+	}
 	if err := publish(newerAPI, webMember); err != nil {
 		t.Fatalf("roll forward with web: %v", err)
 	}

@@ -64,6 +64,7 @@ func TestProductControlCustomerKeys(t *testing.T) {
 	}
 	var role atomic.Value
 	role.Store("admin")
+	var unverified atomic.Bool
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -71,8 +72,15 @@ func TestProductControlCustomerKeys(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "keys.access.jwt", "refresh_token": "refresh", "expires_in": 600})
 		case r.Header.Get("Authorization") != "Bearer keys.access.jwt":
 			w.WriteHeader(401)
-		case r.URL.Path == "/authz/v1/orgs/"+org+"/email-recipient":
-			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "actor_id": actor, "organization_id": org, "role": role.Load()})
+		case r.URL.Path == "/auth/v1/user":
+			user := map[string]any{"id": actor, "email": "member@example.com", "email_confirmed_at": "2026-12-01T00:00:00Z"}
+			if unverified.Load() {
+				delete(user, "email_confirmed_at")
+			}
+			_ = json.NewEncoder(w).Encode(user)
+		case strings.HasSuffix(r.URL.Path, "/email-recipient"):
+			// An Auth app without Product Control email: keys must not need it.
+			w.WriteHeader(404)
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"organizations": []map[string]string{{"id": org, "name": "Keys", "role": role.Load().(string)}}})
 		}
@@ -188,6 +196,26 @@ func TestProductControlCustomerKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A key list totals each key's month; the charge shows only to a member
+	// who may view billing.
+	if body := call("GET", base+"/keys", "", nil, "").Body.String(); !strings.Contains(body, `"usage"`) || !strings.Contains(body, `"amount_millicents"`) {
+		t.Fatalf("key list without its month's totals: %s", body)
+	}
+	keysOnly := api.ProductAccessPolicy{Roles: map[string][]api.ProductPermission{"owner": {api.ProductPermissionViewWork}, "admin": {api.ProductPermissionManageKeys}, "member": {api.ProductPermissionViewWork}}}
+	spec.Access = &keysOnly
+	if _, err := store.PutProductCatalog(ctx, account.ID, app.ID, spec); err != nil {
+		t.Fatal(err)
+	}
+	w = call("GET", base+"/keys", "", nil, "")
+	check(w, 200, "")
+	if body := w.Body.String(); !strings.Contains(body, `"starts"`) || strings.Contains(body, "amount_millicents") {
+		t.Fatalf("keys:manage without billing:view saw charges: %s", body)
+	}
+	spec.Access = nil
+	if _, err := store.PutProductCatalog(ctx, account.ID, app.ID, spec); err != nil {
+		t.Fatal(err)
+	}
+
 	// A key a day from expiry with no replacement shows in the inbox of
 	// members who manage keys.
 	check(call("POST", base+"/keys", "", map[string]any{"name": "short", "permissions": []string{"work:read"}, "expires_in_days": 1}, ""), 201, "")
@@ -202,6 +230,12 @@ func TestProductControlCustomerKeys(t *testing.T) {
 	role.Store("member")
 	check(call("GET", base+"/keys", "", nil, ""), 403, "product_permission_denied")
 	role.Store("admin")
+	// A member who has not confirmed an email address cannot make a key.
+	unverified.Store(true)
+	if w = call("POST", base+"/keys", "", api.ProductCustomerKeyCreate{Name: "unverified", Permissions: []api.ProductPermission{api.ProductPermissionViewWork}}, ""); w.Code < 400 || strings.Contains(w.Body.String(), "gpk_") {
+		t.Fatalf("an unverified member made a key: %d %s", w.Code, w.Body.String())
+	}
+	unverified.Store(false)
 	w = call("DELETE", base+"/keys/"+created.Key.ID, "", nil, "")
 	check(w, 200, "")
 	check(call("GET", base+"/product", key, nil, ""), 401, api.CodeProductKeyInvalid)

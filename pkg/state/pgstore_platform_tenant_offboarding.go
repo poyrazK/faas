@@ -295,6 +295,13 @@ func applyPlatformTenantOffboardingTx(ctx context.Context, tx pgx.Tx, accountID,
 			return ErrPlatformTenantPlanStale
 		}
 	}
+	// ADR-20261027090017: what the tenant connected ends with it. The table's
+	// trigger queues the tokens for revocation at the provider.
+	if _, err := tx.Exec(ctx, `update tenant_connections set state = 'revoked', reason = 'tenant_offboarded',
+		tokens_sealed = null, lease_id = null, lease_until = null, updated_at = $3
+		where account_id = $1::uuid and platform_tenant_id = $2::uuid and state <> 'revoked'`, accountID, tenantID, now); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `update platform_tenant_credential_policies set
 		allowed_scopes = ARRAY[]::text[], max_keys_per_consumer = 0, updated_at = $3
 		where account_id = $1::uuid and tenant_id = $2::uuid

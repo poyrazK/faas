@@ -22,7 +22,9 @@ import (
 func TestConsumerTeams(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	j := &consumerTeamsJourney{tg: tg}
+	// The app is created here, not in a step: tg.app deletes it when the
+	// test it was given ends, and every step uses it.
+	j := &consumerTeamsJourney{tg: tg, app: tg.app(t, "teams")}
 	s := newStory(t)
 	s.step("api_deployed", j.apiDeployed)
 	s.step("plan_has_seats", j.planHasSeats)
@@ -61,7 +63,10 @@ func (j *consumerTeamsJourney) apiDeployed(t *testing.T) {
 	if strings.Contains(res.problem(), "no such API route") {
 		t.Skip("API monetization is not released to this account (platform flag api_monetization)")
 	}
-	j.app, j.base = j.tg.deployProbe(t, "teams")
+	receipt := j.tg.deployVersion(t, j.app, "v1")
+	if j.base = strings.TrimRight(str(receipt, "app_url"), "/"); j.base == "" {
+		j.base = j.tg.appURL(j.app)
+	}
 	j.tg.ok(t, time.Minute, "app", j.app, "--no-require-authn")
 	j.tg.ok(t, time.Minute, "app", j.app, "--consumer-auth-mode", "required")
 	eventually(t, "the gateway requires a consumer key", 3*time.Minute, 3*time.Second, func() (bool, string) {
@@ -107,7 +112,13 @@ func (j *consumerTeamsJourney) ownerSubscribed(t *testing.T) {
 // gets the join URL to share.
 func (j *consumerTeamsJourney) memberInvited(t *testing.T) {
 	j.memberAt = j.tg.slug("ada") + "@e2e.gregale.invalid"
-	res := j.memberCLI(t, "mcp", "server", "team", "invite", "--app", j.app, j.memberAt)
+	// set-plan moves the consumer from the next minute; until then the default
+	// plan's single seat is the owner's.
+	var res cliResult
+	eventually(t, "the team plan's seats are in effect", 90*time.Second, 5*time.Second, func() (bool, string) {
+		res = j.memberCLI(t, "mcp", "server", "team", "invite", "--app", j.app, j.memberAt)
+		return res.problemCode() != "consumer_team_member_cap", res.problem()
+	})
 	if res.exit != 0 {
 		t.Fatalf("team invite: exit %d: %s", res.exit, res.problem())
 	}

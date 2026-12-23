@@ -59,6 +59,8 @@ PAGES = {
 <iframe src='/inner' style='width:400px;height:200px;border:0;margin:40px'></iframe></body></html>""",
   "/inner": b"""<html><body><button onclick="parent.document.title='frame:clicked'">Inside</button></body></html>""",
   "/tab": b"""<html><head><title>second tab</title></head><body>second</body></html>""",
+  "/phone": b"""<html><head><title>phone</title><meta name=viewport content='width=device-width,initial-scale=1'></head>
+<body style='margin:0'><div style='height:2000px'>phone</div></body></html>""",
   "/xo": b"""<html><head><title>xo</title></head><body><p>outer page</p>
 <iframe src='http://localhost:8775/xo-inner' style='width:420px;height:220px;border:2px solid #000;margin:30px 0 0 60px'></iframe></body></html>""",
   "/xo-inner": b"""<html><body><input aria-label='Cross field' oninput="document.getElementById('o').textContent='xo:typed:'+this.value">
@@ -168,20 +170,32 @@ func (b *browserFeatures) networkReadPast64K(t *testing.T) {
 	}
 }
 
-// deviceViewportScreenshot: a viewport screenshot on the iphone-15 is
-// one image pixel per CSS pixel of the whole 393x852 viewport.
+// deviceViewportScreenshot: a viewport screenshot on the iphone-15 is one
+// image pixel per CSS pixel of its 393x852 screen, for a mobile page and for
+// one without a viewport tag (laid out 980 pixels wide); a full-page one is
+// the mobile page's whole 393x2000.
 func (b *browserFeatures) deviceViewportScreenshot(t *testing.T) {
-	b.open(t, "/tab")
-	shot := b.mustAct(t, map[string]any{"kind": "snapshot", "screenshot": true})
-	if shot.ScreenshotURL == "" {
-		t.Fatalf("the snapshot kept no screenshot")
-	}
-	img, err := jpeg.DecodeConfig(bytes.NewReader(b.download(t, shot.ScreenshotURL)))
-	if err != nil {
-		t.Fatalf("the screenshot is not a JPEG: %v", err)
-	}
-	if img.Width < 390 || img.Width > 396 || img.Height < 845 || img.Height > 860 {
-		t.Errorf("the screenshot is %dx%d, want about 393x852", img.Width, img.Height)
+	for _, c := range []struct {
+		path          string
+		fullPage      bool
+		width, height int
+	}{
+		{"/tab", false, 393, 852},
+		{"/phone", false, 393, 852},
+		{"/phone", true, 393, 2000},
+	} {
+		b.open(t, c.path)
+		shot := b.mustAct(t, map[string]any{"kind": "snapshot", "screenshot": true, "full_page": c.fullPage})
+		if shot.ScreenshotURL == "" {
+			t.Fatalf("%s: the snapshot kept no screenshot", c.path)
+		}
+		img, err := jpeg.DecodeConfig(bytes.NewReader(b.download(t, shot.ScreenshotURL)))
+		if err != nil {
+			t.Fatalf("%s: the screenshot is not a JPEG: %v", c.path, err)
+		}
+		if max(img.Width-c.width, c.width-img.Width) > 3 || max(img.Height-c.height, c.height-img.Height) > 8 {
+			t.Errorf("%s (full page %t): the screenshot is %dx%d, want about %dx%d", c.path, c.fullPage, img.Width, img.Height, c.width, c.height)
+		}
 	}
 }
 

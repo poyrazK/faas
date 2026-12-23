@@ -19,6 +19,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
@@ -204,6 +205,10 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 		{"its own capture", func(s *vmmdpb.RunSandboxStart) { s.Snapshot = snap(own) }, true, ""},
 		// adr: 20261122132055 §3 — a fork's guest learns its source.
 		{"a fork", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "sbx-src" }, true, "sbx-src"},
+		// adr: 20261218142233 §5 — a tool version's clean boot takes the
+		// capture's disk, never its memory.
+		{"a disk-only fork", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom, s.DiskOnly = snap(own), "sbx-src", true }, true, "sbx-src"},
+		{"disk only without a capture", func(s *vmmdpb.RunSandboxStart) { s.SessionCapture, s.DiskOnly = false, true }, false, ""},
 		{"a fork of itself", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "sbx-1" }, false, ""},
 		{"a bad fork source", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "../x" }, false, ""},
 		{"a fork source without a capture", func(s *vmmdpb.RunSandboxStart) { s.SessionCapture, s.ForkedFrom = false, "sbx-src" }, false, ""},
@@ -240,9 +245,51 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 			vmm.mu.Lock()
 			wake := vmm.woken[0]
 			vmm.mu.Unlock()
-			if !wake.SessionCapture || wake.Snapshot == nil || wake.Snapshot.StorageKey != own || wake.ForkedFrom != tc.forkedFrom {
+			if !wake.SessionCapture || wake.Snapshot == nil || wake.Snapshot.StorageKey != own || wake.ForkedFrom != tc.forkedFrom ||
+				wake.DiskOnly != start.GetStart().GetDiskOnly() {
 				t.Fatalf("wake = %+v", wake)
 			}
 		})
 	}
+}
+
+// adr: 20261218140941 slice 4 — a passive watch is not activity: it does
+// not thaw a frozen VM, and a pause proceeds while one is open. The guest
+// never sees the passive mark (an older guest-init would refuse it).
+func TestPassiveWatchNeitherThawsNorFencesAPause(t *testing.T) {
+	vmm := &pausingVMM{sandboxRunVMM: newSandboxRunVMM()}
+	cli := newSandboxRunClient(t, vmm, true)
+	stream := bootSandbox(t, cli)
+	watch := sandboxproto.Request{Op: sandboxproto.OpFileWatch, Path: "app", Recursive: true, TimeoutMillis: 5000, Passive: true}
+	if err := stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Freeze{Freeze: &vmmdpb.RunSandboxFreeze{}}}); err != nil {
+		t.Fatal(err)
+	}
+	recvUntil(t, stream, func(ev *vmmdpb.RunSandboxEvent) bool { return ev.GetFrozen() != nil })
+	if _, err := sandboxCall(t, cli, sandboxStart(t, "sbx-1", watch)); status.Code(err) != codes.Unavailable {
+		t.Fatalf("passive watch on a frozen VM = %v, want unavailable", err)
+	}
+	if _, _, frozen, thaws := vmm.state(); !frozen || thaws != 0 {
+		t.Fatalf("the passive watch thawed the VM: frozen %v after %d thaws", frozen, thaws)
+	}
+	runSandboxCall(t, cli) // an ordinary call thaws it
+	done := make(chan error, 1)
+	go func() {
+		_, err := sandboxCall(t, cli, sandboxStart(t, "sbx-1", watch))
+		done <- err
+	}()
+	select {
+	case <-watchStarted:
+	case err := <-done:
+		t.Fatalf("the passive watch ended before reaching the guest: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the passive watch never reached the guest")
+	}
+	if err := stream.Send(pauseFrame(testCaptureID)); err != nil {
+		t.Fatal(err)
+	}
+	ev := recvUntil(t, stream, func(ev *vmmdpb.RunSandboxEvent) bool { return ev.GetPaused() != nil || ev.GetPauseRefused() != nil })
+	if ev.GetPaused() == nil {
+		t.Fatalf("pause with a passive watch open = %v, want paused", ev)
+	}
+	<-done
 }

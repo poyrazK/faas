@@ -13,7 +13,7 @@ func TestPipelineProgressAndRerunsRemainPreview(t *testing.T) {
 	g := New(catalog, nil)
 	for _, path := range []string{"GET /v1/execution-pipelines/{id}/events", "POST /v2/execution-pipelines/{id}/reruns"} {
 		capability, ok := g.Capability(path)
-		if !ok || capability != "disposable-runs" || g.ReleasedByDefault(capability) {
+		if !ok || capability != "run-extensions" || g.ReleasedByDefault(capability) {
 			t.Fatalf("unreleased pipeline route escaped preview gate: %s %s", path, capability)
 		}
 	}

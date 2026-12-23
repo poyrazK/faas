@@ -73,9 +73,11 @@ func TestSandboxToolGrantsBoundGrantedCalls(t *testing.T) {
 	if _, err := store.SandboxToolCallByKey(ctx, other, "unused"); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("unused key = %v", err)
 	}
-	if own, created, err := call(account, "", "k"); err != nil || !created || own.ID == first.ID {
+	own, created, err := call(account, "", "k")
+	if err != nil || !created || own.ID == first.ID {
 		t.Fatalf("the owner's call with the grantee's key = %+v %v, %v", own, created, err)
 	}
+	checkToolCallHistory(t, store, toolID, first.ID, own.ID)
 	if _, _, err := call(other, g.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -225,5 +227,52 @@ func TestSandboxToolPendingGrant(t *testing.T) {
 	}
 	if granted, err := store.GrantedSandboxTools(ctx, other, nil); err != nil || len(granted) != 1 || granted[0].GranteeID != other {
 		t.Fatalf("bound grant = %+v, %v", granted, err)
+	}
+}
+
+// checkToolCallHistory: the owner's history holds its own call and the
+// grantee's older one, by caller, state and page; amendment 3.
+func checkToolCallHistory(t *testing.T, store *agents.Store, toolID, granted, own string) {
+	t.Helper()
+	ctx := t.Context()
+	q := agents.SandboxToolCallQuery{AccountID: account, ToolID: toolID, Limit: 10}
+	for _, tc := range []struct {
+		name string
+		edit func(*agents.SandboxToolCallQuery)
+		want []string
+	}{
+		{"every call", func(*agents.SandboxToolCallQuery) {}, []string{own, granted}},
+		{"the grantee's", func(q *agents.SandboxToolCallQuery) { q.Caller = "b@example.com" }, []string{granted}},
+		{"the owner's", func(q *agents.SandboxToolCallQuery) { q.Own = true }, []string{own}},
+		{"another caller's", func(q *agents.SandboxToolCallQuery) { q.Caller = "c@example.com" }, nil},
+		{"failed", func(q *agents.SandboxToolCallQuery) { q.State = "failed" }, nil},
+		{"the first page", func(q *agents.SandboxToolCallQuery) { q.Limit = 1 }, []string{own}},
+		{"the next page", func(q *agents.SandboxToolCallQuery) { q.Before = own }, []string{granted}},
+		{"past the end", func(q *agents.SandboxToolCallQuery) { q.Before = granted }, nil},
+		{"another account", func(q *agents.SandboxToolCallQuery) { q.AccountID = other }, nil},
+	} {
+		query := q
+		tc.edit(&query)
+		calls, err := store.SandboxToolCalls(ctx, query)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var got []string
+		for _, c := range calls {
+			got = append(got, c.ID)
+			if grantee := c.ID == granted; grantee != (c.GranteeLabel == "b@example.com") || c.N != 1 {
+				t.Errorf("%s: call %+v", tc.name, c)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	totals, err := store.SandboxToolCallTotals(ctx, agents.SandboxToolCallQuery{AccountID: account, ToolID: toolID})
+	if err != nil || totals.Calls != 2 || totals.Active != 2 || totals.Succeeded != 0 {
+		t.Errorf("totals = %+v, %v", totals, err)
+	}
+	if totals, err = store.SandboxToolCallTotals(ctx, agents.SandboxToolCallQuery{AccountID: account, ToolID: toolID, Own: true}); err != nil || totals.Calls != 1 {
+		t.Errorf("own totals = %+v, %v", totals, err)
 	}
 }

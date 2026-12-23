@@ -41,6 +41,10 @@ func (s *server) createFullProjectEnvironmentClone(w http.ResponseWriter, r *htt
 		api.WriteProblem(w, problem)
 		return
 	}
+	if limits := api.MustLimitsFor(acct.Plan); !limits.ProjectEnvironmentsAllowed {
+		api.WriteProblem(w, api.ErrPlanProjectEnvironments(limits))
+		return
+	}
 	if !s.fullProjectEnvironmentCloneAdmitted() {
 		api.WriteProblem(w, s.fullProjectEnvironmentCloneProblem(r, acct, project))
 		return

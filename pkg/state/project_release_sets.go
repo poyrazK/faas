@@ -656,12 +656,9 @@ func (s *PgStore) releaseTargetLive(ctx context.Context, appID, deploymentID str
 // it can infer a release only when membership is unambiguous.
 func (s *PgStore) ResolveServiceRelease(ctx context.Context, callerAppID, callerDeploymentID, targetAppID, requestedID string) (string, string, error) {
 	if callerDeploymentID == "" {
-		var active bool
-		if err := s.pool.QueryRow(ctx, `select exists (
-			select 1 from apps caller join apps target on target.project_id = caller.project_id
-			join project_release_sets rs on rs.project_id = caller.project_id
-			where caller.id = $1 and target.id = $2 and rs.active
-		)`, callerAppID, targetAppID).Scan(&active); err != nil {
+		active, err := sqlc.New().ReadServicePolicyActiveRelease(ctx, s.pool, sqlc.ReadServicePolicyActiveReleaseParams{
+			CallerAppID: uuidToPgtype(callerAppID), TargetAppID: uuidToPgtype(targetAppID)})
+		if err != nil {
 			return "", "", err
 		}
 		if active || requestedID != "" {
@@ -694,12 +691,9 @@ func (s *PgStore) ResolveServiceRelease(ctx context.Context, callerAppID, caller
 		if requestedID != "" {
 			return "", "", ErrNotFound
 		}
-		var active bool
-		if err := s.pool.QueryRow(ctx, `select exists (
-			select 1 from apps caller join apps target on target.project_id = caller.project_id
-			join project_release_sets rs on rs.project_id = caller.project_id
-			where caller.id = $1 and target.id = $2 and rs.active
-		)`, callerAppID, targetAppID).Scan(&active); err != nil {
+		active, err := sqlc.New().ReadServicePolicyActiveRelease(ctx, s.pool, sqlc.ReadServicePolicyActiveReleaseParams{
+			CallerAppID: uuidToPgtype(callerAppID), TargetAppID: uuidToPgtype(targetAppID)})
+		if err != nil {
 			return "", "", err
 		}
 		if active {

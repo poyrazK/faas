@@ -139,6 +139,11 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/issues/{issue_id}/customers":               authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/issues/{issue_id}/customers":              authz.OrgActionConfigureApp,
 	"DELETE /v1/apps/{slug}/issues/{issue_id}/customers/{customer}": authz.OrgActionConfigureApp,
+	// issues/{issue_id}/explanations (ADR-20261223090000): read like the
+	// issue. Starting one runs an agent on the app's code, as a deploy does.
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      authz.OrgActionReadAppLogs,
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": authz.OrgActionReadAppLogs,
+	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     authz.OrgActionDeployApp,
 	// consumer-overdue-holds
 	"GET /v1/apps/{slug}/consumer-overdue-holds": authz.OrgActionReadApp,
 	// consumer-plans
@@ -1155,6 +1160,10 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/workflow-readiness/subscriptions/{id}/notifications/{sequence}":   authz.OrgActionReadApp,
 	"PATCH /v1/apps/{slug}/workflow-readiness/subscriptions/{id}/notifications/{sequence}": authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/workflow-readiness/timeline":                                      authz.OrgActionReadApp,
+	// tenant-feature-routes
+	"GET /v1/apps/{slug}/tenant-feature-routes":               authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/tenant-feature-routes":              authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/tenant-feature-routes/{route_id}": authz.OrgActionManageAppSecurity,
 }
 
 func init() {

@@ -240,8 +240,8 @@ func (j *sandboxJobsJourney) fifoQueue(t *testing.T) {
 	}
 }
 
-// secretReference provisions a sandbox job secret in an existing
-// non-production environment, runs a job whose command checks the value by
+// secretReference provisions a sandbox job secret in a non-production
+// environment of a project it deploys, runs a job whose command checks the value by
 // its digest without printing it, and checks that a key without secrets:read
 // cannot bind it and that a revoked secret binds no new job.
 func (j *sandboxJobsJourney) secretReference(t *testing.T) {
@@ -307,39 +307,43 @@ func (j *sandboxJobsJourney) secretReference(t *testing.T) {
 	}
 }
 
-// secretEnvironment returns PROJECT/ENVIRONMENT for an existing unprotected
-// non-production environment, or skips: sandbox job secrets live in a
-// project environment and projects come only from deploys. It passes over
-// journey-made projects (slugPrefix): a parallel journey may delete them, and
-// their environments with this secret, mid-step.
+// secretEnvironment deploys a one-service project, adds a non-production
+// environment and returns PROJECT/ENVIRONMENT. Sandbox job secrets live in a
+// project environment, projects come only from deploys, and a parallel journey
+// may delete its own project mid-step, so this journey makes one.
 func (j *sandboxJobsJourney) secretEnvironment(t *testing.T) string {
 	t.Helper()
-	res := j.tg.run(t, time.Minute, "project", "list", "--json")
+	const environment = "sbxjob"
+	project := j.key + "-proj"
+	web := j.tg.app(t, "sbxweb")
+	t.Cleanup(func() {
+		if j.tg.keep && t.Failed() {
+			return
+		}
+		j.tg.run(t, 2*time.Minute, "environment", "delete", project, environment, "--yes")
+		res := j.tg.run(t, 2*time.Minute, "project", "delete", project, "--yes")
+		if res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+			t.Logf("warning: cleanup could not delete project %s (%s)", project, res.problem())
+		}
+	})
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "web"), os.DirFS(probeSource(t, "v1"))); err != nil {
+		t.Fatal(err)
+	}
+	compose := "services:\n  " + web + ":\n    build: ./web\n    ports: [\"8080:8080\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	j.tg.deploySlots <- struct{}{}
+	defer func() { <-j.tg.deploySlots }()
+	res := j.tg.exec(t, j.tg.token, t.TempDir(), deployLimit+5*time.Minute, "deploy", "--project",
+		"--project-slug", project, "--path", dir, "--wait", "--timeout", deployLimit.String(), "--yes")
 	if res.exit != 0 {
-		t.Fatalf("project list exited %d: %s", res.exit, res.problem())
+		t.Fatalf("project deploy failed (exit %d): %s\noutput: %s", res.exit, j.tg.redact(res.problem()),
+			j.tg.redact(tail(string(res.stdout), 2000)))
 	}
-	projects, err := decodeObjects(res.stdout)
-	if err != nil {
-		t.Fatalf("project list: %v", err)
-	}
-	for _, p := range projects {
-		project := str(p, "slug")
-		if project == "" || strings.Contains(project, slugPrefix) {
-			continue
-		}
-		envs := j.tg.run(t, time.Minute, "environment", "list", project, "--json")
-		list, err := decodeObjects(envs.stdout)
-		if envs.exit != 0 || err != nil {
-			continue
-		}
-		for _, e := range list {
-			if env := str(e, "slug"); env != "" && env != "production" && field(e, "protected") != true {
-				return project + "/" + env
-			}
-		}
-	}
-	t.Skip("the account has no unprotected non-production project environment to hold a sandbox job secret")
-	return ""
+	j.tg.ok(t, time.Minute, "environment", "create", project, environment)
+	return project + "/" + environment
 }
 
 // template publishes a one-layer sandbox template, runs a job in its build

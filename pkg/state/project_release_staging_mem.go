@@ -37,7 +37,7 @@ func (m *MemStore) releaseStageSnapshotLocked(account, project, scope, source st
 	}
 	out.Pending = map[string]bool{}
 	for _, app := range out.Apps {
-		if IsProductionScope(scope) && m.unjoinedPendingMemberLocked(app.ID) {
+		if IsProductionScope(scope) && m.outsideProductionReleaseLocked(app.ID) {
 			out.Pending[app.ID] = true
 		}
 	}

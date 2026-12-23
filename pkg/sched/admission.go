@@ -969,6 +969,28 @@ func (l *NodeLedger) InstancesForApp(appID string) []string {
 	return ids
 }
 
+// AppPlacements returns each app and node pair this ledger holds a
+// reservation for, whatever its state: a frozen or warm instance keeps the
+// app's secrets reachable on its node too.
+func (l *NodeLedger) AppPlacements() []AppPlacement {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	seen := make(map[AppPlacement]bool)
+	for _, r := range l.entries {
+		if r.appID != "" && r.nodeID != "" {
+			seen[AppPlacement{AppID: r.appID, NodeID: r.nodeID}] = true
+		}
+	}
+	l.mu.Unlock()
+	out := make([]AppPlacement, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	return out
+}
+
 // AppInstancesByNode counts appID's serving reservations on each node, the
 // instances replica spread keeps apart (ADR-20261026140000). The owner
 // scheduler admits every instance of its apps, so its ledger sees them all.

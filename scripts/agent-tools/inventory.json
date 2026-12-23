@@ -34,6 +34,7 @@
     "gregale_query_metrics",
     "gregale_get_trace",
     "gregale_list_issues",
+    "gregale_get_issue",
     "gregale_get_deployment_diff",
     "gregale_diagnose_failure"
   ],

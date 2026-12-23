@@ -99,6 +99,8 @@ var toolCapability = map[string]string{
 	getPostgresBackupRefreshTool:             "native-postgres-operations",
 	"gregale_search_logs":                    "log-search",
 	"gregale_get_log_facets":                 "log-search",
+	listIssuesTool:                           "issues",
+	getIssueTool:                             "issues",
 	"gregale_list_incidents":                 "incidents",
 	"gregale_get_incident":                   "incidents",
 	"gregale_acknowledge_incident":           "incidents",
@@ -149,6 +151,8 @@ func (m *management) unavailableCapabilities(ctx context.Context) (map[string]bo
 var capabilityParent = map[string]string{
 	"sandbox-checkpoints":   sandboxCapability,
 	"sandbox-named-volumes": sandboxCapability,
+	"agent-contexts":        sandboxCapability,
+	desktopRunsCapability:   sandboxCapability,
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only

@@ -1,0 +1,12 @@
+function:
+  runtime: node22
+  handler: handler.handler
+
+# Subscriber for TestFlagsCustomerTargeting (ADR-20261218100941). Fixed for
+# every run, so a deploy is a build-cache hit; the journey matches its own
+# cohort IDs in the log.
+event_triggers:
+  - source: gregale.analytics
+    type: cohort.entered
+  - source: gregale.analytics
+    type: cohort.left

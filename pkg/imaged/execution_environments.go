@@ -141,7 +141,7 @@ func (h *Handler) materializeExecutionEnvironment(ctx context.Context, store sta
 		return err
 	}
 	var proof localOCIProvenance
-	_, layers, cleanup, err := loadLocalOCIArchiveWithProvenance(ctx, tmp.Name(), &proof)
+	_, layers, cleanup, err := loadLocalOCIArchiveWithProvenance(ctx, tmp.Name(), &proof, runnerBaseLayers{})
 	if err != nil {
 		return err
 	}

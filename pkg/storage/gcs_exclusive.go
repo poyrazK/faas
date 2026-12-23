@@ -99,9 +99,9 @@ func (s *googleGCSArtifactStore) PutExclusive(ctx context.Context, bucket, key s
 	w := s.client.Bucket(bucket).Object(key).If(gcs.Conditions{DoesNotExist: true}).NewWriter(writeCtx)
 	w.ContentType, w.Metadata = gcsContentType, metadata
 	w.ChunkSize = 256 << 10
-	if _, err := copyContext(ctx, w, body); err != nil {
+	if _, err := copyContext(ctx, storeWriter{w}, body); err != nil {
 		cancel()
 		return errors.Join(err, w.Close())
 	}
-	return w.Close()
+	return storeFailure(w.Close())
 }

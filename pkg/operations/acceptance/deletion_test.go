@@ -39,6 +39,10 @@ func testOperationOwnerDeletion(t *testing.T, s operationDeletionFixture) {
 	if err != nil || fresh || replay.ID != op.ID {
 		t.Fatalf("restore lost submission receipt: %+v, %v", replay, err)
 	}
+	// An organization with live apps cannot be marked for deletion (org_has_apps).
+	if err := s.DeleteApp(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.UpdateAccountStatus(ctx, acct.ID, state.AccountDeletedPending); err != nil {
 		t.Fatal(err)
 	}

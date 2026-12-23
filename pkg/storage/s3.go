@@ -18,11 +18,13 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"google.golang.org/api/googleapi"
 )
 
 const (
@@ -148,14 +150,19 @@ var (
 // already exist; its lifecycle, versioning and access policy are
 // infrastructure concerns that daemon startup never mutates.
 func NewS3StorageBackend(cfg S3Config, snapshotCompression string) (*S3StorageBackend, error) {
+	return newS3StorageBackendWithLimits(cfg, snapshotCompression, defaultS3UploadLimits)
+}
+
+func newS3StorageBackendWithLimits(cfg S3Config, snapshotCompression string, limits s3UploadLimits) (*S3StorageBackend, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// No overall client timeout: a multi-GB rootfs download legitimately
-	// streams for minutes. A stalled server is caught by the header timeout
-	// and by the caller's context.
+	// streams for minutes. A stalled server is caught by the write stall
+	// limit, by the header timeout and by the caller's context.
 	transport.ResponseHeaderTimeout = 60 * time.Second
+	transport.DialContext = withWriteStall(transport.DialContext, limits.writeStall, limits.unacked)
 	var creds aws.CredentialsProvider = credentials.NewStaticCredentialsProvider(cfg.AccessKeyID, cfg.SecretAccessKey, "")
 	if cfg.AccessKeyID == "" {
 		creds = aws.AnonymousCredentials{}
@@ -173,7 +180,11 @@ func NewS3StorageBackend(cfg S3Config, snapshotCompression string) (*S3StorageBa
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 		RetryMaxAttempts:           3,
 	})
-	return newS3StorageBackend(cfg.Bucket, snapshotCompression, &awsS3ArtifactStore{client: client})
+	uploadRetryer := retry.NewStandard(func(o *retry.StandardOptions) {
+		o.MaxAttempts = limits.attempts
+		o.MaxBackoff = limits.maxBackoff
+	})
+	return newS3StorageBackend(cfg.Bucket, snapshotCompression, &awsS3ArtifactStore{client: client, uploadRetryer: uploadRetryer})
 }
 
 func newS3StorageBackend(bucket, snapshotCompression string, store s3ArtifactStore) (*S3StorageBackend, error) {
@@ -234,7 +245,11 @@ func (b *S3StorageBackend) Get(ctx context.Context, key string) (io.ReadCloser, 
 	if err != nil {
 		return nil, fmt.Errorf("storage: s3 get %q: %w", key, err)
 	}
-	return decodeRemoteArtifact("s3", key, artifact.body, artifact.metadata)
+	body, err := decodeRemoteArtifact("s3", key, &storeBody{artifact.body}, artifact.metadata)
+	if err != nil {
+		return nil, &backendError{err}
+	}
+	return body, nil
 }
 
 func (b *S3StorageBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
@@ -358,6 +373,67 @@ func (b *S3StorageBackend) CopyObject(ctx context.Context, srcKey, dstKey string
 // awsS3ArtifactStore is the aws-sdk-go-v2 implementation of s3ArtifactStore.
 type awsS3ArtifactStore struct {
 	client *s3.Client
+	// uploadRetryer retries the requests that carry artifact bytes; nil keeps
+	// the client's own.
+	uploadRetryer aws.Retryer
+}
+
+// uploadOptions applies uploadRetryer to one request.
+func (s *awsS3ArtifactStore) uploadOptions(o *s3.Options) {
+	if s.uploadRetryer != nil {
+		o.Retryer = s.uploadRetryer
+	}
+}
+
+// IsBackendError reports whether err is an object store's refusal or failure
+// of a request, as opposed to a problem with the artifact itself. Its text
+// names buckets, hosts and request IDs, which are not for customers.
+func IsBackendError(err error) bool {
+	var backend *backendError
+	if errors.As(err, &backend) {
+		return true
+	}
+	var google *googleapi.Error
+	if errors.As(err, &google) {
+		return true
+	}
+	var operation *smithy.OperationError
+	return errors.As(err, &operation) && operation.Service() == s3.ServiceID
+}
+
+// backendError marks a store failure that carries no SDK operation: a
+// download that broke after the request succeeded, or a granted request.
+type backendError struct{ err error }
+
+func (e *backendError) Error() string { return e.err.Error() }
+func (e *backendError) Unwrap() error { return e.err }
+
+// storeFailure marks err, if any, as the store's.
+func storeFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &backendError{err}
+}
+
+// storeWriter marks errors from writing to the store as its own, so an
+// upload that failed reading its source is not.
+type storeWriter struct{ io.Writer }
+
+func (w storeWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	return n, storeFailure(err)
+}
+
+// storeBody marks errors from reading a downloaded object as the store's.
+type storeBody struct{ io.ReadCloser }
+
+func (b *storeBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = &backendError{err}
+	}
+	return n, err
 }
 
 func normalizeS3Error(err error) error {
@@ -417,7 +493,7 @@ func (s *awsS3ArtifactStore) Put(ctx context.Context, bucket, key string, body i
 			ContentMD5:    contentMD5(buf[:n]),
 			ContentType:   aws.String(gcsContentType),
 			Metadata:      metadata,
-		})
+		}, s.uploadOptions)
 		return s3WriteConflict(normalizeS3Error(putErr))
 	}
 
@@ -449,7 +525,7 @@ func (s *awsS3ArtifactStore) Put(ctx context.Context, bucket, key string, body i
 			Body:          bytes.NewReader(data),
 			ContentLength: aws.Int64(int64(len(data))),
 			ContentMD5:    contentMD5(data),
-		})
+		}, s.uploadOptions)
 		if upErr != nil {
 			return "", normalizeS3Error(upErr)
 		}

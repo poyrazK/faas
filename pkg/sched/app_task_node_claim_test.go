@@ -2,6 +2,7 @@ package sched_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -103,5 +104,52 @@ func TestAppTaskCoordinatorClaimsOnlyOwnedApps(t *testing.T) {
 	got, err := store.AppTaskByID(context.Background(), task.AccountID, task.AppID, task.ID)
 	if err != nil || got.Status != state.AppTaskRestoring || got.FailureCode != nil {
 		t.Fatalf("task after ownership refusal = %+v, err=%v; want restoring without failure", got, err)
+	}
+}
+
+// unreadableLayerVerifier is the control plane's view of a developer layer
+// that only its build node holds: the shared store answers 404.
+type unreadableLayerVerifier struct{ calls int }
+
+func (v *unreadableLayerVerifier) Verify(context.Context, string, string) error {
+	v.calls++
+	return errors.New("storage: key not found")
+}
+
+// adr: 20261204195146 — the control plane's schedd has no owner node. It must
+// leave a compute node's release task to that node's schedd: only there can a
+// layer still uploading be verified. It used to claim every app's task, and
+// 7 of 14 developer deploys failed with release_infrastructure (2026-12-22).
+func TestAppTaskOfNodeOwnedAppIsLeftByControlPlaneSchedd(t *testing.T) {
+	const node = "11111111-1111-4111-8111-111111111111"
+	ctx := context.Background()
+	store, task := newNodeOwnedAppTaskOfKind(t, node, state.AppTaskKindRelease)
+	engine, err := sched.NewEngine(ctx, store, sched.NewNodeLedger(), nil, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := &unreadableLayerVerifier{}
+	engine.WithVerifier(verifier)
+	if engine.ClaimNodeID() == "" || engine.ClaimNodeID() == node {
+		t.Fatalf("ClaimNodeID = %q, want the default-local node", engine.ClaimNodeID())
+	}
+	backend := nodeClaimBackend(func(ctx context.Context, request sched.AppTaskRestoreRequest) (sched.AppTaskSession, error) {
+		_, err := engine.ResolveAppTaskRuntime(ctx, request)
+		return nil, err
+	})
+	processed, err := sched.NewAppTaskCoordinator(store, backend, nodeClaimConfig(engine.ClaimNodeID()), nil).ProcessNext(ctx)
+	if err != nil || processed {
+		t.Fatalf("control plane ProcessNext = %v, %v; want no claim", processed, err)
+	}
+
+	// A claim that raced an owner change is refused before the layer is read,
+	// so the task is not failed.
+	processed, err = sched.NewAppTaskCoordinator(store, backend, nodeClaimConfig(""), nil).ProcessNext(ctx)
+	if err != nil || !processed || verifier.calls != 0 {
+		t.Fatalf("unscoped ProcessNext = %v, %v (verifier calls %d); want an ownership refusal", processed, err, verifier.calls)
+	}
+	got, err := store.AppTaskByID(ctx, task.AccountID, task.AppID, task.ID)
+	if err != nil || got.Status != state.AppTaskRestoring || got.FailureCode != nil {
+		t.Fatalf("task = %+v, err=%v; want restoring without failure", got, err)
 	}
 }

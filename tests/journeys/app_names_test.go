@@ -86,7 +86,7 @@ func TestAppNameTakenByAnotherAccount(t *testing.T) {
 	tg.acquireAppSlot(t)
 	var mine string
 	t.Cleanup(func() {
-		defer func() { <-tg.appSlots }()
+		defer tg.appSlots.release(t.Name())
 		tg.removeApp(t, tg.token, mine)
 	})
 	if !s.step("deploy_gets_suffixed_name", func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestAppNameBlocked(t *testing.T) {
 	tg.acquireAppSlot(t)
 	var mine string
 	t.Cleanup(func() {
-		defer func() { <-tg.appSlots }()
+		defer tg.appSlots.release(t.Name())
 		tg.removeApp(t, tg.token, mine)
 	})
 	s := newStory(t)

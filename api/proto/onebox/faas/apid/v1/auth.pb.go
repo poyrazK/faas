@@ -471,9 +471,12 @@ func (x *ConsumerUpgradeLinkRequest) GetConsumerId() string {
 }
 
 type PlatformTenantUpgradeLinkRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	TenantId  string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// features, when set, asks for a link only if a bigger plan the tenant
+	// can pick includes all of them (ADR-20261221215854 §5).
+	Features      []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -522,11 +525,22 @@ func (x *PlatformTenantUpgradeLinkRequest) GetTenantId() string {
 	return ""
 }
 
+func (x *PlatformTenantUpgradeLinkRequest) GetFeatures() []string {
+	if x != nil {
+		return x.Features
+	}
+	return nil
+}
+
 type ConsumerUpgradeLinkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// url is empty when the app offers no upgrade.
 	Url             string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	ExpiresAtUnixMs int64  `protobuf:"varint,2,opt,name=expires_at_unix_ms,json=expiresAtUnixMs,proto3" json:"expires_at_unix_ms,omitempty"`
+	// checked_features echoes the features of a PlatformTenantUpgradeLink
+	// request the answer took into account. An apid that predates the field
+	// leaves it empty, and its link must not be used for a feature.
+	CheckedFeatures []string `protobuf:"bytes,3,rep,name=checked_features,json=checkedFeatures,proto3" json:"checked_features,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -573,6 +587,13 @@ func (x *ConsumerUpgradeLinkResponse) GetExpiresAtUnixMs() int64 {
 		return x.ExpiresAtUnixMs
 	}
 	return 0
+}
+
+func (x *ConsumerUpgradeLinkResponse) GetCheckedFeatures() []string {
+	if x != nil {
+		return x.CheckedFeatures
+	}
+	return nil
 }
 
 type EnrollOAuthConsumerRequest struct {
@@ -1931,14 +1952,16 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12\x1f\n" +
 	"\vconsumer_id\x18\x03 \x01(\tR\n" +
-	"consumerId\"^\n" +
+	"consumerId\"z\n" +
 	" PlatformTenantUpgradeLinkRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
-	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"\\\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1a\n" +
+	"\bfeatures\x18\x03 \x03(\tR\bfeatures\"\x87\x01\n" +
 	"\x1bConsumerUpgradeLinkResponse\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12+\n" +
-	"\x12expires_at_unix_ms\x18\x02 \x01(\x03R\x0fexpiresAtUnixMs\"\xc1\x01\n" +
+	"\x12expires_at_unix_ms\x18\x02 \x01(\x03R\x0fexpiresAtUnixMs\x12)\n" +
+	"\x10checked_features\x18\x03 \x03(\tR\x0fcheckedFeatures\"\xc1\x01\n" +
 	"\x1aEnrollOAuthConsumerRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +

@@ -6,6 +6,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,7 +32,9 @@ type fakeSandboxToolsAPI struct {
 	callReads int
 	callFails bool
 	grants    []api.GrantSandboxToolRequest
+	history   string
 	prices    []api.SetSandboxToolPriceRequest
+	billing   []string
 }
 
 func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
@@ -79,12 +82,31 @@ func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.SandboxToolGrant{ID: "grant-1", Tool: "analyze-report",
 				Grantee: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: req.Grantee}, MinVersion: 1,
 				CallsPerDay: req.CallsPerDay})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-tools/analyze-report/calls":
+			f.history = r.URL.RawQuery
+			_ = json.NewEncoder(w).Encode(api.ListSandboxToolCallsResponse{NextCursor: "call-9", Calls: []api.SandboxToolCallSummary{{ID: "call-9",
+				Version: 2, State: api.SandboxToolCallFailed, Caller: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: "b@example.com"},
+				Error: &api.SandboxToolError{Code: api.SandboxToolCallErrTool}}},
+				Totals: &api.SandboxToolCallTotals{Calls: 3, Failed: 1, RetentionDays: 7}})
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/sandbox-tools/analyze-report/price":
 			var req api.SetSandboxToolPriceRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			f.prices = append(f.prices, req)
 			_ = json.NewEncoder(w).Encode(api.SandboxToolVersion{N: max(req.Version, 1), State: api.SandboxToolReady,
 				PriceMillicents: req.PriceMillicents})
+		case r.URL.Path == "/v1/sandbox-tools/analyze-report/spend-cap" || r.URL.Path == "/v1/sandbox-tool-statements/billing-policy":
+			body, _ := io.ReadAll(r.Body)
+			f.billing = append(f.billing, r.Method+" "+r.URL.RawQuery+" "+strings.TrimSpace(string(body)))
+			switch {
+			case r.Method == http.MethodDelete:
+				w.WriteHeader(http.StatusNoContent)
+			case strings.HasSuffix(r.URL.Path, "/spend-cap"):
+				_ = json.NewEncoder(w).Encode(api.SandboxTool{Name: "analyze-report", SpendCapMillicents: 2_000_000,
+					GranteeSpend: &api.SandboxToolSpend{Period: "2026-12", SpentMillicents: 150_000, HeldMillicents: 5_000}})
+			default:
+				_ = json.NewEncoder(w).Encode(api.SandboxToolBillingPolicy{BlockOverdueAfterDays: 14, Blocked: []api.SandboxToolBlockedGrantee{{
+					Grantee: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeOrg, Label: "acme"}, Period: "2026-11", TotalMillicents: 1_000_000}}})
+			}
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
@@ -258,5 +280,59 @@ func TestSandboxToolPriceSendsDollarsAsMillicents(t *testing.T) {
 	}
 	if len(f.prices) != 1 {
 		t.Fatalf("refused prices were sent: %+v", f.prices)
+	}
+}
+
+// adr: 20261218142233 amendment 3
+func TestSandboxToolHistory(t *testing.T) {
+	f := &fakeSandboxToolsAPI{}
+	f.serve(t)
+	stdout, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox", "tool", "history", "analyze-report", "--caller", "b@example.com", "--state", "failed", "--limit", "1"})
+	restore()
+	if code != 0 || f.history != "caller=b%40example.com&limit=1&state=failed" {
+		t.Fatalf("history = %d for %q", code, f.history)
+	}
+	for _, want := range []string{"3 calls", "1 failed", "call-9", "b@example.com", "tool_error", "--cursor call-9"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("history does not show %q:\n%s", want, stdout)
+		}
+	}
+	if code := main.Run([]string{"sandbox", "tool", "history"}); code != 1 {
+		t.Errorf("history without a tool = %d", code)
+	}
+}
+
+func TestSandboxToolSpendCapAndBillingPolicy(t *testing.T) {
+	f := &fakeSandboxToolsAPI{}
+	f.serve(t)
+	for _, tc := range []struct {
+		args  []string
+		sent  string
+		shows []string
+	}{
+		{[]string{"spend-cap", "set", "analyze-report", "20"}, `PUT monthly_millicents=2000000 {"monthly_millicents":2000000}`, []string{"20", "1.5", "2026-12"}},
+		{[]string{"spend-cap", "delete", "analyze-report"}, "DELETE  ", []string{"removed"}},
+		{[]string{"billing-policy", "set", "--block-overdue-after-days", "14"}, `PUT block_overdue_after_days=14 {"block_overdue_after_days":14}`, []string{"14 days", "acme"}},
+		{[]string{"billing-policy", "get"}, "GET  ", []string{"14 days", "acme", "2026-11"}},
+		{[]string{"billing-policy", "delete"}, "DELETE  ", []string{"removed"}},
+	} {
+		stdout, restore := main.CaptureStdout(t)
+		code := main.Run(append([]string{"sandbox", "tool"}, tc.args...))
+		restore()
+		if code != 0 || f.billing[len(f.billing)-1] != tc.sent {
+			t.Fatalf("%v = %d, sent %q", tc.args, code, f.billing)
+		}
+		for _, want := range tc.shows {
+			if !strings.Contains(stdout.String(), want) {
+				t.Errorf("%v does not show %q:\n%s", tc.args, want, stdout)
+			}
+		}
+	}
+	sent := len(f.billing)
+	for _, args := range [][]string{{"spend-cap", "set", "analyze-report", "0"}, {"spend-cap", "set", "analyze-report"}, {"billing-policy", "set"}} {
+		if code := main.Run(append([]string{"sandbox", "tool"}, args...)); code != 1 || len(f.billing) != sent {
+			t.Errorf("%v = %d, sent %q; want refused", args, code, f.billing[sent:])
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,6 +51,10 @@ func insertPendingProjectMemberTx(ctx context.Context, tx pgx.Tx, app App, sourc
 // stay restorable (ADR-20261219113705 amendment 3).
 type pendingMember struct {
 	JoinedAt *time.Time
+	// Outside: the active production release, if any, does not include the
+	// app. True until it joins, and again after a rollback to a release from
+	// before it joined (amendment 4).
+	Outside bool
 }
 
 // pendingProjectMembersTx lists the project's pending and joined members.
@@ -57,7 +62,10 @@ func pendingProjectMembersTx(ctx context.Context, tx sqlc.DBTX, projectID string
 	rows, err := tx.Query(ctx, `select p.app_id::text,
 		(select min(rs.created_at) from project_release_sets rs
 		  join project_release_members rm on rm.release_id = rs.id
-		 where rs.project_id = p.project_id and rs.environment_slug = 'production' and rm.app_id = p.app_id)
+		 where rs.project_id = p.project_id and rs.environment_slug = 'production' and rm.app_id = p.app_id),
+		not exists (select 1 from project_release_sets rs
+		  join project_release_members rm on rm.release_id = rs.id
+		 where rs.project_id = p.project_id and rs.environment_slug = 'production' and rs.active and rm.app_id = p.app_id)
 		from project_pending_members p where p.project_id = $1`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("state: read pending project members: %w", err)
@@ -66,25 +74,25 @@ func pendingProjectMembersTx(ctx context.Context, tx sqlc.DBTX, projectID string
 	pending := map[string]pendingMember{}
 	for rows.Next() {
 		var id string
-		var joined *time.Time
-		if err := rows.Scan(&id, &joined); err != nil {
+		var member pendingMember
+		if err := rows.Scan(&id, &member.JoinedAt, &member.Outside); err != nil {
 			return nil, err
 		}
-		pending[id] = pendingMember{JoinedAt: joined}
+		pending[id] = member
 	}
 	return pending, rows.Err()
 }
 
-// unjoinedPendingMembersTx lists the apps no production release has
-// included yet.
-func unjoinedPendingMembersTx(ctx context.Context, tx sqlc.DBTX, projectID string) (map[string]bool, error) {
+// outsidePendingMembersTx lists the pending members the active production
+// release does not include.
+func outsidePendingMembersTx(ctx context.Context, tx sqlc.DBTX, projectID string) (map[string]bool, error) {
 	all, err := pendingProjectMembersTx(ctx, tx, projectID)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]bool{}
 	for id, member := range all {
-		if member.JoinedAt == nil {
+		if member.Outside {
 			out[id] = true
 		}
 	}
@@ -139,7 +147,7 @@ func skipPendingMembers[T any](ctx context.Context, tx pgx.Tx, projectID, enviro
 		member, isPending := pending[appID]
 		_, included := members[appID]
 		if isPending && !included {
-			if member.JoinedAt == nil {
+			if member.Outside {
 				continue
 			}
 			if restore {
@@ -225,10 +233,51 @@ func (m *MemStore) pendingJoinedAtLocked(projectID, appID string) time.Time {
 	return joined
 }
 
-// unjoinedPendingMemberLocked: no production release has included the app.
-func (m *MemStore) unjoinedPendingMemberLocked(appID string) bool {
+// ProjectReleaseOutsideReader tells callers that read a release's members
+// themselves whether a missing app is a pending member that serves its own
+// weighted deployment, rather than a broken release.
+type ProjectReleaseOutsideReader interface {
+	AppOutsideProductionRelease(ctx context.Context, appID string) (bool, error)
+}
+
+var (
+	_ ProjectReleaseOutsideReader = (*PgStore)(nil)
+	_ ProjectReleaseOutsideReader = (*MemStore)(nil)
+	_ ProjectReleaseOutsideReader = (*publicHostPolicyReader)(nil)
+)
+
+// AppOutsideProductionRelease implements ProjectReleaseOutsideReader.
+func (s *PgStore) AppOutsideProductionRelease(ctx context.Context, appID string) (bool, error) {
+	return sqlc.New().AppOutsideProductionRelease(ctx, s.pool, uuidToPgtype(appID))
+}
+
+// AppOutsideProductionRelease implements ProjectReleaseOutsideReader.
+func (m *MemStore) AppOutsideProductionRelease(_ context.Context, appID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.outsideProductionReleaseLocked(appID), nil
+}
+
+// AppOutsideProductionRelease implements ProjectReleaseOutsideReader and
+// records the answer in the policy revision.
+func (s *publicHostPolicyReader) AppOutsideProductionRelease(ctx context.Context, appID string) (bool, error) {
+	outside, err := sqlc.New().AppOutsideProductionRelease(ctx, s.tx, uuidToPgtype(appID))
+	s.record("release-outside:"+appID, []byte(strconv.FormatBool(outside)), err)
+	return outside, err
+}
+
+// outsideProductionReleaseLocked reports whether the app was added as a pending
+// member and the project's active production release, if any, does not include
+// it: it has not joined yet, or a rollback restored a release from before it
+// joined. Such an app serves its own weighted deployment; the routing queries
+// apply the same rule (ADR-20261219113705 amendment 4).
+func (m *MemStore) outsideProductionReleaseLocked(appID string) bool {
 	projectID, ok := m.pendingMemberLocked(appID)
-	return ok && m.pendingJoinedAtLocked(projectID, appID).IsZero()
+	if !ok {
+		return false
+	}
+	active := m.activeProjectReleaseSets[releaseKey(projectID, "production")]
+	return releaseMemberForApp(m.projectReleaseSets[active], appID) == ""
 }
 
 // skipPendingMemberLocked is the in-memory twin of skipPendingMembers for one
@@ -244,11 +293,11 @@ func (m *MemStore) skipPendingMemberLocked(appID, environment string, members ma
 	if _, included := members[appID]; included {
 		return false
 	}
-	joined := m.pendingJoinedAtLocked(projectID, appID)
-	if joined.IsZero() {
+	if m.outsideProductionReleaseLocked(appID) {
 		return true
 	}
-	if !restore {
+	joined := m.pendingJoinedAtLocked(projectID, appID)
+	if !restore || joined.IsZero() {
 		return false
 	}
 	want := canonicalReleaseMembers(members)
@@ -277,7 +326,7 @@ func (m *MemStore) ProjectPendingMembers(_ context.Context, projectID string) ([
 	defer m.mu.Unlock()
 	var ids []string
 	for appID := range m.projectPendingMembers {
-		if current, ok := m.pendingMemberLocked(appID); ok && current == projectID && m.unjoinedPendingMemberLocked(appID) {
+		if current, ok := m.pendingMemberLocked(appID); ok && current == projectID && m.outsideProductionReleaseLocked(appID) {
 			ids = append(ids, appID)
 		}
 	}
@@ -285,10 +334,10 @@ func (m *MemStore) ProjectPendingMembers(_ context.Context, projectID string) ([
 	return ids, nil
 }
 
-// ProjectPendingMembers lists the project's pending members: those no
-// production release has included yet.
+// ProjectPendingMembers lists the project's pending members: those the active
+// production release does not include.
 func (s *PgStore) ProjectPendingMembers(ctx context.Context, projectID string) ([]string, error) {
-	pending, err := unjoinedPendingMembersTx(ctx, s.pool, projectID)
+	pending, err := outsidePendingMembersTx(ctx, s.pool, projectID)
 	if err != nil {
 		return nil, err
 	}

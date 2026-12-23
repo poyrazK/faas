@@ -124,3 +124,12 @@ its current plan, which the response states (`segment_basis:
 4. Experiment results by plan.
 
 All four land behind the existing flags feature gates; no new flag.
+
+## Amendment 1 (2026-12-22): inspect knows the customer's plan and cohorts
+
+On production the inspector explained `default` for a customer whose
+requests were served by a `gregale.tenant_plan` rule: it only knew attributes
+the caller typed. Cohort rules had the same gap. `inspect` now reads a
+customer's plan in effect and cohorts, as the gateway stamps them, when a rule
+of the configuration uses them; an attribute the caller supplies still wins.
+Both are read now, also when an older configuration version is inspected.

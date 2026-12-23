@@ -199,13 +199,19 @@ func captureFunnelReleaseEvidence(ctx context.Context, sc insightsScope, definit
 	if err != nil {
 		return err
 	}
+	// The gateway stamps collapsed telemetry with the start of its minute, so
+	// the publication's own minute counts too; the configuration version keeps
+	// requests from before it out.
+	telemetry := window
+	telemetry.From = telemetry.From.Truncate(time.Minute)
 	requests, err := insights.Requests(ctx, sc.store, insights.RequestsQuery{
 		AccountID: sc.acct.ID, ProjectID: sc.project.ID, EnvironmentSlug: sc.env.Slug,
-		Flag: review.Flag, ConfigVersion: review.ConfigVersion, Range: window,
+		Flag: review.Flag, ConfigVersion: review.ConfigVersion, Range: telemetry,
 	})
 	if err != nil {
 		return err
 	}
+	requests.From = window.From
 	review.Query, review.Funnel, review.Requests = &query, &funnel, &requests
 	return nil
 }

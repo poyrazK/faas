@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -77,7 +77,7 @@ func TestSealDomainCheckOutboundPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Dual-sealed, as apid writes before the domain is domain-only.
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{domain.Recipient(), fleet.Recipient()}, outbound.ManagedAuthorizationSealNamespace, []byte("Bearer sk-check"), outbound.ManagedAuthorizationMaxBytes)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{domain.Recipient(), fleet.Recipient()}, outbound.ManagedAuthorizationSealNamespace, []byte("Bearer sk-check"), outbound.ManagedAuthorizationMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +163,9 @@ func TestSkippedReasonNamesTheDomainsLeftovers(t *testing.T) {
 	}
 }
 
-func mustCheckIdentity(t *testing.T) *age.X25519Identity {
+func mustCheckIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,6 +27,7 @@ import (
 // Store is what the split reads and writes directly.
 type Store interface {
 	state.RouteSplitStore
+	state.AppInstanceLister
 	AccountByID(ctx context.Context, id string) (state.Account, error)
 	AppByID(ctx context.Context, id string) (state.App, error)
 	AppBySlug(ctx context.Context, slug string) (state.App, error)
@@ -72,6 +73,10 @@ type Host interface {
 	CreateApp(ctx context.Context, acct state.Account, source state.App, slug string, ramMB int) (state.App, *api.Problem)
 	// ResizeApp sets an app's RAM.
 	ResizeApp(ctx context.Context, acct state.Account, app state.App, ramMB int) *api.Problem
+	// ReplaceInstances has schedd replace app's running instances with ones
+	// at its current settings, serving throughout. It returns once that is
+	// queued, and does nothing while an earlier replacement is under way.
+	ReplaceInstances(ctx context.Context, acct state.Account, app state.App) *api.Problem
 	// DeleteApp deletes an app the split created.
 	DeleteApp(ctx context.Context, acct state.Account, app state.App) *api.Problem
 	// AppHosts lists the hostnames the app serves on.
@@ -138,6 +143,9 @@ func (s *Service) Apply(ctx context.Context, acct state.Account, app state.App, 
 		return state.RouteSplit{}, api.ErrValidation(err.Error())
 	}
 	if prob := s.unsupported(ctx, app); prob != nil {
+		return state.RouteSplit{}, prob
+	}
+	if prob := s.undoing(ctx, app); prob != nil {
 		return state.RouteSplit{}, prob
 	}
 	bindings, prob := s.carriedBindings(ctx, app)
@@ -243,6 +251,22 @@ func (s *Service) Apply(ctx context.Context, acct state.Account, app state.App, 
 	split = recorded
 	s.log().Info("route split applied", "split", split.ID, "app", app.ID, "target", created.ID, "kind", split.Kind)
 	return split, nil
+}
+
+// undoing refuses a split while an undo of the app's earlier one is under
+// way: it is about to size the app back up.
+func (s *Service) undoing(ctx context.Context, app state.App) *api.Problem {
+	splits, err := s.Store.RouteSplitsForApp(ctx, app.AccountID, app.ID, liveSplitLimit)
+	if err != nil {
+		return api.ErrCapacity("could not read the app's route splits")
+	}
+	for _, split := range splits {
+		if split.Undoing() {
+			return api.NewProblem(409, api.CodeRouteSplitInFlight, "Split in flight",
+				"route split "+split.ID+" of this app is being undone; wait for it to finish (gregale app scale "+app.Slug+" --split-status)")
+		}
+	}
+	return nil
 }
 
 // createTarget creates the route's app, taking a suffixed name when another
@@ -590,12 +614,16 @@ func Response(split state.RouteSplit, sourceSlug string) api.RouteSplitResponse 
 	if rules == nil {
 		rules = []string{}
 	}
+	undoRequested := ""
+	if split.Undoing() {
+		undoRequested = split.UndoRequestedAt.UTC().Format(time.RFC3339)
+	}
 	return api.RouteSplitResponse{
 		ID: split.ID, Slug: sourceSlug, TargetSlug: split.TargetSlug, Kind: split.Kind,
 		Route: split.Route, Method: split.Method, PathGlob: split.PathGlob,
 		RouteRAMMB: split.RouteRAMMB, MainRAMMB: split.MainRAMMB, PreviousRAMMB: split.PreviousRAMMB,
 		MainResized: split.MainResized, EdgeRuleIDs: rules, Phase: split.Phase,
-		Warning: split.Warning, Error: split.Error,
+		Warning: split.Warning, Error: split.Error, UndoRequestedAt: undoRequested,
 		CreatedAt: split.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: split.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 }

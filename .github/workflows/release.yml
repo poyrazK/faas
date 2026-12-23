@@ -642,8 +642,9 @@ jobs:
   # public tree (scripts/sdk_mirror.py) and installed into an independent
   # consumer, so the registry README carries the same absolute links as
   # gregale-js and gregale-python. A published version must keep exactly the
-  # same bytes; changed SDK code needs a version bump. See
-  # sdk/README-publishing.md.
+  # same bytes, so scripts/sdk_release.py picks the version: nothing is
+  # published when the SDK did not change, and changed code takes the next
+  # patch. See sdk/README-publishing.md.
   publish-sdk-node:
     name: Publish @gregale/sdk-node
     if: vars.PUBLISH_SDK_NODE == 'true'
@@ -670,40 +671,26 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
-      - name: Build, install and exercise the public package
+      - name: Build, exercise and version the public package
+        id: release
         run: |
           set -euo pipefail
           python3 scripts/sdk_mirror.py build --repo gregale-js --out "$RUNNER_TEMP/sdk-tree"
-          python3 scripts/sdk_install_check.py --repo gregale-js \
-            --tree "$RUNNER_TEMP/sdk-tree" --out "$RUNNER_TEMP/sdk-install"
+          python3 scripts/sdk_release.py --repo gregale-js --tag "$GITHUB_REF_NAME" \
+            --tree "$RUNNER_TEMP/sdk-tree" --out "$RUNNER_TEMP/sdk-release"
 
-      - name: Publish unless this version exists
+      - name: Publish to npm
+        if: steps.release.outputs.publish == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARBALL: ${{ steps.release.outputs.artifact }}
         run: |
           set -euo pipefail
           if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
             echo "::error title=npm channel unavailable::Set NPM_TOKEN to publish @gregale/sdk-node."
             exit 1
           fi
-          report="$RUNNER_TEMP/sdk-install/sdk-install.json"
-          name=$(jq -r .package.name "$report")
-          version=$(jq -r .package.version "$report")
-          tarball="$RUNNER_TEMP/sdk-install/$(jq -r '.artifacts[0].filename' "$report")"
-          if [ "$name" != "@gregale/sdk-node" ]; then
-            echo "::error::Install report names $name, expected @gregale/sdk-node."
-            exit 1
-          fi
-          local_integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)"
-          if published_integrity=$(npm view "$name@$version" dist.integrity 2>/dev/null); then
-            if [ "$published_integrity" != "$local_integrity" ]; then
-              echo "::error::Published SDK bytes differ. Bump sdk/node/package.json before releasing."
-              exit 1
-            fi
-            echo "$name@$version already contains these exact bytes."
-            exit 0
-          fi
-          npm publish "$tarball" --access public
+          npm publish "$TARBALL" --access public
 
   publish-sdk-python:
     name: Publish gregale-sdk
@@ -734,54 +721,27 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build, install and exercise the public package
+      # The wheel build is byte-reproducible, so an unchanged SDK is
+      # recognized by its digest and not published again.
+      - name: Build, exercise and version the public package
+        id: release
         run: |
           set -euo pipefail
           python3 scripts/sdk_mirror.py build --repo gregale-python --out "$RUNNER_TEMP/sdk-tree"
-          python3 scripts/sdk_install_check.py --repo gregale-python \
-            --tree "$RUNNER_TEMP/sdk-tree" --out "$RUNNER_TEMP/sdk-install"
+          python3 scripts/sdk_release.py --repo gregale-python --tag "$GITHUB_REF_NAME" \
+            --tree "$RUNNER_TEMP/sdk-tree" --out "$RUNNER_TEMP/sdk-release"
 
-      # The wheel build is byte-reproducible, so an existing version either
-      # matches the verified wheel or the SDK changed without a bump.
-      - name: Stage the wheel unless this version exists
-        id: registry
+      # The publish action runs in a container that sees only the workspace.
+      - name: Stage the wheel
+        if: steps.release.outputs.publish == 'true'
+        env:
+          WHEEL: ${{ steps.release.outputs.artifact }}
         run: |
-          set -euo pipefail
-          report="$RUNNER_TEMP/sdk-install/sdk-install.json"
-          name=$(jq -r .package.name "$report")
-          version=$(jq -r .package.version "$report")
-          wheel=$(jq -r '.artifacts[0].filename' "$report")
-          sha256=$(jq -r '.artifacts[0].sha256' "$report")
-          if [ "$name" != "gregale-sdk" ]; then
-            echo "::error::Install report names $name, expected gregale-sdk."
-            exit 1
-          fi
-          status=$(curl -sS -o "$RUNNER_TEMP/pypi-release.json" -w '%{http_code}' \
-            "https://pypi.org/pypi/gregale-sdk/$version/json")
-          case "$status" in
-            404) ;;
-            200)
-              published=$(jq -r --arg f "$wheel" '.urls[] | select(.filename == $f) | .digests.sha256' "$RUNNER_TEMP/pypi-release.json")
-              if [ "$published" != "$sha256" ]; then
-                echo "::error::gregale-sdk $version is on PyPI with different bytes. Bump sdk/python/pyproject.toml before releasing."
-                exit 1
-              fi
-              echo "gregale-sdk $version already contains these exact bytes."
-              echo "publish=false" >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-            *)
-              echo "::error::PyPI returned HTTP $status for gregale-sdk $version."
-              exit 1
-              ;;
-          esac
-          # The publish action runs in a container that sees only the workspace.
           mkdir dist-pypi
-          cp "$RUNNER_TEMP/sdk-install/$wheel" dist-pypi/
-          echo "publish=true" >> "$GITHUB_OUTPUT"
+          cp "$WHEEL" dist-pypi/
 
       - name: Publish to PyPI
-        if: steps.registry.outputs.publish == 'true'
+        if: steps.release.outputs.publish == 'true'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist-pypi/

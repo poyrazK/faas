@@ -48,7 +48,6 @@ func TestCDPlatformRollsEveryDeclaredComputeTarget(t *testing.T) {
 		"name: Prepare compute (${{ matrix.target.node || matrix.target.claim_file }})",
 		"target: ${{ fromJSON(needs.plan.outputs.targets) }}",
 		"fail-fast: true",
-		"max-parallel: 2",
 		"max-parallel: 1",
 		"rollout_phase: prepare",
 		"rollout_phase: ${{ inputs.compute_rollout_mode == 'full' && 'full' || 'activate' }}",
@@ -60,6 +59,11 @@ func TestCDPlatformRollsEveryDeclaredComputeTarget(t *testing.T) {
 		if !strings.Contains(workflow, required) {
 			t.Fatalf("platform workflow is missing fleet-matrix contract %q", required)
 		}
+	}
+	// Two nodes that stage the same new runtime base at once supersede each
+	// other's publication, and one of the two prepares fails (rc.314, rc.373).
+	if got := strings.Count(workflow, "fail-fast: true\n      max-parallel: 1\n"); got != 2 {
+		t.Fatalf("serialized compute matrices = %d, want prepare and activation", got)
 	}
 	if strings.Contains(workflow, "fail-fast: false\n      max-parallel: 1") {
 		t.Fatal("serialized production matrix must stop before mutating the next node after a failure")

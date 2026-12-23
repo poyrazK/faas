@@ -18,10 +18,13 @@ export {
   RateLimitError,
   SandboxError,
   SandboxNotFoundError,
+  SyncConflictError,
   TimeoutError,
   UnsupportedError,
   VolumeVersionBehindError,
 } from './errors.js';
+export { SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES } from './sync.js';
+export type { SyncOpts, SyncPlannedOp, SyncResult, SyncSide } from './sync.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';
 export { BROWSER_CDP_PORT, STORAGE_STATE_MAX_BYTES } from './browser.js';
 export type { BrowserAction, BrowserEndpoint, BrowserExtractOpts, BrowserPdf, BrowserPdfOpts, BrowserRequestRules } from './browser.js';

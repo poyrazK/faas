@@ -30,6 +30,18 @@ class VolumeVersionBehindException(SandboxException):
     code = "sandbox_volume_version_behind"
 
 
+class SyncConflictException(SandboxException):
+    """Gregale only: the sandbox's files changed between a sync's plan and its
+    apply, so nothing was applied; conflicts lists each path. Sandbox.sync
+    reports these in its result rather than raising."""
+
+    code = "sandbox_sync_conflict"
+
+    def __init__(self, message: str, conflicts: "list" = None) -> None:  # type: ignore[assignment]
+        super().__init__(message)
+        self.conflicts = conflicts or []
+
+
 class AuthenticationException(SandboxException):
     """The API key is missing or refused."""
 

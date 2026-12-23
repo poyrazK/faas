@@ -45,7 +45,10 @@ func (s *Server) SealSandboxRegistryCredential(ctx context.Context, req *secretd
 	}
 	store, ok := s.store.(SandboxRegistryCredentialStore)
 	if !ok || len(s.buildIdentities) == 0 || s.sandboxRecipient == nil {
-		return refuse(ReasonNotAuthorized, codes.FailedPrecondition, "secretd cannot seal sandbox registry credentials")
+		// Unimplemented, not FailedPrecondition: this secretd has no build
+		// domain or fleet recipient, which is the installation's state and
+		// not the caller's request. apid answers sandbox_unsupported.
+		return refuse(ReasonNotAuthorized, codes.Unimplemented, "secretd cannot seal sandbox registry credentials")
 	}
 	if prob := validSandboxRegistrySeal(req); prob != "" {
 		return refuse(ReasonNotAuthorized, codes.InvalidArgument, prob)

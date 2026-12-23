@@ -1,0 +1,136 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// RunEvent is one entry of a run's timeline (ADR-20261222121500). Seq starts
+// at 1 and has no gaps; Data holds metadata only, never a prompt, a tool
+// argument, a result or output text.
+type RunEvent struct {
+	Seq  int64
+	Type string
+	At   time.Time
+	Data json.RawMessage
+}
+
+// RunEvents is one page of a run's timeline after a cursor.
+type RunEvents struct {
+	Items []RunEvent
+	// Dropped counts the events the timeline refused once it was full.
+	Dropped int64
+	// Finished: the run had ended before the page was read, so an empty
+	// page is the timeline's end.
+	Finished bool
+}
+
+// RunEvents reads up to limit events after seq. The run's state is read
+// first: a run that ends in between yields one more page, never a lost end.
+func (s *Store) RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (RunEvents, error) {
+	run, err := s.Run(ctx, accountID, runID)
+	if err != nil {
+		return RunEvents{}, err
+	}
+	out := RunEvents{Finished: run.Terminal()}
+	rows, err := s.q.ListAgentRunEvents(ctx, s.pool, sqlc.ListAgentRunEventsParams{RunID: run.ID, AccountID: accountID,
+		AfterSeq: after, MaxRows: int32(limit)})
+	if err != nil {
+		return RunEvents{}, fmt.Errorf("list run events: %w", err)
+	}
+	for _, r := range rows {
+		out.Items = append(out.Items, RunEvent{Seq: r.Seq, Type: r.Type, At: r.CreatedAt.Time, Data: r.Data})
+	}
+	out.Dropped, err = s.q.GetAgentRunEventsDropped(ctx, s.pool, sqlc.GetAgentRunEventsDroppedParams{RunID: run.ID, AccountID: accountID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return RunEvents{}, fmt.Errorf("read run timeline: %w", err)
+	}
+	return out, nil
+}
+
+// RecordOutput notes that a run wrote n bytes of output since the last note.
+// It returns ErrLeaseLost once token no longer holds the running run.
+func (s *Store) RecordOutput(ctx context.Context, accountID, runID, token string, n int64) error {
+	data, err := json.Marshal(map[string]int64{"bytes": n})
+	if err != nil {
+		return fmt.Errorf("encode output event: %w", err)
+	}
+	held, err := s.q.AppendAgentRunOutputEvent(ctx, s.pool, sqlc.AppendAgentRunOutputEventParams{RunID: runID, AccountID: accountID,
+		LeaseToken: token, Data: data, MaxEvents: api.AgentRunTimelineEventsMax})
+	if err != nil {
+		return fmt.Errorf("record run output: %w", err)
+	}
+	if held == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// PruneTimelines deletes one batch of at most api.AgentRunTimelinePruneBatch
+// events, and the emptied timelines, of runs that ended longer ago than their
+// account's plan keeps run outputs (api.AgentOutputRetentionDays). It returns
+// the rows deleted: 0 when nothing is due or another replica is pruning.
+func (s *Store) PruneTimelines(ctx context.Context) (int64, error) {
+	var plans []string
+	var days []int32
+	for _, plan := range api.Plans {
+		plans = append(plans, string(plan))
+		days = append(days, int32(api.AgentOutputRetentionDays[plan.PlanIndex()]))
+	}
+	var total int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		locked, err := s.q.TryLockAgentRunTimelinePrune(ctx, tx)
+		if err != nil || !locked {
+			return err
+		}
+		events, err := s.q.PruneAgentRunEvents(ctx, tx, sqlc.PruneAgentRunEventsParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
+		if err != nil {
+			return err
+		}
+		timelines, err := s.q.PruneAgentRunTimelines(ctx, tx, sqlc.PruneAgentRunTimelinesParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
+		total = events + timelines
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("prune run timelines: %w", err)
+	}
+	return total, nil
+}
+
+// RunTotals sums what a run has used so far.
+type RunTotals struct {
+	ModelSpendMillicents, ModelBudgetMillicents, ModelCalls int64
+	ToolCalls, RefusedToolCalls                             int
+	BootMillis                                              *int
+	// PeakMemoryMB is known once the run's VM reported its usage.
+	PeakMemoryMB *int64
+}
+
+// RunTotals reads a run's totals; a run that has used nothing has zeros.
+func (s *Store) RunTotals(ctx context.Context, accountID, runID string) (RunTotals, error) {
+	row, err := s.q.GetAgentRunTotals(ctx, s.pool, sqlc.GetAgentRunTotalsParams{RunID: runID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RunTotals{}, ErrNotFound
+	}
+	if err != nil {
+		return RunTotals{}, fmt.Errorf("read run totals: %w", err)
+	}
+	out := RunTotals{ModelSpendMillicents: row.SpentMillicents, ModelBudgetMillicents: row.BudgetMillicents, ModelCalls: row.ModelCalls,
+		ToolCalls: int(row.ToolCalls), RefusedToolCalls: int(row.RefusedCalls)}
+	if row.BootMs.Valid {
+		ms := int(row.BootMs.Int32)
+		out.BootMillis = &ms
+	}
+	if row.PeakPrivateMb.Valid {
+		out.PeakMemoryMB = &row.PeakPrivateMb.Int64
+	}
+	return out, nil
+}

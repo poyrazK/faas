@@ -169,6 +169,33 @@ check, and control-plane roles converge before the nodes. Form actions and
 extract are in rc.406; request rules first ship in rc.408. `TestSandboxBrowserFeatures` (tests/journeys)
 checks form actions and request rules on the deployment.
 
+### Shared static egress pool
+
+`faas_sandbox_static_egress` (`group_vars/control_plane/sandbox_sessions.yml`)
+renders apid's `FAAS_SANDBOX_STATIC_EGRESS` (ADR-20261220090000, needs web
+mode). Turn it on only once schedd on every node and agentd run rc.416 or
+later: an older one drops the field and places the session on any node.
+
+The switch alone serves no session, because the pool starts empty. After the
+converge, add each agent-pool node's own public IPv4 address:
+
+```
+gregalectl static-egress-ips set --ip <address> --node <node> --kind sandbox_pool
+gregalectl static-egress-ips list
+```
+
+First check, on the node, that its sessions leave from that address:
+
+```
+sudo ip netns exec faas-agentgw curl -4 -sS https://1.1.1.1/cdn-cgi/trace | grep ^ip=
+```
+
+Customers copy the published list (`GET /v1/sandbox-egress-addresses`) into
+their allowlists, so treat an address as permanent once it is added. Then
+start a web session with `network.static_egress` set to `shared` and check
+that its egress address is on the list. Dedicated addresses
+(`FAAS_SANDBOX_DEDICATED_EGRESS`) are not offered and have no variable.
+
 ### Previews
 
 `faas_sandbox_previews` (`group_vars/control_plane/sandbox_sessions.yml` for
@@ -339,6 +366,18 @@ converge that:
 
 Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
 block at the next converge.
+
+#### Waits inside a group
+
+`faas_sandbox_desktop_run_wait_steps: true` (ADR-20261215080439 amendment 5)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS=1` while grouping is on. A
+`wait` between two actions is then a step of their `desktop_steps` action.
+Before the switch, every agent-run node's vmmd must run a release that has the
+step: an older vmmd refuses the action, so the turn's first block fails with
+"step N is not one of the step kinds". Converge while no run is mid-turn, with
+the query above; the same holds for turning it off. Check that a run whose
+model waits between a click and typing shows one `desktop_steps` action whose
+steps include `desktop_wait`.
 
 ## 8. Brokered credentials
 

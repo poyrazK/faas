@@ -168,6 +168,9 @@ func decodeSandboxAdoption(a *resourceAdoption) (resourceAdoptionSandbox, error)
 func adoptedSandboxInstance(inst *Instance, b resourceAdoptionSandbox) {
 	inst.ExecutionOnly = true
 	inst.SandboxID = b.SandboxID
+	// The lease's CLI identity is not recorded; without one the session's
+	// guest CLI channel is not re-bound (OpenAdoptedGuestChannels).
+	inst.Lease.sandboxCLI = newSandboxCLIIdentity(b.SandboxID)
 	inst.webAllow, inst.webDeny = slices.Clone(b.WebAllow), slices.Clone(b.WebDeny)
 	if len(b.WebDomains) > 0 {
 		inst.webDomains = make(map[string]struct{}, len(b.WebDomains))

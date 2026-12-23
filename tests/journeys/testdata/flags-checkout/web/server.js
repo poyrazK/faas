@@ -7,10 +7,16 @@
 //   GET /debug               why the SDK has no configuration: the refresh
 //                            error and the identity and runtime statuses
 //   GET /checkout            checks the "checkout" variant flag, marks it used
+//   GET /checkout?peek=1     the same decision, without tracking an event
 //   GET /checkout?convert=1  also tracks an order_completed conversion
 //   POST /hooks/analytics    records an analytics export webhook delivery
 //   GET /hooks/analytics     {"deliveries": [...]}: the recorded deliveries,
 //                            raw body and signature headers, newest last
+//   POST /v1/chat/completions  OpenAI-compatible provider stand-in (42 tokens)
+//   GET /ai                  calls the AI gateway as the OpenAI SDK would, at
+//                            OPENAI_BASE_URL with OPENAI_API_KEY (set by
+//                            gregale add ai), naming the verified customer in
+//                            X-Gregale-AI-Customer, and reports the status
 //
 // /checkout answers the served variant, its reason, the configuration version,
 // the verified customer and this process's instance ID (the load journey counts
@@ -96,6 +102,26 @@ function hook(req, res) {
   });
 }
 
+// callAI makes one fixed call to the AI gateway for customer (a platform
+// tenant ID), the way the experiment spend journey counts AI use per variant.
+async function callAI(customer) {
+  const base = process.env.OPENAI_BASE_URL || "";
+  if (!base) return { configured: false };
+  const headers = { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` };
+  if (customer) headers["x-gregale-ai-customer"] = customer;
+  try {
+    const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model: "gpt-e2e-probe", max_tokens: 100, messages: [{ role: "user", content: "ping" }] }),
+      signal: AbortSignal.timeout(30000),
+    });
+    return { configured: true, status: r.status, body: (await r.text()).slice(0, 1024) };
+  } catch (err) {
+    return { configured: true, error: String(err) };
+  }
+}
+
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body));
@@ -107,6 +133,26 @@ http
     const customer = req.headers["x-faas-platform-tenant-id"] || "";
     if (url.pathname === "/hooks/analytics") {
       hook(req, res);
+      return;
+    }
+    // An OpenAI-compatible provider stand-in, so the experiment spend step
+    // needs no second app: the AI gateway calls this app back as the
+    // provider (the run's shared probe answers the same way).
+    if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
+      req.resume();
+      req.on("end", () =>
+        send(res, 200, {
+          id: "chatcmpl-e2e",
+          object: "chat.completion",
+          model: "gpt-e2e-probe",
+          choices: [{ index: 0, message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 12, completion_tokens: 30, total_tokens: 42 },
+        }),
+      );
+      return;
+    }
+    if (url.pathname === "/ai") {
+      callAI(customer).then((out) => send(res, 200, { probe: "gregale-e2e-flags", customer, ...out }));
       return;
     }
     if (url.pathname === "/debug") {
@@ -130,7 +176,8 @@ http
         const convert = url.searchParams.get("convert") === "1";
         // A plain visit is a funnel's first step; the journey converts in a
         // later request, since a funnel step must come after the one before.
-        const tracked = convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
+        const peek = url.searchParams.get("peek") === "1";
+        const tracked = peek ? false : convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
         await flags.flush();
         send(
           res,

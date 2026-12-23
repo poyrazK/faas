@@ -37,6 +37,9 @@ class RouteSplit:
     method: str | Unset = UNSET
     warning: str | Unset = UNSET
     error: str | Unset = UNSET
+    undo_requested_at: datetime.datetime | Unset = UNSET
+    """Set on a done split whose undo is under way: the route stays on its own app until the app runs at
+    previous_ram_mb again."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,6 +77,10 @@ class RouteSplit:
 
         error = self.error
 
+        undo_requested_at: str | Unset = UNSET
+        if not isinstance(self.undo_requested_at, Unset):
+            undo_requested_at = self.undo_requested_at.isoformat()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -100,6 +107,8 @@ class RouteSplit:
             field_dict["warning"] = warning
         if error is not UNSET:
             field_dict["error"] = error
+        if undo_requested_at is not UNSET:
+            field_dict["undo_requested_at"] = undo_requested_at
 
         return field_dict
 
@@ -140,6 +149,13 @@ class RouteSplit:
 
         error = d.pop("error", UNSET)
 
+        _undo_requested_at = d.pop("undo_requested_at", UNSET)
+        undo_requested_at: datetime.datetime | Unset
+        if isinstance(_undo_requested_at, Unset):
+            undo_requested_at = UNSET
+        else:
+            undo_requested_at = datetime.datetime.fromisoformat(_undo_requested_at)
+
         route_split = cls(
             id=id,
             slug=slug,
@@ -158,6 +174,7 @@ class RouteSplit:
             method=method,
             warning=warning,
             error=error,
+            undo_requested_at=undo_requested_at,
         )
 
         route_split.additional_properties = d

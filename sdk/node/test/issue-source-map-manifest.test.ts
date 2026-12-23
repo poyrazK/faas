@@ -119,7 +119,7 @@ test('wrong deployments, missing bundles, tampered paths, and ambiguous manifest
   }
   put(file, payload);
   assert.throws(() => createIssueReporter({ baseURL: 'https://api.gregale.dev', app: 'payments', token: 'g_issue_test',
-    sourceMapManifest: { file, directory: root } }), /require failure-site-v1/);
+    groupingStrategy: 'legacy', sourceMapManifest: { file, directory: root } }), /require failure-site-v1/);
   assert.throws(() => createIssueReporter({ baseURL: 'https://api.gregale.dev', app: 'payments', token: 'g_issue_test',
     groupingStrategy: 'failure-site-v1', sourceMaps: [], sourceMapManifest: { file, directory: root } }), /not both/);
   rmSync(join(root, 'dist/chunk-a.mjs'));

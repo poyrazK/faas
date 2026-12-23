@@ -18,6 +18,9 @@ type FlagCustomerReader interface {
 	// FlagTenantPlanForCustomer returns the name of the customer's tenant
 	// plan in effect, or "" for none.
 	FlagTenantPlanForCustomer(ctx context.Context, customerID string) (string, error)
+	// FlagCohortsForCustomer returns the sorted keys of the environment's
+	// analytics cohorts that contain the customer.
+	FlagCohortsForCustomer(ctx context.Context, environmentID, customerID string) ([]string, error)
 	// FeatureFlagLatestConfigs returns each project environment's latest
 	// published configuration for the account, most recently published
 	// first, at most limit.
@@ -45,6 +48,19 @@ func (s *PgStore) FlagTenantPlanForCustomer(ctx context.Context, customerID stri
 		return "", nil
 	}
 	return names[0], nil
+}
+
+// FlagCohortsForCustomer implements FlagCustomerReader.
+func (s *PgStore) FlagCohortsForCustomer(ctx context.Context, environmentID, customerID string) ([]string, error) {
+	if !validUUIDs(environmentID, customerID) {
+		return nil, nil
+	}
+	keys, err := sqlc.New().FlagCohortsForCustomer(ctx, s.pool, sqlc.FlagCohortsForCustomerParams{
+		CustomerID: uuidToPgtype(customerID), EnvironmentID: uuidToPgtype(environmentID)})
+	if err != nil {
+		return nil, fmt.Errorf("cohorts for customer: %w", err)
+	}
+	return keys, nil
 }
 
 // FeatureFlagLatestConfigs implements FlagCustomerReader.
@@ -75,6 +91,21 @@ func (m *MemStore) FlagTenantPlanForCustomer(_ context.Context, customerID strin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.tenantPlanLocked(customerID, time.Now()), nil
+}
+
+// FlagCohortsForCustomer implements FlagCustomerReader.
+func (m *MemStore) FlagCohortsForCustomer(_ context.Context, environmentID, customerID string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fe := m.flagEventsLocked()
+	var keys []string
+	for id, c := range fe.cohortsLocked() {
+		if c.EnvironmentID == environmentID && slices.Contains(fe.cohortMembers[id], customerID) {
+			keys = append(keys, c.Key)
+		}
+	}
+	slices.Sort(keys)
+	return keys, nil
 }
 
 // tenantPlanLocked is the name of the plan in effect for a customer at

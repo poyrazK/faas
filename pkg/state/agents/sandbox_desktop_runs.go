@@ -25,6 +25,14 @@ import (
 // SandboxDesktopRunsPerSessionMax runs.
 var ErrSandboxDesktopRunsFull = errors.New("agents: the session has had its most desktop runs")
 
+// SandboxDesktopRunsBusyError is a run refused because the account already
+// has its most active runs (amendment 4).
+type SandboxDesktopRunsBusyError struct{ Active int }
+
+func (e *SandboxDesktopRunsBusyError) Error() string {
+	return fmt.Sprintf("agents: the account has %d active desktop runs", e.Active)
+}
+
 // SandboxDesktopRunActiveError is a run refused because another is active
 // on the session.
 type SandboxDesktopRunActiveError struct{ RunID string }
@@ -96,11 +104,12 @@ type SandboxDesktopRunStep struct {
 }
 
 // CreateSandboxDesktopRun records a run on the account's live desktop
-// session, once per idempotency key. A key already used returns its run
-// with existing set.
+// session, once per idempotency key, while the account has fewer than
+// maxActive active runs. A key already used returns its run with existing
+// set.
 func (s *Store) CreateSandboxDesktopRun(ctx context.Context, accountID, sessionID, key string, req api.SandboxDesktopRunRequest,
-	typed []SandboxDesktopRunTypedCredential, maxRuns int) (id string, existing bool, err error) {
-	if !isUUID(sessionID) || key == "" {
+	typed []SandboxDesktopRunTypedCredential, maxRuns, maxActive int) (id string, existing bool, err error) {
+	if !isUUID(accountID) || !isUUID(sessionID) || key == "" {
 		return "", false, errors.New("create sandbox desktop run: incomplete run")
 	}
 	if typed == nil {
@@ -114,10 +123,43 @@ func (s *Store) CreateSandboxDesktopRun(ctx context.Context, accountID, sessionI
 	if len(req.Schema) > 0 {
 		schema = req.Schema
 	}
-	row, err := s.q.InsertSandboxDesktopRun(ctx, s.pool, sqlc.InsertSandboxDesktopRunParams{IdempotencyKey: key, Goal: req.Goal,
+	params := sqlc.InsertSandboxDesktopRunParams{IdempotencyKey: key, Goal: req.Goal,
 		IntegrationID: req.IntegrationID, Model: req.Model, Schema: schema, MaxSteps: int32(req.MaxSteps), //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
-		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)}) //nolint:gosec // a small limit
+		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)} //nolint:gosec // a small limit
+	var row sqlc.InsertSandboxDesktopRunRow
+	found := ""
+	// The account lock orders creates, so the active count holds until the
+	// insert commits.
+	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		prior, err := s.q.SandboxDesktopRunIDByKey(ctx, tx, sqlc.SandboxDesktopRunIDByKeyParams{SessionID: sessionID, IdempotencyKey: key})
+		if err == nil {
+			found = prior
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read sandbox desktop run: %w", err)
+		}
+		// The insert comes first, so a session that takes no run (one is
+		// active, it ended, it is full) answers that and not the account's
+		// cap; a run past the cap rolls back.
+		if row, err = s.q.InsertSandboxDesktopRun(ctx, tx, params); err != nil {
+			return err
+		}
+		active, err := s.q.CountActiveAccountSandboxDesktopRuns(ctx, tx, accountID)
+		if err != nil {
+			return fmt.Errorf("count active sandbox desktop runs: %w", err)
+		}
+		if int(active) > maxActive {
+			return &SandboxDesktopRunsBusyError{Active: int(active) - 1}
+		}
+		return nil
+	})
+	busy := (*SandboxDesktopRunsBusyError)(nil)
 	switch {
+	case found != "":
+		return found, true, nil
+	case errors.As(err, &busy):
+		return "", false, busy
 	case err == nil:
 		s.nudgeSandboxDesktopRun(ctx, sessionID)
 		return row.ID, false, nil
@@ -128,10 +170,10 @@ func (s *Store) CreateSandboxDesktopRun(ctx context.Context, accountID, sessionI
 		}
 		return "", false, &SandboxDesktopRunActiveError{RunID: active}
 	case !errors.Is(err, pgx.ErrNoRows):
-		return "", false, fmt.Errorf("insert sandbox desktop run: %w", err)
+		return "", false, fmt.Errorf("create sandbox desktop run: %w", err)
 	}
 	// No row: the key was used, the session ended, or it is full.
-	found, err := s.q.SandboxDesktopRunIDByKey(ctx, s.pool, sqlc.SandboxDesktopRunIDByKeyParams{SessionID: sessionID, IdempotencyKey: key})
+	found, err = s.q.SandboxDesktopRunIDByKey(ctx, s.pool, sqlc.SandboxDesktopRunIDByKeyParams{SessionID: sessionID, IdempotencyKey: key})
 	if err == nil {
 		return found, true, nil
 	}

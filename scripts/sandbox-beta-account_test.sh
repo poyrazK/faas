@@ -15,8 +15,10 @@ fail() {
 	exit 1
 }
 
-# The fake reads $FAKE/plan, $FAKE/status and $FAKE/agents (true|false), logs
-# each call to $FAKE/calls, and flips $FAKE/agents on allow and revoke.
+# The fake reads $FAKE/plan, $FAKE/status and one file per beta flag
+# (true|false), logs each call to $FAKE/calls, and flips that flag's file on
+# allow and revoke, unless $FAKE/sticky names the flag. $FAKE/broken names a
+# flag whose allow and revoke fail.
 cat >"$TMP_DIR/gregalectl" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE/calls"
@@ -24,26 +26,34 @@ case "$1 $2" in
 "accounts show") printf '{"account":{"plan":"%s","status":"%s"}}\n' "$(cat "$FAKE/plan")" "$(cat "$FAKE/status")" ;;
 "flags inspect")
 	key="$4"
-	if [[ "$key" == agents ]]; then on="$(cat "$FAKE/agents")"; else on=false; fi
+	case "$key" in
+	agents | stored_workflows) on="$(cat "$FAKE/$key")" ;;
+	sandbox_checkpoints | sandbox_named_volumes) on=false ;;
+	*) echo "gregalectl flags inspect: --key must name a platform flag" >&2; exit 2 ;;
+	esac
 	printf '{"enabled":%s,"reason":"rule %s"}\n' "$on" "$key" ;;
-"flags allow") [[ "$(cat "$FAKE/sticky" 2>/dev/null)" == off ]] || echo true >"$FAKE/agents" ;;
-"flags revoke") [[ "$(cat "$FAKE/sticky" 2>/dev/null)" == on ]] || echo false >"$FAKE/agents" ;;
+"flags allow" | "flags revoke")
+	[[ "$(cat "$FAKE/broken")" != "$4" ]] || exit 1
+	if [[ "$2" == allow ]]; then on=true; else on=false; fi
+	[[ "$(cat "$FAKE/sticky")" == "$4" ]] || echo "$on" >"$FAKE/$4" ;;
 *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 EOF
 chmod +x "$TMP_DIR/gregalectl"
 
-# run CASE plan status agents [sticky] -- ARGS: runs the script, sets $code,
-# $out and $calls.
+# run CASE plan status on sticky broken -- ARGS: runs the script with both beta
+# flags starting at on, sets $code, $out and $calls.
 run() {
-	local name="$1" plan="$2" status="$3" agents="$4" sticky="$5"
-	shift 6
+	local name="$1" plan="$2" status="$3" on="$4" sticky="$5" broken="$6"
+	shift 7
 	export FAKE="$TMP_DIR/$name"
 	mkdir -p "$FAKE"
 	echo "$plan" >"$FAKE/plan"
 	echo "$status" >"$FAKE/status"
-	echo "$agents" >"$FAKE/agents"
-	[[ -z "$sticky" ]] || echo "$sticky" >"$FAKE/sticky"
+	echo "$on" >"$FAKE/agents"
+	echo "$on" >"$FAKE/stored_workflows"
+	echo "$sticky" >"$FAKE/sticky"
+	echo "$broken" >"$FAKE/broken"
 	set +e
 	out="$(GREGALECTL="$TMP_DIR/gregalectl" bash "$SCRIPT" "$@" 2>&1)"
 	code=$?
@@ -51,34 +61,50 @@ run() {
 	calls="$(cat "$FAKE/calls" 2>/dev/null || true)"
 }
 
-run check pro active false "" -- check --account-id "$ACCOUNT"
+run check pro active false "" "" -- check --account-id "$ACCOUNT"
 [[ $code == 0 && "$out" == *"plan=pro status=active"* && "$out" == *"agents                 false"* ]] || fail "check: $code $out"
+[[ "$out" == *"sandbox_checkpoints    false"* && "$out" == *"sandbox_named_volumes  false"* && "$out" != *"must name a platform flag"* ]] || fail "check flags: $out"
 [[ "$calls" != *"flags allow"* && "$calls" != *"flags revoke"* ]] || fail "check wrote a flag: $calls"
 
-run free free active false "" -- enable --account-id "$ACCOUNT" --yes
+run free free active false "" "" -- enable --account-id "$ACCOUNT" --yes
 [[ $code != 0 && "$out" == *"Free holds no sandbox sessions"* && "$calls" != *"flags allow"* ]] || fail "free: $code $out / $calls"
 
-run suspended pro suspended false "" -- enable --account-id "$ACCOUNT" --yes
+run suspended pro suspended false "" "" -- enable --account-id "$ACCOUNT" --yes
 [[ $code != 0 && "$out" == *"not active"* && "$calls" != *"flags allow"* ]] || fail "suspended: $code $out / $calls"
 
-run noyes pro active false "" -- enable --account-id "$ACCOUNT"
+run noyes pro active false "" "" -- enable --account-id "$ACCOUNT"
 [[ $code != 0 && "$out" == *"add --yes"* && -z "$calls" ]] || fail "no --yes: $code $out / $calls"
 
-run badid pro active false "" -- enable --account-id nope --yes
+run badid pro active false "" "" -- enable --account-id nope --yes
 [[ $code != 0 && "$out" == *"must be an account UUID"* ]] || fail "bad id: $code $out"
 
-run enable hobby active false "" -- enable --account-id "$ACCOUNT" --yes
-[[ $code == 0 && "$calls" == *"flags allow --key agents --account-id $ACCOUNT --reason sandbox beta --yes"* && "$out" == *"agents                 true"* && "$out" == *"sandbox sdk download"* ]] ||
+run enable hobby active false "" "" -- enable --account-id "$ACCOUNT" --yes
+[[ $code == 0 && "$out" == *"agents                 true"* && "$out" == *"stored_workflows       true"* && "$out" == *"sandbox sdk download"* ]] ||
 	fail "enable: $code $out / $calls"
+for f in agents stored_workflows; do
+	[[ "$calls" == *"flags allow --key $f --account-id $ACCOUNT --reason sandbox beta --yes"* ]] || fail "enable did not allow $f: $calls"
+done
 
-run enable-stuck pro active false off -- enable --account-id "$ACCOUNT" --yes
-[[ $code != 0 && "$out" == *"still off"* ]] || fail "enable not taking effect: $code $out"
+for f in agents stored_workflows; do
+	run "enable-stuck-$f" pro active false "$f" "" -- enable --account-id "$ACCOUNT" --yes
+	[[ $code != 0 && "$out" == *"allowed $f"*"still off"* ]] || fail "enable $f not taking effect: $code $out"
 
-run disable pro active true "" -- disable --account-id "$ACCOUNT" --yes
-[[ $code == 0 && "$calls" == *"flags revoke --key agents --account-id $ACCOUNT --reason sandbox beta over --yes"* && "$out" == *"agents                 false"* ]] ||
+	run "enable-broken-$f" pro active false "" "$f" -- enable --account-id "$ACCOUNT" --yes
+	[[ $code != 0 && "$out" == *"flags allow --key $f failed"* ]] || fail "enable $f failing: $code $out"
+done
+
+run disable pro active true "" "" -- disable --account-id "$ACCOUNT" --yes
+[[ $code == 0 && "$out" == *"agents                 false"* && "$out" == *"stored_workflows       false"* ]] ||
 	fail "disable: $code $out / $calls"
+for f in agents stored_workflows; do
+	[[ "$calls" == *"flags revoke --key $f --account-id $ACCOUNT --reason sandbox beta over --yes"* ]] || fail "disable did not revoke $f: $calls"
+done
 
-run disable-other-rule pro active true on -- disable --account-id "$ACCOUNT" --yes
-[[ $code != 0 && "$out" == *"still on"* ]] || fail "disable with another rule: $code $out"
+# A flag another rule still turns on fails the run, after both are revoked.
+for f in agents stored_workflows; do
+	run "disable-other-rule-$f" pro active true "$f" "" -- disable --account-id "$ACCOUNT" --yes
+	[[ $code != 0 && "$out" == *"$f is still on"* && "$calls" == *"flags revoke --key agents"*"flags revoke --key stored_workflows"* ]] ||
+		fail "disable with another rule on $f: $code $out / $calls"
+done
 
 printf 'ok: sandbox-beta-account\n'

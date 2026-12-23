@@ -43,25 +43,18 @@ type resourceSlotWire struct {
 type resourceSlot struct {
 	wire    resourceSlotWire
 	peakAt  time.Time
-	lastMB  int
 	lastCPU int64
 	lastAt  time.Time
 	primed  bool
 }
 
 // observe adds one sample. The first sample of the sampler only primes the
-// CPU counter; every later one also yields a rate. A slot starts from the
-// sample before it when that was lower: a paused guest takes its first sample
-// up to a second after the request that woke it, so memory the request added
-// would otherwise look like the level the slot began at.
+// CPU counter; every later one also yields a rate.
 func (s *resourceSlot) observe(at time.Time, memBytes uint64, cpuUsec int64) (millicores int, measured bool) {
 	mb := int(memBytes >> 20)
 	w := &s.wire
 	if w.Samples == 0 {
 		w.MemStartMB, w.MemPeakMB, s.peakAt = mb, mb, at
-		if s.primed {
-			w.MemStartMB = min(mb, s.lastMB)
-		}
 	}
 	if mb > w.MemPeakMB {
 		w.MemPeakMB, s.peakAt = mb, at
@@ -76,7 +69,7 @@ func (s *resourceSlot) observe(at time.Time, memBytes uint64, cpuUsec int64) (mi
 			w.CPUPeakMillicores = max(w.CPUPeakMillicores, millicores)
 		}
 	}
-	s.lastMB, s.lastCPU, s.lastAt, s.primed = mb, cpuUsec, at, true
+	s.lastCPU, s.lastAt, s.primed = cpuUsec, at, true
 	return millicores, measured
 }
 

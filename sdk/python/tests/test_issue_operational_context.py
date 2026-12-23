@@ -59,10 +59,14 @@ def test_context_is_bounded_and_copied_before_retry():
         reporter.close()
 
 
-def test_server_symbolication_requires_explicit_grouping_before_startup():
+def test_server_symbolication_refuses_legacy_grouping_before_startup():
     with pytest.raises(ValueError):
         IssueReporter(
-            "http://example.test", "payments", "g_issue_test", symbolication_strategy="deployment-source-maps-v1"
+            "http://example.test",
+            "payments",
+            "g_issue_test",
+            grouping_strategy="legacy",
+            symbolication_strategy="deployment-source-maps-v1",
         )
 
 

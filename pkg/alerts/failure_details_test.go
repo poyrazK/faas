@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/statetest"
@@ -16,7 +15,7 @@ import (
 
 // seedFailureRule is seedRouteAlertRule with the rule shaped by mutate
 // before it is created: a channel-only rule on the 15m window.
-func seedFailureRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, mutate func(*state.AlertRule)) (state.AlertRule, *age.X25519Identity) {
+func seedFailureRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, mutate func(*state.AlertRule)) (state.AlertRule, *agekey.Identity) {
 	t.Helper()
 	ctx := context.Background()
 	base, ident, _ := seedRule(t, store, metric, state.AlertGt, 0)

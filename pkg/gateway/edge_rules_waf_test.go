@@ -81,7 +81,9 @@ func TestBeginEdgeRuleWAF(t *testing.T) {
 			app: app, body: long, wantSample: true, wantBody: long[:16], wantTruncated: true},
 		{name: "no rule", rule: nil, app: app, body: "x"},
 		{name: "foreign account rule", rule: rule, app: App{ID: "app-2", AccountID: "acct-2"}, body: "x"},
-		{name: "upgrade skips body", rule: rule, app: app, body: "x", upgrade: true, wantSample: true},
+		// adr: 831 amendment 28 — any client can add Connection: Upgrade.
+		{name: "upgrade body is recorded", rule: rule, app: app, body: "x", upgrade: true, wantSample: true, wantBody: "x"},
+		{name: "upgrade handshake has no body", rule: rule, app: app, upgrade: true, wantSample: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inspector := &recordingWAFInspector{}

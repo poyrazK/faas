@@ -3373,8 +3373,12 @@ func dashboardStagePayload(d state.Deployment) (dashboard.StagePayload, error) {
 	// (decorated against an *api.Problem stub; the customer-facing
 	// copy comes from the catalog row, not the row's raw reason).
 	if status == string(state.DeployFailed) && d.ErrorCode != "" {
-		problem := &api.Problem{}
-		if decorated := whycopy.Decorate(problem, d.ErrorCode, nil); decorated != nil {
+		if decorated := whycopy.Decorate(&api.Problem{}, d.ErrorCode, nil); decorated != nil {
+			// The stored explanation names what this deployment hit; the
+			// catalog's is the general case.
+			if d.ErrorWhy != "" || d.ErrorFix != "" {
+				decorated.Hint, decorated.Why, decorated.Fix = d.ErrorHint, d.ErrorWhy, d.ErrorFix
+			}
 			if decorated.Title != "" || decorated.Hint != "" ||
 				decorated.Why != "" || decorated.Fix != "" {
 				payload.FailureExplanation = &dashboard.StageFailureExplanation{

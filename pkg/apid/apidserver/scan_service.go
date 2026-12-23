@@ -537,6 +537,11 @@ func computeAffectedPartition(
 			if _, hit := scanNames[a.WorkloadName]; hit {
 				continue
 			}
+			// Reconcile keeps an app that was added to the project and
+			// that no source has named yet.
+			if reconcile.JoinedOutsideSource(a) {
+				continue
+			}
 			removed = append(removed, a.Slug)
 		}
 		sort.Strings(removed)
@@ -1879,7 +1884,7 @@ func (s *server) scanService(
 	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
 	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, projectaccess.OrganizationID(r.Context()), appSlugs)
 	if adoptProblem == nil {
-		adoptProblem = s.checkProjectAdoptions(r, acct, projectID, req.ProjectSlug, adoptions)
+		adoptProblem = s.checkProjectAdoptions(r, acct, projectID, req.ProjectSlug, req.RepoFullName, adoptions)
 	}
 	if adoptProblem != nil {
 		return nil, state.Project{}, nil, nil, nil, nil, adoptProblem
@@ -2673,7 +2678,7 @@ func (s *server) scanService(
 		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}
-		if _, _, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}); prob != nil {
+		if _, _, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}, adoptions); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}
 		if err := serviceadditions.ValidatePlanToken(planToken, safeProjectReleaseID(req.SafeRelease)); err != nil {
@@ -2782,7 +2787,11 @@ func (s *server) scanService(
 		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}
-		project, apps, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier})
+		scan := reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}
+		if prob := s.joinSafeProjectRelease(r, acct, req, scan, adoptions); prob != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
+		project, apps, prob := s.safeProjectSourceApps(r, acct, req, scan, nil)
 		if prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}

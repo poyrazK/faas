@@ -42,6 +42,12 @@ func TestVMMDEdgeHeaderSecretsSwitch(t *testing.T) {
 			t.Errorf("node %v is not a canonical database node name", n)
 		}
 	}
+	// A value opens on a peer only under the owner's grant, and any compute
+	// node can own an app: every node with a secretd target grants.
+	grants, _ := readVars(t, "group_vars", "compute_nodes", "schedd_secretd_grants.yml")["faas_schedd_secretd_grants"].(string)
+	if grants != "{{ faas_secretd_target | default('') | length > 0 }}" {
+		t.Errorf("faas_schedd_secretd_grants = %q, want it on wherever faas_secretd_target is set", grants)
+	}
 	on, _ := fleet["faas_vmmd_edge_header_secrets"].(string)
 	for _, want := range []string{"in vmmd_edge_header_secrets_nodes", "faas_secretd_target | default('') | length > 0"} {
 		if !strings.Contains(on, want) {

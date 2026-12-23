@@ -6639,6 +6639,94 @@ paths:
               schema: {$ref: '#/components/schemas/ExecutionCapabilitiesResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /v1/executions:
+    get:
+      tags: [runs]
+      operationId: listExecutions
+      summary: List disposable executions.
+      description: |
+        Returns the caller's newest disposable execution receipts, ordered by
+        creation time descending. Runs-only API keys see runs created by their
+        own key family; `admin`, `apps:read`, and `deploy:write` credentials
+        retain account-wide access. Use `status`
+        to narrow the page before applying offset pagination; source and input
+        are never returned. Requires `apps:read`, `runs:read`, `runs:write`, or
+        `admin`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+          description: Maximum number of execution receipts to return.
+        - name: offset
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0, default: 0}
+          description: Number of matching receipts to skip.
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [queued, restoring, running, succeeded, failed, timed_out, out_of_memory, cancelled]
+          description: Return only executions in this lifecycle state.
+        - name: workflow_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 96
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$'
+          description: Return only executions carrying this workflow identifier, within the caller's visible key family or account scope.
+      responses:
+        '200':
+          description: Execution page visible to the authenticated principal.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionListResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    post:
+      tags: [runs]
+      operationId: createExecution
+      summary: Execute source in an isolated disposable microVM.
+      description: |
+        Queues one bounded Node.js or Python source execution. Source and
+        input are sealed by the control plane before dispatch; the guest has
+        loopback-only networking and an internal ephemeral scratch filesystem.
+        The VM is always destroyed before a terminal result is persisted.
+        This endpoint is an explicit opt-in on the control plane and may return
+        501 while the host isolation gate is disabled. Requires `deploy:write`,
+        `runs:write`, or `admin`. A Runs-only key owns the resulting receipt
+        under its stable key-family identity, which is preserved during key
+        rotation. Agent workflow step labels beginning with `gwf:` are unique
+        within the same workflow and key family; retry clients should reload
+        the existing workflow receipt after a 409.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateExecutionRequest'}
+      responses:
+        '202':
+          description: Execution admitted and queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: An agent workflow step with this workflow ID and step label already has a Run receipt.}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
   /v1/execution-workflows:
     post:
       tags: [runs]
@@ -6737,6 +6825,146 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/executions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ExecutionID'
+    get:
+      tags: [runs]
+      operationId: getExecution
+      summary: Get one disposable execution.
+      description: Runs-only keys can read receipts created by their own key family. `admin` and broad legacy scopes retain account-wide access. Requires `apps:read`, `runs:read`, `runs:write`, or `admin`.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Current or terminal execution receipt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    delete:
+      tags: [runs]
+      operationId: cancelExecution
+      summary: Cancel one disposable execution.
+      description: Cancellation is idempotent and destroys a claimed VM during teardown. Runs-only keys can cancel only receipts created by their own key family. Requires `deploy:write`, `runs:write`, or `admin`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Execution cancellation requested, or its existing terminal receipt returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /v1/executions/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/ExecutionID'
+    get:
+      tags: [runs]
+      operationId: streamExecutionEvents
+      summary: Stream disposable execution events.
+      description: |
+        Opens a resumable Server-Sent Events stream for one execution. Event
+        ids are monotonically increasing control-plane cursors; reconnect with
+        `after` or `Last-Event-ID`. The stream emits bounded status, stdout,
+        stderr, and terminal events and closes after the terminal event.
+        When the cursor predates retained events, a gap event with
+        `execution_id` and `through_sequence` precedes the retained events.
+        Complete bounded stdout/stderr remain available in the terminal receipt;
+        `output_truncated` describes the output byte limit, not replay retention.
+        Source, input, host paths, and VM internals are never included.
+        Runs-only keys can stream only receipts created by their own key family.
+        Requires `apps:read`, `runs:read`, `runs:write`, or `admin`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: after
+          in: query
+          required: false
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+          description: Resume after this event id (exclusive).
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 1000, default: 100}
+          description: Maximum number of events returned per replay batch.
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: {type: integer, format: int64, minimum: 0}
+          description: Standard SSE reconnect cursor; `after` takes precedence.
+      responses:
+        '200':
+          description: Resumable execution event stream.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /v1/executions/{id}/artifact-grants:
+    parameters:
+      - $ref: '#/components/parameters/ExecutionID'
+    post:
+      tags: [runs]
+      operationId: createExecutionArtifactGrant
+      summary: Share one output artifact with another agent.
+      description: |
+        Creates a single-use, short-lived capability for one named artifact on
+        a successful execution. The creating Runs key must own the source run;
+        account-wide principals may grant any account run. The bearer token is
+        returned once and only its hash is stored. The recipient can stage only
+        these bytes using `artifact_inputs.grant_token`; this does not grant
+        access to the source receipt, events, cancellation, or other artifacts.
+        Requires `runs:write`, `deploy:write`, or `admin`.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateExecutionArtifactGrantRequest'}
+      responses:
+        '201':
+          description: Capability created. Store the token securely; it is shown only once.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionArtifactGrantResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /v1/execution-artifact-grants/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ExecutionArtifactGrantID'
+    delete:
+      tags: [runs]
+      operationId: revokeExecutionArtifactGrant
+      summary: Revoke an unredeemed artifact grant.
+      description: |
+        Revokes future use of one artifact capability. A Runs-only key may
+        revoke grants it created; account-wide principals may revoke any
+        account grant. A grant already redeemed cannot be undone, but the
+        recipient's new run retains its own encrypted copy. Revocation remains
+        available when new Runs admission is disabled.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Grant revoked or was already revoked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RevokeExecutionArtifactGrantResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /v1/apps/{slug}/data-api-inspections:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -11775,7 +12003,8 @@ paths:
       description: |
         Joins each instance's per-minute memory and CPU with the routes that
         instance served in the same minutes. A memory peak is a minute whose
-        memory rose by at least high_memory_rise_mb above where it started; a
+        memory rose by at least high_memory_rise_mb above where it started, or
+        above where the instance's previous minute ended when that is lower; a
         CPU peak is a minute whose busiest second reached 80% of the CPU limit.
         For each route the response gives the share of peaks it was in flight
         for, how often it ran at all, and the p95 peak in minutes with and
@@ -11891,12 +12120,15 @@ paths:
       summary: Reverse a finished route split.
       description: |
         Gives the app its previous size back, removes the split's edge rules
-        and deletes the route's app. A split that is still in flight is
+        and deletes the route's app. While instances of the smaller size still
+        run, they are replaced first and the split is returned done with
+        undo_requested_at set; the route stays on its own app until then, and
+        the undo finishes on its own. A split that is still in flight is
         refused with route_split_in_flight; a rolled-back or undone split is
         returned as it is.
       responses:
         '200':
-          description: The undone split.
+          description: The undone split, or the done split whose undo is under way (undo_requested_at).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RouteSplit'}
@@ -31301,203 +31533,6 @@ paths:
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
-  /v1/orgs/{organization}/secret-syncs:
-    parameters:
-      - $ref: '#/components/parameters/OrgProjectOrganization'
-    get:
-      tags: [secrets]
-      operationId: listOrgSecretSyncs
-      summary: List an organization's secret syncs.
-      description: |
-        Ongoing syncs from a provider (Doppler) into an app's secrets.
-        Tokens and values are never returned.
-        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
-      responses:
-        '200':
-          description: "The syncs, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncsResponse'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
-    post:
-      tags: [secrets]
-      operationId: createOrgSecretSync
-      summary: Sync an app's secrets from a Doppler config (organization).
-      description: |
-        Checks the token with one read, saves the sync and applies its first
-        run. With dry_run the plan is returned and nothing is saved. An
-        existing key is skipped and named unless adopt is set.
-        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/CreateSecretSyncRequest'}
-      responses:
-        '200':
-          description: "The dry run's plan, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
-        '201':
-          description: "The new sync and its first run's plan, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/PlanLimitSecretSyncs'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
-  /v1/orgs/{organization}/secret-syncs/{id}:
-    parameters:
-      - $ref: '#/components/parameters/OrgProjectOrganization'
-      - name: id
-        in: path
-        required: true
-        description: "ID of the sync to read or delete, on the organization's routes."
-        schema: {type: string, format: uuid}
-    get:
-      tags: [secrets]
-      operationId: getOrgSecretSync
-      summary: Read a secret sync (organization).
-      description: "The sync's status, last run and the keys it manages, on the organization's routes."
-      responses:
-        '200':
-          description: "The sync, its status and the keys it manages, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
-    delete:
-      tags: [secrets]
-      operationId: deleteOrgSecretSync
-      summary: Delete a secret sync (organization).
-      description: "Stops the organization's sync. The keys it managed stay as ordinary secrets."
-      responses:
-        '204': {description: The organization's sync was deleted.}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
-  /v1/orgs/{organization}/secret-syncs/{id}/run:
-    parameters:
-      - $ref: '#/components/parameters/OrgProjectOrganization'
-      - name: id
-        in: path
-        required: true
-        description: "ID of the sync to run, on the organization's routes."
-        schema: {type: string, format: uuid}
-    post:
-      tags: [secrets]
-      operationId: runOrgSecretSync
-      summary: Run a secret sync now (organization).
-      description: |
-        Reads the source and applies changes now. confirm_removals applies a
-        run held as paused_large_removal once.
-        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/RunSecretSyncRequest'}
-      responses:
-        '200':
-          description: "The sync and the run's plan, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/Conflict'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
-  /v1/orgs/{organization}/secret-syncs/{id}/token:
-    parameters:
-      - $ref: '#/components/parameters/OrgProjectOrganization'
-      - name: id
-        in: path
-        required: true
-        description: "ID of the sync whose token to replace, on the organization's routes."
-        schema: {type: string, format: uuid}
-    put:
-      tags: [secrets]
-      operationId: setOrgSecretSyncToken
-      summary: Replace a secret sync's provider token (organization).
-      description: "Checks the token with one read, saves it and re-enables a disabled sync, on the organization's routes."
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/SetSecretSyncTokenRequest'}
-      responses:
-        '200':
-          description: "The sync with its new token saved, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
-  /v1/orgs/{organization}/secret-syncs/{id}/detach:
-    parameters:
-      - $ref: '#/components/parameters/OrgProjectOrganization'
-      - name: id
-        in: path
-        required: true
-        description: "ID of the sync to detach a key from, on the organization's routes."
-        schema: {type: string, format: uuid}
-    post:
-      tags: [secrets]
-      operationId: detachOrgSecretSyncKey
-      summary: Stop a secret sync from managing one key (organization).
-      description: "The key keeps its value as an ordinary secret, on the organization's routes."
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/DetachSecretSyncKeyRequest'}
-      responses:
-        '200':
-          description: "The sync without the detached key, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
-  /v1/orgs/{organization}/secret-syncs/{id}/webhook-secret:
-    parameters:
-      - $ref: '#/components/parameters/OrgProjectOrganization'
-      - name: id
-        in: path
-        required: true
-        description: "ID of the Doppler sync whose webhook secret to replace, on the organization's routes."
-        schema: {type: string, format: uuid}
-    post:
-      tags: [secrets]
-      operationId: rotateOrgSecretSyncWebhook
-      summary: Replace a Doppler sync's webhook signing secret (organization).
-      description: |
-        Makes a new signing secret and returns the webhook to configure in
-        Doppler. The old secret stops verifying at once. The secret is shown
-        only in this response and the create response.
-        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
-      responses:
-        '200':
-          description: "The sync and its webhook, on the organization's routes."
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/secrets:
     get:
       tags: [secrets]
@@ -44854,6 +44889,18 @@ components:
       required: true
       schema: {type: string, format: uuid}
       description: "ID of the handler replay selection within the batch."
+    ExecutionID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: Canonical UUID for a disposable execution.
+    ExecutionArtifactGrantID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: Canonical UUID for an execution artifact grant.
     AppTaskID:
       name: id
       in: path
@@ -45441,6 +45488,18 @@ components:
       enum:
         - customer
         - task
+    RunAttribution:
+      description: "Verified customer and Agent references recorded with a Run."
+      type: object
+      required:
+        - customer_ref
+      properties:
+        customer_ref:
+          type: string
+          maxLength: 96
+        agent_ref:
+          type: string
+          maxLength: 96
     RunControlCapabilities:
       description: "Available budget, attribution and history controls for this account."
       type: object
@@ -58022,7 +58081,7 @@ components:
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
     UnfinishedWork:
       type: object
-      description: Deploy flows left in progress.
+      description: Deploy flows left in progress, and the approvals, schedules and promotions they wait on.
       required: [items]
       properties:
         items:
@@ -58039,11 +58098,16 @@ components:
       properties:
         kind:
           type: string
-          enum: [first_git_preview, release]
+          enum: [first_git_preview, release, release_approval, environment_promotion, agent_approval, scheduled_release]
           description: The flow. New kinds may be added; skip unknown ones.
         operation_id:
           type: string
           description: First Git preview operation to continue.
+        id:
+          type: string
+          description: The agent approval request, release schedule or environment promotion the item names.
+        project: {type: string, description: Project slug of an environment promotion.}
+        environment: {type: string, description: Target environment of an environment promotion.}
         deployment_id: {type: string}
         app: {type: string, description: Slug of the app the flow deploys.}
         status: {type: string, description: The flow's own status.}
@@ -58057,9 +58121,13 @@ components:
       properties:
         action:
           type: string
-          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
-          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect, approve]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect. A person gives an approve decision on the page in url.
         label: {type: string}
+        url:
+          type: string
+          format: uri
+          description: Page where a person takes the step, such as an approval page.
         arguments:
           type: object
           additionalProperties: {type: boolean}
@@ -70572,108 +70640,6 @@ components:
         project_slug: {type: string}
         environment: {type: string}
         secret: {$ref: '#/components/schemas/ProjectEnvironmentSharedSecret'}
-    SecretSyncTarget:
-      type: object
-      description: Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal secret group (group).
-      required: [kind]
-      properties:
-        kind: {type: string, enum: [app, project_environment, secret_group]}
-        app: {type: string, description: Slug of the app the sync writes to.}
-        scope: {type: string, description: The secret scope; default when omitted.}
-        project: {type: string, description: Slug of the project whose environment the sync writes to.}
-        environment: {type: string, description: The project environment the sync writes to.}
-        group: {type: string, description: Name of the secret group the sync writes to.}
-    CreateSecretSyncRequest:
-      type: object
-      description: Creates a sync from a provider source into an app scope, a project environment or a secret group.
-      required: [source, target, token]
-      properties:
-        source: {type: string, description: 'doppler:<project>/<config> or op://<vault>/<item>', example: 'doppler:shop/prd'}
-        target: {$ref: '#/components/schemas/SecretSyncTarget'}
-        token: {type: string, description: 'A Doppler service token for that config, or a 1Password service account token that reads only that vault. Sealed at once and never returned.'}
-        only: {type: array, items: {type: string}, maxItems: 200, description: Sync only these keys (after the prefix).}
-        prefix: {type: string, description: Prefix added to every key.}
-        adopt: {type: boolean, description: Take over existing keys of the same name instead of skipping them.}
-        restart_on_change: {type: boolean, description: Request a scoped fresh restart when a run changes a value (a group restarts its linked apps). Refused for a project environment.}
-        dry_run: {type: boolean, description: Return the plan and save nothing.}
-    SetSecretSyncTokenRequest:
-      type: object
-      description: Replaces a sync's provider token.
-      required: [token]
-      properties:
-        token: {type: string}
-    RunSecretSyncRequest:
-      type: object
-      description: Options for running a sync now.
-      properties:
-        confirm_removals: {type: boolean, description: Apply a run held as paused_large_removal once.}
-    DetachSecretSyncKeyRequest:
-      type: object
-      description: Names the key a sync stops managing.
-      required: [key]
-      properties:
-        key: {type: string}
-    SecretSyncPlan:
-      type: object
-      description: A run's plan, key names only.
-      required: [create, update, adopt, remove, skipped_existing, skipped_invalid, skipped_empty, duplicates, too_large, large_removal]
-      properties:
-        create: {type: array, items: {type: string}}
-        update: {type: array, items: {type: string}}
-        adopt: {type: array, items: {type: string}}
-        remove: {type: array, items: {type: string}}
-        skipped_existing: {type: array, items: {type: string}}
-        skipped_invalid: {type: array, items: {type: string}}
-        skipped_empty: {type: array, items: {type: string}}
-        duplicates: {type: array, items: {type: string}}
-        too_large: {type: array, items: {type: string}}
-        large_removal: {type: boolean}
-    SecretSync:
-      type: object
-      description: An ongoing secret sync. Never carries the token or a value.
-      required: [id, provider, source, target, only, restart_on_change, interval_seconds, status, last_changed_keys, next_run_at, keys, created_at]
-      properties:
-        id: {type: string, format: uuid}
-        provider: {type: string, enum: [doppler, 1password]}
-        source: {type: string}
-        target: {$ref: '#/components/schemas/SecretSyncTarget'}
-        prefix: {type: string}
-        only: {type: array, items: {type: string}}
-        restart_on_change: {type: boolean}
-        interval_seconds: {type: integer}
-        status: {type: string, enum: [active, failing, paused_large_removal, disabled]}
-        last_error_code:
-          type: string
-          enum: [provider_auth_failed, provider_not_found, provider_rate_limited, provider_unavailable, source_invalid, target_limit]
-        last_changed_keys: {type: array, items: {type: string}}
-        last_run_at: {type: string, format: date-time}
-        last_success_at: {type: string, format: date-time}
-        failing_since: {type: string, format: date-time}
-        next_run_at: {type: string, format: date-time}
-        keys: {type: array, items: {type: string}, description: The keys this sync manages.}
-        created_at: {type: string, format: date-time}
-        webhook_configured: {type: boolean, description: Whether the sync has a Doppler webhook signing secret.}
-    SecretSyncResponse:
-      type: object
-      description: One sync, and the plan of the run a create, dry run or run made.
-      properties:
-        sync: {$ref: '#/components/schemas/SecretSync'}
-        plan: {$ref: '#/components/schemas/SecretSyncPlan'}
-        dry_run: {type: boolean}
-        webhook: {$ref: '#/components/schemas/SecretSyncWebhook'}
-    SecretSyncWebhook:
-      type: object
-      description: Where Doppler calls when the config changes, and the secret it signs the call with. Returned only by a create of a Doppler sync and by a webhook rotate.
-      required: [url, secret]
-      properties:
-        url: {type: string, format: uri}
-        secret: {type: string, description: The webhook signing secret. Paste it into Doppler; it is not shown again.}
-    SecretSyncsResponse:
-      type: object
-      description: The account's secret syncs.
-      required: [syncs]
-      properties:
-        syncs: {type: array, items: {$ref: '#/components/schemas/SecretSync'}}
     SecretGroup:
       description: A secret group shared across projects and apps. Values are never returned.
       type: object
@@ -77156,6 +77122,7 @@ components:
       required: [scope, key, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
         value_changed_at: {type: string, format: date-time}
+        synced_by: {type: string, description: "Source of the provider sync that owns this key in this scope, such as doppler:shop/prd. Absent for a key set by hand."}
         scope:
           type: string
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
@@ -80325,7 +80292,7 @@ components:
         mem_peak_p95_mb: {type: integer}
         mem_peak_max_mb: {type: integer}
         mem_limit_mb: {type: integer, description: "The app's memory limit; 0 when unknown."}
-        high_memory_rise_mb: {type: integer, description: "Rise above the minute's starting memory that counted as a memory peak in this window."}
+        high_memory_rise_mb: {type: integer, description: "Rise above the minute's starting memory (or the previous minute's last, when lower) that counted as a memory peak in this window."}
         high_memory_minutes: {type: integer}
         unattributed_high_memory_minutes: {type: integer, description: "Memory peaks with no request in flight, such as background work."}
         cpu_peak_p95_millicores: {type: integer}
@@ -80367,6 +80334,7 @@ components:
         phase: {type: string, enum: [creating, deploying, rule_live, done, rolled_back, undone]}
         warning: {type: string}
         error: {type: string}
+        undo_requested_at: {type: string, format: date-time, description: "Set on a done split whose undo is under way: the route stays on its own app until the app runs at previous_ram_mb again."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     RouteSplitsResponse:
@@ -81471,6 +81439,59 @@ components:
           minLength: 1
           maxLength: 256
           description: Normalized relative destination path in the new execution bundle.
+    CreateExecutionArtifactGrantRequest:
+      description: Request to create a short-lived, one-time capability for one output artifact.
+      type: object
+      required: [artifact_name]
+      additionalProperties: false
+      properties:
+        artifact_name:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Exact output artifact to grant.
+        expires_in_seconds:
+          type: integer
+          minimum: 30
+          maximum: 3600
+          default: 300
+          description: Grant lifetime. Defaults to five minutes.
+    ExecutionArtifactGrantResponse:
+      description: One-time artifact bearer capability. The token is returned once; the server stores only its hash.
+      type: object
+      required: [id, source_execution_id, artifact_name, token, expires_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, format: uuid}
+        source_execution_id: {type: string, format: uuid}
+        artifact_name: {type: string, minLength: 1, maxLength: 256}
+        token:
+          type: string
+          minLength: 47
+          maxLength: 47
+          pattern: '^rag_[A-Za-z0-9_-]{43}$'
+          readOnly: true
+          description: Bearer capability returned once; the server stores only its hash.
+        expires_at: {type: string, format: date-time}
+    RevokeExecutionArtifactGrantResponse:
+      description: Confirmation that an artifact grant is revoked.
+      type: object
+      required: [id, revoked_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, format: uuid}
+        revoked_at: {type: string, format: date-time}
+    ExecutionArtifact:
+      description: An explicitly exported file. Inline base64 content shares the JSON output budget. Stored artifacts contain a file_id, null content, and independently budgeted bytes accessible through authenticated file endpoints.
+      type: object
+      required: [name, size_bytes, sha256, content]
+      additionalProperties: false
+      properties:
+        file_id: {type: string, format: uuid, description: "Authenticated retained file locator for stored artifacts."}
+        name: {type: string, minLength: 1, maxLength: 256}
+        size_bytes: {type: integer, minimum: 0}
+        sha256: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
+        content: {type: [string, "null"], format: byte, description: "File bytes encoded as base64."}
     ExecutionLimitRequest:
       description: Caller-selected execution resource limits; zero selects the plan default.
       type: object
@@ -81490,6 +81511,19 @@ components:
       additionalProperties: false
       properties:
         mode: {type: string, enum: [none], description: "Loopback only; no tenant bridge, DNS, or public egress."}
+    ResolvedExecutionLimits:
+      description: Immutable limits admitted and enforced for one execution.
+      type: object
+      required: [timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max]
+      properties:
+        execution_class: {type: string, enum: [standard, extended], description: "Execution class assigned when this Run was admitted."}
+        max_artifact_bytes: {type: integer, format: int64, minimum: 0, maximum: 67108864}
+        timeout_ms: {type: integer, minimum: 100}
+        memory_mb: {type: integer, minimum: 1}
+        cpu_millicores: {type: integer, minimum: 1}
+        ephemeral_disk_mb: {type: integer, minimum: 1}
+        max_output_bytes: {type: integer, minimum: 1024}
+        pids_max: {type: integer, minimum: 1}
     ExecutionUsage:
       description: Host-measured resource usage for a terminal execution.
       type: object
@@ -81498,6 +81532,13 @@ components:
         wall_time_ms: {type: integer, format: int64, minimum: 0}
         cpu_time_ms: {type: integer, format: int64, minimum: 0}
         peak_memory_mb: {type: integer, minimum: 0}
+    ExecutionFailure:
+      description: Caller-safe terminal failure classification.
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, description: Stable caller-safe failure vocabulary.}
+        message: {type: string, description: Host paths and VM command lines are never exposed.}
     ExecutionTaskRef:
       description: "Identity of a published executable task version."
       type: object
@@ -81545,6 +81586,57 @@ components:
           type: string
         step_label:
           type: string
+    ExecutionResponse:
+      description: |
+        Disposable execution receipt. Runs-only keys can read only receipts
+        created by their key family; broad credentials retain account-wide
+        access. Source and input are intentionally omitted. A terminal response is written only after the
+        execution VM has been destroyed. Optional workflow metadata is echoed
+        as a grouping aid and remains subject to the same ownership boundary.
+      type: object
+      required: [id, status, runtime, limits, output_truncated, created_at]
+      properties:
+        attribution:
+          $ref: '#/components/schemas/RunAttribution'
+        task: {$ref: '#/components/schemas/ExecutionTaskRef'}
+        environment_id: {type: string, format: uuid, description: "Dependency environment used for this Run, when the request selected one."}
+        result_validation: {$ref: '#/components/schemas/ExecutionResultValidation'}
+        profile: {type: string, enum: [standard, python-data-v1]}
+        runtime_image_digest: {type: string, pattern: '^sha256:[a-f0-9]{64}$', description: "Scheduler-pinned base image digest, recorded before dispatch of a dependency profile."}
+        packages:
+          type: object
+          additionalProperties: {type: string}
+          description: Immutable versions declared by the selected profile and verified by its guest before caller code runs.
+        id: {type: string, format: uuid}
+        workflow_id: {type: string, maxLength: 96, description: "Caller-generated workflow grouping id, when assigned."}
+        step_label: {type: string, maxLength: 128, description: "Optional step label, when assigned."}
+        status: {type: string, enum: [queued, restoring, running, succeeded, failed, timed_out, out_of_memory, cancelled]}
+        runtime: {type: string, enum: [node22, node24, python312, python313]}
+        limits: {$ref: '#/components/schemas/ResolvedExecutionLimits'}
+        artifacts:
+          type: array
+          maxItems: 8
+          items: {$ref: '#/components/schemas/ExecutionArtifact'}
+          description: Selected output files, present only after successful execution and VM teardown.
+        result: {description: "Terminal JSON result, omitted when unavailable."}
+        stdout: {type: string}
+        stderr: {type: string}
+        output_truncated: {type: boolean}
+        exit_code: {type: [integer, "null"]}
+        usage: {anyOf: [{$ref: '#/components/schemas/ExecutionUsage'}, {type: "null"}]}
+        failure: {anyOf: [{$ref: '#/components/schemas/ExecutionFailure'}, {type: "null"}]}
+        created_at: {type: string, format: date-time}
+        started_at: {type: [string, "null"], format: date-time}
+        start_path:
+          type: string
+          enum: [template, cold_boot]
+          description: >-
+            How the Run's VM started: `template` restored a VM captured for the Run's runtime, memory and ephemeral disk, `cold_boot` booted a new one. Both run the same program in the same isolation; a template only starts sooner. Absent until the Run is running, and on Runs that never started.
+        finished_at: {type: [string, "null"], format: date-time}
+        output_expired_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window. Status, failure and usage remain.
     ExecutionWorkflowStatusCounts:
       description: Number of runs in each lifecycle state.
       type: object
@@ -81876,6 +81968,19 @@ components:
         previous_run_id: {type: string, format: uuid}
         status: {type: string, enum: [queued, restoring, running, succeeded, failed, timed_out, out_of_memory, cancelled]}
         failure_code: {type: string}
+    ExecutionListResponse:
+      description: |
+        Page of disposable execution receipts visible to the caller. `next_offset`
+        is -1 when there is no following page; otherwise pass it as `offset`.
+      type: object
+      required: [executions, limit, offset, next_offset]
+      properties:
+        executions:
+          type: array
+          items: {$ref: '#/components/schemas/ExecutionResponse'}
+        limit: {type: integer, minimum: 1, maximum: 200}
+        offset: {type: integer, minimum: 0}
+        next_offset: {type: integer, description: "Next offset, or -1 at the end of the result set."}
     CreateDataAPIInspectionRequest:
       description: Identifies the database binding and table to inspect.
       type: object
@@ -82538,6 +82643,15 @@ components:
             (jsonb decode failed). Mirrors `ScanResult.error`.
             Empty on the success path — `status` carries the
             closed-set signal there.
+    SandboxSyncConflict:
+      type: object
+      required: [path, local, remote, base]
+      description: "A path a workspace sync refused: what the push sent (local), what the sandbox holds (remote) and what the push expected there (base), each a version such as f:<sha256>, s:<sha256> for a link, or - for absent."
+      properties:
+        path: {type: string, description: "Path relative to the synced directory."}
+        local: {type: string}
+        remote: {type: string}
+        base: {type: string}
     SandboxJobRevisionSummary:
       type: object
       description: Retained execution counts and measurements for a single sandbox job revision.
@@ -82678,6 +82792,10 @@ components:
           type: array
           items: {$ref: '#/components/schemas/ReleaseRestorePoint'}
           description: "rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."
+        sync_conflicts:
+          type: array
+          items: {$ref: '#/components/schemas/SandboxSyncConflict'}
+          description: "sandbox_sync_conflict: each path a workspace sync refused; nothing was changed."
         restore_plan_hash:
           type: string
           pattern: '^[0-9a-f]{64}$'
@@ -82724,7 +82842,13 @@ components:
           format: uri
           description: |
             On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-            where the consumer moves to another plan.
+            where the consumer moves to another plan. On a platform tenant's
+            request budget or missing feature refusal, the tenant's plan page.
+        feature:
+          type: string
+          description: |
+            On a `tenant_feature_not_included` 403, the key of the plan
+            feature the platform tenant lacks.
         billing_portal_url: {type: string, format: uri}
         paddle_checkout_url:
           type: string
@@ -93862,6 +93986,14 @@ components:
         plan_change_status: {type: string}
         requested_plan: {type: string}
         effective_at: {type: string, format: date-time}
+    ExecutionResultValidation:
+      type: object
+      additionalProperties: false
+      required: [status]
+      description: Host validation of a successful result. Invalid contracts preserve execution status, original result, artifacts, and usage; dependent workflows fail and CLI waits return nonzero.
+      properties:
+        status: {type: string, enum: [valid, invalid]}
+        message: {type: string, enum: [Run result does not match result_schema]}
     ExecutionFileInput:
       type: object
       additionalProperties: false
@@ -95440,11 +95572,6 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     PlanLimitSecretGroups:
       description: 'code: plan_limit_secret_groups'
-      content:
-        application/problem+json:
-          schema: {$ref: '#/components/schemas/Problem'}
-    PlanLimitSecretSyncs:
-      description: 'code: plan_limit_secret_syncs'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

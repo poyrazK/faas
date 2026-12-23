@@ -64,6 +64,26 @@ func TestSyncedSecretKeysRefuseHandEdits(t *testing.T) {
 	if list["SYNCED"] != "doppler:shop/prd" || list["MINE"] != "" {
 		t.Fatalf("synced_by = %v", list)
 	}
+	// The all-scopes list names the source only in the scope the sync writes.
+	if rec := e.Do(t, http.MethodPut, base+"SYNCED?scope=staging&guard=false", api.PutAppSecretRequest{Value: "other"}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("the same key in another scope = %d %s", rec.Code, rec.Body.String())
+	}
+	rec := e.Do(t, http.MethodGet, "/v1/apps/"+app.Slug+"/secrets?scope=__all__", nil, nil)
+	var all api.AppSecretListResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &all) != nil {
+		t.Fatalf("list all = %d %s", rec.Code, rec.Body.String())
+	}
+	syncedIn := map[string]string{}
+	for scope, rows := range all.SecretsByScope {
+		for _, row := range rows {
+			if row.SyncedBy != "" {
+				syncedIn[scope+"/"+row.Key] = row.SyncedBy
+			}
+		}
+	}
+	if len(syncedIn) != 1 || syncedIn["default/SYNCED"] != "doppler:shop/prd" {
+		t.Fatalf("all-scopes synced_by = %v; want only default/SYNCED", syncedIn)
+	}
 
 	if err := store.ReleaseSecretSyncKeys(ctx, sync.ID, []string{"SYNCED"}); err != nil {
 		t.Fatal(err)

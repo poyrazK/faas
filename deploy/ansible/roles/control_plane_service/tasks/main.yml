@@ -320,6 +320,20 @@
     mode: "0644"
   notify: restart faas-apid
 
+- name: control_plane_service — assert the run extension switches agree (ADR-171)
+  ansible.builtin.assert:
+    that:
+      - faas_code_runs_enabled | bool or not (faas_code_runs_python_data | bool or faas_code_runs_files | bool)
+      - faas_code_runs_files | bool or not (faas_code_runs_extended | bool or faas_code_runs_environments | bool)
+      - not (faas_code_runs_environments | bool) or faas_code_runs_environment_bases | length > 0
+      - faas_code_runs_environment_bases | length == (faas_code_runs_environment_bases.keys() | intersect(['node22', 'node24', 'python312', 'python313']) | length)
+      - faas_code_runs_environment_bases | length == (faas_code_runs_environment_bases.values() | select('match', '^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$') | list | length)
+    fail_msg: >-
+      Run extensions need faas_code_runs_enabled; the extended class and
+      environments also need faas_code_runs_files; environments need
+      faas_code_runs_environment_bases to map offered runtimes to
+      digest-pinned installer images.
+
 - name: control_plane_service — set code runs gate (ADR-171)
   ansible.builtin.template:
     src: 99-faas-code-runs.conf.j2
@@ -537,6 +551,17 @@
   vars:
     hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-browser-live.conf
     hand_dropin_keys: [FAAS_SANDBOX_BROWSER_LIVE]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
+# The 2026-12-22 hand drop-in that turned Docker registry credentials on; it
+# would override faas_sandbox_docker_registry_credentials, so it goes on every
+# production converge.
+- name: control_plane_service — retire apid's hand Docker registry credentials drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-docker-registry-credentials.conf
+    hand_dropin_keys: [FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS]
     hand_dropin_notify: restart faas-apid
   when: faas_environment == 'production'
 
@@ -1043,11 +1068,15 @@
     that:
       - faas_schedd_agent_run_nodes | select('match', '^[a-z0-9][a-z0-9.-]*$') | list | length == faas_schedd_agent_run_nodes | length
       - faas_schedd_agent_runs | bool or not (faas_schedd_sandboxes | bool)
-      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool)
+      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool or faas_schedd_sandbox_snapshots | bool)
+      - faas_schedd_sandbox_snapshots | bool or faas_schedd_sandbox_prewarm | length == 0
+      - faas_schedd_sandbox_prewarm | select('match', '^[a-z0-9-]+:[0-9]+:[0-9]+:(none|registries|web)$') | list | length == faas_schedd_sandbox_prewarm | length
     fail_msg: >-
       faas_schedd_agent_run_nodes must hold schedd node names;
       faas_schedd_sandboxes needs agent runs; measured
-      charge and ephemeral detach need faas_schedd_sandboxes
+      charge, ephemeral detach and warm snapshots need faas_schedd_sandboxes;
+      faas_schedd_sandbox_prewarm needs faas_schedd_sandbox_snapshots and
+      holds base:ram_mb:vcpu:network shapes
 
 # The hand drop-in may carry settings the managed one does not render (the
 # agents dogfood runbook adds FAAS_SCHEDD_AGENT_STEPS and others there).
@@ -1070,6 +1099,8 @@
       - FAAS_SCHEDD_SANDBOXES
       - FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE
       - FAAS_SANDBOX_EPHEMERAL_DETACH
+      - FAAS_SCHEDD_SANDBOX_SNAPSHOTS
+      - FAAS_SCHEDD_SANDBOX_PREWARM
       - FAAS_SCHEDD_SANDBOX_BASES
       - FAAS_SCHEDD_SANDBOX_BASE_NODES
   ansible.builtin.assert:

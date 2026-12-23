@@ -12,6 +12,7 @@ import type { HostedAgentApprovalList } from '../models/HostedAgentApprovalList.
 import type { HostedAgentDecision } from '../models/HostedAgentDecision.js';
 import type { HostedAgentOutputs } from '../models/HostedAgentOutputs.js';
 import type { HostedAgentRun } from '../models/HostedAgentRun.js';
+import type { HostedAgentRunEventList } from '../models/HostedAgentRunEventList.js';
 import type { HostedAgentRunList } from '../models/HostedAgentRunList.js';
 import type { InjectWorkflowEventRequest } from '../models/InjectWorkflowEventRequest.js';
 import type { InjectWorkflowEventResponse } from '../models/InjectWorkflowEventResponse.js';
@@ -3688,7 +3689,7 @@ export class WorkflowsService {
   }
   /**
    * Read a hosted run.
-   * Available after the run finishes. Requires hosted agent access and read scope.
+   * The run's state and what it has used so far. Requires hosted agent access and read scope.
    * @returns HostedAgentRun The run with its state and timestamps.
    * @throws ApiError
    */
@@ -3755,8 +3756,73 @@ export class WorkflowsService {
     });
   }
   /**
+   * Read or follow a run's timeline.
+   * The run's state changes, tool calls, approvals, model calls and
+   * output volume in one order. Events hold metadata only: no prompts,
+   * tool arguments, results or output text. With `Accept:
+   * text/event-stream` the response follows the run: each event is sent
+   * with its `seq` as the event ID, and an `end` event closes the stream
+   * once the run has ended. A stream closes after 5 minutes; reconnect
+   * with `Last-Event-ID` to continue without a gap. Requires hosted
+   * agent access and read scope.
+   *
+   * @returns HostedAgentRunEventList A page of events, oldest first, or the live stream.
+   * @throws ApiError
+   */
+  public static listHostedAgentRunEvents({
+    id,
+    after,
+    lastEventId,
+    limit = 50,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+    /**
+     * Return events after this `seq`. With `Last-Event-ID`, the later of the two applies.
+     */
+    after?: number,
+    /**
+     * The last event ID a reconnecting stream received.
+     */
+    lastEventId?: number,
+    /**
+     * Timeline events to return per page.
+     */
+    limit?: number,
+  }): CancelablePromise<HostedAgentRunEventList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-runs/{id}/events',
+      path: {
+        'id': id,
+      },
+      headers: {
+        'Last-Event-ID': lastEventId,
+      },
+      query: {
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Read the result, file manifest and log tail of a finished run.
-   * Includes open, decided and expired requests. Requires hosted agent access and read scope.
+   * Available after the run finishes. Requires hosted agent access and read scope.
    * @returns HostedAgentOutputs The result, file manifest and log tail.
    * @throws ApiError
    */
@@ -3791,7 +3857,7 @@ export class WorkflowsService {
   }
   /**
    * Read the tool requests and decisions for a run.
-   * Requires hosted agent access and read scope.
+   * Includes open, decided and expired requests. Requires hosted agent access and read scope.
    * @returns HostedAgentApprovalList Tool requests and decisions, oldest first.
    * @throws ApiError
    */

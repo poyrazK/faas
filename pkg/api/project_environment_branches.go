@@ -203,7 +203,7 @@ type ProjectEnvironmentBranchDatabase struct {
 // /v1/projects/{slug}/environments/{environment}/branch/extend.
 type ExtendProjectEnvironmentBranchRequest struct {
 	// TTL is the time from now the branch lives, such as "48h". Empty
-	// takes the default.
+	// takes the default, or the rest of the branch's lifetime if shorter.
 	TTL string `json:"ttl,omitempty"`
 }
 
@@ -269,4 +269,59 @@ func ParseEnvironmentBranchTTL(raw string) (time.Duration, error) {
 // branch's object storage binding names (ADR-20261031193635 slice 6c).
 func EnvironmentBranchObjectRelayEndpoint() string {
 	return fmt.Sprintf("http://%s:%d", EnvironmentBranchObjectRelayHost, EnvironmentBranchObjectRelayPort)
+}
+
+// EnvironmentBranchLifetime is how long after its creation a branch may live
+// on the plan: its own maximum, and with managed PostgreSQL copies at most
+// EnvironmentBranchWithDatabasesMaxLifetime.
+func (l Limits) EnvironmentBranchLifetime(hasCopies bool) time.Duration {
+	longest := min(time.Duration(l.EnvironmentBranchMaxHours)*time.Hour, EnvironmentBranchMaxTTL)
+	if hasCopies {
+		longest = min(longest, EnvironmentBranchWithDatabasesMaxLifetime)
+	}
+	return longest
+}
+
+// EnvironmentBranchTTL is the TTL a create or extend asks for on the plan.
+// An empty TTL is the default, shortened to the plan's maximum; one past
+// that maximum is refused.
+func (l Limits) EnvironmentBranchTTL(raw string) (time.Duration, *Problem) {
+	ttl, err := ParseEnvironmentBranchTTL(raw)
+	if err != nil {
+		return 0, NewProblem(http.StatusBadRequest, CodeValidation, "Invalid environment branch TTL", err.Error())
+	}
+	longest := l.EnvironmentBranchLifetime(false)
+	if raw == "" {
+		return min(ttl, longest), nil
+	}
+	if ttl > longest {
+		return 0, NewProblem(http.StatusConflict, CodeEnvironmentBranchLifetime, "Environment branch lifetime exceeded",
+			fmt.Sprintf("a branch on the %s plan lives at most %d hours; the requested TTL is %s", l.Plan, int(longest/time.Hour), ttl)).
+			WithLimit(int64(longest/time.Second), int64(ttl/time.Second)).
+			WithDocs("https://gregale.dev/docs/environment-branches#plans-and-limits")
+	}
+	return ttl, nil
+}
+
+// ErrPlanEnvironmentBranches refuses a branch past the plan's limit.
+func ErrPlanEnvironmentBranches(l Limits, observed int) *Problem {
+	return NewProblem(http.StatusForbidden, CodePlanLimitApps, "Environment branch limit reached",
+		fmt.Sprintf("%s plan allows %d live environment branch(es). Delete one with `gregale environment delete`.", l.Plan, l.EnvironmentBranches)).
+		WithLimit(int64(l.EnvironmentBranches), int64(observed))
+}
+
+// ErrPlanEnvironmentBranchData refuses a branch of an environment that binds
+// managed databases or buckets on a plan whose branches carry no data.
+func ErrPlanEnvironmentBranchData(l Limits, parent string) *Problem {
+	return NewProblem(http.StatusConflict, CodeEnvironmentBranchManagedData, "Environment branch cannot copy the parent's managed data",
+		fmt.Sprintf("environment %s uses a managed database or bucket, and branches on the %s plan have no data copies; upgrade to branch it", parent, l.Plan)).
+		WithDocs("https://gregale.dev/docs/environment-branches#plans-and-limits")
+}
+
+// ErrPlanProjectEnvironments refuses a new project environment that is not a
+// branch on a plan without them.
+func ErrPlanProjectEnvironments(l Limits) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated, "Project environments are not included",
+		fmt.Sprintf("the %s plan can branch an environment but not add a permanent one; use `gregale environment branch`, or upgrade", l.Plan)).
+		WithDocs("https://gregale.dev/docs/environment-branches#plans-and-limits")
 }

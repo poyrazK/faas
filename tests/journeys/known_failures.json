@@ -58,25 +58,5 @@
     "step": "TestDebugger/regression_detected",
     "bug": "a platform cold-boot health check reaching the old release after the rollout makes the regression detector compare the two releases side by side, where the old one has no baseline for GET /, so a 24x slowdown is not reported (ADR-127 amendment 2026-11-14); known until that fix is released. Passes when no such request lands",
     "since": "2026-11-14"
-  },
-  {
-    "step": "TestAIModelComparisons/comparisons_enabled",
-    "bug": "model comparisons (ai_gateway_model_comparisons, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
-  },
-  {
-    "step": "TestAITaskStudies/task_studies_enabled",
-    "bug": "AI task studies (ai_gateway_task_outcomes, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
-  },
-  {
-    "step": "TestAIDevelopmentCredentials/development_enabled",
-    "bug": "AI development credentials (ai_gateway_dev_credentials_and_ci, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
-  },
-  {
-    "step": "TestAITaskCanaries/task_canaries_enabled",
-    "bug": "AI task canaries (ai_gateway_task_canaries, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
   }
 ]

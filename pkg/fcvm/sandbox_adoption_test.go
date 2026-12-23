@@ -310,3 +310,16 @@ func TestSetSandboxAdoptable(t *testing.T) {
 		t.Fatalf("switch off still records state: %+v", got)
 	}
 }
+
+// The guest CLI's port is bound only for a lease that names its session.
+func TestAdoptedSandboxKeepsItsCLIChannel(t *testing.T) {
+	inst := &Instance{}
+	adoptedSandboxInstance(inst, resourceAdoptionSandbox{SandboxID: "sandbox-1"})
+	if cli := inst.Lease.sandboxCLI; cli == nil || cli.sessionID != "sandbox-1" {
+		t.Fatalf("adopted session's CLI identity = %+v", cli)
+	}
+	// The journal's lease has none, and teardown compares the two.
+	if !resourceLeaseMatches(Lease{}, inst.Lease) || !resourceLeaseMatches(inst.Lease, Lease{}) {
+		t.Fatal("the adopted session's lease no longer matches its record, so its teardown fails")
+	}
+}

@@ -68,6 +68,14 @@ func runAgentGuest(log *slog.Logger) error {
 // collects the outputs of a successful run.
 func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 	return func(_ context.Context, req agentrunproto.Request, stdout, stderr io.Writer, cancelled <-chan struct{}) (agentrunproto.Result, error) {
+		if req.Context != nil {
+			// Before prepareAgentRun, which creates the output directory
+			// inside the working directory the overlay becomes.
+			if err := mountAgentContext(*req.Context); err != nil {
+				log.Error("agent run: context", "err", err)
+				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureContext}, nil
+			}
+		}
 		home, err := prepareAgentRun(req)
 		if err != nil {
 			log.Error("agent run: prepare", "err", err)

@@ -38,15 +38,22 @@ type SandboxTool struct {
 	Name      string
 	LatestN   int
 	CreatedAt time.Time
+	// SpendCapMillicents caps what grantees' calls cost the owner in a UTC
+	// month; 0 is no cap.
+	SpendCapMillicents int64
 }
 
 // SandboxToolRun is one command run's durable progress: an example at
 // publish or a call (ADR-20261218142233 §4.4, §6). SessionID is its
-// session once started, Handle its command once dispatched, StartedAt when
-// its session started.
+// session, Handle its command once dispatched, StartedAt when its session
+// started.
 type SandboxToolRun struct {
 	SessionID string `json:"session_id,omitempty"`
-	Handle    string `json:"handle,omitempty"`
+	// Starting is set while SessionID is only reserved: recorded before the
+	// session starts, so a worker that reclaims the run starts that one or
+	// finds it, and whatever ends the run closes it.
+	Starting bool   `json:"starting,omitempty"`
+	Handle   string `json:"handle,omitempty"`
 	// Dispatching is set before the command is sent and cleared with its
 	// handle: a worker that finds it set does not know whether the command
 	// runs, so it fails the run rather than run it twice.
@@ -78,8 +85,10 @@ type SandboxToolRun struct {
 // (ADR-20261218142233 §4): what it made and which example it is on.
 type SandboxToolProgress struct {
 	SourceCheckpointID string `json:"source_checkpoint_id,omitempty"`
-	CleanSessionID     string `json:"clean_session_id,omitempty"`
-	ReadyCheckpointID  string `json:"ready_checkpoint_id,omitempty"`
+	// CleanSessionID is reserved before the clean session starts, while the
+	// step is still source_checkpoint.
+	CleanSessionID    string `json:"clean_session_id,omitempty"`
+	ReadyCheckpointID string `json:"ready_checkpoint_id,omitempty"`
 	// Example is the index of the example running or next to run, Run its
 	// run.
 	Example int            `json:"example,omitempty"`
@@ -261,7 +270,8 @@ func (s *Store) SandboxTools(ctx context.Context, accountID, name string) ([]San
 	}
 	out := make([]SandboxTool, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxTool{ID: r.ID, Name: r.Name, LatestN: int(r.LatestN), CreatedAt: r.CreatedAt.Time.UTC()})
+		out = append(out, SandboxTool{ID: r.ID, Name: r.Name, LatestN: int(r.LatestN), CreatedAt: r.CreatedAt.Time.UTC(),
+			SpendCapMillicents: r.SpendCapMillicents})
 	}
 	return out, nil
 }

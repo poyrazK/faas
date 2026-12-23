@@ -79,6 +79,7 @@
   "gregale_list_deployments": {"app": {"type": "string"}, "offset": {"type": "integer"}},
   "gregale_list_environments": {"offset": {"type": "integer"}, "project": {"type": "string"}},
   "gregale_list_failed_work": {"batch_id": {"type": "string"}, "before_message_id": {"type": "string"}, "queue": {"type": "string"}},
+  "gregale_get_issue": {"app": {"type": "string"}, "issue_id": {"type": "string"}},
   "gregale_list_issues": {"app": {"type": "string"}},
   "gregale_list_job_run_artifacts": {"job_id": {"type": "string"}, "offset": {"type": "integer"}, "run_id": {"type": "string"}, "task_index": {"type": "integer"}},
   "gregale_list_job_runs": {"job_id": {"type": "string"}, "offset": {"type": "integer"}},

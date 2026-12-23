@@ -47,7 +47,7 @@ func TestSDKReviewedProject(t *testing.T) {
 	t.Cleanup(func() {
 		defer func() {
 			for range slots {
-				<-tg.appSlots
+				tg.appSlots.release(t.Name())
 			}
 		}()
 		if tg.keep && t.Failed() {
@@ -65,7 +65,7 @@ func TestSDKReviewedProject(t *testing.T) {
 	})
 	tg.acquireAppSlot(t)
 	slots++
-	if cap(tg.appSlots) < 2 {
+	if tg.appSlots.total < 2 {
 		t.Skip("SDK project needs two free application slots")
 	}
 	tg.acquireAppSlot(t)

@@ -148,10 +148,12 @@ func TestSandboxRunnerRefusals(t *testing.T) {
 	}
 	runner, _, ledger, _ = sandboxRunnerFixture(t, "base/sandbox-layer-v1-amd64.ext4")
 	for name, edit := range map[string]func(*sched.SandboxAdmission){
-		"free plan": func(a *sched.SandboxAdmission) { a.Plan = api.PlanFree },
-		"odd RAM":   func(a *sched.SandboxAdmission) { a.RAMMB = 1000 },
-		"no vCPU":   func(a *sched.SandboxAdmission) { a.VCPU = 0 },
-		"open net":  func(a *sched.SandboxAdmission) { a.Network = "open" },
+		// ADR-20261222150000: Free runs an ephemeral session (apid holds its
+		// shape, ADR-20261128180407 §3), never a persistent one.
+		"persistent on Free": func(a *sched.SandboxAdmission) { a.Plan, a.Persistent = api.PlanFree, true },
+		"odd RAM":            func(a *sched.SandboxAdmission) { a.RAMMB = 1000 },
+		"no vCPU":            func(a *sched.SandboxAdmission) { a.VCPU = 0 },
+		"open net":           func(a *sched.SandboxAdmission) { a.Network = "open" },
 	} {
 		a := sandboxAdmission()
 		edit(&a)

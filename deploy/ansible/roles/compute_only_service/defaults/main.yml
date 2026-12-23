@@ -12,7 +12,8 @@ faas_imaged_signd_tls_issuer_host: "{{ groups['control_plane'] | default([]) | f
 # secrets through secretd before placing an instance there (a failed grant
 # is logged; each waits up to 3 s). Off, imaged still uses the node's client
 # leaf for verification secrets. Delivery (3g), internal tokens (3k) and
-# faas_vmmd_secretd_open need it on. gregalectl manifest ansible renders it
+# faas_vmmd_secretd_open and faas_vmmd_edge_header_secrets need it on.
+# group_vars/compute_nodes/schedd_secretd_grants.yml turns it on. gregalectl manifest ansible renders it
 # from secretd.peer_grants.
 faas_schedd_secretd_grants: false
 
@@ -60,6 +61,16 @@ faas_code_runs_enabled: false
 # amendment 8). The fleet's total should stay above one Scale account's
 # ExecutionConcurrentPerAccount (20).
 faas_code_runs_concurrency: 16
+# The digest-pinned linux/amd64 image of the python-data-v1 profile (NumPy,
+# pandas; images/execution-python-data-v1.Dockerfile). Set, imaged stages its
+# base and marker layer; empty stages nothing. Pin the linux/amd64 child
+# manifest, not the index. control_plane_service's faas_code_runs_python_data
+# offers the profile to customers once every node has staged it.
+faas_code_runs_python_data_image: ""
+# Build and image customers' dependency environments (imaged here, builderd in
+# builderd_service).
+# Turn on here before control_plane_service's switch of the same name.
+faas_code_runs_environments: false
 # A dedicated active Scale platform account turns on pristine template
 # capture for faas_execution_template_shapes, a list of api.ExecutionSnapshotShape
 # objects, e.g. [{runtime: node24, memory_mb: 512, ephemeral_disk_mb: 512}].

@@ -2098,6 +2098,16 @@ message AgentRunStart {
   // guest ceiling above it (ADR-20261027090016 amendment 3); 0: the run's
   // timeout_sec.
   int32 deadline_sec = 12;
+  // context_src_key and context_deps_key are the storage keys of the run's
+  // agent context images (ADR-20261027090019 §3), attached read-only after
+  // the input drive. Empty (or an older agentd): no context. A run with a
+  // context cold boots; deps needs src.
+  string context_src_key = 13;
+  string context_deps_key = 14;
+  // context_pkg_key is the storage key of the context's package image
+  // (ADR-20261218233807 §2), attached read-only after the others and
+  // mounted at /context. Empty (or an older agentd): none. It needs src.
+  string context_pkg_key = 15;
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010

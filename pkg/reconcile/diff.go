@@ -135,6 +135,11 @@ func workloadDiff(
 		w = keepServingClass(w, a)
 		desired := resolveStartCommand(w)
 		changed := diffFieldsChanged(a, w, desired, availableServices)
+		if len(changed) == 0 && JoinedOutsideSource(a) {
+			// The first source to name an added app takes it over, which
+			// clears the marker even when nothing else changes.
+			changed = []string{"source"}
+		}
 		if len(changed) == 0 {
 			// No-op: same key, same columns. Skip.
 			continue
@@ -157,7 +162,7 @@ func workloadDiff(
 		}
 		// A function the repository no longer declares keeps its app; deleting
 		// it stays explicit (ADR-20261108160000 §2).
-		if a.Type == state.AppTypeFunction {
+		if a.Type == state.AppTypeFunction || JoinedOutsideSource(a) {
 			continue
 		}
 		removes = append(removes, Action{
@@ -183,6 +188,15 @@ func workloadDiff(
 	out = append(out, updates...)
 	out = append(out, removes...)
 	return out
+}
+
+// JoinedOutsideSource reports whether the app joined the project through
+// `project add-app` or was created with --project, and no deployed source has
+// named it since. A deploy whose source does not name it leaves it alone;
+// once a source has named it, dropping it from the source removes it
+// (ADR-20261219113705 amendment 4).
+func JoinedOutsideSource(a state.App) bool {
+	return a.Manifest.AddedToProject
 }
 
 // PreviewWorkloadUpdates returns the existing apps whose selected workload

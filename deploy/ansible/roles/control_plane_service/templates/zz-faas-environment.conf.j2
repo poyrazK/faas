@@ -11,6 +11,11 @@ Environment=FAAS_SANDBOX_PERSISTENT=1
 # ADR-20261207161113 §1. Use this managed drop-in so host-config rollback removes the setting.
 Environment=FAAS_SANDBOX_DOCKER=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_docker | default(false) | bool) and (faas_sandbox_docker_registry_credentials | default(false) | bool) %}
+# ADR-20261207161113 §12: project registry logins for Docker sessions
+# (group_vars/control_plane/sandbox_docker.yml).
+Environment=FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) %}
 # ADR-20261112121456 §3, §6: admit sandbox network.mode web; egress leaves
 # from the agent-pool node's address.
@@ -34,6 +39,11 @@ Environment=FAAS_SANDBOX_EGRESS_IPV6=1
 # ADR-20261210094342 §7: PATCH /v1/sandboxes/{id}/network changes a live
 # session's network.
 Environment=FAAS_SANDBOX_NETWORK_UPDATE=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_static_egress | default(false) | bool) %}
+# ADR-20261220090000: network.static_egress shared, and the published pool on
+# GET /v1/sandbox-egress-addresses.
+Environment=FAAS_SANDBOX_STATIC_EGRESS=1
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_egress_proxies | default(false) | bool) %}
 # ADR-20261202083459 §1: customer egress proxies (/v1/sandbox-egress-proxies,

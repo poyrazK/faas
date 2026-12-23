@@ -33,8 +33,10 @@ const (
 // The owner's webhook on the product app names Product Control events
 // (ADR-20261217075549) and receives the customer's creation and the run's
 // finish with its charge.
-// Closing a month (finalize, credit notes, handoff and provider export)
-// needs a month to end, so the journey stops at the review.
+// Charges land in the open month, which cannot be finalized, so the
+// month-close phase finalizes the closed month before the customer existed
+// (product_control_month_close_test.go). Credit notes on a charge, handoff
+// and provider export need a charged month to end and stay outside it.
 //
 // Product Control is internal: the product_control platform flag must be on
 // for the journey account, and Operations admission open (see
@@ -73,6 +75,10 @@ func TestProductControl(t *testing.T) {
 	s.step("publish_usage_catalog", r.publishUsageCatalog)
 	s.step("usage_quote_and_start", r.usageQuoteAndStart)
 	s.check("usage_billed", r.usageBilled)
+	s.check("finalize_closed_month", r.finalizeClosedMonth)
+	s.check("statement_listed", r.statementListed)
+	s.check("credit_needs_charge", r.creditNeedsCharge)
+	s.check("statement_webhook", r.statementWebhook)
 }
 
 type productControlRun struct {
@@ -84,6 +90,9 @@ type productControlRun struct {
 	// otherwise.
 	usage      bool
 	usageRunID string
+	// closedMonth is the UTC month before the customer was assigned, the
+	// month the journey finalizes; statementID is its statement.
+	closedMonth, statementID string
 }
 
 // productKey is the idempotency key of the journey's one start.
@@ -128,6 +137,7 @@ func (r *productControlRun) assignCustomer(t *testing.T) {
 	tg := r.ops.tg
 	r.ops.mintTenantToken(t)
 	r.tenantID = r.ops.tenantID
+	r.closedMonth = closedPeriod(time.Now())
 	tg.ok(t, time.Minute, "product", "customers", "assign", "--app", r.ops.slug, "--tenant", r.tenantID, "--plan", "starter", "--revision", r.revision)
 	customers := tg.ok(t, time.Minute, "product", "customers", "list", "--app", r.ops.slug, "--json")
 	if !strings.Contains(string(customers.stdout), r.tenantID) {

@@ -26,7 +26,8 @@ class CreateProjectEnvironmentBranchRequest:
     slug: str
     """Slug of the new environment."""
     ttl: str | Unset = UNSET
-    """Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h."""
+    """Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h. On the Free plan the maximum and
+    the default are 24h."""
     egress: CreateProjectEnvironmentBranchRequestEgress | Unset = UNSET
     """Outbound traffic from the branch. live (the default) behaves like a stage. contained reaches only the
     branch's own platform services (service calls inside the branch, the branch's managed PostgreSQL copies and the

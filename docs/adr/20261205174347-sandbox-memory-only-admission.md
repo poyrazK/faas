@@ -177,7 +177,7 @@ Each check runs on bhs-3, or a sandbox node of the same class, with its results 
 |---|---|---|
 | Page cache returned on freeze | After the squeeze, host anon of a session that built ≤ 200 MB | **Met by hand** (finding 5: 142 MB). Free page reporting failed it (finding 3), so §5.1 uses the balloon. Repeat through vmmd once #8481 is on. |
 | Compression of a frozen session that ran the build workload | Charge after compression ≤ 120 MB; first exec answer after resume ≤ 1 s p95 | **Charge met** (58 MB). Resume ~1 s in two runs; needs a p95 from the soak. |
-| Warm sandbox snapshot sharing: 20 sessions restored from one warm snapshot | Per-session private memory ≤ 60% of a cold boot's, with `Shared_Clean` covering the snapshot pages | Indirect (finding 7: 70% clean pages on restored app VMs). Owed with `FAAS_SCHEDD_SANDBOX_SNAPSHOTS` on. |
+| Warm sandbox snapshot sharing: 20 sessions restored from one warm snapshot | Per-session private memory ≤ 60% of a cold boot's, with `Shared_Clean` covering the snapshot pages | **Met** (2026-12-22, `TestMetalSandboxWarmSnapshotSharing`, nested KVM test node, guest 6.18.69, Firecracker 1.17, 1 GB registries sessions): 11 MB private against 88 MB cold when idle (12%), with 72 MB `Shared_Clean`; 78 against 152 MB (51%) after running node and writing 16 MB. |
 | pmem/DAX base for sessions (§8) | An active Chromium + Vite session's anon falls by ≥ 250 MB against virtio-blk | Estimated from finding 8. Owed: `test-metal`, then a sandbox node with `FAAS_PMEM_BASE_DIR` on. |
 | Density soak: 500 sessions, 10% active at once, 30 minutes | No eviction; memory PSI some avg10 < 10%; Σ charges below the ceiling minus the headroom | Owed |
 
