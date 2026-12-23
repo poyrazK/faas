@@ -28,7 +28,7 @@ func TestProjectReleaseStart(t *testing.T) {
 		{name: "plan with a blocker", args: []string{"shop", "--plan"}, blocked: true, wantErr: "api: set a pin window"},
 		{name: "start", args: []string{"shop", "--yes"}, wantOK: true, wantStarts: 1, wantOut: "Release r1 serves production"},
 		{name: "start with a blocker", args: []string{"shop", "--yes"}, blocked: true, wantErr: "api: set a pin window"},
-		{name: "needs confirmation", args: []string{"shop"}, wantErr: "--yes"},
+		{name: "needs confirmation", args: []string{"shop"}, wantErr: "not confirmed"},
 		{name: "usage", args: nil, wantErr: "usage"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
