@@ -79,7 +79,7 @@ func coreSchedCookie(pid int) (uint64, error) {
 	// Not unix.Prctl: the pointer must be converted in the syscall's own
 	// argument list for the runtime to keep it valid.
 	_, _, errno := unix.RawSyscall6(unix.SYS_PRCTL, unix.PR_SCHED_CORE, unix.PR_SCHED_CORE_GET,
-		uintptr(pid), unix.PR_SCHED_CORE_SCOPE_THREAD, uintptr(unsafe.Pointer(&cookie)), 0)
+		uintptr(pid), unix.PR_SCHED_CORE_SCOPE_THREAD, uintptr(unsafe.Pointer(&cookie)), 0) //nolint:gosec // G103: the kernel writes the cookie to this local.
 	if errno != 0 {
 		return 0, errno
 	}
