@@ -248,7 +248,7 @@ func steerPrivateNet(ln *net.TCPListener) error {
 	if err := raw.Control(func(fd uintptr) {
 		key, value := uint32(0), uint32(fd)
 		attr := bpfMapUpdate{MapFD: uint32(mapFD), Key: uint64(uintptr(unsafe.Pointer(&key))), Value: uint64(uintptr(unsafe.Pointer(&value)))} //nolint:gosec // G103,G115: bpf(2) takes pointers as integers
-		_, updateErr = bpfCall(unix.BPF_MAP_UPDATE_ELEM, unsafe.Pointer(&attr), unsafe.Sizeof(attr)) //nolint:gosec // G103: bpf(2) takes the attribute by pointer
+		_, updateErr = bpfCall(unix.BPF_MAP_UPDATE_ELEM, unsafe.Pointer(&attr), unsafe.Sizeof(attr))                                           //nolint:gosec // G103: bpf(2) takes the attribute by pointer
 		runtime.KeepAlive(&key)
 		runtime.KeepAlive(&value)
 	}); err != nil {
