@@ -31,16 +31,23 @@ func resolveSourceOperations(sourcePath, manifestPath, slug string, plan api.Pla
 				}
 			}
 			var err error
-			schemas, err = readOperationSourceSchemas(sourcePath, names, limit)
+			schemas, err = readSourceFiles(sourcePath, names, limit)
 			if err != nil {
 				return nil, err
+			}
+			for name := range names {
+				if _, present := schemas[name]; !present {
+					return nil, fmt.Errorf("schema file %q is missing", name)
+				}
 			}
 		}
 		return schemas[path.Join(path.Dir(manifestPath), file)], nil
 	})
 }
 
-func readOperationSourceSchemas(sourcePath string, names map[string]bool, limit int) (map[string][]byte, error) {
+// readSourceFiles returns the named regular files of a source archive. A
+// name the archive does not hold is absent from the result.
+func readSourceFiles(sourcePath string, names map[string]bool, limit int) (map[string][]byte, error) {
 	f, err := openSpoolFile(sourcePath)
 	if err != nil {
 		return nil, err
@@ -66,21 +73,16 @@ func readOperationSourceSchemas(sourcePath string, names map[string]bool, limit 
 			continue
 		}
 		if _, duplicate := found[name]; duplicate || header.Typeflag != tar.TypeReg || header.Size > int64(limit) {
-			return nil, fmt.Errorf("schema must be one regular file of at most %d bytes", limit)
+			return nil, fmt.Errorf("%s must be one regular file of at most %d bytes", name, limit)
 		}
 		body, err := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
 		if err != nil {
-			return nil, fmt.Errorf("read bounded schema: %w", err)
+			return nil, fmt.Errorf("read %s: %w", name, err)
 		}
 		if len(body) > limit {
-			return nil, fmt.Errorf("schema exceeds %d bytes", limit)
+			return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
 		}
 		found[name] = body
-	}
-	for name := range names {
-		if _, present := found[name]; !present {
-			return nil, fmt.Errorf("schema file %q is missing", name)
-		}
 	}
 	return found, nil
 }

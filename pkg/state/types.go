@@ -3382,6 +3382,11 @@ type Deployment struct {
 	// credential. apid records it at creation and the column never changes;
 	// nil means not recorded. Written only; secretd reads the column.
 	BuildRegistryScope []string `json:"-"`
+	// AgentVersions maps each agent of the source's gregale.yaml to the
+	// version this deployment pins (ADR-20261223120000 §2). It is set at
+	// creation and never changes; nil carries forward the released pins.
+	// Written only; the agent store reads the column.
+	AgentVersions json.RawMessage `json:"-"`
 	// ReleaseCommand is immutable pre-activation intent captured from the
 	// exact source version (gregale.yaml release.command or Procfile release:).
 	// The orchestrator converts it into the deployment's unique release task;

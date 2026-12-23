@@ -156,6 +156,8 @@ func agentTriggerOutcome(err error) (status, code, message string) {
 		return "retry", triggerCodeAgentLimit, fmt.Sprintf("agent run refused by the plan limit %s (%d)", limit.Limit, limit.Max)
 	case errors.Is(err, agentstore.ErrNotFound):
 		return "dead_letter", triggerCodeAgentRefused, "the trigger's agent no longer exists"
+	case errors.Is(err, agentstore.ErrNotReleased):
+		return "dead_letter", triggerCodeAgentRefused, "the trigger's agent is not in its app's live release"
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
 		return "dead_letter", triggerCodeAgentRefused, "the agent declares a GitHub comment, which a trigger's run has no target for"
 	case errors.Is(err, agentstore.ErrTenantNotFound), errors.Is(err, agentstore.ErrTenantInactive),

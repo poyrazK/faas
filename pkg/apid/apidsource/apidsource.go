@@ -261,6 +261,9 @@ type EnqueueParams struct {
 	// Workflows is the validated definition set carried by a multipart source
 	// deploy and stored with the deployment for run snapshotting.
 	Workflows json.RawMessage
+	// AgentVersions pins the source's hosted agents (ADR-20261223120000 §2);
+	// nil carries forward the released pins.
+	AgentVersions json.RawMessage
 	// Sidecars is the envelope-sealed sidecar set produced by apid's
 	// deployment validator. Source builds use the same immutable deployment
 	// shape as image deploys.
@@ -777,6 +780,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		DeployedBy:               p.DeployedBy,
 		PRNumber:                 p.PRNumber,
 		Workflows:                append(json.RawMessage(nil), p.Workflows...),
+		AgentVersions:            p.AgentVersions,
 		Sidecars:                 append(json.RawMessage(nil), p.Sidecars...),
 		OverrideEnv:              append(json.RawMessage(nil), p.OverrideEnv...),
 		MCPTaskMigrationOverride: p.MCPTaskMigrationOverride,

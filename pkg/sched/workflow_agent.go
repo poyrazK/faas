@@ -103,7 +103,7 @@ func (o *WorkflowOrchestrator) admitAgentStepRun(ctx context.Context, run *state
 	if err != nil {
 		return "", fmt.Errorf("read workflow account: %w", err)
 	}
-	_, _, err = o.agents.AdmitRun(ctx, agentstore.Admission{AccountID: account.ID, Agent: spec.Agent, Version: request.Version,
+	_, _, err = o.agents.AdmitRun(ctx, agentstore.Admission{AccountID: account.ID, Agent: spec.Agent, Version: request.Version, DeploymentID: run.DeploymentID,
 		TenantID: run.PlatformTenantID, Trigger: "workflow", DedupeKey: workflowAgentDedupeKey(run.ID, step.StepName, attempt),
 		Prompt: request.Prompt, Inputs: request.Inputs, Checkout: agentCheckout(request.Checkout), GitHub: agentGitHub(request.GitHub),
 		Workflow: &agentstore.WorkflowLink{RunID: run.ID, Step: step.StepName, Event: event}, Limits: agentstore.PlanLimits(account.Plan)})
@@ -145,6 +145,8 @@ func agentAdmissionFailure(err error) string {
 		return ""
 	case errors.Is(err, agentstore.ErrNotFound):
 		return "the agent step names an agent or version the account does not have"
+	case errors.Is(err, agentstore.ErrNotReleased):
+		return "the agent step names an agent that the workflow's release does not include"
 	case errors.Is(err, agentstore.ErrTenantNotFound), errors.Is(err, agentstore.ErrTenantInactive):
 		return "the workflow run's platform tenant cannot run agents"
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):

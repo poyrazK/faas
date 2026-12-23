@@ -101,6 +101,10 @@ type githubdBridge struct {
 	// githubSubscriptions publishes a forwarded GitHub event to the agent
 	// threads subscribed to it (ADR-20261030125501 §4); nil publishes to none.
 	githubSubscriptions func(ctx context.Context, accountID, deliveryID string, event api.GitHubPullRequestEvent) error
+	// deploymentAgents pins the versions of the agents the source's
+	// gregale.yaml declares (ADR-20261223120000); nil carries forward the
+	// released pins.
+	deploymentAgents bridgeAgentPinner
 	// releasePhaseOff refuses a push that declares a release command while
 	// FAAS_RELEASE_PHASE_ENABLED is off on apid.
 	releasePhaseOff bool
@@ -611,6 +615,15 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if kind != state.DeploymentKindPreview && manifest != nil {
 		params.Workflows = marshalWorkflowDefinitions(manifest.Workflows)
 	}
+	if g.deploymentAgents != nil {
+		owner := acct
+		owner.Plan = resource.Plan
+		pins, problem := g.deploymentAgents(ctx, owner, app, req.DeploymentScope, manifest)
+		if problem != nil {
+			return nil, agentPinStatus(problem)
+		}
+		params.AgentVersions = pins
+	}
 	if kind == state.DeploymentKindGitHub {
 		// ADR-20261019071733: a push cannot carry an override, so a freeze
 		// refuses it; githubd reports the reason on the commit.
@@ -1105,7 +1118,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -1116,6 +1129,7 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		spoolRoot:   spool,
 		agentSteps:  agentSteps,
 
+		deploymentAgents:           deploymentAgents,
 		releasePhaseOff:            releasePhaseOff,
 		applySettings:              applySettings,
 		preparePostgresChanges:     preparePostgresChanges,
