@@ -169,6 +169,12 @@ var registry = []Spec{
 		cols("outbound_integration_credential_keys", "authorization_sealed"),
 		// ADR-20261222164500 slice 3: a platform tenant's own model keys.
 		cols("platform_tenant_model_keys", "authorization_sealed"),
+		// ADR-20261027090017: a seller's OAuth clients and what its tenants
+		// connected with them.
+		cols("tenant_oauth_clients", "client_secret_sealed"),
+		cols("tenant_connections", "tokens_sealed"),
+		cols("tenant_connection_attempts", "exchange_sealed"),
+		cols("tenant_connection_revocations", "tokens_sealed"),
 	)},
 	// ADR-20261110210000 slice 3j: the control plane's secretd pulls from
 	// apps' private registries with it.

@@ -51,6 +51,17 @@ preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
 approval expiry and deadline credit; a run on a GitHub issue; the presets'
 default policy.
 
+Agent connections (internal `agents` capability, ADR-20261027090017) have
+`TestAgentConnections` (full tier; skips while `agents` is hidden for the
+account or `FAAS_OUTBOUND_AGENT_CONNECTIONS` is off). The seller's own MCP
+server is an app of the suite: `run_calls_the_server` (only listed tools are
+offered, the server learns the tenant and run, the run never sees the
+credential), `write_waits_for_approval` (approved once, denied once, one
+refund at the server), `sign_in_page` (the CLI makes a link, the page names
+seller and customer, revoking ends the link) and `run_without_a_connection`.
+Not covered: a sign-in at a real provider, and so its tokens, refresh and
+revocation; the connection webhooks.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
@@ -513,6 +524,15 @@ file through `outputs.marker` and checks `template` and `template_build_id`,
 then deletes the template). It skips where jobs, steps, queueing, job secrets,
 pipelines or job templates are not offered (`sandbox_unsupported`).
 `free-plan-journeys` runs it daily on the Hobby fixture and requires every step
+to pass.
+
+`TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
+what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
+a command and closes), `paid_features_refused` (persistent, browser, Docker,
+`web` network and template sessions each get 403 `agent_limit` naming the limit)
+and `jobs_refused` (a sandbox job from a local directory or a repository gets
+`sandbox_unsupported` with a plans link, because Free stores no job source).
+`free-plan-journeys` runs it daily on the Free fixture and requires every step
 to pass.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.

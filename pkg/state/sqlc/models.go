@@ -23585,6 +23585,56 @@ type TaskToolReleaseIntent struct {
 	Payload   []byte
 }
 
+// ADR-20261027090017: one platform tenant's OAuth grant at a provider. Tokens are sealed for outboundd and leave no other way.
+type TenantConnection struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	OauthClientID    pgtype.UUID
+	Provider         string
+	Scopes           []string
+	State            string
+	Reason           string
+	TokensSealed     []byte
+	Generation       int64
+	ExpiresAt        pgtype.Timestamptz
+	Refreshable      bool
+	RefreshAfter     pgtype.Timestamptz
+	LeaseID          pgtype.UUID
+	LeaseUntil       pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	ConnectedAt      pgtype.Timestamptz
+}
+
+// ADR-20261027090017 amendment 1: one sign-in, from the single-use link to the exchange. exchange_sealed holds the code and PKCE verifier for outboundd until it is used.
+type TenantConnectionAttempt struct {
+	ConnectionID   pgtype.UUID
+	AccountID      pgtype.UUID
+	LinkSha256     string
+	ReturnUrl      string
+	Phase          string
+	StateSha256    pgtype.Text
+	BrowserSha256  pgtype.Text
+	ExchangeSealed []byte
+	LeaseID        pgtype.UUID
+	LeaseUntil     pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
+// ADR-20261027090017: tokens no longer used, sealed for outboundd, until it has told the provider. Filled by trigger; rows end within a day.
+type TenantConnectionRevocation struct {
+	ID            pgtype.UUID
+	ConnectionID  pgtype.UUID
+	AccountID     pgtype.UUID
+	OauthClientID pgtype.UUID
+	Provider      string
+	TokensSealed  []byte
+	Attempts      int32
+	NextAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type TenantHostname struct {
 	ID                    pgtype.UUID
 	SurfaceID             pgtype.UUID
@@ -23595,6 +23645,20 @@ type TenantHostname struct {
 	LastError             pgtype.Text
 	CreatedAt             pgtype.Timestamptz
 	PlatformTenantManaged bool
+}
+
+// ADR-20261027090017: a seller's OAuth client for a provider, for all its tenants or for one. The secret is sealed for outboundd.
+type TenantOauthClient struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	PlatformTenantID   pgtype.UUID
+	Provider           string
+	DisplayName        string
+	ClientID           string
+	ClientSecretSealed []byte
+	ReturnOrigins      []string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
 }
 
 type TenantSurface struct {
