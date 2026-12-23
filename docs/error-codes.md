@@ -5190,7 +5190,7 @@ HTTP 409 Conflict · Secret group is linked
 
 ### `secret_group_ownership_required`
 
-The response's `title` and `detail` describe the failure.
+HTTP 409 Conflict · Organization billing adoption required
 
 ### `secret_group_value_not_found`
 
