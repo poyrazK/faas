@@ -432,6 +432,7 @@ func sendWorkspace(ctx context.Context, w *frameWriter, k KeepWorkspace, save fu
 	case errors.Is(err, ErrWorkspaceTimeout):
 		return &Workspace{Reason: WorkspaceTimeout}, nil
 	case err != nil || out.sent == 0:
+		//nolint:nilerr // reported as the reason: failing to save never fails the run.
 		return &Workspace{Reason: WorkspaceFailed}, nil
 	}
 	return &Workspace{SHA256: hex.EncodeToString(out.hash.Sum(nil)), Bytes: out.sent, Session: session}, nil
