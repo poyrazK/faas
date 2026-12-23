@@ -31,8 +31,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -62,21 +61,21 @@ func withTestRecipient(t *testing.T) func() {
 	// Generate a fresh identity in memory — we never persist it, so the
 	// recipient is "good enough" for the seal path and unsealing is
 	// irrelevant here (that's vmmd's job).
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("age.GenerateX25519Identity: %v", err)
 	}
 	prevRcp := setSecretRecipient
 	prevIdent := mfaIdentities
 	prevHMAC := hostHMACKey
-	setSecretRecipient = func() *age.X25519Recipient {
+	setSecretRecipient = func() *agekey.Recipient {
 		return ident.Recipient()
 	}
 	// Single-identity seam so tests that haven't migrated to the
 	// rotation-aware mfaIdentities accessor still stamp a kid. Production
 	// never uses this fallback (main.go sets BOTH for the rotation-aware
 	// path); the fallback exists only for unit-test harnesses.
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	// PR-C: 32-byte random HMAC key. getOrGenerate-style handler helpers
 	// never read this key back; the value_hash is computed once at seal
 	// time and stamped. The slice is defensively copied at the loader
@@ -626,9 +625,9 @@ func TestSecrets_RecipientMissing_503(t *testing.T) {
 	defer func() { setSecretRecipient = prev }()
 	// An apid without host.age.pub never sets the var at all; a nil var
 	// used to panic the handler instead of answering 503.
-	for name, recipient := range map[string]func() *age.X25519Recipient{
+	for name, recipient := range map[string]func() *agekey.Recipient{
 		"unset":      nil,
-		"nil result": func() *age.X25519Recipient { return nil },
+		"nil result": func() *agekey.Recipient { return nil },
 	} {
 		setSecretRecipient = recipient
 		rec := env.do(t, "PUT", "/v1/apps/rcp-app/secrets/X",
@@ -657,7 +656,7 @@ func TestSecrets_RoundTripSurvivesRealSealThenOpen(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("rows: %v / %d", err, len(rows))
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

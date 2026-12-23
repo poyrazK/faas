@@ -43,7 +43,7 @@ func s3StatusError(resp *http.Response) error {
 		return fmt.Errorf("%w: the key changed since it was read (HTTP %d)", ErrArtifactExists, resp.StatusCode)
 	}
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return fmt.Errorf("storage: s3 grant request answered HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
+	return &backendError{fmt.Errorf("storage: s3 grant request answered HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))}
 }
 
 func s3MetadataFrom(h http.Header) map[string]string {
@@ -159,10 +159,10 @@ func (s *grantedS3Store) putMultipart(ctx context.Context, key, etag string, met
 	err = xml.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&created)
 	drain(resp)
 	if err != nil {
-		return fmt.Errorf("storage: s3 multipart upload of %q: decode upload id: %w", key, err)
+		return &backendError{fmt.Errorf("storage: s3 multipart upload of %q: decode upload id: %w", key, err)}
 	}
 	if created.UploadID == "" {
-		return fmt.Errorf("storage: s3 multipart upload of %q: no upload id", key)
+		return &backendError{fmt.Errorf("storage: s3 multipart upload of %q: no upload id", key)}
 	}
 	upload := created.UploadID
 	abort := func(cause error) error {
@@ -215,7 +215,7 @@ func (s *grantedS3Store) putMultipart(ctx context.Context, key, etag string, met
 	tail, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	drain(resp)
 	if bytes.Contains(tail, []byte("<Error>")) {
-		return abort(fmt.Errorf("storage: s3 complete multipart upload of %q: %s", key, strings.TrimSpace(string(tail))))
+		return abort(&backendError{fmt.Errorf("storage: s3 complete multipart upload of %q: %s", key, strings.TrimSpace(string(tail)))})
 	}
 	return nil
 }

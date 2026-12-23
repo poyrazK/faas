@@ -57,6 +57,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 	}
 	in := body.CreateSandboxRequest
+	if prob := planFeatureLimit(acct.Plan, in); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
 	if _, reserved := in.Labels[repairSession]; reserved {
 		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
 	}

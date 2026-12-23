@@ -801,6 +801,7 @@ func (r *fakeVMM) SnapDeadline() (time.Time, bool) {
 
 // SetColdBootHook runs h at the start of every CreateColdBoot.
 func (r *fakeVMM) SetColdBootHook(h func()) { r.coldBootHook = h }
+func (r *fakeVMM) SetSnapshotHook(h func()) { r.snapshotHook = h }
 func (r *fakeVMM) Snapshots() *int          { return &r.snapshots }
 func (r *fakeVMM) StatsHook() *func(context.Context, string) (*StatsSnapshot, error) {
 	return &r.statsHook
@@ -1503,6 +1504,9 @@ func StaticEgressNodesForTest(ctx context.Context, store state.Store, accountID,
 
 // SandboxCaptureTimeout exposes sandboxCaptureTimeout (ADR-20261124075005 amendment 5).
 func SandboxCaptureTimeout(spec SandboxSpec) time.Duration { return sandboxCaptureTimeout(spec) }
+
+// SandboxSnapshotAbandoned exposes sandboxSnapshotAbandoned.
+const SandboxSnapshotAbandoned = sandboxSnapshotAbandoned
 
 // PrewarmHasHeadroom exposes prewarmHasHeadroom (ADR-20261128180407 amendment 2 §5).
 func PrewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {

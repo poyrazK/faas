@@ -904,6 +904,7 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeStageImageBuildTimeout,
 		api.CodeBuildUndetected,
 		api.CodeBuildFailed,
+		api.CodeBuildTimeout,
 		api.CodeBuildInfrastructure,
 		api.CodeReleaseInfrastructure,
 		api.CodeAppLayerTooBig,
@@ -915,6 +916,7 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeImageNotFound,
 		api.CodeApplicationStandardsPending,
 		api.CodeDeploymentSmokeFailed,
+		api.CodeDeployFailed,
 		api.CodeDeploymentVerificationUnavailable,
 		api.CodeReleaseCommandFailed,
 		// Verification contracts (#7906, ADR-20261122220000).

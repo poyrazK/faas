@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/productcontrol"
 )
 
 func (m *MemStore) productKeysLocked() map[string]ProductCustomerKeyRecord {
@@ -66,10 +67,31 @@ func (m *MemStore) ListProductCustomerKeys(_ context.Context, account, app, tena
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	period := productcontrol.Period(now)
+	usage := map[string]api.ProductCustomerKeyUsage{}
+	for _, r := range m.productLocked().receipts {
+		id := r.receipt.CustomerKeyID
+		if id == "" || r.account != account || r.app != app || r.tenant != tenant || r.receipt.Period != period {
+			continue
+		}
+		u := usage[id]
+		if u.AmountMillicents == nil {
+			u.Period, u.AmountMillicents = period, new(int64)
+		}
+		u.Starts++
+		if r.resolvedState == api.OperationSucceeded && r.waivedAt == nil {
+			u.Succeeded++
+			u.Units += r.receipt.Units
+			*u.AmountMillicents += r.receipt.ChargeMillicents()
+		}
+		usage[id] = u
+	}
 	out := []api.ProductCustomerKey{}
 	for _, k := range m.productKeysLocked() {
 		if k.AccountID == account && k.AppID == app && k.Key.TenantID == tenant {
-			out = append(out, productKeyView(k, now))
+			view := productKeyView(k, now)
+			view.Usage = productKeyUsage(usage, view.ID, period)
+			out = append(out, view)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

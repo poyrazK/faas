@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -15,7 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (i clonePostgresRoleInput) openMemberships(identities []*age.X25519Identity, roles state.ProjectEnvironmentClonePostgresRolePlan, r state.ProjectEnvironmentClonePostgresMembershipPlan) (copyroles.MembershipPlan, error) {
+func (i clonePostgresRoleInput) openMemberships(identities []*agekey.Identity, roles state.ProjectEnvironmentClonePostgresRolePlan, r state.ProjectEnvironmentClonePostgresMembershipPlan) (copyroles.MembershipPlan, error) {
 	if r.TargetDatabaseID != i.target.OwnerID || r.InventoryCiphertextSHA256 != i.inventory.Sealed.CiphertextSHA256 || r.TargetPinsCiphertextSHA256 != i.pins.Sealed.CiphertextSHA256 || r.RolePlanCiphertextSHA256 != roles.Sealed.CiphertextSHA256 {
 		return copyroles.MembershipPlan{}, managedpostgres.ErrConflict
 	}

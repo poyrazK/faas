@@ -1,0 +1,7 @@
+---
+# What /sys/devices/system/cpu/vulnerabilities/gather_data_sampling reports on
+# a CPU whose microcode carries the fix: off, on, or on and locked.
+grub_gds_microcode_states:
+  - "Vulnerable"
+  - "Mitigation: Microcode"
+  - "Mitigation: Microcode (locked)"

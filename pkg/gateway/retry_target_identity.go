@@ -26,6 +26,9 @@ func requestForTarget(ctx context.Context, request *http.Request, app App, targe
 func platformIdentityForTarget(ctx context.Context, request *http.Request, app App, target Target) api.PlatformIdentity {
 	identity := target.PlatformIdentity(app.AccountID, requestIDFrom(request))
 	identity.PlatformTenantID = authenticatedFrom(ctx).PlatformTenantID
+	if identity.PlatformTenantID != "" {
+		identity.PlatformTenantFeatures = tenantFeaturesHeader(ctx)
+	}
 	attrs := flagRequestAttributesFrom(ctx)
 	identity.ClientCountry, identity.ClientUAFamily = attrs.country, attrs.uaFamily
 	if attrs.kills != nil {

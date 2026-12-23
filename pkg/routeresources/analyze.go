@@ -40,7 +40,8 @@ type InstanceMinute struct {
 	AwakeReason string
 }
 
-// RiseMB is how far memory climbed above where the minute started.
+// RiseMB is how far memory climbed above the minute's first sample. Analyze
+// also looks at where the instance's previous minute ended (memoryRises).
 func (m InstanceMinute) RiseMB() int { return max(m.MemPeakMB-m.MemStartMB, 0) }
 
 // RouteMinute is one route's activity on one instance in one UTC minute.
@@ -66,6 +67,9 @@ type Options struct {
 	CPUSaturation float64
 	// MaxRoutes bounds the routes reported.
 	MaxRoutes int
+	// BaselineMaxGap is how old an instance's previous minute may be for
+	// its last sample to still be where the next minute's memory started.
+	BaselineMaxGap time.Duration
 }
 
 const (
@@ -73,6 +77,10 @@ const (
 	defaultRiseFraction  = 0.25
 	defaultCPUSaturation = 0.8
 	defaultMaxRoutes     = 50
+	// defaultBaselineMaxGap is the longest pause a guest slot spans
+	// (api.RouteResourceSlotPeakAgeMax). A paused or idle guest sends no
+	// slots, so its memory is where the last one left it.
+	defaultBaselineMaxGap = 15 * time.Minute
 	// fallbackCPULimit is used when no sample carried a CPU limit.
 	fallbackCPULimit = 1000
 )
@@ -89,6 +97,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.MaxRoutes <= 0 {
 		o.MaxRoutes = defaultMaxRoutes
+	}
+	if o.BaselineMaxGap <= 0 {
+		o.BaselineMaxGap = defaultBaselineMaxGap
 	}
 	return o
 }
@@ -213,11 +224,9 @@ func Analyze(resources []InstanceMinute, routes []RouteMinute, opts Options) Rep
 
 	peaks := make([]int, 0, len(res))
 	cpuPeaks := make([]int, 0, len(res))
-	maxRise := 0
 	for _, m := range res {
 		peaks = append(peaks, m.MemPeakMB)
 		cpuPeaks = append(cpuPeaks, m.CPUPeakMillicores)
-		maxRise = max(maxRise, m.RiseMB())
 		rep.MemLimitMB = max(rep.MemLimitMB, m.MemLimitMB)
 		rep.CPULimitMillicores = max(rep.CPULimitMillicores, m.CPULimitMillicores)
 	}
@@ -225,7 +234,8 @@ func Analyze(resources []InstanceMinute, routes []RouteMinute, opts Options) Rep
 	rep.MemPeakP95MB = percentile(peaks, 0.95)
 	rep.MemPeakMaxMB = percentile(peaks, 1)
 	rep.CPUPeakP95Millicores = percentile(cpuPeaks, 0.95)
-	rep.HighMemoryRiseMB = max(opts.MinRiseMB, int(math.Ceil(float64(maxRise)*opts.RiseFraction)))
+	var rises map[minuteKey]int
+	rises, rep.HighMemoryRiseMB = memoryRises(res, opts)
 	cpuLimit := rep.CPULimitMillicores
 	if cpuLimit <= 0 {
 		cpuLimit = fallbackCPULimit
@@ -237,7 +247,7 @@ func Analyze(resources []InstanceMinute, routes []RouteMinute, opts Options) Rep
 	attributedHighMem, attributedHighCPU := 0, 0
 	for k, m := range res {
 		_, active := present[k]
-		if m.RiseMB() >= rep.HighMemoryRiseMB {
+		if rises[k] >= rep.HighMemoryRiseMB {
 			rep.HighMemoryMinutes++
 			highMem[k] = true
 			if active {
@@ -263,7 +273,7 @@ func Analyze(resources []InstanceMinute, routes []RouteMinute, opts Options) Rep
 			m := res[k]
 			if _, in := a.minutes[k]; in {
 				withPeak = append(withPeak, m.MemPeakMB)
-				withRise = append(withRise, m.RiseMB())
+				withRise = append(withRise, rises[k])
 				withCPU = append(withCPU, m.CPUPeakMillicores)
 				if highMem[k] {
 					rr.HighMemoryMinutes++
@@ -277,7 +287,7 @@ func Analyze(resources []InstanceMinute, routes []RouteMinute, opts Options) Rep
 				continue
 			}
 			withoutPeak = append(withoutPeak, m.MemPeakMB)
-			withoutRise = append(withoutRise, m.RiseMB())
+			withoutRise = append(withoutRise, rises[k])
 			withoutCPU = append(withoutCPU, m.CPUPeakMillicores)
 		}
 		rr.HighMemoryShare = share(rr.HighMemoryMinutes, attributedHighMem)
@@ -304,6 +314,67 @@ func Analyze(resources []InstanceMinute, routes []RouteMinute, opts Options) Rep
 		rep.Routes = rep.Routes[:opts.MaxRoutes]
 	}
 	return rep
+}
+
+// memoryRises is how far each minute's memory climbed, and the rise that
+// counts as a peak in this window.
+//
+// A minute's own first sample can come after a request has raised memory: a
+// guest resumed for the request closes the slot it paused in, which belongs to
+// an earlier minute, and starts the next one with the memory already up
+// (amendment 9). So a minute starts from the lower of its first sample and
+// the last sample of the instance's previous minute.
+//
+// While memory is still up from a counted peak, the first sample alone is
+// the start: the climb of one peak over a minute boundary is one peak, and an
+// app that keeps its memory is not a new peak every minute. The peak is over
+// once memory has come down from its top by the counting rise.
+func memoryRises(res map[minuteKey]InstanceMinute, opts Options) (map[minuteKey]int, int) {
+	keys := make([]minuteKey, 0, len(res))
+	for k := range res {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b minuteKey) int {
+		return cmp.Or(cmp.Compare(a.instance, b.instance), cmp.Compare(a.minute, b.minute))
+	})
+	maxGap := int64(opts.BaselineMaxGap / time.Second)
+	follows := func(i int) bool {
+		return i > 0 && keys[i-1].instance == keys[i].instance && keys[i].minute-keys[i-1].minute <= maxGap
+	}
+	start := func(i int) int {
+		m := res[keys[i]]
+		if follows(i) {
+			return min(m.MemStartMB, res[keys[i-1]].MemEndMB)
+		}
+		return m.MemStartMB
+	}
+	maxRise := 0
+	for i, k := range keys {
+		maxRise = max(maxRise, res[k].MemPeakMB-start(i))
+	}
+	high := max(opts.MinRiseMB, int(math.Ceil(float64(maxRise)*opts.RiseFraction)))
+
+	rises := make(map[minuteKey]int, len(res))
+	raised, top := false, 0
+	for i, k := range keys {
+		m := res[k]
+		raised = raised && follows(i)
+		rise := m.RiseMB()
+		if !raised {
+			rise = max(m.MemPeakMB-start(i), 0)
+		}
+		rises[k] = rise
+		switch {
+		case raised:
+			top = max(top, m.MemPeakMB)
+		case rise >= high:
+			raised, top = true, m.MemPeakMB
+		}
+		if raised && top-m.MemEndMB >= high {
+			raised = false
+		}
+	}
+	return rises, high
 }
 
 // mergeMinute folds two rows of the same instance-minute (vmmd sends a

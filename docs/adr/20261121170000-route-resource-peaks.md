@@ -405,3 +405,57 @@ split creates a second app, which the Free plan's one-app limit cannot hold.
   the other paths kept, the split undone and the route's app deleted.
   Amendment 7's blocks (raw ports, service calls) are covered by unit tests
   and ship in the same or a later release.
+
+## Amendment 9 (2026-12-22): peaks that start before the first sample; undo waits for the size
+
+Two faults seen on production with an app whose `/report` route holds about
+600 MB for 20 seconds.
+
+### Where a minute's memory starts
+
+Four runs of the route counted as one peak, so no split was suggested. A
+quiet-paused guest closes the slot it paused in when a request resumes it.
+That slot's peak is from before the pause, so it belongs to an earlier
+minute, and the next slot's first sample can already have the request's
+memory in it. The minute then starts high and shows no rise.
+
+`Analyze` now starts a minute from the lower of its own first sample and the
+last sample of the same instance's previous minute, when that is at most 15
+minutes old (`RouteResourceSlotPeakAgeMax`, the longest pause a slot spans).
+A guest sends no slots while paused or idle, so its memory is where the last
+one left it. Nothing stored changes, so minutes already recorded are read the
+new way too.
+
+After a counted peak the earlier minute is not used again until memory has
+come down from its top by the counting rise. A climb over a minute boundary
+is one peak, and an app that keeps its memory is not a new peak every minute.
+An instance's first recorded minute has no earlier one, so a request that
+boots or restores an instance can still go uncounted. If a batch of minutes
+is lost while memory rises, the rise is counted in the next recorded minute.
+
+### Undo replaces the app's instances before the route moves back
+
+A resize applies to instances that start after it. Undo resized the app and
+removed the route rules within a second, so the route went to an instance
+still running at the split's smaller size and failed there.
+
+Undo now resizes the app, then checks its live instances. With none smaller
+than the size it gets back (draining ones take no new requests), it finishes
+in the request as before. Otherwise it records `route_splits.undo_requested_at`
+and queues the rolling refresh behind `POST /v1/apps/{slug}/restart?fresh=true`:
+schedd, the only writer of `instances`, boots replacements at the current size
+before it drains the old ones. The split worker removes the rules and deletes
+the route's app once no smaller instance is left, so the route's app serves
+the route until then. The worker asks for no second refresh while one is
+queued or running.
+
+The split stays in phase `done` with `undo_requested_at` in the response,
+instead of a new phase, because released SDKs refuse phases they do not know.
+A repeated undo returns the same split, and a new split of the app is refused
+with `route_split_in_flight` meanwhile. An undo not finished after 15 minutes
+(`RouteSplitUndoTimeout`, for example because replacements do not start) is
+dropped with a warning: the app has its earlier size, the route stays on its
+own app, and undo can be asked for again.
+
+A CPU split never resized the app, so its undo does not wait. Any other
+scale-up still applies only to instances started after it.

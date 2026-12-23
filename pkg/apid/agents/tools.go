@@ -305,7 +305,7 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.mcpAction
 	case listHostedApprovals, getHostedApproval, watchHostedApproval:
 		return h.hostedApprovalTool
-	case observeHealth, observeLogs, observeMetrics, observeTrace, observeIssues, observeDiff, observeDiagnosis, verifyRelease, planRollback, requestRollback:
+	case observeHealth, observeLogs, observeMetrics, observeTrace, observeIssues, observeIssue, observeDiff, observeDiagnosis, verifyRelease, planRollback, requestRollback:
 		return h.observe
 	case pgList, pgSchema, pgQuery, pgExport, pgInsights, pgHealth, pgPlan, pgRequest:
 		return h.postgres

@@ -10,6 +10,9 @@ poyrazK/faas is owned by a user account, and on 2026-10-20 the owner chose
 to keep it that way. Until a queue is on, the deploy pipeline uses the
 fallback: a deploy does not start while the commit's post-merge light run
 has failed, and the post-deploy watch rolls back when that run fails later.
+Since 2026-12-23 that fallback is inactive: ci-light no longer runs on pushes to `main` (ADR-20261029121500, amendment 2).
+`release-units.yml` still tests a merged tree no pull request run saw, without
+PostgreSQL tests.
 
 Everything else is in place: `ci-light.yml` runs on `merge_group` under the
 six required check names, with the merge group's parent as its diff base

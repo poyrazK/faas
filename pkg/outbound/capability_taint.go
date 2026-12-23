@@ -16,14 +16,17 @@ import (
 // would otherwise refuse the very call that taints. An error withholds the
 // result.
 func (g *CapabilityGateway) taint(ctx context.Context, cr capabilityRun, tool string, args json.RawMessage) error {
-	if cr.caps.Taint != "" || !agenttools.Taints(tool, args) {
+	if cr.caps.Taint != "" || !agenttools.Taints(cr.caps.Policy, tool, args) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)
 	defer cancel()
 	first, err := g.Store.MarkTainted(ctx, cr.run, tool)
-	if err == nil && first && g.Metrics != nil {
-		g.Metrics.tainted.Inc()
+	if err == nil && first {
+		if g.Metrics != nil {
+			g.Metrics.tainted.Inc()
+		}
+		g.note(ctx, cr.run, api.AgentRunEventTainted, runEvent{Tool: tool})
 	}
 	return err
 }

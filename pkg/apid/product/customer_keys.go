@@ -202,6 +202,16 @@ func (s *Service) CustomerKeyList(w http.ResponseWriter, r *http.Request, acct s
 		customerError(w, err)
 		return
 	}
+	if !c.id.Access.Permissions.ViewBilling {
+		// keys:manage alone does not show what the workspace is charged.
+		for i := range keys {
+			if keys[i].Usage != nil {
+				u := *keys[i].Usage
+				u.AmountMillicents = nil
+				keys[i].Usage = &u
+			}
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpkit.WriteJSON(w, http.StatusOK, api.ProductCustomerKeyList{Keys: keys, ObservedAt: now})
 }

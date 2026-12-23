@@ -1,8 +1,8 @@
 # Native profiling CI gate
 
-`.github/workflows/profiling-native.yml` runs on relevant main-branch changes,
+`.github/workflows/profiling-native.yml` runs on
 manual dispatch, or as a reusable workflow called after the native candidate stack
-is installed. It has no PR trigger. Fork code must not run on this privileged
+is installed. It has no PR or push trigger. Fork code must not run on this privileged
 acceptance environment.
 
 ## Host and GitHub setup

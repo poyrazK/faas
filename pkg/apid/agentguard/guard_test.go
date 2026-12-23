@@ -36,7 +36,8 @@ func TestResolve(t *testing.T) {
 		{"held at ceilings", api.PlanHobby, state.AgentConnectionLimits{Sandboxes: intp(500), WritesPerMinute: intp(5000)}, 22, 2, 300},
 		{"run never above the connection", api.PlanPro, state.AgentConnectionLimits{Sandboxes: intp(1)}, 1, 1, 120},
 		{"zero sandboxes allowed", api.PlanPro, state.AgentConnectionLimits{Sandboxes: intp(0)}, 0, 0, 120},
-		{"free has none", api.PlanFree, state.AgentConnectionLimits{}, 0, 0, 20},
+		// ADR-20261222150000: Free holds one session.
+		{"free defaults", api.PlanFree, state.AgentConnectionLimits{}, 1, 1, 20},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

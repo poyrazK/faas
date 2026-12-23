@@ -1143,12 +1143,12 @@ func hasUnsupportedS3Semantics(r *http.Request) bool {
 		return true
 	}
 	for name := range r.Header {
-		if unsupportedS3SemanticName(name) && !supportedCopyHeader(r, name) && !supportedEncryptionHeader(r, name) && !supportedWriteProtectionHeader(r, name) && !supportedMultipartChecksumHeader(r, name) && !privateCannedACL(r, name, r.Header.Values(name)) {
+		if unsupportedS3SemanticName(name) && !supportedCopyHeader(r, name) && !supportedEncryptionHeader(r, name) && !supportedWriteProtectionHeader(r, name) && !supportedMultipartChecksumHeader(r, name) && !privateCannedACL(r, name, r.Header.Values(name)) && !standardStorageClass(r, name, r.Header.Values(name)) {
 			return true
 		}
 	}
 	for name, values := range r.URL.Query() {
-		if unsupportedS3SemanticName(name) && !privateCannedACL(r, name, values) {
+		if unsupportedS3SemanticName(name) && !privateCannedACL(r, name, values) && !standardStorageClass(r, name, values) {
 			return true
 		}
 	}
@@ -1164,6 +1164,15 @@ func privateCannedACL(r *http.Request, name string, values []string) bool {
 		return false
 	}
 	return values[0] == "private" || values[0] == "bucket-owner-full-control"
+}
+
+// standardStorageClass reports an x-amz-storage-class on a write that names the
+// default class, which every Gregale object already has. Backup tools and
+// upload libraries send it, so it is accepted and ignored; any other class
+// still answers NotImplemented.
+func standardStorageClass(r *http.Request, name string, values []string) bool {
+	return strings.EqualFold(name, "x-amz-storage-class") && (r.Method == http.MethodPut || r.Method == http.MethodPost) &&
+		len(values) == 1 && values[0] == "STANDARD"
 }
 
 func unsupportedS3SemanticName(name string) bool {

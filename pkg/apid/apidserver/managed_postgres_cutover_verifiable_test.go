@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -16,17 +15,17 @@ import (
 // every database switch retried verification for 30 minutes. A switch is now
 // refused up front unless one of the two can verify what the sink seals.
 func TestCutoverCredentialsAreVerifiableOnlyWithTheSealingIdentityOrSecretd(t *testing.T) {
-	sealing, err := age.GenerateX25519Identity()
+	sealing, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
 		name     string
-		held     *age.X25519Identity
+		held     *agekey.Identity
 		verifier bool
 		want     bool
 	}{
@@ -36,12 +35,12 @@ func TestCutoverCredentialsAreVerifiableOnlyWithTheSealingIdentityOrSecretd(t *t
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sink, err := apidserver.NewAppSecretCredentialSink(state.NewMemStore(),
-				func() *age.X25519Recipient { return sealing.Recipient() }, func() []byte { return []byte("test-key") })
+				func() *agekey.Recipient { return sealing.Recipient() }, func() []byte { return []byte("test-key") })
 			if err != nil {
 				t.Fatal(err)
 			}
 			held := c.held
-			*sink.Identities() = func() []*age.X25519Identity { return []*age.X25519Identity{held} }
+			*sink.Identities() = func() []*agekey.Identity { return []*agekey.Identity{held} }
 			if c.verifier {
 				*sink.CutoverProbe() = func(context.Context, managedpostgres.Cutover, managedpostgres.CutoverCredential, managedpostgres.Database) error {
 					return nil

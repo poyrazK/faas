@@ -69,8 +69,11 @@ type RouteSplit struct {
 	Phase              string
 	Warning            string
 	Error              string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// UndoRequestedAt is set while an undo of a done split waits for the
+	// app's instances to be replaced at the size it gets back (amendment 9).
+	UndoRequestedAt time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 	// leaseUntil is the worker claim as the store recorded it, so a pass
 	// releases only its own claim.
 	leaseUntil time.Time
@@ -92,6 +95,11 @@ func (c RouteSplitCursor) before(split RouteSplit) bool {
 // InFlight reports whether the worker still moves the split.
 func (s RouteSplit) InFlight() bool {
 	return s.Phase == RouteSplitCreating || s.Phase == RouteSplitDeploying || s.Phase == RouteSplitRuleLive
+}
+
+// Undoing reports whether an undo of the finished split is under way.
+func (s RouteSplit) Undoing() bool {
+	return s.Phase == RouteSplitDone && !s.UndoRequestedAt.IsZero()
 }
 
 // RouteSplitSeed names the split whose target deployment is seeded from the
@@ -116,8 +124,9 @@ type RouteSplitStore interface {
 	RouteSplit(ctx context.Context, accountID, id string) (RouteSplit, error)
 	// RouteSplitsForApp lists an app's splits, newest first.
 	RouteSplitsForApp(ctx context.Context, accountID, sourceAppID string, limit int) ([]RouteSplit, error)
-	// InFlightRouteSplits lists splits the worker still moves, oldest
-	// update first, after the cursor (the zero cursor starts at the first).
+	// InFlightRouteSplits lists splits the worker still moves (in flight,
+	// or done with an undo under way), oldest update first, after the
+	// cursor (the zero cursor starts at the first).
 	InFlightRouteSplits(ctx context.Context, after RouteSplitCursor, limit int) ([]RouteSplit, error)
 	// AdvanceRouteSplit writes the split's mutable fields when its phase is
 	// still fromPhase. ErrConflict when it moved.
@@ -265,7 +274,7 @@ func (m *MemStore) InFlightRouteSplits(_ context.Context, after RouteSplitCursor
 	defer m.mu.Unlock()
 	out := []RouteSplit{}
 	for _, split := range m.routeSplits {
-		if split.InFlight() && after.before(split) {
+		if (split.InFlight() || split.Undoing()) && after.before(split) {
 			out = append(out, cloneRouteSplit(split))
 		}
 	}
@@ -305,6 +314,7 @@ func (m *MemStore) AdvanceRouteSplit(_ context.Context, split RouteSplit, fromPh
 		current.EdgeRuleIDs = []string{}
 	}
 	current.Phase, current.Warning, current.Error = split.Phase, split.Warning, split.Error
+	current.UndoRequestedAt = split.UndoRequestedAt
 	current.UpdatedAt = time.Now().UTC()
 	m.routeSplits[current.ID] = current
 	return cloneRouteSplit(current), nil
@@ -557,6 +567,7 @@ func (s *PgStore) AdvanceRouteSplit(ctx context.Context, split RouteSplit, fromP
 		ID: mustPgUUID(split.ID), AccountID: mustPgUUID(split.AccountID), FromPhase: fromPhase, TargetSlug: split.TargetSlug,
 		TargetAppID: routeSplitPgUUID(split.TargetAppID), TargetDeploymentID: routeSplitPgUUID(split.TargetDeploymentID),
 		MainResized: split.MainResized, EdgeRuleIds: rules, Phase: split.Phase, Warning: split.Warning, Error: split.Error,
+		UndoRequestedAt: pgtype.Timestamptz{Time: split.UndoRequestedAt, Valid: !split.UndoRequestedAt.IsZero()},
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, readErr := s.RouteSplit(ctx, split.AccountID, split.ID); readErr != nil {
@@ -769,7 +780,8 @@ func routeSplitFromRow(row sqlc.RouteSplit) RouteSplit {
 		Kind: row.Kind, Route: row.Route, Method: row.Method, PathGlob: row.PathGlob,
 		RouteRAMMB: int(row.RouteRamMb), MainRAMMB: int(row.MainRamMb), PreviousRAMMB: int(row.PreviousRamMb),
 		MainResized: row.MainResized, EdgeRuleIDs: rules, Phase: row.Phase, Warning: row.Warning, Error: row.Error,
-		CreatedAt: timestamptzToTime(row.CreatedAt), UpdatedAt: timestamptzToTime(row.UpdatedAt),
+		UndoRequestedAt: timestamptzToTime(row.UndoRequestedAt),
+		CreatedAt:       timestamptzToTime(row.CreatedAt), UpdatedAt: timestamptzToTime(row.UpdatedAt),
 		leaseUntil: timestamptzToTime(row.LeaseUntil),
 	}
 }

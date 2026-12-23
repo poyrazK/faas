@@ -170,5 +170,5 @@ func artifactBundleTooLarge(limit, observed int) *api.Problem {
 		api.CodeExecutionPayloadTooLarge,
 		"Execution payload too large",
 		fmt.Sprintf("artifact inputs expand the files bundle to %d bytes; the plan limit is %d bytes", observed, limit),
-	).WithLimit(int64(limit), int64(observed)).WithDocs("https://gregale.dev/docs/executions#artifact-handoff")
+	).WithLimit(int64(limit), int64(observed)).WithDocs("https://gregale.dev/docs/executions#pass-artifacts-between-runs")
 }

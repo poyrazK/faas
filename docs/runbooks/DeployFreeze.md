@@ -64,7 +64,9 @@ The checks:
 
 - **freeze:** no open `deploy-freeze` issue.
 - **newest:** no newer release-units push run is about to deploy.
-- **main:** the commit's post-merge ci-light run has not failed.
+- **main:** the commit's post-merge ci-light run has not failed. Inactive since
+  2026-12-23: ci-light no longer runs on pushes to `main` (ADR-20261029121500, amendment 2),
+  so this check and the watch's light-run signal always pass.
 - **idle:**
   - no run of cd-platform, cd-compute, cd-controlplane, cd-edge-units or
     cd-edge-node is queued or running;

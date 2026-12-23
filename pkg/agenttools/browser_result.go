@@ -114,7 +114,13 @@ type browserSnapshot struct {
 	// size, or not kept for being over the size cap.
 	ScreenshotClipped  bool `json:"screenshot_clipped"`
 	ScreenshotTooLarge bool `json:"screenshot_too_large"`
+	// ScreenshotWithheld: card details on the page could not be covered, so
+	// no screenshot was taken (ADR-20261128180713 §4).
+	ScreenshotWithheld bool `json:"screenshot_withheld"`
 }
+
+// BrowserScreenshotWithheld is why a screenshot was withheld.
+const BrowserScreenshotWithheld = "card details on the page could not be covered, so no screenshot was taken; try again once the page has settled"
 
 // BrowserDialogNotice is what the model reads when its tab has a dialog
 // open (ADR-20261206152828 §4).
@@ -147,6 +153,9 @@ func BrowserEnd(end ActionEnd) BrowserResult {
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
 		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
 		result.Dialogs, result.ScreenshotClipped = snap.Dialogs, snap.ScreenshotClipped
+		if snap.ScreenshotWithheld {
+			result.ScreenshotError = BrowserScreenshotWithheld
+		}
 		if len(snap.Challenge) > 0 && string(snap.Challenge) != "null" {
 			result.Challenge, result.Notice = snap.Challenge, BrowserChallengeNotice
 		}

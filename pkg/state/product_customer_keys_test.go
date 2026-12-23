@@ -2,6 +2,7 @@
 package state
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -18,6 +19,101 @@ type productKeyTestStore interface {
 }
 
 func TestProductCustomerKeysMemory(t *testing.T) { productCustomerKeysContract(t, NewMemStore()) }
+
+func TestProductCustomerKeyUsageMemory(t *testing.T) {
+	s := NewMemStore()
+	productCustomerKeyUsageContract(t, s, func(op Operation) { s.mu.Lock(); defer s.mu.Unlock(); s.settleProductOperationLocked(op) })
+}
+
+// ADR-20261216185411 amendment 2: a key list totals each key's month as the
+// billing review counts it. Every start counts; units and charge only for a
+// verified success that was not waived; the keys' amounts and the session
+// runs' add up to the month's review.
+func productCustomerKeyUsageContract(t *testing.T, s productKeyTestStore, settle func(Operation)) {
+	t.Helper()
+	ctx := t.Context()
+	f := newProductPlanFixture(ctx, t, s)
+	feature := f.spec.Features["export"]
+	feature.Usage = &api.ProductUsageMeter{Unit: "row", ResultField: "rows"}
+	f.spec.Features["export"] = feature
+	f.spec.Plans["starter"] = api.ProductPlan{Label: "Starter", Features: map[string]api.ProductFeatureGrant{"export": {MonthlyStarts: 1, UnitPriceMillicents: 25000, UsagePriceMillicents: 10, MonthlyUnits: 500}}}
+	f.spec.Plans["pro"] = api.ProductPlan{Label: "Pro", Features: map[string]api.ProductFeatureGrant{"export": {MonthlyStarts: 10, UnitPriceMillicents: 10000, UsagePriceMillicents: 10, MonthlyUnits: 500}}}
+	if _, err := s.PutProductCatalog(ctx, f.scope.AccountID, f.scope.AppID, f.spec); err != nil {
+		t.Fatal(err)
+	}
+	// The customer moves to the metered revision, on Pro.
+	f.customer.Plan, f.customer.Revision = "pro", ""
+	if _, err := s.SetProductCustomer(ctx, f.scope.AccountID, f.scope.AppID, f.customer); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().UTC().Truncate(time.Second)
+	busy, _ := productKeyRecord(t, f, created, nil)
+	quiet, _ := productKeyRecord(t, f, created, nil)
+	idle, _ := productKeyRecord(t, f, created, nil)
+	for _, k := range []ProductCustomerKeyRecord{busy, quiet, idle} {
+		if _, err := s.CreateProductCustomerKey(ctx, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admit := func(key string) Operation {
+		t.Helper()
+		a := f.admission
+		a.IdempotencyKey, a.ProductCustomerKeyID, a.ProductMaxUnits = uuid.NewString(), key, 50
+		op, _, err := s.AdmitOperation(ctx, a)
+		if err != nil || op.ProductControl == nil {
+			t.Fatalf("admit: %+v %v", op.ProductControl, err)
+		}
+		return op
+	}
+	finish := func(op Operation, state api.OperationState, result string) {
+		op.State, op.UpdatedAt, op.Result = state, time.Now().UTC(), json.RawMessage(result)
+		settle(op)
+	}
+	first := admit(busy.Key.ID)
+	billing := ProductBillingScope{AccountID: f.scope.AccountID, AppID: f.scope.AppID, TenantID: f.scope.TenantID, Period: first.ProductControl.Period}
+	finish(first, api.OperationSucceeded, `{"rows":50}`)
+	finish(admit(busy.Key.ID), api.OperationFailed, `{"rows":50}`)
+	waived := admit(busy.Key.ID)
+	if _, err := s.WaiveProductReceipt(ctx, billing, waived.ID, "pilot write-off"); err != nil {
+		t.Fatal(err)
+	}
+	finish(waived, api.OperationSucceeded, `{"rows":40}`)
+	admit(busy.Key.ID) // still running
+	finish(admit(quiet.Key.ID), api.OperationSucceeded, `{"rows":20}`)
+	finish(admit(""), api.OperationSucceeded, `{"rows":10}`)
+
+	keys, err := s.ListProductCustomerKeys(ctx, f.scope.AccountID, f.scope.AppID, f.scope.TenantID, first.ProductControl.AdmittedAt)
+	if err != nil || len(keys) != 3 {
+		t.Fatalf("list: %d %v", len(keys), err)
+	}
+	type totals struct{ starts, succeeded, units, amount int64 }
+	want := map[string]totals{busy.Key.ID: {4, 1, 50, 10500}, quiet.Key.ID: {1, 1, 20, 10200}, idle.Key.ID: {}}
+	var keyed int64
+	for _, k := range keys {
+		u := k.Usage
+		if u == nil || u.AmountMillicents == nil || u.Period != billing.Period {
+			t.Fatalf("key %s usage = %+v", k.ID, u)
+		}
+		if got := (totals{u.Starts, u.Succeeded, u.Units, *u.AmountMillicents}); got != want[k.ID] {
+			t.Fatalf("key %s usage = %+v; want %+v", k.ID, got, want[k.ID])
+		}
+		keyed += *u.AmountMillicents
+	}
+	review, err := s.ReviewProductBilling(ctx, billing)
+	if err != nil || review.Starts != 6 || review.AmountMillicents != keyed+10100 {
+		t.Fatalf("keys bill %d, the session run 10100; review = %+v %v", keyed, review, err)
+	}
+	// Another month starts from zero.
+	next, err := s.ListProductCustomerKeys(ctx, f.scope.AccountID, f.scope.AppID, f.scope.TenantID, first.ProductControl.AdmittedAt.AddDate(0, 2, 0))
+	if err != nil || len(next) != 3 {
+		t.Fatalf("list: %d %v", len(next), err)
+	}
+	for _, k := range next {
+		if u := k.Usage; u == nil || u.Starts != 0 || u.AmountMillicents == nil || *u.AmountMillicents != 0 || u.Period == billing.Period {
+			t.Fatalf("key %s next month = %+v", k.ID, u)
+		}
+	}
+}
 
 func productKeyRecord(t *testing.T, f productPlanFixture, now time.Time, mutate func(*api.ProductCustomerKey)) (ProductCustomerKeyRecord, string) {
 	t.Helper()
@@ -142,6 +238,23 @@ func productCustomerKeysContract(t *testing.T, s productKeyTestStore) {
 		}
 		if _, err = admit(other.Key.ID); !errors.Is(err, ErrProductAccess) {
 			t.Fatalf("revoked key admitted: %v", err)
+		}
+		// A list totals each key's month: the capped key's one start, the
+		// session start on no key, and zeros for a key that started nothing.
+		// The month is the admitted run's own, so a month turning mid-test
+		// changes nothing.
+		listed, err := s.ListProductCustomerKeys(ctx, f.scope.AccountID, f.scope.AppID, f.scope.TenantID, op.ProductControl.AdmittedAt)
+		if err != nil || len(listed) != 2 {
+			t.Fatalf("list: %d %v", len(listed), err)
+		}
+		for _, k := range listed {
+			want := api.ProductCustomerKeyUsage{Period: op.ProductControl.Period}
+			if k.ID == rec.Key.ID {
+				want.Starts = 1
+			}
+			if u := k.Usage; u == nil || u.AmountMillicents == nil || *u.AmountMillicents != 0 || u.Period != want.Period || u.Starts != want.Starts || u.Succeeded != 0 || u.Units != 0 {
+				t.Fatalf("key %s usage = %+v; want %+v", k.ID, k.Usage, want)
+			}
 		}
 	})
 	t.Run("expiry reminder", func(t *testing.T) {

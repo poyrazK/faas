@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 )
 
 // Human-only projection: retain no log excerpts, input, or deployment payload.
@@ -15,6 +16,9 @@ type inspectFailureOverview struct {
 	Candidate    bool
 	Cause        string
 	Recovery     string
+	// Error is the failure's own text when Cause is only the catalog's copy
+	// for its code: it holds the status or exit code that copy cannot know.
+	Error string
 	// CrashedSince is set when the release's process crashed: its output is
 	// in the runtime logs from this time, not in the deployment log.
 	CrashedSince string
@@ -38,6 +42,9 @@ func inspectPersistedFailure(deployment, candidate *api.DeploymentResponse) *ins
 		recovery = ""
 	}
 	overview := &inspectFailureOverview{DeploymentID: failed.ID, Candidate: isCandidate, Cause: cause, Recovery: recovery}
+	if whycopy.IsGeneral(failed.ErrorCode, failed.ErrorWhy) {
+		overview.Error = firstInspectFailureText(failed.Error)
+	}
 	if failed.ErrorCode == api.CodeAppStartupCrash {
 		overview.CrashedSince = "30m"
 		if created, err := time.Parse(time.RFC3339Nano, failed.CreatedAt); err == nil {
@@ -83,6 +90,9 @@ func renderInspectFailureOverview(w io.Writer, failure *inspectFailureOverview) 
 	_, _ = fmt.Fprintf(w, "  %s: %s\n", label, compactInspectFailureText(failure.DeploymentID))
 	if failure.Cause != "" {
 		_, _ = fmt.Fprintf(w, "  Persisted cause: %s\n", failure.Cause)
+	}
+	if failure.Error != "" {
+		_, _ = fmt.Fprintf(w, "  Error: %s\n", failure.Error)
 	}
 	if failure.Recovery != "" {
 		_, _ = fmt.Fprintf(w, "  Recovery: %s\n", failure.Recovery)

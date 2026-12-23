@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"strings"
@@ -153,6 +154,9 @@ type Integration struct {
 	DailyAITokenLimit *int64
 	// BindingDailyAITokenLimits are per-app UTC-day token limits (ADR-990).
 	BindingDailyAITokenLimits map[string]*int64
+	// BindingContexts are the contexts customer bindings inject into their
+	// app's calls (ADR-20261218233807 §3).
+	BindingContexts map[string]BindingContext
 	// DailyAICostLimit and MonthlyAICostLimit are millicent spend guards
 	// priced from AIPrices, the price list current at resolution (ADR-990).
 	DailyAICostLimit   *int64
@@ -603,6 +607,7 @@ func NewStaticResolver(items []Integration) (*StaticResolver, error) {
 		copyItem.DailyRequestLimit = copyInt64Pointer(item.DailyRequestLimit)
 		copyItem.DailyAITokenLimit = copyInt64Pointer(item.DailyAITokenLimit)
 		copyItem.BindingDailyAITokenLimits = copyInt64PointerMap(item.BindingDailyAITokenLimits)
+		copyItem.BindingContexts = maps.Clone(item.BindingContexts)
 		copyItem.DailyAICostLimit = copyInt64Pointer(item.DailyAICostLimit)
 		copyItem.MonthlyAICostLimit = copyInt64Pointer(item.MonthlyAICostLimit)
 		copyItem.AIPrices = append([]AIPrice(nil), item.AIPrices...)
@@ -638,6 +643,7 @@ func (r *StaticResolver) Integration(ctx context.Context, id string) (Integratio
 	i.DailyRequestLimit = copyInt64Pointer(i.DailyRequestLimit)
 	i.DailyAITokenLimit = copyInt64Pointer(i.DailyAITokenLimit)
 	i.BindingDailyAITokenLimits = copyInt64PointerMap(i.BindingDailyAITokenLimits)
+	i.BindingContexts = maps.Clone(i.BindingContexts)
 	i.DailyAICostLimit = copyInt64Pointer(i.DailyAICostLimit)
 	i.MonthlyAICostLimit = copyInt64Pointer(i.MonthlyAICostLimit)
 	i.AIPrices = append([]AIPrice(nil), i.AIPrices...)

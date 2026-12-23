@@ -1,6 +1,6 @@
 package main
 
-// adr: 20261031193635 — environment branches are in beta for paid plans.
+// adr: 20261031193635 — environment branches are in beta.
 // apid decides who may branch (the environment-branches capability flag and
 // environment_branches_enabled); the CLI shows `environment branch` unless
 // the account's capability view hides it, like any other capability.

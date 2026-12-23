@@ -47,11 +47,11 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/caddyserver/certmagic"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/miekg/dns"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/proto"
@@ -516,6 +516,9 @@ type synthAdapter struct {
 	// requestObserver records each delivered invocation in request metrics
 	// and telemetry (invocation_telemetry.go); nil records nothing.
 	requestObserver *invocationRequestObserver
+	// tenantFeatures returns the plan features header of an account's
+	// customer (ADR-20261221215854 §6), or "".
+	tenantFeatures func(ctx context.Context, accountID, tenantID string) string
 	// answerWriters bounds the background writes that record which
 	// deployment answered an event delivery; nil records inline. answers
 	// tracks them so shutdown can wait for them (waitExecutionAnswers);
@@ -1098,6 +1101,9 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	identity := target.PlatformIdentity("", inv.ID)
 	identity.AppID = inv.AppID
 	identity.PlatformTenantID = inv.PlatformTenantID
+	if a.tenantFeatures != nil {
+		identity.PlatformTenantFeatures = a.tenantFeatures(ctx, inv.AccountID, inv.PlatformTenantID)
+	}
 	flagContextValues := req.Header.Values(api.FlagContextHeader)
 	identity.ApplyGuestHeaders(req.Header)
 	// PlatformIdentity clears reserved guest headers. Reattach only a canonical
@@ -1322,6 +1328,9 @@ type runDeps struct {
 	// tenantUpgradeLinks adds tenants' plan page links to budget refusals
 	// (ADR-20261219084814 §5).
 	tenantUpgradeLinks gateway.TenantUpgradeLinker
+	// tenantFeatures caches feature routes and customers' plan features
+	// (ADR-20261221215854).
+	tenantFeatures *gateway.TenantFeatures
 	// credentialLinks adds apid's credentials page to missing-credential
 	// refusals (ADR-20261206150000).
 	credentialLinks gateway.ConsumerCredentialLinker
@@ -1532,7 +1541,7 @@ type runDeps struct {
 	// edgeIdentities open app basic-auth credentials and log drain
 	// headers: the edge seal-domain identity first once staged, then the
 	// fleet and host identities (ADR 20261022111812).
-	edgeIdentities []*age.X25519Identity
+	edgeIdentities []*agekey.Identity
 	// audit is the *pkg/audit.Auditor that emits the auth.mfa_gate_hit
 	// / auth.session.stolen rows. nil in tests.
 	audit *audit.Auditor
@@ -2162,7 +2171,9 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// longer dial the legacy single schedd.
 	var synth *synthAdapter
 	deps.invocationObserver = &invocationRequestObserver{}
+	deps.tenantFeatures = gateway.NewTenantFeatures(tenantFeatureStore{store: pgStore}, log)
 	synth = &synthAdapter{
+		tenantFeatures:  deps.invocationTenantFeatures,
 		backend:         backend,
 		store:           pgStore,
 		log:             log,
@@ -2772,7 +2783,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		return err
 	}
 	sealdomain.RegisterLoaded(gatewayOps.Registry(), sealdomain.Edge, len(edgeDomainIdentities) > 0)
-	var legacyIdentities []*age.X25519Identity
+	var legacyIdentities []*agekey.Identity
 	if deps.hostKeyDir != "" {
 		if identities, loadErr := secretbox.LoadFleetAndHostKeys(deps.hostKeyDir); loadErr != nil {
 			log.Warn("gatewayd-internal: LoadHostKeys (rotation overlap) failed; edge credentials sealed to the fleet key will not open until next boot",
@@ -2784,7 +2795,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	deps.edgeIdentities = edgeReaders(edgeDomainIdentities, legacyIdentities)
 	if len(deps.edgeIdentities) > 0 {
 		identities := deps.edgeIdentities
-		deps.publicAuthUnsealer = newPublicAuthUnsealer(func() []*age.X25519Identity { return identities })
+		deps.publicAuthUnsealer = newPublicAuthUnsealer(func() []*agekey.Identity { return identities })
 		if deps.edgeRulesMatcher != nil {
 			deps.edgeRulesMatcher.headerSecretOpener = newEdgeRuleHeaderSecretOpener(identities)
 		}
@@ -3357,6 +3368,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.tenantUpgradeLinks != nil {
 		handler.WithTenantUpgradeLinks(deps.tenantUpgradeLinks)
+	}
+	if deps.tenantFeatures != nil {
+		handler.WithTenantFeatures(deps.tenantFeatures)
 	}
 	if deps.upgradeLinks != nil {
 		handler.WithUpgradeLinks(deps.upgradeLinks)

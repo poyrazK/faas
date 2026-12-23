@@ -439,6 +439,14 @@ applied, but pattern matching cannot catch everything: keep secrets and personal
 data out of exception messages and log lines. Slack messages and tracker tickets contain IDs
 and counts only unless you add text yourself.
 
+## Investigate with an agent
+
+An agent connected through the [Gregale MCP server](mcp.md#investigate-an-issue)
+can list your issues and read one in full: the latest stack trace, crash logs,
+the first release that recorded it and the release before. Connect it with
+"Diagnose and recover" and allow diagnostics for the app. It gets read-only
+access to issues, and no customer IDs.
+
 ## Next steps
 
 - [Report exceptions](issues-report-exceptions.md), [source maps](issues-source-maps.md),

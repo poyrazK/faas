@@ -82,6 +82,9 @@ func cmdResumeUnfinished() (code int) {
 	if !interactive {
 		for i, label := range labels {
 			_, _ = fmt.Fprintf(osStdout, "%s\n    %s\n", label, terminalSafe(list.Items[i].Command))
+			if page := list.Items[i].Next.URL; page != "" {
+				_, _ = fmt.Fprintf(osStdout, "    %s\n", terminalSafe(page))
+			}
 		}
 		if list.Truncated {
 			_, _ = fmt.Fprintln(osStdout, "More unfinished work exists than is listed.")
@@ -94,6 +97,9 @@ func cmdResumeUnfinished() (code int) {
 		return startInputExit(err)
 	}
 	chosen := list.Items[index]
+	if chosen.Next.URL != "" {
+		_, _ = fmt.Fprintf(osStdout, "\n%s: %s\n", terminalSafe(chosen.Next.Label), terminalSafe(chosen.Next.URL))
+	}
 	if !chosen.Run {
 		_, _ = fmt.Fprintf(osStdout, "\nNext: %s\n", terminalSafe(chosen.Command))
 		return 0
@@ -144,9 +150,33 @@ func serverResumeItem(item api.UnfinishedItem) resumeItem {
 			out.Command, out.Run = "gregale deployment "+id+" --app "+app, true
 		}
 	default:
-		out.Command = "gregale resume --json"
+		if args := waitingResumeArgs(item); args != nil {
+			out.Command, out.Run = "gregale "+shellArgs(args), true
+		} else {
+			out.Command = "gregale resume --json"
+		}
 	}
 	return out
+}
+
+// waitingResumeArgs reads the approval, promotion or schedule an item of
+// amendment 1 names. Approving happens on the page in Next.URL, never here.
+func waitingResumeArgs(item api.UnfinishedItem) []string {
+	switch item.Kind {
+	case api.UnfinishedKindReleaseApproval:
+		if api.ValidAppSlug(item.App) && item.DeploymentID != "" {
+			return []string{"release", "approval", "status", item.DeploymentID, "--app", item.App}
+		}
+	case api.UnfinishedKindEnvironmentPromotion:
+		if item.Project != "" && item.ID != "" && api.ValidProjectEnvironmentSlug(item.Environment) {
+			return []string{"environment", "status", item.Project, item.ID, "--to", item.Environment}
+		}
+	case api.UnfinishedKindAgentApproval:
+		return []string{"mcp", "connection", "status"}
+	case api.UnfinishedKindScheduledRelease:
+		return []string{"release", "schedule", "list"}
+	}
+	return nil
 }
 
 // resumeArgs rebuilds the command for run() from the item, never by
@@ -165,6 +195,9 @@ func resumeArgs(item resumeItem) []string {
 		}
 		return args
 	default:
+		if args := waitingResumeArgs(item.UnfinishedItem); args != nil {
+			return args
+		}
 		return []string{"deployment", item.DeploymentID, "--app", item.App}
 	}
 }
