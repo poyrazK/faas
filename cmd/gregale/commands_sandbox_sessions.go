@@ -435,7 +435,7 @@ func cmdSandboxSessionGet(args []string) int {
 // estimate (ADR-20261214155209 §1).
 func cmdSandboxSessionUsage(args []string) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return cmdSandboxUsageReport(args)
+		return cmdSandboxSessionUsageReport(args)
 	}
 	client, err := authedClient()
 	if err != nil {

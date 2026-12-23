@@ -39,7 +39,7 @@ func TestIdentityNeedsItsOwnScope(t *testing.T) {
 		"sandbox key":         {pro(), writer, `"identity":"ci-runner"`, false, http.StatusForbidden},
 		"deploy key":          {pro(), identityKey(api.ScopeDeployWrite), `"identity":"ci-runner"`, false, http.StatusForbidden},
 		"project key":         {pro(), &state.APIKey{ID: sandboxCLIAccountKeyID, ProjectLimited: true, Scopes: both.Scopes}, `"identity":"ci-runner"`, false, http.StatusForbidden},
-		"bad name":            {pro(), both, `"identity":"ci:admin"`, false, http.StatusUnprocessableEntity},
+		"bad name":            {pro(), both, `"identity":"ci:admin"`, false, http.StatusBadRequest},
 		"switched off":        {pro(), both, `"identity":"ci-runner"`, true, http.StatusUnprocessableEntity},
 		"no identity, no ask": {pro(), writer, `"labels":{}`, true, http.StatusCreated},
 	} {

@@ -70,6 +70,7 @@ func (s *sandboxCLITestStore) ListDeploymentLogs(_ context.Context, id string, b
 func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	m := &Manager{live: make(map[string]*Instance)}
 	lease := m.beginProcessAttempt(Lease{Instance: "instance", AccountID: "account", Slot: 1, sandboxCLI: newSandboxCLIIdentity("sandbox")})
+	lease.sandboxCLI.requests.SetBurst(1000) // more calls than one burst; the limit has its own test.
 	v := &JailerVMM{}
 	store := &sandboxCLITestStore{}
 	if err := m.RegisterSandboxCLIReceiver(t.Context(), v, "node", store, store); err != nil {

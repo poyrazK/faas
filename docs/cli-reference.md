@@ -13053,20 +13053,21 @@ Compares status, tokens, cost, latency and output across integrations or models,
 
 Judge a route target against its first target on captured calls
 
-`gregale ai evaluate [--position <N>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--sample <N>] [--max-loss-rate <N>] [--canary-percent <N>] [--no-wait] [--timeout <duration>] [list|show] <route-id|evaluation-id>`
+`gregale ai evaluate [--position <N>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--sample <N>] [--max-loss-rate <N>] [--canary-percent <N>] [--every <duration>] [--no-wait] [--timeout <duration>] [list|show|schedules|unschedule] <route-id|evaluation-id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--position <N>` | the route target (2 to 5) to evaluate |  |
 | `--judge <INTEGRATION>` | the AI integration whose model judges the answers |  |
 | `--judge-model <MODEL>` | the judge model |  |
-| `--sample <N>` | captured calls to replay, 1 to 50 (default 20) |  |
+| `--sample <N>` | captured calls to replay, 1 to 200 (default 20) |  |
 | `--max-loss-rate <N>` | pass when losses and errors are at most this percent of the sample (default 20) |  |
 | `--canary-percent <N>` | start a canary with this share of calls when the evaluation passes |  |
+| `--every <duration>` | repeat the evaluation this often on newly captured calls, 6h to 168h |  |
 | `--no-wait` | print the evaluation without waiting for its verdict |  |
 | `--timeout <duration>` | how long to wait for the verdict (default 30m) |  |
 
-Optionally starts a canary when the target passes; also lists and shows evaluations.
+Optionally starts a canary when the target passes, or repeats on a schedule; also lists and shows evaluations and schedules.
 
 ### ai prompts
 

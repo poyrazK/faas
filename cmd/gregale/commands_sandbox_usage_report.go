@@ -20,7 +20,7 @@ import (
 
 const sandboxUsageUsage = "usage: gregale sandbox session usage <id> | gregale sandbox session usage [--by <label>] [--from TIME] [--to TIME]"
 
-func cmdSandboxUsageReport(args []string) int {
+func cmdSandboxSessionUsageReport(args []string) int {
 	fs := newFlagSet("sandbox session usage", flag.ContinueOnError, os.Stderr)
 	by := fs.String("by", "", "group the account's use by this label's values")
 	fromRaw := fs.String("from", "", "start, RFC 3339 or YYYY-MM-DD (default the start of this UTC month)")

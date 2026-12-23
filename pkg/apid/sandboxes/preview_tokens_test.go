@@ -79,13 +79,13 @@ func TestPreviewTokenRefusals(t *testing.T) {
 		want       int
 	}{
 		"not exposed":         {"4000", `{}`, http.StatusNotFound},
-		"public port":         {"8080", `{}`, http.StatusUnprocessableEntity},
-		"browser live view":   {"9223", `{}`, http.StatusUnprocessableEntity},
-		"not an object":       {"3000", `{"user_data":"u_1"}`, http.StatusUnprocessableEntity},
-		"too much user data":  {"3000", `{"user_data":{"a":"` + strings.Repeat("x", api.SandboxPreviewUserDataMaxBytes) + `"}}`, http.StatusUnprocessableEntity},
-		"grown by escaping":   {"3000", `{"user_data":{"a":"` + strings.Repeat("é", 100) + `"}}`, http.StatusUnprocessableEntity},
-		"life past the limit": {"3000", `{"ttl_seconds":3601}`, http.StatusUnprocessableEntity},
-		"negative life":       {"3000", `{"ttl_seconds":-1}`, http.StatusUnprocessableEntity},
+		"public port":         {"8080", `{}`, http.StatusBadRequest},
+		"browser live view":   {"9223", `{}`, http.StatusBadRequest},
+		"not an object":       {"3000", `{"user_data":"u_1"}`, http.StatusBadRequest},
+		"too much user data":  {"3000", `{"user_data":{"a":"` + strings.Repeat("x", api.SandboxPreviewUserDataMaxBytes) + `"}}`, http.StatusBadRequest},
+		"grown by escaping":   {"3000", `{"user_data":{"a":"` + strings.Repeat("é", 100) + `"}}`, http.StatusBadRequest},
+		"life past the limit": {"3000", `{"ttl_seconds":3601}`, http.StatusBadRequest},
+		"negative life":       {"3000", `{"ttl_seconds":-1}`, http.StatusBadRequest},
 	} {
 		if code, prob := f.port(t, f.h.CreatePreviewToken, pro(), http.MethodPost, sb.ID, tc.port, tc.body, nil); code != tc.want {
 			t.Errorf("%s = %d %+v, want %d", name, code, prob, tc.want)

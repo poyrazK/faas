@@ -66,9 +66,9 @@ func TestUsageReportRefusesBadInput(t *testing.T) {
 	f := newFixture(t)
 	for query, want := range map[string]int{
 		"group_by=not%20a%20key": http.StatusBadRequest,
-		"from=yesterday":         http.StatusUnprocessableEntity,
-		"from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z": http.StatusUnprocessableEntity,
-		"from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z": http.StatusUnprocessableEntity,
+		"from=yesterday":         http.StatusBadRequest,
+		"from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z": http.StatusBadRequest,
+		"from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z": http.StatusBadRequest,
 	} {
 		var p api.Problem
 		if code := f.call(t, f.h.UsageReport, pro(), http.MethodGet, "/v1/sandbox-usage?"+query, "", "", &p); code != want || p.Code == "" {
