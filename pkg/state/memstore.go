@@ -3891,15 +3891,19 @@ func (m *MemStore) CreateAPIKeyWithExpiryAndProvenance(_ context.Context, accoun
 	return k, nil
 }
 
-// CountAPIKeys mirrors PgStore. The "non-revoked" filter matches
-// the partial index api_keys_active_grace_idx on the pg side. Keys
-// bound to an organization that owns its resources are left out.
+// CountAPIKeys mirrors PgStore: expired keys are left out, and the
+// status filter matches the partial index api_keys_active_grace_idx on the
+// pg side. Keys bound to an organization that owns its resources are left
+// out.
 func (m *MemStore) CountAPIKeys(_ context.Context, accountID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
+	n, now := 0, time.Now()
 	for _, k := range m.keys {
 		if org, ok := m.orgs[k.OrgID]; ok && !org.Personal && org.ResourceOwnershipEnabled {
+			continue
+		}
+		if k.ExpiresAt != nil && !k.ExpiresAt.After(now) {
 			continue
 		}
 		if k.AccountID == accountID && (k.Status == string(APIKeyStatusActive) || k.Status == string(APIKeyStatusGrace)) {
