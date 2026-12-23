@@ -22577,6 +22577,152 @@ Examples:
 gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
 ```
 
+### agent oauth
+
+list · create · delete
+
+#### agent oauth client
+
+list · create · delete
+
+`gregale agent oauth client <list|create|delete>`
+
+##### agent oauth client list
+
+List your OAuth clients and the redirect URI each provider needs
+
+`gregale agent oauth client list [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent oauth client list
+```
+
+##### agent oauth client create
+
+Register your OAuth client at a provider
+
+`gregale agent oauth client create --provider <ID> --name <NAME> --client-id <ID> --return-origin <URL>... [--from-stdin] [--secret-env <NAME>] [--tenant <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--provider <ID>` | provider ID, such as linear | required |
+| `--name <NAME>` | your product, as customers read it when they connect | required |
+| `--client-id <ID>` | OAuth client ID the provider gave you | required |
+| `--return-origin <URL>` | your site customers may return to, such as https://app.example.com (repeatable) | required |
+| `--from-stdin` | read the client secret from stdin |  |
+| `--secret-env <NAME>` | variable holding the client secret |  |
+| `--tenant <ID>` | use the client for one platform tenant only |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent oauth client create --provider linear --name "Example App" --client-id $LINEAR_CLIENT_ID --secret-env LINEAR_CLIENT_SECRET --return-origin https://app.example.com
+```
+
+The client secret is read from stdin or a variable, sealed, and never shown again.
+
+##### agent oauth client delete
+
+Delete an OAuth client no customer is connected through
+
+`gregale agent oauth client delete [--yes] [--json] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | skip the confirmation |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent oauth client delete 37d2c238-b3d1-4079-9371-638e34720fa2 --yes
+```
+
+### agent connection
+
+list · get · start · revoke
+
+#### agent connection list
+
+List connections, of one tenant or all
+
+`gregale agent connection list [--tenant <ID>] [--limit <N>] [--after <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--tenant <ID>` | platform tenant ID |  |
+| `--limit <N>` | page size (1-100, default 50) |  |
+| `--after <ID>` | last connection ID of the page before |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection list
+```
+
+#### agent connection get
+
+Show one connection
+
+`gregale agent connection get [--json] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection get 37d2c238-b3d1-4079-9371-638e34720fa2
+```
+
+#### agent connection start
+
+Make the link one customer signs in with
+
+`gregale agent connection start --tenant <ID> --provider <ID> --scope <SCOPE>... --return-url <URL> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--tenant <ID>` | platform tenant ID | required |
+| `--provider <ID>` | provider ID, such as linear | required |
+| `--scope <SCOPE>` | access to ask for (repeatable) | required |
+| `--return-url <URL>` | page on one of your return origins the customer comes back to | required |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection start --tenant $TENANT_ID --provider linear --scope read --return-url https://app.example.com/connected
+```
+
+The link works once and for 10 minutes. Whoever opens it connects their account as this customer, so send it to nobody else.
+
+#### agent connection revoke
+
+End a connection and revoke it at the provider
+
+`gregale agent connection revoke [--yes] [--json] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | skip the confirmation |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection revoke 37d2c238-b3d1-4079-9371-638e34720fa2 --yes
+```
+
 
 ## account
 
