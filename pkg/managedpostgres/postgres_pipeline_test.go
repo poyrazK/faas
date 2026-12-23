@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/connectioncapacity"
 	"github.com/onebox-faas/faas/pkg/datapipeline"
@@ -20,7 +20,7 @@ import (
 func TestPipelineDatabaseGuardsBudgetAndMigrationReplay(t *testing.T) {
 	s, pool, ctx, account := postgresStoreFixture(t)
 	d := postgresReadyDatabase(t, s, account, "pipeline-target", time.Now().UTC())
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestPipelineDatabaseGuardsBudgetAndMigrationReplay(t *testing.T) {
 func TestPipelineAndWritableBindingReservationSerialize(t *testing.T) {
 	s, pool, ctx, account := postgresStoreFixture(t)
 	d := postgresReadyDatabase(t, s, account, "pipeline-race", time.Now().UTC())
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	service := datapipeline.Service{Store: datapipeline.NewPostgresStore(pool), Recipient: key.Recipient(), Allowed: func(context.Context, string) bool { return true }, ValidateTarget: func(context.Context, string, string) error { return nil }}
 	c, err := service.CreateConnection(ctx, account, api.CreateDataConnectionRequest{Name: "source", ConnectionURL: "postgres://r:p@db.example/db?sslmode=verify-full"})
 	if err != nil {

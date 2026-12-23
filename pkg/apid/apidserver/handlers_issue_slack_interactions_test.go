@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
@@ -34,14 +34,14 @@ func TestNativeSlackInteractionDashboardAndCallbackPostgres(t *testing.T) {
 	app := apidserver.SeedPGApp(t, e, "slack-actions")
 	dep := apidserver.IssueSeedDeployment(t, e, app, 1)
 	st := state.NewPgStore(*e.Pool())
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldRecipient := *apidserver.SetSecretRecipient
 	oldIdentities := *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient; *apidserver.MfaIdentities = oldIdentities })
 	responseCalls := 0
 	lastReply := ""

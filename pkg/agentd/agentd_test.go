@@ -630,7 +630,7 @@ func TestIssueExplanationWithoutSourceOrIssue(t *testing.T) {
 		INSERT INTO app_issues (id, app_id) VALUES ('`+issue+`', '`+app+`'), ('`+erased+`', '`+app+`');`); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"20261223122714100_agent_run_issues.sql", "20261223122714200_agent_run_issue_erasure.sql"} {
+	for _, name := range []string{"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

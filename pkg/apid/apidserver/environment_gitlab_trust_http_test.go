@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
@@ -22,13 +22,13 @@ func TestGitLabGitOpsHTTPReviewAdoptionAndPinnedBuildArchive(t *testing.T) {
 	t.Setenv(apidserver.ScanSpoolRootEnv, t.TempDir())
 	t.Setenv("FAAS_STORAGE_BACKEND", "local")
 	srv, store, account, _, _ := apidserver.NewProjectLifecycleFixture(t)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previousRecipient, previousIdentities := *apidserver.SetSecretRecipient, *apidserver.HostIdentitiesForUnseal
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.HostIdentitiesForUnseal = func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.HostIdentitiesForUnseal = func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() {
 		*apidserver.SetSecretRecipient = previousRecipient
 		*apidserver.HostIdentitiesForUnseal = previousIdentities
