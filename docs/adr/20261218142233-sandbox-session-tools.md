@@ -173,7 +173,7 @@ Known gaps in slice 1:
 
 Known gaps in slice 2:
 
-- **Large archives.** ~~The archive is written within one step (45 s under a 60 s lease).~~ Fixed before release: the archive step has `SandboxToolCallFilesSec` (600) and the worker renews its lease meanwhile. How large an archive fits in that time is not measured.
+- **Large archives.** ~~The archive is written within one step (45 s under a 60 s lease).~~ Fixed before release: the archive step has `SandboxToolCallFilesSec` (600) and the worker renews its lease meanwhile. Measured on 2026-12-23 with `TestMetalSandboxArchiveBench` on a nested-KVM test box (guest to vmmd only, without the upload to the store, so production will differ): a 1 vCPU sandbox reads 30 MiB/s of random data (17 GiB in 600 s), 15 MiB/s of CSV text (9.0 GiB) and 7 MiB/s of 4 KiB files (4.2 GiB); with 2 vCPUs, random data is 34 MiB/s (19.7 GiB) and text 18 MiB/s (10.7 GiB). The archive uses gzip level 3: the default level read text at 7 MiB/s (4.4 GiB) with 1 vCPU and 9 MiB/s (5.3 GiB) with 2, for an archive 6% smaller; random data and small files hardly change. So on this box a full session disk fits the step on Hobby and Pro (2 and 4 GiB; Free runs no tools), the last only just when it holds small files; a full 10 GiB Scale disk fits as text only with 2 vCPUs and does not fit as small files, and such a call fails.
 - **Stale run state on a reclaim before dispatch.** ~~A worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute).~~ Fixed, see amendment 2.
 
 Not in this slice: the MCP toolset and grants (slice 3).
