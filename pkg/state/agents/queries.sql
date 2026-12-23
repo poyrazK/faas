@@ -5913,6 +5913,56 @@ UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
 
+-- name: ListSandboxWarmSnapshots :many
+-- The warm session snapshots a session may restore, last used first.
+SELECT capture_id, slot_id, node_id::text AS node_id, coalesce(account_id::text, '')::text AS account_id, base_key, drive_id,
+  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
+  last_used_at
+  FROM sandbox_warm_snapshots WHERE state='ready'
+ ORDER BY last_used_at DESC, capture_id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: RetireOldSandboxWarmSnapshotBuilds :exec
+-- A rebuilt template's capture replaces the last build's.
+UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
+ WHERE slot_id=sqlc.arg(slot_id)::text AND state='ready' AND drive_key<>sqlc.arg(drive_key)::text;
+
+-- name: BeginSandboxWarmSnapshot :execrows
+-- Claims a slot for one capture; no row when the slot already has a live one.
+INSERT INTO sandbox_warm_snapshots (capture_id, slot_id, state, node_id, account_id, base_key, drive_id, drive_key, vcpu, ram_mb,
+  cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key)
+VALUES (sqlc.arg(capture_id)::text, sqlc.arg(slot_id)::text, 'capturing', sqlc.arg(node_id)::text::uuid,
+  nullif(sqlc.arg(account_id)::text, '')::uuid, sqlc.arg(base_key)::text, sqlc.arg(drive_id)::text, sqlc.arg(drive_key)::text,
+  sqlc.arg(vcpu)::integer, sqlc.arg(ram_mb)::integer, sqlc.arg(cpu_millicores)::integer, sqlc.arg(network)::text,
+  sqlc.arg(browser)::boolean, sqlc.arg(cpu_platform)::text, sqlc.arg(storage_key)::text, sqlc.arg(vmstate_storage_key)::text)
+ON CONFLICT (slot_id) WHERE state IN ('capturing', 'ready') DO NOTHING;
+
+-- name: FinishSandboxWarmSnapshot :execrows
+UPDATE sandbox_warm_snapshots SET state='ready', fc_version=sqlc.arg(fc_version)::text, mem_bytes=sqlc.arg(mem_bytes)::bigint,
+  changed_at=now(), last_used_at=now()
+ WHERE capture_id=sqlc.arg(capture_id)::text AND state='capturing';
+
+-- name: RetireSandboxWarmSnapshot :exec
+UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
+ WHERE capture_id=sqlc.arg(capture_id)::text AND state<>'deleting';
+
+-- name: TouchSandboxWarmSnapshot :exec
+UPDATE sandbox_warm_snapshots SET last_used_at=now() WHERE capture_id=sqlc.arg(capture_id)::text AND state='ready';
+
+-- name: RetireAbandonedSandboxWarmSnapshots :exec
+-- Captures whose schedd stopped before it could finish or retire them.
+UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
+ WHERE state='capturing' AND changed_at < now() - sqlc.arg(older_than_sec)::integer * interval '1 second';
+
+-- name: ListRetiredSandboxWarmSnapshots :many
+-- Retired captures whose last restores have had time to start.
+SELECT capture_id, node_id::text AS node_id, storage_key, vmstate_storage_key
+  FROM sandbox_warm_snapshots
+ WHERE state='deleting' AND changed_at <= now() - sqlc.arg(grace_sec)::integer * interval '1 second'
+ ORDER BY changed_at, capture_id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteSandboxWarmSnapshot :exec
+DELETE FROM sandbox_warm_snapshots WHERE capture_id=sqlc.arg(capture_id)::text AND state='deleting';
+
 -- Run timelines (ADR-20261222121500).
 
 -- name: AppendAgentRunOutputEvent :execrows

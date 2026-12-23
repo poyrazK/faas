@@ -15,10 +15,13 @@ def run(conclusion, status="completed"):
 
 
 class FakeGitHub:
-    def __init__(self, light):
-        self.light, self.asked = light, []
+    def __init__(self, light, failed=()):
+        self.light, self.failed, self.asked = light, failed, []
 
     def get(self, path, params=None):
+        if path == "actions/artifacts":
+            sha = params["name"].removeprefix("shipped-tree-failed-")
+            return {"artifacts": [{"expired": e, "workflow_run": {"head_branch": b}} for s, e, b in self.failed if s == sha]}
         assert path == f"actions/workflows/{cp.dp.LIGHT_WORKFLOW}/runs" and params["event"] == "push"
         self.asked.append(params["head_sha"])
         return {"workflow_runs": self.light.get(params["head_sha"], [])}
@@ -36,6 +39,12 @@ class PastRedLightTest(unittest.TestCase):
         gh = FakeGitHub({"c5": [run("failure")], "c6": [run("timed_out"), run("success")],
                          "c7": [run("cancelled")], "c8": [run("success")]})
         self.assertEqual(cp.past_red_light(gh, ["c5", "c6", "c7", "c8"]), "c7")
+
+    def test_a_commit_whose_release_failed_its_tests_is_passed(self):
+        gh = FakeGitHub({}, failed=[("c5", False, "main"), ("c6", True, "main"), ("c7", False, "main")])
+        self.assertEqual(cp.past_red_light(gh, ["c5", "c6", "c7"]), "c6")
+        gh = FakeGitHub({}, failed=[("c5", False, "feature")])
+        self.assertEqual(cp.past_red_light(gh, ["c5", "c6"]), "c5")
 
     def test_a_running_or_unstarted_light_tier_is_not_red(self):
         gh = FakeGitHub({"c5": [run("failure")], "c6": [run(None, status="in_progress")]})
