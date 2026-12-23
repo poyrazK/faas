@@ -1851,6 +1851,15 @@ type APIConsumerStatementFeeResponse struct {
 	AmountMillicents int64  `json:"amount_millicents"`
 }
 
+// APIConsumerStatementAgentTaskResponse is one completed paid handoff from
+// the consumer's agents, at the skill's card price (USD).
+type APIConsumerStatementAgentTaskResponse struct {
+	HandoffID        string    `json:"handoff_id"`
+	Skill            string    `json:"skill"`
+	ChargedAt        time.Time `json:"charged_at"`
+	AmountMillicents int64     `json:"amount_millicents"`
+}
+
 // APIConsumerUsageStatementResponse is an immutable, auditable usage
 // snapshot that can be exported to a customer's payment system through the
 // usage_statement.finalized webhook. Revision orders the snapshots of one
@@ -1871,10 +1880,13 @@ type APIConsumerUsageStatementResponse struct {
 	Buckets          []APIConsumerUsageStatementBucketResponse `json:"buckets"`
 	// Fees are the month's base fee and minimum top-up (ADR-1316);
 	// amount_millicents includes them.
-	Fees        []APIConsumerStatementFeeResponse `json:"fees,omitempty"`
-	AsOf        string                            `json:"as_of"`
-	CreatedAt   time.Time                         `json:"created_at"`
-	FinalizedAt *time.Time                        `json:"finalized_at,omitempty"`
+	Fees []APIConsumerStatementFeeResponse `json:"fees,omitempty"`
+	// AgentTasks are paid handoffs to the app's agent card skills;
+	// amount_millicents includes them.
+	AgentTasks  []APIConsumerStatementAgentTaskResponse `json:"agent_tasks,omitempty"`
+	AsOf        string                                  `json:"as_of"`
+	CreatedAt   time.Time                               `json:"created_at"`
+	FinalizedAt *time.Time                              `json:"finalized_at,omitempty"`
 	// CreditAppliedMillicents is prepaid credit drawn when the statement was
 	// finalized; AmountDueMillicents is what is left to bill (ADR-1306).
 	CreditAppliedMillicents int64 `json:"credit_applied_millicents"`

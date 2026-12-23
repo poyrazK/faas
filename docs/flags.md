@@ -1124,6 +1124,102 @@ Up to 100 events are kept per telemetry row; they count toward the monthly
 event quota. Turning it on starts from that moment; past traffic is not
 backfilled. Preview apps are left out.
 
+### Join anonymous visitors to users
+
+A visitor often sends events before signing in, under an identifier your page
+made up, and then under the user's own ID. Send an identity when they sign in,
+and subject queries count the visitor's earlier events as the user's. The link
+also covers events sent before it, so a landing → sign-up → order funnel
+counts one person, not two:
+
+```ts
+flags.identify(anonymousId, 'user_17');
+```
+```python
+flags.identify(anonymous_id, "user_17")
+```
+```go
+flagClient.Identify(anonymousID, "user_17")
+```
+
+From a page or any backend, send `identities` in the same batch as events,
+with or without events:
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[],"identities":[{"anonymous_id":"anon_7f3c","subject":"user_17"}]}'
+```
+
+- Gregale stores only hashes of both identifiers, as it does for subjects.
+- An anonymous identifier belongs to one user. The first link wins: a browser
+  key cannot move it to another user later, but a server key or `identify()`
+  in your app can. Two users are never merged, and a user has at most 100
+  anonymous identifiers. The response counts each identity as `linked`,
+  `unchanged`, `conflict`, `limit` or `invalid`.
+- Identities do not count against the event quota.
+- Only product analytics uses them. Experiment results count each subject as
+  it was exposed, so an identity never moves someone between variants.
+- A link expires once its anonymous identifier has no event inside the plan's
+  analytics retention.
+
+### User profiles
+
+A profile holds a few current facts about a user, such as their plan or
+company, so you can ask "how do Pro users convert?" without sending the plan
+on every event. Set values when they change:
+
+```ts
+flags.setProfile('user_17', { plan: 'pro', company: 'acme' });
+flags.setProfile('user_17', {}, ['company']); // remove a value
+```
+```python
+flags.set_profile("user_17", {"plan": "pro", "company": "acme"})
+```
+```go
+flagClient.SetProfile("user_17", map[string]string{"plan": "pro", "company": "acme"})
+```
+
+From a page or any backend, send `profiles` in a batch, or put `properties`
+on an identity to set them as the visitor signs in:
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[],"profiles":[{"subject":"user_17","properties":{"plan":"pro"},"unset":["trial_ends"]}]}'
+```
+
+Then filter and break down subject queries by profile:
+
+```bash
+gregale insight event list --unit subject --by profile:plan checkout
+gregale insight event list --unit subject --where profile.plan:pro checkout
+```
+
+Funnels and retention take the same `profile.KEY` filters and `profile:KEY`
+breakdown with `--unit subject`.
+
+- A profile holds up to 10 string values. Keys and values follow event
+  properties (keys `^[a-z][a-z0-9_]{0,63}$`, values up to 256 bytes), and an
+  environment has up to 50 distinct profile keys. Values over these limits
+  are dropped and counted in the response as `dropped_keys`.
+- A profile is the user's current state, not history. A query uses the
+  values the profile holds when it runs, for old events too. To keep what
+  was true at the time, send it as an event property instead.
+- Gregale stores only a hash of the user's identifier. Do not put names or
+  email addresses in a profile.
+- A subject that is an anonymous identifier linked to a user changes that
+  user's profile. Only a server key or `track()` in your app creates a
+  profile. A browser key changes profiles that exist; for any other subject,
+  from an identity's `properties` or a `profiles` item, the response counts
+  `unknown_subject`. An identity that is refused writes no profile.
+- An environment keeps up to 1,000 profiles on Hobby, 50,000 on Pro and
+  500,000 on Scale. New profiles over that are dropped and counted as
+  `limit`; existing ones keep updating.
+- Profile changes do not count against the event quota. A profile is deleted
+  when it has not been set for longer than the plan's analytics retention and
+  its user has no event inside that retention.
+
 ### Query
 
 ```bash
