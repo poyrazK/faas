@@ -731,6 +731,7 @@ from .create_edge_rule_request_kind import CreateEdgeRuleRequestKind
 from .create_edge_rule_request_match_headers import CreateEdgeRuleRequestMatchHeaders
 from .create_edge_rule_request_mode import CreateEdgeRuleRequestMode
 from .create_edge_rule_request_validate_mode import CreateEdgeRuleRequestValidateMode
+from .create_execution_artifact_grant_request import CreateExecutionArtifactGrantRequest
 from .create_financial_budget_request import CreateFinancialBudgetRequest
 from .create_inbound_webhook_endpoint_request import CreateInboundWebhookEndpointRequest
 from .create_inbound_webhook_endpoint_request_provider import CreateInboundWebhookEndpointRequestProvider
@@ -1320,6 +1321,8 @@ from .event_subscription_spec_filter import EventSubscriptionSpecFilter
 from .event_subscription_spec_work_action import EventSubscriptionSpecWorkAction
 from .event_workflow_recovery_plan import EventWorkflowRecoveryPlan
 from .event_workflow_recovery_target import EventWorkflowRecoveryTarget
+from .execution_artifact import ExecutionArtifact
+from .execution_artifact_grant_response import ExecutionArtifactGrantResponse
 from .execution_artifact_input import ExecutionArtifactInput
 from .execution_capabilities_response import ExecutionCapabilitiesResponse
 from .execution_capabilities_response_environment_runtimes_item import (
@@ -1334,6 +1337,7 @@ from .execution_capability_limits import ExecutionCapabilityLimits
 from .execution_class_capability import ExecutionClassCapability
 from .execution_class_capability_execution_class import ExecutionClassCapabilityExecutionClass
 from .execution_environment_limits import ExecutionEnvironmentLimits
+from .execution_failure import ExecutionFailure
 from .execution_file import ExecutionFile
 from .execution_file_input import ExecutionFileInput
 from .execution_file_limits import ExecutionFileLimits
@@ -1343,6 +1347,7 @@ from .execution_limit_request_cpu_millicores import ExecutionLimitRequestCpuMill
 from .execution_limit_request_ephemeral_disk_mb import ExecutionLimitRequestEphemeralDiskMb
 from .execution_limit_request_execution_class import ExecutionLimitRequestExecutionClass
 from .execution_limit_request_memory_mb import ExecutionLimitRequestMemoryMb
+from .execution_list_response import ExecutionListResponse
 from .execution_network_policy import ExecutionNetworkPolicy
 from .execution_network_policy_mode import ExecutionNetworkPolicyMode
 from .execution_path_history_cohort import ExecutionPathHistoryCohort
@@ -1378,6 +1383,15 @@ from .execution_profile_capability import ExecutionProfileCapability
 from .execution_profile_capability_packages import ExecutionProfileCapabilityPackages
 from .execution_profile_capability_profile import ExecutionProfileCapabilityProfile
 from .execution_profile_capability_runtimes_item import ExecutionProfileCapabilityRuntimesItem
+from .execution_response import ExecutionResponse
+from .execution_response_packages import ExecutionResponsePackages
+from .execution_response_profile import ExecutionResponseProfile
+from .execution_response_runtime import ExecutionResponseRuntime
+from .execution_response_start_path import ExecutionResponseStartPath
+from .execution_response_status import ExecutionResponseStatus
+from .execution_result_validation import ExecutionResultValidation
+from .execution_result_validation_message import ExecutionResultValidationMessage
+from .execution_result_validation_status import ExecutionResultValidationStatus
 from .execution_retry_policy import ExecutionRetryPolicy
 from .execution_task_batch import ExecutionTaskBatch
 from .execution_task_batch_item import ExecutionTaskBatchItem
@@ -2008,6 +2022,7 @@ from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
 from .list_env_values import ListEnvValues
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
+from .list_executions_status import ListExecutionsStatus
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
 from .list_issue_ingest_tokens_response import ListIssueIngestTokensResponse
@@ -3984,6 +3999,8 @@ from .request_execution_paths_response import RequestExecutionPathsResponse
 from .request_execution_timing import RequestExecutionTiming
 from .resize_managed_postgres_database_request import ResizeManagedPostgresDatabaseRequest
 from .resize_managed_postgres_database_request_service_class import ResizeManagedPostgresDatabaseRequestServiceClass
+from .resolved_execution_limits import ResolvedExecutionLimits
+from .resolved_execution_limits_execution_class import ResolvedExecutionLimitsExecutionClass
 from .resource_profile import ResourceProfile
 from .restore_app_body import RestoreAppBody
 from .restore_deleted_app_body import RestoreDeletedAppBody
@@ -4022,6 +4039,7 @@ from .review_binding_verification_request_object_storage_probes import (
     ReviewBindingVerificationRequestObjectStorageProbes,
 )
 from .review_binding_verification_request_service_targets import ReviewBindingVerificationRequestServiceTargets
+from .revoke_execution_artifact_grant_response import RevokeExecutionArtifactGrantResponse
 from .rollback_cache_status import RollbackCacheStatus
 from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
 from .rollback_cache_status_status import RollbackCacheStatusStatus
@@ -4126,6 +4144,7 @@ from .route_split import RouteSplit
 from .route_split_kind import RouteSplitKind
 from .route_split_phase import RouteSplitPhase
 from .route_splits_response import RouteSplitsResponse
+from .run_attribution import RunAttribution
 from .run_budget_kind import RunBudgetKind
 from .run_budget_refusal import RunBudgetRefusal
 from .run_budget_refusal_metric import RunBudgetRefusalMetric
@@ -5718,6 +5737,7 @@ __all__ = (
     "CreateEdgeRuleRequestMatchHeaders",
     "CreateEdgeRuleRequestMode",
     "CreateEdgeRuleRequestValidateMode",
+    "CreateExecutionArtifactGrantRequest",
     "CreateFinancialBudgetRequest",
     "CreateInboundWebhookEndpointRequest",
     "CreateInboundWebhookEndpointRequestProvider",
@@ -6280,6 +6300,8 @@ __all__ = (
     "EventSubscriptionSpecWorkAction",
     "EventWorkflowRecoveryPlan",
     "EventWorkflowRecoveryTarget",
+    "ExecutionArtifact",
+    "ExecutionArtifactGrantResponse",
     "ExecutionArtifactInput",
     "ExecutionCapabilitiesResponse",
     "ExecutionCapabilitiesResponseEnvironmentRuntimesItem",
@@ -6290,6 +6312,7 @@ __all__ = (
     "ExecutionClassCapability",
     "ExecutionClassCapabilityExecutionClass",
     "ExecutionEnvironmentLimits",
+    "ExecutionFailure",
     "ExecutionFile",
     "ExecutionFileInput",
     "ExecutionFileLimits",
@@ -6299,6 +6322,7 @@ __all__ = (
     "ExecutionLimitRequestEphemeralDiskMb",
     "ExecutionLimitRequestExecutionClass",
     "ExecutionLimitRequestMemoryMb",
+    "ExecutionListResponse",
     "ExecutionNetworkPolicy",
     "ExecutionNetworkPolicyMode",
     "ExecutionPathHistoryCohort",
@@ -6334,6 +6358,15 @@ __all__ = (
     "ExecutionProfileCapabilityPackages",
     "ExecutionProfileCapabilityProfile",
     "ExecutionProfileCapabilityRuntimesItem",
+    "ExecutionResponse",
+    "ExecutionResponsePackages",
+    "ExecutionResponseProfile",
+    "ExecutionResponseRuntime",
+    "ExecutionResponseStartPath",
+    "ExecutionResponseStatus",
+    "ExecutionResultValidation",
+    "ExecutionResultValidationMessage",
+    "ExecutionResultValidationStatus",
     "ExecutionRetryPolicy",
     "ExecutionTaskBatch",
     "ExecutionTaskBatchItem",
@@ -6952,6 +6985,7 @@ __all__ = (
     "ListEdgeRuleListsResponse",
     "ListEnvironmentGitReleasesRequest",
     "ListEnvValues",
+    "ListExecutionsStatus",
     "ListInstancesResponse",
     "ListInvocationsResponse",
     "ListIssueIngestTokensResponse",
@@ -8750,6 +8784,8 @@ __all__ = (
     "RequestExecutionTiming",
     "ResizeManagedPostgresDatabaseRequest",
     "ResizeManagedPostgresDatabaseRequestServiceClass",
+    "ResolvedExecutionLimits",
+    "ResolvedExecutionLimitsExecutionClass",
     "ResourceProfile",
     "RestoreAppBody",
     "RestoreDeletedAppBody",
@@ -8786,6 +8822,7 @@ __all__ = (
     "ReviewBindingVerificationRequest",
     "ReviewBindingVerificationRequestObjectStorageProbes",
     "ReviewBindingVerificationRequestServiceTargets",
+    "RevokeExecutionArtifactGrantResponse",
     "RollbackCacheStatus",
     "RollbackCacheStatusFirstHitState",
     "RollbackCacheStatusStatus",
@@ -8882,6 +8919,7 @@ __all__ = (
     "RouteSplitKind",
     "RouteSplitPhase",
     "RouteSplitsResponse",
+    "RunAttribution",
     "RunBudgetKind",
     "RunBudgetRefusal",
     "RunBudgetRefusalMetric",

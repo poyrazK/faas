@@ -20785,6 +20785,7 @@ type RouteSplit struct {
 	LeaseUntil         pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	UndoRequestedAt    pgtype.Timestamptz
 }
 
 type RuntimeArtifactBinding struct {
