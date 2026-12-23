@@ -16,8 +16,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
-const devToken = "sandbox-sync-token"
-
 // devSandbox adds a session's create and close and one background command
 // to syncSandbox.
 type devSandbox struct {
