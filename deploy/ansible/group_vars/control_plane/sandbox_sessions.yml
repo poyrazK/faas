@@ -61,6 +61,11 @@ faas_sandbox_browser_extract: true
 # type presets); metal PASS 2026-12-15. First shipped in rc.408, which every
 # compute node runs since 2026-12-16.
 faas_sandbox_browser_request_rules: true
+# ADR-20261202083459 amendment 1: request_help, a browser agent asking the
+# account holder to help in the live view. Off until every compute node's
+# vmmd, agentd and meterd run a release that carries it (an older meterd
+# would send the request as a CAPTCHA), and the live view is on.
+faas_sandbox_browser_help: false
 # ADR-20261208174206: brokered credentials (inline values) on sessions. The
 # guest holds placeholders; agentproxyd on the node swaps in the value only on
 # TLS requests to the credential's hosts. apid seals to the fleet recipient

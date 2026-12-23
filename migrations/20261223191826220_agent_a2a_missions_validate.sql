@@ -1,6 +1,6 @@
--- filename: 20261223162013220_agent_a2a_missions_validate.sql
+-- filename: 20261223191826220_agent_a2a_missions_validate.sql
 -- migration-compat: expand
--- ADR-20261218143724 slice 5d: validates the 20261223162013210 checks and
+-- ADR-20261218143724 slice 5d: validates the 20261223191826210 checks and
 -- builds the index that finds a caller context's open inbound mission
 -- (at most one), without blocking writes.
 -- +goose NO TRANSACTION

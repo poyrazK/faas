@@ -1,4 +1,4 @@
--- filename: 20261223162013240_agent_mission_estimates.sql
+-- filename: 20261223191826240_agent_mission_estimates.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 5c: the estimated cost of each task an outside A2A
 -- agent took, counted against the mission's budget. Handoffs are deleted a

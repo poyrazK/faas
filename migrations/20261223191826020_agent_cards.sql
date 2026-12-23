@@ -1,4 +1,4 @@
--- filename: 20261223162013020_agent_cards.sql
+-- filename: 20261223191826020_agent_cards.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 2: a hosted agent's card, declared in
 -- gregale.yaml, stored with the production deployment that declared it. The

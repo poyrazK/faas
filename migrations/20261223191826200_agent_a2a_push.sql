@@ -1,4 +1,4 @@
--- filename: 20261223162013200_agent_a2a_push.sql
+-- filename: 20261223191826200_agent_a2a_push.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 5b-3: A2A push notifications. A caller of an
 -- inbound A2A task registers webhook URLs on it; apid POSTs the task to each

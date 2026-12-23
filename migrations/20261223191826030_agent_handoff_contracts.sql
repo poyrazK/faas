@@ -1,10 +1,10 @@
--- filename: 20261223162013030_agent_handoff_contracts.sql
+-- filename: 20261223191826030_agent_handoff_contracts.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 2b: a handoff can carry an output contract
 -- (a result schema and required file names) that completion must meet, and
 -- the receiver can decline work with a final 'declined' state, whose reason
 -- is stored in result_body. The state checks are replaced by named, wider
--- ones (validated, and the originals dropped, in 20261223162013040); old
+-- ones (validated, and the originals dropped, in 20261223191826040); old
 -- writers never produce 'declined', so they stay compatible.
 
 -- +goose Up
@@ -15,7 +15,7 @@ ALTER TABLE agent_handoffs
     ADD COLUMN IF NOT EXISTS required_artifacts text[] NOT NULL DEFAULT '{}';
 
 -- New checks are NOT VALID here (new writes are checked at once);
--- 20261223162013040 validates them and drops the narrower originals.
+-- 20261223191826040 validates them and drops the narrower originals.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_contract_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_contract_check

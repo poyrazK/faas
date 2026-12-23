@@ -1,4 +1,4 @@
--- filename: 20261223162013180_agent_a2a_tasks_validate.sql
+-- filename: 20261223191826180_agent_a2a_tasks_validate.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 5a: validates agent_handoffs_a2a_check and
 -- agent_handoffs_distinct_apps_check, then drops agent_handoffs_check1

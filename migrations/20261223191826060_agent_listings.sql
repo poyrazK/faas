@@ -1,4 +1,4 @@
--- filename: 20261223162013060_agent_listings.sql
+-- filename: 20261223191826060_agent_listings.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3a: agents in other accounts. A listing (by the
 -- receiving account) makes one agent app callable from named accounts or
@@ -7,8 +7,8 @@
 -- handoff records the receiving account, the listing and allowance that
 -- admitted it, and holds that keep it from the receiver until a person
 -- approves: 'caller' (allowance approval) and 'receiver' (manual accept).
--- The agent_handoffs columns are in 20261223162013070 and their indexes in
--- 20261223162013080, so no transaction locks more than three tables.
+-- The agent_handoffs columns are in 20261223191826070 and their indexes in
+-- 20261223191826080, so no transaction locks more than three tables.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

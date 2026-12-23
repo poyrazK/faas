@@ -1,4 +1,4 @@
--- filename: 20261223162013050_agent_mission_channel.sql
+-- filename: 20261223191826050_agent_mission_channel.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 4: a mission's channel. Topics are created by
 -- their first post or subscription. Posts are immutable and numbered per

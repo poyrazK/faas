@@ -1,4 +1,4 @@
--- filename: 20261223162013210_agent_a2a_missions.sql
+-- filename: 20261223191826210_agent_a2a_missions.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 5d: A2A tasks in missions.
 -- * agent_missions.a2a_consumer_id/a2a_context_id: an inbound mission,
@@ -10,7 +10,7 @@
 --   tasks pass it on even outside a mission.
 -- * agent_listings.mission_budget_cents: the budget of inbound missions.
 -- Checks and the open-context index are validated/built in
--- 20261223162013220.
+-- 20261223191826220.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE agent_missions

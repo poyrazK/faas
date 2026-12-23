@@ -1,8 +1,8 @@
--- filename: 20261223162013190_agent_a2a_files.sql
+-- filename: 20261223191826190_agent_a2a_files.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 5b-2: file parts of an inbound A2A task. Each
 -- is an agent_artifacts row in the receiving account bound to its task
--- (copy_handoff_id, no copy_of; the 20261223162013150 check allows it).
+-- (copy_handoff_id, no copy_of; the 20261223191826150 check allows it).
 -- The thread that accepted the task reads it; it is never owned, not
 -- counted in the account's file quota (it has no save action), and swept
 -- once the task record is gone.

@@ -1,4 +1,4 @@
--- filename: 20261223162013090_agent_mission_outside_members.sql
+-- filename: 20261223191826090_agent_mission_outside_members.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3b: the receiving thread of a handoff to another
 -- account joins the mission as an outside member. Outside threads get an
@@ -13,7 +13,7 @@ ALTER TABLE agent_mission_threads
 ALTER TABLE agent_mission_events
     ADD COLUMN IF NOT EXISTS outside boolean NOT NULL DEFAULT false;
 ALTER TABLE agent_handoffs ADD COLUMN IF NOT EXISTS share_topics text[] NOT NULL DEFAULT '{}';
--- NOT VALID here; 20261223162013100 validates it.
+-- NOT VALID here; 20261223191826100 validates it.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_share_topics_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_share_topics_check

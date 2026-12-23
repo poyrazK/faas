@@ -1,6 +1,6 @@
--- filename: 20261223162013040_agent_handoff_contracts_validate.sql
+-- filename: 20261223191826040_agent_handoff_contracts_validate.sql
 -- migration-compat: expand
--- ADR-20261218143724 slice 2b: validates the checks 20261223162013030 added
+-- ADR-20261218143724 slice 2b: validates the checks 20261223191826030 added
 -- NOT VALID, then drops the original unnamed state, finished and result
 -- checks they widen. Each step is its own transaction, so validation scans
 -- under a lock that never blocks writes.

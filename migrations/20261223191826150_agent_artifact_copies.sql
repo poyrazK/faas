@@ -1,4 +1,4 @@
--- filename: 20261223162013150_agent_artifact_copies.sql
+-- filename: 20261223191826150_agent_artifact_copies.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3d: files on a handoff to another account. A
 -- share or a completion file is copied into the reading account's storage
@@ -7,7 +7,7 @@
 -- quota, is visible only while its handoff is accepted or completed, and
 -- the artifact sweep removes it at expiry. A copy's ID derives from its
 -- handoff and source file, so one share or completion makes one copy.
--- 20261223162013160 validates the check and builds the quota index.
+-- 20261223191826160 validates the check and builds the quota index.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
@@ -21,7 +21,7 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'agent_artifacts_copy_check' AND conrelid = 'agent_artifacts'::regclass) THEN
     ALTER TABLE agent_artifacts ADD CONSTRAINT agent_artifacts_copy_check CHECK (
       (copy_of IS NULL AND copy_handoff_id IS NULL AND copied_by_account IS NULL AND copy_receipt IS NULL AND copied_at IS NULL)
-      -- An A2A task's input file (slice 5b, 20261223162013190): no source,
+      -- An A2A task's input file (slice 5b, 20261223191826190): no source,
       -- bound to its task, ready once its receipt is set.
       OR (copy_of IS NULL AND copy_handoff_id IS NOT NULL AND copied_by_account IS NULL AND (copied_at IS NULL) = (copy_receipt IS NULL))
       OR (copy_of IS NOT NULL AND copy_handoff_id IS NOT NULL AND copied_by_account IS NOT NULL

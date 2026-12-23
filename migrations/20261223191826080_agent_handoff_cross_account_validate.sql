@@ -1,4 +1,4 @@
--- filename: 20261223162013080_agent_handoff_cross_account_validate.sql
+-- filename: 20261223191826080_agent_handoff_cross_account_validate.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3a: validates agent_handoffs_cross_account_check
 -- and builds the cross-account handoff indexes without blocking writes.

@@ -1,4 +1,4 @@
--- filename: 20261223162013140_agent_paid_handoffs_validate.sql
+-- filename: 20261223191826140_agent_paid_handoffs_validate.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3c: validates the price and agent_tasks checks
 -- and builds the open paid handoff index without blocking writes.

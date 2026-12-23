@@ -1,9 +1,9 @@
--- filename: 20261223162013070_agent_handoff_cross_account.sql
+-- filename: 20261223191826070_agent_handoff_cross_account.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3a: a cross-account handoff records the
 -- receiving account, the listing and allowance that admitted it, and holds
 -- that keep it from the receiver until a person approves. The check is
--- NOT VALID here; 20261223162013080 validates it.
+-- NOT VALID here; 20261223191826080 validates it.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin

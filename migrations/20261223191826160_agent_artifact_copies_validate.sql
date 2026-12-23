@@ -1,4 +1,4 @@
--- filename: 20261223162013160_agent_artifact_copies_validate.sql
+-- filename: 20261223191826160_agent_artifact_copies_validate.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3d: validates agent_artifacts_copy_check and
 -- builds the index that counts a sharing account's copies against its

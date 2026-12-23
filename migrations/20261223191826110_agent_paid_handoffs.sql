@@ -1,11 +1,11 @@
--- filename: 20261223162013110_agent_paid_handoffs.sql
+-- filename: 20261223191826110_agent_paid_handoffs.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3c: paid handoffs to agents in other accounts.
 -- A handoff to a priced skill snapshots the card's price when offered and
 -- reserves it against the mission budget and the allowance's monthly
--- limit. Completion records a charge (20261223162013120), which the
+-- limit. Completion records a charge (20261223191826120), which the
 -- receiving app's consumer statements bill as a fixed-price line to the
--- calling organization's consumer (20261223162013130). 20261223162013140
+-- calling organization's consumer (20261223191826130). 20261223191826140
 -- validates the checks and builds the open-price index.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

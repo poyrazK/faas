@@ -1,8 +1,8 @@
--- filename: 20261223162013130_consumer_statement_agent_tasks.sql
+-- filename: 20261223191826130_consumer_statement_agent_tasks.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 3c: consumer statements carry completed paid
 -- handoffs as fixed-price agent_tasks lines. The check is NOT VALID here;
--- 20261223162013140 validates it.
+-- 20261223191826140 validates it.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin

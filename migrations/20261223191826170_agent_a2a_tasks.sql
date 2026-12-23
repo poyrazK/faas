@@ -1,4 +1,4 @@
--- filename: 20261223162013170_agent_a2a_tasks.sql
+-- filename: 20261223191826170_agent_a2a_tasks.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 5a: an inbound A2A task is a handoff offered by
 -- an API consumer of the receiving app, under the app's live listing. The
@@ -11,7 +11,7 @@
 -- existing unique key. agent_handoffs_check1 (sender app <> recipient app;
 -- agent_handoffs_check is the expiry window)
 -- is replaced by agent_handoffs_distinct_apps_check, which exempts A2A
--- tasks. 20261223162013180 validates both checks, drops the old one and
+-- tasks. 20261223191826180 validates both checks, drops the old one and
 -- builds the list index.
 -- +goose Up
 -- Slice 5c (outbound): agent_a2a_remotes is a calling organization's

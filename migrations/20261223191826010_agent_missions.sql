@@ -1,4 +1,4 @@
--- filename: 20261223162013010_agent_missions.sql
+-- filename: 20261223191826010_agent_missions.sql
 -- migration-compat: expand
 -- ADR-20261218143724 slice 1a. A mission groups hosted agent threads under
 -- one goal. Membership is keyed by the thread, so a thread belongs to at most
