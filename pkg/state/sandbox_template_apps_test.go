@@ -103,8 +103,10 @@ func TestAgentImageAppsHaveTheirOwnPool(t *testing.T) {
 			if err := create(AppManagedKindAgentImage); !errors.As(err, &qe) || qe.Kind != QuotaErrorKindAgentImages || qe.Limit != limit || qe.Observed != limit {
 				t.Fatalf("image app past the pool = %v", err)
 			}
-			if err := create(""); err != nil {
-				t.Fatalf("a sandbox template after the image pool filled: %v", err)
+			for i := range api.SandboxTemplatesMax[api.PlanHobby.PlanIndex()] {
+				if err := create(""); err != nil {
+					t.Fatalf("sandbox template %d after the image pool filled: %v", i, err)
+				}
 			}
 		})
 	}

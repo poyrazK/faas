@@ -203,6 +203,10 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 		if deliveries[i].Type != api.AgentDeliveryBucket {
 			continue
 		}
+		if t.AppID == "" {
+			// A dev run of an agent that no app manages.
+			return &ReferenceError{Agent: d.Name, Kind: ReferenceBucket, Name: deliveries[i].Bucket}
+		}
 		id, err := s.q.AgentBucketNamed(ctx, tx, sqlc.AgentBucketNamedParams{AccountID: t.AccountID, AppID: t.AppID, Scope: t.Scope, Name: deliveries[i].Bucket})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return &ReferenceError{Agent: d.Name, Kind: ReferenceBucket, Name: deliveries[i].Bucket}
