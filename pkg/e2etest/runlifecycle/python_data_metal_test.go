@@ -32,9 +32,15 @@ def draws():
     with tempfile.NamedTemporaryFile() as f:
         name = os.path.basename(f.name)
     return {"random": str(random.getrandbits(128)), "numpy": str(np.random.randint(0, 2**62)), "default_rng": str(np.random.default_rng().integers(2**62)), "tempfile": name}
-_totals = main
+def spent():
+    import resource, time
+    u = resource.getrusage(resource.RUSAGE_SELF)
+    return {"cpu_ms": round(time.process_time() * 1000), "clock_ms": round(time.monotonic() * 1000), "minor_faults": u.ru_minflt, "major_faults": u.ru_majflt}
+_loaded, _totals = spent(), main
 def main(input, context):
-    return {**_totals(input, context), "draws": draws()}
+    got = {**_totals(input, context), "draws": draws()}
+    with open("/proc/self/stat") as f: ticks = f.read().rsplit(")", 1)[1].split()[11:13]
+    return {**got, "loaded": _loaded, "finished": spent(), "stat_ticks": ticks}
 `
 
 // pythonDataWarmCPUMS separates a Run that found NumPy and pandas loaded from
@@ -138,6 +144,9 @@ func TestSourcePythonDataMetal(t *testing.T) {
 			if row.Usage == nil || row.Usage.CPUTimeMS >= pythonDataWarmCPUMS {
 				t.Errorf("usage %+v: the template did not restore with NumPy and pandas loaded", row.Usage)
 			}
+			// Process totals, which include the template's import: they say where
+			// a slow Run spent its time.
+			t.Logf("data-restore-%d: %s", i, row.Result)
 			var got struct {
 				Draws map[string]string `json:"draws"`
 			}
