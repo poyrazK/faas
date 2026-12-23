@@ -335,7 +335,7 @@ func (j *sandboxToolJourney) grantedCall(t *testing.T) {
 	history := object(t, j.tg.ok(t, time.Minute, "sandbox", "tool", "history", j.tool, "--caller", email, "--json").stdout)
 	calls, _ := field(history, "calls").([]any)
 	totals, _ := field(history, "totals").(map[string]any)
-	if len(calls) != 2 || totals["succeeded"] != float64(1) || totals["failed"] != float64(1) || totals["charged_millicents"] != float64(sandboxToolPriceMillicents) {
+	if len(calls) != 2 || num(totals, "succeeded") != 1 || num(totals, "failed") != 1 || num(totals, "charged_millicents") != float64(sandboxToolPriceMillicents) {
 		t.Errorf("the owner's history of the second account has %d calls, totals %v; want one succeeded and charged, one failed", len(calls), totals)
 	}
 

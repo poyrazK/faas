@@ -268,7 +268,12 @@ var registry = []Spec{
 		cols("agent_execution_workflows", "sealed_plan"),
 		// Hosted tool bodies are opened only by apid. Queue replay can
 		// include validation details, so its receipt is sealed as well.
-		cols("agent_handoffs", "request_body", "result_body"),
+		cols("agent_handoffs", "request_body", "result_body", "a2a_question", "a2a_answer"),
+		// ADR-20261218143724: credentials for A2A webhooks and outside
+		// agents, and mission calls waiting for a budget decision.
+		cols("agent_a2a_push_configs", "credentials"),
+		cols("agent_a2a_remotes", "credential"),
+		cols("agent_mission_parked_calls", "invocation"),
 		cols("agent_human_inputs", "definition", "answer"),
 		cols("agent_inbox_payloads", "body"),
 		cols("agent_mcp_actions", "sealed_request", "sealed_result"),
@@ -374,6 +379,7 @@ var NonSecretColumns = []Column{
 	{Table: "agent_memory_calls", Name: "receipt"},
 	{Table: "agent_worker_pool_calls", Name: "receipt"},
 	// Artifact receipts carry bounded status, IDs, counts and digests.
+	{Table: "agent_artifacts", Name: "copy_receipt"},
 	{Table: "agent_object_import_batches", Name: "items"},
 	{Table: "agent_postgres_exports", Name: "receipt"},
 	// Producer/issuer identity and wait selectors. A wait, cancellation or

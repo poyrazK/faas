@@ -3,6 +3,7 @@ package agenttools
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -36,9 +37,10 @@ func Browse() Tool {
 var browserKeys = api.SandboxBrowserKeys
 
 // Browser is gregale_browser; extract lists the extract action, once
-// its switch is on (ADR-20261210083758 §7), and form the form and page
-// actions (ADR-20261211201414 §8).
-func Browser(extract, form bool) Tool {
+// its switch is on (ADR-20261210083758 §7), form the form and page
+// actions (ADR-20261211201414 §8), and help request_help
+// (ADR-20261202083459 amendment 1).
+func Browser(extract, form, help bool) Tool {
 	tool := Tool{
 		Name: NameBrowser,
 		Description: "Drive a headless browser on public web pages, one action per call; each result is the page's snapshot: " +
@@ -174,6 +176,9 @@ func Browser(extract, form bool) Tool {
 	if extract {
 		addBrowserExtract(&tool)
 	}
+	if help {
+		addBrowserHelp(&tool)
+	}
 	tool.Actions = schemaActions(tool.InputSchema)
 	return tool
 }
@@ -192,7 +197,7 @@ const BrowserGatewayOmitsAction = api.SandboxBrowserActionPDF
 // the catalog's tool without the switched actions, and without what
 // BrowserGatewayOmits names.
 func BrowserGateway() Tool {
-	tool := Browser(false, false)
+	tool := Browser(false, false, false)
 	tool.Description = tool.GatewayDescription
 	props := tool.InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The package's own schema.
 	for _, name := range BrowserGatewayOmits {
@@ -267,6 +272,23 @@ func addBrowserExtract(tool *Tool) {
 			"schema": map[string]any{"type": "object", "description": "The answer's JSON Schema; its top level is an object"},
 		},
 		"required": []string{"integration_id", "model", "schema"}, "additionalProperties": false}
+}
+
+// browserHelpDescription is what the tool's description adds for
+// request_help.
+var browserHelpDescription = " request_help (reason: " + strings.Join(api.SandboxBrowserHelpReasons, ", ") + ") asks the person who " +
+	"runs you to help in the browser's live view: with payment details, which you must not type yourself, a sign-in you have no " +
+	"credential for, a code sent to them, a CAPTCHA or a confirmation only they may give. Leave the page where they are needed first. " +
+	"It returns at once; your actions are refused while they hold control, so take a snapshot later to go on."
+
+// addBrowserHelp lists request_help and its reason on the tool.
+func addBrowserHelp(tool *Tool) {
+	tool.Description += browserHelpDescription
+	props := tool.InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // Browser builds it.
+	action := props["action"].(map[string]any)               //nolint:forcetypeassert // Browser builds it.
+	kinds := action["enum"].([]string)                       //nolint:forcetypeassert // Browser builds it.
+	action["enum"] = append(append(kinds[:len(kinds)-1:len(kinds)-1], api.SandboxBrowserActionRequestHelp), kinds[len(kinds)-1])
+	props["reason"] = map[string]any{"type": "string", "enum": api.SandboxBrowserHelpReasons, "description": "request_help's reason"}
 }
 
 // browserPDFSchema is the pdf field's schema: Playwright's page.pdf()

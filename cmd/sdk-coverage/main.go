@@ -483,6 +483,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-runs/{id}":                                 true,
 	"DELETE /v1/agent-runs/{id}":                              true,
 	"GET /v1/agent-runs/{id}/events":                          true,
+	"GET /v1/agent-runs/{id}/events/{seq}/content":            true,
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      true,
 	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     true,
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": true,

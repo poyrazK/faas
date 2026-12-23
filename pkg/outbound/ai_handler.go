@@ -46,6 +46,9 @@ func (b *observedBody) Read(p []byte) (int, error) {
 		if b.observer.capture != nil {
 			b.observer.capture.Write(p[:n])
 		}
+		if b.observer.runCapture != nil {
+			b.observer.runCapture.Write(p[:n])
+		}
 	}
 	return n, err
 }
@@ -291,7 +294,8 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	}
-	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte, capture: observer.capture}
+	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte, capture: observer.capture,
+		runCapture: observer.runCapture}
 	if outcome != AIUsageOutcomeError {
 		settled.toolCalls, settled.toolSignature = observer.toolCalls()
 	}
@@ -308,6 +312,7 @@ type settledAIUsage struct {
 	cost            aiExactCost
 	timeToFirstByte time.Duration
 	capture         *aiContentCapture
+	runCapture      *runModelCapture
 	// toolCalls and toolSignature are the tool calls the response requested
 	// (ADR 20261020202035).
 	toolCalls     []string
@@ -348,7 +353,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	}()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
-	h.noteModelCall(ctx, integration, usage, outcome, cost)
+	h.noteModelCall(ctx, integration, usage, outcome, cost, settled.runCapture)
 	promptCacheSaved := promptCacheSavedMillicents(integration, usage, cost)
 	if isCustomerKeyCall(ctx) {
 		// The customer pays its provider: the run's own ledger above has the

@@ -121,10 +121,15 @@
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
-      "description": "Run a coding-agent harness in a one-shot microVM from the API, a stored workflow step or a broker trigger.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261027090010-agent-runs-and-agent-step",
+      "description": "Run sandbox sessions and coding-agent harnesses in microVMs from the API, a stored workflow step or a broker trigger.",
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/sandbox-beta",
       "acceptance_test": "pkg/e2etest/agentchain/agentchain_metal_test.go::TestMetalAgentPRTriage",
       "routes": [
         "/v1/agent-callbacks",

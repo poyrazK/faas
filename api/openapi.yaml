@@ -74064,7 +74064,8 @@ paths:
       description: |
         The run's state changes, tool calls, approvals, model calls and
         output volume in one order. Events hold metadata only: no prompts,
-        tool arguments, results or output text. With `Accept:
+        tool arguments, results or output text. An event with `has_content`
+        has them at `/v1/agent-runs/{id}/events/{seq}/content`. With `Accept:
         text/event-stream` the response follows the run: each event is sent
         with its `seq` as the event ID, and an `end` event closes the stream
         once the run has ended. A stream closes after 5 minutes; reconnect
@@ -74083,6 +74084,33 @@ paths:
               schema: { $ref: '#/components/schemas/HostedAgentRunEventList' }
             text/event-stream:
               schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-runs/{id}/events/{seq}/content:
+    get:
+      tags: [workflows]
+      operationId: getHostedAgentRunEventContent
+      summary: Read what one event of a run read and wrote.
+      description: |
+        A tool's arguments or result, a model call's new messages and answer,
+        or the text the harness printed. Only runs of an agent version with
+        `record_content` have content. Credentials and common personal data
+        are replaced before it is stored, each side is shortened to 32 KiB,
+        and it is deleted after 7 days. Requires hosted agent access and
+        read scope.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentRunID'
+        - { name: seq, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, description: "The timeline event's `seq`." }
+      responses:
+        '200':
+          description: The event's redacted content.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRunEventContent' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -81426,8 +81454,8 @@ paths:
         - { name: include_properties, in: query, required: false, description: Include property names observed in the raw event range., schema: { type: boolean } }
         - { name: property, in: query, required: false, description: "Include independently counted series for up to twenty literal values, prioritizing property_value selections and then frequency for this key. Requires raw event history and cannot be combined with by.", schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' } }
         - { name: property_value, in: query, required: false, style: form, explode: true, description: Literal values to include even when less frequent. Requires property., schema: { type: array, maxItems: 5, uniqueItems: true, items: { type: string, maxLength: 256 } } }
-        - { name: by, in: query, required: false, description: "Breakdown: flag:KEY or property:KEY.", schema: { type: string, maxLength: 80 } }
-        - { name: where, in: query, required: false, description: "Repeatable KEY:VALUE property filter.", schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: by, in: query, required: false, description: "Breakdown: flag:KEY or property:KEY, or with unit subject profile:KEY.", schema: { type: string, maxLength: 80 } }
+        - { name: where, in: query, required: false, description: "Repeatable KEY:VALUE property filter. With unit subject, profile.KEY:VALUE keeps users whose profile holds the value.", schema: { type: array, items: { type: string } }, style: form, explode: true }
         - { name: from, in: query, required: false, description: Range start (RFC 3339)., schema: { type: string, format: date-time } }
         - { name: until, in: query, required: false, description: Range end (RFC 3339); defaults to now., schema: { type: string, format: date-time } }
         - { name: cohort, in: query, required: false, description: Key of a live cohort in this environment. Only account units are supported. The series uses its latest successful materialization., schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$' } }
@@ -117481,7 +117509,7 @@ components:
       required: [event]
       properties:
         event: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$' }
-        where: { type: object, maxProperties: 10, additionalProperties: { type: string }, description: Property values the step's events must carry. }
+        where: { type: object, maxProperties: 10, additionalProperties: { type: string }, description: "Property values the step's events must carry. With unit subject, a profile.KEY entry keeps users whose profile holds the value." }
     InsightFunnelRequest:
       description: A funnel query.
       type: object
@@ -117493,7 +117521,7 @@ components:
         until: { type: string, format: date-time }
         window: { type: string, description: "Go duration from the first step to the last, 1h to 720h; default 168h." }
         unit: { type: string, enum: [customer, subject], default: customer }
-        by: { type: string, description: "flag:KEY or property:KEY." }
+        by: { type: string, description: "flag:KEY or property:KEY, or with unit subject profile:KEY." }
         cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: Live cohort key for an account funnel without a breakdown. }
         comparison_cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: A second live cohort evaluated with the same settings as cohort. }
     InsightFunnelStep:
@@ -117541,7 +117569,7 @@ components:
         period: { type: string, enum: [day, week], default: day }
         periods: { type: integer, minimum: 1, maximum: 12 }
         unit: { type: string, enum: [customer, subject], default: customer }
-        by: { type: string, description: "Split cohorts by flag:KEY or property:KEY." }
+        by: { type: string, description: "Split cohorts by flag:KEY or property:KEY, or with unit subject profile:KEY." }
         cohort_id: { type: string, format: uuid, description: Restrict account retention to a saved cohort in this environment. }
         cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: Environment live cohort key for account retention without a saved cohort or breakdown. }
         comparison_cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: A distinct live cohort evaluated with the same events and completed-period cutoff. }
@@ -117785,9 +117813,71 @@ components:
       properties:
         events:
           type: array
-          minItems: 1
           maxItems: 100
+          description: "1 to 100 events, or none when the batch carries only identities or profiles."
           items: { $ref: '#/components/schemas/IngestEvent' }
+        identities:
+          type: array
+          maxItems: 100
+          description: "Links of anonymous identifiers to users. Product analytics then counts each anonymous identifier's events as its user's."
+          items: { $ref: '#/components/schemas/AnalyticsIdentify' }
+        profiles:
+          type: array
+          maxItems: 100
+          description: "Changes to users' profiles, applied after the batch's identities. A browser key changes only profiles that exist: of the subject or of the user it links to."
+          items: { $ref: '#/components/schemas/AnalyticsProfileSet' }
+    AnalyticsIdentify:
+      description: "Says an anonymous identifier, such as one a web page kept before sign-in, is a user. Only hashes of both identifiers are stored."
+      type: object
+      additionalProperties: false
+      required: [anonymous_id, subject]
+      properties:
+        anonymous_id: { type: string, pattern: '^[!-~]{1,128}$' }
+        subject: { type: string, pattern: '^[!-~]{1,128}$' }
+        properties:
+          type: object
+          maxProperties: 10
+          propertyNames: { pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          additionalProperties: { type: string, maxLength: 256 }
+          description: "Profile values to set for the user, such as plan or company. Values already on the profile under other keys are kept."
+    AnalyticsProfileSet:
+      description: "A change to one user's profile: up to 10 current string values, such as plan or company, that subject queries filter by (where profile.KEY) and break down by (by profile:KEY). Only a hash of the subject is stored. At least one of properties and unset is required."
+      type: object
+      additionalProperties: false
+      required: [subject]
+      properties:
+        subject: { type: string, pattern: '^[!-~]{1,128}$', description: "The user, or an anonymous identifier linked to one." }
+        properties:
+          type: object
+          maxProperties: 10
+          propertyNames: { pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          additionalProperties: { type: string, maxLength: 256 }
+          description: Values to set. Other keys keep their values.
+        unset:
+          type: array
+          maxItems: 10
+          items: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          description: Keys to remove from the profile.
+    AnalyticsProfilesResult:
+      description: A batch's profile changes by outcome.
+      type: object
+      required: [updated, unknown_subject, limit, invalid, dropped_keys]
+      properties:
+        updated: { type: integer, description: Profiles written. }
+        unknown_subject: { type: integer, description: "A browser key, in a profile change or an identity's properties, named a subject with no profile that links to no user with one." }
+        limit: { type: integer, description: "The environment already keeps as many profiles as its plan allows (Hobby 1,000, Pro 50,000, Scale 500,000)." }
+        invalid: { type: integer, description: "A subject, key or value is malformed, or the change sets and removes nothing." }
+        dropped_keys: { type: integer, description: "Values left out because the profile already holds 10 keys or the environment 50 distinct keys." }
+    AnalyticsIdentitiesResult:
+      description: A batch's identities by outcome.
+      type: object
+      required: [linked, unchanged, conflict, limit, invalid]
+      properties:
+        linked: { type: integer, description: Made or changed a link. }
+        unchanged: { type: integer, description: The link already held. }
+        conflict: { type: integer, description: "The anonymous identifier links to another user and a browser key cannot change it, or the link would merge two users." }
+        limit: { type: integer, description: The user already has 100 anonymous identifiers. }
+        invalid: { type: integer, description: An identifier is empty or has characters outside printable ASCII. }
     AnalyticsExportEvent:
       description: One exported analytics event (an NDJSON line).
       type: object
@@ -117849,11 +117939,21 @@ components:
           type: array
           maxItems: 100
           items: { $ref: '#/components/schemas/FlagEvent' }
-          description: "1 to 100 events, or none when the batch carries only exposures."
+          description: "1 to 100 events, or none when the batch carries only exposures, identities or profiles."
         exposures:
           type: array
           maxItems: 100
           items: { $ref: '#/components/schemas/FlagExposure' }
+        identities:
+          type: array
+          maxItems: 100
+          description: "Identities an app reports for its signed-in users, linking each anonymous identifier to a user for product analytics."
+          items: { $ref: '#/components/schemas/AnalyticsIdentify' }
+        profiles:
+          type: array
+          maxItems: 100
+          description: "Profile changes an app reports for its users, applied after the batch's identities."
+          items: { $ref: '#/components/schemas/AnalyticsProfileSet' }
     FlagExposure:
       description: "One end user's exposure to a running subject experiment's rule, which SDKs report at most hourly per subject and variant. Only the subject's hash is kept."
       type: object
@@ -117873,6 +117973,8 @@ components:
       properties:
         accepted: { type: integer }
         exposures: { type: integer, description: "Exposures that matched a running subject experiment of an active customer." }
+        identities: { $ref: '#/components/schemas/AnalyticsIdentitiesResult' }
+        profiles: { $ref: '#/components/schemas/AnalyticsProfilesResult' }
         dropped:
           type: object
           required: [quota, unknown_customer, name_limit, invalid]
@@ -132712,6 +132814,16 @@ components:
         rate_card_id: { type: string, format: uuid }
         amount_millicents: { type: integer, format: int64, description: "Negative only for a minimum top-up an adjustment reduces because late usage covers it." }
 
+    APIConsumerStatementAgentTaskResponse:
+      description: "One completed paid handoff from another account's agent, charged at the skill's card price."
+      type: object
+      required: [handoff_id, skill, charged_at, amount_millicents]
+      properties:
+        handoff_id: { type: string, format: uuid }
+        skill: { type: string }
+        charged_at: { type: string, format: date-time }
+        amount_millicents: { type: integer, format: int64, minimum: 1 }
+
     APIConsumerUsageStatementResponse:
       description: "Immutable, auditable API consumer usage snapshot. One period can hold several revisions: a changed draft is superseded by the next revision, and every revision after a finalized one carries only usage that arrived later."
       type: object
@@ -132736,6 +132848,10 @@ components:
           type: array
           description: "The month's base fees and minimum top-ups; amount_millicents includes them."
           items: { $ref: '#/components/schemas/APIConsumerStatementFeeResponse' }
+        agent_tasks:
+          type: array
+          description: "Completed paid handoffs from the consumer's agents to the app's agent card skills, at the card price in USD; amount_millicents includes them."
+          items: { $ref: '#/components/schemas/APIConsumerStatementAgentTaskResponse' }
         as_of: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         finalized_at: { type: [string, "null"], format: date-time }
@@ -162356,6 +162472,19 @@ components:
         finished_at: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
+        continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
+        workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+
+    HostedAgentRunWorkspace:
+      description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [kept, not_kept, expired] }
+        reason: { type: string, description: "Why the files were not kept, such as `too_large`." }
+        bytes: { type: integer, format: int64, description: "Compressed size of the kept files." }
+        session: { type: boolean, description: "The harness's conversation was kept, so a follow-up run resumes it." }
+        expires_at: { type: string, format: date-time, description: "When the kept files are deleted." }
 
     HostedAgentRunUsage:
       description: What a hosted run has used so far. Only reading one run returns it.
@@ -162378,6 +162507,7 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunEvent' } }
         next_after: { type: integer, format: int64, description: "The `after` value of the next page." }
         dropped: { type: integer, format: int64, description: Events left out because the timeline was full. }
+        content_dropped: { type: integer, format: int64, description: Events kept without their content because a content limit was reached. }
         finished: { type: boolean, description: The run has ended and this page reaches the end of its timeline. }
 
     HostedAgentRunEvent:
@@ -162389,6 +162519,20 @@ components:
         type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call] }
         at: { type: string, format: date-time }
         data: { type: object, additionalProperties: true, description: Metadata of the event; its keys depend on the type. }
+        has_content: { type: boolean, description: The event's recorded content can be read. }
+
+    HostedAgentRunEventContent:
+      description: What one event of a hosted run read and wrote, redacted. A missing side was not recorded.
+      type: object
+      required: [seq, type, expires_at]
+      properties:
+        seq: { type: integer, format: int64 }
+        type: { type: string, description: The event's type. }
+        input: { type: string, description: "A tool's arguments, or the messages a model call added." }
+        input_truncated: { type: boolean }
+        output: { type: string, description: "A tool's result, a model's answer, or the text the harness printed." }
+        output_truncated: { type: boolean }
+        expires_at: { type: string, format: date-time, description: When the content is deleted. }
 
     HostedAgentApprovalList:
       description: The tool requests of one hosted run.
