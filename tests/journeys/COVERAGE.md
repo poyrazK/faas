@@ -281,7 +281,10 @@ refund made in Stripe (`refund_reaches_customer`) and the customer closing the
 account (`customer_closes_account`). Completing the hosted Checkout needs a
 person and `GREGALE_E2E_STRIPE_CHECKOUT_WAIT`. Not covered: declined cards and
 overdue holds, monthly billing runs, taxes, credit packs (live mode only) and
-the card upgrade link of a free OAuth customer.
+the card upgrade link of a free OAuth customer. This journey has not run
+against Stripe yet. Without a key, `TestPaidSellerFlow` and
+`TestPaidSellerFlowDeclinedCard` in `pkg/apid/apidserver` take the same path,
+and a declined card, through the API against a stand-in for Stripe.
 
 Consumer teams (ADR-20261209184216) are not a GA row. `TestConsumerTeams`
 (full tier) skips without the `api_monetization` or `api_consumer_teams`
