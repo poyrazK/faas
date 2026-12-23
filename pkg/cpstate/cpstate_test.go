@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // writeTree creates files under root with the given contents and modes.
@@ -33,9 +34,9 @@ func writeTree(t *testing.T, root string, files map[string]os.FileMode) {
 	}
 }
 
-func newIdentity(t *testing.T) *age.X25519Identity {
+func newIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

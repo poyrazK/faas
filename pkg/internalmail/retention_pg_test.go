@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	q "github.com/onebox-faas/faas/pkg/internalmail/sqlc"
 )
 
@@ -339,7 +339,7 @@ func TestPGRetentionRollbackOnCorruptionAndGateRevocation(t *testing.T) {
 	}
 	assertPayloadRetained(t, f, first.ID)
 	assertPayloadRetained(t, f, second.ID)
-	wrongIdentity, err := age.GenerateX25519Identity()
+	wrongIdentity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

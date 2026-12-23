@@ -30,7 +30,7 @@ func (s *server) linearOAuthService() (issuetrackers.LinearOAuthService, bool) {
 	}
 	// Linear OAuth credentials and consent flows are account values (ADR
 	// 20261022111812). No recipient leaves the service unconfigured.
-	recipients, _ := accountRecipients(hostSecretRecipient())
+	recipients := accountServiceRecipients()
 	return issuetrackers.LinearOAuthService{Store: store, Provider: provider, Verifier: verifier, Config: s.linearOAuthConfig, Recipients: recipients, Identities: accountIdentities()}, ok
 }
 func (s *server) dashboardLinearOAuthForm(w http.ResponseWriter, r *http.Request, acct state.Account) {

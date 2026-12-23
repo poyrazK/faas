@@ -5,12 +5,12 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestPayloadBindingAndRotation(t *testing.T) {
-	makeID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	makeID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -18,10 +18,10 @@ func TestPayloadBindingAndRotation(t *testing.T) {
 	}
 	old, current := makeID(), makeID()
 	keys := Keys{
-		Recipients: func() ([]*age.X25519Recipient, error) {
-			return []*age.X25519Recipient{old.Recipient(), current.Recipient()}, nil
+		Recipients: func() ([]*agekey.Recipient, error) {
+			return []*agekey.Recipient{old.Recipient(), current.Recipient()}, nil
 		},
-		Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{current} },
+		Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{current} },
 	}
 	body := bytes.Repeat([]byte("x"), 2048)
 	sealed, err := keys.Seal("webhook", body, len(body), "account", "record")

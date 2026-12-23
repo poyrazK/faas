@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -43,8 +42,8 @@ var ErrNoIdentity = errors.New("sealdomain: no identity loaded")
 // contract step removes them from the unit. Empty paths are skipped, a
 // missing file is skipped, and a file that exists but does not parse is an
 // error. Duplicates are dropped. At least one identity must load.
-func LoadReaderIdentities(domainPath string, legacyPaths ...string) ([]*age.X25519Identity, error) {
-	var out []*age.X25519Identity
+func LoadReaderIdentities(domainPath string, legacyPaths ...string) ([]*agekey.Identity, error) {
+	var out []*agekey.Identity
 	seen := map[string]bool{}
 	for _, p := range append([]string{domainPath}, legacyPaths...) {
 		if p == "" {
@@ -101,29 +100,52 @@ func ParseWriteMode(s string) (WriteMode, error) {
 
 // Recipients returns the recipients a writer seals to under mode. fleet is
 // the shared fleet recipient; domain is nil until the domain is staged.
-func Recipients(mode WriteMode, domain, fleet *age.X25519Recipient) ([]*age.X25519Recipient, error) {
+// Until ADR-20261203090749 slice 2 widens the storage limits, a post-quantum
+// recipient among them is refused with secretbox.ErrHybridSealing, so a
+// writer configured with one fails its boot (BootError) rather than every
+// write.
+func Recipients(mode WriteMode, domain, fleet *agekey.Recipient) ([]*agekey.Recipient, error) {
+	out, err := recipients(mode, domain, fleet)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range out {
+		if r.Kind() == agekey.Hybrid {
+			return nil, fmt.Errorf("sealdomain: write mode %q: %w", mode, secretbox.ErrHybridSealing)
+		}
+	}
+	return out, nil
+}
+
+func recipients(mode WriteMode, domain, fleet *agekey.Recipient) ([]*agekey.Recipient, error) {
 	switch mode {
 	case WriteDomain:
 		if domain == nil {
 			return nil, errors.New("sealdomain: write mode domain needs the domain recipient")
 		}
-		return []*age.X25519Recipient{domain}, nil
+		return []*agekey.Recipient{domain}, nil
 	case WriteDual:
 		if domain == nil || fleet == nil {
 			return nil, errors.New("sealdomain: write mode dual needs the domain and fleet recipients")
 		}
-		return []*age.X25519Recipient{domain, fleet}, nil
+		if err := agekey.SameKind(domain, fleet); err != nil {
+			return nil, fmt.Errorf("sealdomain: write mode dual: %w", err)
+		}
+		return []*agekey.Recipient{domain, fleet}, nil
 	case WriteFleet:
 		if fleet == nil {
 			return nil, errors.New("sealdomain: write mode fleet needs the fleet recipient")
 		}
-		return []*age.X25519Recipient{fleet}, nil
+		return []*agekey.Recipient{fleet}, nil
 	case WriteAuto:
 		if domain != nil && fleet != nil {
-			return []*age.X25519Recipient{domain, fleet}, nil
+			if err := agekey.SameKind(domain, fleet); err != nil {
+				return nil, fmt.Errorf("sealdomain: write mode auto seals to the domain and fleet recipients; set write mode domain before staging a domain recipient of another kind: %w", err)
+			}
+			return []*agekey.Recipient{domain, fleet}, nil
 		}
 		if fleet != nil {
-			return []*age.X25519Recipient{fleet}, nil
+			return []*agekey.Recipient{fleet}, nil
 		}
 		return nil, errors.New("sealdomain: no recipient staged")
 	default:
@@ -131,11 +153,38 @@ func Recipients(mode WriteMode, domain, fleet *age.X25519Recipient) ([]*age.X255
 	}
 }
 
+// BootError is the error a writer's boot fails with, given what Recipients
+// returned for mode, or nil. auto and fleet may boot before a recipient is
+// staged: the first write fails instead. Any other mode that cannot pick
+// recipients fails the boot. A kind error (IsKindError) fails the boot in
+// every mode, auto included, because every write would fail with it
+// (ADR-20261203090749 §2).
+func BootError(mode WriteMode, err error) error {
+	if err == nil {
+		return nil
+	}
+	if IsKindError(err) {
+		return err
+	}
+	if mode == WriteAuto || mode == WriteFleet {
+		return nil
+	}
+	return err
+}
+
+// IsKindError reports whether err from Recipients is about the recipients'
+// kinds rather than a missing recipient: a domain and fleet recipient of
+// different kinds, which age refuses to seal one value to, or a post-quantum
+// recipient before slice 2.
+func IsKindError(err error) bool {
+	return errors.Is(err, agekey.ErrMixedKinds) || errors.Is(err, secretbox.ErrHybridSealing)
+}
+
 // KeyID is the key id stored beside a value sealed to recipients, for a
 // reader that re-keys by key id (s3-gatewayd re-seals any credential whose
 // id is not its current key): the fleet recipient while the value still
 // opens with it, else the first recipient (the domain).
-func KeyID(recipients []*age.X25519Recipient, fleet *age.X25519Recipient) string {
+func KeyID(recipients []*agekey.Recipient, fleet *agekey.Recipient) string {
 	if fleet != nil {
 		for _, r := range recipients {
 			if r.String() == fleet.String() {

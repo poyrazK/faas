@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -74,7 +74,7 @@ func (s *server) projectEnvironmentClonePostgresContents(ctx context.Context, l 
 	}
 	// An existing undispatched reservation retains its original recipient even
 	// when the configured current recipient changes. Missing old keys fail closed.
-	var recipient *age.X25519Recipient
+	var recipient *agekey.Recipient
 	for _, id := range identities {
 		if id != nil && id.Recipient().String() == a.KeyID {
 			recipient = id.Recipient()
