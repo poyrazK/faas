@@ -21,9 +21,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -56,7 +56,7 @@ type Handler struct {
 	// Origin is the API's public origin, which serves the pages.
 	Origin string
 	// Recipients are outboundd's: what is sealed to them, apid cannot open.
-	Recipients func() ([]*age.X25519Recipient, error)
+	Recipients func() ([]*agekey.Recipient, error)
 	Audit      func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log        *slog.Logger
 	// ReturnWait bounds the wait for the exchange; the limits table's when

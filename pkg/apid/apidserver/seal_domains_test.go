@@ -13,8 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/outbound"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -53,7 +52,7 @@ func TestSealOutboundCredential_FollowsTheDomainRollout(t *testing.T) {
 			if !ok {
 				t.Fatalf("seal failed: %d %s", rec.Code, rec.Body.String())
 			}
-			for who, want := range map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
+			for who, want := range map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
 				ns, plain, err := secretbox.OpenBytes(who, sealed)
 				if opened := err == nil && ns == outbound.ManagedAuthorizationSealNamespace && string(plain) == "Bearer sk-domain"; opened != want {
 					t.Errorf("%s opens = %v, want %v", who.Recipient(), opened, want)
@@ -114,12 +113,12 @@ func TestSetGithubWebhookSecret_StoresASealedCopy(t *testing.T) {
 		srv.Handler().ServeHTTP(rec, req)
 		return rec, store
 	}
-	setSecretRecipient := func(t *testing.T, r *age.X25519Recipient) {
+	setSecretRecipient := func(t *testing.T, r *agekey.Recipient) {
 		prev := *apidserver.SetSecretRecipient
 		t.Cleanup(func() { *apidserver.SetSecretRecipient = prev })
 		*apidserver.SetSecretRecipient = nil
 		if r != nil {
-			*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return r }
+			*apidserver.SetSecretRecipient = func() *agekey.Recipient { return r }
 		}
 	}
 
@@ -136,7 +135,7 @@ func TestSetGithubWebhookSecret_StoresASealedCopy(t *testing.T) {
 		if len(got.Value) != 0 {
 			t.Fatal("the secret was stored in plaintext; only the sealed copy is written now")
 		}
-		opened, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{fleet}, got.Sealed)
+		opened, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{fleet}, got.Sealed)
 		if err != nil || !bytes.Equal(opened, secret) {
 			t.Fatalf("sealed copy opens to %q, %v", opened, err)
 		}
@@ -153,7 +152,7 @@ func TestSetGithubWebhookSecret_StoresASealedCopy(t *testing.T) {
 	})
 }
 
-func withOutboundRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withOutboundRecipients(t *testing.T, fleet *agekey.Recipient, staged bool, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevFleet, prevDomain, prevMode := *apidserver.OutboundCredentialRecipient, *apidserver.OutboundDomainRecipient, *apidserver.OutboundWriteMode
 	t.Cleanup(func() {
@@ -161,18 +160,18 @@ func withOutboundRecipients(t *testing.T, fleet *age.X25519Recipient, staged boo
 	})
 	*apidserver.OutboundCredentialRecipient = nil
 	if fleet != nil {
-		*apidserver.OutboundCredentialRecipient = func() *age.X25519Recipient { return fleet }
+		*apidserver.OutboundCredentialRecipient = func() *agekey.Recipient { return fleet }
 	}
 	*apidserver.OutboundDomainRecipient = nil
 	if staged {
-		*apidserver.OutboundDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.OutboundDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.OutboundWriteMode = mode
 }
 
-func mustSealIdentity(t *testing.T) *age.X25519Identity {
+func mustSealIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

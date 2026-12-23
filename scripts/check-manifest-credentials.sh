@@ -19,7 +19,7 @@ set -euo pipefail
 # kind|extended regex, matched case-sensitively unless the kind ends in -i.
 checks=(
   'private key block|-----BEGIN [A-Z ]*PRIVATE KEY'
-  'age identity|AGE-SECRET-KEY-1'
+  'age identity|AGE-SECRET-KEY-(PQ-)?1'
   'AWS access key id|(AKIA|ASIA)[0-9A-Z]{16}'
   'GitHub token|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}'
   'Google service-account key|"?private_key(_id)?"?[[:space:]]*:'

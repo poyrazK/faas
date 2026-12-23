@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copydatabases"
@@ -104,8 +104,8 @@ func TestPgClonePostgresDatabaseSQLPinsConcurrentOriginalOwnershipAndHandoff(t *
 	if firsts != 1 {
 		t.Fatal("multiple first pin owners")
 	}
-	other, _ := age.GenerateX25519Identity()
-	r, err := copydatabases.OpenPreparation([]*age.X25519Identity{other, x.f.key}, x.f.source, x.plan, x.oid, original.Sealed)
+	other, _ := agekey.GenerateClassicIdentity()
+	r, err := copydatabases.OpenPreparation([]*agekey.Identity{other, x.f.key}, x.f.source, x.plan, x.oid, original.Sealed)
 	if err != nil || r.CreatedAt().IsZero() {
 		t.Fatal("original metadata recovery", err)
 	}
@@ -157,10 +157,10 @@ func TestPgClonePostgresDatabaseSQLPinsRejectReplacementAndAllOriginalPrerequisi
 			case "fingerprint":
 				s.Fingerprint = strings.Repeat("f", 64)
 			case "key":
-				other, _ := age.GenerateX25519Identity()
+				other, _ := agekey.GenerateClassicIdentity()
 				s.KeyID = other.Recipient().String()
 			case "reencrypt":
-				r, err := copydatabases.OpenPreparation([]*age.X25519Identity{f.key}, f.source, x.plan, x.oid, s)
+				r, err := copydatabases.OpenPreparation([]*agekey.Identity{f.key}, f.source, x.plan, x.oid, s)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -203,7 +203,7 @@ func TestPgClonePostgresDatabaseSQLPinsRejectReplacementAndAllOriginalPrerequisi
 			defer tx.Rollback(context.WithoutCancel(f.ctx))
 			value := any("changed-artifact")
 			if field == "key_id" {
-				other, _ := age.GenerateX25519Identity()
+				other, _ := agekey.GenerateClassicIdentity()
 				value = other.Recipient().String()
 			}
 			if field == "storage_fingerprint" {

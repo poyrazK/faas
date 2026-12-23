@@ -7,8 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/tenantconnections"
 )
@@ -49,8 +48,8 @@ const (
 // daemon that opens a client secret or a token.
 type Worker struct {
 	Store      Store
-	Identities []*age.X25519Identity
-	Recipients []*age.X25519Recipient
+	Identities []*agekey.Identity
+	Recipients []*agekey.Recipient
 	// HTTP reaches the providers; see NewClient.
 	HTTP *http.Client
 	Log  *slog.Logger

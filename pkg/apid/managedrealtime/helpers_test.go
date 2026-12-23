@@ -6,8 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -30,10 +29,10 @@ func (fakeHost) EmitAudit(context.Context, string, *string, map[string]any) {}
 
 func (fakeHost) Ops() *wire.OpsMetrics { return nil }
 
-func (fakeHost) SecretRecipients() ([]*age.X25519Recipient, error) {
+func (fakeHost) SecretRecipients() ([]*agekey.Recipient, error) {
 	return nil, errors.New("no recipient")
 }
 
-func (fakeHost) HostIdentitiesForUnseal(context.Context) []*age.X25519Identity { return nil }
+func (fakeHost) HostIdentitiesForUnseal(context.Context) []*agekey.Identity { return nil }
 
 func (fakeHost) ResolveAndCheckEgress(context.Context, string) *api.Problem { return nil }

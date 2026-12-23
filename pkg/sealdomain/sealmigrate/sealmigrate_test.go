@@ -5,8 +5,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -48,8 +47,8 @@ func (f *outboundRows) ResealOutboundCredential(_ context.Context, c state.Outbo
 
 func TestMigrateOutbound(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	seal := func(ns string, to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	seal := func(ns string, to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -67,7 +66,7 @@ func TestMigrateOutbound(t *testing.T) {
 		{Kind: "pool", ID: "e-wrong-namespace", Sealed: seal("app_webhook", fleet)},
 		{Kind: "primary", ID: "f-fleet", Sealed: seal("outbound_authorization", fleet)},
 	}}
-	report, err := sealmigrate.MigrateOutbound(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateOutbound(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +91,7 @@ func TestMigrateOutbound(t *testing.T) {
 		}
 	}
 
-	again, err := sealmigrate.MigrateOutbound(context.Background(), store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateOutbound(context.Background(), store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +105,7 @@ func TestMigrateOutbound_RequiresIdentities(t *testing.T) {
 	if _, err := sealmigrate.MigrateOutbound(context.Background(), &outboundRows{}, id, nil); err == nil {
 		t.Fatal("migrated without legacy identities")
 	}
-	if _, err := sealmigrate.MigrateOutbound(context.Background(), &outboundRows{}, nil, []*age.X25519Identity{id}); err == nil {
+	if _, err := sealmigrate.MigrateOutbound(context.Background(), &outboundRows{}, nil, []*agekey.Identity{id}); err == nil {
 		t.Fatal("migrated without the domain identity")
 	}
 }
@@ -115,8 +114,8 @@ func TestMigrateOutbound_RequiresIdentities(t *testing.T) {
 // writing any: the precondition for outboundd dropping the fleet identity.
 func TestCheckOutbound(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	seal := func(to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	seal := func(to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -137,7 +136,7 @@ func TestCheckOutbound(t *testing.T) {
 		before[i] = r.Sealed
 	}
 	ctx := context.Background()
-	report, err := sealmigrate.CheckOutbound(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckOutbound(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,13 +155,13 @@ func TestCheckOutbound(t *testing.T) {
 		t.Fatalf("check without legacy identities = %+v, %v", report, err)
 	}
 
-	if _, err := sealmigrate.MigrateOutbound(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil {
+	if _, err := sealmigrate.MigrateOutbound(ctx, store, domain, []*agekey.Identity{fleet}); err != nil {
 		t.Fatal(err)
 	}
-	if report, err := sealmigrate.CheckOutbound(ctx, store, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Current != 3 {
+	if report, err := sealmigrate.CheckOutbound(ctx, store, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Current != 3 {
 		t.Fatalf("check after the re-seal = %+v, %v; want nothing pending", report, err)
 	}
-	if _, err := sealmigrate.CheckOutbound(ctx, store, nil, []*age.X25519Identity{fleet}); err == nil {
+	if _, err := sealmigrate.CheckOutbound(ctx, store, nil, []*agekey.Identity{fleet}); err == nil {
 		t.Fatal("checked without the domain identity")
 	}
 }
@@ -198,7 +197,7 @@ func TestSealGithubWebhookSecrets(t *testing.T) {
 		2: {Value: []byte("fedcba9876543210"), Sealed: []byte("already")},
 		3: {Value: []byte("aaaaaaaaaaaaaaaa")},
 	}}
-	report, err := sealmigrate.SealGithubWebhookSecrets(context.Background(), store, []*age.X25519Recipient{fleet.Recipient()})
+	report, err := sealmigrate.SealGithubWebhookSecrets(context.Background(), store, []*agekey.Recipient{fleet.Recipient()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +205,7 @@ func TestSealGithubWebhookSecrets(t *testing.T) {
 		t.Fatalf("report = %+v; want the two unsealed rows sealed", report)
 	}
 	for _, id := range []int64{1, 3} {
-		got, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{fleet}, store.rows[id].Sealed)
+		got, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{fleet}, store.rows[id].Sealed)
 		if err != nil || !bytes.Equal(got, store.rows[id].Value) {
 			t.Fatalf("row %d: sealed copy opens to %q, %v", id, got, err)
 		}
@@ -216,9 +215,9 @@ func TestSealGithubWebhookSecrets(t *testing.T) {
 	}
 }
 
-func mustIdentity(t *testing.T) *age.X25519Identity {
+func mustIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/tenantoauth"
@@ -42,8 +42,8 @@ func startTenantSignIns(ctx context.Context, pool *pgxpool.Pool, domainPath, fle
 // out: the domain, and the fleet identity for as long as this unit has it,
 // so a release that holds only one of them still opens the tokens. A
 // previous identity only opens.
-func currentRecipients(paths ...string) ([]*age.X25519Recipient, error) {
-	var out []*age.X25519Recipient
+func currentRecipients(paths ...string) ([]*agekey.Recipient, error) {
+	var out []*agekey.Recipient
 	for _, path := range paths {
 		if path == "" {
 			continue

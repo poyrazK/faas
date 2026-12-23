@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
@@ -43,7 +43,7 @@ type flow struct {
 	mux      *http.ServeMux
 	store    *store.Store
 	pool     *pgxpool.Pool
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	logs     *strings.Builder
 	// answer is the provider's token endpoint; sent is what reached it.
 	answer func(form url.Values) (int, string)
@@ -66,7 +66,7 @@ func newFlow(t *testing.T) *flow {
 			t.Fatal(err)
 		}
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func newFlow(t *testing.T) *flow {
 		return 200, `{"access_token":"access-secret","refresh_token":"refresh-secret","token_type":"Bearer","expires_in":86399,"scope":"read write"}`
 	}
 	f.h = &tenantconnections.Handler{Store: f.store, Origin: apiOrigin, Log: slog.New(slog.NewTextHandler(f.logs, nil)), ReturnWait: 5 * time.Millisecond,
-		Recipients: func() ([]*age.X25519Recipient, error) { return []*age.X25519Recipient{identity.Recipient()}, nil },
+		Recipients: func() ([]*agekey.Recipient, error) { return []*agekey.Recipient{identity.Recipient()}, nil },
 		Audit:      func(_ context.Context, action, _ string, fields map[string]any) { fmt.Fprintln(f.logs, action, fields) }}
 	f.mux.HandleFunc("GET "+tenantconnections.ConnectPath, f.h.ConnectPage)
 	f.mux.HandleFunc("POST "+tenantconnections.ConnectPath, f.h.Connect)
@@ -91,7 +91,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func (f *flow) step() bool { return f.worker().Step(f.Context()) }
 
 func (f *flow) worker() *tenantoauth.Worker {
-	return &tenantoauth.Worker{Store: f.store, Identities: []*age.X25519Identity{f.identity}, Recipients: []*age.X25519Recipient{f.identity.Recipient()},
+	return &tenantoauth.Worker{Store: f.store, Identities: []*agekey.Identity{f.identity}, Recipients: []*agekey.Recipient{f.identity.Recipient()},
 		Log: slog.New(slog.NewTextHandler(f.logs, nil)),
 		HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			if u := r.URL.String(); u != "https://api.linear.app/oauth/token" && u != "https://api.linear.app/oauth/revoke" && u != "https://oauth2.googleapis.com/revoke" {
@@ -218,11 +218,11 @@ func TestCustomerSignsIn(t *testing.T) {
 	if err != nil || !ok || live.ExpiresAt == nil {
 		t.Fatalf("live %v %v", ok, err)
 	}
-	tokens, err := tenantoauth.OpenTokens([]*age.X25519Identity{f.identity}, id, live.TokensSealed)
+	tokens, err := tenantoauth.OpenTokens([]*agekey.Identity{f.identity}, id, live.TokensSealed)
 	if err != nil || tokens.Access != "access-secret" || tokens.Refresh != "refresh-secret" {
 		t.Fatalf("tokens %v", err)
 	}
-	if _, err := tenantoauth.OpenTokens([]*age.X25519Identity{f.identity}, tenantID, live.TokensSealed); err == nil {
+	if _, err := tenantoauth.OpenTokens([]*agekey.Identity{f.identity}, tenantID, live.TokensSealed); err == nil {
 		t.Error("tokens opened for another connection")
 	}
 	_, clients := f.call(f.h.ListClients, api.PlanPro, "GET", "/", "", "")

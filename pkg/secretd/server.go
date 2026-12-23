@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
@@ -173,7 +173,7 @@ const (
 type Server struct {
 	secretdpb.UnimplementedSecretdServer
 	store      Store
-	identities []*age.X25519Identity
+	identities []*agekey.Identity
 	log        *slog.Logger
 	// peerNode names the calling node; wire.PeerCN in production.
 	peerNode func(context.Context) (string, error)
@@ -185,13 +185,13 @@ type Server struct {
 	metrics           *Metrics
 	// edgeIdentities open the edge seal domain (slice 3f): log drain
 	// headers. Empty refuses OpenLogDrainHeader.
-	edgeIdentities []*age.X25519Identity
+	edgeIdentities []*agekey.Identity
 	// deliveryIdentities open the delivery seal domain (slice 3g): broker
 	// trigger credentials. Empty refuses OpenTriggerConfig.
-	deliveryIdentities []*age.X25519Identity
+	deliveryIdentities []*agekey.Identity
 	// buildIdentities open registry passwords (slice 3j). Empty refuses
 	// RegistryFetch.
-	buildIdentities []*age.X25519Identity
+	buildIdentities []*agekey.Identity
 	registry        *registryFetcher
 	// buildScope checks a build's pulls against its deployment's recorded
 	// registry scope (slice 3j-4).
@@ -206,16 +206,16 @@ type Server struct {
 	storage *storageGrants
 	// sandboxRecipient is the fleet recipient sandbox credentials are sealed
 	// to (ADR-20261208174206 §4); nil refuses SealSandboxCredential.
-	sandboxRecipient *age.X25519Recipient
+	sandboxRecipient *agekey.Recipient
 	// consumerIdentities open the consumer seal domain (ADR-20261206150000).
 	// Empty refuses OpenConsumerCredential.
-	consumerIdentities []*age.X25519Identity
+	consumerIdentities []*agekey.Identity
 }
 
 // WithConsumerIdentities lets secretd open consumer upstream credentials
 // (current first, then previous) for OpenConsumerCredential
 // (ADR-20261206150000).
-func (s *Server) WithConsumerIdentities(ids []*age.X25519Identity) *Server {
+func (s *Server) WithConsumerIdentities(ids []*agekey.Identity) *Server {
 	s.consumerIdentities = ids
 	return s
 }
@@ -223,14 +223,14 @@ func (s *Server) WithConsumerIdentities(ids []*age.X25519Identity) *Server {
 // WithDeliveryIdentities lets secretd open delivery seal-domain values
 // (current first, then previous) for OpenTriggerConfig (ADR-20261110210000
 // slice 3g).
-func (s *Server) WithDeliveryIdentities(ids []*age.X25519Identity) *Server {
+func (s *Server) WithDeliveryIdentities(ids []*agekey.Identity) *Server {
 	s.deliveryIdentities = ids
 	return s
 }
 
 // WithEdgeIdentities lets secretd open edge seal-domain values (current
 // first, then previous) for OpenLogDrainHeader (ADR-20261110210000 slice 3f).
-func (s *Server) WithEdgeIdentities(ids []*age.X25519Identity) *Server {
+func (s *Server) WithEdgeIdentities(ids []*agekey.Identity) *Server {
 	s.edgeIdentities = ids
 	return s
 }
@@ -251,7 +251,7 @@ func (s *Server) RequireReferences(required bool) *Server {
 
 // NewServer returns a server that opens with identities, the runtime seal
 // domain's (current first, then previous).
-func NewServer(store Store, identities []*age.X25519Identity, appsPerNodeHour int, log *slog.Logger) *Server {
+func NewServer(store Store, identities []*agekey.Identity, appsPerNodeHour int, log *slog.Logger) *Server {
 	if appsPerNodeHour <= 0 {
 		appsPerNodeHour = DefaultAppsPerNodeHour
 	}

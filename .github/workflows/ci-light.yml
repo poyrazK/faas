@@ -587,6 +587,11 @@ jobs:
       # new direct identity loaders and new unsealed bytea columns fail.
       - name: seal domain scope check
         run: go run ./scripts/ci/sealdomaincheck
+      # Post-quantum readiness (ADR-20261203090749): age keys go through
+      # pkg/agekey so a domain can move to a hybrid key, and TLS keeps
+      # X25519MLKEM768.
+      - name: post-quantum crypto check
+        run: go run ./scripts/ci/pqcryptocheck
       # A 5xx problem detail built from an error hands the caller SQL,
       # hostnames and paths; handlers log the error instead.
       - name: problem detail check
@@ -643,11 +648,19 @@ jobs:
     # large-package builds for PRs.
     # Cold native fixtures and large-package builds can exceed 20 minutes.
     # Use main's budget on PRs too; the Go test deadlines below stay bounded.
-    timeout-minutes: 50
+    # 65, not 50: a change touching ~90 packages (PR #8399, 2026-12-05) put
+    # 41-45 minutes of fixtures and -race suites on the apidserver shard
+    # before its related batch (about 7 minutes of build, then up to 150
+    # tests), three times in a row. The limit is spent only when used.
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
+    # Both databases are thrown away with the job, so they skip crash safety.
+    # Suites here create and drop a database or schema per test, and with
+    # fsync on their time followed the runner's disk: pkg/apid/mailoutbox took
+    # 346 s on one runner and over 600 s on another.
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:16
@@ -655,7 +668,7 @@ jobs:
           POSTGRES_USER: faas
           POSTGRES_PASSWORD: faas
           POSTGRES_DB: faas
-          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"
+          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512 -c fsync=off -c full_page_writes=off"
         ports:
           - 5432:5432
         options: >-
@@ -672,7 +685,7 @@ jobs:
           POSTGRES_USER: faas
           POSTGRES_PASSWORD: faas
           POSTGRES_DB: faas
-          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"
+          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512 -c fsync=off -c full_page_writes=off"
         ports:
           - 5433:5432
         options: >-
@@ -931,8 +944,12 @@ jobs:
             # Deadlines sized under -race (gatewayd-internal reached its 754th
             # test at 18m; mcpmanagement's protocol suite and financialfixture's
             # in-test meterd build exceeded 10m). Kept as upper bounds.
+            # pkg/apid/agents and pkg/apid/mailoutbox prepare a database or
+            # schema per test and exceeded 10m on a slow runner.
             package_timeout=10m
-            if [[ " $PKGS " == *" ./pkg/mcpmanagement "* || " $PKGS " == *" ./pkg/e2etest/financialfixture "* ]]; then package_timeout=18m; fi
+            for slow in ./pkg/mcpmanagement ./pkg/e2etest/financialfixture ./pkg/apid/agents ./pkg/apid/mailoutbox; do
+              if [[ " $PKGS " == *" $slow "* ]]; then package_timeout=18m; fi
+            done
             if [[ " $PKGS " == *" ./cmd/gatewayd-internal "* ]]; then package_timeout=24m; fi
             if (( ${#other_pkgs[@]} )); then
               GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 4 -timeout="$package_timeout" "${other_pkgs[@]}" || status=1

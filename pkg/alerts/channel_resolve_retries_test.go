@@ -11,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -45,7 +44,7 @@ func newChannelRetryFixture(t *testing.T) *channelRetryFixture {
 			return f.value, f.readErr
 		}},
 		Audit:      audit.New(f.store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
 		Channels:   f.channels,
 		Now: func() time.Time {

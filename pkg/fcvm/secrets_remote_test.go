@@ -6,8 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -92,11 +91,11 @@ func TestNoOpenerNoIdentityStillRefuses(t *testing.T) {
 
 type fakeCaptureOpener struct {
 	fakeOpener
-	key   *age.X25519Identity
+	key   *agekey.Identity
 	calls []string
 }
 
-func (f *fakeCaptureOpener) OpenCaptureKey(_ context.Context, appID, captureID string) (*age.X25519Identity, error) {
+func (f *fakeCaptureOpener) OpenCaptureKey(_ context.Context, appID, captureID string) (*agekey.Identity, error) {
 	f.calls = append(f.calls, appID+"/"+captureID)
 	return f.key, nil
 }
@@ -108,7 +107,7 @@ func TestSealedCaptureKeyFromRuntimeOpener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +146,7 @@ func TestCaptureKeySealedToTheRuntimeRecipient(t *testing.T) {
 	if _, _, err := m.SealCaptureStorage("cap-1"); !errors.Is(err, ErrNoCaptureKey) {
 		t.Fatalf("no identity, no recipient = %v, want ErrNoCaptureKey", err)
 	}
-	runtimeID, err := age.GenerateX25519Identity()
+	runtimeID, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,19 +155,19 @@ func TestCaptureKeySealedToTheRuntimeRecipient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := crashcrypt.OpenKey([]*age.X25519Identity{runtimeID}, "cap-1", sealed); err != nil {
+	if _, err := crashcrypt.OpenKey([]*agekey.Identity{runtimeID}, "cap-1", sealed); err != nil {
 		t.Fatalf("the runtime identity does not open the capture key: %v", err)
 	}
 	// A host identity loaded beside it does not take over the sealing.
-	hostID, err := age.GenerateX25519Identity()
+	hostID, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.SetHostIdentities([]*age.X25519Identity{hostID})
+	m.SetHostIdentities([]*agekey.Identity{hostID})
 	if _, sealed, err = m.SealCaptureStorage("cap-2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := crashcrypt.OpenKey([]*age.X25519Identity{hostID}, "cap-2", sealed); err == nil {
+	if _, err := crashcrypt.OpenKey([]*agekey.Identity{hostID}, "cap-2", sealed); err == nil {
 		t.Fatal("the node's own identity opens a capture key sealed to the runtime recipient")
 	}
 }

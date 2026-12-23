@@ -4,8 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	store "github.com/onebox-faas/faas/pkg/state/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/tenantoauth"
@@ -57,7 +56,7 @@ func TestGrantIsRenewedBeforeItExpires(t *testing.T) {
 		t.Fatalf("live %+v %v %v", live, ok, err)
 	}
 	// The provider sent no new refresh token, so the old one stays.
-	tokens, err := tenantoauth.OpenTokens([]*age.X25519Identity{f.identity}, id, live.TokensSealed)
+	tokens, err := tenantoauth.OpenTokens([]*agekey.Identity{f.identity}, id, live.TokensSealed)
 	if err != nil || tokens.Access != "access-2" || tokens.Refresh != "refresh-1" {
 		t.Errorf("tokens %+v %v", tokens, err)
 	}

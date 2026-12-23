@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -39,20 +38,20 @@ type Tokens struct {
 }
 
 // SealClientSecret seals a seller's client secret for outboundd.
-func SealClientSecret(to []*age.X25519Recipient, secret string) ([]byte, error) {
+func SealClientSecret(to []*agekey.Recipient, secret string) ([]byte, error) {
 	return secretbox.SealBytesTo(to, sealClientSecret, []byte(secret), api.TenantOAuthClientSecretMaxBytes)
 }
 
 // SealCode seals a sign-in's code for outboundd.
-func SealCode(to []*age.X25519Recipient, code Code) ([]byte, error) { return seal(to, sealCode, code) }
+func SealCode(to []*agekey.Recipient, code Code) ([]byte, error) { return seal(to, sealCode, code) }
 
 // SealTokens seals a grant for outboundd itself.
-func SealTokens(to []*age.X25519Recipient, tokens Tokens) ([]byte, error) {
+func SealTokens(to []*agekey.Recipient, tokens Tokens) ([]byte, error) {
 	return seal(to, sealTokens, tokens)
 }
 
 // OpenTokens opens the grant of one connection.
-func OpenTokens(with []*age.X25519Identity, connectionID string, sealed []byte) (Tokens, error) {
+func OpenTokens(with []*agekey.Identity, connectionID string, sealed []byte) (Tokens, error) {
 	var out Tokens
 	if err := open(with, sealTokens, sealed, &out); err != nil {
 		return Tokens{}, err
@@ -63,7 +62,7 @@ func OpenTokens(with []*age.X25519Identity, connectionID string, sealed []byte) 
 	return out, nil
 }
 
-func seal(to []*age.X25519Recipient, kind string, v any) ([]byte, error) {
+func seal(to []*agekey.Recipient, kind string, v any) ([]byte, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s: %w", kind, err)
@@ -72,7 +71,7 @@ func seal(to []*age.X25519Recipient, kind string, v any) ([]byte, error) {
 	return secretbox.SealBytesTo(to, kind, raw, api.TenantConnectionSealedMaxBytes)
 }
 
-func open(with []*age.X25519Identity, kind string, sealed []byte, v any) error {
+func open(with []*agekey.Identity, kind string, sealed []byte, v any) error {
 	raw, err := openBytes(with, kind, sealed)
 	if err != nil {
 		return err
@@ -85,7 +84,7 @@ func open(with []*age.X25519Identity, kind string, sealed []byte, v any) error {
 	return nil
 }
 
-func openBytes(with []*age.X25519Identity, kind string, sealed []byte) ([]byte, error) {
+func openBytes(with []*agekey.Identity, kind string, sealed []byte) ([]byte, error) {
 	got, raw, err := secretbox.OpenBytesMulti(with, sealed)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", kind, err)

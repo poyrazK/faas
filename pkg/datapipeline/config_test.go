@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestWorkerKeysRequireMatchingRecipientAndKeepRotationOverlap(t *testing.T) {
-	current, _ := age.GenerateX25519Identity()
-	previous, _ := age.GenerateX25519Identity()
+	current, _ := agekey.GenerateClassicIdentity()
+	previous, _ := agekey.GenerateClassicIdentity()
 	dir := t.TempDir()
 	identity := filepath.Join(dir, "pipeline.age")
 	recipient := identity + ".pub"

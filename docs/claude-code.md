@@ -1,9 +1,48 @@
 # Deploy with Claude Code
 
-Claude Code can deploy, check and roll back your apps on Gregale by running
-the `gregale` CLI, the same commands you would run yourself. This page sets
-that up and shows what to ask for. The CLI's automation contract, scoped keys
-and approvals are on [Use Gregale from coding agents](agents.md).
+Choose the [Gregale plugin](#install-the-gregale-plugin) to work with
+a browser sign-in, or [use the Gregale CLI](#install-the-cli-and-sign-in)
+for shell commands and automation. You can use the plugin without
+installing the CLI.
+
+## Install the Gregale plugin
+
+[Open Gregale in the Claude directory](https://claude.ai/plugins/id/aabb57ff-2d04-464a-8bb4-dc628bb4d365%40anthropic-plugin-directory?via=directory)
+and select **Add**. Alternatively, run this once inside Claude Code
+2.1.275 or later.
+
+```text
+/plugin install gregale --marketplace gregale-dev/gregale-claude-code-plugin
+```
+
+Choose one installation method. If you used the older CLI-based plugin,
+open the Installed tab in `/plugin` and disable that copy first. Run
+`/reload-plugins` or restart Claude Code if the skills do not appear.
+
+Open `/mcp`, select Gregale and sign in through your browser. Start with
+**Inspect only** for an app you can access. Replace `my-api` with its name.
+
+```text
+/gregale:diagnose Which release is serving my-api? Check its health without changing anything.
+```
+
+Check the serving release and its health. A staged release at 0% traffic
+is separate from the release serving users. If no app is visible, confirm
+the connected account and which apps you allowed.
+
+Starting with a local project? Try a review without uploading anything.
+
+```text
+/gregale:deploy Review this project's start command and port locally. Do not upload files or deploy.
+```
+
+When you want to deploy, choose **Deploy and manage apps** and review the
+target and files before approving an upload. The first deployment can
+serve immediately. The [FastAPI walkthrough](https://gregale.dev/integrations/claude-code)
+shows how to verify a staged update before moving traffic.
+
+The remaining steps use the CLI. See [Use Gregale from coding agents](agents.md)
+for scoped keys and approval settings.
 
 ## Install the CLI and sign in
 
@@ -84,20 +123,6 @@ gregale --non-interactive --json rollback my-api
 
 The command returns when the previous release serves again. See
 [Safe releases](releases.md).
-
-## The Gregale plugin (preview)
-
-The `gregale` plugin adds two skills, `/gregale:deploy` and
-`/gregale:diagnose`, and connects Claude Code to Gregale's hosted MCP server,
-which is in preview:
-
-```sh
-claude plugin marketplace add poyrazK/faas-web
-claude plugin install gregale@gregale
-```
-
-To add only the MCP server, run `gregale mcp connect --client claude-code`.
-See [Install the Claude Code plugin](agents.md#install-the-claude-code-plugin).
 
 ## What Gregale learns
 
