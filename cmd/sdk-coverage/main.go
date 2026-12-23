@@ -3011,6 +3011,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/account/platform-tenants/{id}/plan-assignments":                             "AssignPlatformTenantPlan",
 	"POST /v1/account/platform-tenants/{id}/upgrade-link":                                 "MintPlatformTenantUpgradeLink",
 	"GET /v1/platform-tenant-self/health":                                                 "GetPlatformTenantSelfHealth",
+	"GET /v1/platform-tenant-self/features":                                               "GetPlatformTenantSelfFeatures",
 	"GET /v1/platform-tenant-self/plan":                                                   "GetPlatformTenantSelfPlan",
 	"POST /v1/platform-tenant-self/plan-changes":                                          "ChangePlatformTenantSelfPlan",
 	"GET /v1/platform-tenant-upgrade/plans":                                               "GetPlatformTenantUpgrade",
