@@ -6978,7 +6978,7 @@ var cliCommands = []cliCommand{
 		DocSlug: "web-agents",
 		Short:   "Put an agent on your website or in your app",
 		Subcommands: []cliSub{
-			{Name: subCreate, Short: "Create and deploy an agent with a chat page, a script tag and spending caps", Positionals: []string{"<name>"},
+			{Name: subCreate, Short: "Create and deploy an agent with a chat page and spending caps", Positionals: []string{"<name>"},
 				Notes: []string{
 					"Writes the agent to ./<name>, creates its app and an AI integration of its own, caps what it may spend, and deploys it.",
 					"The app is public: visitors have no Gregale key. The caps and the starter's limits protect it.",

@@ -20702,7 +20702,7 @@ Put an agent on your website or in your app, and manage hosted agents
 
 ### agent create
 
-Create and deploy an agent with a chat page, a script tag and spending caps
+Create and deploy an agent with a chat page and spending caps
 
 `gregale agent create [--path <DIR>] [--prompt <TEXT>] [--site <ORIGIN>] [--daily-cost <USD>] [--visitor-daily-tokens <N>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--integration <ID>] <name>`
 
