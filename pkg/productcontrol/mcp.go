@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -13,6 +15,29 @@ import (
 // UsesCustomerMCP reports whether a catalog turns on the customer MCP
 // server (ADR-20261223083954).
 func UsesCustomerMCP(spec api.ProductCatalogSpec) bool { return spec.MCP != nil }
+
+var mcpPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9._-]*)*/mcp$`)
+
+// ValidateMCPPolicy checks a catalog's mcp block: its path, when set, is a
+// lower-case path that ends in /mcp.
+func ValidateMCPPolicy(policy *api.ProductMCPPolicy) error {
+	if policy == nil || policy.Path == "" {
+		return nil
+	}
+	if len(policy.Path) > api.ProductControlMCPPathMaxBytes || !mcpPath.MatchString(policy.Path) || strings.Contains(policy.Path, "..") {
+		return fmt.Errorf("mcp.path must be a lower-case path of at most %d bytes that ends in %s, such as /agents/mcp", api.ProductControlMCPPathMaxBytes, api.ProductMCPPathSuffix)
+	}
+	return nil
+}
+
+// MCPPath is the path a catalog's MCP server takes on the product app's
+// domains.
+func MCPPath(policy *api.ProductMCPPolicy) string {
+	if policy == nil || policy.Path == "" {
+		return api.ProductMCPDefaultPath
+	}
+	return policy.Path
+}
 
 // ErrMCPFeatureUnavailable is a feature the customer's plan does not offer,
 // or one a suspended customer cannot start.

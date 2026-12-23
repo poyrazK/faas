@@ -1198,12 +1198,14 @@ const (
 	// ProductControlMCPIdempotencyKeyMaxBytes bounds the idempotency_key a
 	// customer MCP start tool takes (ADR-20261223083954).
 	ProductControlMCPIdempotencyKeyMaxBytes = 128
-	ProductControlKeyNameMaxBytes           = 64
-	ProductControlKeyDefaultDays            = 90
-	ProductControlKeyMaxDays                = 365
-	ProductControlKeyListMax                = 100
-	ProductControlKeyLastUsedEverySecond    = 60
-	ProductControlKeyBodyMaxBytes           = 4 << 10
+	// ProductControlMCPPathMaxBytes bounds a catalog's mcp.path.
+	ProductControlMCPPathMaxBytes        = 64
+	ProductControlKeyNameMaxBytes        = 64
+	ProductControlKeyDefaultDays         = 90
+	ProductControlKeyMaxDays             = 365
+	ProductControlKeyListMax             = 100
+	ProductControlKeyLastUsedEverySecond = 60
+	ProductControlKeyBodyMaxBytes        = 4 << 10
 	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
 	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner

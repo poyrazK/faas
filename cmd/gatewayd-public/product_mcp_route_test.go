@@ -1,0 +1,136 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+type fakeProductMCPReader struct {
+	routes  map[string]state.ProductMCPRoute // by slug or host
+	err     error
+	lookups int
+}
+
+func (f *fakeProductMCPReader) ProductMCPRoute(_ context.Context, slug, host string) (state.ProductMCPRoute, error) {
+	f.lookups++
+	if f.err != nil {
+		return state.ProductMCPRoute{}, f.err
+	}
+	for _, key := range []string{slug, host} {
+		if route, ok := f.routes[key]; ok && key != "" {
+			return route, nil
+		}
+	}
+	return state.ProductMCPRoute{}, state.ErrNotFound
+}
+
+// adr: 20261223083954 — a product app's domains serve its customer MCP
+// server at the catalog's path; every other request stays with the app.
+func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
+	t.Setenv("FAAS_APPS_DOMAIN", "gregale.dev")
+	var got *http.Request
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Clone(context.Background())
+		_, _ = w.Write([]byte("control-plane"))
+	}))
+	defer controlPlane.Close()
+	compute := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("app")) })
+	handler, err := newControlPlaneProxy(controlPlane.URL, compute, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := &fakeProductMCPReader{routes: map[string]state.ProductMCPRoute{
+		"exports":            {Slug: "exports", Path: "/mcp"},
+		"agents":             {Slug: "agents", Path: "/agents/mcp"},
+		"tools.customer.com": {Slug: "exports", Path: "/mcp"},
+	}}
+	routes := newProductMCPRoutes(reader, slog.Default())
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	routes.now = func() time.Time { return now }
+	handler.(*controlPlaneProxy).productMCP = routes
+
+	call := func(host, path string) string {
+		t.Helper()
+		got = nil
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+path, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer gpk_test")
+		req.Header.Set("Cookie", "session=tenant")
+		req.Header.Set("Origin", "https://"+host)
+		req.Header.Set("X-Product-Organization", "from-a-page")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return strings.TrimSpace(rec.Body.String())
+	}
+	for _, tc := range []struct{ host, path, want, forwarded string }{
+		{"exports.gregale.dev", "/mcp", "control-plane", "/v1/product-control/customer/exports/mcp"},
+		{"exports.gregale.dev:443", "/mcp", "control-plane", "/v1/product-control/customer/exports/mcp"},
+		{"tools.customer.com", "/mcp", "control-plane", "/v1/product-control/customer/exports/mcp"},
+		{"agents.gregale.dev", "/agents/mcp", "control-plane", "/v1/product-control/customer/agents/mcp"},
+		{"agents.gregale.dev", "/mcp", "app", ""},        // its catalog names another path
+		{"exports.gregale.dev", "/mcp/", "app", ""},      // the exact path only
+		{"exports.gregale.dev", "/", "app", ""},          // the app's own pages
+		{"exports.gregale.dev", "/v1/whoami", "app", ""}, // no other API route on an app host
+		{"plain.gregale.dev", "/mcp", "app", ""},         // an app that is no product
+		{"other.customer.com", "/mcp", "app", ""},        // an unknown custom domain
+		{"pr-1.exports.gregale.dev", "/mcp", "app", ""},  // not the app's own host
+		{"api.gregale.dev", "/mcp", "app", ""},           // platform hosts keep their own routes
+		{"exports.gregale.dev", "/v1/product-control/customer/exports/mcp", "app", ""},
+	} {
+		body := call(tc.host, tc.path)
+		if body != tc.want {
+			t.Errorf("%s%s = %q; want %q", tc.host, tc.path, body, tc.want)
+			continue
+		}
+		if tc.forwarded == "" {
+			continue
+		}
+		if got == nil || got.URL.Path != tc.forwarded || got.Header.Get("Authorization") != "Bearer gpk_test" {
+			t.Fatalf("%s%s forwarded %+v; want %s with the bearer", tc.host, tc.path, got, tc.forwarded)
+		}
+		if got.Header.Get("Cookie") != "" || got.Header.Get("X-Product-Organization") != "" || got.Header.Get("Origin") != "" {
+			t.Errorf("%s%s forwarded browser credentials: %v", tc.host, tc.path, got.Header)
+		}
+		if host := strings.Split(tc.host, ":")[0]; !strings.HasPrefix(got.Host, host) {
+			t.Errorf("%s%s forwarded Host %q; want the app's", tc.host, tc.path, got.Host)
+		}
+	}
+
+	// Answers are remembered per host, misses included, for the TTL; a
+	// path that cannot be an MCP path never asks.
+	reader.lookups = 0
+	call("exports.gregale.dev", "/mcp")
+	call("exports.gregale.dev", "/mcp")
+	call("plain.gregale.dev", "/mcp")
+	call("exports.gregale.dev", "/index.html")
+	if reader.lookups != 0 {
+		t.Fatalf("%d lookups for remembered hosts; want none", reader.lookups)
+	}
+	now = now.Add(productMCPRouteTTL + time.Second)
+	delete(reader.routes, "exports")
+	if body := call("exports.gregale.dev", "/mcp"); body != "app" || reader.lookups != 1 {
+		t.Fatalf("after the TTL = %q with %d lookups; want the app and one lookup", body, reader.lookups)
+	}
+
+	// A failed lookup leaves the request with the app and is not remembered.
+	reader.err = errors.New("database unavailable")
+	reader.lookups = 0
+	if body := call("new.gregale.dev", "/mcp"); body != "app" {
+		t.Fatalf("lookup failure = %q; want the app", body)
+	}
+	reader.err = nil
+	reader.routes["new"] = state.ProductMCPRoute{Slug: "new", Path: "/mcp"}
+	if body := call("new.gregale.dev", "/mcp"); body != "control-plane" || reader.lookups != 2 {
+		t.Fatalf("after a failed lookup = %q with %d lookups; want a fresh lookup", body, reader.lookups)
+	}
+	if newProductMCPRoutes(nil, nil) != nil {
+		t.Fatal("no reader, no routes")
+	}
+}

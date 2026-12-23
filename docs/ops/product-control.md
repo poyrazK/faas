@@ -2030,6 +2030,13 @@ runs a release with ADR-20261223083954: an older replica drops a catalog's
 the block is refused (`product_customer_mcp_unavailable`) and the customer
 MCP route answers as missing.
 
+The server's address on the product app's own domain is served by
+`gatewayd-public`: an edge that runs an older release leaves `/mcp` with the
+app, so the address works on every node only after the edge lane has the
+release too. The API route works as soon as apid does. An edge that cannot
+read the route (database unavailable) sends the request to the app and logs
+`product MCP route lookup failed`.
+
 **Turning it off.** `gregalectl flags revoke --key product_control --account-id <owner>`
 returns the owner account to 404s; set either pricing setting to `false` to
 refuse catalogs that use it again. Nothing is deleted.

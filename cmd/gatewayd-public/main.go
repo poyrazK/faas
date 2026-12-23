@@ -652,6 +652,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("gatewayd-public: control-plane API proxy: %w", err)
 	}
+	if cp, ok := controlPlaneHandler.(*controlPlaneProxy); ok {
+		// ADR-20261223083954: a product app's domains serve its customer
+		// MCP server at the path its catalog names.
+		cp.productMCP = newProductMCPRoutes(pgStore, log)
+	}
 	// ADR-1343 §2: a compute edge sends requests that need control-plane
 	// credentials or sockets to the control plane's edge.
 	var edgeForward http.Handler

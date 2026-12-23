@@ -1069,3 +1069,35 @@ func (q *Queries) ProductControlUsage(ctx context.Context, db DBTX, arg ProductC
 	}
 	return items, nil
 }
+
+const readPublicHostProductMCP = `-- name: ReadPublicHostProductMCP :one
+SELECT a.slug::text AS slug, coalesce(nullif(r.spec->'mcp'->>'path',''),'/mcp')::text AS path
+FROM apps a
+JOIN product_control_heads h ON h.app_id=a.id
+JOIN product_control_revisions r ON r.app_id=h.app_id AND r.revision=h.revision
+WHERE a.status<>'deleted' AND jsonb_typeof(r.spec->'mcp')='object'
+ AND (a.slug=nullif($1::text,'')
+  OR a.id=(SELECT d.app_id FROM custom_domains d WHERE nullif($2::text,'') IS NOT NULL
+   AND d.domain::text=lower($2::text) AND d.verified_at IS NOT NULL LIMIT 1))
+ORDER BY a.slug=nullif($1::text,'') DESC LIMIT 1
+`
+
+type ReadPublicHostProductMCPParams struct {
+	Slug string
+	Host string
+}
+
+type ReadPublicHostProductMCPRow struct {
+	Slug string
+	Path string
+}
+
+// The product whose customer MCP server a public host serves
+// (ADR-20261223083954): the app named slug, or the owner of the verified
+// custom domain host, when its current catalog has an mcp block.
+func (q *Queries) ReadPublicHostProductMCP(ctx context.Context, db DBTX, arg ReadPublicHostProductMCPParams) (ReadPublicHostProductMCPRow, error) {
+	row := db.QueryRow(ctx, readPublicHostProductMCP, arg.Slug, arg.Host)
+	var i ReadPublicHostProductMCPRow
+	err := row.Scan(&i.Slug, &i.Path)
+	return i, err
+}

@@ -31,6 +31,20 @@ func mcpView() api.ProductPortal {
 	}
 }
 
+// adr: 20261223083954 — the path on the product app's domains ends in /mcp.
+func TestValidateMCPPolicy(t *testing.T) {
+	for path, valid := range map[string]bool{"": true, "/mcp": true, "/agents/mcp": true, "/a.b/c-d_e/mcp": true,
+		"mcp": false, "/MCP": false, "/mcp/": false, "/agents": false, "//mcp": false, "/../mcp": false, "/a/../mcp": false, "/x?y/mcp": false,
+		"/" + strings.Repeat("a", 64) + "/mcp": false} {
+		if err := ValidateMCPPolicy(&api.ProductMCPPolicy{Path: path}); (err == nil) != valid {
+			t.Errorf("mcp.path %q: %v; want valid %v", path, err, valid)
+		}
+	}
+	if ValidateMCPPolicy(nil) != nil || MCPPath(nil) != "/mcp" || MCPPath(&api.ProductMCPPolicy{}) != "/mcp" || MCPPath(&api.ProductMCPPolicy{Path: "/agents/mcp"}) != "/agents/mcp" {
+		t.Error("an unset path is /mcp")
+	}
+}
+
 func TestMCPMoney(t *testing.T) {
 	for millicents, want := range map[int64]string{0: "0.00", 25000: "0.25", 100000: "1.00", 123456: "1.23456", 10: "0.00010", -25000: "-0.25"} {
 		if got := MCPMoney(millicents); got != want {

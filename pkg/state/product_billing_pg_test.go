@@ -235,6 +235,16 @@ func TestProductCustomerKeyUsagePostgres(t *testing.T) {
 	productCustomerKeyUsageContract(t, s, settle)
 }
 
+// adr: 20261223083954
+func TestProductMCPRoutePostgres(t *testing.T) {
+	s := newPgStore(t)
+	productMCPRouteContract(t, s, func(domain string) {
+		if _, err := s.pool.Exec(t.Context(), `UPDATE custom_domains SET verified_at=now() WHERE domain=$1`, domain); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // adr: 20261217075549
 func TestProductDocumentWebhooksPostgres(t *testing.T) {
 	s := newPgStore(t)

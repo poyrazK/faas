@@ -161,11 +161,19 @@ member starts belong to no key.
 ### Let your customers' AI agents use the product (MCP)
 
 Add `"mcp": {}` to the catalog and publish it. The product then serves an MCP
-server at:
+server on the product app's own address, in front of your app:
 
 ```text
-https://api.gregale.dev/v1/product-control/customer/<app>/mcp
+https://<app>.gregale.dev/mcp
+https://<your verified custom domain>/mcp
 ```
+
+If your app already serves `/mcp`, name another path that ends in `/mcp`:
+`"mcp": {"path": "/agents/mcp"}`. Only that one path is taken; every other
+request reaches your app as before. Previews and deployment URLs do not serve
+it. A change to the catalog takes up to 30 seconds to reach the address. The
+same server also answers at
+`https://api.gregale.dev/v1/product-control/customer/<app>/mcp`.
 
 A customer connects an MCP client to it with a customer API key as the bearer
 token. The agent sees:
@@ -186,8 +194,8 @@ customer API: a key without `work:run` sees no start tools.
 
 The operator's `product_control_customer_mcp_enabled` setting releases this;
 while it is off, a catalog with an `mcp` block is refused with
-`product_customer_mcp_unavailable`. Sign-in without a key and an address on
-your own domain are planned (ADR-20261223083954).
+`product_customer_mcp_unavailable`. Sign-in without a key is planned
+(ADR-20261223083954).
 
 ## 4. Close the month
 

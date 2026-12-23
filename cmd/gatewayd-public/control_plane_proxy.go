@@ -30,6 +30,7 @@ type controlPlaneProxy struct {
 	proxy               *httputil.ReverseProxy
 	githubProxy         *httputil.ReverseProxy
 	mcpProxy            *httputil.ReverseProxy
+	productMCP          *productMCPRoutes
 	log                 *slog.Logger
 	platformDomain      string
 	trustedIngressCIDRs []netip.Prefix
@@ -234,6 +235,9 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.mcpProxy != nil && isMCPBridgePath(r.URL.Path) && isAPIHost(r.Host, p.platformDomain) {
 		p.mcpProxy.ServeHTTP(w, r)
+		return
+	}
+	if p.serveProductMCP(w, r) {
 		return
 	}
 	// Prometheus consumes this registry-backed service-discovery endpoint only
