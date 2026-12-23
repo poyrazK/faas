@@ -2265,6 +2265,7 @@ export type { SandboxJobRevisionSummary } from './models/SandboxJobRevisionSumma
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
+export type { SandboxSyncConflict } from './models/SandboxSyncConflict.js';
 export type { SandboxUsageSummaryResponse } from './models/SandboxUsageSummaryResponse.js';
 export type { SavedFunnelReleaseComparisonPreview } from './models/SavedFunnelReleaseComparisonPreview.js';
 export type { SavedInsight } from './models/SavedInsight.js';

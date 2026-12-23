@@ -78,7 +78,7 @@ def sync_detailed(
 ) -> Response[HostedAgentApprovalList | Problem]:
     """Read the tool requests and decisions for a run.
 
-     Requires hosted agent access and read scope.
+     Includes open, decided and expired requests. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -109,7 +109,7 @@ def sync(
 ) -> HostedAgentApprovalList | Problem | None:
     """Read the tool requests and decisions for a run.
 
-     Requires hosted agent access and read scope.
+     Includes open, decided and expired requests. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -135,7 +135,7 @@ async def asyncio_detailed(
 ) -> Response[HostedAgentApprovalList | Problem]:
     """Read the tool requests and decisions for a run.
 
-     Requires hosted agent access and read scope.
+     Includes open, decided and expired requests. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -164,7 +164,7 @@ async def asyncio(
 ) -> HostedAgentApprovalList | Problem | None:
     """Read the tool requests and decisions for a run.
 
-     Requires hosted agent access and read scope.
+     Includes open, decided and expired requests. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):

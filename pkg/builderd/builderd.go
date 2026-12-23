@@ -190,6 +190,9 @@ type Builderd struct {
 	// (WithComposeBuildOptions, ADR-20261208130000).
 	composeBuildOptions         bool
 	executionEnvironmentStorage storage.StorageBackend
+	// contextImages builds agent context images (ADR-20261027090019 §2,
+	// rollout step 3) when the app and environment queues are empty.
+	contextImages *contextImageDeps
 	// releasePaused reports the break-glass release pause (ADR
 	// 20261022140000); while it is true no queued build is claimed.
 	releasePaused func() bool
@@ -705,7 +708,11 @@ func (b *Builderd) ProcessNext(ctx context.Context) (BuildResult, error) {
 	b.pipeline.observeClaim(ctx, "poll", err)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
-			return b.processNextEnvironment(ctx)
+			res, envErr := b.processNextEnvironment(ctx)
+			if errors.Is(envErr, state.ErrNotFound) {
+				return b.processNextContextImage(ctx)
+			}
+			return res, envErr
 		}
 		return BuildResult{}, fmt.Errorf("builderd: claim next build: %w", err)
 	}

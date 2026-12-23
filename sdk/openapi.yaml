@@ -82254,6 +82254,15 @@ components:
             (jsonb decode failed). Mirrors `ScanResult.error`.
             Empty on the success path — `status` carries the
             closed-set signal there.
+    SandboxSyncConflict:
+      type: object
+      required: [path, local, remote, base]
+      description: "A path a workspace sync refused: what the push sent (local), what the sandbox holds (remote) and what the push expected there (base), each a version such as f:<sha256>, s:<sha256> for a link, or - for absent."
+      properties:
+        path: {type: string, description: "Path relative to the synced directory."}
+        local: {type: string}
+        remote: {type: string}
+        base: {type: string}
     SandboxJobRevisionSummary:
       type: object
       description: Retained execution counts and measurements for a single sandbox job revision.
@@ -82394,6 +82403,10 @@ components:
           type: array
           items: {$ref: '#/components/schemas/ReleaseRestorePoint'}
           description: "rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."
+        sync_conflicts:
+          type: array
+          items: {$ref: '#/components/schemas/SandboxSyncConflict'}
+          description: "sandbox_sync_conflict: each path a workspace sync refused; nothing was changed."
         restore_plan_hash:
           type: string
           pattern: '^[0-9a-f]{64}$'
@@ -82440,7 +82453,13 @@ components:
           format: uri
           description: |
             On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-            where the consumer moves to another plan.
+            where the consumer moves to another plan. On a platform tenant's
+            request budget or missing feature refusal, the tenant's plan page.
+        feature:
+          type: string
+          description: |
+            On a `tenant_feature_not_included` 403, the key of the plan
+            feature the platform tenant lacks.
         billing_portal_url: {type: string, format: uri}
         paddle_checkout_url:
           type: string
