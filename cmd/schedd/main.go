@@ -2172,7 +2172,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAppOwnership(engine.OwnsApp).
 		WithForeignReportRelay(engine)
 	// ADR-20261027090010 §1: agent runs stay off unless this schedd opts in.
-	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, os.Getenv)
+	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, agentstore.New(pool), os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -2185,6 +2185,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("sandbox sessions enabled")
 			// ADR-20261027090013 §12: a deleted template's warm snapshots go.
 			go agentRunner.RunSandboxTemplateSnapshotSweep(ctx)
+			// The warm snapshots an earlier process recorded, then
 			// ADR-20261128180407 amendment 2 §5: the operator's warm shapes.
 			go agentRunner.RunSandboxPrewarm(ctx)
 		}
