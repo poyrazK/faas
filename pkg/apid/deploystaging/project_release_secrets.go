@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -48,7 +48,7 @@ func SealProjectReleaseSecrets(account string, apps []state.App, request api.Pro
 
 // EncryptProjectReleaseSecret seals one release secret, bound to binding's
 // account once runtime binding is on (ADR-20261023173624).
-func EncryptProjectReleaseSecret(recipient *age.X25519Recipient, binding secretbox.Binding, limits api.Limits, hmacKey []byte, key, value string) ([]byte, string, string, error) {
+func EncryptProjectReleaseSecret(recipient *agekey.Recipient, binding secretbox.Binding, limits api.Limits, hmacKey []byte, key, value string) ([]byte, string, string, error) {
 	cipher, err := secretbox.SealOneBound(recipient, binding, key, value, limits.SecretValueMaxBytes)
 	if err != nil {
 		return nil, "", "", err

@@ -43,8 +43,7 @@ import (
 	"fmt"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -115,8 +114,8 @@ type RekeyProgress struct {
 //	become permanently unreadable on a skipped row.
 type Replayer struct {
 	store      Store
-	active     *age.X25519Recipient
-	identities []*age.X25519Identity // current + previous for OpenMulti
+	active     *agekey.Recipient
+	identities []*agekey.Identity // current + previous for OpenMulti
 	currentKid string
 	// hostHMACKey is the per-host 32-byte key that secretbox.ValueFingerprint
 	// uses to compute the value_hash stamped on every re-Seal row.
@@ -181,7 +180,7 @@ type Store interface {
 // New() has no effect on the Replayer.
 func New(
 	store Store,
-	identities []*age.X25519Identity,
+	identities []*agekey.Identity,
 	hostHMACKey []byte,
 	cfg RekeyConfig,
 ) (*Replayer, error) {
@@ -390,7 +389,7 @@ func (r *Replayer) Run(
 
 			// Re-seal under current identity, keeping the envelope's
 			// account binding (ADR-20261023173624).
-			sealed, sealErr := secretbox.SealBound([]*age.X25519Recipient{r.active}, binding, env)
+			sealed, sealErr := secretbox.SealBound([]*agekey.Recipient{r.active}, binding, env)
 			if sealErr != nil {
 				p.Failed++
 				if pinnedCursor == "" {

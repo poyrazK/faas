@@ -7,8 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealsig"
@@ -21,7 +20,7 @@ func TestAppSecretsCarryApidsSignature(t *testing.T) {
 	defer restore()
 	e := apidserver.SetupSecrets(t, api.PlanHobby)
 	prev := *apidserver.SetSecretRecipient
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet.Recipient() }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = prev })
 
 	dir := t.TempDir()

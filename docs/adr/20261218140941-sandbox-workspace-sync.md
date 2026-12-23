@@ -230,6 +230,23 @@ were, how many the other side already had and how many travelled (`chunks`
 in each side of the `--json` report). `--json` prints a report, or the
 conflict problem.
 
+## Metrics (amendment 2)
+
+`gatewayd-internal` counts the sync calls it serves, for every client:
+
+| Metric | Labels |
+|---|---|
+| `gateway_sandbox_sync_calls_total` | `op` (`manifest`, `push`, `fetch`, `chunks_missing`, `chunks_put`, `chunks_get`), `result` (`ok`, `conflict`, `missing_chunks`, `unsupported`, `not_ready`, `refused`, `failed`, `aborted`) |
+| `gateway_sandbox_sync_duration_seconds` | `op` |
+| `gateway_sandbox_sync_bytes_total` | `op`, `direction` (`in`, `out`) |
+| `gateway_sandbox_sync_tree_bytes_total` | none; the listed trees' sizes, against which `bytes_total` shows what comparing saved |
+| `gateway_sandbox_sync_changes_total` | `change` (`written`, `deleted`, `conflict`) |
+
+Every sync starts with one manifest, so `calls_total{op="manifest"}` counts
+syncs. A client plans before it pushes: a conflict it finds in the plan, or
+deletes it holds, end the sync without another call and are not counted.
+`conflict` is the rarer case of a sandbox write made after the manifest.
+
 ## Compatibility
 
 Both ops are new. vmmd validates every request, so a node whose vmmd

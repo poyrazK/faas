@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,7 +39,7 @@ func TestEvaluator_ActionRunsBeforeTheWebhook(t *testing.T) {
 		Store:      store,
 		PromQL:     &stubPromQL{value: 10},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatch,
 		ActionExec: actionExec,
 		Now:        func() time.Time { return time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC) },

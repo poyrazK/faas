@@ -17,8 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -50,14 +49,14 @@ func TestMetalWakeFromSealedParkSnapshot(t *testing.T) {
 	}
 	_ = f.Close()
 
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 30*time.Second).WithStorage(cache),
 		Paths{Kernel: kernel}, fcVersion, nil, nil)
 	m.WithStorage(cache) // as vmmd wires it: SealCaptureStorage wraps the manager's store
-	m.SetHostIdentities([]*age.X25519Identity{fleet})
+	m.SetHostIdentities([]*agekey.Identity{fleet})
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 	// A locally assembled lifecycle fixture: model only its admission
 	// sidecar (a manager with a store refuses an un-scanned base, #299).
@@ -134,7 +133,7 @@ func TestMetalWakeFromSealedParkSnapshot(t *testing.T) {
 
 	// A key that does not open is a cache miss for a park snapshot: the
 	// wake cold-boots (ADR-005), unlike a crash capture, which fails.
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17765,7 +17765,11 @@ type CaptureSandboxSnapshotRequest struct {
 	// browser captures the browser shape: vmmd prewarms Chromium (starts,
 	// waits for, stops it and deletes its profile) before the capture, so
 	// nothing that runs is in the snapshot (ADR-20261116182615 §2).
-	Browser       bool `protobuf:"varint,13,opt,name=browser,proto3" json:"browser,omitempty"`
+	Browser bool `protobuf:"varint,13,opt,name=browser,proto3" json:"browser,omitempty"`
+	// docker captures the Docker shape: vmmd reads the Docker Engine's
+	// binaries into the guest's page cache before the capture and starts none
+	// of them (ADR-20261207161113 §13).
+	Docker        bool `protobuf:"varint,14,opt,name=docker,proto3" json:"docker,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -17887,6 +17891,13 @@ func (x *CaptureSandboxSnapshotRequest) GetCaptureId() string {
 func (x *CaptureSandboxSnapshotRequest) GetBrowser() bool {
 	if x != nil {
 		return x.Browser
+	}
+	return false
+}
+
+func (x *CaptureSandboxSnapshotRequest) GetDocker() bool {
+	if x != nil {
+		return x.Docker
 	}
 	return false
 }
@@ -29979,7 +29990,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06output\x18\x02 \x01(\fR\x06output\x12\x1b\n" +
 	"\ttimed_out\x18\x03 \x01(\bR\btimedOut\x12\x1c\n" +
 	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x14\n" +
-	"\x05error\x18\x05 \x01(\tR\x05error\"\xa5\x03\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\"\xbd\x03\n" +
 	"\x1dCaptureSandboxSnapshotRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29998,7 +30009,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\tnamespace\x18\v \x01(\tR\tnamespace\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\f \x01(\tR\tcaptureId\x12\x18\n" +
-	"\abrowser\x18\r \x01(\bR\abrowser\"\x12\n" +
+	"\abrowser\x18\r \x01(\bR\abrowser\x12\x16\n" +
+	"\x06docker\x18\x0e \x01(\bR\x06docker\"\x12\n" +
 	"\x10RunSandboxFreeze\"\x11\n" +
 	"\x0fRunSandboxClose\"\xe8\n" +
 	"\n" +

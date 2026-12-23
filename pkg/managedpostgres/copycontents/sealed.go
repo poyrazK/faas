@@ -8,7 +8,7 @@ import (
 	"io"
 	"reflect"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -30,7 +30,7 @@ func (s Sealed) ValidateMetadata() error {
 	if len(s.Ciphertext) > api.PostgresCopyCiphertextMaxBytes {
 		return pgerrors.ErrQuotaExceeded
 	}
-	key, e := age.ParseX25519Recipient(s.KeyID)
+	key, e := agekey.ParseRecipient(s.KeyID)
 	if e != nil || key.String() != s.KeyID || s.Scope.Validate() != nil || s.SourceDatabaseOID == 0 || !validDigest(s.InventoryFingerprint) || !validDigest(s.Fingerprint) || !validDigest(s.CiphertextSHA256) || len(s.Ciphertext) == 0 {
 		return pgerrors.ErrInvalid
 	}
@@ -40,7 +40,7 @@ func (s Sealed) ValidateMetadata() error {
 	}
 	return nil
 }
-func Seal(recipient *age.X25519Recipient, m Manifest) (Sealed, error) {
+func Seal(recipient *agekey.Recipient, m Manifest) (Sealed, error) {
 	if recipient == nil {
 		return Sealed{}, pgerrors.ErrInvalid
 	}
@@ -62,14 +62,14 @@ func Seal(recipient *age.X25519Recipient, m Manifest) (Sealed, error) {
 
 // Open uses the retained recipient, original complete source requirement and
 // ciphertext. It neither recaptures today's source nor changes its digest key.
-func Open(identities []*age.X25519Identity, expected copyinventory.DatabaseExport, s Sealed) (Manifest, error) {
+func Open(identities []*agekey.Identity, expected copyinventory.DatabaseExport, s Sealed) (Manifest, error) {
 	if e := s.ValidateMetadata(); e != nil {
 		return Manifest{}, e
 	}
 	if !validSource(expected) || !s.Scope.Equal(expected.Scope) || s.SourceDatabaseOID != expected.Database.OID || s.InventoryFingerprint != expected.InventoryFingerprint {
 		return Manifest{}, pgerrors.ErrConflict
 	}
-	matching := []*age.X25519Identity{}
+	matching := []*agekey.Identity{}
 	for _, id := range identities {
 		if id != nil && id.Recipient().String() == s.KeyID {
 			matching = append(matching, id)

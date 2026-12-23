@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/gorilla/websocket"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -44,7 +44,7 @@ func TestE2E_RealtimePreviewTicketRetainedPublishAndOccupancy(t *testing.T) {
 	t.Cleanup(callbacks.Close)
 	// apid seals the callback token to the host key, and its audit key must
 	// not come from a host install's /var/lib/faas.
-	ageKey, err := age.GenerateX25519Identity()
+	ageKey, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

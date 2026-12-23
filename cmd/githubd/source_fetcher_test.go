@@ -25,8 +25,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/gitfetch"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -86,9 +85,9 @@ func (t *fakeTree) Close() error {
 // newSealedInstall produces a sealed token blob the fetcher can
 // Open. The keypair is generated per-test so a stale fixture
 // can't leak across tests.
-func newSealedInstall(t *testing.T, plain string) (*age.X25519Identity, []byte) {
+func newSealedInstall(t *testing.T, plain string) (*agekey.Identity, []byte) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)
 	}

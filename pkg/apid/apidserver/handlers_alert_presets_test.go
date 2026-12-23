@@ -18,8 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -258,7 +257,7 @@ func TestBuildTestAlertEvent_PayloadMarshalsAsJSON(t *testing.T) {
 func TestUnsealAlertRuleWebhookSecret(t *testing.T) {
 	const plaintext = "super-secret-webhook-key"
 	// Generate a throwaway identity for the test.
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("gen identity: %v", err)
 	}
@@ -271,8 +270,8 @@ func TestUnsealAlertRuleWebhookSecret(t *testing.T) {
 	// original on test exit so other tests aren't poisoned.
 	prev := (*apidserver.HostIdentitiesForUnseal)
 	t.Cleanup(func() { (*apidserver.HostIdentitiesForUnseal) = prev })
-	(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*age.X25519Identity {
-		return []*age.X25519Identity{ident}
+	(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*agekey.Identity {
+		return []*agekey.Identity{ident}
 	}
 	t.Run("correct identity unseals", func(t *testing.T) {
 		got, prob := apidserver.UnsealAlertRuleWebhookSecret(context.Background(), sealed)
@@ -284,12 +283,12 @@ func TestUnsealAlertRuleWebhookSecret(t *testing.T) {
 		}
 	})
 	t.Run("wrong identity fails cleanly", func(t *testing.T) {
-		wrong, err := age.GenerateX25519Identity()
+		wrong, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatalf("gen wrong identity: %v", err)
 		}
-		(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*age.X25519Identity {
-			return []*age.X25519Identity{wrong}
+		(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*agekey.Identity {
+			return []*agekey.Identity{wrong}
 		}
 		_, prob := apidserver.UnsealAlertRuleWebhookSecret(context.Background(), sealed)
 		if prob == nil {
@@ -297,7 +296,7 @@ func TestUnsealAlertRuleWebhookSecret(t *testing.T) {
 		}
 	})
 	t.Run("empty identity list fails cleanly", func(t *testing.T) {
-		(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*age.X25519Identity {
+		(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*agekey.Identity {
 			return nil
 		}
 		_, prob := apidserver.UnsealAlertRuleWebhookSecret(context.Background(), sealed)
@@ -306,8 +305,8 @@ func TestUnsealAlertRuleWebhookSecret(t *testing.T) {
 		}
 	})
 	t.Run("empty blob fails cleanly", func(t *testing.T) {
-		(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*age.X25519Identity {
-			return []*age.X25519Identity{ident}
+		(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*agekey.Identity {
+			return []*agekey.Identity{ident}
 		}
 		_, prob := apidserver.UnsealAlertRuleWebhookSecret(context.Background(), []byte{})
 		if prob == nil {
@@ -323,7 +322,7 @@ func TestUnsealAlertRuleWebhookSecret(t *testing.T) {
 // operator (sealed an empty webhook secret at some prior boot)
 // doesn't get a working test-alert endpoint that signs nothing.
 func TestUnsealAlertRuleWebhookSecret_BadPlaintext(t *testing.T) {
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("gen identity: %v", err)
 	}
@@ -334,8 +333,8 @@ func TestUnsealAlertRuleWebhookSecret_BadPlaintext(t *testing.T) {
 	}
 	prev := (*apidserver.HostIdentitiesForUnseal)
 	t.Cleanup(func() { (*apidserver.HostIdentitiesForUnseal) = prev })
-	(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*age.X25519Identity {
-		return []*age.X25519Identity{ident}
+	(*apidserver.HostIdentitiesForUnseal) = func(_ context.Context) []*agekey.Identity {
+		return []*agekey.Identity{ident}
 	}
 	_, prob := apidserver.UnsealAlertRuleWebhookSecret(context.Background(), sealed)
 	if prob == nil {

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/webhook"
@@ -123,7 +123,7 @@ func TestAPISandboxPartnerWebhookVerifiesReceiverAndRecordsOutcome(t *testing.T)
 	received := make(chan receipt, 3)
 	dispatcher := webhook.NewDispatcher(env.store, nil, env.s.log).WithTick(20 * time.Millisecond).
 		WithBackoffs(map[state.AppWebhookRetryPolicy][]time.Duration{state.AppWebhookRetryAggressive: {25 * time.Millisecond}})
-	dispatcher.IdentityLoader = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	dispatcher.IdentityLoader = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	dispatcher.HTTPClient = &http.Client{Transport: sandboxRoundTripper(func(req *http.Request) (*http.Response, error) {
 		defer req.Body.Close()
 		body, err := io.ReadAll(req.Body)

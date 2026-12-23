@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/e2etest"
 	"github.com/onebox-faas/faas/pkg/e2etest/storagefixture"
@@ -35,7 +35,7 @@ type storageNativeJourney struct {
 	gateway    *storagefixture.Gateway
 	provider   *objectStorageS3Stub
 	backend    objectstorage.Backend
-	identity   *age.X25519Identity
+	identity   *agekey.Identity
 	key        string
 	slug       string
 	appID      string
@@ -80,7 +80,7 @@ func storageNativePrerequisites(t *testing.T) {
 
 func newStorageNativeJourney(t *testing.T, pool *pgxpool.Pool, starter storagestarter.Starter) *storageNativeJourney {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal("cannot generate storage fixture identity")
 	}
