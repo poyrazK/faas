@@ -102,6 +102,22 @@ tenant-attributed traffic through a consumer key or JWT rule), Auth
 organization linking, the `issue.resolved` event's `linked_customers` and the
 `issue-resolved-notify-customers` starter.
 
+Tenant plan features (ADR-20261221215854, behind API monetization) have
+`TestTenantPlanFeatures` (full tier; skips while the API predates the ADR or
+API monetization is not released): `features_named`, `plans_list_features`
+(stable `e2e-features-small`/`-large` plans on self-serve ranks 19 and 20),
+`customer_on_small_plan` (stable `e2e-plan-features`), `app_deployed`,
+`customer_calls_app` (the app sees `-`), `path_needs_feature`,
+`locked_path_refuses_with_link` (`403 tenant_feature_not_included`, `feature`,
+`upgrade_url`), `other_paths_stay_open` (a forged header changes nothing),
+`customer_reads_own_features` (needs an API key),
+`grant_unlocks_until_revoked`, `upgrade_page_names_features`,
+`upgrade_unlocks_path` (through the refusal's own link) and
+`used_feature_cannot_be_deleted`. One plan change per run of the customer's
+ten per UTC day. Not covered: a grant ending by itself, a scheduled downgrade
+locking the path, rewrites, previews, asynchronous requests, WebSockets and
+`503 tenant_features_unavailable`; unit and store tests cover those.
+
 AI spend per customer (ADR-20261212122309, dark behind the AI gateway) has
 `TestAICustomerSpend` (full tier; the run's shared probe as the provider):
 `customers_added` (stable `e2e-ai-customer-a`/`-b` tenants), `deploy_caller`,
