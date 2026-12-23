@@ -25,6 +25,8 @@ type fakeDevRunsAPI struct {
 	requests []api.CreateAgentDevRunRequest
 	streams  []string
 	state    string
+	// images are the answers about the agent's image, in order.
+	images []string
 }
 
 func (f *fakeDevRunsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +36,16 @@ func (f *fakeDevRunsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req api.CreateAgentDevRunRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.requests = append(f.requests, req)
+		if len(f.images) > 0 {
+			code := f.images[0]
+			f.images = f.images[1:]
+			if code != "" {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(api.Problem{Status: http.StatusConflict, Code: code, Title: "Agent image"})
+				return
+			}
+		}
 		if req.SourceSHA256 != "" && f.uploaded == nil {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -149,5 +161,55 @@ func archiveNames(t *testing.T, raw []byte) []string {
 			t.Fatal(err)
 		}
 		names = append(names, h.Name)
+	}
+}
+
+// adr: 20261223120000 §6 — an image Gregale does not have is built from the
+// local folder before the run; a build that fails is not started again.
+func TestAgentDevBuildsItsImage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answers []string
+		sources int
+		code    int
+	}{
+		"built before":      {answers: []string{""}},
+		"new":               {answers: []string{api.CodeAgentImageMissing, api.CodeAgentImageBuilding, api.CodeAgentImageBuilding, ""}, sources: 1},
+		"failed before":     {answers: []string{api.CodeAgentImageFailed, api.CodeAgentImageBuilding, ""}, sources: 1},
+		"fails now":         {answers: []string{api.CodeAgentImageMissing, api.CodeAgentImageBuilding, api.CodeAgentImageFailed}, sources: 1, code: 1},
+		"another builds it": {answers: []string{api.CodeAgentImageBuilding, ""}},
+		"another's failure": {answers: []string{api.CodeAgentImageBuilding, api.CodeAgentImageFailed}, code: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeDevRunsAPI{state: agentRunSucceeded, images: tc.answers}
+			srv := httptest.NewServer(f)
+			t.Cleanup(srv.Close)
+			t.Setenv("FAAS_TOKEN", "test-token")
+			t.Setenv("FAAS_API", srv.URL)
+			old, poll := osStdout, agentImagePoll
+			osStdout, agentImagePoll = io.Discard, 0
+			t.Cleanup(func() { osStdout, agentImagePoll = old, poll })
+			dir := t.TempDir()
+			writeFile(t, dir, "gregale.yaml", "agents:\n  - name: triage\n    harness: { build: ./agents/triage, run: [triage] }\n    prompt: agents/triage.md\n")
+			writeFile(t, dir, "agents/triage.md", "Triage it.\n")
+			writeFile(t, dir, "agents/triage/Dockerfile", "FROM scratch\n")
+			if code := cmdAgents([]string{"dev", "triage", "--path", dir, "--no-files"}); (code != 0) != (tc.code != 0) {
+				t.Fatalf("exit %d", code)
+			}
+			sources := 0
+			for _, r := range f.requests {
+				if len(r.BuildDigest) != 64 {
+					t.Errorf("build digest %q", r.BuildDigest)
+				}
+				if r.BuildSourceSHA256 != "" {
+					sources++
+				}
+			}
+			if sources != tc.sources || (f.uploaded != nil) != (tc.sources > 0) {
+				t.Fatalf("%d requests carried the build folder, uploaded %d bytes", sources, len(f.uploaded))
+			}
+			if tc.sources > 0 && !slices.Contains(archiveNames(t, f.uploaded), "Dockerfile") {
+				t.Fatalf("archive %v", archiveNames(t, f.uploaded))
+			}
+		})
 	}
 }

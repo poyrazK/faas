@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -64,6 +65,12 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
 		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a)}
+	if a.Harness.Build != "" {
+		if !agentimage.ValidDigest(a.Harness.BuildDigest) {
+			return agentstore.DeployedAgent{}, api.ErrValidation("harness.build: the content of the build folder is unknown")
+		}
+		in.Harness.Image = agentimage.Ref(a.Harness.BuildDigest)
+	}
 	// The API's checks want IDs: check with a placeholder, then restore the names.
 	placeholder := uuid.Nil.String()
 	if len(a.Models) > 0 {

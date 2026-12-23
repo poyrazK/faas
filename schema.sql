@@ -2299,7 +2299,7 @@ CREATE TABLE public.apps (
     CONSTRAINT apps_labels_object_chk CHECK ((jsonb_typeof(labels) = 'object'::text)),
     CONSTRAINT apps_last_scale_in_at_le_now_chk CHECK (((last_scale_in_at IS NULL) OR (last_scale_in_at <= now()))),
     CONSTRAINT apps_last_scale_out_at_le_now_chk CHECK (((last_scale_out_at IS NULL) OR (last_scale_out_at <= now()))),
-    CONSTRAINT apps_managed_kind_check CHECK ((managed_kind = 'auth'::text)),
+    CONSTRAINT apps_managed_kind_v2_check CHECK ((managed_kind = ANY (ARRAY['auth'::text, 'agent_image'::text]))),
     CONSTRAINT apps_managed_postgres_admission_fence_check CHECK (((managed_postgres_admission_cutover_id IS NULL) = (managed_postgres_admission_fenced_at IS NULL))),
     CONSTRAINT apps_max_concurrency_check CHECK ((max_concurrency >= 1)),
     CONSTRAINT apps_migrated_at_chk CHECK (((migrated_at IS NULL) OR (migrated_at <= (now() + '00:01:00'::interval)))),
@@ -10248,6 +10248,28 @@ BEGIN
         CASE WHEN blocked THEN 'deployment_quarantined' ELSE 'released' END);
     RETURN NEW;
 END;
+$$;
+
+
+--
+-- Name: deployment_waits_for_agents(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.deployment_waits_for_agents(p_deployment uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT EXISTS (SELECT 1 FROM deployment_agent_tests t
+                    WHERE t.deployment_id = p_deployment AND NOT t.advisory AND t.finished_at IS NULL)
+        OR EXISTS (SELECT 1 FROM deployments d
+                     JOIN apps a ON a.id = d.app_id
+                    CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents, '{}'::jsonb)) pin
+                     JOIN agents g ON g.account_id = a.account_id AND g.name = pin.key AND g.state = 'active'
+                     JOIN agent_versions v ON v.agent_id = g.id AND v.version = pin.value::integer
+                     JOIN agent_images i ON i.account_id = a.account_id AND v.harness_image = 'build:sha256:' || i.digest
+                     JOIN deployments b ON b.id = i.deployment_id
+                    WHERE d.id = p_deployment
+                      AND b.status IN ('pending', 'building', 'imaging', 'snapshot_prepare', 'snapshotting'))
 $$;
 
 
@@ -41567,6 +41589,28 @@ CREATE TABLE public.agent_human_inputs (
 
 
 --
+-- Name: agent_images; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_images (
+    account_id uuid NOT NULL,
+    digest text NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_images_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE agent_images; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_images IS 'ADR-20261223120000 §6: images built from the folders of hosted agents, one platform-managed app each.';
+
+
+--
 -- Name: agent_inbox_calls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42573,7 +42617,7 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_source_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (checkout_repository IS NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
     CONSTRAINT agent_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
     CONSTRAINT agent_runs_timeout_sec_check CHECK (((timeout_sec >= 1) AND (timeout_sec <= 3600))),
-    CONSTRAINT agent_runs_trigger_v2_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text, 'dev'::text]))),
+    CONSTRAINT agent_runs_trigger_v2_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text, 'dev'::text, 'test'::text]))),
     CONSTRAINT agent_runs_workflow_complete_chk CHECK ((((workflow_run_id IS NULL) = (workflow_step IS NULL)) AND ((workflow_run_id IS NULL) = (workflow_event IS NULL)) AND ((workflow_run_id IS NULL) OR (trigger = 'workflow'::text)))),
     CONSTRAINT agent_runs_workflow_event_check CHECK (((workflow_event IS NULL) OR (workflow_event ~ '^workflow\.agent\.[0-9a-f-]{36}$'::text))),
     CONSTRAINT agent_runs_workflow_step_check CHECK (((workflow_step IS NULL) OR ((char_length(workflow_step) >= 1) AND (char_length(workflow_step) <= 256))))
@@ -42683,6 +42727,7 @@ CREATE TABLE public.agent_versions (
     capability_policy jsonb,
     spec_digest text,
     triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
+    tests jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -42694,6 +42739,7 @@ CREATE TABLE public.agent_versions (
     CONSTRAINT agent_versions_model_integrations_check CHECK ((jsonb_typeof(model_integrations) = 'object'::text)),
     CONSTRAINT agent_versions_prompt_template_check CHECK (((octet_length(prompt_template) >= 1) AND (octet_length(prompt_template) <= 65536))),
     CONSTRAINT agent_versions_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
+    CONSTRAINT agent_versions_tests_check CHECK ((jsonb_typeof(tests) = 'array'::text)),
     CONSTRAINT agent_versions_timeout_sec_check CHECK (((timeout_sec >= 1) AND (timeout_sec <= 3600))),
     CONSTRAINT agent_versions_version_check CHECK ((version >= 1))
 );
@@ -42841,6 +42887,9 @@ CREATE TABLE public.agents (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     app_id uuid,
+    adopted_version integer,
+    adopted_at timestamp with time zone,
+    CONSTRAINT agents_adopted_check CHECK ((((adopted_version IS NULL) = (adopted_at IS NULL)) AND ((adopted_version IS NULL) OR (adopted_version >= 1)))),
     CONSTRAINT agents_deleted_at_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
     CONSTRAINT agents_description_check CHECK ((char_length(description) <= 1024)),
     CONSTRAINT agents_latest_version_check CHECK ((latest_version >= 0)),
@@ -51217,6 +51266,40 @@ CREATE TABLE public.deploy_tokens (
     CONSTRAINT deploy_tokens_logs_only_scopes_chk CHECK (((cardinality(scopes) > 0) AND ((scopes = ARRAY['logs:read'::text]) OR ((NOT ('agent'::text = ANY (scopes))) AND (scopes <@ ARRAY['deploy:write'::text])) OR (('agent'::text = ANY (scopes)) AND ('apps:read'::text = ANY (scopes)) AND (scopes <@ ARRAY['agent'::text, 'apps:read'::text, 'deploy:write'::text, 'env:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'usage:read'::text, 'previews:request'::text]))))),
     CONSTRAINT deploy_tokens_status_chk CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
 );
+
+
+--
+-- Name: deployment_agent_tests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_agent_tests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    deployment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    agent_version integer NOT NULL,
+    agent_name text NOT NULL,
+    case_name text NOT NULL,
+    advisory boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempt integer DEFAULT 0 NOT NULL,
+    run_id uuid,
+    detail text,
+    next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT deployment_agent_tests_attempt_check CHECK ((attempt >= 0)),
+    CONSTRAINT deployment_agent_tests_detail_check CHECK (((detail IS NULL) OR (char_length(detail) <= 2048))),
+    CONSTRAINT deployment_agent_tests_finished_check CHECK (((finished_at IS NOT NULL) = (state = ANY (ARRAY['passed'::text, 'failed'::text, 'unavailable'::text])))),
+    CONSTRAINT deployment_agent_tests_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'passed'::text, 'failed'::text, 'unavailable'::text])))
+);
+
+
+--
+-- Name: TABLE deployment_agent_tests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_agent_tests IS 'ADR-20261223120000 §5: test cases of the agent versions a deployment pins; they gate its activation.';
 
 
 --
@@ -84726,6 +84809,22 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 
 --
+-- Name: agent_images agent_images_app_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_images
+    ADD CONSTRAINT agent_images_app_key UNIQUE (app_id);
+
+
+--
+-- Name: agent_images agent_images_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_images
+    ADD CONSTRAINT agent_images_pkey PRIMARY KEY (account_id, digest);
+
+
+--
 -- Name: agent_inbox_calls agent_inbox_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89235,6 +89334,22 @@ ALTER TABLE ONLY public.deploy_tokens
 
 ALTER TABLE ONLY public.deploy_tokens
     ADD CONSTRAINT deploy_tokens_token_sha256_key UNIQUE (token_sha256);
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_case_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_case_key UNIQUE (deployment_id, agent_id, case_name);
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_pkey PRIMARY KEY (id);
 
 
 --
@@ -104231,6 +104346,13 @@ CREATE INDEX agent_human_input_pending ON public.agent_human_inputs USING btree 
 
 
 --
+-- Name: agent_images_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_images_used_idx ON public.agent_images USING btree (last_used_at);
+
+
+--
 -- Name: agent_inbox_calls_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -108194,6 +108316,27 @@ CREATE INDEX deploy_tokens_active_idx ON public.deploy_tokens USING btree (token
 --
 
 CREATE INDEX deploy_tokens_app_idx ON public.deploy_tokens USING btree (account_id, app_id, created_at DESC);
+
+
+--
+-- Name: deployment_agent_tests_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_agent_tests_due_idx ON public.deployment_agent_tests USING btree (next_check_at) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text]));
+
+
+--
+-- Name: deployment_agent_tests_result_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_agent_tests_result_idx ON public.deployment_agent_tests USING btree (agent_id, agent_version, case_name) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: deployment_agent_tests_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_agent_tests_run_idx ON public.deployment_agent_tests USING btree (run_id) WHERE (run_id IS NOT NULL);
 
 
 --
@@ -130027,6 +130170,14 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 
 --
+-- Name: agent_images agent_images_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_images
+    ADD CONSTRAINT agent_images_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_inbox_calls agent_inbox_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -135792,6 +135943,30 @@ ALTER TABLE ONLY public.deploy_tokens
 
 ALTER TABLE ONLY public.deploy_tokens
     ADD CONSTRAINT deploy_tokens_rotated_from_id_fkey FOREIGN KEY (rotated_from_id) REFERENCES public.deploy_tokens(id) ON DELETE SET NULL;
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE SET NULL;
 
 
 --

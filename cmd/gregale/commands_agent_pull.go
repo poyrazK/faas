@@ -187,7 +187,7 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		return gregalemanifest.AgentConfig{}, errors.New("it has no version")
 	}
 	if v.Harness.Image != "" {
-		return gregalemanifest.AgentConfig{}, errors.New("harness.image cannot be written to gregale.yaml")
+		return gregalemanifest.AgentConfig{}, errors.New("its image was built from another project; copy that folder and set harness.build")
 	}
 	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},

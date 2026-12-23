@@ -20,6 +20,59 @@ INSERT INTO agents (account_id,name,state) VALUES (sqlc.arg(account_id)::text::u
  ON CONFLICT (account_id,name) WHERE state='dev' DO UPDATE SET updated_at=now()
  RETURNING id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id;
 
+-- name: UseAgentImage :one
+-- The image of a build context (ADR-20261223120000 §6) and its newest build.
+-- ready is false while it is built, after it failed, and once its files are
+-- gone.
+UPDATE agent_images i SET last_used_at=now()
+ WHERE i.account_id=sqlc.arg(account_id)::text::uuid AND i.digest=sqlc.arg(digest)::text
+ RETURNING i.app_id::text AS app_id,
+  coalesce((SELECT d.status FROM deployments d WHERE d.id=i.deployment_id),'')::text AS build_status,
+  coalesce((SELECT d.error FROM deployments d WHERE d.id=i.deployment_id),'')::text AS build_error,
+  EXISTS (SELECT 1 FROM deployments d WHERE d.id=i.deployment_id AND d.status='live' AND d.deleted_at IS NULL AND d.rootfs_key<>''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained'))::boolean AS ready;
+
+-- name: InsertAgentImage :execrows
+INSERT INTO agent_images (account_id,digest,app_id) VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(digest)::text,sqlc.arg(app_id)::text::uuid)
+ ON CONFLICT (account_id,digest) DO NOTHING;
+
+-- name: SetAgentImageBuild :execrows
+UPDATE agent_images SET deployment_id=sqlc.arg(deployment_id)::text::uuid, last_used_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND digest=sqlc.arg(digest)::text;
+
+-- name: DeploymentAgentImages :many
+-- The images the agent versions of a deployment run on.
+SELECT DISTINCT ON (g.name) g.name AS agent_name, coalesce(b.status,'')::text AS build_status, coalesce(b.error,'')::text AS build_error,
+  coalesce(b.status='live' AND b.deleted_at IS NULL AND b.rootfs_key<>''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=b.rootfs_key AND r.state<>'retained'),false)::boolean AS ready
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer AND v.harness_image LIKE 'build:sha256:%'
+ LEFT JOIN agent_images i ON i.account_id=a.account_id AND v.harness_image='build:sha256:'||i.digest
+ LEFT JOIN deployments b ON b.id=i.deployment_id
+ WHERE d.id=sqlc.arg(deployment_id)::text::uuid
+ ORDER BY g.name;
+
+-- name: IdleAgentImage :one
+-- The least recently used image that no unfinished run and no deployment of
+-- the account needs: one that serves, is on its way, or can be rolled back to.
+SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM agent_images i
+ WHERE i.last_used_at<sqlc.arg(unused_since)::timestamptz
+ AND NOT EXISTS (SELECT 1 FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+  WHERE r.account_id=i.account_id AND r.finished_at IS NULL AND v.harness_image='build:sha256:'||i.digest)
+ AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
+  JOIN apps a ON a.account_id=i.account_id AND a.status<>'deleted'
+  JOIN deployments d ON d.app_id=a.id AND d.deleted_at IS NULL AND d.agents->>g.name=v.version::text
+  WHERE v.account_id=i.account_id AND v.harness_image='build:sha256:'||i.digest
+   AND (d.status IN ('pending','building','imaging','snapshot_prepare','snapshotting','live') OR d.status='superseded'
+    AND (SELECT count(*) FROM deployments n WHERE n.app_id=d.app_id AND n.deleted_at IS NULL AND n.status IN ('live','superseded')
+     AND n.created_at>d.created_at)<sqlc.arg(rollback_generations)::integer))
+ ORDER BY i.last_used_at LIMIT 1 FOR UPDATE OF i SKIP LOCKED;
+
+-- name: DeleteAgentImage :exec
+DELETE FROM agent_images WHERE account_id=sqlc.arg(account_id)::text::uuid AND digest=sqlc.arg(digest)::text;
+
 -- name: ReserveAgentDevSource :one
 -- Records an upload, or the reuse of a stored archive.
 INSERT INTO agent_dev_sources (account_id,sha256,bytes) VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(sha256)::text,sqlc.arg(bytes)::bigint)
@@ -362,7 +415,10 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested
+  v.capability_policy, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
+    WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=sqlc.arg(run_id)::text::uuid;

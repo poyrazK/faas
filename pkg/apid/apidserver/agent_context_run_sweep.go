@@ -9,11 +9,12 @@ import (
 // runAgentContextRunSweep removes context runs and needs past their
 // retention (ADR-20261218233807 §4, §6), applies drafted proposals (§8)
 // and judges package canaries (§7.2). It also removes old working files of
-// dev runs, and runs the test cases of releases (ADR-20261223120000 §7,
-// §5).
+// dev runs and unused agent images, and runs the test cases of releases
+// (ADR-20261223120000 §5–§7).
 func (s *server) runAgentContextRunSweep(ctx context.Context) {
 	if s.agentAPI != nil {
 		go s.agentAPI.RunDevSourceSweeper(ctx)
+		go s.agentAPI.RunImageSweeper(ctx)
 		go s.agentAPI.RunReleaseTests(ctx)
 	}
 	if s.agentContexts == nil {

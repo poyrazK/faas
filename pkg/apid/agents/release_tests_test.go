@@ -93,7 +93,9 @@ func TestAdvanceReleaseTest(t *testing.T) {
 		"VM lost":                 {test: running, run: ended("failed", nil), want: "retry"},
 		"VM lost on last attempt": {test: with(running, func(c *agentstore.ReleaseTest) { c.Attempt = api.AgentTestAttempts }), run: ended("failed", nil), want: api.AgentTestUnavailable},
 		"deployment ended":        {test: with(running, func(c *agentstore.ReleaseTest) { c.Wanted = false }), want: api.AgentTestUnavailable, cancelled: true},
-		"took too long":           {test: with(running, func(c *agentstore.ReleaseTest) { c.CreatedAt = now.Add(-(api.AgentTestGateMaxSec + 60) * time.Second) }), want: api.AgentTestUnavailable, cancelled: true},
+		"took too long": {test: with(running, func(c *agentstore.ReleaseTest) {
+			c.CreatedAt = now.Add(-time.Duration(api.AgentTestGateMaxSec+60) * time.Second)
+		}), want: api.AgentTestUnavailable, cancelled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &releaseTestStore{run: tc.run, result: json.RawMessage(tc.result), startErr: tc.startErr}

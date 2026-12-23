@@ -42,6 +42,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	}
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
+		h.ImageBuilds = s.agentImageBuilds()
 	}
 	if pool != nil {
 		keys := agentpayload.Keys{

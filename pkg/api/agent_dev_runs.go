@@ -20,10 +20,24 @@ const AgentDevSourceRetention = 24 * time.Hour
 // AgentDevSourceSweepInterval is how often apid looks for files past it.
 const AgentDevSourceSweepInterval = 10 * time.Minute
 
+// AgentImageRetention is how long an image built for an agent is kept after
+// the last deploy or dev run that used it, once no release can run it.
+const AgentImageRetention = 24 * time.Hour
+
+// AgentImageSweepInterval is how often apid looks for images past it.
+const AgentImageSweepInterval = 10 * time.Minute
+
 const (
 	// CodeAgentDevSourceMissing: a dev run names working files that are not
 	// uploaded, or were removed; upload them and try again.
 	CodeAgentDevSourceMissing = "agent_dev_source_missing"
+	// CodeAgentImageMissing: the agent's image has not been built from these
+	// files; upload the build folder and name it in build_source_sha256.
+	CodeAgentImageMissing = "agent_image_missing"
+	// CodeAgentImageBuilding: the image is being built; try again shortly.
+	CodeAgentImageBuilding = "agent_image_building"
+	// CodeAgentImageFailed: the agent's image could not be built.
+	CodeAgentImageFailed = "agent_image_failed"
 	// AgentRunTriggerDev marks a run of `gregale agent dev`.
 	AgentRunTriggerDev = "dev"
 )
@@ -45,6 +59,11 @@ type CreateAgentDevRunRequest struct {
 	SourceSHA256 string             `json:"source_sha256,omitempty"`
 	Checkout     *AgentCheckout     `json:"checkout,omitempty"`
 	GitHub       *AgentGitHubTarget `json:"github,omitempty"`
+	// BuildDigest names the content of harness.build (pkg/agentimage), and
+	// BuildSourceSHA256 its uploaded files, needed only while Gregale has no
+	// image of that content.
+	BuildDigest       string `json:"build_digest,omitempty"`
+	BuildSourceSHA256 string `json:"build_source_sha256,omitempty"`
 	// Test runs one test case: the run has only the tools a release's test
 	// run has, and makes no deliveries.
 	Test *AgentDevTest `json:"test,omitempty"`

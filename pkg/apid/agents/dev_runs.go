@@ -60,6 +60,10 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := h.devImage(r.Context(), acct, declared.Spec, body.BuildSourceSHA256); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	admission.AccountID, admission.Agent, admission.Limits = acct.ID, declared.Name, agentstore.PlanLimits(acct.Plan)
 	run, err := store.AdmitDevRun(r.Context(), admission, target, declared)
 	if err != nil {
@@ -93,6 +97,9 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 		m.Agents[i].Tests = nil
 		one := gregalemanifest.Manifest{Agents: m.Agents[i : i+1]}
 		if err := one.ResolveAgents(func(string, int) ([]byte, error) { return []byte(body.Prompt), nil }); err != nil {
+			return invalid(err)
+		}
+		if err := one.ResolveAgentBuilds(map[string]string{one.Agents[0].BuildDir(): body.BuildDigest}); err != nil {
 			return invalid(err)
 		}
 		declared, prob := h.deployedAgent(&one.Agents[0], plan)

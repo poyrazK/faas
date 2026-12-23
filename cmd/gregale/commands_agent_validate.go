@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"path"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
@@ -17,7 +20,8 @@ type agentValidation struct {
 
 type validatedAgent struct {
 	Name        string `json:"name"`
-	Preset      string `json:"preset"`
+	Preset      string `json:"preset,omitempty"`
+	Build       string `json:"build,omitempty"`
 	Prompt      string `json:"prompt"`
 	PromptBytes int    `json:"prompt_bytes"`
 	Tests       int    `json:"tests,omitempty"`
@@ -46,7 +50,7 @@ func cmdAgentValidate(args []string) int {
 		return jsonOut(writeJSON(report))
 	}
 	for _, a := range report.Agents {
-		_, _ = fmt.Fprintf(osStdout, "%s\t%s\t%s (%d bytes)\n", a.Name, a.Preset, terminalSafe(a.Prompt), a.PromptBytes)
+		_, _ = fmt.Fprintf(osStdout, "%s\t%s\t%s (%d bytes)\n", a.Name, terminalSafe(cmp.Or(a.Preset, a.Build)), terminalSafe(a.Prompt), a.PromptBytes)
 		for _, workflow := range a.Workflows {
 			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
 		}
@@ -63,6 +67,11 @@ func resolveLocalAgents(dir string, manifest *gregalemanifest.Manifest) error {
 		return fmt.Errorf("open source directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	for _, build := range manifest.AgentBuilds() {
+		if info, err := root.Lstat(path.Join(build, agentimage.Dockerfile)); err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("harness.build %s holds no Dockerfile", build)
+		}
+	}
 	return manifest.ResolveAgents(func(file string, limit int) ([]byte, error) {
 		body, err := readCustomerOperationSourceFile(root, file, int64(limit))
 		if errors.Is(err, os.ErrNotExist) {
@@ -101,7 +110,7 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 		if err != nil {
 			return agentValidation{}, fmt.Errorf("agents.%s: %w", a.Name, err)
 		}
-		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Prompt: a.Prompt, PromptBytes: len(a.PromptText), Tests: len(a.Tests)}
+		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Build: a.Harness.Build, Prompt: a.Prompt, PromptBytes: len(a.PromptText), Tests: len(a.Tests)}
 		for _, t := range triggers {
 			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
 		}

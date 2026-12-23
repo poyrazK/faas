@@ -1642,6 +1642,8 @@ type Manifest struct {
 	// Agents are the hosted agents released with this app
 	// (ADR-20261223120000).
 	Agents []AgentConfig `yaml:"agents,omitempty"`
+	// AgentSource is set by the deploy that read this manifest. Never parsed.
+	AgentSource AgentSource `yaml:"-" json:"-"`
 	// AgentsOnly marks a source that holds agents and no app: it is not
 	// built, and its app has no VM and no URL (ADR-20261223120000 §9).
 	AgentsOnly bool `yaml:"agents_only,omitempty"`

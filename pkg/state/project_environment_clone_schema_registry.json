@@ -26584,6 +26584,18 @@
     "kind": "operational"
   },
   {
+    "table": "agent_images",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "deployment_id",
+      "digest",
+      "last_used_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_dev_sources",
     "columns": [
       "account_id",

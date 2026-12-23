@@ -1935,9 +1935,6 @@ type Querier interface {
 	// ADR-566: immutable retained evidence, bounded snapshot paging, and prices.
 	DeletedAppIDsInBillingWindow(ctx context.Context, db DBTX, arg DeletedAppIDsInBillingWindowParams) ([]pgtype.UUID, error)
 	DeploymentActivationServingMatches(ctx context.Context, db DBTX, arg DeploymentActivationServingMatchesParams) (bool, error)
-	// A release that waits for a required test case of its hosted agents
-	// (ADR-20261223120000 §5).
-	DeploymentAgentTestsPending(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error)
 	// The hostname label uses the app's immutable UUID so aliases remain stable
 	// across app slug renames. Keep the deployment join app-scoped and hide
 	// soft-deleted owners/targets.
@@ -1975,6 +1972,9 @@ type Querier interface {
 	// expired rows preserves the miss count for the next backoff stamp.
 	// The partial index `deployments_snapshot_backoff_idx` covers this lookup.
 	DeploymentSnapshotBackoffActive(ctx context.Context, db DBTX, id pgtype.UUID) (DeploymentSnapshotBackoffActiveRow, error)
+	// A release that waits for the images or the required test cases of its
+	// hosted agents (ADR-20261223120000 §5, §6).
+	DeploymentWaitsForAgents(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error)
 	DetachCreditDiscount(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
 	DetachEnvironmentGitSource(ctx context.Context, db DBTX, arg DetachEnvironmentGitSourceParams) (int64, error)
 	DetachedEnvironmentJobWasDeleted(ctx context.Context, db DBTX, jobID pgtype.UUID) (bool, error)
@@ -5921,7 +5921,8 @@ type Querier interface {
 	// Deployments that are in flight by design are never candidates: a prepared
 	// rollback target, a deployment under an MCP task promotion hold, a parked
 	// deployment, an environment workload runtime, or one waiting on a
-	// dependency, build-dependency or hosting-verification gate. A running build
+	// dependency, build-dependency or hosting-verification gate, or on the images
+	// or test cases of its hosted agents. A running build
 	// belongs to builderd's reaper.
 	ListStuckDeployments(ctx context.Context, db DBTX, arg ListStuckDeploymentsParams) ([]ListStuckDeploymentsRow, error)
 	ListSyntheticCheckRuns(ctx context.Context, db DBTX, arg ListSyntheticCheckRunsParams) ([]SyntheticCheckRun, error)

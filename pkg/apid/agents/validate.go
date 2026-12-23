@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -59,6 +60,15 @@ func validDescription(d string) *api.Problem {
 // versionSpec validates a version against the account's plan. first is the
 // agent's first version: only it takes the presets' default policy, so a
 // later version never gains tools its seller did not name.
+// apiVersionSpec validates a version made through the API, which has no
+// source to build an image from (ADR-20261223120000 §6).
+func (h *Handler) apiVersionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
+	if in.Harness.Image != "" {
+		return agentstore.VersionSpec{}, api.ErrValidation("harness.image cannot be set through the API; use harness.preset, or declare harness.build in gregale.yaml")
+	}
+	return h.versionSpec(in, plan, first)
+}
+
 func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
 	harness, prob := validHarness(in.Harness)
 	if prob != nil {
@@ -185,14 +195,15 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 }
 
 func validHarness(in api.AgentHarness) (agentstore.Harness, *api.Problem) {
+	_, built := agentimage.Digest(in.Image)
 	switch {
-	case in.Image != "":
-		// Runs start from the preset base only: refuse the image rather than
-		// run its command without it (ADR-20261223120000 §6).
-		return agentstore.Harness{}, api.ErrValidation("harness.image is not supported yet; use harness.preset")
-	case in.Preset == "":
+	case in.Image != "" && (!built || in.Preset != ""):
+		return agentstore.Harness{}, api.ErrValidation("harness.image must be an image Gregale built, without a preset")
+	case built && len(in.Run) == 0:
+		return agentstore.Harness{}, api.ErrValidation("harness.run is required with harness.build")
+	case in.Preset == "" && !built:
 		return agentstore.Harness{}, api.ErrValidation("harness.preset is required")
-	case !isPreset(in.Preset):
+	case !built && !isPreset(in.Preset):
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.preset %q is not one of %s", in.Preset, strings.Join(agentpresets.Names(), ", ")))
 	case len(in.Run) > api.AgentHarnessArgsMax:
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.run has %d entries; at most %d are allowed", len(in.Run), api.AgentHarnessArgsMax))
@@ -213,7 +224,7 @@ func validHarness(in api.AgentHarness) (agentstore.Harness, *api.Problem) {
 			return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.models.%s must name an environment variable outside FAAS_ and GREGALE_", provider))
 		}
 	}
-	return withPresetDefaults(agentstore.Harness{Preset: in.Preset, Run: in.Run, Models: in.Models}), nil
+	return withPresetDefaults(agentstore.Harness{Preset: in.Preset, Image: in.Image, Run: in.Run, Models: in.Models}), nil
 }
 
 func isPreset(name string) bool {

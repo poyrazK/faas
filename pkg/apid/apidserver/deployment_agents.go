@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -45,7 +46,11 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 		}
 		target = agentstore.DeployTarget{AppID: parent.ID, Scope: api.DefaultEnvScope, Preview: true}
 	}
-	return s.agentAPI.ResolveDeployment(ctx, acct, target, m)
+	pins, prob := s.agentAPI.ResolveDeployment(ctx, acct, target, m)
+	if prob != nil || m == nil || len(m.Agents) == 0 {
+		return pins, prob
+	}
+	return pins, s.agentAPI.BuildSourceImages(ctx, acct, m)
 }
 
 // settleAgentsOnlyApp makes the app's kind follow its first source: a source
@@ -85,9 +90,13 @@ func declaresAgentTriggers(m *gregalemanifest.Manifest) bool {
 }
 
 // resolveSourceAgents loads the prompts the manifest's agents name from the
-// source archive, relative to the manifest.
+// source archive, relative to the manifest, and names the content of their
+// build folders.
 func resolveSourceAgents(sourcePath, manifestPath string, m *gregalemanifest.Manifest) error {
 	dir := path.Dir(manifestPath)
+	if err := resolveSourceAgentBuilds(sourcePath, dir, m); err != nil {
+		return err
+	}
 	var files map[string][]byte
 	return m.ResolveAgents(func(file string, limit int) ([]byte, error) {
 		if files == nil {
@@ -102,6 +111,32 @@ func resolveSourceAgents(sourcePath, manifestPath string, m *gregalemanifest.Man
 		}
 		return files[path.Join(dir, file)], nil
 	})
+}
+
+func resolveSourceAgentBuilds(sourcePath, dir string, m *gregalemanifest.Manifest) error {
+	builds := m.AgentBuilds()
+	if len(builds) == 0 {
+		return nil
+	}
+	m.AgentSource = gregalemanifest.AgentSource{Archive: sourcePath, Dir: dir}
+	folders := make([]string, len(builds))
+	for i, build := range builds {
+		folders[i] = m.AgentSource.Path(build)
+	}
+	f, err := openSpoolFile(sourcePath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	found, err := agentimage.ContextDigests(f, folders)
+	if err != nil {
+		return err
+	}
+	digests := make(map[string]string, len(builds))
+	for i, build := range builds {
+		digests[build] = found[folders[i]]
+	}
+	return m.ResolveAgentBuilds(digests)
 }
 
 // agentPinStatus is the bridge's answer to a refused agents section: githubd

@@ -40,3 +40,6 @@ func DesktopToolSchemaHelp(on bool) string {
 	t := agenttools.Desktop(agenttools.DesktopOptions{Steps: true, Help: on, TypeSecret: on})
 	return t.Description + fmt.Sprint(t.InputSchema)
 }
+
+// CheckContext is checkContext for tests.
+var CheckContext = checkContext

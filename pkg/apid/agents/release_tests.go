@@ -92,7 +92,7 @@ func (h *Handler) runReleaseTestsOnce(ctx context.Context, store ReleaseTestStor
 // advanceReleaseTest does the next step of one case. An error leaves the case
 // due again once its lease ends.
 func (h *Handler) advanceReleaseTest(ctx context.Context, store ReleaseTestStore, t agentstore.ReleaseTest) error {
-	expired := h.now().Sub(t.CreatedAt) > api.AgentTestGateMaxSec*time.Second
+	expired := h.now().Sub(t.CreatedAt) > time.Duration(api.AgentTestGateMaxSec)*time.Second
 	if !t.Wanted || expired {
 		if err := h.stopReleaseTest(ctx, t); err != nil {
 			return err

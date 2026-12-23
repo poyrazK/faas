@@ -17520,20 +17520,6 @@ func (q *Queries) DeleteWebhookWorkflowBinding(ctx context.Context, db DBTX, arg
 	return result.RowsAffected(), nil
 }
 
-const deploymentAgentTestsPending = `-- name: DeploymentAgentTestsPending :one
-SELECT EXISTS (SELECT 1 FROM deployment_agent_tests
- WHERE deployment_id = $1::uuid AND NOT advisory AND finished_at IS NULL)::boolean AS pending
-`
-
-// A release that waits for a required test case of its hosted agents
-// (ADR-20261223120000 §5).
-func (q *Queries) DeploymentAgentTestsPending(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error) {
-	row := db.QueryRow(ctx, deploymentAgentTestsPending, deploymentID)
-	var pending bool
-	err := row.Scan(&pending)
-	return pending, err
-}
-
 const deploymentAliasByHostLabel = `-- name: DeploymentAliasByHostLabel :many
 SELECT a.app_id, a.name, a.deployment_id, d.revision, a.created_at, a.updated_at
   FROM deployment_aliases a
@@ -17787,6 +17773,19 @@ func (q *Queries) DeploymentSnapshotBackoffActive(ctx context.Context, db DBTX, 
 	var i DeploymentSnapshotBackoffActiveRow
 	err := row.Scan(&i.SnapshotMissCount, &i.SnapshotMissBackoffUntil)
 	return i, err
+}
+
+const deploymentWaitsForAgents = `-- name: DeploymentWaitsForAgents :one
+SELECT deployment_waits_for_agents($1::uuid)::boolean AS waits
+`
+
+// A release that waits for the images or the required test cases of its
+// hosted agents (ADR-20261223120000 §5, §6).
+func (q *Queries) DeploymentWaitsForAgents(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, deploymentWaitsForAgents, deploymentID)
+	var waits bool
+	err := row.Scan(&waits)
+	return waits, err
 }
 
 const detachEnvironmentGitSource = `-- name: DetachEnvironmentGitSource :execrows

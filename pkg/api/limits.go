@@ -13193,6 +13193,13 @@ var (
 	// AgentTestBatch bounds the cases one worker pass handles.
 	AgentTestBatch = 20
 
+	// AgentImagesPerAccount caps the images Gregale keeps for an account's
+	// agents that are built from their repositories (ADR-20261223120000 §6).
+	// Each is a platform-managed app, counted here instead of in DeployedApps.
+	AgentImagesPerAccount = [4]int{0, 10, 50, 200}
+	// AgentImageSweepBatch bounds the unused images one sweep removes.
+	AgentImageSweepBatch = 20
+
 	// AgentDevSourceBytesPerAccount caps the working files kept for dev runs
 	// (ADR-20261223120000 §7). An upload over it removes the account's files
 	// that no unfinished run needs.

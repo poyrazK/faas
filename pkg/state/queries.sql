@@ -34424,8 +34424,7 @@ WHERE a.id = sqlc.arg(app_id)::uuid AND a.status <> 'deleted'
     WHERE d.app_id = a.id AND d.status NOT IN ('failed', 'cancelled'))
 RETURNING a.id;
 
--- name: DeploymentAgentTestsPending :one
--- A release that waits for a required test case of its hosted agents
--- (ADR-20261223120000 §5).
-SELECT EXISTS (SELECT 1 FROM deployment_agent_tests
- WHERE deployment_id = sqlc.arg(deployment_id)::uuid AND NOT advisory AND finished_at IS NULL)::boolean AS pending;
+-- name: DeploymentWaitsForAgents :one
+-- A release that waits for the images or the required test cases of its
+-- hosted agents (ADR-20261223120000 §5, §6).
+SELECT deployment_waits_for_agents(sqlc.arg(deployment_id)::uuid)::boolean AS waits;

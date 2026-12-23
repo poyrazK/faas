@@ -53,7 +53,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
 		// ADR-20261223120000: agents released with an app.
-		"20261223164425200_agents_as_code.sql"} {
+		"20261223164425200_agents_as_code.sql", "20261223170600100_agent_dev_runs.sql",
+		"20261223170600150_agent_release_tests.sql", "20261223170600300_agent_images.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

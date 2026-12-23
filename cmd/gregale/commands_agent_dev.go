@@ -50,7 +50,12 @@ func cmdAgentDev(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	run, err := startAgentDevRun(ctx, client, o, req)
+	runner, err := newAgentDevRunner(client, o.dir, o.name)
+	if err != nil {
+		return printErr("Could not read the agent's build folder", err)
+	}
+	defer runner.close()
+	run, err := startAgentDevRun(ctx, runner, o, req)
 	if err != nil {
 		return printErr("Could not start the run", err)
 	}
@@ -149,11 +154,11 @@ func agentDevInputs(value string) (json.RawMessage, error) {
 
 // startAgentDevRun packs the working files and starts the run. Files that
 // Gregale still has from an earlier run are not uploaded again.
-func startAgentDevRun(ctx context.Context, client *Client, o agentDevOptions, req api.CreateAgentDevRunRequest) (api.AgentRun, error) {
+func startAgentDevRun(ctx context.Context, runner *agentDevRunner, o agentDevOptions, req api.CreateAgentDevRunRequest) (api.AgentRun, error) {
 	if o.noFiles || req.Checkout != nil {
-		return client.CreateAgentDevRun(ctx, o.name, req)
+		return runner.start(ctx, req)
 	}
-	archive, files, err := packAgentDevSource(o.dir)
+	archive, files, err := packAgentDevSource(o.dir, "workspace")
 	if err != nil {
 		return api.AgentRun{}, err
 	}
@@ -163,7 +168,7 @@ func startAgentDevRun(ctx context.Context, client *Client, o agentDevOptions, re
 		return api.AgentRun{}, err
 	}
 	req.SourceSHA256 = digest
-	run, err := client.CreateAgentDevRun(ctx, o.name, req)
+	run, err := runner.start(ctx, req)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Problem.Code != api.CodeAgentDevSourceMissing {
 		return run, err
@@ -176,16 +181,17 @@ func startAgentDevRun(ctx context.Context, client *Client, o agentDevOptions, re
 		return api.AgentRun{}, err
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := client.UploadAgentDevSource(ctx, o.name, f, size, digest); err != nil {
+	if _, err := runner.client.UploadAgentDevSource(ctx, o.name, f, size, digest); err != nil {
 		return api.AgentRun{}, err
 	}
-	return client.CreateAgentDevRun(ctx, o.name, req)
+	return runner.start(ctx, req)
 }
 
-// packAgentDevSource archives dir as a checkout would hold it: under one
-// top-level directory, without the files Git ignores. Credentials in the
+// packAgentDevSource archives dir under archiveRoot, without the files Git
+// ignores; working files have one top-level directory, as a checkout has, and
+// a build folder has none. Credentials in the
 // .env files that remain are replaced, as in a deploy.
-func packAgentDevSource(dir string) (string, int, error) {
+func packAgentDevSource(dir, archiveRoot string) (string, int, error) {
 	overrides, findings, err := scanAndRedactEnvFiles(dir, modeWarn)
 	if err != nil {
 		return "", 0, err
@@ -201,7 +207,7 @@ func packAgentDevSource(dir string) (string, int, error) {
 	}
 	name := f.Name()
 	_ = f.Close()
-	n, err := packDirToTarGzWithRoot(dir, name, largestSourceTarballMB(), overrides, "workspace", nil, true, ignored...)
+	n, err := packDirToTarGzWithRoot(dir, name, largestSourceTarballMB(), overrides, archiveRoot, nil, true, ignored...)
 	if err != nil {
 		_ = os.Remove(name)
 		return "", 0, err

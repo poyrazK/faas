@@ -118,3 +118,40 @@ func TestResolveAgents(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261223120000 §6 — an agent runs a preset or an image built from a
+// folder of the project.
+func TestAgentBuild(t *testing.T) {
+	agent := func(harness string) string {
+		return "agents:\n  - name: triage\n    harness: " + harness + "\n    prompt: agents/triage.md\n"
+	}
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"build":              {agent("{ build: ./agents/triage, run: [node, agent.mjs] }"), ""},
+		"build and preset":   {agent("{ build: agents/triage, preset: codex, run: [node] }"), "not both"},
+		"build without run":  {agent("{ build: agents/triage }"), "harness.run is required"},
+		"outside the source": {agent("{ build: ../triage, run: [node] }"), "inside the project"},
+		"neither":            {agent("{ run: [node] }"), "harness.preset or harness.build"},
+	} {
+		m, err := gregalemanifest.ParseBytes([]byte(tc.yaml))
+		if err == nil {
+			err = m.ValidateForPlan(api.PlanPro)
+		}
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+
+	m, err := gregalemanifest.ParseBytes([]byte(agent("{ build: ./agents/triage, run: [node, agent.mjs] }")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirs := m.AgentBuilds(); len(dirs) != 1 || dirs[0] != "agents/triage" {
+		t.Fatalf("builds %v", dirs)
+	}
+	if err := m.ResolveAgentBuilds(nil); err == nil || !strings.Contains(err.Error(), "Dockerfile") {
+		t.Fatalf("a folder that is not in the source: %v", err)
+	}
+	if err := m.ResolveAgentBuilds(map[string]string{"agents/triage": "d"}); err != nil || m.Agents[0].Harness.BuildDigest != "d" {
+		t.Fatalf("digest %q, %v", m.Agents[0].Harness.BuildDigest, err)
+	}
+}

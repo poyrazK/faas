@@ -7,6 +7,7 @@
 -- +goose NO TRANSACTION
 
 -- +goose Up
+SET statement_timeout = 0;
 SET lock_timeout = '5s';
 -- +goose StatementBegin
 DO $$
@@ -47,6 +48,7 @@ DROP INDEX CONCURRENTLY IF EXISTS agent_runs_source_idx;
 CREATE INDEX CONCURRENTLY agent_runs_source_idx ON agent_runs (account_id, source_sha256)
     WHERE source_sha256 IS NOT NULL AND finished_at IS NULL;
 RESET lock_timeout;
+RESET statement_timeout;
 
 -- +goose Down
 SET lock_timeout = '5s';

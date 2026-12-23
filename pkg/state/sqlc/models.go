@@ -982,6 +982,16 @@ type AgentHumanInput struct {
 	NextAttemptAt  pgtype.Timestamptz
 }
 
+// ADR-20261223120000 §6: images built from the folders of hosted agents, one platform-managed app each.
+type AgentImage struct {
+	AccountID    pgtype.UUID
+	Digest       string
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+	LastUsedAt   pgtype.Timestamptz
+}
+
 type AgentInboxCall struct {
 	EndpointID     pgtype.UUID
 	ReplyKey       string
@@ -6469,6 +6479,7 @@ type Deployment struct {
 	Agents                     []byte
 }
 
+// ADR-20261223120000 §5: test cases of the agent versions a deployment pins; they gate its activation.
 type DeploymentAgentTest struct {
 	ID           pgtype.UUID
 	DeploymentID pgtype.UUID

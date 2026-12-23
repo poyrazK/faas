@@ -1796,3 +1796,12 @@ CREATE TABLE deployment_agent_tests (
  finished_at timestamptz,
  UNIQUE (deployment_id, agent_id, case_name)
 );
+CREATE TABLE agent_images (
+ account_id uuid NOT NULL,
+ digest text NOT NULL,
+ app_id uuid NOT NULL,
+ deployment_id uuid,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, digest)
+);

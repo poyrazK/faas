@@ -2126,6 +2126,11 @@ type ProjectEnvironmentEdgeRule struct {
 // (apps.managed_kind, ADR-20261206194000).
 const AppManagedKindAuth = "auth"
 
+// AppManagedKindAgentImage marks the platform-managed app that builds one
+// image of a hosted agent (ADR-20261223120000 §6). It is a template build app
+// too, so it is hidden, never boots, and publishes a full root filesystem.
+const AppManagedKindAgentImage = "agent_image"
+
 func IsDeveloperApp(app App) bool {
 	return app.PreviewOfSlug != "" && app.PreviewPrNumber == 0
 }

@@ -64,7 +64,9 @@ type Handler struct {
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
 	// Account reads the account whose plan bounds a release's test runs
 	// (release_tests.go).
-	Account     func(ctx context.Context, id string) (state.Account, error)
+	Account func(ctx context.Context, id string) (state.Account, error)
+	// ImageBuilds builds the images of agents (images.go).
+	ImageBuilds ImageBuilds
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics
@@ -213,7 +215,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan, true)
+	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -285,7 +287,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 		}
 		body.CapabilityPolicy = policy
 	}
-	spec, prob := h.versionSpec(body, acct.Plan, false)
+	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

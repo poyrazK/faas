@@ -50,12 +50,20 @@ type AgentConfig struct {
 	PromptText string `yaml:"-" json:"-"`
 }
 
-// AgentHarnessConfig names the preset that runs the agent. Run and Models
-// replace the preset's command and base-URL variables.
+// AgentHarnessConfig is what runs the agent: a preset, or an image built from
+// the repository. Run and Models replace the preset's command and base-URL
+// variables; an image has no defaults for them.
 type AgentHarnessConfig struct {
-	Preset string            `yaml:"preset"`
+	Preset string `yaml:"preset,omitempty"`
+	// Build is the folder whose Dockerfile builds the agent's image, relative
+	// to the manifest (§6).
+	Build  string            `yaml:"build,omitempty"`
 	Run    []string          `yaml:"run,omitempty"`
 	Models map[string]string `yaml:"models,omitempty"`
+
+	// BuildDigest names the content of Build (ResolveAgentBuilds). Never
+	// parsed.
+	BuildDigest string `yaml:"-" json:"-"`
 }
 
 // AgentDeliveryConfig is one destination of a succeeded run's result. Bucket
@@ -144,11 +152,8 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if utf8.RuneCountInString(a.Description) > api.AgentDescriptionMaxLen {
 		return fmt.Errorf("description must be at most %d characters", api.AgentDescriptionMaxLen)
 	}
-	if a.Harness.Preset == "" {
-		return errors.New("harness.preset is required")
-	}
-	if _, ok := agentpresets.Lookup(a.Harness.Preset); !ok {
-		return fmt.Errorf("harness.preset %q is not one of %s", a.Harness.Preset, strings.Join(agentpresets.Names(), ", "))
+	if err := a.validateHarness(); err != nil {
+		return err
 	}
 	if err := validAgentFilePath(a.Prompt); err != nil {
 		return fmt.Errorf("prompt %w", err)
@@ -182,6 +187,28 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 		return err
 	}
 	return a.validateTests()
+}
+
+func (a *AgentConfig) validateHarness() error {
+	h := a.Harness
+	switch {
+	case h.Build != "" && h.Preset != "":
+		return errors.New("harness: set preset or build, not both")
+	case h.Build != "":
+		if err := validAgentFilePath(strings.TrimPrefix(h.Build, "./")); err != nil {
+			return fmt.Errorf("harness.build: %q must be a folder inside the project, without . or .. parts", h.Build)
+		}
+		if len(h.Run) == 0 {
+			return errors.New("harness.run is required with build: the command that starts the agent")
+		}
+		return nil
+	case h.Preset == "":
+		return errors.New("harness.preset or harness.build is required")
+	}
+	if _, ok := agentpresets.Lookup(h.Preset); !ok {
+		return fmt.Errorf("harness.preset %q is not one of %s", h.Preset, strings.Join(agentpresets.Names(), ", "))
+	}
+	return nil
 }
 
 // AgentTriggers generates the workflow of each trigger. A webhook trigger
@@ -399,6 +426,50 @@ func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, erro
 		a.PromptText = string(b)
 		if err := a.resolveTests(read); err != nil {
 			return fmt.Errorf("agents.%s: %w", a.Name, err)
+		}
+	}
+	return nil
+}
+
+// AgentSource is the source archive the agents section was read from, for the
+// builds of its images. Dir is the manifest's folder in it.
+type AgentSource struct{ Archive, Dir string }
+
+// Path is a folder of AgentBuilds inside the archive.
+func (s AgentSource) Path(build string) string { return path.Join(s.Dir, build) }
+
+// AgentBuilds lists the folders the agents section builds images from,
+// relative to the manifest.
+func (m *Manifest) AgentBuilds() []string {
+	if m == nil {
+		return nil
+	}
+	var dirs []string
+	for i := range m.Agents {
+		if dir := m.Agents[i].BuildDir(); dir != "" && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// BuildDir is the cleaned folder of harness.build; "" for a preset.
+func (a *AgentConfig) BuildDir() string { return strings.TrimPrefix(a.Harness.Build, "./") }
+
+// ResolveAgentBuilds records the content digest of every build folder.
+// digests maps each folder of AgentBuilds to its digest.
+func (m *Manifest) ResolveAgentBuilds(digests map[string]string) error {
+	if m == nil {
+		return nil
+	}
+	for i := range m.Agents {
+		a := &m.Agents[i]
+		dir := a.BuildDir()
+		if dir == "" {
+			continue
+		}
+		if a.Harness.BuildDigest = digests[dir]; a.Harness.BuildDigest == "" {
+			return fmt.Errorf("agents.%s: harness.build %s is not a folder with a Dockerfile in the source", a.Name, a.Harness.Build)
 		}
 	}
 	return nil

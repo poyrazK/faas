@@ -153,7 +153,7 @@ func TestCreateAgentValidation(t *testing.T) {
 		code             string
 	}{
 		{"preset", "pro", codexAgent, http.StatusCreated, ""},
-		// ADR-20261223120000 §6: nothing runs a harness image yet.
+		// ADR-20261223120000 §6: images are built from a source, never named.
 		{"image", "pro", `{"name":"mine","harness":{"image":"ghcr.io/acme/agent:1.4","run":["agent","{prompt}"],"models":{"openai":"OPENAI_BASE_URL"}},"prompt_template":"p","ram_mb":2048,"timeout_sec":900}`, http.StatusBadRequest, api.CodeValidation},
 		{"free plan", "free", codexAgent, http.StatusForbidden, api.CodeAgentLimit},
 		{"bad name", "pro", `{"name":"Triage","harness":{"preset":"codex"},"prompt_template":"p"}`, http.StatusBadRequest, api.CodeValidation},

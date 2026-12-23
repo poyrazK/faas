@@ -63,10 +63,15 @@ func cmdAgentTest(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	runner, err := newAgentDevRunner(client, *dir, o.name)
+	if err != nil {
+		return printErr("Could not read the agent's build folder", err)
+	}
+	defer runner.close()
 	report := agentTestReport{Agent: o.name}
 	blocked := false
 	for _, c := range cases {
-		result, spend := runAgentTestCase(ctx, client, o.name, req, c)
+		result, spend := runAgentTestCase(ctx, runner, req, c)
 		report.Cases = append(report.Cases, result)
 		report.ModelSpendMillicents += spend
 		if ctx.Err() != nil {
@@ -121,14 +126,15 @@ func localAgentTests(dir, name, only string) ([]api.AgentTest, error) {
 	return cases, nil
 }
 
-func runAgentTestCase(ctx context.Context, client *Client, agent string, req api.CreateAgentDevRunRequest, c api.AgentTest) (agentTestResult, int64) {
+func runAgentTestCase(ctx context.Context, runner *agentDevRunner, req api.CreateAgentDevRunRequest, c api.AgentTest) (agentTestResult, int64) {
+	client := runner.client
 	result := agentTestResult{Name: c.Name, Advisory: c.Advisory, State: api.AgentTestUnavailable}
 	failed := func(err error) (agentTestResult, int64) {
 		result.Failures = []string{err.Error()}
 		return result, 0
 	}
 	req.Inputs, req.Test = c.Inputs, &api.AgentDevTest{AllowTools: c.AllowTools}
-	run, err := client.CreateAgentDevRun(ctx, agent, req)
+	run, err := runner.start(ctx, req)
 	if err != nil {
 		return failed(err)
 	}
