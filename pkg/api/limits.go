@@ -13168,11 +13168,11 @@ var (
 	// AgentRunConcurrentPerAccount caps an account's runs and sandbox
 	// sessions in starting or running (ADR-20261027090014 §3). Matches the plans'
 	// concurrent-instance ceilings.
-	AgentRunConcurrentPerAccount = [4]int{0, 2, 5, 20}
+	AgentRunConcurrentPerAccount = [4]int{1, 2, 5, 20}
 
 	// AgentRunQueuedPerAccount bounds an account's queued runs; admission
 	// beyond it is refused with a limit error (ADR-20261027090010 §5).
-	AgentRunQueuedPerAccount = [4]int{0, 20, 100, 1000}
+	AgentRunQueuedPerAccount = [4]int{2, 20, 100, 1000}
 
 	// AgentRunsPerDay is the runaway guard on admitted runs per account per
 	// UTC day.
@@ -13184,24 +13184,24 @@ var (
 
 	// AgentRunRAMMBMax caps a run's configured RAM. Hobby is above JobRAMMB
 	// because Node-based harnesses do not fit in 512 MB.
-	AgentRunRAMMBMax = [4]int{0, 1024, 2048, 4096}
+	AgentRunRAMMBMax = [4]int{1024, 1024, 2048, 4096}
 
 	// AgentRunVCPUMax caps a run's vCPUs (ADR-20261027090014 §3).
-	AgentRunVCPUMax = [4]int{0, 1, 2, 2}
+	AgentRunVCPUMax = [4]int{1, 1, 2, 2}
 
 	// Runaway guardrails for agent connections (ADR-20261213183141). A
 	// person may set a connection's own value up to the ceiling.
 	//
 	// AgentConnectionSandboxesDefault caps the open sandbox sessions one
 	// connection created (§1); its ceiling is the account's own capacity,
-	// AgentConnectionSandboxesMax. Free has no sandboxes.
-	AgentConnectionSandboxesDefault = [4]int{0, 4, 15, 60}
-	AgentConnectionSandboxesMax     = [4]int{0, 22, 105, 1020}
+	// AgentConnectionSandboxesMax.
+	AgentConnectionSandboxesDefault = [4]int{1, 4, 15, 60}
+	AgentConnectionSandboxesMax     = [4]int{3, 22, 105, 1020}
 
 	// KeylessRunSandboxesDefault caps the open sessions one keyless CI run
 	// created across its attempts and tokens (§2); its ceiling is the
 	// connection's sandbox cap.
-	KeylessRunSandboxesDefault = [4]int{0, 2, 5, 20}
+	KeylessRunSandboxesDefault = [4]int{1, 2, 5, 20}
 
 	// AgentConnectionWritesPerMinuteDefault is a connection's write rate
 	// (§3): a token bucket that holds and refills this many writes a minute.
@@ -13209,12 +13209,15 @@ var (
 	AgentConnectionWritesPerMinuteDefault = [4]int{20, 60, 120, 300}
 	AgentConnectionWritesPerMinuteMax     = [4]int{60, 300, 600, 1200}
 
-	// Sandbox sessions (ADR-20261027090013 §7). Free is 0 everywhere (D9):
-	// a plan whose SandboxMaxLifetimeSec is 0 creates no session. A
+	// Sandbox sessions (ADR-20261027090013 §7). A plan whose
+	// SandboxMaxLifetimeSec is 0 creates no session. Free holds one small
+	// ephemeral session (ADR-20261222150000, which replaces D9's "Free is 0
+	// everywhere"): the arrays a plain session reads are set on Free, and
+	// every feature beyond it keeps 0 or false there, which refuses it. A
 	// session's RAM follows AgentRunRAMMBMax, and sessions count against
 	// AgentRunConcurrentPerAccount and AgentRunQueuedPerAccount together with
 	// runs. SandboxMaxLifetimeSec is a session's longest life.
-	SandboxMaxLifetimeSec = [4]int{0, 3600, 14_400, 86_400}
+	SandboxMaxLifetimeSec = [4]int{1800, 3600, 14_400, 86_400}
 	// SandboxCodeContextsMax bounds a session's code contexts, each its own
 	// Jupyter kernel, the default one included (ADR-20261027090013 step 14).
 	SandboxCodeContextsMax = 8
@@ -13695,19 +13698,19 @@ var (
 	AgentEgressPeekTimeoutSec = 10
 	// SandboxExecTimeoutMaxSec and SandboxExecOutputMaxBytes bound one
 	// command.
-	SandboxExecTimeoutMaxSec  = [4]int{0, 300, 1800, 3600}
-	SandboxExecOutputMaxBytes = [4]int{0, 1 << 20, 4 << 20, 16 << 20}
+	SandboxExecTimeoutMaxSec  = [4]int{300, 300, 1800, 3600}
+	SandboxExecOutputMaxBytes = [4]int{1 << 20, 1 << 20, 4 << 20, 16 << 20}
 	// SandboxWorkspaceMaxMB is an ephemeral session's writable disk, which
 	// holds /workspace and every other write: vmmd sparse-extends its drive1
 	// to it (ADR-20261027090013 amendment "workspace disk").
-	SandboxWorkspaceMaxMB = [4]int{0, 2048, 4096, 10_240}
+	SandboxWorkspaceMaxMB = [4]int{1024, 2048, 4096, 10_240}
 	// SandboxWorkspaceArchiveMaxMB caps one workspace archive: an upload,
 	// a persisted snapshot and what starting from one unpacks. It keeps the
 	// caps from before the workspace disk amendment, so archives persisted
 	// under them (a session with a volume could fill one) still unpack, and
 	// volume sessions keep that room. An ephemeral session's archive cannot
 	// outgrow its disk anyway.
-	SandboxWorkspaceArchiveMaxMB = [4]int{0, 2048, 8192, 20_480}
+	SandboxWorkspaceArchiveMaxMB = [4]int{1024, 2048, 8192, 20_480}
 	// An ephemeral session's drive1 is sparse-extended on the node's disk,
 	// and nothing reserves that space: vmmd refuses a new session for
 	// capacity while the filesystem holding its drive1 has less than the
@@ -13772,7 +13775,7 @@ var (
 	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
-	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
+	SandboxBatchCreateMax = [4]int{1, 2, 5, 20}
 	// SandboxCheckpointsMax bounds an account's checkpoints
 	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
 	// backup until deleted, metered as sandbox storage. Failed ones count
@@ -13896,6 +13899,11 @@ var (
 	// before the session is ready.
 	SandboxDockerRAMMBMin        = 1024
 	SandboxDockerReadyTimeoutSec = 30
+	// SandboxDockerEnabled says whether a plan's sessions may ask for
+	// docker: true, and SandboxBrokeredCredentials for brokered credentials
+	// and registry logins (ADR-20261222150000 §2): Free has neither.
+	SandboxDockerEnabled       = [4]bool{false, true, true, true}
+	SandboxBrokeredCredentials = [4]bool{false, true, true, true}
 	// SandboxRegistryCacheGBDefault caps the node-local Docker Hub cache
 	// vmmd serves Docker sessions (ADR-20261207161113 §6) when the operator
 	// sets no FAAS_VMMD_SANDBOX_REGISTRY_CACHE_GB; it evicts the least
@@ -14241,6 +14249,13 @@ const (
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
 	SandboxWarmSnapshotsMax = 512
+	// SandboxWarmSnapshotUnusedDays is how long a warm session snapshot that
+	// no session restores is kept, unless the operator's prewarm list names
+	// its shape. SandboxWarmSnapshotEvictIdleMin is how long the least
+	// recently used one must be idle before a new shape takes its place at
+	// SandboxWarmSnapshotsMax (ADR-20261128180407 amendment 3).
+	SandboxWarmSnapshotUnusedDays   = 7
+	SandboxWarmSnapshotEvictIdleMin = 60
 	// SandboxTemplateSnapshotSweepSec is how often schedd drops the warm
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).

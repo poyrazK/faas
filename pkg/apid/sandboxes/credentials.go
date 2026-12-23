@@ -77,6 +77,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if len(creds) == 0 && caller.Registry == nil {
 		return nil
 	}
+	if !api.SandboxBrokeredCredentials[acct.Plan.PlanIndex()] {
+		return api.ErrAgentLimit(acct.Plan, "SandboxBrokeredCredentials", 0, 1)
+	}
 	if !h.Credentials || h.SealCredentials == nil {
 		return api.ErrSandboxUnsupported("credentials", "brokered credentials are not on for this control plane yet")
 	}

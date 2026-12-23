@@ -48,7 +48,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261031122245453_agent_run_usage.sql", "20261119124526531_agent_capability_policy.sql",
 		"20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261222215235730_agent_run_content.sql", "20261223075909265_agent_run_workspaces.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223102902100_agent_run_content.sql", "20261223102902300_agent_run_workspaces.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

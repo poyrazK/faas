@@ -1,4 +1,4 @@
--- filename: 20261222221924589_agent_run_timelines_account_day_index.sql
+-- filename: 20261223102902200_agent_run_timelines_account_day_index.sql
 -- migration-compat: expand
 -- ADR-20261222121500 amendment 1: an account's recorded content of the last
 -- day is summed when a run records its first.

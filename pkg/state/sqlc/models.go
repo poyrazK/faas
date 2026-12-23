@@ -1417,6 +1417,14 @@ type AgentRunContext struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+// ADR-20261223080000: the finished run a run continues.
+type AgentRunContinuation struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	FromRunID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261222121500: append-only metadata of an agent run; never a prompt, tool arguments, a result or output text.
 type AgentRunEvent struct {
 	RunID     pgtype.UUID
@@ -1498,6 +1506,20 @@ type AgentRunUsage struct {
 	RecordedAt          pgtype.Timestamptz
 }
 
+// ADR-20261223080000: the workspace a finished run left for a follow-up run, or why it left none.
+type AgentRunWorkspace struct {
+	RunID      pgtype.UUID
+	AccountID  pgtype.UUID
+	Status     string
+	Reason     pgtype.Text
+	StorageKey pgtype.Text
+	Sha256     pgtype.Text
+	SizeBytes  pgtype.Int8
+	HasSession bool
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+}
+
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
 type AgentSandboxSpend struct {
 	KeyID           pgtype.UUID
@@ -1556,6 +1578,7 @@ type AgentVersion struct {
 	// ADR-20261027090016 amendment 1: the tools a run of this version may call over the capability gateway, and its per-run tool-call budget. Written by apid; read by outboundd.
 	CapabilityPolicy []byte
 	RecordContent    bool
+	KeepWorkspace    bool
 }
 
 type AgentWebhookReceipt struct {
@@ -20778,6 +20801,7 @@ type RouteSplit struct {
 	LeaseUntil         pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	UndoRequestedAt    pgtype.Timestamptz
 }
 
 type RuntimeArtifactBinding struct {
@@ -22241,6 +22265,30 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+// ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.
+type SandboxWarmSnapshot struct {
+	CaptureID         string
+	SlotID            string
+	State             string
+	NodeID            pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	CpuPlatform       string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	ChangedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
 }
 
 type SandboxWorkflowStage struct {
