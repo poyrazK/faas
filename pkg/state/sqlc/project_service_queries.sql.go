@@ -28,6 +28,26 @@ func (q *Queries) DeleteOwnedProject(ctx context.Context, db DBTX, arg DeleteOwn
 	return result.RowsAffected(), nil
 }
 
+const deleteProjectCloneConfigurationOwnership = `-- name: DeleteProjectCloneConfigurationOwnership :exec
+DELETE FROM project_environment_clone_configuration_ownership ownership
+USING project_environment_clone_operations operation
+WHERE operation.id = ownership.operation_id
+  AND operation.account_id = $1::uuid AND operation.project_id = $2::uuid
+`
+
+type DeleteProjectCloneConfigurationOwnershipParams struct {
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+}
+
+// The receipt restricts deleting its clone operation so cleanup can read it.
+// Callers hold the project lock and have checked that no clone is unfinished
+// and no stage is left, so nothing reads it again.
+func (q *Queries) DeleteProjectCloneConfigurationOwnership(ctx context.Context, db DBTX, arg DeleteProjectCloneConfigurationOwnershipParams) error {
+	_, err := db.Exec(ctx, deleteProjectCloneConfigurationOwnership, arg.AccountID, arg.ProjectID)
+	return err
+}
+
 const deploymentActivationServingMatches = `-- name: DeploymentActivationServingMatches :one
 SELECT (count(*) = 1 AND coalesce(bool_and(
   d.traffic_percent = 100 AND d.id IN ($1::uuid, $2::uuid)
