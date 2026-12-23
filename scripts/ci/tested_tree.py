@@ -15,17 +15,22 @@ signs a release of commit T:
            are kept (`go list -deps` of their cmd/ packages). The caller
            runs their tests at T and releases only when they pass.
            When ci-light passed on H (main moved under the pull request):
-           H tested T's own change (T^..T) over an older main, and main
-           tested the other merges (H..T). A package affected by only one
-           side has inputs CI already saw together, so only packages
-           affected by both (`interaction`) can fail at T alone. Without a
-           green H: every package T's own change or the other merges affect.
+           H tested T's own change (T^..T) over an older main, so only
+           packages that both it and the merges since (H..T) affect
+           (`interaction`) are new to CI. Without a green H: every package
+           T's own change or the other merges affect.
+
+With --since, the commit production last took, every first-parent commit in
+since..T gets that verdict and the packages of all of them are tested at T.
+Main has no CI run of its own (ADR-20261029121500, amendment 2): when two
+earlier merges break each other and their own release never finished, T's
+change alone would not select the package they broke.
 
 Without a pull request (none found, or the API failed) it falls back to
 `run` over T^..T.
 
 Usage:
-  scripts/ci/tested_tree.py --commit SHA --daemons apid,meterd [--repo owner/name] [--output plan.json]
+  scripts/ci/tested_tree.py --commit SHA [--since SHA] --daemons apid,meterd [--repo owner/name] [--output plan.json]
 
 Prints {"verdict": "tested"|"run", "reason", "pull", "head", "paths",
 "packages"}; packages are import paths (empty for tested, and for run when
@@ -34,6 +39,8 @@ no shipped daemon builds from the affected packages).
 from __future__ import annotations
 
 import argparse
+import functools
+import importlib.util
 import json
 import os
 import subprocess
@@ -117,7 +124,14 @@ def decide(commit: str, pull: dict | None, light_ok, fetch_head, tree, ancestor,
     return plan
 
 
-SHARDS = 3  # ci-light's test shards; every shard's selection is taken
+@functools.lru_cache(maxsize=1)
+def _light_selection():
+    """affected_packages.py (ci-light's selection) and the module's package
+    graph, listed once: every commit of a release asks it."""
+    spec = importlib.util.spec_from_file_location("affected_packages", os.path.join(HERE, "affected_packages.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, module.go_packages()
 
 
 def affected(paths: list[str], kind: str) -> list[str]:
@@ -125,13 +139,10 @@ def affected(paths: list[str], kind: str) -> list[str]:
     or `selective` (large packages whose related tests run)."""
     if not paths:
         return []
-    found: set[str] = set()
-    for shard in range(1, SHARDS + 1):
-        out = subprocess.run([sys.executable, os.path.join(HERE, "affected_packages.py"), kind,
-                              "--shard", str(shard), "--shards", str(SHARDS)],
-                             input="\n".join(paths) + "\n", capture_output=True, text=True, check=True)
-        found.update(out.stdout.split())
-    return sorted(found)
+    module, pkgs = _light_selection()
+    dirs = module.select(paths, pkgs)[3]
+    large = kind == "selective"
+    return sorted("./" + d if d != "." else "." for d in dirs if (d in module.SELECTIVE_SHARD) == large)
 
 
 def select(plan: dict, kind: str, affected=affected) -> list[str]:
@@ -150,6 +161,31 @@ def related_runs(package: str, paths: list[str], base: str) -> list[str]:
                           package.removeprefix("./"), "--cap", "150", "--batch-size", "50", "--base", base],
                          input="\n".join(paths) + "\n", capture_output=True, text=True, check=True)
     return [line for line in out.stdout.splitlines() if line.strip()]
+
+
+def commits_since(since: str, commit: str, revs=None) -> list[str]:
+    """The first-parent commits of since..commit, `commit` first; `commit`
+    alone without a usable `since`."""
+    if not since:
+        return [commit]
+    if revs is None:
+        if not is_ancestor(since, commit):
+            return [commit]
+        revs = git("rev-list", "--first-parent", f"{since}..{commit}").split()
+    return [commit] + [sha for sha in revs if sha != commit]
+
+
+def combine(plans: list[dict]) -> dict:
+    """One plan for a release: the released commit's own (plans[0]), run
+    when any commit it carries needs a run."""
+    top = dict(plans[0])
+    runs = [p for p in plans if p["verdict"] == "run"]
+    if runs and top["verdict"] != "run":
+        top.update(verdict="run", reason=runs[0]["reason"])
+    if len(runs) > 1 or (runs and runs[0] is not plans[0]):
+        top["reason"] = "; ".join(p["reason"] for p in runs)
+    top["paths"] = sorted({path for p in runs for path in p["paths"]})
+    return top
 
 
 def shipped_closure(daemons: list[str]) -> set[str]:
@@ -172,6 +208,7 @@ def normalise(pkg: str) -> str:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--commit", required=True)
+    ap.add_argument("--since", default="", help="commit production last took; every merge after it is considered")
     ap.add_argument("--daemons", default="", help="comma-separated shipped daemons (cmd/ names)")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     ap.add_argument("--output")
@@ -179,12 +216,13 @@ def main(argv: list[str]) -> int:
     commit = git("rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     gh = GitHub(args.repo, token) if args.repo and token else None
-    pull = None
-    if gh:
+
+    def pull_of(sha: str) -> dict | None:
         try:
-            pull = merged_pull(gh, commit)
+            return merged_pull(gh, sha) if gh else None
         except (OSError, ValueError, urllib.error.URLError) as err:
-            print(f"warning: cannot read the pull request of {commit[:12]}: {err}", file=sys.stderr)
+            print(f"warning: cannot read the pull request of {sha[:12]}: {err}", file=sys.stderr)
+            return None
 
     def fetch_head(p: dict) -> str | None:
         try:
@@ -201,20 +239,28 @@ def main(argv: list[str]) -> int:
             print(f"warning: cannot read ci-light runs for {head[:12]}: {err}", file=sys.stderr)
             return False
 
-    plan = decide(commit, pull, light_ok, fetch_head,
-                  tree=lambda sha: git("rev-parse", f"{sha}^{{tree}}").strip(),
-                  ancestor=is_ancestor,
-                  diff=lambda a, b: [p for p in git("diff", "--name-only", "--no-renames", a, b).splitlines() if p])
-    packages: list[str] = []
-    selective: list[dict] = []
+    commits = commits_since(args.since, commit)
+    plans = [decide(sha, pull_of(sha), light_ok, fetch_head,
+                    tree=lambda s: git("rev-parse", f"{s}^{{tree}}").strip(),
+                    ancestor=is_ancestor,
+                    diff=lambda a, b: [p for p in git("diff", "--name-only", "--no-renames", a, b).splitlines() if p])
+             for sha in commits]
+    plan = combine(plans)
+    plan["commits"] = commits
+    found: set[str] = set()
+    large: dict[str, list[str]] = {}
     if plan["verdict"] == "run":
         closure = shipped_closure([d for d in args.daemons.split(",") if d])
-        packages = sorted(p for p in select(plan, "test") if normalise(p) in closure)
-        for pkg in select(plan, "selective"):
-            if normalise(pkg) in closure:
-                runs = related_runs(pkg, plan["paths"], f"{commit}^")
-                if runs:
-                    selective.append({"package": pkg, "runs": runs})
+        for sha, each in zip(commits, plans):
+            if each["verdict"] != "run":
+                continue
+            found.update(p for p in select(each, "test") if normalise(p) in closure)
+            for pkg in select(each, "selective"):
+                if normalise(pkg) in closure:
+                    runs = large.setdefault(pkg, [])
+                    runs.extend(r for r in related_runs(pkg, each["paths"], f"{sha}^") if r not in runs)
+    packages = sorted(found)
+    selective = [{"package": pkg, "runs": runs} for pkg, runs in sorted(large.items()) if runs]
     plan["packages"] = packages
     plan["selective"] = selective
     body = json.dumps(plan, indent=2, sort_keys=True) + "\n"

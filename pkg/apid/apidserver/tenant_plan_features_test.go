@@ -207,3 +207,89 @@ func TestTenantFeatureUpgradeLink(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261221215854 — a customer reads its own features and what the plans
+// it can pick include, never the rest of the owner's catalog.
+func TestTenantSelfFeatures(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	createFeatures(t, e, "audit", "exports", "secret-beta", "sso")
+	rank := func(n int) *int { return &n }
+	plans := map[string]string{}
+	for _, p := range []api.PlatformTenantPlanRequest{
+		{Name: "small", SelfServeRank: rank(1), Features: []string{}},
+		{Name: "big", SelfServeRank: rank(2), Features: []string{"exports"}},
+		{Name: "custom", Features: []string{"audit"}},
+		{Name: "open"},
+	} {
+		p.Currency = "USD"
+		plans[p.Name] = tenantJSON[api.PlatformTenantPlanResponse](t, e, http.MethodPost, tenantPlansPath, p, http.StatusCreated).ID
+	}
+	tenant := tenantJSON[api.PlatformTenantResponse](t, e, http.MethodPost, accountTenantPath,
+		api.CreatePlatformTenantRequest{ExternalRef: "acme", Name: "Acme"}, http.StatusCreated)
+	base := accountTenantPath + "/" + tenant.ID
+	token := func(scope string) string {
+		return tenantJSON[api.CreatePlatformTenantAccessTokenResponse](t, e, http.MethodPost, base+"/access-tokens",
+			api.CreatePlatformTenantAccessTokenRequest{Name: scope, Scopes: []string{scope}}, http.StatusCreated).Token
+	}
+	const path = "/v1/platform-tenant-self/features"
+	reader := token(api.ScopePlatformTenantPlanRead)
+	// at puts the customer on a plan since start and reads its features as
+	// key:source, with "no" for one it does not have.
+	at := func(plan string, start time.Time) (api.PlatformTenantSelfFeaturesResponse, string) {
+		t.Helper()
+		if _, err := (*e.Store()).RecordPlatformTenantPlanAssignment(t.Context(), state.PlatformTenantPlanAssignment{
+			AccountID: (*e.Acct()).ID, TenantID: tenant.ID, PlanID: plans[plan], EffectiveFrom: start}); err != nil {
+			t.Fatal(err)
+		}
+		rec := selfServeCall(t, e, http.MethodGet, path, reader, nil)
+		if strings.Contains(rec.Body.String(), "granted_by") {
+			t.Errorf("shows who made a grant: %s", rec.Body)
+		}
+		got := decodeInto[api.PlatformTenantSelfFeaturesResponse](t, rec, http.StatusOK)
+		var list []string
+		for _, f := range got.Features {
+			if f.Name != "Feature "+f.Key || f.Allowed != (f.Source != "") {
+				t.Errorf("feature = %+v", f)
+			}
+			source := f.Source
+			if !f.Allowed {
+				source = "no"
+			}
+			list = append(list, f.Key+":"+source)
+		}
+		return got, strings.Join(list, " ")
+	}
+	tenantJSON[api.PlatformTenantFeatureGrantResponse](t, e, http.MethodPut, base+"/feature-grants/sso", api.GrantPlatformTenantFeatureRequest{}, http.StatusOK)
+	start := time.Now().Add(-time.Hour)
+	for i, tt := range []struct {
+		plan, want string
+		restricted bool
+	}{
+		{"small", "exports:no sso:grant", true},
+		{"big", "exports:plan sso:grant", true},
+		// A plan the owner set cannot be changed, so nothing is on offer.
+		{"custom", "audit:plan sso:grant", true},
+		{"open", "audit:unrestricted exports:unrestricted secret-beta:unrestricted sso:unrestricted", false},
+	} {
+		if got, list := at(tt.plan, start.Add(time.Duration(i)*time.Minute)); list != tt.want || got.Restricted != tt.restricted || got.TenantID != tenant.ID {
+			t.Errorf("on %s = %q %+v, want %q", tt.plan, list, got, tt.want)
+		}
+	}
+	if rec := selfServeCall(t, e, http.MethodGet, path, token(api.ScopePlatformTenantUsageRead), nil); rec.Code != http.StatusForbidden {
+		t.Errorf("without the plan scope: %d %s", rec.Code, rec.Body)
+	}
+
+	// The plan read names features; a plan without a list says null.
+	at("small", start.Add(10*time.Minute))
+	rec := selfServeCall(t, e, http.MethodGet, "/v1/platform-tenant-self/plan", reader, nil)
+	view := decodeInto[api.PlatformTenantSelfPlanResponse](t, rec, http.StatusOK)
+	if view.Current == nil || view.Current.Features == nil || len(view.Current.Features) != 0 || len(view.Offered) != 2 ||
+		!slices.Equal(view.Offered[1].Features, []api.PlatformTenantSelfPlanFeature{{Key: "exports", Name: "Feature exports"}}) {
+		t.Errorf("plan = %s", rec.Body)
+	}
+	at("open", start.Add(11*time.Minute))
+	rec = selfServeCall(t, e, http.MethodGet, "/v1/platform-tenant-self/plan", reader, nil)
+	if view = decodeInto[api.PlatformTenantSelfPlanResponse](t, rec, http.StatusOK); view.Current == nil || view.Current.Features != nil {
+		t.Errorf("open plan = %s", rec.Body)
+	}
+}

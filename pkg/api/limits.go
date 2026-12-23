@@ -13854,6 +13854,13 @@ var (
 	// millicents (100,000 per dollar). Another account owes it per
 	// succeeded call, on the owner's monthly statement for that grantee.
 	SandboxToolPriceMaxMillicents int64 = 10_000_000
+	// SandboxToolSpendCapMaxMillicents bounds the monthly cap an owner may
+	// set on what grantees' calls of a tool cost it (US$100,000). A call
+	// holds its version's memory for its timeout and
+	// SandboxToolSpendGraceSec of start and close against the cap until its
+	// session's use is measured (ADR-20261218142233 amendment 4).
+	SandboxToolSpendCapMaxMillicents int64 = 10_000_000_000
+	SandboxToolSpendGraceSec               = 60
 	// A session started from a checkpoint prefers, after the capture's
 	// node, the SandboxCheckpointWarmNodesMax nodes that most recently
 	// started sessions from it within SandboxCheckpointWarmWindowSec: their
@@ -14224,6 +14231,9 @@ const (
 	// SandboxWarmSnapshotsMax (ADR-20261128180407 amendment 3).
 	SandboxWarmSnapshotUnusedDays   = 7
 	SandboxWarmSnapshotEvictIdleMin = 60
+	// SandboxWarmSnapshotRetryMin is how long after a shape's failed capture
+	// its sessions may start another. The prewarm list keeps its own pace.
+	SandboxWarmSnapshotRetryMin = 10
 	// SandboxTemplateSnapshotSweepSec is how often schedd drops the warm
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).

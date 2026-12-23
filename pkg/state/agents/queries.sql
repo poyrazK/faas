@@ -5565,7 +5565,7 @@ RETURNING id::text AS id;
 -- name: ListSandboxTools :many
 -- An account's live tools, newest first; name narrows to one. latest_n is
 -- the newest ready version, 0 for none.
-SELECT t.id::text AS id, t.name, t.created_at,
+SELECT t.id::text AS id, t.name, t.created_at, coalesce(t.spend_cap_millicents, 0)::bigint AS spend_cap_millicents,
   coalesce((SELECT max(v.n) FROM sandbox_tool_versions v WHERE v.tool_id=t.id AND v.state='ready'
     AND v.deleted_at IS NULL), 0)::integer AS latest_n
  FROM sandbox_tools t
@@ -5666,9 +5666,10 @@ SELECT id::text AS id FROM sandbox_tool_calls
 -- A call of a ready, live version; no row when the version is no longer
 -- either.
 INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, caller_account_id, grant_id, idempotency_key, input,
-  price_millicents)
+  price_millicents, reserved_mb_ms)
 SELECT v.account_id, v.tool_id, v.id, sqlc.arg(caller_account_id)::text::uuid, NULLIF(sqlc.arg(grant_id)::text, '')::uuid,
-  NULLIF(sqlc.arg(idempotency_key)::text, ''), sqlc.arg(input)::jsonb, sqlc.arg(price_millicents)::bigint
+  NULLIF(sqlc.arg(idempotency_key)::text, ''), sqlc.arg(input)::jsonb, sqlc.arg(price_millicents)::bigint,
+  sqlc.arg(reserved_mb_ms)::bigint
   FROM sandbox_tool_versions v
  WHERE v.id=sqlc.arg(version_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid
    AND v.state='ready' AND v.deleted_at IS NULL
@@ -5755,9 +5756,10 @@ RETURNING c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS
 
 -- name: SaveSandboxToolCall :execrows
 -- The worker records a call's step under its lease; a final state stamps
--- finished_at.
+-- finished_at. session_id outlives the progress the run clears.
 UPDATE sandbox_tool_calls
-SET state=sqlc.arg(new_state)::text, progress=sqlc.arg(new_progress)::jsonb, output=sqlc.narg(output)::jsonb,
+SET state=sqlc.arg(new_state)::text, progress=sqlc.arg(new_progress)::jsonb,
+  session_id=coalesce(session_id, NULLIF(sqlc.arg(new_progress)::jsonb->>'session_id', '')::uuid), output=sqlc.narg(output)::jsonb,
   files=sqlc.narg(files)::jsonb,
   exit_code=sqlc.narg(exit_code)::int, stderr_tail=NULLIF(sqlc.arg(stderr_tail)::text, ''),
   error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
@@ -5913,10 +5915,93 @@ UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
 
+-- name: SetSandboxToolSpendCap :execrows
+-- spend_cap_millicents 0 removes the cap.
+UPDATE sandbox_tools SET spend_cap_millicents=NULLIF(sqlc.arg(spend_cap_millicents)::bigint, 0), updated_at=now()
+ WHERE id=sqlc.arg(tool_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL;
+
+-- name: SandboxToolSpend :one
+-- What grantees' calls of a tool used this UTC month: settled, and held for
+-- the calls not settled yet (ADR-20261218142233 amendment 4).
+SELECT coalesce((SELECT s.billable_mb_ms FROM sandbox_tool_spend s WHERE s.tool_id=t.id
+     AND s.period_start=date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'), 0)::bigint AS settled_mb_ms,
+  coalesce((SELECT sum(c.reserved_mb_ms) FROM sandbox_tool_calls c WHERE c.tool_id=t.id AND c.grant_id IS NOT NULL
+     AND c.settled_at IS NULL AND c.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'), 0)::bigint AS held_mb_ms,
+  coalesce(t.spend_cap_millicents, 0)::bigint AS spend_cap_millicents
+  FROM sandbox_tools t WHERE t.id=sqlc.arg(tool_id)::text::uuid;
+
+-- name: SandboxToolCallReserve :one
+-- A grantee's call may use its version's memory for its whole timeout and
+-- grace_seconds of start and close.
+SELECT v.tool_id::text AS tool_id,
+  (coalesce(k.ram_mb, 0)::bigint * (v.timeout_sec + sqlc.arg(grace_seconds)::int) * 1000)::bigint AS reserved_mb_ms
+  FROM sandbox_tool_versions v
+  LEFT JOIN sandbox_checkpoints k ON k.id=NULLIF(v.progress->>'ready_checkpoint_id', '')::uuid
+ WHERE v.id=sqlc.arg(version_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SettleSandboxToolCalls :execrows
+-- Finished grantee calls whose session closed move from what was held to
+-- what it measured, in the month the call was made. A session's last usage
+-- frame normally comes with its close; one that never comes is waited for
+-- wait_seconds. A call that never had a session used nothing.
+WITH due AS (
+  SELECT c.id, c.tool_id, date_trunc('month', c.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS period_start,
+         coalesce(u.billable_mb_ms, 0) AS mb_ms
+    FROM sandbox_tool_calls c
+    LEFT JOIN sandbox_sessions s ON s.id=c.session_id
+    LEFT JOIN sandbox_session_usage u ON u.sandbox_id=c.session_id
+   WHERE c.grant_id IS NOT NULL AND c.settled_at IS NULL AND c.state IN ('succeeded','failed')
+     AND (s.id IS NULL OR (s.closed_at IS NOT NULL
+          AND (coalesce(u.final, false) OR s.closed_at < now() - make_interval(secs => sqlc.arg(wait_seconds)::int))))
+   ORDER BY c.created_at LIMIT 500 FOR UPDATE OF c SKIP LOCKED
+), settled AS (
+  UPDATE sandbox_tool_calls c SET settled_at=now() FROM due WHERE c.id=due.id
+)
+INSERT INTO sandbox_tool_spend AS t (tool_id, period_start, billable_mb_ms)
+SELECT due.tool_id, due.period_start, sum(due.mb_ms)::bigint FROM due GROUP BY due.tool_id, due.period_start
+ON CONFLICT (tool_id, period_start) DO UPDATE SET billable_mb_ms=t.billable_mb_ms + EXCLUDED.billable_mb_ms, updated_at=now();
+
+-- name: GetSandboxToolBillingPolicy :one
+SELECT block_overdue_after_days FROM sandbox_tool_billing_policies WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PutSandboxToolBillingPolicy :exec
+INSERT INTO sandbox_tool_billing_policies (account_id, block_overdue_after_days)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(block_overdue_after_days)::int)
+ON CONFLICT (account_id) DO UPDATE SET block_overdue_after_days=EXCLUDED.block_overdue_after_days, updated_at=now();
+
+-- name: DeleteSandboxToolBillingPolicy :execrows
+DELETE FROM sandbox_tool_billing_policies WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: OverdueSandboxToolStatements :many
+-- The oldest unpaid statement invoice of each grantee that the owner's rule
+-- refuses calls for; grantee_id narrows to one. A payment status read
+-- longer ago than max_age_seconds holds no one, as for API consumers
+-- (ADR-20261019180000).
+SELECT DISTINCT ON (st.grantee_kind, st.grantee_id) st.id::text AS id, st.grantee_kind, st.grantee_id::text AS grantee_id,
+  st.grantee_label, st.period_start, st.total_millicents, e.id::text AS export_id, e.due_at::timestamptz AS due_at
+  FROM sandbox_tool_billing_policies p
+  JOIN sandbox_tool_statements st ON st.account_id=p.account_id
+  JOIN usage_statement_invoice_exports e ON e.account_id=st.account_id AND e.source_kind='sandbox_tool' AND e.statement_id=st.id
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(grantee_id)::text='' OR (st.grantee_kind=sqlc.arg(grantee_kind)::text
+        AND st.grantee_id=NULLIF(sqlc.arg(grantee_id)::text, '')::uuid))
+   AND e.status='completed' AND e.payment_status IN ('open','uncollectible') AND coalesce(e.amount_remaining_minor, 1) > 0
+   AND e.due_at + make_interval(days => p.block_overdue_after_days) <= now()
+   AND e.status_synced_at > now() - make_interval(secs => sqlc.arg(max_age_seconds)::int)
+ ORDER BY st.grantee_kind, st.grantee_id, e.due_at, st.id
+ LIMIT 500;
+
+-- name: HastenStatementInvoiceSync :exec
+-- An invoice that refuses calls has its payment read again within
+-- wait_seconds, so paying it lets the grantee back in soon.
+UPDATE usage_statement_invoice_exports SET next_status_sync_at=now() + make_interval(secs => sqlc.arg(wait_seconds)::int)
+ WHERE id=sqlc.arg(export_id)::text::uuid
+   AND next_status_sync_at > now() + make_interval(secs => sqlc.arg(wait_seconds)::int);
+
 -- name: ListSandboxWarmSnapshots :many
 -- The warm session snapshots a session may restore, last used first.
 SELECT capture_id, slot_id, node_id::text AS node_id, coalesce(account_id::text, '')::text AS account_id, base_key, drive_id,
-  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
+  drive_key, vcpu, ram_mb, cpu_millicores, network, browser, docker, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes,
   last_used_at
   FROM sandbox_warm_snapshots WHERE state='ready'
  ORDER BY last_used_at DESC, capture_id LIMIT sqlc.arg(max_rows)::integer;
@@ -5929,11 +6014,11 @@ UPDATE sandbox_warm_snapshots SET state='deleting', changed_at=now()
 -- name: BeginSandboxWarmSnapshot :execrows
 -- Claims a slot for one capture; no row when the slot already has a live one.
 INSERT INTO sandbox_warm_snapshots (capture_id, slot_id, state, node_id, account_id, base_key, drive_id, drive_key, vcpu, ram_mb,
-  cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key)
+  cpu_millicores, network, browser, docker, cpu_platform, storage_key, vmstate_storage_key)
 VALUES (sqlc.arg(capture_id)::text, sqlc.arg(slot_id)::text, 'capturing', sqlc.arg(node_id)::text::uuid,
   nullif(sqlc.arg(account_id)::text, '')::uuid, sqlc.arg(base_key)::text, sqlc.arg(drive_id)::text, sqlc.arg(drive_key)::text,
   sqlc.arg(vcpu)::integer, sqlc.arg(ram_mb)::integer, sqlc.arg(cpu_millicores)::integer, sqlc.arg(network)::text,
-  sqlc.arg(browser)::boolean, sqlc.arg(cpu_platform)::text, sqlc.arg(storage_key)::text, sqlc.arg(vmstate_storage_key)::text)
+  sqlc.arg(browser)::boolean, sqlc.arg(docker)::boolean, sqlc.arg(cpu_platform)::text, sqlc.arg(storage_key)::text, sqlc.arg(vmstate_storage_key)::text)
 ON CONFLICT (slot_id) WHERE state IN ('capturing', 'ready') DO NOTHING;
 
 -- name: FinishSandboxWarmSnapshot :execrows

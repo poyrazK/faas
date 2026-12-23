@@ -102,6 +102,22 @@ tenant-attributed traffic through a consumer key or JWT rule), Auth
 organization linking, the `issue.resolved` event's `linked_customers` and the
 `issue-resolved-notify-customers` starter.
 
+Tenant plan features (ADR-20261221215854, behind API monetization) have
+`TestTenantPlanFeatures` (full tier; skips while the API predates the ADR or
+API monetization is not released): `features_named`, `plans_list_features`
+(stable `e2e-features-small`/`-large` plans on self-serve ranks 19 and 20),
+`customer_on_small_plan` (stable `e2e-plan-features`), `app_deployed`,
+`customer_calls_app` (the app sees `-`), `path_needs_feature`,
+`locked_path_refuses_with_link` (`403 tenant_feature_not_included`, `feature`,
+`upgrade_url`), `other_paths_stay_open` (a forged header changes nothing),
+`customer_reads_own_features` (needs an API key),
+`grant_unlocks_until_revoked`, `upgrade_page_names_features`,
+`upgrade_unlocks_path` (through the refusal's own link) and
+`used_feature_cannot_be_deleted`. One plan change per run of the customer's
+ten per UTC day. Not covered: a grant ending by itself, a scheduled downgrade
+locking the path, rewrites, previews, asynchronous requests, WebSockets and
+`503 tenant_features_unavailable`; unit and store tests cover those.
+
 AI spend per customer (ADR-20261212122309, dark behind the AI gateway) has
 `TestAICustomerSpend` (full tier; the run's shared probe as the provider):
 `customers_added` (stable `e2e-ai-customer-a`/`-b` tenants), `deploy_caller`,
@@ -129,12 +145,14 @@ is a conflict), `approve_comparison` (`--approve --no-wait`, pending),
 `comparison_passes` (`ai routes compare <route> show`: two cases scored, no
 losses, spend reported), `canary_from_comparison` (`ai routes canary
 --comparison`: a 5% canary from the passing comparison),
-`comparison_used_once` (a conflict while that canary runs) and `stop_canary`.
-Not covered: captures from an app, JSON assertions, failing verdicts, cost
-and flagged-rate canary rollback.
+`comparison_used_once` (a conflict while that canary runs), `stop_canary`,
+`worse_model_fails_comparison` (a second route's candidate loses both cases:
+verdict `fail`, `show` exits 1) and `failing_comparison_starts_no_canary` (a
+conflict). Not covered: captures from an app, JSON assertions, cost and
+flagged-rate canary rollback.
 
 The same ADR's three app-level surfaces each have a full-tier journey on an
-app of their own with AI integrations on the shared probe, driven with
+app of their own, which is also the AI integrations' provider, driven with
 `gregale ai studies`, `ai dev` and `ai task-canaries` (the integrations,
 bindings and prompt cleanup stay on the API). `TestAITaskStudies` (dark behind
 `ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,
@@ -151,7 +169,9 @@ accepted), `second_outcome_refused` (a conflict) and
 `issue_credential` (one model, development, USD 0.05, one hour),
 `call_with_credential` (public host), `other_environment_refused` and
 `other_model_refused` (403 `outbound_ai_development_scope`),
-`overview_counts_the_call`, `suite_verifies_only_its_digest` (`ai dev approve`
+`overview_counts_the_call`, `used_up_budget_refused` (a USD 0.006 credential:
+429 `outbound_ai_development_budget`, the first credential still served, spend
+within the budget), `suite_verifies_only_its_digest` (`ai dev approve`
 and `check` on a fixture file; a conflict for an edited file or a
 replacement, `outbound_ai_development_restricted` for an unapproved version),
 `revoke_credential` and `revoked_credential_refused` (401).
@@ -163,9 +183,12 @@ replacement, `outbound_ai_development_restricted` for an unapproved version),
 arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
 `review_shows_both_arms`, `promotion_without_evidence_refused` (`promote
 --revision`, a conflict),
-`stop_canary` and `stopped_canary_serves_normal_traffic`. Not covered: the
-Free pilot's own OpenAI key, preview credentials, `--token-out`, budget
-exhaustion, `ai task-canaries plan`, a canary
+`stop_canary`, `stopped_canary_serves_normal_traffic`, `launch_failing_canary`
+(a candidate whose model fails every call), `failing_candidate_stops_canary`
+(three failed calls: stopped by the gateway, `operational_regression`) and
+`rolled_back_canary_serves_normal_traffic`. Not covered: the
+Free pilot's own OpenAI key, preview credentials, `--token-out`,
+`ai task-canaries plan`, a canary
 launched from a comparison, CI evidence or an agent rehearsal, the planner,
 agent trials, a promotion, quality-cost and fallback reviews.
 

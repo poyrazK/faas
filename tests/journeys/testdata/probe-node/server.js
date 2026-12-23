@@ -35,7 +35,9 @@
 //                     (a json_schema response_format answers the prompt's
 //                     page title, first heading and first line of page
 //                     text as JSON instead; a model comparison's judge prompt
-//                     is answered {"winner":"tie"})
+//                     is answered {"winner":"tie"}). Model gpt-e2e-worse
+//                     answers "worse pong", which the judge calls the loser,
+//                     and model gpt-e2e-down answers 500
 //   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
 //                     API search journey: each input's vector (of the
 //                     requested dimensions, default 1536) counts its
@@ -52,7 +54,7 @@
 //                     in one of this app's own task canaries through the
 //                     helper at GREGALE_OUTBOUND_URL and reports how many
 //                     landed in each arm, with the control and candidate
-//                     assignments
+//                     assignments and one unmeasured one
 //   GET  /ai-rollout?rollout=ID&op=call&task=ID  makes the task's AI call
 //                     through the canary's prompt on the task's route
 //   GET  /ai-rollout?rollout=ID&op=outcome&task=ID&event=ID&status=completed|failed
@@ -283,15 +285,23 @@ function fakeEmbeddings(req, res) {
   });
 }
 
+// worseAnswer is what gpt-e2e-worse always answers.
+const worseAnswer = "worse pong";
+
 // chatContent is the stand-in's answer: "pong", or for a json_schema
 // response_format (sandbox browser extract, ADR-20261210083758) the page
 // title, first heading and first line of page text read from the prompt, so
 // a journey sees the page reached the model.
 function chatContent(body) {
   // A model comparison's judge sees both answers between these markers;
-  // the stand-in calls every pair a tie, so a comparison of it passes.
-  const judged = (body.messages || []).some((m) => typeof m.content === "string" && m.content.includes("<<<ANSWER A>>>"));
-  if (judged) return JSON.stringify({ winner: "tie", reason: "e2e stand-in" });
+  // the stand-in calls a pair a tie, so a comparison of it passes, unless
+  // exactly one answer is gpt-e2e-worse's.
+  const judged = (body.messages || []).find((m) => typeof m.content === "string" && m.content.includes("<<<ANSWER A>>>"));
+  if (judged) {
+    const [a, b] = judged.content.split("<<<ANSWER B>>>").map((part) => part.includes(worseAnswer));
+    return JSON.stringify({ winner: a === b ? "tie" : a ? "B" : "A", reason: "e2e stand-in" });
+  }
+  if (body.model === "gpt-e2e-worse") return worseAnswer;
   if (!body.response_format || body.response_format.type !== "json_schema") return "pong";
   const user = [...(body.messages || [])]
     .reverse()
@@ -324,12 +334,15 @@ function fakeChatCompletion(req, res) {
     } catch {
       return json(res, 400, { error: { message: "the provider stand-in got a body that is not JSON" } });
     }
+    if (body.model === "gpt-e2e-down") {
+      return json(res, 500, { error: { message: "the provider stand-in fails every call for this model" } });
+    }
     const ceiling = body.max_completion_tokens ?? body.max_tokens ?? null;
     const auth = req.headers.authorization;
     json(res, 200, {
       id: "chatcmpl-e2e",
       object: "chat.completion",
-      model: "gpt-e2e-probe",
+      model: body.model === "gpt-e2e-worse" ? body.model : "gpt-e2e-probe",
       choices: [{ index: 0, message: { role: "assistant", content: chatContent(body) }, finish_reason: "stop" }],
       usage: { prompt_tokens: 12, completion_tokens: 30, total_tokens: 42 },
       e2e: {
@@ -369,7 +382,8 @@ async function rolloutHelper(method, rollout, task, suffix, body) {
 
 // enrollRollout enrolls count new tasks one after another and reports the
 // arms they landed in. Nine in ten tasks stay outside a canary ("normal"),
-// so a journey asks for a batch and uses the measured ones.
+// so a journey asks for a batch and uses the measured ones; normal is the
+// batch's last unmeasured assignment.
 async function enrollRollout(rollout, count) {
   const out = { configured: true, enrolled: 0, arms: {}, measured: [] };
   for (let i = 0; i < count; i++) {
@@ -385,6 +399,8 @@ async function enrollRollout(rollout, count) {
     out.arms[r.body.arm] = (out.arms[r.body.arm] || 0) + 1;
     if (r.body.arm === "control" || r.body.arm === "candidate") {
       out.measured.push(r.body);
+    } else {
+      out.normal = r.body;
     }
   }
   return out;

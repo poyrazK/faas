@@ -17,6 +17,7 @@ type aiTaskRolloutsJourney struct {
 	appURL    string
 	control   string // route IDs
 	candidate string
+	failing   string // the second canary's candidate: its model fails every call
 	prompt    string // the managed prompt's name
 	promptID  string
 	rollout   string
@@ -27,14 +28,16 @@ type aiTaskRolloutsJourney struct {
 
 // TestAITaskCanaries is a customer's task-canary journey (ADR
 // 20261217151500, dark behind ai_gateway_task_canaries): an app gets two
-// routes over AI integrations on the run's shared probe and a managed prompt
+// routes over AI integrations on its own OpenAI stand-in and a managed prompt
 // on the first; the account launches a canary of the second route for that
 // prompt, pinned to the app's live deployment. The app itself, through the
 // helper at GREGALE_OUTBOUND_URL, enrolls tasks until one lands in each
 // measured arm, makes each task's call and reports its outcome. The review
 // then shows both arms' tasks, calls and spend; a promotion without enough
 // evidence is refused; the account stops the canary, after which new tasks
-// are served as normal traffic. The operator side uses `gregale ai
+// are served as normal traffic. A second canary's candidate route fails
+// every call: the gateway stops that canary by itself and the app's next
+// tasks are served on the control route. The operator side uses `gregale ai
 // task-canaries`. It launches without an agent rehearsal, so
 // ai_gateway_agent_rehearsals must stay off for the account. Like
 // TestAIModelComparisons it does not skip while the feature is off:
@@ -60,6 +63,9 @@ func TestAITaskCanaries(t *testing.T) {
 	s.check("promotion_without_evidence_refused", j.promoteRefused)
 	s.step("stop_canary", j.stop)
 	s.check("stopped_canary_serves_normal_traffic", j.normalAfterStop)
+	s.step("launch_failing_canary", j.launchFailing)
+	s.step("failing_candidate_stops_canary", j.automaticStop)
+	s.check("rolled_back_canary_serves_normal_traffic", j.normalAfterStop)
 }
 
 // canaries runs `gregale ai task-canaries <verb> ... --app <app>`.
@@ -116,21 +122,26 @@ func (j *aiTaskRolloutsJourney) createRoutesAndPrompt(t *testing.T) {
 	}
 }
 
-func (j *aiTaskRolloutsJourney) launchCanary(t *testing.T) cliResult {
+func (j *aiTaskRolloutsJourney) launchCanary(t *testing.T, candidate string) cliResult {
 	t.Helper()
-	return j.canaries(t, "launch", "--task-type", "support-reply", "--control", j.control, "--candidate", j.candidate,
+	return j.canaries(t, "launch", "--task-type", "support-reply", "--control", j.control, "--candidate", candidate,
 		"--min-completion", "80", "--min-quality", "80", "--max-p95-ms", "60000", "--deadline-minutes", "10",
 		"--deployment", j.stack.deployment, "--prompt", j.promptID, "--prompt-version", "1",
 		"--enrollment-minutes", "30", "--success-rule", "reply-sent")
 }
 
-func (j *aiTaskRolloutsJourney) launch(t *testing.T) {
-	res := j.launchCanary(t)
+func (j *aiTaskRolloutsJourney) launch(t *testing.T) { j.launchTo(t, j.candidate) }
+
+// launchTo launches a canary of candidate, which becomes the journey's
+// current one.
+func (j *aiTaskRolloutsJourney) launchTo(t *testing.T, candidate string) {
+	t.Helper()
+	res := j.launchCanary(t, candidate)
 	if res.exit != 0 {
 		t.Fatalf("ai task-canaries launch: %s", j.tg.redact(res.problem()))
 	}
 	doc := object(t, res.stdout)
-	j.rollout = str(doc, "id")
+	j.rollout, j.stopped, j.tasks = str(doc, "id"), false, map[string]string{}
 	if j.rollout == "" || str(doc, "state") != "running" || str(doc, "prompt") != j.prompt {
 		t.Fatalf("a launched canary should be running on the prompt: %s", compact(doc))
 	}
@@ -142,7 +153,7 @@ func (j *aiTaskRolloutsJourney) launch(t *testing.T) {
 // secondLaunchRefused launches again on the same prompt: one prompt has at
 // most one canary that is not stopped.
 func (j *aiTaskRolloutsJourney) secondLaunchRefused(t *testing.T) {
-	refused(t, j.tg, j.launchCanary(t), "conflict", "a second canary on the same prompt")
+	refused(t, j.tg, j.launchCanary(t, j.candidate), "conflict", "a second canary on the same prompt")
 }
 
 // helper asks the app to use the canary helper and returns the app's
@@ -164,7 +175,10 @@ func (j *aiTaskRolloutsJourney) helper(t *testing.T, query url.Values) (map[stri
 // enroll has the app enroll tasks in batches until each measured arm has
 // one. A canary measures one task in ten, half in each arm, so 400 tasks
 // miss an arm about once in a hundred million runs.
-func (j *aiTaskRolloutsJourney) enroll(t *testing.T) {
+func (j *aiTaskRolloutsJourney) enroll(t *testing.T) { j.enrollTo(t, j.candidate) }
+
+func (j *aiTaskRolloutsJourney) enrollTo(t *testing.T, candidate string) {
+	t.Helper()
 	for range 8 {
 		if len(j.tasks) == 2 {
 			break
@@ -179,7 +193,7 @@ func (j *aiTaskRolloutsJourney) enroll(t *testing.T) {
 		})
 		for _, a := range items(doc, "measured") {
 			arm, task := str(a, "arm"), str(a, "task_id")
-			want := map[string]string{"control": j.control, "candidate": j.candidate}[arm]
+			want := map[string]string{"control": j.control, "candidate": candidate}[arm]
 			if want == "" || str(a, "route_id") != want || !strings.HasPrefix(str(a, "trace_id"), "g4_") || task == "" {
 				t.Fatalf("an assignment should name the task, its arm's route and a canary trace: %s", compact(a))
 			}
@@ -267,7 +281,44 @@ func (j *aiTaskRolloutsJourney) stop(t *testing.T) {
 	}
 }
 
-// normalAfterStop enrolls more tasks after the stop: none is measured.
+// launchFailing launches a second canary on the prompt, now that the first
+// is stopped, whose candidate route's model fails every call.
+func (j *aiTaskRolloutsJourney) launchFailing(t *testing.T) {
+	j.failing = j.stack.routeTo(t, "can-down", j.stack.integrations[1]+":"+aiDownModel)
+	j.launchTo(t, j.failing)
+	j.enrollTo(t, j.failing)
+}
+
+// automaticStop has the app call the candidate task until the gateway stops
+// the canary: three failed calls among the last ten are enough. Nobody
+// reports an outcome or stops it.
+func (j *aiTaskRolloutsJourney) automaticStop(t *testing.T) {
+	failures := 0
+	eventually(t, "failed candidate calls stop the canary", 3*time.Minute, 2*time.Second, func() (bool, string) {
+		if failures < 3 {
+			doc, why := j.helper(t, url.Values{"op": {"call"}, "task": {j.tasks["candidate"]}})
+			if why != "" {
+				return false, why
+			}
+			if str(doc, "status") == "200" {
+				t.Fatalf("the failing model's call succeeded: %s", compact(doc))
+			}
+			if status := str(doc, "status"); status == "404" || status == "409" || status == "" {
+				return false, "the helper did not dispatch the call: " + compact(doc)
+			}
+			failures++
+		}
+		doc := j.read(t)
+		if state := str(doc, "rollout.state"); state != "running" && failures < 3 {
+			t.Fatalf("the canary stopped after only %d failed calls: %s", failures, compact(doc))
+		}
+		j.stopped = str(doc, "rollout.state") == "stopped"
+		return j.stopped && str(doc, "rollout.reason") == "operational_regression", compact(doc)
+	})
+}
+
+// normalAfterStop enrolls more tasks after the stop: none is measured, and
+// one of them is served by the control route.
 func (j *aiTaskRolloutsJourney) normalAfterStop(t *testing.T) {
 	doc, why := j.helper(t, url.Values{"op": {"enroll"}, "count": {"20"}})
 	if why != "" {
@@ -275,5 +326,12 @@ func (j *aiTaskRolloutsJourney) normalAfterStop(t *testing.T) {
 	}
 	if str(doc, "enrolled") != "20" || str(doc, "arms.normal") != "20" || len(items(doc, "measured")) != 0 {
 		t.Fatalf("a stopped canary should serve every new task as normal traffic: %s", compact(doc))
+	}
+	if str(doc, "normal.route_id") != j.control {
+		t.Fatalf("normal traffic should use the control route: %s", compact(doc))
+	}
+	call, why := j.helper(t, url.Values{"op": {"call"}, "task": {str(doc, "normal.task_id")}})
+	if why != "" || str(call, "status") != "200" {
+		t.Fatalf("a normal task's call should reach the provider: %s%s", why, compact(call))
 	}
 }
