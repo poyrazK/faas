@@ -42,6 +42,11 @@ func TestProjectAddApp(t *testing.T) {
 		j.serves(t, tg.appURL(j.core), "one")
 	})
 	s.step("publish_first_release", func(t *testing.T) {
+		// A production release set takes only production-scope deployments. A
+		// project deploy records the default scope, even with --env
+		// production; a single-app deploy that names the environment keeps it.
+		tg.deployVersion(t, j.core, "first", "--env", "production")
+		j.serves(t, tg.appURL(j.core), "first")
 		r := tg.apiCall(http.MethodPost, "/v1/projects/"+j.project+"/environments/production/release-sets",
 			map[string]any{"ttl_seconds": 3600, "deployments": map[string]string{j.core: j.liveDeployment(t, j.core)}},
 			tg.scopedKey(t, "join-release"))
