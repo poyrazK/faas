@@ -53,7 +53,8 @@ CREATE TABLE notification_channels (
 CREATE TABLE platform_tenants (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
- status text NOT NULL
+ status text NOT NULL,
+ name text NOT NULL
 );
 CREATE TABLE app_webhooks (
  id uuid NOT NULL,
@@ -2238,3 +2239,16 @@ CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_typ
 RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;
 CREATE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
 RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;
+
+-- migrations/20261223222913100_agent_page_sessions.sql
+CREATE TABLE agent_page_sessions (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ seller_name text NOT NULL,
+ scopes text[] NOT NULL,
+ link_sha256 text,
+ session_sha256 text,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);

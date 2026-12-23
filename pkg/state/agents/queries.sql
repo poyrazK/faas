@@ -7618,3 +7618,33 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;
+
+-- name: InsertPageLink :one
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sha256,expires_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(seller_name)::text,sqlc.arg(scopes)::text[],
+  sqlc.arg(link_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer))
+ RETURNING expires_at;
+
+-- name: OpenPageLink :one
+-- The link becomes the session in one statement, so it works once.
+UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=sqlc.arg(session_sha256)::text,
+  expires_at=now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer)
+ FROM platform_tenants t
+ WHERE p.link_sha256=sqlc.arg(link_sha256)::text AND p.expires_at>now()
+ AND t.id=p.tenant_id AND t.account_id=p.account_id AND t.status='active'
+ RETURNING p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at;
+
+-- name: GetPageSession :one
+SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
+ FROM agent_page_sessions p JOIN platform_tenants t ON t.id=p.tenant_id AND t.account_id=p.account_id
+ WHERE p.session_sha256=sqlc.arg(session_sha256)::text AND p.expires_at>now() AND t.status='active';
+
+-- name: DeletePageSession :exec
+DELETE FROM agent_page_sessions WHERE session_sha256=sqlc.arg(session_sha256)::text;
+
+-- name: DeleteTenantPageSessions :execrows
+DELETE FROM agent_page_sessions WHERE account_id=sqlc.arg(account_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid;
+
+-- name: DeleteExpiredPageSessions :exec
+DELETE FROM agent_page_sessions WHERE id IN (
+ SELECT e.id FROM agent_page_sessions e WHERE e.expires_at<=now() ORDER BY e.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED);

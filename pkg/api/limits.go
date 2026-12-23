@@ -13216,6 +13216,17 @@ const (
 	// AgentCustomerMonthlySpendDefaultCents is what one customer's own starts
 	// may cost it in a UTC month until the seller sets another limit.
 	AgentCustomerMonthlySpendDefaultCents int64 = 5_000
+	// AgentCustomerLinkTTLSec is how long a customer has to open the link to
+	// its agents page, and AgentCustomerSessionTTLSec how long the session it
+	// becomes lasts.
+	AgentCustomerLinkTTLSec    = 600
+	AgentCustomerSessionTTLSec = 8 * 3600
+	// AgentCustomerPageOpensPerIPPerMinute bounds the links one client
+	// address may try to open.
+	AgentCustomerPageOpensPerIPPerMinute = 20
+	// AgentCustomerPageSellerNameMaxChars bounds the name the page gives the
+	// seller.
+	AgentCustomerPageSellerNameMaxChars = 100
 )
 
 // AgentCustomerShare is the part of an account limit that runs its customers

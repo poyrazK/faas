@@ -1,7 +1,7 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
-- **Status:** accepted (owner, 2026-12-22); slices 1 to 4 built, see
-  Amendments 1 to 4
+- **Status:** accepted (owner, 2026-12-22); slices 1 to 5 built, see
+  Amendments 1 to 5
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -448,3 +448,41 @@ offer without `customer_start`.
 
 **Spend caps.** The check that skips an unchanged tenant now also looks for new
 agent charges and waivers.
+
+## Amendment 5 (2026-12-24): slice 5 as built
+
+**The link.** `POST /v1/account/platform-tenants/{id}/agents-link` takes
+`scopes` and an optional `seller_name`, which the page shows its customer, and
+returns the URL once. `platform_tenant:agents:read` is always granted. The
+secret sits in the URL's fragment (`/v1/customer-agents#link=…`), so no server,
+log or link scanner receives it, and the page removes it from the address bar.
+`DELETE` on the same path ends every link and session of the customer.
+
+**The session.** `agent_page_sessions` holds a link until a browser uses it,
+then that browser's session, in the same row; one conditional update makes the
+exchange, so a link opens once. Only SHA-256 hashes are stored. A trigger on
+`platform_tenants` deletes a customer's rows when it stops being active, and
+reactivating it does not bring them back. The break-glass revocation covers
+them as `agent_page_sessions`.
+
+**The page's calls.** `/v1/customer-agents/self/…` serves slice 4's handlers
+with a principal like a tenant token's, so the two cannot drift. The routes are
+a fixed list, each with its scope. Writes need the CSRF token from
+`GET /v1/customer-agents/session` in `X-Gregale-CSRF`, and any request another
+site made is refused. The cookie has the `__Host-` prefix and opens nothing
+else.
+
+**Untrusted text.** The page writes everything as text. Its policy also turns
+off HTML parsing (`require-trusted-types-for 'script'`, `trusted-types 'none'`),
+so a later mistake in the script is blocked by the browser.
+
+**Overlap, settled.**
+
+- Agent connections landed first and have a one-time link, not a session, so
+  there is nothing to adopt. The page does not offer their sign-in yet: a
+  sign-in needs the provider scopes an agent uses, which an offer does not
+  name. The seller's app starts it, as today.
+- Agent missions bill an app's API consumer per handoff
+  (`agent_task_charges`). A sold run bills a platform tenant
+  (`agent_run_charges`). The two reach different statements, so one run cannot
+  appear in both.

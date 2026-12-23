@@ -47,6 +47,11 @@ type Store interface {
 	PutTenantModelKey(ctx context.Context, accountID, tenantID, provider string, sealed []byte) (agentstore.ModelKey, error)
 	TenantModelKeys(ctx context.Context, accountID, tenantID string) ([]agentstore.ModelKey, error)
 	DeleteTenantModelKey(ctx context.Context, accountID, tenantID, provider string) error
+	CreatePageLink(ctx context.Context, accountID, tenantID string, link agentstore.PageLink) (time.Time, error)
+	OpenPageLink(ctx context.Context, link, session string, ttl time.Duration) (agentstore.PageSession, error)
+	PageSession(ctx context.Context, session string) (agentstore.PageSession, error)
+	EndPageSession(ctx context.Context, session string) error
+	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
 	CustomerStore
 }
 
@@ -74,11 +79,16 @@ type Host interface {
 	// ServeRunFile writes the contents of one of a run's output files, or
 	// the problem.
 	ServeRunFile(w http.ResponseWriter, r *http.Request, runID, name string, files []agentstore.OutputFile)
+	AccountByID(ctx context.Context, accountID string) (state.Account, error)
+	// PublicOrigin is the origin customers open the hosted page on.
+	PublicOrigin() string
+	ClientIP(r *http.Request) string
 }
 
 // Service serves the routes.
 type Service struct {
-	Host Host
+	Host  Host
+	pages pages
 }
 
 func (s *Service) offers(w http.ResponseWriter, acct state.Account) (Store, bool) {
@@ -414,7 +424,7 @@ func (s *Service) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrModelKeyNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentModelKeyNotFound, "Model key not found", "the tenant has no key for that provider")
 	case errors.Is(err, agentstore.ErrTenantInactive), errors.Is(err, agentstore.ErrTenantNotFound):
-		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Tenant not active", "only an active platform tenant can store a model key")
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Tenant not active", "the platform tenant is suspended or no longer exists")
 	case errors.Is(err, state.ErrAgentRunChargeFree):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentChargeFree, "Nothing to waive", "the run charged nothing")
 	case errors.Is(err, state.ErrNotFound):

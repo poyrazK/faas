@@ -10574,6 +10574,20 @@ $$;
 
 
 --
+-- Name: end_agent_page_sessions(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.end_agent_page_sessions() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM agent_page_sessions WHERE account_id = NEW.account_id AND tenant_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: end_queue_leases_with_instance(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -42465,6 +42479,28 @@ CREATE TABLE public.agent_offers (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_offers_latest_revision_check CHECK ((latest_revision >= 1)),
     CONSTRAINT agent_offers_state_check CHECK ((state = ANY (ARRAY['active'::text, 'withdrawn'::text])))
+);
+
+
+--
+-- Name: agent_page_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_page_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    seller_name text NOT NULL,
+    scopes text[] NOT NULL,
+    link_sha256 text,
+    session_sha256 text,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_page_sessions_link_or_session CHECK (((link_sha256 IS NULL) <> (session_sha256 IS NULL))),
+    CONSTRAINT agent_page_sessions_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_page_sessions_scopes_check CHECK (((scopes <@ ARRAY['platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text, 'platform_tenant:agents:keys'::text]) AND ('platform_tenant:agents:read'::text = ANY (scopes)))),
+    CONSTRAINT agent_page_sessions_seller_name_check CHECK ((char_length(seller_name) <= 100)),
+    CONSTRAINT agent_page_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
 
 
@@ -85754,6 +85790,30 @@ ALTER TABLE ONLY public.agent_offers
 
 
 --
+-- Name: agent_page_sessions agent_page_sessions_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_session_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_session_sha256_key UNIQUE (session_sha256);
+
+
+--
 -- Name: agent_pause_notifications agent_pause_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105584,6 +105644,20 @@ CREATE INDEX agent_object_import_batches_expiry_idx ON public.agent_object_impor
 --
 
 CREATE INDEX agent_offers_account_idx ON public.agent_offers USING btree (account_id);
+
+
+--
+-- Name: agent_page_sessions_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_page_sessions_expiry_idx ON public.agent_page_sessions USING btree (expires_at);
+
+
+--
+-- Name: agent_page_sessions_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_page_sessions_tenant_idx ON public.agent_page_sessions USING btree (account_id, tenant_id);
 
 
 --
@@ -128096,6 +128170,13 @@ CREATE TRIGGER platform_tenant_surface_deployment_changed_webhooks AFTER UPDATE 
 
 
 --
+-- Name: platform_tenants platform_tenants_end_agent_page_sessions; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER platform_tenants_end_agent_page_sessions AFTER UPDATE OF status ON public.platform_tenants FOR EACH ROW WHEN (((new.status <> 'active'::text) AND (old.status = 'active'::text))) EXECUTE FUNCTION public.end_agent_page_sessions();
+
+
+--
 -- Name: managed_postgres_bindings postgres_capacity_binding_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -131756,6 +131837,22 @@ ALTER TABLE ONLY public.agent_offers
 
 ALTER TABLE ONLY public.agent_offers
     ADD CONSTRAINT agent_offers_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --

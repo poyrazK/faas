@@ -1409,6 +1409,18 @@ type AgentOfferRevision struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+type AgentPageSession struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	TenantID      pgtype.UUID
+	SellerName    string
+	Scopes        []string
+	LinkSha256    pgtype.Text
+	SessionSha256 pgtype.Text
+	ExpiresAt     pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
 type AgentPauseNotification struct {
 	ID          pgtype.UUID

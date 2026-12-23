@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -60,4 +61,19 @@ func (h agentOffersHost) UpgradeLink(ctx context.Context, accountID, tenantID st
 
 func (h agentOffersHost) ServeRunFile(w http.ResponseWriter, r *http.Request, runID, name string, files []agentstore.OutputFile) {
 	h.s.agentAPI.ServeRunFile(w, r, runID, name, files)
+}
+
+func (h agentOffersHost) AccountByID(ctx context.Context, accountID string) (state.Account, error) {
+	return h.s.store.AccountByID(ctx, accountID)
+}
+
+func (h agentOffersHost) PublicOrigin() string { return "https://" + h.s.platformHost() }
+
+func (h agentOffersHost) ClientIP(r *http.Request) string { return middleware.ClientIP(r) }
+
+// agentPageCall serves the hosted page's calls. Behind the page's session
+// they meet the checks a tenant token's calls meet.
+func (s *server) agentPageCall() http.HandlerFunc {
+	guarded := s.recordCustomerErrors(s.requireAPIRequestBudget(s.capabilityAllowed(s.requireVerificationNotOverdue(s.agentOffers.PageCall))))
+	return s.agentOffers.WithPageSession(guarded)
 }

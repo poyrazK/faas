@@ -21,6 +21,8 @@ const (
 	CodeAgentSpendHeld      = "agent_spend_held"
 	CodeAgentUnavailable    = "agent_unavailable"
 	CodeAgentRunSellerOwned = "agent_run_seller_owned"
+	CodeAgentPageSession    = "agent_page_session_ended"
+	CodeAgentPageForgery    = "agent_page_request_refused"
 )
 
 // States of a run as its customer sees it.
@@ -148,6 +150,38 @@ type CustomerAgentRunApproval struct {
 
 type CustomerAgentRunApprovalList struct {
 	Items []CustomerAgentRunApproval `json:"items"`
+}
+
+// AgentPageLinkRequest is the body of
+// POST /v1/account/platform-tenants/{id}/agents-link. Scopes are the
+// platform_tenant:agents scopes the page gets; reading is always one of
+// them, and the only one when left out. SellerName is what the page calls
+// the seller.
+type AgentPageLinkRequest struct {
+	SellerName string   `json:"seller_name,omitempty"`
+	Scopes     []string `json:"scopes,omitempty"`
+}
+
+// AgentPageLink opens a customer's agents page once, until ExpiresAt.
+type AgentPageLink struct {
+	URL       string    `json:"url"`
+	Scopes    []string  `json:"scopes"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// OpenAgentPageRequest is the body of POST /v1/customer-agents/session.
+type OpenAgentPageRequest struct {
+	Link string `json:"link"`
+}
+
+// AgentPageSession is what the page knows about its session. Every write
+// carries CSRFToken in the X-Gregale-CSRF header.
+type AgentPageSession struct {
+	SellerName   string    `json:"seller_name,omitempty"`
+	CustomerName string    `json:"customer_name"`
+	Scopes       []string  `json:"scopes"`
+	CSRFToken    string    `json:"csrf_token"`
+	ExpiresAt    time.Time `json:"expires_at"`
 }
 
 // AgentCustomerSettingsRequest is the body of

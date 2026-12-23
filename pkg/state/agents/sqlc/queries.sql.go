@@ -6968,6 +6968,16 @@ func (q *Queries) DeleteExpiredAgentGitHubSubscriptions(ctx context.Context, db 
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredPageSessions = `-- name: DeleteExpiredPageSessions :exec
+DELETE FROM agent_page_sessions WHERE id IN (
+ SELECT e.id FROM agent_page_sessions e WHERE e.expires_at<=now() ORDER BY e.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) DeleteExpiredPageSessions(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, deleteExpiredPageSessions)
+	return err
+}
+
 const deleteOldAgentMissions = `-- name: DeleteOldAgentMissions :exec
 DELETE FROM agent_missions WHERE id IN (
  SELECT m.id FROM agent_missions m WHERE m.finished_at <= $1::timestamptz ORDER BY m.finished_at LIMIT 200)
@@ -6975,6 +6985,15 @@ DELETE FROM agent_missions WHERE id IN (
 
 func (q *Queries) DeleteOldAgentMissions(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error {
 	_, err := db.Exec(ctx, deleteOldAgentMissions, cutoff)
+	return err
+}
+
+const deletePageSession = `-- name: DeletePageSession :exec
+DELETE FROM agent_page_sessions WHERE session_sha256=$1::text
+`
+
+func (q *Queries) DeletePageSession(ctx context.Context, db DBTX, sessionSha256 string) error {
+	_, err := db.Exec(ctx, deletePageSession, sessionSha256)
 	return err
 }
 
@@ -7347,6 +7366,23 @@ type DeleteTenantModelKeyParams struct {
 
 func (q *Queries) DeleteTenantModelKey(ctx context.Context, db DBTX, arg DeleteTenantModelKeyParams) (int64, error) {
 	result, err := db.Exec(ctx, deleteTenantModelKey, arg.AccountID, arg.TenantID, arg.Provider)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteTenantPageSessions = `-- name: DeleteTenantPageSessions :execrows
+DELETE FROM agent_page_sessions WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid
+`
+
+type DeleteTenantPageSessionsParams struct {
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) DeleteTenantPageSessions(ctx context.Context, db DBTX, arg DeleteTenantPageSessionsParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteTenantPageSessions, arg.AccountID, arg.TenantID)
 	if err != nil {
 		return 0, err
 	}
@@ -10435,6 +10471,37 @@ func (q *Queries) GetCustomerPlanAgent(ctx context.Context, db DBTX, arg GetCust
 	row := db.QueryRow(ctx, getCustomerPlanAgent, arg.AgentID, arg.AccountID, arg.TenantID)
 	var i GetCustomerPlanAgentRow
 	err := row.Scan(&i.MaxRunsPerDay, &i.MaxConcurrent)
+	return i, err
+}
+
+const getPageSession = `-- name: GetPageSession :one
+SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
+ FROM agent_page_sessions p JOIN platform_tenants t ON t.id=p.tenant_id AND t.account_id=p.account_id
+ WHERE p.session_sha256=$1::text AND p.expires_at>now() AND t.status='active'
+`
+
+type GetPageSessionRow struct {
+	ID         string
+	AccountID  string
+	TenantID   string
+	TenantName string
+	SellerName string
+	Scopes     []string
+	ExpiresAt  pgtype.Timestamptz
+}
+
+func (q *Queries) GetPageSession(ctx context.Context, db DBTX, sessionSha256 string) (GetPageSessionRow, error) {
+	row := db.QueryRow(ctx, getPageSession, sessionSha256)
+	var i GetPageSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.TenantID,
+		&i.TenantName,
+		&i.SellerName,
+		&i.Scopes,
+		&i.ExpiresAt,
+	)
 	return i, err
 }
 
@@ -13880,6 +13947,36 @@ func (q *Queries) InsertObjectImportBatch(ctx context.Context, db DBTX, arg Inse
 		arg.SessionID,
 	)
 	return err
+}
+
+const insertPageLink = `-- name: InsertPageLink :one
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sha256,expires_at)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text[],
+  $5::text,now()+make_interval(secs=>$6::integer))
+ RETURNING expires_at
+`
+
+type InsertPageLinkParams struct {
+	AccountID  string
+	TenantID   string
+	SellerName string
+	Scopes     []string
+	LinkSha256 string
+	TtlSec     int32
+}
+
+func (q *Queries) InsertPageLink(ctx context.Context, db DBTX, arg InsertPageLinkParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, insertPageLink,
+		arg.AccountID,
+		arg.TenantID,
+		arg.SellerName,
+		arg.Scopes,
+		arg.LinkSha256,
+		arg.TtlSec,
+	)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const insertPostgresExport = `-- name: InsertPostgresExport :exec
@@ -21228,6 +21325,47 @@ func (q *Queries) ObjectImportBatchForThread(ctx context.Context, db DBTX, arg O
 	)
 	var i ObjectImportBatchForThreadRow
 	err := row.Scan(&i.SessionID, &i.Items)
+	return i, err
+}
+
+const openPageLink = `-- name: OpenPageLink :one
+UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=$1::text,
+  expires_at=now()+make_interval(secs=>$2::integer)
+ FROM platform_tenants t
+ WHERE p.link_sha256=$3::text AND p.expires_at>now()
+ AND t.id=p.tenant_id AND t.account_id=p.account_id AND t.status='active'
+ RETURNING p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
+`
+
+type OpenPageLinkParams struct {
+	SessionSha256 string
+	TtlSec        int32
+	LinkSha256    string
+}
+
+type OpenPageLinkRow struct {
+	ID         string
+	AccountID  string
+	TenantID   string
+	TenantName string
+	SellerName string
+	Scopes     []string
+	ExpiresAt  pgtype.Timestamptz
+}
+
+// The link becomes the session in one statement, so it works once.
+func (q *Queries) OpenPageLink(ctx context.Context, db DBTX, arg OpenPageLinkParams) (OpenPageLinkRow, error) {
+	row := db.QueryRow(ctx, openPageLink, arg.SessionSha256, arg.TtlSec, arg.LinkSha256)
+	var i OpenPageLinkRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.TenantID,
+		&i.TenantName,
+		&i.SellerName,
+		&i.Scopes,
+		&i.ExpiresAt,
+	)
 	return i, err
 }
 

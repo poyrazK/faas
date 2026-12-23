@@ -624,6 +624,18 @@ type AgentOfferRevision struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+type AgentPageSession struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	TenantID      pgtype.UUID
+	SellerName    string
+	Scopes        []string
+	LinkSha256    pgtype.Text
+	SessionSha256 pgtype.Text
+	ExpiresAt     pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentPlatformCurrent struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -1207,6 +1219,7 @@ type PlatformTenant struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Status    string
+	Name      string
 }
 
 type PlatformTenantModelKey struct {

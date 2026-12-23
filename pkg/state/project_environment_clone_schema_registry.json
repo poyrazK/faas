@@ -26086,6 +26086,21 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_page_sessions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "expires_at",
+      "id",
+      "link_sha256",
+      "scopes",
+      "seller_name",
+      "session_sha256",
+      "tenant_id"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "agent_run_charge_queue",
     "columns": [
       "run_id"

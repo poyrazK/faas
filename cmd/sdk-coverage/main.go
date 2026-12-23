@@ -387,6 +387,18 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}":                       true,
 	"GET /v1/platform-tenant-self/agent-runs/{id}/approvals":                true,
 	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}": true,
+	"POST /v1/account/platform-tenants/{id}/agents-link":                    true,
+	"DELETE /v1/account/platform-tenants/{id}/agents-link":                  true,
+	"GET /v1/customer-agents":                                               true,
+	"GET /v1/customer-agents.js":                                            true,
+	"GET /v1/customer-agents.css":                                           true,
+	"POST /v1/customer-agents/session":                                      true,
+	"GET /v1/customer-agents/session":                                       true,
+	"DELETE /v1/customer-agents/session":                                    true,
+	"GET /v1/customer-agents/self/{path...}":                                true,
+	"POST /v1/customer-agents/self/{path...}":                               true,
+	"PUT /v1/customer-agents/self/{path...}":                                true,
+	"DELETE /v1/customer-agents/self/{path...}":                             true,
 	// ADR-20261116163508 customer-granted support access: dark behind the
 	// support_grants platform flag, so it stays out of the public OpenAPI spec
 	// and generated SDKs until launch. Mirror across this list AND
