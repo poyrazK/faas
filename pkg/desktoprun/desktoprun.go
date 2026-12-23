@@ -78,6 +78,26 @@ type Input struct {
 	Typed  []TypedCredential
 	Steps  []Step
 	Retry  *Retry
+	// View is a browser run's page view (ADR-20261223230500 §2), empty on a
+	// desktop; Confirm is its rule for steps that are hard to undo (§3).
+	View    string
+	Confirm string
+}
+
+// system and tools are the run's prompt and tools: a desktop's, or a
+// browser's text view's.
+func (in Input) system() string {
+	if in.View == api.SandboxBrowserRunViewText {
+		return browserSystem(in.Confirm)
+	}
+	return System(in.Typed)
+}
+
+func (in Input) tools() []any {
+	if in.View == api.SandboxBrowserRunViewText {
+		return browserToolList()
+	}
+	return Tools(in.Typed)
 }
 
 // systemPrompt is the run's fixed system prompt (§3). The goal is never in
@@ -224,8 +244,8 @@ func Request(in Input) ([]byte, error) {
 	body := map[string]any{
 		"model":         in.Model,
 		"max_tokens":    api.SandboxDesktopRunMaxOutputTokens,
-		"system":        System(in.Typed),
-		"tools":         Tools(in.Typed),
+		"system":        in.system(),
+		"tools":         in.tools(),
 		"cache_control": map[string]string{"type": "ephemeral"},
 		"messages":      messages,
 	}

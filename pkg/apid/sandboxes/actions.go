@@ -75,7 +75,7 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, p)
 		return
 	}
-	if p := h.runActionRefusal(r.Context(), store, sb); p != nil {
+	if p := h.runActionRefusal(r.Context(), store, sb, body.Kind); p != nil {
 		api.WriteProblem(w, p)
 		return
 	}

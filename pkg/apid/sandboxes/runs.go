@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -43,7 +44,7 @@ func (h *Handler) runStore(w http.ResponseWriter) (RunStore, bool) {
 	if !h.configured(w) {
 		return nil, false
 	}
-	if !h.DesktopRuns {
+	if !h.DesktopRuns && !h.BrowserRuns {
 		api.WriteProblem(w, api.ErrSandboxDesktopRunUnavailable())
 		return nil, false
 	}
@@ -71,7 +72,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	p := h.runSessionRefusal(r.Context(), store, acct, sb)
 	if p == nil {
-		p = h.runRequestRefusal(r.Context(), store, acct, &body)
+		p = h.runRequestRefusal(r.Context(), store, acct, sb, &body)
 	}
 	var key string
 	if p == nil {
@@ -81,10 +82,11 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, p)
 		return
 	}
+	limit, maxActive := runsActiveMax(acct, sb)
 	id, existing, err := store.CreateSandboxDesktopRun(r.Context(), acct.ID, sb.ID, key, body, runTypedCredentials(sb),
-		api.SandboxDesktopRunsPerSessionMax, api.SandboxDesktopRunsActiveMax[acct.Plan.PlanIndex()])
+		api.SandboxDesktopRunsPerSessionMax, maxActive)
 	if err != nil {
-		api.WriteProblem(w, h.createRunProblem(acct, err))
+		api.WriteProblem(w, h.createRunProblem(acct, limit, maxActive, err))
 		return
 	}
 	run, err := store.GetSandboxDesktopRun(r.Context(), acct.ID, sb.ID, id)
@@ -97,18 +99,33 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	httpkit.WriteJSON(w, http.StatusAccepted, view)
 }
 
-// runSessionRefusal refuses a session that takes no runs: one that is not
-// a desktop, or one gregale_desktop drives for an agent thread.
+// runsActiveMax is the plan's cap on active runs for a session of sb's
+// kind, and its name (ADR-20261223230500 §7).
+func runsActiveMax(acct state.Account, sb agentstore.Sandbox) (string, int) {
+	if sb.Browser {
+		return "SandboxBrowserRunsActiveMax", api.SandboxBrowserRunsActiveMax[acct.Plan.PlanIndex()]
+	}
+	return "SandboxDesktopRunsActiveMax", api.SandboxDesktopRunsActiveMax[acct.Plan.PlanIndex()]
+}
+
+// runSessionRefusal refuses a session that takes no runs: one that is
+// neither a desktop nor a browser, one whose kind is switched off, or one
+// an agent thread drives.
 func (h *Handler) runSessionRefusal(ctx context.Context, store RunStore, acct state.Account, sb agentstore.Sandbox) *api.Problem {
-	if sb.DesktopResolution == "" {
-		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotBrowser, "Not a desktop session",
-			"runs need a session created with preset desktop").WithDocs(api.SandboxDesktopRunsDocsURL)
+	switch {
+	case sb.DesktopResolution == "" && !sb.Browser:
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotBrowser, "Not a browser or desktop session",
+			"runs need a session created with browser: true or preset desktop").WithDocs(api.SandboxDesktopRunsDocsURL)
+	case sb.Browser && !h.BrowserRuns:
+		return api.ErrSandboxBrowserRunUnavailable()
+	case !sb.Browser && !h.DesktopRuns:
+		return api.ErrSandboxDesktopRunUnavailable()
 	}
 	th, err := store.BrowserSessionThread(ctx, acct.ID, sb.ID)
 	switch {
 	case err == nil && th.EndpointID != "":
-		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent desktop session",
-			"gregale_desktop opened this session for an agent thread; only that thread acts on it")
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent session",
+			"an agent thread opened this session with gregale_desktop or gregale_browser; only that thread acts on it")
 	case err != nil && !errors.Is(err, agentstore.ErrNotFound):
 		return h.problem(acct, "sandbox.run.thread", err)
 	}
@@ -116,9 +133,20 @@ func (h *Handler) runSessionRefusal(ctx context.Context, store RunStore, acct st
 }
 
 // runRequestRefusal checks the body and the integration (§1).
-func (h *Handler) runRequestRefusal(ctx context.Context, store RunStore, acct state.Account, body *api.SandboxDesktopRunRequest) *api.Problem {
-	if refusal := api.ValidateSandboxDesktopRunRequest(body); refusal != "" {
+func (h *Handler) runRequestRefusal(ctx context.Context, store RunStore, acct state.Account, sb agentstore.Sandbox,
+	body *api.SandboxDesktopRunRequest) *api.Problem {
+	validate := api.ValidateSandboxDesktopRunRequest
+	if sb.Browser {
+		validate = api.ValidateSandboxBrowserRunRequest
+	} else if body.View != "" || body.Confirm != "" {
+		return api.ErrValidation("view and confirm go with a browser session")
+	}
+	if refusal := validate(body); refusal != "" {
 		return api.ErrValidation(refusal)
+	}
+	if body.View == api.SandboxBrowserRunViewScreenshots {
+		// ADR-20261223230500 §9: slice 2.
+		return api.ErrSandboxUnsupported("view", "browser runs read pages as text for now; omit view or send text")
 	}
 	if p := compileRunSchema(body); p != nil {
 		return p
@@ -147,21 +175,20 @@ func runTypedCredentials(sb agentstore.Sandbox) []agentstore.SandboxDesktopRunTy
 	return out
 }
 
-func (h *Handler) createRunProblem(acct state.Account, err error) *api.Problem {
+func (h *Handler) createRunProblem(acct state.Account, limit string, maxActive int, err error) *api.Problem {
 	active := (*agentstore.SandboxDesktopRunActiveError)(nil)
 	busy := (*agentstore.SandboxDesktopRunsBusyError)(nil)
 	switch {
 	case errors.As(err, &active):
 		return api.ErrSandboxDesktopRunActive(active.RunID)
 	case errors.As(err, &busy):
-		return api.ErrAgentLimit(acct.Plan, "SandboxDesktopRunsActiveMax",
-			api.SandboxDesktopRunsActiveMax[acct.Plan.PlanIndex()], busy.Active+1)
+		return api.ErrAgentLimit(acct.Plan, limit, maxActive, busy.Active+1)
 	case errors.Is(err, agentstore.ErrSandboxDesktopRunsFull):
 		return api.ErrAgentLimit(acct.Plan, "SandboxDesktopRunsPerSessionMax", api.SandboxDesktopRunsPerSessionMax,
 			api.SandboxDesktopRunsPerSessionMax+1)
 	case errors.Is(err, agentstore.ErrNotFound):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Session ended",
-			"the session ended; start a new desktop session for a run")
+			"the session ended; start a new session for a run")
 	}
 	return h.problem(acct, "sandbox.run.create", err)
 }
@@ -272,7 +299,7 @@ func (h *Handler) CancelRun(w http.ResponseWriter, r *http.Request, acct state.A
 func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktopRunStep) api.SandboxDesktopRun {
 	base := "/v1/sandboxes/" + run.SessionID
 	out := api.SandboxDesktopRun{ID: run.ID, SandboxID: run.SessionID, State: run.State, Goal: run.Goal, IntegrationID: run.IntegrationID,
-		Model: run.Model, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
+		Model: run.Model, View: run.View, Confirm: run.Confirm, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
 		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID}
 	if run.ErrorCode != "" {
 		out.Error = &api.SandboxDesktopRunError{Code: run.ErrorCode, Detail: run.ErrorDetail}
@@ -310,10 +337,11 @@ func compileRunSchema(body *api.SandboxDesktopRunRequest) *api.Problem {
 	return nil
 }
 
-// runActionRefusal refuses an actions API action on a desktop session that
-// a run drives (§6).
-func (h *Handler) runActionRefusal(ctx context.Context, store any, sb agentstore.Sandbox) *api.Problem {
-	if sb.DesktopResolution == "" {
+// runActionRefusal refuses an actions API action on a desktop or browser
+// session that a run drives (§6, ADR-20261223230500 §5). A browser's
+// capture reads stay open.
+func (h *Handler) runActionRefusal(ctx context.Context, store any, sb agentstore.Sandbox, kind string) *api.Problem {
+	if sb.DesktopResolution == "" && !sb.Browser || sb.Browser && slices.Contains(api.SandboxBrowserCaptureKinds, kind) {
 		return nil
 	}
 	runs, ok := store.(interface {

@@ -61,6 +61,10 @@ type SandboxDesktopRun struct {
 	MaxSteps         int
 	Steps            int
 	TypedCredentials []SandboxDesktopRunTypedCredential
+	// View and Confirm are a browser run's (ADR-20261223230500 §1), empty
+	// on a desktop.
+	View             string
+	Confirm          string
 	State            string
 	HelpReason       string
 	HelpAskedAt      *time.Time
@@ -125,6 +129,7 @@ func (s *Store) CreateSandboxDesktopRun(ctx context.Context, accountID, sessionI
 	}
 	params := sqlc.InsertSandboxDesktopRunParams{IdempotencyKey: key, Goal: req.Goal,
 		IntegrationID: req.IntegrationID, Model: req.Model, Schema: schema, MaxSteps: int32(req.MaxSteps), //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
+		View: pgtype.Text{String: req.View, Valid: req.View != ""}, Confirm: pgtype.Text{String: req.Confirm, Valid: req.Confirm != ""},
 		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)} //nolint:gosec // a small limit
 	var row sqlc.InsertSandboxDesktopRunRow
 	found := ""
@@ -246,6 +251,7 @@ func (s *Store) ListSandboxDesktopRuns(ctx context.Context, accountID, sessionID
 func desktopRunFrom(row sqlc.ListSandboxDesktopRunsRow) SandboxDesktopRun {
 	r := SandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
+		View: row.View, Confirm: row.Confirm,
 		State: row.State, HelpReason: row.HelpReason, Data: row.Data, ErrorCode: row.ErrorCode, ErrorDetail: row.ErrorDetail,
 		Usage: api.SandboxDesktopRunUsage{Calls: int(row.Calls), InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 			CacheReadTokens: row.CacheReadTokens},
@@ -324,6 +330,8 @@ type ClaimedSandboxDesktopRun struct {
 	MaxSteps         int
 	Steps            int
 	TypedCredentials []SandboxDesktopRunTypedCredential
+	View             string
+	Confirm          string
 	ClaimedAt        time.Time
 }
 
@@ -339,7 +347,7 @@ func (s *Store) ClaimSandboxDesktopRun(ctx context.Context, stale time.Duration)
 	}
 	c := ClaimedSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
-		ClaimedAt: row.ClaimedAt.Time}
+		View: row.View, Confirm: row.Confirm, ClaimedAt: row.ClaimedAt.Time}
 	_ = json.Unmarshal(row.TypedCredentials, &c.TypedCredentials)
 	return c, true, nil
 }

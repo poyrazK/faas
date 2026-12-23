@@ -26,6 +26,9 @@
 //                                            in the profile area's load/
 //   gregale-browser profile-handback         print and clear whether a person
 //                                            handed back control since
+//   gregale-browser act help_status [--arm]  open (--arm) or read a hosted
+//                                            run's wait for a person
+//                                            (ADR-20261223230500 §4)
 //   gregale-browser record-on [--max-mb N] [--fps N] [--segment-sec N]
 //                                            turn on the session recording
 //                                            (ADR-20261201081510 §1)
@@ -3450,6 +3453,70 @@ export function heldControl(dir = stateDir(), now = Date.now(), alive = pidAlive
   return !c.until || now < c.until;
 }
 
+// ---- A run's wait for a person (ADR-20261223230500 §4) ----------------------
+//
+// act help_status --arm opens a help request (help.json); the live view ends
+// it when the person hands control back (help-ended.json). act help_status
+// prints {pending, controlled, ended} like the desktop's help-status.
+
+// HELP_HOLD_MS is api.SandboxDesktopHelpHoldSec.
+export const HELP_HOLD_MS = 1800 * 1000;
+
+function writeHelpFile(dir, name, body) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, name);
+  const tmp = `${path}.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(body), { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+function readHelpFile(dir, name) {
+  try {
+    return JSON.parse(readFileSync(join(dir, name), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function armHelp(dir = stateDir(), now = Date.now()) {
+  rmSync(join(dir, 'help-ended.json'), { force: true });
+  writeHelpFile(dir, 'help.json', { since: now });
+}
+
+// helpHandedBack ends the open help request, if there is one.
+export function helpHandedBack(dir = stateDir()) {
+  if (!existsSync(join(dir, 'help.json'))) {
+    return;
+  }
+  try {
+    writeHelpFile(dir, 'help-ended.json', { ended: 'handed_back' });
+    rmSync(join(dir, 'help.json'), { force: true });
+  } catch {
+    // The run's wait then ends as expired.
+  }
+}
+
+export function helpStatus(dir = stateDir(), now = Date.now(), controlled = heldControl(dir, now)) {
+  if (readHelpFile(dir, 'help-ended.json')?.ended === 'handed_back') {
+    return { pending: false, controlled, ended: 'handed_back' };
+  }
+  const asked = readHelpFile(dir, 'help.json');
+  if (!asked || now - Number(asked.since || 0) > HELP_HOLD_MS) {
+    return { pending: false, controlled, ended: 'expired' };
+  }
+  return { pending: true, controlled };
+}
+
+function helpStatusMain(argv) {
+  if (argv.length > 1 || (argv.length === 1 && argv[0] !== '--arm')) {
+    throw new Error('usage: gregale-browser act help_status [--arm]');
+  }
+  if (argv[0] === '--arm') {
+    armHelp();
+  }
+  process.stdout.write(JSON.stringify(helpStatus()) + '\n');
+}
+
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid < 1) {
     return false;
@@ -3653,6 +3720,7 @@ export function liveServer(port, { viewers: maxViewers, fps, dialogs = null }) {
       } catch {
         // The marker is a hint.
       }
+      helpHandedBack();
       // Dialogs left open for the person get the session's policy now.
       if (dialogs) {
         dialogs.released();
@@ -7232,6 +7300,10 @@ async function main(argv) {
   }
   if (argv[0] === 'act' && STORAGE_STATE_KINDS.includes(argv[1])) {
     await storageStateActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'help_status') {
+    helpStatusMain(argv.slice(2));
     return;
   }
   if (argv[0] === 'act' && argv[1] === 'pdf') {

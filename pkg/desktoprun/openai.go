@@ -275,11 +275,14 @@ func orEmptyObject(s string) string {
 	return s
 }
 
-// openAITools is the request's tools: the computer tool and the run's own
-// tools as function tools.
-func openAITools(typed []TypedCredential) []any {
-	tools := []any{map[string]any{"type": OpenAIComputerTool}}
-	for _, t := range Tools(typed) {
+// openAITools is the request's tools: the computer tool, unless the run
+// reads pages as text, and the run's own tools as function tools.
+func openAITools(in Input) []any {
+	tools := []any{}
+	if in.View != api.SandboxBrowserRunViewText {
+		tools = append(tools, map[string]any{"type": OpenAIComputerTool})
+	}
+	for _, t := range in.tools() {
 		m, ok := t.(map[string]any)
 		if !ok || m["name"] == nil {
 			continue
@@ -434,9 +437,9 @@ func OpenAIRequest(in Input) ([]byte, error) {
 	}
 	body := map[string]any{
 		"model":             in.Model,
-		"instructions":      System(in.Typed),
+		"instructions":      in.system(),
 		"input":             input,
-		"tools":             openAITools(in.Typed),
+		"tools":             openAITools(in),
 		"store":             false,
 		"include":           []string{"reasoning.encrypted_content"},
 		"max_output_tokens": api.SandboxDesktopRunMaxOutputTokens,
