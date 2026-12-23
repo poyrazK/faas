@@ -1605,6 +1605,10 @@ that includes the feature.
   `-` for none. Clients cannot set it. It is absent when the features could
   not be read, so treat a missing header as "no". Asynchronous runs carry it
   too; calls between your own apps do not.
+- **Ask in code.** `tenantHasFeature(request, 'exports')` in Node,
+  `tenant_has_feature(request, "exports")` in Python and
+  `faas.TenantHasFeature(r, "exports")` in Go read that header, for example to
+  hide a button. They answer "no" when it is missing.
 - **Asynchronous requests** are checked when they are accepted, not when they
   run. WebSockets and streams are checked when they open. Calls between your
   own apps are not checked.
@@ -1628,7 +1632,10 @@ that includes the feature.
   Leave out `--expires` for a grant that does not end. It outlives plan
   changes; `feature revoke` removes it.
 - **What a customer has.** `gregale api tenant feature get --id TENANT_ID`
-  lists each feature, whether the customer has it, and why.
+  lists each feature, whether the customer has it, and why. The customer reads
+  its own with a tenant token that has `platform_tenant:plan:read`:
+  `GET /v1/platform-tenant-self/features` lists what it has and what a plan it
+  can pick would add. The hosted upgrade page names each plan's features.
 - **Deleting.** A feature that a plan or route uses cannot be deleted
   (`409 platform_tenant_feature_in_use`). A deleted app keeps its routes until
   it is purged.
