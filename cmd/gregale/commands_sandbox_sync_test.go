@@ -696,7 +696,11 @@ func gitSyncRepos(t *testing.T) (string, func(dir string, args ...string) string
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"} {
+		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+		// A fetch starts maintenance in the background, which may still
+		// write to a repository while the test removes it.
+		"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0",
+		"GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false"} {
 		t.Setenv(k, v)
 	}
 	git := func(dir string, args ...string) string {
