@@ -8,10 +8,16 @@
 faas_code_runs_enabled: true
 # Stages the NumPy/pandas base (profile python-data-v1) and its marker layer on
 # every compute node. Customers cannot use the profile until
-# group_vars/control_plane/code_runs.yml sets faas_code_runs_python_data, which
-# waits for every node to log "imaged execution profile base ready". This is
-# the digest the acceptance evidence booted
-# (docs/ops/evidence/20261223-run-extensions).
+# group_vars/control_plane/code_runs.yml sets faas_code_runs_python_data. Set
+# that only once every node has logged "imaged: run profile ready" on the
+# serving release: base, layer and a clean scan are then all in place.
+# Releases without that log line cannot run the profile.
+#
+# This is the digest the acceptance evidence booted
+# (docs/ops/evidence/20261223-run-extensions). It does not move with a
+# release: when the nightly CVE monitor reports
+# execution-python-data-v1-pinned, pin the current linux/amd64 child digest
+# here, or vmmd refuses data runs 72 h after a fixable CRITICAL is found.
 faas_code_runs_python_data_image: "ghcr.io/poyrazk/execution-python-data-v1@sha256:fafb5a7bf321ff87b1b4bea883928e21a32855beb9e88cb82da2c6b60afcf697"
 # The dedicated active Scale platform account that owns template captures.
 # Empty leaves templates off: every run cold boots.
