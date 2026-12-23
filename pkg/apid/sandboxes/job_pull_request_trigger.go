@@ -1,0 +1,126 @@
+package sandboxes
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+type jobTriggerStore interface {
+	SandboxJobPullRequestTrigger(context.Context, string, string) (api.SandboxJobPullRequestTrigger, error)
+	PutSandboxJobPullRequestTrigger(context.Context, string, string, api.SandboxJobPullRequestTrigger, int) error
+	DeleteSandboxJobPullRequestTrigger(context.Context, string, string) error
+}
+
+var _ jobTriggerStore = (*agentstore.Store)(nil)
+
+// JobPullRequestTrigger serves the trigger that runs a definition on pull
+// requests (ADR-20261223224611). Reading and removing one work while the
+// feature is switched off.
+func (h *Handler) JobPullRequestTrigger(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h.definitions(w) == nil {
+		return
+	}
+	store, ok := h.Jobs.(jobTriggerStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("sandbox job trigger storage is unavailable"))
+		return
+	}
+	name := r.PathValue("name")
+	if prob := api.ValidateSandboxJobDefinitionRef(name, 0); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		api.WriteProblem(w, api.ErrValidation("a pull request trigger applies to the whole definition and accepts no query parameters"))
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		trigger, err := store.SandboxJobPullRequestTrigger(r.Context(), acct.ID, name)
+		if err != nil {
+			h.triggerError(w, acct, err)
+			return
+		}
+		httpkit.WriteJSON(w, http.StatusOK, trigger)
+	case http.MethodPut:
+		h.putJobTrigger(w, r, acct, store, name)
+	case http.MethodDelete:
+		if err := store.DeleteSandboxJobPullRequestTrigger(r.Context(), acct.ID, name); err != nil {
+			h.triggerError(w, acct, err)
+			return
+		}
+		h.auditTrigger(r.Context(), "sandbox.job_definition.pull_request_trigger_removed", acct.ID, map[string]any{"name": name})
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct state.Account, store jobTriggerStore, name string) {
+	if !h.JobPullRequests || h.CheckJobCheckout == nil {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("pull_request_trigger", "sandbox jobs on pull requests are unavailable on this control plane"))
+		return
+	}
+	var trigger api.SandboxJobPullRequestTrigger
+	if !httpkit.DecodeJSONLimit(w, r, &trigger, requestMaxBytes) {
+		return
+	}
+	if prob := trigger.Validate(); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	limit := api.SandboxJobPullRequestTriggersMax[acct.Plan.PlanIndex()]
+	if limit == 0 {
+		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxJobPullRequestTriggersMax", 0, 1))
+		return
+	}
+	def, ok := h.readDefinition(w, r, acct, 0)
+	if !ok {
+		return
+	}
+	if prob := def.Spec.ValidatePullRequestTrigger(); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	// Store GitHub's spelling of the name and the installation that reads it:
+	// pull request events carry both.
+	source, prob := h.CheckJobCheckout(r.Context(), acct, api.SandboxCheckoutRequest{Repository: trigger.Repository, InstallationID: trigger.InstallationID})
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	trigger.Repository, trigger.InstallationID = source.Repository, source.InstallationID
+	err := store.PutSandboxJobPullRequestTrigger(r.Context(), acct.ID, name, trigger, limit)
+	if errors.Is(err, agentstore.ErrSandboxJobTriggerLimit) {
+		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxJobPullRequestTriggersMax", limit, limit+1))
+		return
+	}
+	if err != nil {
+		h.triggerError(w, acct, err)
+		return
+	}
+	h.auditTrigger(r.Context(), "sandbox.job_definition.pull_request_trigger_set", acct.ID, map[string]any{
+		"name": name, "repository": trigger.Repository, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
+	})
+	httpkit.WriteJSON(w, http.StatusOK, trigger)
+}
+
+func (h *Handler) triggerError(w http.ResponseWriter, acct state.Account, err error) {
+	if errors.Is(err, agentstore.ErrSandboxJobTriggerNotFound) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeSandboxJobTriggerNotFound, "Pull request trigger not found", "This definition has no pull request trigger."))
+		return
+	}
+	h.definitionError(w, acct, err)
+}
+
+func (h *Handler) auditTrigger(ctx context.Context, event, account string, fields map[string]any) {
+	if h.Audit != nil {
+		h.Audit(ctx, event, account, fields)
+	}
+}

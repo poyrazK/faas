@@ -14013,6 +14013,9 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// SandboxJobPullRequestTriggersMax caps the saved job definitions an
+	// account runs on pull requests (ADR-20261223224611). Free runs no jobs.
+	SandboxJobPullRequestTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
 	// platform-managed app counted in this pool instead of DeployedApps
@@ -14166,6 +14169,8 @@ const (
 	SandboxJobGroupWaitSec             = 12
 	SandboxJobDefinitionNamesMax       = 128
 	SandboxJobDefinitionRevisionsMax   = 256
+	SandboxJobTriggerBaseBranchesMax   = 16
+	SandboxJobTriggerBranchMaxBytes    = 200
 	SandboxJobOutputFileMaxBytes       = 16 << 10
 	SandboxJobOutputFieldsMax          = 64
 	SandboxJobOutputNumberMaxBytes     = 1024

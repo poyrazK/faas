@@ -1,7 +1,7 @@
 # Sandbox jobs run on pull requests
 
 Date: 2026-12-23
-Status: Proposed
+Status: Accepted (owner 2026-12-24)
 Amends: ADR-20261206154100 (disposable sandbox jobs)
 Builds on: ADR-20261027090010 §9 (GitHub pull request events)
 
@@ -68,7 +68,8 @@ DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger
 - Saving needs the scope that saves a definition, and a repository the
   account's GitHub installation can read. Deleting a definition that has a
   trigger is refused, as for a stored workflow that uses it.
-- CLI and MCP get matching commands.
+- MCP gets matching tools. The CLI can't save definitions yet, so its trigger
+  commands arrive together with definition commands.
 
 ### 3. Which pull requests run
 
@@ -175,11 +176,12 @@ preview-database pull request handling. Turning it on is its own rollout step.
 
 ## Build order
 
-1. Trigger storage, API, CLI and MCP.
+1. Trigger storage, API, Go client and MCP.
 2. Run records from pull request events, the admission worker, replacement and
    the cache scope.
 3. Checks from githubd.
-4. Customer guide, a journey against a test repository, and the switch.
+4. CLI commands for definitions and triggers, the customer guide, a journey
+   against a test repository, and the switch.
 
 Each step is one PR and stays off until step 4.
 

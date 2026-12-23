@@ -54,10 +54,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h := &sandboxes.Handler{
 		PreviewDomain: domain,
 		// Turn on after all sandbox agentd and schedd replicas honor job build pins.
-		JobTemplates: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_TEMPLATES")) == "1",
-		JobPipelines: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PIPELINES")) == "1",
-		JobSteps:     strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_STEPS")) == "1",
-		JobQueue:     strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_QUEUE")) == "1",
+		JobTemplates:    strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_TEMPLATES")) == "1",
+		JobPullRequests: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1",
+		JobPipelines:    strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PIPELINES")) == "1",
+		JobSteps:        strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_STEPS")) == "1",
+		JobQueue:        strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_QUEUE")) == "1",
 		// ADR-20261027090013 item 17: public TCP ports are on once the
 		// operator names the edge host gatewayd-public's sandbox tcpd
 		// listens on.

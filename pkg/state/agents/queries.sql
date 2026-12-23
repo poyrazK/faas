@@ -3431,12 +3431,16 @@ WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
 LIMIT 1;
 
 -- name: SandboxJobDefinitionInUse :one
--- A definition is in use while an unfinished job runs it or a stored
--- workflow of the account (draft or published, at any depth) names it.
+-- A definition is in use while an unfinished job runs it, a pull request
+-- trigger names it, or a stored workflow of the account (draft or published,
+-- at any depth) names it.
 SELECT (EXISTS (
     SELECT 1 FROM sandbox_jobs j
     WHERE j.account_id=sqlc.arg(account_id)::text::uuid AND j.request->'definition'->>'name'=sqlc.arg(name)::text
       AND j.state NOT IN ('succeeded','failed','cancelled')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_job_pull_request_triggers t
+    WHERE t.account_id=sqlc.arg(account_id)::text::uuid AND t.name=sqlc.arg(name)::text
 ) OR EXISTS (
     SELECT 1 FROM stored_workflows w JOIN apps a ON a.id=w.app_id
     WHERE a.account_id=sqlc.arg(account_id)::text::uuid
@@ -3461,6 +3465,29 @@ WHERE sandbox_job_definition_protections.policy IS DISTINCT FROM excluded.policy
 
 -- name: DeleteSandboxJobDefinitionProtection :exec
 DELETE FROM sandbox_job_definition_protections
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
+
+-- name: GetSandboxJobPullRequestTrigger :one
+-- No row means no such definition. An empty repository means no trigger.
+SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
+       COALESCE(t.base_branches,'{}')::text[] AS base_branches
+FROM sandbox_job_definitions d
+LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
+WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
+LIMIT 1;
+
+-- name: CountSandboxJobPullRequestTriggers :one
+SELECT count(*)::int AS triggers FROM sandbox_job_pull_request_triggers
+WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PutSandboxJobPullRequestTrigger :exec
+INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,installation_id,base_branches)
+VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[])
+ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, installation_id=excluded.installation_id,
+    base_branches=excluded.base_branches, updated_at=now();
+
+-- name: DeleteSandboxJobPullRequestTrigger :execrows
+DELETE FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
 
 -- name: AddSandboxJobDefinition :exec

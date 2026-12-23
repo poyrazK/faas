@@ -69,6 +69,9 @@ type Handler struct {
 	JobSecrets        *SandboxJobSecretService
 	// JobTemplates is enabled after agentd and schedd honor pinned builds.
 	JobTemplates bool
+	// JobPullRequests admits triggers that run saved jobs on pull requests
+	// (ADR-20261223224611).
+	JobPullRequests bool
 	// JobSteps gates admission until all apid workers understand step progress.
 	JobSteps          bool
 	JobQueue          bool
