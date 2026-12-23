@@ -37,7 +37,8 @@ func (j *sandboxJourney) workspaceSync(t *testing.T) {
 		t.Fatalf("first sync: exit %d: %s", res.exit, j.tg.redact(tail(string(res.stderr), 500)))
 	}
 	report := object(t, res.stdout)
-	if pushed, _ := report["pushed"].(map[string]any); report["applied"] != true || pushed["written"] != float64(3) {
+	// object decodes numbers as json.Number, so compare through num.
+	if report["applied"] != true || num(report, "pushed.written") != 3 {
 		t.Fatalf("first sync report = %v, want 3 files pushed", report)
 	}
 	if got := j.mustRunIn(t, j.id, j.token, "cat "+remote+"/a.txt; test ! -e "+remote+"/node_modules && echo :skipped"); got != "one:skipped" {
@@ -53,14 +54,11 @@ func (j *sandboxJourney) workspaceSync(t *testing.T) {
 		t.Fatalf("second sync: exit %d: %s", res.exit, j.tg.redact(tail(string(res.stderr), 500)))
 	}
 	report = object(t, res.stdout)
-	pushed, _ := report["pushed"].(map[string]any)
-	pulled, _ := report["pulled"].(map[string]any)
-	chunks, _ := pushed["chunks"].(map[string]any)
-	if pushed["written"] != float64(1) || pulled["written"] != float64(1) {
+	if num(report, "pushed.written") != 1 || num(report, "pulled.written") != 1 {
 		t.Fatalf("second sync report = %v, want big.bin up and r.txt down", report)
 	}
-	if reused, _ := chunks["reused"].(float64); reused == 0 {
-		t.Errorf("the edited big.bin reused no chunks: %v", chunks)
+	if num(report, "pushed.chunks.reused") == 0 {
+		t.Errorf("the edited big.bin reused no chunks: %v", field(report, "pushed.chunks"))
 	}
 	if got, _ := os.ReadFile(filepath.Join(local, "r.txt")); strings.TrimSpace(string(got)) != "from-sandbox" {
 		t.Fatalf("r.txt = %q", got)
