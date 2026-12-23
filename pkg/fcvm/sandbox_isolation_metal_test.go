@@ -67,13 +67,20 @@ func useMetalHostFirewall(t *testing.T) {
 	}
 }
 
-// hostUDPSink records which datagram bodies reached which host address.
-type hostUDPSink struct {
+// hostSink records what reached each host address from outside the host: the
+// body of a datagram, the source of a connection.
+type hostSink struct {
 	mu   sync.Mutex
 	seen []string
 }
 
-func (s *hostUDPSink) got() []string {
+func (s *hostSink) add(what, target string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seen = append(s.seen, what+" "+target)
+}
+
+func (s *hostSink) got() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.seen)
@@ -81,9 +88,9 @@ func (s *hostUDPSink) got() []string {
 
 // serveHostPorts listens on each target over TCP and UDP, as the node's
 // daemons do. A TCP target something already serves is kept as it is.
-func serveHostPorts(t *testing.T, targets []string) *hostUDPSink {
+func serveHostPorts(t *testing.T, targets []string) *hostSink {
 	t.Helper()
-	sink := &hostUDPSink{}
+	sink := &hostSink{}
 	for _, target := range targets {
 		ln, err := net.Listen("tcp", target)
 		switch {
@@ -94,6 +101,11 @@ func serveHostPorts(t *testing.T, targets []string) *hostUDPSink {
 					c, err := ln.Accept()
 					if err != nil {
 						return
+					}
+					// The host dials an address of its own from that address.
+					from := c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
+					if from != c.LocalAddr().(*net.TCPAddr).AddrPort().Addr().Unmap() {
+						sink.add(from.String(), target)
 					}
 					_ = c.Close()
 				}
@@ -113,9 +125,7 @@ func serveHostPorts(t *testing.T, targets []string) *hostUDPSink {
 				if err != nil {
 					return
 				}
-				sink.mu.Lock()
-				sink.seen = append(sink.seen, string(buf[:n])+" "+target)
-				sink.mu.Unlock()
+				sink.add(string(buf[:n]), target)
 			}
 		}()
 	}
@@ -219,8 +229,17 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 		}
 		for _, s := range sessions {
 			resolver := bridge.String() + ":" + strconv.Itoa(s.dnsPort)
-			if open := openTargets(t, m, s.req, targets); !slices.Equal(open, []string{resolver}) {
-				t.Errorf("%s reaches %v on the host, want only its resolver %s", s.req.Instance, open, resolver)
+			// Port 53 of any IPv4 address answers too: the VM's namespace
+			// sends all DNS to the session's resolver (ADR-361). Where those
+			// connections land is checked on the host below.
+			var want []string
+			for _, target := range targets {
+				if target == resolver || strings.HasSuffix(target, ":53") && !strings.HasPrefix(target, "[") {
+					want = append(want, target)
+				}
+			}
+			if open := openTargets(t, m, s.req, targets); !slices.Equal(open, want) {
+				t.Errorf("%s reaches %v on the host, want %v", s.req.Instance, open, want)
 			}
 			rootExec(t, m, s.req.Instance, s.req.SandboxID, `python3 -c '
 import socket, sys
@@ -238,14 +257,16 @@ for target in sys.argv[1:]:
 			reached[got] = true
 		}
 		for _, s := range sessions {
-			own := fmt.Sprintf("%s %s:%d", s.req.Instance, bridge, s.dnsPort)
-			if !reached[own] {
-				t.Errorf("no datagram reached the session's own resolver %s", own)
+			for _, from := range []string{s.req.Instance, s.inst.Net.HostIP.String()} {
+				own := fmt.Sprintf("%s %s:%d", from, bridge, s.dnsPort)
+				if !reached[own] {
+					t.Errorf("nothing reached the session's own resolver as %q", own)
+				}
+				delete(reached, own)
 			}
-			delete(reached, own)
 		}
 		if len(reached) > 0 {
-			t.Errorf("datagrams reached the host on %v", reached)
+			t.Errorf("a session reached host services beyond its resolver: %v", reached)
 		}
 	})
 
