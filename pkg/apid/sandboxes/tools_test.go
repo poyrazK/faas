@@ -51,6 +51,12 @@ type toolStore struct {
 	startErr, saveErr error
 	// full: the account's sessions fill its concurrency.
 	full bool
+	// spendCap is the tool's cap, capped a month without room; policy and
+	// overdue are the owner's billing rule and whom it refuses.
+	spendCap int64
+	capped   bool
+	policy   *int
+	overdue  []agentstore.SandboxToolOverdue
 }
 
 func (s *toolStore) SandboxConcurrencyFull(context.Context, string) (bool, error) {
@@ -100,7 +106,7 @@ func (s *toolStore) PublishSandboxTool(_ context.Context, a agentstore.SandboxTo
 func (s *toolStore) SandboxTools(context.Context, string, string) ([]agentstore.SandboxTool, error) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
-	t := agentstore.SandboxTool{ID: "t-1", Name: "analyze-report"}
+	t := agentstore.SandboxTool{ID: "t-1", Name: "analyze-report", SpendCapMillicents: s.spendCap}
 	if s.version != nil && s.version.State == api.SandboxToolReady {
 		t.LatestN = s.version.N
 	}

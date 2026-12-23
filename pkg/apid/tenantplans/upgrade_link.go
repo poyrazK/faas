@@ -215,13 +215,7 @@ func (s *Service) UpgradePlans(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := s.loadSelfServe(r.Context(), acct.ID, tenant)
-	if err != nil {
-		api.WriteProblem(w, api.ErrInternal("could not load your plan"))
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	httpkit.WriteJSON(w, http.StatusOK, view.response(view.planNamer()))
+	s.writeSelfPlan(w, r, acct, tenant)
 }
 
 // UpgradeChange answers the page's POST
