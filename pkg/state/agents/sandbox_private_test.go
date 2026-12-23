@@ -166,7 +166,7 @@ func TestSandboxPrivateGroup(t *testing.T) {
 		}
 	}
 	// An ended session frees its name.
-	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', finished_at=now(), lease_token=NULL, lease_expires_at=NULL WHERE id=$1`, db.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now(), lease_token=NULL, lease_expires_at=NULL WHERE id=$1`, db.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := peer(web, 0, "db"); got.PeerID != "" {

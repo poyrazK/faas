@@ -879,6 +879,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return problem
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
+	case privateStoreProblem(err) != nil:
+		return privateStoreProblem(err)
 	case errors.As(err, &limit) && (limit.Limit == agentstore.LimitAgentConnectionSandboxes || limit.Limit == agentstore.LimitKeylessRunSandboxes):
 		return api.ErrAgentSandboxCap(limit.Limit, limit.Max, limit.Observed)
 	case errors.As(err, &limit):
@@ -889,8 +891,6 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox ended", "the session closed, expired or failed")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
-	case privateStoreProblem(err) != nil:
-		return privateStoreProblem(err)
 	case errors.Is(err, agentstore.ErrSandboxCLIApp):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Sandbox CLI app unavailable", "cli_app must name an app in your personal account")
 	case errors.Is(err, agentstore.ErrSandboxCLIAppGrantsDisabled):

@@ -3,12 +3,14 @@ package sandboxcalls_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -82,8 +84,8 @@ func serve(t *testing.T, change func(*sandboxcalls.Server)) (dial func(name stri
 		}
 		t.Cleanup(func() { _ = c.Close() })
 		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-		if err := sandboxprivate.WriteHeader(c, sandboxprivate.Header{SandboxID: callerID, AccountID: accountID, NodeID: "node-a", Instance: "vm-1", Name: name, Port: port}); err != nil {
-			t.Fatal(err)
+		if err := sandboxprivate.WriteHeader(c, sandboxprivate.Header{SandboxID: callerID, AccountID: accountID, NodeID: "node-a", Instance: "vm-1", Name: name, Port: port}); err != nil && !errors.Is(err, syscall.EPIPE) {
+			t.Fatal(err) // EPIPE: the server refused the peer first.
 		}
 		return c
 	}, func() { _ = ln.Close() }, ended
