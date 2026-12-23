@@ -127,7 +127,7 @@ func deployProblem(err error) *api.Problem {
 	var bound *agentstore.EndpointBoundError
 	switch {
 	case errors.As(err, &bound):
-		return api.NewProblem(http.StatusConflict, api.CodeWebhookWorkflowConflict, "Webhook endpoint in use",
+		return api.NewProblem(http.StatusConflict, api.CodeWebhookWorkflowConflict, "Webhook workflow conflict",
 			fmt.Sprintf("agents.%s: inbound endpoint %q already starts workflow %q; unbind it, or name another endpoint", bound.Agent, bound.Endpoint, bound.Workflow))
 	case errors.As(err, &managed):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentManaged, "Agent managed by an app",

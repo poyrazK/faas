@@ -155,8 +155,9 @@ func TestAgentTriggersFollowRelease(t *testing.T) {
 	f.exec(t, `update deployments set traffic_percent = 100, rollout_state = 'complete' where id = $1`, canary)
 	f.want(t, "canary completes", canary)
 
+	image := f.release(t, "default", "rolling_out", 0, nil, nil)
 	f.exec(t, `update deployments set traffic_percent = 0 where id = $1`, canary)
-	image := f.release(t, "default", "complete", 100, nil, nil)
+	f.exec(t, `update deployments set traffic_percent = 100, rollout_state = 'complete' where id = $1`, image)
 	f.want(t, "image deploy keeps the triggers", image)
 	f.exec(t, `update deployments set traffic_percent = 0 where id = $1`, image)
 	f.release(t, "default", "complete", 100, json.RawMessage(`{}`), nil)
@@ -185,7 +186,7 @@ func TestAgentTriggersNeverStartInPreview(t *testing.T) {
 func TestAgentScheduleAdmission(t *testing.T) {
 	f := newAgentTriggerFixture(t)
 	ctx := t.Context()
-	nightly := json.RawMessage(`[{"name":"nightly","trigger":{"type":"schedule","schedule":"* * * * *"},"steps":[{"name":"a","run":"/a"}]}]`)
+	nightly := json.RawMessage(`[{"name":"nightly","trigger":{"type":"schedule","schedule":"* * * * *"},"steps":[{"name":"a","path":"/a"}]}]`)
 	first := f.release(t, "default", "complete", 50, f.pins(t, "one"), nightly)
 	canary := f.release(t, "default", "rolling_out", 50, f.pins(t, "two"), nightly)
 	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
