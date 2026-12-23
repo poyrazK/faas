@@ -3789,6 +3789,24 @@ const (
 	AnalyticsEventMaxFlags = 32
 	// AnalyticsSubjectMaxBytes bounds an opaque end-user subject.
 	AnalyticsSubjectMaxBytes = 128
+	// AnalyticsIdentitiesPerBatch bounds the identities one event batch
+	// carries (ADR-20261220100138 §1). Identities do not count against the
+	// event quota; the ingest rate limit and the per-user bound below bound
+	// them.
+	AnalyticsIdentitiesPerBatch = 100
+	// AnalyticsAnonymousIDsPerSubject bounds the anonymous identifiers that
+	// link to one user; later ones are refused as limit.
+	AnalyticsAnonymousIDsPerSubject = 100
+	// AnalyticsProfilesPerBatch bounds the profile updates one event batch
+	// carries (ADR-20261220100138 §4); like identities they do not count
+	// against the event quota.
+	AnalyticsProfilesPerBatch = 100
+	// AnalyticsProfilePropertiesMax bounds one profile's string properties;
+	// values follow AnalyticsPropertyValueMaxBytes.
+	AnalyticsProfilePropertiesMax = 10
+	// AnalyticsProfileKeysPerEnvironment bounds distinct profile keys in
+	// one environment; later keys are dropped and counted.
+	AnalyticsProfileKeysPerEnvironment = 50
 	// AnalyticsQueryMaxDays bounds a query's range, inside the plan's
 	// retention.
 	AnalyticsQueryMaxDays = 90
@@ -8066,6 +8084,11 @@ type Limits struct {
 	// AnalyticsCohortMaxMembers bounds one cohort's members (ADR
 	// 20261119102741 §3): Free 0, Hobby 1,000, Pro 10,000, Scale 100,000.
 	AnalyticsCohortMaxMembers int
+	// AnalyticsProfilesMax bounds the user profiles one environment keeps
+	// (ADR-20261220100138 §4): Free 0, Hobby 1,000, Pro 50,000, Scale
+	// 500,000. New profiles over it are dropped and counted. Provisional
+	// until the financial model carries analytics storage.
+	AnalyticsProfilesMax int64
 	// DebugTelemetryRequestsPerMinute (ADR-127) is the per-account
 	// rate cap on the IncrementRequestTelemetry ingest RPC. The
 	// recorder publisher reads this at startup; per-record
@@ -8700,6 +8723,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              0,
 		AnalyticsRetentionDays:          0,
 		AnalyticsCohortMaxMembers:       0,
+		AnalyticsProfilesMax:            0,
 		DebugTelemetryRequestsPerMinute: 0,
 		APIRequestsPerMinute:            600,
 		DebugGuestLogExportsPerMinute:   0,
@@ -9164,6 +9188,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              100_000,
 		AnalyticsRetentionDays:          30,
 		AnalyticsCohortMaxMembers:       1_000,
+		AnalyticsProfilesMax:            1_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 3, UploadsPerMinute: 60, CaptureStorageBytes: 256 << 20},
 		DebugTelemetryRequestsPerMinute: 1000,
 		APIRequestsPerMinute:            1200,
@@ -9596,6 +9621,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              1_000_000,
 		AnalyticsRetentionDays:          90,
 		AnalyticsCohortMaxMembers:       10_000,
+		AnalyticsProfilesMax:            50_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 7, UploadsPerMinute: 180, CaptureStorageBytes: 1 << 30},
 		DebugTelemetryRequestsPerMinute: 10000,
 		APIRequestsPerMinute:            3000,
@@ -10057,6 +10083,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              5_000_000,
 		AnalyticsRetentionDays:          365,
 		AnalyticsCohortMaxMembers:       100_000,
+		AnalyticsProfilesMax:            500_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 14, UploadsPerMinute: 600, CaptureStorageBytes: 4 << 30},
 		DebugTelemetryRequestsPerMinute: 50000,
 		APIRequestsPerMinute:            6000,
@@ -16006,6 +16033,16 @@ func (p Plan) AnalyticsRetentionDays() int {
 		return 0
 	}
 	return l.AnalyticsRetentionDays
+}
+
+// AnalyticsProfilesMax returns the user profiles one environment keeps on
+// the plan (ADR-20261220100138 §4); 0 on unknown plans and Free.
+func (p Plan) AnalyticsProfilesMax() int64 {
+	l, ok := LimitsFor(p)
+	if !ok {
+		return 0
+	}
+	return l.AnalyticsProfilesMax
 }
 
 // AnalyticsCohortMaxMembers returns the plan's cohort member bound (ADR

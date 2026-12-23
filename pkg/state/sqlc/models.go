@@ -2303,10 +2303,32 @@ type AnalyticsIngestKey struct {
 	RevokedAt      pgtype.Timestamptz
 }
 
+type AnalyticsProfileKey struct {
+	EnvironmentID pgtype.UUID
+	Key           string
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AnalyticsPropertyKey struct {
 	EnvironmentID pgtype.UUID
 	Key           string
 	CreatedAt     pgtype.Timestamptz
+}
+
+type AnalyticsSubjectLink struct {
+	EnvironmentID pgtype.UUID
+	AnonymousHash []byte
+	SubjectHash   []byte
+	Source        string
+	LinkedAt      pgtype.Timestamptz
+}
+
+type AnalyticsSubjectProfile struct {
+	EnvironmentID pgtype.UUID
+	SubjectHash   []byte
+	Properties    []byte
+	FirstSeen     pgtype.Timestamptz
+	LastSeen      pgtype.Timestamptz
 }
 
 type ApiConsumer struct {
