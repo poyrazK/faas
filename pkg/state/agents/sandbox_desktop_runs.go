@@ -63,19 +63,19 @@ type SandboxDesktopRun struct {
 	TypedCredentials []SandboxDesktopRunTypedCredential
 	// View and Confirm are a browser run's (ADR-20261223230500 §1), empty
 	// on a desktop.
-	View             string
-	Confirm          string
-	State            string
-	HelpReason       string
-	HelpAskedAt      *time.Time
-	Answer           *string
-	Data             json.RawMessage
-	ErrorCode        string
-	ErrorDetail      string
-	Usage            api.SandboxDesktopRunUsage
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	FinishedAt       *time.Time
+	View        string
+	Confirm     string
+	State       string
+	HelpReason  string
+	HelpAskedAt *time.Time
+	Answer      *string
+	Data        json.RawMessage
+	ErrorCode   string
+	ErrorDetail string
+	Usage       api.SandboxDesktopRunUsage
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	FinishedAt  *time.Time
 }
 
 // SandboxDesktopRunResult is one tool call's result in a step (§4, §7): the

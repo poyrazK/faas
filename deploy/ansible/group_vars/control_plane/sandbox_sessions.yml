@@ -67,6 +67,17 @@ faas_sandbox_browser_request_rules: true
 # vmmd, agentd and meterd run a release that carries it (an older meterd
 # would send the request as a CAPTCHA), and the live view is on.
 faas_sandbox_browser_help: false
+# ADR-20261223230500 §9: hosted runs on browser sessions, in two steps.
+# faas_sandbox_browser_run_workers has agentd run the runs' tool calls
+# (FAAS_AGENTD_SANDBOX_BROWSER_RUNS); the model turns are the desktop runs'
+# worker in outboundd. faas_sandbox_browser_runs then opens the routes on
+# apid (FAAS_SANDBOX_BROWSER_RUNS). Both render on only with
+# faas_sandbox_browser_help (a run asks a person). Off until every agentd,
+# outboundd and vmmd runs a release that carries browser runs and the agent
+# base image with help_status is staged
+# (docs/runbooks/SandboxSessionsSwitchOn.md, "Browser runs").
+faas_sandbox_browser_run_workers: false
+faas_sandbox_browser_runs: false
 # ADR-20261208174206: brokered credentials (inline values) on sessions. The
 # guest holds placeholders; agentproxyd on the node swaps in the value only on
 # TLS requests to the credential's hosts. apid seals to the fleet recipient

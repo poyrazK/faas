@@ -1,0 +1,121 @@
+// adr: 20261223230500 §2, §3 — a browser run's text view: strict function
+// tools on both providers, no computer tool, and pages as text.
+package desktoprun_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/desktoprun"
+)
+
+func TestBrowserTextRequest(t *testing.T) {
+	in := desktoprun.Input{Model: "m", Goal: "find the price", View: api.SandboxBrowserRunViewText, Confirm: api.SandboxBrowserRunConfirmAsk}
+	for name, build := range map[string]func(desktoprun.Input) ([]byte, error){"anthropic": desktoprun.Request, "openai": desktoprun.OpenAIRequest} {
+		body, err := build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req struct {
+			System       string `json:"system"`
+			Instructions string `json:"instructions"`
+			Tools        []struct {
+				Type, Name  string
+				Strict      bool
+				InputSchema json.RawMessage `json:"input_schema"`
+				Parameters  json.RawMessage `json:"parameters"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatal(err)
+		}
+		prompt := req.System + req.Instructions
+		if !strings.Contains(prompt, "web browser") || !strings.Contains(prompt, "request_help with confirmation") || strings.Contains(prompt, "find the price") {
+			t.Errorf("%s prompt = %s", name, prompt)
+		}
+		if len(req.Tools) != 17 {
+			t.Fatalf("%s has %d tools", name, len(req.Tools))
+		}
+		for _, tool := range req.Tools {
+			var schema struct {
+				Required             []string
+				AdditionalProperties *bool
+				Properties           map[string]json.RawMessage
+			}
+			raw := tool.InputSchema
+			if len(raw) == 0 {
+				raw = tool.Parameters
+			}
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				t.Fatal(err)
+			}
+			if tool.Name == "" || !tool.Strict || tool.Type != map[string]string{"anthropic": "", "openai": "function"}[name] ||
+				len(schema.Required) != len(schema.Properties) || schema.AdditionalProperties == nil || *schema.AdditionalProperties {
+				t.Errorf("%s tool %s is not strict: %s", name, tool.Name, raw)
+			}
+		}
+	}
+	in.Confirm = api.SandboxBrowserRunConfirmNever
+	body, _ := desktoprun.Request(in)
+	if strings.Contains(string(body), "request_help with confirmation") || !strings.Contains(string(body), "request_help with payment") {
+		t.Errorf("confirm never still asks, or lets card entry go ahead: %s", body)
+	}
+}
+
+func TestBrowserAction(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, refusal string
+		check                func(c desktoprun.BrowserCall) bool
+	}{
+		{name: "navigate", input: `{"url":"https://a.example"}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Kind == "navigate" && c.URL == "https://a.example"
+		}},
+		{name: "type", input: `{"ref":3,"text":"x","submit":true}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Kind == "type" && c.Ref == 3 && c.Text == "x" && c.Submit
+		}},
+		{name: "check", input: `{"ref":3,"checked":false}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Checked != nil && !*c.Checked
+		}},
+		{name: "screenshot", input: `{}`, check: func(c desktoprun.BrowserCall) bool { return c.Kind == "snapshot" && c.Screenshot }},
+		{name: "wait_for_text", input: `{"text":"Done"}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Kind == "wait" && c.WaitFor == "text" && c.Text == "Done"
+		}},
+		{name: "wait", input: `{"seconds":900}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Kind == "wait" && c.WaitFor == "ms" && c.WaitMS == 20_000
+		}},
+		{name: "snapshot", input: `{"max_chars":9999999}`, check: func(c desktoprun.BrowserCall) bool { return c.MaxChars == api.SandboxBrowseMaxChars }},
+		{name: "evaluate", input: `{}`, refusal: "no tool named"},
+		{name: "request_help", input: `{"reason":"captcha"}`, refusal: "no tool named"},
+		{name: "click", input: `{"ref":"three"}`, refusal: "not what the tool takes"},
+	} {
+		c, refusal := desktoprun.BrowserAction(tc.name, json.RawMessage(tc.input))
+		if tc.refusal != "" {
+			if !strings.Contains(refusal, tc.refusal) {
+				t.Errorf("%s %s: refusal %q", tc.name, tc.input, refusal)
+			}
+			continue
+		}
+		if refusal != "" || !tc.check(c) {
+			t.Errorf("%s %s = %+v, %q", tc.name, tc.input, c, refusal)
+		}
+	}
+}
+
+func TestBrowserPage(t *testing.T) {
+	got := desktoprun.BrowserPage([]byte(`{"url":"https://a.example/","title":"Shop","status":404,"wait_met":false,"truncated":true,
+		"elements":[{"ref":1,"role":"button","name":"Buy"}],"tabs":[{"tab":1}],"text":"Price\u0000 $5","challenge":null}`))
+	for _, want := range []string{"URL: https://a.example/", "Title: Shop", "HTTP status: 404", "before its condition", `{"ref":1,"role":"button","name":"Buy"}`,
+		"Price $5", "the text is cut"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("page lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Tabs:") || strings.Contains(got, "CAPTCHA") || strings.ContainsRune(got, 0) {
+		t.Errorf("page:\n%s", got)
+	}
+	if got := desktoprun.BrowserPage([]byte("not a page\n")); got != "not a page" {
+		t.Errorf("other output = %q", got)
+	}
+}

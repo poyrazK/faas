@@ -177,6 +177,54 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	}
 }
 
+// adr: 20261223230500 §1, §4, §8 — a browser session's run keeps its view
+// and its rule for risky steps, may wait for a payment, and its
+// browser_help_status polls count against no action cap.
+func TestSandboxBrowserRunStorage(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: "codex", RAMMB: 1024, NetworkMode: "web", Browser: true})
+	req := api.SandboxDesktopRunRequest{Goal: "find the price", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
+		Model: "claude-sonnet-5-5", MaxSteps: 5, View: api.SandboxBrowserRunViewText, Confirm: api.SandboxBrowserRunConfirmNever}
+	id, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, nil, 20, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.GetSandboxDesktopRun(ctx, account, sb.ID, id)
+	if err != nil || run.View != req.View || run.Confirm != req.Confirm {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+	if err != nil || !found || c.View != req.View || c.Confirm != req.Confirm {
+		t.Fatalf("claim = %+v, %v, %v", c, found, err)
+	}
+	content := json.RawMessage(`[{"type":"tool_use","id":"t1","name":"request_help","input":{"reason":"payment"}}]`)
+	if ok, err := s.RecordSandboxDesktopRunTurn(ctx, c, agents.SandboxDesktopRunTurn{Content: content}); err != nil || !ok {
+		t.Fatalf("turn = %v, %v", ok, err)
+	}
+	acting, err := s.SandboxDesktopRunsToAct(ctx, []string{sb.ID})
+	if err != nil || len(acting) != 1 {
+		t.Fatalf("to act = %+v, %v", acting, err)
+	}
+	if ok, err := s.WaitSandboxDesktopRun(ctx, acting[0], api.SandboxHelpReasonPayment); err != nil || !ok {
+		t.Fatalf("wait for a payment = %v, %v", ok, err)
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "snapshot", agents.SandboxActionArgs{}, "a1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "snapshot", agents.SandboxActionArgs{}, "a2", 1); !errors.Is(err, agents.ErrSandboxActionsFull) {
+		t.Fatalf("a full session = %v", err)
+	}
+	for _, key := range []string{"s1", "s2"} {
+		if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, api.SandboxBrowserActionHelpStatus, agents.SandboxActionArgs{}, key, 1); err != nil {
+			t.Fatalf("a help poll at the cap = %v", err)
+		}
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "snapshot", agents.SandboxActionArgs{}, "a3", 2); err != nil {
+		t.Fatalf("help polls took action slots: %v", err)
+	}
+}
+
 // adr: 20261215080439 amendment 4 — an account's active runs stop at its
 // plan's SandboxDesktopRunsActiveMax across its desktops, also when creates
 // race for the last slot, and a finished run gives its slot back.
