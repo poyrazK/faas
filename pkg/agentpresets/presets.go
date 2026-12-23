@@ -37,6 +37,11 @@ type Preset struct {
 	Binary string `json:"binary"`
 	// Run is the default command; exactly one entry is PromptPlaceholder.
 	Run []string `json:"run"`
+	// Continue is the command that resumes the harness's latest session
+	// with a new prompt, and SessionPaths the files under its home that
+	// hold that session (ADR-20261223080000). Both or neither.
+	Continue     []string `json:"continue,omitempty"`
+	SessionPaths []string `json:"session_paths,omitempty"`
 	// Models maps a model provider to the base-URL variable the harness
 	// reads; the run's environment points it at the relay.
 	Models map[string]string `json:"models"`
@@ -90,7 +95,7 @@ func Names() []string {
 func Image() string { return catalog.Image }
 
 func (p Preset) clone() Preset {
-	p.Run = slices.Clone(p.Run)
+	p.Run, p.Continue, p.SessionPaths = slices.Clone(p.Run), slices.Clone(p.Continue), slices.Clone(p.SessionPaths)
 	p.Models = cloneMap(p.Models)
 	p.Env = cloneMap(p.Env)
 	return p
@@ -128,6 +133,10 @@ func (p Preset) check() error {
 		return fmt.Errorf("agentpresets: preset %q must run its /usr/local/bin binary by name", p.Name)
 	case count(p.Run, PromptPlaceholder) != 1:
 		return fmt.Errorf("agentpresets: preset %q needs exactly one %s in its command", p.Name, PromptPlaceholder)
+	case len(p.Continue) > 0 && (p.Continue[0] != p.Run[0] || count(p.Continue, PromptPlaceholder) != 1):
+		return fmt.Errorf("agentpresets: preset %q must continue with its own binary and exactly one %s", p.Name, PromptPlaceholder)
+	case (len(p.Continue) > 0) != (len(p.SessionPaths) > 0):
+		return fmt.Errorf("agentpresets: preset %q needs both continue and session_paths, or neither", p.Name)
 	case len(p.Models) == 0:
 		return fmt.Errorf("agentpresets: preset %q names no model provider", p.Name)
 	case p.DefaultRAMMB < 512 || p.DefaultRAMMB%512 != 0:

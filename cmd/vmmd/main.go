@@ -1112,6 +1112,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithFreePageReporting(freePageReporting).
 		// The squeeze inflates the free-page-reporting balloon.
 		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
+		WithSandboxCoreScheduling(cfg.SandboxCoreScheduling).
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithSandboxCaptureDeltas(cfg.SandboxCaptureDeltas).

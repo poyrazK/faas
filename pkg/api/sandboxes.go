@@ -253,6 +253,10 @@ const (
 	// changed since they last agreed (ADR-20261218140941); the problem's
 	// sync_conflicts lists them and nothing was changed.
 	CodeSandboxSyncConflict = "sandbox_sync_conflict"
+	// CodeSandboxSyncBulkDelete: a workspace sync would delete more of one
+	// side's files than it does unasked, so the CLI stopped it before
+	// changing anything; --allow-deletes makes the deletes.
+	CodeSandboxSyncBulkDelete = "sandbox_sync_bulk_delete"
 	// CodeSandboxSyncMissingChunks: a chunked sync named chunks the sandbox
 	// does not hold (dropped from its store, or a file they were in
 	// changed); send them again and retry.

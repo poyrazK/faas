@@ -352,6 +352,7 @@ func TestNodeJoinPrestagesRuntimeBasesBeforeDrain(t *testing.T) {
 		"FAAS_IMAGED_PRESTAGE_ONLY=1",
 		"FAAS_GUEST_INIT=/opt/faas/prestage/",
 		"FAAS_FUNCTION_RUNNER_NODE24=/opt/faas/prestage/",
+		"FAAS_EXECUTION_PYTHON_DATA_V1_BASE_REF={{ faas_code_runs_python_data_image }}",
 		"LoadCredential=faas_fleet_age_identity",
 	} {
 		if !strings.Contains(block, token) {

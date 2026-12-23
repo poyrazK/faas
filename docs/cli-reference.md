@@ -73,6 +73,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`audit`](#audit) | Search your account&#39;s audit log |
 | [`alert`](#alert) | Manage alert rules, channels, incidents, SLOs and checks |
 | [`mcp`](#mcp) | Connect agents, host MCP servers, or call MCP tools |
+| [`agent`](#agent) | Configure hosted MCP, answer agent questions and manage missions |
 | [`account`](#account) | Manage your account, MFA and data exports |
 | [`org`](#org) | Manage orgs, members and invitations |
 | [`key`](#key) | Manage your account&#39;s API keys |
@@ -5133,6 +5134,1757 @@ gregale sandbox run -u nobody -w /data --env-file .env alpine env
 printf '%s' "$TOKEN" | gregale sandbox run --registry-username ci --registry-password-stdin ghcr.io/acme/tool:1.4 --version
 gregale sandbox run --docker-config ~/.docker ghcr.io/acme/tool:1.4 --version
 ```
+
+### sandbox template
+
+Build sandbox templates from an E2B-style Dockerfile directory
+
+#### sandbox template publish
+
+Build a template from e2b.toml and e2b.Dockerfile
+
+`gregale sandbox template publish [--name <NAME>] [--dockerfile <FILE>] [--start-cmd <CMD>] [--ready-cmd <CMD>] [--ready-timeout <S>] [--no-wait] [--wait-timeout <D>] [<dir>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | template name (default: e2b.toml template_name, else the directory name) |  |
+| `--dockerfile <FILE>` | Dockerfile inside the directory (default: e2b.toml dockerfile, else e2b.Dockerfile, else Dockerfile) |  |
+| `--start-cmd <CMD>` | command a session runs in the background at boot (default: e2b.toml start_cmd) |  |
+| `--ready-cmd <CMD>` | command polled until it exits 0 before a session is ready (default: e2b.toml ready_cmd) |  |
+| `--ready-timeout <S>` | seconds the ready command may take (default 60) |  |
+| `--no-wait` | queue the build and return |  |
+| `--wait-timeout <D>` | maximum time to wait for the build |  |
+
+Examples:
+
+```sh
+gregale sandbox template publish ./my-template
+```
+
+#### sandbox template list
+
+List sandbox templates
+
+`gregale sandbox template list`
+
+#### sandbox template get
+
+Show one template and its newest build
+
+`gregale sandbox template get <name>`
+
+#### sandbox template delete
+
+Delete a template; running sessions keep their copy
+
+`gregale sandbox template delete <name>`
+
+### sandbox session
+
+Open, attach to, list and manage sandbox sessions
+
+#### sandbox session repo
+
+Import source from a connected GitHub repo into a ready sandbox
+
+`gregale sandbox session repo <import>`
+
+##### sandbox session repo import
+
+Import source from a connected GitHub repo into a ready sandbox
+
+`gregale sandbox session repo import [--ref <REF>] [--install-id <ID>] [--idempotency-key <KEY>] <id> <owner/repo>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--ref <REF>` | GitHub branch, tag or commit (default: the default branch) |  |
+| `--install-id <ID>` | GitHub App installation to use |  |
+| `--idempotency-key <KEY>` | Reuse this key when retrying the same checkout |  |
+
+Prints the resolved commit SHA and the new workspace directory. The imported archive contains source files without Git object history.
+
+#### sandbox session network
+
+Change a running session&#39;s domain rules and brokered credentials
+
+`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
+| `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
+| `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
+| `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--clear-credentials` | remove every brokered credential |  |
+
+Examples:
+
+```sh
+gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org
+gregale sandbox session network update $SANDBOX_ID --clear-credentials
+```
+
+A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account&#39;s policy still bounds every rule.
+
+##### sandbox session network update
+
+Change a running session&#39;s domain rules and brokered credentials
+
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
+| `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
+| `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
+| `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--clear-credentials` | remove every brokered credential |  |
+
+Examples:
+
+```sh
+gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org
+gregale sandbox session network update $SANDBOX_ID --clear-credentials
+```
+
+A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account&#39;s policy still bounds every rule.
+
+#### sandbox session stack
+
+Coordinate named services and startup dependencies
+
+`gregale sandbox session stack <start|stop|status|wait|retry>`
+
+##### sandbox session stack start
+
+Submit the session&#39;s stack and start eligible services
+
+`gregale sandbox session stack start [--file <PATH>] [--wait] [--timeout <DURATION>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | YAML or JSON stack definition |  |
+| `--wait` | Wait for startup |  |
+| `--timeout <DURATION>` | Wait 1ms to 60s (default 60s) |  |
+
+Examples:
+
+```sh
+gregale sandbox session stack start $SANDBOX_ID --file stack.yaml
+```
+
+Startup continues inside the guest. Use stack status to see pending and blocked services.
+
+##### sandbox session stack stop
+
+Stop and remove stack services in reverse dependency order
+
+`gregale sandbox session stack stop <id>`
+
+##### sandbox session stack status
+
+Show service states and unmet dependencies
+
+`gregale sandbox session stack status <id>`
+
+##### sandbox session stack wait
+
+Wait for stack startup and return nonzero on failure, stop or timeout
+
+`gregale sandbox session stack wait [--timeout <DURATION>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--timeout <DURATION>` | Wait 1ms to 60s (default 60s) |  |
+
+##### sandbox session stack retry
+
+Retry failed services and resume blocked dependents
+
+`gregale sandbox session stack retry [--service <NAME>] [--failed] [--idempotency-key <KEY>] [--wait] [--timeout <DURATION>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--service <NAME>` | Select one branch |  |
+| `--failed` | Retry all failed and blocked members |  |
+| `--idempotency-key <KEY>` | Replay the same recovery attempt |  |
+| `--wait` | Wait for stack startup |  |
+| `--timeout <DURATION>` | Wait 1ms to 60s (default 60s) |  |
+
+Examples:
+
+```sh
+gregale sandbox session stack retry $SANDBOX_ID --service api --wait
+```
+
+#### sandbox session workspace
+
+Manage the sandbox workspace
+
+`gregale sandbox session workspace <capture|plan|apply|undo>`
+
+##### sandbox session workspace capture
+
+Capture workspace hashes and optionally retain text for undo
+
+`gregale sandbox session workspace capture [--path <DIR>] [--exclude-dir <NAME>] [--retain-text] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | Workspace directory to capture (default workspace root) |  |
+| `--exclude-dir <NAME>` | Directory name to skip at every depth (repeatable) |  |
+| `--retain-text` | Keep up to 1 MiB of small text files in guest memory |  |
+
+Examples:
+
+```sh
+gregale sandbox session workspace capture $SANDBOX_ID --path src --retain-text
+```
+
+Replacing a baseline invalidates its undo receipts. Retained text may include secrets.
+
+##### sandbox session workspace plan
+
+Preview workspace changes and save file preconditions for a later apply
+
+`gregale sandbox session workspace plan [--file <PATH>] [--out <PATH>] [--require-undo] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | YAML or JSON document with changes or edits |  |
+| `--out <PATH>` | New private JSON file for the plan (optional with --json) |  |
+| `--require-undo` | Bind the plan to the current retained baseline |  |
+
+Examples:
+
+```sh
+gregale sandbox session workspace plan $SANDBOX_ID --file changes.yaml --out plan.json
+```
+
+Plans expire after ten minutes. Review the preview and reuse the same file with workspace apply --plan.
+
+##### sandbox session workspace apply
+
+Create, edit, rename or delete text files across up to 32 paths
+
+`gregale sandbox session workspace apply [--file <PATH>] [--plan <PATH>] [--dry-run] [--require-undo] [--rollback-on-failure] [--idempotency-key <KEY>] [--wait-services] [--timeout <DURATION>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | YAML or JSON document with changes or edits |  |
+| `--plan <PATH>` | Apply the same reviewed edits with the saved plan&#39;s hashes |  |
+| `--dry-run` | Preview unified diffs and before_sha256 values without writing |  |
+| `--require-undo` | Require the current baseline to retain every original file |  |
+| `--rollback-on-failure` | With --wait-services, restore retained files after a confirmed startup failure and check recovery once |  |
+| `--idempotency-key <KEY>` | Replay the same write after an interrupted request |  |
+| `--wait-services` | Wait for matching service restarts and exit nonzero on failure or timeout |  |
+| `--timeout <DURATION>` | Total service wait with --wait-services (1ms to 60s, default 30s) |  |
+
+Examples:
+
+```sh
+gregale sandbox session workspace apply $SANDBOX_ID --file changes.yaml --dry-run
+gregale sandbox session workspace apply $SANDBOX_ID --file changes.yaml --plan plan.json --wait-services --timeout 30s --json > receipt.json
+```
+
+Pass --plan or supply expected_sha256 for each existing source. Create and rename destinations must be absent. A planned write automatically uses the plan ID for retries. Rejected batches and rollback return a nonzero exit status.
+
+For --rollback-on-failure, capture a retained baseline first and use --require-undo when planning. A wait timeout alone leaves files applied.
+
+##### sandbox session workspace undo
+
+Reverse a workspace apply using its receipt and retained baseline
+
+`gregale sandbox session workspace undo [--receipt <PATH>] [--dry-run] [--idempotency-key <KEY>] [--wait-services] [--timeout <DURATION>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | Complete JSON receipt from workspace apply |  |
+| `--dry-run` | Preview reverse diffs without writing |  |
+| `--idempotency-key <KEY>` | Replay the same undo after an interrupted request |  |
+| `--wait-services` | Wait for matching service restarts and exit nonzero on failure or timeout |  |
+| `--timeout <DURATION>` | Total service wait with --wait-services (1ms to 60s, default 30s) |  |
+
+Examples:
+
+```sh
+gregale sandbox session workspace undo $SANDBOX_ID --receipt receipt.json --dry-run
+gregale sandbox session workspace undo $SANDBOX_ID --receipt receipt.json --idempotency-key undo-1
+```
+
+A changed file blocks the batch. Check per-file results if rollback is partial.
+
+#### sandbox session create
+
+Queue one or more identical sessions as one all-or-nothing batch
+
+`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--count <N>` | sessions to start, within the plan&#39;s SandboxBatchCreateMax |  |
+| `--preset <P>` | the harness preset (default codex) |  |
+| `--template <T>` | start from this sandbox template&#39;s newest build |  |
+| `--kind <KIND>` | ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
+| `--ram-mb <N>` | VM memory in MB, within the plan |  |
+| `--checkpoint <NAME>` | start from this checkpoint&#39;s memory and disk; it fixes the session&#39;s shape |  |
+| `--volume <SPEC>` | attach a named volume NAME:/path[:rw\|:ro[@VERSION]] (repeatable) |  |
+| `--label <K=V>` | label K=V (repeatable) |  |
+| `--network <MODE>` | egress: none, registries (default) or web | one of `none` · `registries` · `web` |
+| `--egress-proxy <NAME>` | a web session leaves through this egress proxy (see sandbox browser proxies) |  |
+| `--browser` | boot the sandbox browser in the session |  |
+| `--record` | record the browser session |  |
+| `--max-actions <N>` | the most browser actions the session runs (default: the plan&#39;s) |  |
+| `--lifetime <DURATION>` | end the session after this long (default: the plan&#39;s longest) |  |
+| `--profile <NAME>` | start the browser with this saved browser profile |  |
+| `--profile-org <ORG>` | the organization that owns --profile |  |
+| `--profile-mode <MODE>` | read_write (default) or read_only | one of `read_write` · `read_only` |
+| `--locale <TAG>` | the browser&#39;s or desktop&#39;s language, such as de-DE |  |
+| `--timezone <ZONE>` | the browser&#39;s or desktop&#39;s IANA timezone, such as Europe/Berlin |  |
+| `--geolocation <LAT,LONG>` | the browser&#39;s location: LAT,LONG[,ACCURACY_METRES] |  |
+| `--device <NAME>` | the browser renders as this device (see sandbox browser devices list) |  |
+| `--viewport <WxH[@SCALE]>` | the browser&#39;s viewport, in place of --device |  |
+| `--mobile` | with --viewport: a mobile layout with touch |  |
+| `--user-agent <UA>` | the browser&#39;s user agent, over the device&#39;s; {chrome} is its version |  |
+| `--cli-app` | grant the guest CLI read-only access to this personal app |  |
+| `--capture-bodies` | the browser also keeps response and request bodies in its network capture |  |
+| `--allow-payment-frames` | let agents type into payment providers&#39; frames (Stripe, Adyen, PayPal...); without it they only read them |  |
+| `--dialogs <POLICY>` | how the browser answers pages&#39; JavaScript dialogs (default: OK alerts, cancel questions) | one of `accept` · `dismiss` · `leave` |
+| `--request-rules <FILE>` | the browser&#39;s request rules from its first page: a JSON file (see sandbox browser rules) |  |
+| `--block <TYPES>` | the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font) |  |
+| `--docker` | start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset) |  |
+| `--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>` | with --docker: docker pull with the project&#39;s stored registry credentials, brokered: the guest sees placeholders |  |
+| `--storage-state <FILE>` | load these logins (a Playwright storageState file) into the browser once it runs |  |
+| `--credential <ENV=GROUP/KEY@HOSTS>` | broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS |  |
+| `--credential-value <ENV@HOSTS>` | broker the local variable ENV&#39;s value the same way; it never goes in argv |  |
+| `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a desktop&#39;s typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed&#39;s current code |  |
+| `--type-credential-value <NAME=ENV@SITES[:totp]>` | a desktop&#39;s typed credential from the local variable ENV, the same way |  |
+| `--idempotency-key <KEY>` | a key of your own; run again with the same key after a timeout and it returns the first run&#39;s sessions instead of starting more (24 h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session create --count 20 --label eval=run-7
+gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com
+OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com
+gregale sandbox session create --docker
+gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405
+gregale sandbox session create --network web --browser --device iphone-15
+gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile
+gregale sandbox session create --network web --egress-proxy office
+gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m
+```
+
+#### sandbox session open
+
+Start a web-enabled sandbox and launch Claude Code in this terminal
+
+`gregale sandbox session open [--preset <PRESET>] [--repo <OWNER/NAME>] [--github] [--install-id <ID>] [--session <ID>] [--ref <REF>] [--lifetime <DURATION>] [--no-browser]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--preset <PRESET>` | interactive harness (default claude-code) | one of `claude-code` |
+| `--repo <OWNER/NAME>` | prepare a GitHub repository in the workspace |  |
+| `--github` | use the connected GitHub App for --repo |  |
+| `--install-id <ID>` | GitHub App installation for --github |  |
+| `--session <ID>` | open a terminal in an existing Claude Code sandbox |  |
+| `--ref <REF>` | branch, tag or commit to check out with --repo |  |
+| `--lifetime <DURATION>` | end the sandbox after this long (default 25m, subject to your plan) |  |
+| `--no-browser` | accepted for compatibility. Open sign-in links manually |  |
+
+Examples:
+
+```sh
+gregale sandbox session open
+gregale sandbox session open --repo octocat/Hello-World --ref master
+gregale sandbox session open --github --repo acme/service --ref main
+```
+
+Open the sign-in link shown by Claude and paste the code directly into the terminal if prompted.
+
+Ctrl+] detaches. The command prints the expiry, how to reattach, and how to end the sandbox.
+
+#### sandbox session exec
+
+Run a command in a sandbox and return its exit status
+
+`gregale sandbox session exec [--workdir <PATH>] [--background] [--idempotency-key <KEY>] [--timeout <DURATION>] [--max-output-bytes <N>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] <id> -- <program> [args...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--workdir <PATH>` | working directory inside /workspace |  |
+| `--background` | return the handle immediately for use with logs |  |
+| `--idempotency-key <KEY>` | reuse the original handle when retrying the same background start |  |
+| `--timeout <DURATION>` | command timeout (30s by default in foreground, plan limit in background) |  |
+| `--max-output-bytes <N>` | foreground output limit in bytes (1024 to 98304, default 32768) |  |
+| `--cpu-millicores <N>` | CPU quota for the command and its children (1000 per CPU) |  |
+| `--memory-mb <N>` | memory ceiling in MiB |  |
+| `--pids <N>` | maximum tasks including threads |  |
+
+Examples:
+
+```sh
+gregale sandbox session exec $SANDBOX_ID --workdir /workspace/project -- npm test
+gregale sandbox session exec $SANDBOX_ID --background --idempotency-key start-dev-server -- npm run dev
+```
+
+Pass program arguments after -- so the CLI forwards them as written. Foreground commands can run for up to 60s.
+
+With resource limits, remaining children stop when the command exits.
+
+#### sandbox session logs
+
+Read a sandbox command&#39;s output or follow it through exit
+
+`gregale sandbox session logs [--follow] [--stdout-offset <N>] [--stderr-offset <N>] <id> <handle>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--follow` | stream new output until the command exits, then return its exit status |  |
+| `--stdout-offset <N>` | start reading stdout at this byte |  |
+| `--stderr-offset <N>` | start reading stderr at this byte |  |
+
+Examples:
+
+```sh
+gregale sandbox session logs $SANDBOX_ID $HANDLE --follow
+```
+
+By default logs reads one page. JSON output includes the next offset for each stream. With --follow, JSON is newline-delimited. Ctrl+C stops following and leaves the background command running.
+
+#### sandbox session service
+
+Manage named background services in a sandbox
+
+`gregale sandbox session service <start|list|status|stop|restart|rm>`
+
+##### sandbox session service start
+
+Define a service and start it with optional automatic restarts
+
+`gregale sandbox session service start [--workdir <PATH>] [--timeout <DURATION>] [--cpu-millicores <N>] [--memory-mb <N>] [--pids <N>] [--port <N>] [--path <PATH>] [--expected-status <N>] [--ready-timeout <DURATION>] [--health] [--health-interval <DURATION>] [--health-timeout <DURATION>] [--health-failures <N>] [--restart <MODE>] [--restart-on-edit <PATH>] [--max-restarts <N>] [--restart-window <DURATION>] [--restart-backoff <DURATION>] [--restart-max-backoff <DURATION>] [--restart-on-oom] [--restart-on-unhealthy] <id> <name> -- <program> [args...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--workdir <PATH>` | working directory in the sandbox |  |
+| `--timeout <DURATION>` | command lifetime, default the plan limit |  |
+| `--cpu-millicores <N>` | CPU quota for the service and its children (1000 per CPU) |  |
+| `--memory-mb <N>` | memory ceiling in MiB |  |
+| `--pids <N>` | maximum tasks including threads |  |
+| `--port <N>` | wait for this loopback TCP port |  |
+| `--path <PATH>` | check this HTTP path on the port |  |
+| `--expected-status <N>` | expected HTTP status, default 200 |  |
+| `--ready-timeout <DURATION>` | startup wait, up to 60s |  |
+| `--health` | keep checking the readiness target after startup |  |
+| `--health-interval <DURATION>` | enable checks with this delay (5s to 5m, default 30s) |  |
+| `--health-timeout <DURATION>` | enable checks with this timeout (100ms to 10s, default 3s) |  |
+| `--health-failures <N>` | enable checks and mark unhealthy after N consecutive failures (1 to 10, default 3) |  |
+| `--restart <MODE>` | never, on_edit, on_failure or always (defaults to on_edit with edit paths, otherwise never) |  |
+| `--restart-on-edit <PATH>` | restart after successful workspace apply or undo under this relative path (repeatable, up to 8) |  |
+| `--max-restarts <N>` | automatic starts per rolling window (1 to 10, default 3) |  |
+| `--restart-window <DURATION>` | rolling window (10s to 1h, default 1m) |  |
+| `--restart-backoff <DURATION>` | first restart delay (250ms to 1m, default 1s) |  |
+| `--restart-max-backoff <DURATION>` | maximum restart delay (up to 5m, default 30s or first delay if higher) |  |
+| `--restart-on-oom` | allow automatic restart after a confirmed OOM kill |  |
+| `--restart-on-unhealthy` | restart unhealthy services within the budget, requires health checks and --restart on_failure or always |  |
+
+Examples:
+
+```sh
+gregale sandbox session service start $SANDBOX_ID api --restart-on-edit backend/src --restart-on-edit backend/config --port 3000 --path /health -- python -m myapi
+gregale sandbox session service start $SANDBOX_ID api --restart on_failure --port 3000 --path /health --health --restart-on-unhealthy -- npm run dev
+```
+
+A repeated start returns the existing service. Use restart for a new run or rm to forget its definition.
+
+With resource limits, remaining children stop when the service command exits.
+
+##### sandbox session service list
+
+List the session&#39;s services
+
+`gregale sandbox session service list <id>`
+
+##### sandbox session service status
+
+Read a service&#39;s state and command handle
+
+`gregale sandbox session service status <id> <name>`
+
+##### sandbox session service stop
+
+Stop a service and retain its definition
+
+`gregale sandbox session service stop <id> <name>`
+
+##### sandbox session service restart
+
+Restart a service with a new command handle
+
+`gregale sandbox session service restart <id> <name>`
+
+##### sandbox session service rm
+
+Stop a service and forget its definition
+
+`gregale sandbox session service rm <id> <name>`
+
+#### sandbox session events
+
+Read background command and service events
+
+`gregale sandbox session events [--after <N>] [--service <NAME>] [--handle <HANDLE>] [--type <TYPE>] [--limit <N>] [--wait <DURATION>] [--follow] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <N>` | resume after this sequence number |  |
+| `--service <NAME>` | only this named service |  |
+| `--handle <HANDLE>` | only this command handle |  |
+| `--type <TYPE>` | only this event type, e.g. service.unhealthy |  |
+| `--limit <N>` | page size, 1 to 64 (default 64) |  |
+| `--wait <DURATION>` | wait up to 30s for a matching event |  |
+| `--follow` | keep reading until interrupted |  |
+
+Examples:
+
+```sh
+gregale sandbox session events $SANDBOX_ID --service api --follow
+```
+
+The guest retains the newest 256 events. Resume with --after using next_after from the JSON page. With --follow, JSON is one page per line.
+
+#### sandbox session doctor
+
+Diagnose a sandbox&#39;s state, egress, and provider reachability
+
+`gregale sandbox session doctor [--probe <PROVIDER>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--probe <PROVIDER>` | test Anthropic HTTPS reachability from the guest | one of `anthropic` |
+
+Examples:
+
+```sh
+gregale sandbox session doctor $SANDBOX_ID --probe anthropic --json
+```
+
+By default doctor reads the session and its egress policy. Exit status is zero when the session is ready and any requested probe can reach the provider.
+
+#### sandbox session attach
+
+Reconnect to a running sandbox terminal
+
+`gregale sandbox session attach <id> <terminal>`
+
+Use the session ID and terminal handle printed by open. Ctrl+] detaches without closing the sandbox.
+
+#### sandbox session import
+
+Upload a local directory into a new sandbox workspace directory
+
+`gregale sandbox session import --to <PATH> <id> <local-directory>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <PATH>` | new directory inside the sandbox workspace | required |
+
+Examples:
+
+```sh
+gregale sandbox session import $SANDBOX_ID ./fixtures --to /workspace/fixtures
+```
+
+#### sandbox session export
+
+Download a file or directory from a sandbox workspace
+
+`gregale sandbox session export --out <PATH> [--directory] <id> <path>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <PATH>` | create a new local path here | required |
+| `--directory` | export a directory and its contents |  |
+
+Examples:
+
+```sh
+gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory
+```
+
+#### sandbox session list
+
+List sandbox sessions, newest first
+
+`gregale sandbox session list [--paused] [--state <STATE>] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--paused` | only paused persistent sessions |  |
+| `--state <STATE>` | only sessions in this state |  |
+| `--limit <N>` | sessions per page (default 50) |  |
+
+Examples:
+
+```sh
+gregale sandbox session list --paused
+```
+
+#### sandbox session get
+
+Show one session
+
+`gregale sandbox session get <id>`
+
+#### sandbox session usage
+
+Show a session&#39;s measured running, paused and memory use and cost
+
+`gregale sandbox session usage <id>`
+
+Examples:
+
+```sh
+gregale sandbox session usage $SANDBOX_ID --json
+```
+
+Running time draws on your plan&#39;s included GB-hours first, then costs the GB-hour overage rate. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes.
+
+#### sandbox session stats
+
+Show session resource usage or the status and usage of one background command
+
+`gregale sandbox session stats [--watch] [--live] <id> [handle]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--watch` | refresh session stats every sampling interval until interrupted |  |
+| `--live` | sample the running command&#39;s process group once (requires a handle) |  |
+
+Examples:
+
+```sh
+gregale sandbox session stats $SANDBOX_ID --watch
+gregale sandbox session stats $SANDBOX_ID $HANDLE --live --json
+```
+
+The node samples a running session every 5 seconds and keeps the last hour. Reading session stats never resumes a paused session or keeps one from idling out.
+
+With a handle, a running command returns status only unless you pass --live. Completed commands report final usage and termination reason.
+
+#### sandbox session pause
+
+Pause a persistent session, keeping its memory and /workspace
+
+`gregale sandbox session pause [--no-wait] [--wait-timeout <D>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--no-wait` | ask and return without waiting |  |
+| `--wait-timeout <D>` | maximum time to wait |  |
+
+#### sandbox session resume
+
+Resume a paused session
+
+`gregale sandbox session resume [--accept-older-volume-versions] [--no-wait] [--wait-timeout <D>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--accept-older-volume-versions` | boot from a named volume&#39;s newest stored version when its newer copy was lost with its node |  |
+| `--no-wait` | ask and return without waiting |  |
+| `--wait-timeout <D>` | maximum time to wait |  |
+
+#### sandbox session fork
+
+Start sessions from a session&#39;s memory and /workspace
+
+`gregale sandbox session fork [--count <N>] [--kind <KIND>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
+| `--kind <KIND>` | the forks&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
+
+Examples:
+
+```sh
+gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
+```
+
+#### sandbox session watch
+
+Print a desktop session&#39;s live view link to watch or take over
+
+`gregale sandbox session watch [--view-only] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--view-only` | the view without mouse and keyboard |  |
+
+Examples:
+
+```sh
+gregale sandbox session watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10
+```
+
+The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent&#39;s input waits; close the tab or press the hand-back button to give it back.
+
+#### sandbox session sync
+
+Keep a local directory and a session&#39;s workspace directory in step
+
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--dry-run] [--git] [--watch] <id> [local-directory]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <WORKSPACE_DIRECTORY>` | directory inside the sandbox workspace to sync with (default /workspace) |  |
+| `--direction <DIRECTION>` | both (default), push (local to sandbox only) or pull (sandbox to local only) | one of `both` · `push` · `pull` |
+| `--on-conflict <POLICY>` | a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox&#39;s version saved as NAME.remote-conflict) | one of `fail` · `local` · `remote` · `keep-both` |
+| `--dry-run` | print what would change without changing anything |  |
+| `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
+| `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
+
+Examples:
+
+```sh
+gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app
+gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
+```
+
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+
+#### sandbox session port-forward
+
+Forward a local port to a TCP port inside a session
+
+`gregale sandbox session port-forward [--local-port <N>] [--address <ADDR>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--local-port <N>` | local port to listen on (default: the session port, or any free one) |  |
+| `--address <ADDR>` | local address to listen on (default 127.0.0.1) |  |
+
+Examples:
+
+```sh
+gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432
+```
+
+Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one.
+
+#### sandbox session delete
+
+Close a session; its memory and workspace go with it
+
+`gregale sandbox session delete <id>`
+
+### sandbox job
+
+Run a connected repository&#39;s command and keep its logs and results
+
+#### sandbox job artifact
+
+List or download saved files, or request a private download link
+
+`gregale sandbox job artifact [get] [--out <PATH>] [--list] [--offset <N>] [--limit <N>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <PATH>` | download into a new local directory |  |
+| `--list` | list relative paths and sizes in bytes from the verified archive |  |
+| `--offset <N>` | file offset for --list (default 0) |  |
+| `--limit <N>` | maximum files per page for --list (default 50, max 100) |  |
+
+Examples:
+
+```sh
+gregale sandbox job artifact get $JOB_ID --out ./test-results
+gregale sandbox job artifact get $JOB_ID --list
+```
+
+##### sandbox job artifact get
+
+List or download saved files, or request a private download link
+
+`gregale sandbox job artifact get [--out <PATH>] [--list] [--offset <N>] [--limit <N>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <PATH>` | download into a new local directory |  |
+| `--list` | list relative paths and sizes in bytes from the verified archive |  |
+| `--offset <N>` | file offset for --list (default 0) |  |
+| `--limit <N>` | maximum files per page for --list (default 50, max 100) |  |
+
+Examples:
+
+```sh
+gregale sandbox job artifact get $JOB_ID --out ./test-results
+gregale sandbox job artifact get $JOB_ID --list
+```
+
+#### sandbox job debug
+
+Open a debug shell from a sandbox job&#39;s pinned source
+
+`gregale sandbox job debug [open] <id> [--detach] [--key <KEY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--detach` | prepare the debug sandbox without attaching a shell |  |
+| `--key <KEY>` | reuse this key to recover the same debug sandbox |  |
+
+Examples:
+
+```sh
+gregale sandbox job debug open $JOB_ID
+gregale sandbox job debug open $JOB_ID --detach --key debug-1
+```
+
+##### sandbox job debug open
+
+Open a debug shell from a sandbox job&#39;s pinned source
+
+`gregale sandbox job debug open <id> [--detach] [--key <KEY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--detach` | prepare the debug sandbox without attaching a shell |  |
+| `--key <KEY>` | reuse this key to recover the same debug sandbox |  |
+
+Examples:
+
+```sh
+gregale sandbox job debug open $JOB_ID
+gregale sandbox job debug open $JOB_ID --detach --key debug-1
+```
+
+#### sandbox job patch
+
+Export a Git patch from an edited workspace rerun
+
+`gregale sandbox job patch [export] <id> --out <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <PATH>` | save the Git patch to a new local file | required |
+
+Examples:
+
+```sh
+gregale sandbox job patch export $RERUN_ID --out fix.patch
+```
+
+##### sandbox job patch export
+
+Export a Git patch from an edited workspace rerun
+
+`gregale sandbox job patch export <id> --out <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <PATH>` | save the Git patch to a new local file | required |
+
+Examples:
+
+```sh
+gregale sandbox job patch export $RERUN_ID --out fix.patch
+```
+
+#### sandbox job retry
+
+Rerun a job with its original source or an edited workspace
+
+`gregale sandbox job retry [--key <KEY>] [--detach] [--from-session <ID>] [--workdir <PATH>] [--secret <ENV=PROJECT/ENVIRONMENT/KEY>]... <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--key <KEY>` | reuse this key when retrying the same rerun request |  |
+| `--detach` | return the job ID immediately |  |
+| `--from-session <ID>` | capture edited source from this sandbox session |  |
+| `--workdir <PATH>` | workspace directory to capture with --from-session |  |
+| `--secret <ENV=PROJECT/ENVIRONMENT/KEY>` | explicit credential for a rerun from a session |  |
+
+Examples:
+
+```sh
+gregale sandbox job retry $JOB_ID --detach
+gregale sandbox job retry $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1
+```
+
+#### sandbox job run
+
+Start a disposable sandbox job and follow it
+
+`gregale sandbox job run [--check] [--file <PATH>] [--repo <OWNER/REPO>] [--source <DIR>] [--snapshot <ID>] [--template <NAME>] [--network <MODE>] [--allow-domain <DOMAIN>]... [--deny-domain <DOMAIN>]... [--secret <ENV=PROJECT/ENVIRONMENT/KEY>]... [--ref <REF>] [--install-id <ID>] [--artifact <PATH>] [--out <PATH>] [--key <KEY>] [--timeout <DURATION>] [--detach] [-- <program> [args...]]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--check` | validate source eligibility and job settings without submitting or uploading |  |
+| `--file <PATH>` | read a version 1 JSON job definition |  |
+| `--repo <OWNER/REPO>` | connected GitHub repository |  |
+| `--source <DIR>` | upload a local working tree or directory |  |
+| `--snapshot <ID>` | use an existing workspace snapshot |  |
+| `--template <NAME>` | run in a named sandbox template build |  |
+| `--network <MODE>` | egress mode (none, registries or web), default registries |  |
+| `--allow-domain <DOMAIN>` | allow this domain and its subdomains in web mode |  |
+| `--deny-domain <DOMAIN>` | deny this domain and its subdomains in web mode |  |
+| `--secret <ENV=PROJECT/ENVIRONMENT/KEY>` | bind a job command variable to a provisioned sandbox credential |  |
+| `--ref <REF>` | branch, tag or commit |  |
+| `--install-id <ID>` | GitHub App installation to use |  |
+| `--artifact <PATH>` | result directory relative to the checkout |  |
+| `--out <PATH>` | download the artifact to a new local directory (requires --artifact and waiting for the job) |  |
+| `--key <KEY>` | reuse this key when retrying the same submission |  |
+| `--timeout <DURATION>` | command timeout within the plan |  |
+| `--detach` | return the job ID immediately |  |
+
+Examples:
+
+```sh
+gregale sandbox job run --repo acme/api --ref main --artifact test-results -- ./scripts/test
+gregale sandbox job run --source . --artifact test-results --out ./test-results -- ./scripts/test
+gregale sandbox job run --template project-test --source . -- ./scripts/test
+gregale sandbox job run --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test
+gregale sandbox job run --check --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test
+gregale sandbox job run --file sandbox-job.json --check
+gregale sandbox job run --file sandbox-job.json
+gregale sandbox job run --source . --network web --secret GITHUB_TOKEN=demo/test/GITHUB_TOKEN@api.github.com -- ./scripts/release-notes
+```
+
+A job definition supplies the command and job settings. Use --check, --detach, --out, or --key on the command line.
+
+#### sandbox job list
+
+List recent sandbox jobs, newest first
+
+`gregale sandbox job list [--repo <OWNER/REPO>] [--state <STATE>] [--before <ID>] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <OWNER/REPO>` | repository in owner/name form |  |
+| `--state <STATE>` | filter by job state |  |
+| `--before <ID>` | page backwards from this job ID |  |
+| `--limit <N>` | maximum jobs in the page (default 50) |  |
+
+Examples:
+
+```sh
+gregale sandbox job list --repo acme/api --state failed
+```
+
+#### sandbox job get
+
+Show the job state, timeline, source, and results
+
+`gregale sandbox job get <id>`
+
+Includes the template build, exit result, and any saved artifact receipt.
+
+#### sandbox job wait
+
+Follow an existing sandbox job and return its exit status
+
+`gregale sandbox job wait [--out <PATH>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <PATH>` | download the saved artifact into a new local directory |  |
+
+Examples:
+
+```sh
+gregale sandbox job wait $JOB_ID --out ./test-results
+```
+
+Phase changes appear on stderr. Ctrl+C stops the local wait and leaves the job running.
+
+#### sandbox job logs
+
+Read or follow the job&#39;s retained logs
+
+`gregale sandbox job logs [--follow] [--stdout-offset <N>] [--stderr-offset <N>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--follow` | follow the logs until the job ends |  |
+| `--stdout-offset <N>` | read stdout at this byte position |  |
+| `--stderr-offset <N>` | read stderr at this byte position |  |
+
+#### sandbox job cancel
+
+Cancel the job and close its sandbox
+
+`gregale sandbox job cancel <id>`
+
+#### sandbox job secret
+
+Provision, rotate, or revoke sandbox job credentials
+
+`gregale sandbox job secret <set|revoke>`
+
+##### sandbox job secret set
+
+Provision or rotate a sandbox job credential
+
+`gregale sandbox job secret set <project/environment/key> --from-stdin`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read the credential value from stdin | required |
+
+##### sandbox job secret revoke
+
+Revoke a sandbox job credential, including for queued jobs
+
+`gregale sandbox job secret revoke <project/environment/key>`
+
+#### sandbox job report
+
+Summarize JUnit results from a saved job artifact
+
+`gregale sandbox job report <id> --junit <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--junit <PATH>` | JUnit XML file relative to the saved artifact directory | required |
+
+Examples:
+
+```sh
+gregale sandbox job report $JOB_ID --junit junit.xml
+```
+
+#### sandbox job compare
+
+Compare sandbox job receipts and optional JUnit reports
+
+`gregale sandbox job compare <before-id> <after-id> [--junit <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--junit <PATH>` | compare this JUnit XML path in both saved artifacts |  |
+
+Examples:
+
+```sh
+gregale sandbox job compare $BEFORE $AFTER --junit junit.xml
+```
+
+### sandbox browser
+
+Watch or take over a sandbox browser; manage profiles and recordings
+
+#### sandbox browser state
+
+import · export
+
+`gregale sandbox browser state <import|export>`
+
+##### sandbox browser state import
+
+Load logins from a Playwright storageState file into a browser session
+
+`gregale sandbox browser state import <sandbox-id> <file|->`
+
+Examples:
+
+```sh
+gregale sandbox browser state import 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 storage-state.json
+```
+
+Cookies and localStorage are applied on top of the session&#39;s own, over a saved profile&#39;s too. The file passes through the session&#39;s workspace and is deleted once read; Gregale keeps no copy.
+
+##### sandbox browser state export
+
+Save a browser session&#39;s logins as a Playwright storageState file
+
+`gregale sandbox browser state export [--output <FILE>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | write it to this file (mode 0600) instead of stdout |  |
+
+Examples:
+
+```sh
+gregale sandbox browser state export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --output storage-state.json
+```
+
+The file holds the session&#39;s cookies and localStorage: keep it like a password.
+
+#### sandbox browser pdf
+
+Print a browser session&#39;s active tab to a PDF and download it
+
+`gregale sandbox browser pdf [generate] [--output <FILE>] [--path <PATH>] [--format <FORMAT>] [--width <LENGTH>] [--height <LENGTH>] [--landscape] [--scale <N>] [--print-background] [--page-ranges <RANGES>] [--margin <LENGTHS>] [--display-header-footer] [--header-template <HTML>] [--footer-template <HTML>] [--prefer-css-page-size] [--outline] [--tagged] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | download it to this file, - for stdout (default: the workspace file&#39;s name) |  |
+| `--path <PATH>` | where to write it in the session, under /workspace (default /workspace/page.pdf) |  |
+| `--format <FORMAT>` | paper format (default Letter) | one of `Letter` · `Legal` · `Tabloid` · `Ledger` · `A0` · `A1` · `A2` · `A3` · `A4` · `A5` · `A6` |
+| `--width <LENGTH>` | paper width, with --height, in place of --format |  |
+| `--height <LENGTH>` | paper height, with --width |  |
+| `--landscape` | landscape paper |  |
+| `--scale <N>` | rendering scale, 0.1 to 2 (default 1) |  |
+| `--print-background` | print background colours and images |  |
+| `--page-ranges <RANGES>` | pages to print, such as 1-5,8,11-13 (default all) |  |
+| `--margin <LENGTHS>` | margins: one length for all sides, or top,right,bottom,left as CSS shorthand |  |
+| `--display-header-footer` | print the header and footer templates |  |
+| `--header-template <HTML>` | the header&#39;s HTML; class date, title, url, pageNumber or totalPages is filled in |  |
+| `--footer-template <HTML>` | the footer&#39;s HTML, as --header-template |  |
+| `--prefer-css-page-size` | the page&#39;s CSS @page size wins over --format, --width and --height |  |
+| `--outline` | add bookmarks from the headings |  |
+| `--tagged` | write an accessible (tagged) PDF |  |
+
+Examples:
+
+```sh
+gregale sandbox browser pdf generate 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --format A4 --print-background --margin 1cm --output invoice.pdf
+```
+
+The PDF is written into the session&#39;s workspace, and Gregale keeps a copy for a day after the session ends; the command downloads that copy.
+
+The options are Playwright&#39;s page.pdf() options. Lengths are CSS lengths such as 1cm, 0.5in, 10mm or 20px.
+
+##### sandbox browser pdf generate
+
+Print a browser session&#39;s active tab to a PDF and download it
+
+`gregale sandbox browser pdf generate [--output <FILE>] [--path <PATH>] [--format <FORMAT>] [--width <LENGTH>] [--height <LENGTH>] [--landscape] [--scale <N>] [--print-background] [--page-ranges <RANGES>] [--margin <LENGTHS>] [--display-header-footer] [--header-template <HTML>] [--footer-template <HTML>] [--prefer-css-page-size] [--outline] [--tagged] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | download it to this file, - for stdout (default: the workspace file&#39;s name) |  |
+| `--path <PATH>` | where to write it in the session, under /workspace (default /workspace/page.pdf) |  |
+| `--format <FORMAT>` | paper format (default Letter) | one of `Letter` · `Legal` · `Tabloid` · `Ledger` · `A0` · `A1` · `A2` · `A3` · `A4` · `A5` · `A6` |
+| `--width <LENGTH>` | paper width, with --height, in place of --format |  |
+| `--height <LENGTH>` | paper height, with --width |  |
+| `--landscape` | landscape paper |  |
+| `--scale <N>` | rendering scale, 0.1 to 2 (default 1) |  |
+| `--print-background` | print background colours and images |  |
+| `--page-ranges <RANGES>` | pages to print, such as 1-5,8,11-13 (default all) |  |
+| `--margin <LENGTHS>` | margins: one length for all sides, or top,right,bottom,left as CSS shorthand |  |
+| `--display-header-footer` | print the header and footer templates |  |
+| `--header-template <HTML>` | the header&#39;s HTML; class date, title, url, pageNumber or totalPages is filled in |  |
+| `--footer-template <HTML>` | the footer&#39;s HTML, as --header-template |  |
+| `--prefer-css-page-size` | the page&#39;s CSS @page size wins over --format, --width and --height |  |
+| `--outline` | add bookmarks from the headings |  |
+| `--tagged` | write an accessible (tagged) PDF |  |
+
+Examples:
+
+```sh
+gregale sandbox browser pdf generate 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --format A4 --print-background --margin 1cm --output invoice.pdf
+```
+
+The PDF is written into the session&#39;s workspace, and Gregale keeps a copy for a day after the session ends; the command downloads that copy.
+
+The options are Playwright&#39;s page.pdf() options. Lengths are CSS lengths such as 1cm, 0.5in, 10mm or 20px.
+
+#### sandbox browser screenshot
+
+Download a JPEG of a browser session&#39;s viewport, or of the whole page
+
+`gregale sandbox browser screenshot [capture] [--full-page] [--output <FILE>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--full-page` | the whole page, not the viewport |  |
+| `--output <FILE>` | write it to this file, - for stdout (default screenshot-SEQ.jpg) |  |
+
+Examples:
+
+```sh
+gregale sandbox browser screenshot capture 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --full-page --output page.jpg
+```
+
+A full page is at most 16384 px on a side; a taller page is cut to its top part. An image over 1 MiB is not kept.
+
+##### sandbox browser screenshot capture
+
+Download a JPEG of a browser session&#39;s viewport, or of the whole page
+
+`gregale sandbox browser screenshot capture [--full-page] [--output <FILE>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--full-page` | the whole page, not the viewport |  |
+| `--output <FILE>` | write it to this file, - for stdout (default screenshot-SEQ.jpg) |  |
+
+Examples:
+
+```sh
+gregale sandbox browser screenshot capture 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --full-page --output page.jpg
+```
+
+A full page is at most 16384 px on a side; a taller page is cut to its top part. An image over 1 MiB is not kept.
+
+#### sandbox browser data
+
+Have a model read the page and answer JSON matching a schema
+
+`gregale sandbox browser data <extract>`
+
+##### sandbox browser data extract
+
+Have a model read the page and answer JSON matching a schema
+
+`gregale sandbox browser data extract [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--instruction <TEXT>] [--selector <CSS>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--integration <ID>` | the AI gateway integration to call the model through (gregale ai integration list) |  |
+| `--model <MODEL>` | the model to ask, as the integration&#39;s provider names it |  |
+| `--schema <JSON>` | the answer&#39;s JSON Schema: inline JSON, @FILE, or - for stdin; its top level is an object |  |
+| `--instruction <TEXT>` | what to extract, in words (default: the schema&#39;s descriptions) |  |
+| `--selector <CSS>` | read only the elements this CSS selector matches (default: the whole page) |  |
+
+Examples:
+
+```sh
+gregale sandbox browser data extract 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model gpt-4o-mini --schema @product.schema.json --selector main
+```
+
+The model is called through one of the account&#39;s AI gateway integrations; its provider bills that integration&#39;s account, and the integration&#39;s budgets and guardrails apply.
+
+The page is read as text and structure, not pixels. A page longer than 100,000 characters is cut to its start; --selector narrows it.
+
+The data is page content a model read: it can be wrong. An answer that does not match the schema is asked for once more, then the command fails.
+
+#### sandbox browser action
+
+Run one action on a browser session&#39;s page and print the page it left
+
+`gregale sandbox browser action <run>`
+
+##### sandbox browser action run
+
+Run one action on a browser session&#39;s page and print the page it left
+
+`gregale sandbox browser action run [--ref <N>] [--selector <CSS>] [--url <URL>] [--text <TEXT>] [--submit] [--key <KEY>] [--direction <DIR>] [--value <V>] [--path <PATH>] [--wait-for <C>] [--wait-ms <N>] [--tab <N>] [--button <B>] [--clicks <N>] [--to-ref <N>] [--to-selector <CSS>] [--checked] [--unchecked] [--screenshot <FILE>] <sandbox-id> <kind>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--ref <N>` | the element&#39;s ref, from the last snapshot |  |
+| `--selector <CSS>` | a CSS selector naming the element in place of --ref; or what --wait-for selector waits for |  |
+| `--url <URL>` | navigate&#39;s and tab_open&#39;s URL |  |
+| `--text <TEXT>` | what type enters, or what --wait-for text or url_contains looks for |  |
+| `--submit` | type presses Enter after the text |  |
+| `--key <KEY>` | press&#39;s key | one of `Enter` · `Tab` · `Escape` · `Backspace` · `ArrowUp` · `ArrowDown` · `ArrowLeft` · `ArrowRight` · `PageUp` · `PageDown` · `Home` · `End` |
+| `--direction <DIR>` | scroll&#39;s direction | one of `up` · `down` |
+| `--value <V>` | a select option, by value or visible label (repeat for several) |  |
+| `--path <PATH>` | a file under /workspace to upload (repeat for several) |  |
+| `--wait-for <C>` | wait&#39;s condition | one of `text` · `ref_gone` · `url_contains` · `load` · `ms` · `selector` · `network_idle` |
+| `--wait-ms <N>` | --wait-for ms&#39;s milliseconds |  |
+| `--tab <N>` | tab_switch&#39;s and tab_close&#39;s tab, from the snapshot&#39;s tabs |  |
+| `--button <B>` | click&#39;s mouse button (default left) | one of `left` · `middle` · `right` |
+| `--clicks <N>` | click&#39;s count, 1 to 3: 2 double-clicks |  |
+| `--to-ref <N>` | drag&#39;s target element, from the last snapshot |  |
+| `--to-selector <CSS>` | drag&#39;s target element as a CSS selector |  |
+| `--checked` | check ticks the element |  |
+| `--unchecked` | check unticks the element |  |
+| `--screenshot <FILE>` | also capture the viewport and write the JPEG to this file |  |
+
+Examples:
+
+```sh
+gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 click --selector '#row-3' --clicks 2
+gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 drag --ref 4 --to-selector '#done'
+gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 check --selector '#terms' --checked
+gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 wait --wait-for network_idle
+```
+
+Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.
+
+Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.
+
+Refs change with every action; take a snapshot before using one.
+
+The snapshot includes same-origin iframes, and both refs and --selector reach into them (the top page is searched first).
+
+wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422.
+
+While a person holds control in the live view (watch --control), actions fail with browser_human_control (409, retryable); run them again after they hand back.
+
+#### sandbox browser watch
+
+Print a live view link for a person to open
+
+`gregale sandbox browser watch [--control] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--control` | let the person take over; agent actions are refused while they hold it |  |
+
+Examples:
+
+```sh
+gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control
+```
+
+The link carries a short-lived token; give it to the person who should watch, not to a model.
+
+#### sandbox browser captcha
+
+Choose the channels that get CAPTCHA alerts besides email
+
+`gregale sandbox browser captcha <list|set|clear>`
+
+##### sandbox browser captcha list
+
+List the channels that get CAPTCHA alerts
+
+`gregale sandbox browser captcha list`
+
+##### sandbox browser captcha set
+
+Replace them with these channels, by name
+
+`gregale sandbox browser captcha set <channel>...`
+
+Examples:
+
+```sh
+gregale sandbox browser captcha set ops-slack
+```
+
+##### sandbox browser captcha clear
+
+Send CAPTCHA alerts by email only
+
+`gregale sandbox browser captcha clear`
+
+#### sandbox browser rule
+
+Read, set or clear request rules (block, modify, mock)
+
+`gregale sandbox browser rule <get|set|clear>`
+
+Rules are a JSON list, matched in order; the first that matches a request handles it: block fails it, modify changes its headers or URL, mock answers it in the browser.
+
+url is a glob over the whole URL: ** matches anything, * anything but /.
+
+A mock answers only hosts the session&#39;s network allows. A secret header (Authorization, Cookie, ...) takes only a brokered credential&#39;s placeholder.
+
+##### sandbox browser rule get
+
+Show the rules, and each rule&#39;s hits while the browser runs
+
+`gregale sandbox browser rule get <sandbox-id>`
+
+Examples:
+
+```sh
+gregale sandbox browser rule get 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10
+```
+
+##### sandbox browser rule set
+
+Replace every rule
+
+`gregale sandbox browser rule set [--file <FILE>] [--block <TYPES>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <FILE>` | the rules, a JSON list or {request_rules, block_resource_types} (- reads stdin) |  |
+| `--block <TYPES>` | block these resource types, comma-separated (e.g. image,media,font) |  |
+
+Examples:
+
+```sh
+gregale sandbox browser rule set 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --block image,media,font
+gregale sandbox browser rule set 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --file rules.json
+```
+
+##### sandbox browser rule clear
+
+Remove every rule
+
+`gregale sandbox browser rule clear <sandbox-id>`
+
+#### sandbox browser profiles
+
+List, create or remove (rm) saved browser profiles
+
+`gregale sandbox browser profiles <list|create|rm>`
+
+##### sandbox browser profiles list
+
+List saved browser profiles and the session holding each
+
+`gregale sandbox browser profiles list [--org <ORG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | an organization&#39;s profiles |  |
+
+##### sandbox browser profiles create
+
+Create an organization&#39;s empty profile (owners and admins)
+
+`gregale sandbox browser profiles create [--org <ORG>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | the organization (required) |  |
+
+Examples:
+
+```sh
+gregale sandbox browser profiles create crm --org acme
+```
+
+##### sandbox browser profiles rm
+
+Delete a profile; refused while a live session holds it
+
+`gregale sandbox browser profiles rm [--org <ORG>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | an organization&#39;s profile |  |
+
+#### sandbox browser recordings
+
+List, get, download or remove (rm) browser session recordings
+
+`gregale sandbox browser recordings <list|get|download|rm>`
+
+##### sandbox browser recordings list
+
+List recordings, newest first
+
+`gregale sandbox browser recordings list [--before <NEXT>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--before <NEXT>` | list recordings started before a page&#39;s next |  |
+
+##### sandbox browser recordings get
+
+Show a session&#39;s recording and its replay link
+
+`gregale sandbox browser recordings get <sandbox-id>`
+
+##### sandbox browser recordings download
+
+Save a recording and a replay page that plays it offline
+
+`gregale sandbox browser recordings download [--out <DIR>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <DIR>` | the folder to write (default: recording-&lt;sandbox-id&gt;) |  |
+
+Examples:
+
+```sh
+gregale sandbox browser recordings download 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --out ./run-42
+```
+
+##### sandbox browser recordings rm
+
+Delete a recording
+
+`gregale sandbox browser recordings rm <sandbox-id>`
+
+#### sandbox browser proxies
+
+Add, list or delete egress proxies web sessions leave through
+
+`gregale sandbox browser proxies <list|add|rm>`
+
+##### sandbox browser proxies list
+
+List egress proxies, without their URLs
+
+`gregale sandbox browser proxies list`
+
+##### sandbox browser proxies add
+
+Add an egress proxy; its URL is read from stdin
+
+`gregale sandbox browser proxies add [--accept-aup] [--country <CC>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--accept-aup` | accept the AUP&#39;s egress proxy addendum (required) |  |
+| `--country <CC>` | the ISO country the proxy exits in: sessions default to its language and timezone |  |
+
+Examples:
+
+```sh
+gregale sandbox browser proxies add office --accept-aup < proxy-url.txt
+gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt
+```
+
+Paid plans only. The URL may carry credentials, so it is never an argument; it is sealed at rest and never shown again.
+
+Gregale&#39;s blocked ranges and mail ports still apply before traffic reaches the proxy.
+
+##### sandbox browser proxies rm
+
+Delete an egress proxy that no running session uses
+
+`gregale sandbox browser proxies rm <name>`
+
+#### sandbox browser requests
+
+List recent requests: status, timing and redacted headers
+
+`gregale sandbox browser requests [--limit <N>] [--after <CURSOR>] [--url-contains <TEXT>] [--errors] [--follow] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | most requests a read lists, 1-500 (default 100) |  |
+| `--after <CURSOR>` | continue from a previous read&#39;s next_after |  |
+| `--url-contains <TEXT>` | only requests whose URL contains this |  |
+| `--errors` | only failed requests and statuses of 400 or more |  |
+| `--follow` | keep reading, printing each request once it ends, until interrupted |  |
+
+Examples:
+
+```sh
+gregale sandbox browser requests 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --errors
+```
+
+#### sandbox browser logs
+
+List a browser session&#39;s console messages and uncaught errors
+
+`gregale sandbox browser logs [--limit <N>] [--after <CURSOR>] [--level <LEVEL>] [--follow] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | most entries a read lists, 1-500 (default 100) |  |
+| `--after <CURSOR>` | continue from a previous read&#39;s next_after |  |
+| `--level <LEVEL>` | least level: all (default), warning or error | one of `all` · `warning` · `error` |
+| `--follow` | keep reading new entries until interrupted |  |
+
+Examples:
+
+```sh
+gregale sandbox browser logs 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --level error --follow
+```
+
+#### sandbox browser read
+
+Print one captured request&#39;s response body
+
+`gregale sandbox browser read [--entry <SEQ>] [--output <FILE>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--entry <SEQ>` | the request&#39;s seq, from requests (required) |  |
+| `--output <FILE>` | write the body to this file instead of stdout |  |
+
+Examples:
+
+```sh
+gregale sandbox browser read 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --entry 42
+```
+
+Bodies are kept only by sessions created with --capture-bodies.
+
+#### sandbox browser export
+
+Write a browser session&#39;s captured requests as a HAR file
+
+`gregale sandbox browser export [--path <PATH>] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <PATH>` | where to write it, under /workspace, ending .har |  |
+
+Examples:
+
+```sh
+gregale sandbox browser export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --path /workspace/checkout.har
+```
+
+#### sandbox browser respond
+
+Answer the JavaScript dialog open on a browser session&#39;s active tab
+
+`gregale sandbox browser respond [--text <TEXT>] <sandbox-id> <accept|dismiss>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--text <TEXT>` | with accept: the answer to a prompt |  |
+
+Examples:
+
+```sh
+gregale sandbox browser respond 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 accept --text 'Ada Lovelace'
+```
+
+A session answers dialogs itself unless it was created with --dialogs leave or a person holds control in its live view.
+
+#### sandbox browser devices
+
+The device presets a browser session can render as
+
+`gregale sandbox browser devices <list>`
+
+##### sandbox browser devices list
+
+List the device presets: size, scale and whether each is mobile
+
+`gregale sandbox browser devices list`
+
+Examples:
+
+```sh
+gregale sandbox browser devices list
+```
+
+### sandbox desktop
+
+Manage sandbox desktop profiles and computer-use runs
+
+#### sandbox desktop profiles
+
+List or delete saved desktop profiles (home kept between sessions)
+
+`gregale sandbox desktop profiles <list|rm>`
+
+##### sandbox desktop profiles list
+
+List saved desktop profiles and the session holding each
+
+`gregale sandbox desktop profiles list`
+
+##### sandbox desktop profiles rm
+
+Delete a profile; refused while a live session holds it
+
+`gregale sandbox desktop profiles rm <name>`
+
+#### sandbox desktop run
+
+Give a desktop session a goal for a model and print its answer
+
+`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] <sandbox-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--goal <TEXT>` | what the run is to get done on the desktop, in words |  |
+| `--integration <ID>` | the Anthropic or OpenAI AI gateway integration to call the model through (gregale ai integration list) |  |
+| `--model <MODEL>` | the model, one that takes the computer toolset (such as claude-sonnet-5-5) |  |
+| `--schema <JSON>` | the answer&#39;s JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer) |  |
+| `--max-steps <N>` | the model turns the run may take, 1-100 (default 40) |  |
+| `--no-wait` | print the queued run and return |  |
+
+Examples:
+
+```sh
+gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export last month's leads as CSV to ~/Downloads"
+```
+
+The model is called through one of the account&#39;s Anthropic or OpenAI AI gateway integrations; the provider bills that integration&#39;s account, and its budgets and guardrails apply.
+
+The model sees the screen and uses the mouse and keyboard. For a sign-in, code, CAPTCHA or confirmation it asks a person: the command says how to open the desktop, and the run goes on once they leave it, or fails after 30 minutes.
+
+A session takes one run at a time; other desktop actions are refused while it works.
+
+#### sandbox desktop runs
+
+List, read or cancel a desktop session&#39;s computer-use runs
+
+`gregale sandbox desktop runs <list|get|cancel>`
+
+##### sandbox desktop runs list
+
+List the session&#39;s runs, newest first
+
+`gregale sandbox desktop runs list <sandbox-id>`
+
+##### sandbox desktop runs get
+
+Read a run and, as JSON, its step trace
+
+`gregale sandbox desktop runs get <sandbox-id> <run-id>`
+
+##### sandbox desktop runs cancel
+
+End an active run
+
+`gregale sandbox desktop runs cancel <sandbox-id> <run-id>`
+
+### sandbox egress
+
+Read or change the account&#39;s default egress policy for web sessions
+
+#### sandbox egress policy
+
+Read or change the account&#39;s default egress policy for web sessions
+
+`gregale sandbox egress policy <get|set|clear>`
+
+##### sandbox egress policy get
+
+Show the account&#39;s egress policy
+
+`gregale sandbox egress policy get`
+
+##### sandbox egress policy set
+
+Replace the account&#39;s egress policy
+
+`gregale sandbox egress policy set [--allow <RULE>] [--deny <RULE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable) |  |
+| `--deny <RULE>` | deny a domain or a public range on every port (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
+gregale sandbox egress policy set --deny 198.51.100.7
+```
+
+The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session&#39;s own rules must stay inside it. Ports and address ranges need a paid plan.
+
+##### sandbox egress policy clear
+
+Remove the account&#39;s egress policy, so each session&#39;s own rules decide
+
+`gregale sandbox egress policy clear`
+
+### sandbox sdk
+
+List or download the sandbox SDK packages (E2B clients, adapters)
+
+#### sandbox sdk list
+
+List the package files and the SDK version
+
+`gregale sandbox sdk list`
+
+#### sandbox sdk download
+
+Download package files, checking each checksum
+
+`gregale sandbox sdk download [--dir <DIR>] [--kind <npm|python>] [NAME]...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dir <DIR>` | write the files into this directory |  |
+| `--kind <npm|python>` | only the npm or the python files |  |
+
+Examples:
+
+```sh
+gregale sandbox sdk download --kind npm --dir ./vendor
+gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl
+```
+
+No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command.
 
 ### sandbox list
 
@@ -17125,7 +18877,9 @@ Count product events, funnels and retention, by flag variant
 
 `gregale insight [<subcommand>]`
 
-Events come from the Flags SDK&#39;s track(). Breakdowns take flag:KEY or property:KEY; a unit&#39;s flag value is the one on its anchor event, else its earliest event that carries the flag.
+Events come from the Flags SDK&#39;s track(). Breakdowns take flag:KEY, property:KEY or profile:KEY; a unit&#39;s flag value is the one on its anchor event, else its earliest event that carries the flag.
+
+With --unit subject, --by profile:KEY and --where profile.KEY:VALUE use each user&#39;s current profile.
 
 ### insight event
 
@@ -17144,7 +18898,7 @@ Count an event per day or hour
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--interval <INTERVAL>` | day (default) or hour |  |
 | `--where <KEY:VALUE>` | property filter KEY:VALUE (repeatable) |  |
 
@@ -17161,7 +18915,7 @@ Count units that complete steps in order within a window
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
 
 #### insight funnel get
@@ -17177,7 +18931,7 @@ Count units that complete steps in order within a window
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
 
 ### insight retention
@@ -17193,7 +18947,7 @@ Show how many units come back after their first start event
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--period <PERIOD>` | day (default) or week |  |
 | `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
 
@@ -17210,7 +18964,7 @@ Show how many units come back after their first start event
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--period <PERIOD>` | day (default) or week |  |
 | `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
 
@@ -17364,7 +19118,7 @@ Save an events, funnel or retention query
 | `--period <PERIOD>` | retention: day (default) or week |  |
 | `--periods <N>` | retention: periods after the cohort, 1 to 12 |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--digest <SCHEDULE>` | send a daily or weekly digest |  |
 | `--alert <OP:THRESHOLD>` | alert when the value crosses OP:THRESHOLD (gt, gte, lt, lte); funnel and retention values are fractions |  |
 | `--channel <ID>` | notification channel ID for digests and alerts (repeatable) |  |
@@ -20692,6 +22446,686 @@ Read observer configuration and heartbeat freshness
 | `--app <SLUG>` | observer slug (defaults to linked observer) |  |
 | `--worker-app <SLUG>` | task worker app slug | required |
 | `--config <PATH>` | optional local MCP source config |  |
+
+
+## agent
+
+Configure hosted MCP, answer agent questions and manage missions
+
+`gregale agent [<subcommand>]`
+
+### agent run
+
+approval · approve · deny
+
+#### agent run approval
+
+List a run&#39;s approvals, oldest first
+
+`gregale agent run approval <list>`
+
+##### agent run approval list
+
+List a run&#39;s approvals, oldest first
+
+`gregale agent run approval list [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run approval list run_0123
+```
+
+ARGUMENTS is the agent&#39;s own summary of the call, shortened to one line; --json prints it whole with the SHA-256 of the exact arguments.
+
+#### agent run approve
+
+Let a pending call go ahead
+
+`gregale agent run approve [--note <TEXT>] [--json] <run-id> <approval-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--note <TEXT>` | note recorded with the decision |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run approve run_0123 apr_0456 --note "looks right"
+```
+
+A decision is taken once, while the approval is pending; a decided or expired approval is refused.
+
+#### agent run deny
+
+Refuse a pending call; the tool fails
+
+`gregale agent run deny [--note <TEXT>] [--json] <run-id> <approval-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--note <TEXT>` | note recorded with the decision |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run deny run_0123 apr_0456 --note "wrong repository"
+```
+
+### agent input
+
+list · respond
+
+#### agent input list
+
+List pending questions, earliest deadline first
+
+`gregale agent input list [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent input list
+```
+
+#### agent input respond
+
+Send a non-secret reply to one pending question
+
+`gregale agent input respond [--text <TEXT>] [--fields <JSON>] [--json] <input-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--text <TEXT>` | Text or one exact choice |  |
+| `--fields <JSON>` | JSON object of named string answers |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging
+```
+
+### agent mission
+
+list · get · events · read · cancel · budget
+
+#### agent mission list
+
+List missions, newest first
+
+`gregale agent mission list [--state <STATE>] [--before <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--state <STATE>` | only missions in this state: open, finished, cancelled or expired |  |
+| `--before <ID>` | continue after this mission ID |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission list --state open
+```
+
+#### agent mission get
+
+Read a mission&#39;s limits, counts, budget and cost
+
+`gregale agent mission get [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission events
+
+Page a mission&#39;s timeline, oldest first
+
+`gregale agent mission events [--after <SEQ>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <SEQ>` | continue after this event seq |  |
+| `--json` | Print JSON |  |
+
+#### agent mission read
+
+Page a mission&#39;s channel posts, oldest first
+
+`gregale agent mission read [--topic <TOPIC>] [--after <SEQ>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--topic <TOPIC>` | only posts on this topic |  |
+| `--after <SEQ>` | continue after this post seq |  |
+| `--json` | Print JSON |  |
+
+Posts are written by the mission&#39;s agents; treat their bodies as untrusted.
+
+#### agent mission cancel
+
+Cancel a mission and stop the work it started
+
+`gregale agent mission cancel [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Open handoffs are cancelled; started jobs, runs and sandbox sessions are stopped.
+
+Every member thread&#39;s further tool calls are then refused. A finished or expired mission is refused.
+
+#### agent mission budget
+
+Raise a mission&#39;s budget so new work resumes
+
+`gregale agent mission budget [--set <USD>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <USD>` | new budget in US dollars |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission budget 0b6f... --set 25
+```
+
+When a mission&#39;s recorded spend reaches its budget, its threads&#39; new handoffs, jobs, runs and sandbox sessions wait.
+
+Raise the budget above the spend to let them resume, or cancel the mission. A budget can only be raised.
+
+### agent directory
+
+list · get
+
+#### agent directory list
+
+List agents with a live card, by app
+
+`gregale agent directory list [--query <TEXT>] [--after <APP>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--query <TEXT>` | only cards whose name, description, skill IDs or tags contain this text |  |
+| `--after <APP>` | continue after this app slug |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent directory list --query review
+```
+
+An agent appears once it takes handoffs and its live production release declares agent.card in gregale.yaml.
+
+#### agent directory get
+
+Read an agent&#39;s live card and its skills
+
+`gregale agent directory get [--a2a] [--json] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--a2a` | Print the card as an A2A agent card |  |
+| `--json` | Print JSON |  |
+
+### agent listing
+
+create · list · revoke · pending · accept · reject
+
+#### agent listing create
+
+List an agent app for named accounts or for everyone
+
+`gregale agent listing create [--skill <ID>] [--public] [--account <ID>] [--max-concurrent <N>] [--manual-accept] [--oauth-issuer <URL>] [--oauth-audience <AUD>] [--mission-budget <USD>] [--json] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--skill <ID>` | a card skill others may use; repeat for more (default: every skill) |  |
+| `--public` | let every account find and call the agent |  |
+| `--account <ID>` | an account ID that may call the agent; repeat for more |  |
+| `--max-concurrent <N>` | open handoffs from other accounts at once, 1-64 (default 4) |  |
+| `--manual-accept` | hold each offer until a person accepts it |  |
+| `--oauth-issuer <URL>` | an https OAuth issuer whose tokens may call the agent over A2A; each token subject becomes an API consumer of the app |  |
+| `--oauth-audience <AUD>` | the audience those tokens must carry (default: the agent&#39;s A2A URL) |  |
+| `--mission-budget <USD>` | budget of the mission each A2A caller conversation runs in (default $10) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent listing create reviewer --skill review --account 6f1d0c7e-3b2a-4f8e-9c1d-2a4b6c8d0e1f
+```
+
+Callers see only the listed skills and never your files. An organization in a named account must also allow the agent (gregale agent allowance create) before its agents can call it.
+
+#### agent listing list
+
+List the account&#39;s agent listings
+
+`gregale agent listing list [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing revoke
+
+Stop taking work from other accounts; open offers are cancelled
+
+`gregale agent listing revoke [--json] <listing-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing pending
+
+List offers from other accounts waiting for you to accept
+
+`gregale agent listing pending [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing accept
+
+Accept an offer held for manual accept
+
+`gregale agent listing accept [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent listing reject
+
+Decline an offer held for manual accept
+
+`gregale agent listing reject [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+### agent allowance
+
+create · list · update · revoke
+
+#### agent allowance create
+
+Allow a listed agent, by app slug
+
+`gregale agent allowance create [--org <SLUG>] [--approval <MODE>] [--monthly-limit <USD>] [--json] <listed-app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--monthly-limit <USD>` | USD per month for paid skills (default 0) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent allowance create reviewer --org acme --approval always
+gregale agent allowance create reviewer --org acme --monthly-limit 50
+```
+
+With --approval first (the default) a person approves the first offer; always holds every offer; never holds none. Only organization owners and admins manage allowances.
+
+Paid skills need --monthly-limit: the USD the organization&#39;s agents may spend on them per UTC month. The default 0 allows free skills only.
+
+#### agent allowance list
+
+List the organization&#39;s allowances
+
+`gregale agent allowance list [--org <SLUG>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent allowance update
+
+Change an allowance&#39;s monthly limit or approval
+
+`gregale agent allowance update [--org <SLUG>] [--approval <MODE>] [--monthly-limit <USD>] [--json] <allowance-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--monthly-limit <USD>` | USD per month for paid skills |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent allowance update <allowance-id> --org acme --monthly-limit 100
+```
+
+Open paid handoffs count as spent until they end. Lowering the limit stops new paid handoffs; open ones run on.
+
+#### agent allowance revoke
+
+Revoke an allowance; open offers through it are cancelled
+
+`gregale agent allowance revoke [--org <SLUG>] [--json] <allowance-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+### agent remote
+
+create · list · update · revoke
+
+#### agent remote create
+
+Allow an outside A2A agent by its card URL
+
+`gregale agent remote create [--org <SLUG>] [--card-url <URL>] [--estimate <USD>] [--approval <MODE>] [--auth <SCHEME>] [--auth-header <NAME>] [--client-id <ID>] [--token-url <URL>] [--scopes <SCOPES>] [--credential-stdin] [--json] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--card-url <URL>` | the agent&#39;s card URL, or its https origin |  |
+| `--estimate <USD>` | expected USD cost of one task (may be 0) |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--auth <SCHEME>` | none, api_key, bearer or oauth_client_credentials |  |
+| `--auth-header <NAME>` | API key header when the card names none |  |
+| `--client-id <ID>` | OAuth client ID |  |
+| `--token-url <URL>` | OAuth token URL when the card names none |  |
+| `--scopes <SCOPES>` | OAuth scopes, space-separated |  |
+| `--credential-stdin` | read the credential from stdin |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+printf '%s\n' "$KEY" | gregale agent remote create researcher --org acme --card-url https://agents.example.com --estimate 0.20 --credential-stdin
+```
+
+Agents reach it with gregale_handoff agent a2a:&lt;name&gt;. The card is pinned: if it changes, new tasks are refused until you run update --accept-card.
+
+--estimate is required: the USD one task is expected to cost outside Gregale. Mission budgets reserve it; Gregale never bills it.
+
+The credential (API key, bearer token or OAuth client secret) is read with --credential-stdin, sealed, and never shown or given to agents. --auth defaults to the one scheme the card offers.
+
+#### agent remote list
+
+List the organization&#39;s outside agents
+
+`gregale agent remote list [--org <SLUG>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent remote update
+
+Change an outside agent&#39;s approval, estimate, card or credential
+
+`gregale agent remote update [--org <SLUG>] [--approval <MODE>] [--estimate <USD>] [--accept-card] [--auth <SCHEME>] [--auth-header <NAME>] [--client-id <ID>] [--token-url <URL>] [--scopes <SCOPES>] [--credential-stdin] [--json] <remote-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--approval <MODE>` | first, always or never |  |
+| `--estimate <USD>` | expected USD cost of one task |  |
+| `--accept-card` | pin the agent&#39;s current card |  |
+| `--auth <SCHEME>` | none, api_key, bearer or oauth_client_credentials |  |
+| `--auth-header <NAME>` | API key header |  |
+| `--client-id <ID>` | OAuth client ID |  |
+| `--token-url <URL>` | OAuth token URL |  |
+| `--scopes <SCOPES>` | OAuth scopes |  |
+| `--credential-stdin` | read a new credential from stdin |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent remote update <remote-id> --org acme --accept-card
+```
+
+--accept-card pins the agent&#39;s current card after you reviewed it. Open tasks run on either way.
+
+#### agent remote revoke
+
+Revoke an outside agent; its open tasks are cancelled
+
+`gregale agent remote revoke [--org <SLUG>] [--json] <remote-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+### agent approval
+
+list · approve · deny
+
+#### agent approval list
+
+List the organization&#39;s offers waiting for approval
+
+`gregale agent approval list [--org <SLUG>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent approval approve
+
+Send a held offer on to the other account
+
+`gregale agent approval approve [--org <SLUG>] [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+#### agent approval deny
+
+Cancel a held offer
+
+`gregale agent approval deny [--org <SLUG>] [--json] <handoff-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
+| `--json` | Print JSON |  |
+
+### agent mcp
+
+Print a read-only MCP connection as a Run task manifest offline
+
+#### agent mcp generate
+
+Print a read-only MCP connection as a Run task manifest offline
+
+`gregale agent mcp generate [--version <N>] [--endpoint <UUID>] [--integration <UUID>] [--path <PATH>] [--tools <NAMES>] <connection>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--version <N>` | Immutable connection version |  |
+| `--endpoint <UUID>` | Agent inbox endpoint UUID |  |
+| `--integration <UUID>` | Managed outbound integration UUID with Runs access |  |
+| `--path <PATH>` | Literal provider path, defaults to /mcp |  |
+| `--tools <NAMES>` | Comma-separated names of reviewed read-only tools |  |
+
+Examples:
+
+```sh
+gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
+```
+
+### agent oauth
+
+list · create · delete
+
+#### agent oauth client
+
+list · create · delete
+
+`gregale agent oauth client <list|create|delete>`
+
+##### agent oauth client list
+
+List your OAuth clients and the redirect URI each provider needs
+
+`gregale agent oauth client list [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent oauth client list
+```
+
+##### agent oauth client create
+
+Register your OAuth client at a provider
+
+`gregale agent oauth client create --provider <ID> --name <NAME> --client-id <ID> --return-origin <URL>... [--from-stdin] [--secret-env <NAME>] [--tenant <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--provider <ID>` | provider ID, such as linear | required |
+| `--name <NAME>` | your product, as customers read it when they connect | required |
+| `--client-id <ID>` | OAuth client ID the provider gave you | required |
+| `--return-origin <URL>` | your site customers may return to, such as https://app.example.com (repeatable) | required |
+| `--from-stdin` | read the client secret from stdin |  |
+| `--secret-env <NAME>` | variable holding the client secret |  |
+| `--tenant <ID>` | use the client for one platform tenant only |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent oauth client create --provider linear --name "Example App" --client-id $LINEAR_CLIENT_ID --secret-env LINEAR_CLIENT_SECRET --return-origin https://app.example.com
+```
+
+The client secret is read from stdin or a variable, sealed, and never shown again.
+
+##### agent oauth client delete
+
+Delete an OAuth client no customer is connected through
+
+`gregale agent oauth client delete [--yes] [--json] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | skip the confirmation |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent oauth client delete 37d2c238-b3d1-4079-9371-638e34720fa2 --yes
+```
+
+### agent connection
+
+list · get · start · revoke
+
+#### agent connection list
+
+List connections, of one tenant or all
+
+`gregale agent connection list [--tenant <ID>] [--limit <N>] [--after <ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--tenant <ID>` | platform tenant ID |  |
+| `--limit <N>` | page size (1-100, default 50) |  |
+| `--after <ID>` | last connection ID of the page before |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection list
+```
+
+#### agent connection get
+
+Show one connection
+
+`gregale agent connection get [--json] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection get 37d2c238-b3d1-4079-9371-638e34720fa2
+```
+
+#### agent connection start
+
+Make the link one customer signs in with
+
+`gregale agent connection start --tenant <ID> --provider <ID> --scope <SCOPE>... --return-url <URL> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--tenant <ID>` | platform tenant ID | required |
+| `--provider <ID>` | provider ID, such as linear | required |
+| `--scope <SCOPE>` | access to ask for (repeatable) | required |
+| `--return-url <URL>` | page on one of your return origins the customer comes back to | required |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection start --tenant $TENANT_ID --provider linear --scope read --return-url https://app.example.com/connected
+```
+
+The link works once and for 10 minutes. Whoever opens it connects their account as this customer, so send it to nobody else.
+
+#### agent connection revoke
+
+End a connection and revoke it at the provider
+
+`gregale agent connection revoke [--yes] [--json] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | skip the confirmation |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent connection revoke 37d2c238-b3d1-4079-9371-638e34720fa2 --yes
+```
 
 
 ## account

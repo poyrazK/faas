@@ -128,7 +128,7 @@
     {"path": "sandbox-docker", "source": "docs/sandbox-docker.md"},
     {"path": "sandbox-private-calls", "source": "docs/sandbox-private-calls.md", "unpublished": "off until FAAS_SANDBOX_PRIVATE_APPS and FAAS_SANDBOX_PRIVATE_GROUPS (ADR-20261223130000); published when they turn on"},
     {"path": "desktop-runs", "source": "docs/desktop-runs.md"},
-    {"path": "sandbox-beta", "source": "docs/sandbox-beta.md", "unpublished": "private guide for invited sandbox beta accounts; published, or folded into sandbox-migration, at launch"},
+    {"path": "sandbox-beta", "source": "docs/sandbox-beta.md"},
     {"path": "sandbox-checkpoints-volumes", "source": "docs/sandbox-checkpoints-volumes.md"},
     {"path": "sandbox-tools", "source": "docs/sandbox-tools.md", "unpublished": "off until FAAS_SANDBOX_CHECKPOINTS and FAAS_SANDBOX_TOOLS (ADR-20261218142233); published when they turn on"},
     {"path": "service-bindings", "source": "docs/service-bindings.md"},

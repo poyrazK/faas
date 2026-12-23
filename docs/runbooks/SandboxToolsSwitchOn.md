@@ -22,8 +22,7 @@ server leave the commands and tools out.
 - **Migrations:** every `sandbox_tool*` migration is applied (`goose status`
   on the control plane).
 - **Metal evidence:** `TestMetalSandboxDiskOnlyStart` and `make leakcheck`
-  passed for this release. The last pass (2026-12-20) predates the renumbering
-  of vmmd's `disk_only` field to 49.
+  passed for this release. Last pass: rc.420 (2026-12-23).
 - **Checkpoints on and verified:** sections 1 to 3 of
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md),
   for checkpoints. Named volumes are not needed.

@@ -217,7 +217,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223130000: private app calls and session groups.
-		"20261223200738100_sandbox_private_access.sql"} {
+		"20261223225137100_sandbox_private_access.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -261,7 +261,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042010_agent_event_subscriptions.sql", "20261217122042020_agent_platform_events.sql",
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
-	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
+	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 	"20261223191826010_agent_missions.sql"}
 
 func spec() agents.VersionSpec {
