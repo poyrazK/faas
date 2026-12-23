@@ -2094,6 +2094,7 @@ SELECT d.id::text AS deployment_id, d.app_id::text AS app_id, a.slug AS app_slug
 FROM deployments d
 JOIN apps a ON a.id = d.app_id
 WHERE d.status = 'live' AND d.deleted_at IS NULL AND a.status = 'active'
+  AND a.type <> 'agents' -- has no VM (ADR-20261223120000 §9)
   AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.deployment_id = d.id AND NOT s.stale AND NOT s.delete_pending)
 ORDER BY (d.rootfs_key = '') DESC, d.created_at DESC, d.id
 LIMIT sqlc.arg(row_limit)::int;
@@ -34393,3 +34394,21 @@ INSERT INTO sandbox_dedicated_egress_billing_periods
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz,
         sqlc.arg(address_days)::integer, sqlc.arg(cents_per_month)::bigint, sqlc.arg(amount_cents)::bigint)
 ON CONFLICT (account_id, period_start) DO NOTHING;
+
+-- name: SettleAgentsOnlyApp :one
+-- ADR-20261223120000 §9: an app takes its kind from the first source it
+-- deploys. Only an app with no release and none in progress may change, and
+-- only one that asks for no other execution mode.
+UPDATE apps a SET
+  type = CASE WHEN sqlc.arg(agents_only)::boolean THEN 'agents' ELSE 'app' END,
+  workload_class = CASE WHEN sqlc.arg(agents_only)::boolean THEN 'job' ELSE 'http' END,
+  manifest = CASE WHEN sqlc.arg(agents_only)::boolean
+    THEN coalesce(a.manifest, '{}'::jsonb) || '{"execution_mode":"job"}'::jsonb
+    ELSE coalesce(a.manifest, '{}'::jsonb) - 'execution_mode' END
+WHERE a.id = sqlc.arg(app_id)::uuid AND a.status <> 'deleted'
+  AND a.type = CASE WHEN sqlc.arg(agents_only)::boolean THEN 'app' ELSE 'agents' END
+  AND (NOT sqlc.arg(agents_only)::boolean
+    OR coalesce(a.manifest->>'execution_mode', '') IN ('', 'request') AND a.workload_class = 'http')
+  AND NOT EXISTS (SELECT 1 FROM deployments d
+    WHERE d.app_id = a.id AND d.status NOT IN ('failed', 'cancelled'))
+RETURNING a.id;

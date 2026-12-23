@@ -419,6 +419,9 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if manifestProblem != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: source manifest: %s", manifestProblem.Detail)
 	}
+	if app, manifestProblem = settleAgentsOnlyApp(ctx, g.store, app, manifest); manifestProblem != nil {
+		return nil, agentPinStatus(manifestProblem)
+	}
 	dockerfilePath, dockerfileBuild, buildErr := bridgeDockerfileBuild(req.SourcePath, app, manifest)
 	if buildErr != nil {
 		return nil, buildErr

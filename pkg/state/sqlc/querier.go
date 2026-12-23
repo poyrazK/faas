@@ -10800,6 +10800,10 @@ type Querier interface {
 	SetVerificationRunTaskDeadline(ctx context.Context, db DBTX, arg SetVerificationRunTaskDeadlineParams) error
 	SetWorkflowRunWakeFenced(ctx context.Context, db DBTX, arg SetWorkflowRunWakeFencedParams) (int64, error)
 	SetWorkflowScheduleOccurrenceReplay(ctx context.Context, db DBTX, arg SetWorkflowScheduleOccurrenceReplayParams) (int64, error)
+	// ADR-20261223120000 §9: an app takes its kind from the first source it
+	// deploys. Only an app with no release and none in progress may change, and
+	// only one that asks for no other execution mode.
+	SettleAgentsOnlyApp(ctx context.Context, db DBTX, arg SettleAgentsOnlyAppParams) (pgtype.UUID, error)
 	// Records a run's outcome and releases the lease. A failed run keeps the
 	// cursor where the last success left it.
 	SettleAnalyticsExportDestination(ctx context.Context, db DBTX, arg SettleAnalyticsExportDestinationParams) error

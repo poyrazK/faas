@@ -136,7 +136,7 @@ func (m *MemStore) OperatorLiveDeploymentsWithoutSnapshot(_ context.Context, lim
 	var out []UnsnapshottedDeployment
 	for _, d := range m.deployments {
 		a, ok := m.apps[d.AppID]
-		if d.Status != DeployLive || d.DeletedAt != nil || !ok || a.Status != AppActive || usable[d.ID] {
+		if d.Status != DeployLive || d.DeletedAt != nil || !ok || a.Status != AppActive || a.Type == AppTypeAgents || usable[d.ID] {
 			continue
 		}
 		out = append(out, UnsnapshottedDeployment{DeploymentID: d.ID, AppID: a.ID, AppSlug: a.Slug, AccountID: a.AccountID,

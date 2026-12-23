@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path"
 	"slices"
@@ -45,6 +46,38 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 		target = agentstore.DeployTarget{AppID: parent.ID, Scope: api.DefaultEnvScope, Preview: true}
 	}
 	return s.agentAPI.ResolveDeployment(ctx, acct, target, m)
+}
+
+// settleAgentsOnlyApp makes the app's kind follow its first source: a source
+// with agents_only has no VM and no URL (ADR-20261223120000 §9). An app that
+// already has a release keeps its kind, and a source of the other kind is
+// refused. A deploy without a manifest, such as an image, is of the other kind.
+func settleAgentsOnlyApp(ctx context.Context, store any, app state.App, m *gregalemanifest.Manifest) (state.App, *api.Problem) {
+	agentsOnly := m != nil && m.AgentsOnly
+	if agentsOnly == (app.Type == state.AppTypeAgents) {
+		return app, nil
+	}
+	refused := func(detail string) (state.App, *api.Problem) {
+		return app, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", detail)
+	}
+	if agentsOnly && app.Type == state.AppTypeFunction {
+		return refused("agents_only: this app is a function; deploy the agents to an app of their own")
+	}
+	settler, ok := store.(state.AgentsOnlyAppStore)
+	if !ok {
+		return app, api.ErrCapacity("agents_only deploys are unavailable")
+	}
+	settled, err := settler.SettleAgentsOnlyApp(ctx, app.ID, agentsOnly)
+	switch {
+	case err == nil:
+		return settled, nil
+	case !errors.Is(err, state.ErrConflict):
+		return app, api.ErrCapacity("could not prepare the app for an agents_only deploy")
+	case agentsOnly:
+		return refused("agents_only: this app already has a release that runs, or another execution mode; deploy the agents to an app of their own")
+	default:
+		return refused("this app only releases agents; set agents_only: true, or deploy to another app")
+	}
 }
 
 func declaresAgentTriggers(m *gregalemanifest.Manifest) bool {

@@ -85115,6 +85115,7 @@ SELECT d.id::text AS deployment_id, d.app_id::text AS app_id, a.slug AS app_slug
 FROM deployments d
 JOIN apps a ON a.id = d.app_id
 WHERE d.status = 'live' AND d.deleted_at IS NULL AND a.status = 'active'
+  AND a.type <> 'agents' -- has no VM (ADR-20261223120000 §9)
   AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.deployment_id = d.id AND NOT s.stale AND NOT s.delete_pending)
 ORDER BY (d.rootfs_key = '') DESC, d.created_at DESC, d.id
 LIMIT $1::int
@@ -120598,6 +120599,37 @@ func (q *Queries) SetWorkflowScheduleOccurrenceReplay(ctx context.Context, db DB
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const settleAgentsOnlyApp = `-- name: SettleAgentsOnlyApp :one
+UPDATE apps a SET
+  type = CASE WHEN $1::boolean THEN 'agents' ELSE 'app' END,
+  workload_class = CASE WHEN $1::boolean THEN 'job' ELSE 'http' END,
+  manifest = CASE WHEN $1::boolean
+    THEN coalesce(a.manifest, '{}'::jsonb) || '{"execution_mode":"job"}'::jsonb
+    ELSE coalesce(a.manifest, '{}'::jsonb) - 'execution_mode' END
+WHERE a.id = $2::uuid AND a.status <> 'deleted'
+  AND a.type = CASE WHEN $1::boolean THEN 'app' ELSE 'agents' END
+  AND (NOT $1::boolean
+    OR coalesce(a.manifest->>'execution_mode', '') IN ('', 'request') AND a.workload_class = 'http')
+  AND NOT EXISTS (SELECT 1 FROM deployments d
+    WHERE d.app_id = a.id AND d.status NOT IN ('failed', 'cancelled'))
+RETURNING a.id
+`
+
+type SettleAgentsOnlyAppParams struct {
+	AgentsOnly bool
+	AppID      pgtype.UUID
+}
+
+// ADR-20261223120000 §9: an app takes its kind from the first source it
+// deploys. Only an app with no release and none in progress may change, and
+// only one that asks for no other execution mode.
+func (q *Queries) SettleAgentsOnlyApp(ctx context.Context, db DBTX, arg SettleAgentsOnlyAppParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, settleAgentsOnlyApp, arg.AgentsOnly, arg.AppID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const settleCustomerOperationWorkflow = `-- name: SettleCustomerOperationWorkflow :execrows

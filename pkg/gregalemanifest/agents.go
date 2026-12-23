@@ -93,6 +93,9 @@ var (
 // validateAgents checks what the file alone can show. Whether a named
 // integration or bucket exists is checked by the deploy.
 func (m *Manifest) validateAgents(plan api.Plan) error {
+	if err := m.validateAgentsOnly(); err != nil {
+		return err
+	}
 	if len(m.Agents) == 0 {
 		return nil
 	}

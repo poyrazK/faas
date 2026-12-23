@@ -1424,7 +1424,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		buildDependencies = append(buildDependencies, pins...)
-		agentVersions, agentProblem := s.deploymentAgents(ctx, acct, app, environment, manifest)
+		settled, agentProblem := settleAgentsOnlyApp(ctx, s.store, app, manifest)
+		var agentVersions json.RawMessage
+		if agentProblem == nil {
+			app = settled
+			agentVersions, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
+		}
 		if agentProblem != nil {
 			_ = os.Remove(staged)
 			if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {

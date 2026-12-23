@@ -1642,6 +1642,9 @@ type Manifest struct {
 	// Agents are the hosted agents released with this app
 	// (ADR-20261223120000).
 	Agents []AgentConfig `yaml:"agents,omitempty"`
+	// AgentsOnly marks a source that holds agents and no app: it is not
+	// built, and its app has no VM and no URL (ADR-20261223120000 §9).
+	AgentsOnly bool `yaml:"agents_only,omitempty"`
 	// Labels are the app's key/value labels (ADR-20261031100025 §7). A deploy
 	// sets these keys and removes none: a key dropped from the manifest stays
 	// until `gregale app label unset` removes it. Labels are not secret.

@@ -497,6 +497,11 @@ func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) 
 		p.ReleaseCommand = resolved.Command
 		p.ReleaseCommandShell = resolved.CommandShell
 	}
+	if agents, ok, err := agentsOnlyRelease(ctx, store, p.AppID); err != nil {
+		return EnqueueResult{}, err
+	} else if ok {
+		return enqueueAgentsOnly(ctx, store, agents, notif, p)
+	}
 	if p.ImageRef != "" {
 		return enqueueProjectImage(ctx, store, notif, p)
 	}
