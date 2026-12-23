@@ -31,12 +31,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/pquerna/otp/totp"
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/authcode"
 	"github.com/onebox-faas/faas/pkg/middleware"
@@ -60,7 +59,7 @@ type mfaTestEnv struct {
 	store  *state.MemStore
 	acct   state.Account
 	mgr    *session.Manager
-	id     *age.X25519Identity
+	id     *agekey.Identity
 	cookie *http.Cookie
 }
 
@@ -142,9 +141,9 @@ func setupWithMFA(t *testing.T, plan api.Plan, mfaRequired, mfaEnrolled bool) mf
 	prevRec := mfaRecipient
 	prevIdent := mfaIdentity
 	prevIdents := mfaIdentities
-	SetMFARecipient(func() *age.X25519Recipient { return id.Recipient() })
-	SetMFAIdentity(func() *age.X25519Identity { return id })
-	SetMFAIdentities(func() []*age.X25519Identity { return []*age.X25519Identity{id} })
+	SetMFARecipient(func() *agekey.Recipient { return id.Recipient() })
+	SetMFAIdentity(func() *agekey.Identity { return id })
+	SetMFAIdentities(func() []*agekey.Identity { return []*agekey.Identity{id} })
 	t.Cleanup(func() {
 		SetMFARecipient(prevRec)
 		SetMFAIdentity(prevIdent)
@@ -389,7 +388,7 @@ func TestMFAEnroll_RejectsAlreadyEnrolled(t *testing.T) {
 func TestMFAEnroll_RejectsWhenRecipientMissing(t *testing.T) {
 	e := setupWithMFA(t, api.PlanPro, false, false)
 	prevRec := mfaRecipient
-	SetMFARecipient(func() *age.X25519Recipient { return nil })
+	SetMFARecipient(func() *agekey.Recipient { return nil })
 	t.Cleanup(func() { SetMFARecipient(prevRec) })
 
 	rec := e.do(t, http.MethodPost, "/v1/account/mfa/enroll", nil)

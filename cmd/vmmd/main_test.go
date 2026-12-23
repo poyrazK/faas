@@ -18,8 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -40,27 +39,27 @@ import (
 // the rotation-overlap wiring in run() doesn't read /etc/faas/secrets
 // from the test process. Returning a 1-element slice matches the
 // pre-rotation state — the tests don't exercise the overlap window.
-func nopHostKeyDeps(t *testing.T) (loadHostKey func(string) (*age.X25519Identity, error), writeRecipient func(string, *age.X25519Identity) error) {
+func nopHostKeyDeps(t *testing.T) (loadHostKey func(string) (*agekey.Identity, error), writeRecipient func(string, *agekey.Identity) error) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("nopHostKeyDeps: GenerateX25519Identity: %v", err)
 	}
-	return func(string) (*age.X25519Identity, error) { return id, nil },
-		func(string, *age.X25519Identity) error { return nil }
+	return func(string) (*agekey.Identity, error) { return id, nil },
+		func(string, *agekey.Identity) error { return nil }
 }
 
 // nopHostKeysDep returns a loadHostKeys stub that mirrors
 // nopHostKeyDeps' 1-element slice (issue #316 / ADR-057). Tests
 // that wire a runDeps{} need this in addition to nopHostKeyDeps.
-func nopHostKeysDep(t *testing.T) func(string) ([]*age.X25519Identity, error) {
+func nopHostKeysDep(t *testing.T) func(string) ([]*agekey.Identity, error) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("nopHostKeysDep: GenerateX25519Identity: %v", err)
 	}
-	return func(string) ([]*age.X25519Identity, error) {
-		return []*age.X25519Identity{id}, nil
+	return func(string) ([]*agekey.Identity, error) {
+		return []*agekey.Identity{id}, nil
 	}
 }
 
@@ -302,24 +301,24 @@ func TestDefaultDeps(t *testing.T) {
 // The helper is exercised directly (not via runWithDeps) so the test
 // doesn't block on the gRPC Serve loop.
 func TestLoadOrGenerateHostIdentity_FirstBoot(t *testing.T) {
-	generated, err := age.GenerateX25519Identity()
+	generated, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("age.GenerateX25519Identity: %v", err)
 	}
-	var wroteID *age.X25519Identity
+	var wroteID *agekey.Identity
 	genCalled := false
 	deps := runDeps{
-		loadHostKey: func(string) (*age.X25519Identity, error) {
+		loadHostKey: func(string) (*agekey.Identity, error) {
 			return nil, secretbox.ErrHostKeyNotFound
 		},
-		genAndSaveKey: func(string) (*age.X25519Identity, error) {
+		genAndSaveKey: func(string) (*agekey.Identity, error) {
 			if genCalled {
 				t.Error("GenerateAndSaveHostKey called more than once")
 			}
 			genCalled = true
 			return generated, nil
 		},
-		writeRecipient: func(_ string, id *age.X25519Identity) error {
+		writeRecipient: func(_ string, id *agekey.Identity) error {
 			wroteID = id
 			return nil
 		},
@@ -345,19 +344,19 @@ func TestLoadOrGenerateHostIdentity_FirstBoot(t *testing.T) {
 // sealed secret on the box). The identity that flows into
 // writeRecipient must equal the loaded one.
 func TestLoadOrGenerateHostIdentity_Restart(t *testing.T) {
-	loaded, err := age.GenerateX25519Identity()
+	loaded, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("age.GenerateX25519Identity: %v", err)
 	}
 	genCalled := false
-	var wroteID *age.X25519Identity
+	var wroteID *agekey.Identity
 	deps := runDeps{
-		loadHostKey: func(string) (*age.X25519Identity, error) { return loaded, nil },
-		genAndSaveKey: func(string) (*age.X25519Identity, error) {
+		loadHostKey: func(string) (*agekey.Identity, error) { return loaded, nil },
+		genAndSaveKey: func(string) (*agekey.Identity, error) {
 			genCalled = true
 			return nil, errors.New("must not be called on restart")
 		},
-		writeRecipient: func(_ string, id *age.X25519Identity) error {
+		writeRecipient: func(_ string, id *agekey.Identity) error {
 			wroteID = id
 			return nil
 		},
@@ -382,11 +381,11 @@ func TestLoadOrGenerateHostIdentity_Restart(t *testing.T) {
 // is the only way apid / builderd can seal secrets, so a missing
 // recipient would silently break PUTs at runtime — fail loud).
 func TestLoadOrGenerateHostIdentity_WriteRecipientFailure(t *testing.T) {
-	loaded, _ := age.GenerateX25519Identity()
+	loaded, _ := agekey.GenerateClassicIdentity()
 	wantErr := errors.New("disk full")
 	deps := runDeps{
-		loadHostKey:    func(string) (*age.X25519Identity, error) { return loaded, nil },
-		writeRecipient: func(string, *age.X25519Identity) error { return wantErr },
+		loadHostKey:    func(string) (*agekey.Identity, error) { return loaded, nil },
+		writeRecipient: func(string, *agekey.Identity) error { return wantErr },
 	}
 	_, _, _, err := loadOrGenerateHostIdentity(deps, "/x/host.age", "/x/host.age.pub")
 	if err == nil {

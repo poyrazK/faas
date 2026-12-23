@@ -26,9 +26,9 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
@@ -78,7 +78,7 @@ func main() {
 	wire.Daemon("schedd", run)
 }
 
-func loadHostAgeIdentities(path string) ([]*age.X25519Identity, error) {
+func loadHostAgeIdentities(path string) ([]*agekey.Identity, error) {
 	if path == "" {
 		path = secretbox.DefaultHostKeyPath
 	}
@@ -364,7 +364,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err != nil {
 		return err
 	}
-	var executionHostAgeIdentities []*age.X25519Identity
+	var executionHostAgeIdentities []*agekey.Identity
 	if executionEnabled {
 		if deps.executionArtifacts == nil {
 			return errors.New("schedd: execution dispatch enabled but runtime artifacts or authenticated payload decoder is not wired")
@@ -2172,7 +2172,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAppOwnership(engine.OwnsApp).
 		WithForeignReportRelay(engine)
 	// ADR-20261027090010 §1: agent runs stay off unless this schedd opts in.
-	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, os.Getenv)
+	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, agentstore.New(pool), os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -2185,6 +2185,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("sandbox sessions enabled")
 			// ADR-20261027090013 §12: a deleted template's warm snapshots go.
 			go agentRunner.RunSandboxTemplateSnapshotSweep(ctx)
+			// The warm snapshots an earlier process recorded, then
 			// ADR-20261128180407 amendment 2 §5: the operator's warm shapes.
 			go agentRunner.RunSandboxPrewarm(ctx)
 		}
@@ -3103,8 +3104,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go (&webhook.RetentionWorker{
 		Store: store, Metrics: webhookDispatcher.HealthMetrics, Log: log,
 	}).Run(ctx)
-	webhookDispatcher.IdentityLoader = func() []*age.X25519Identity {
-		return append([]*age.X25519Identity(nil), deliveryReaders...)
+	webhookDispatcher.IdentityLoader = func() []*agekey.Identity {
+		return append([]*agekey.Identity(nil), deliveryReaders...)
 	}
 	// Propagate the dispatcher's lifecycle error through loopErr so
 	// a non-context-canceled exit (e.g. a poisoned row) tears down

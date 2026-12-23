@@ -1346,6 +1346,18 @@ func TestDashboardStagePayload(t *testing.T) {
 		}
 	})
 
+	t.Run("failed-row-keeps-its-stored-explanation", func(t *testing.T) {
+		got, err := dashboardStagePayload(state.Deployment{ID: "d-3", Status: state.DeployFailed, ErrorCode: api.CodeAppStartupCrash,
+			ErrorHint: "crashed", ErrorWhy: "it requires SUPABASE_URL", ErrorFix: "set SUPABASE_URL",
+			StageState: json.RawMessage(`{"history":[{"name":"image_build","status":"failed"}]}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e := got.FailureExplanation; e == nil || e.Title == "" || e.Why != "it requires SUPABASE_URL" || e.Fix != "set SUPABASE_URL" {
+			t.Fatalf("FailureExplanation = %+v, want the stored why and fix under the catalog title", e)
+		}
+	})
+
 	t.Run("failed-row-renders-failed-footer", func(t *testing.T) {
 		now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 		ss := state.StageState{

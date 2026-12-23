@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copydatabases"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -38,7 +38,7 @@ func cloneBoundImportFixture(t *testing.T) (databaseSQLPinsFixture, state.Projec
 	if _, err = f.s.RecordProjectEnvironmentClonePostgresArchive(f.ctx, f.l, x.archive.Scope.SourceDatabaseID, x.oid, input); err != nil {
 		t.Fatal(err)
 	}
-	r, err := copydatabases.OpenPreparation([]*age.X25519Identity{f.key}, f.source, x.plan, x.oid, pins.Sealed)
+	r, err := copydatabases.OpenPreparation([]*agekey.Identity{f.key}, f.source, x.plan, x.oid, pins.Sealed)
 	if err != nil {
 		t.Fatal(err)
 	}

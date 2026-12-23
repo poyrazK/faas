@@ -5,9 +5,9 @@ import (
 	"errors"
 	"reflect"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
@@ -109,8 +109,8 @@ type clonePostgresVerificationRetryWorker struct {
 	prepared      clonePostgresDatabasePreparation
 	actual        copyarchive.RestoreTarget
 	manifest      copycontents.Manifest
-	identities    []*age.X25519Identity
-	recipient     *age.X25519Recipient
+	identities    []*agekey.Identity
+	recipient     *agekey.Recipient
 	attempts      state.ProjectEnvironmentClonePostgresVerificationAttemptStore
 	verifications state.ProjectEnvironmentClonePostgresVerificationStore
 	pins          state.ProjectEnvironmentClonePostgresDatabaseSQLPinsStore

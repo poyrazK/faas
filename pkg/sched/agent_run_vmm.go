@@ -31,6 +31,10 @@ type AgentRunSpec struct {
 	CPUMillicores int
 	Relay         *AgentRunRelay
 	InputKey      string
+	// ContextSrcKey and ContextDepsKey are the run's context images.
+	ContextSrcKey  string
+	ContextDepsKey string
+	ContextPkgKey  string
 	// Snapshot is the preset snapshot to restore; vmmd cold-boots when it
 	// is nil, stale or fails (ADR-005).
 	Snapshot *AgentRunSnapshot
@@ -132,6 +136,7 @@ func (c *VMMClient) RunAgent(ctx context.Context, spec AgentRunSpec, run agentru
 		Instance: spec.Instance, AccountId: spec.AccountID, Plan: string(spec.Plan), BaseKey: spec.BaseKey, LayerKey: spec.LayerKey,
 		VcpuCount: int32(spec.VCPU), MemSizeMib: int32(spec.MemSizeMiB), CpuMillicores: int32(spec.CPUMillicores), Run: body,
 		Relay: relayToProto(spec.Relay), InputKey: spec.InputKey, Snapshot: snapshotToProto(spec.Snapshot),
+		ContextSrcKey: spec.ContextSrcKey, ContextDepsKey: spec.ContextDepsKey, ContextPkgKey: spec.ContextPkgKey,
 		ModelWaitPauseAfterMs: int32(spec.ModelWaitPauseAfter / time.Millisecond), DeadlineSec: int32(spec.DeadlineSec),
 	}}}); err != nil {
 		return agentrunproto.Result{}, liftErr(err)
@@ -290,7 +295,7 @@ func (c *VMMClient) CaptureSandboxSnapshot(ctx context.Context, spec SandboxSpec
 	resp, err := c.cli.CaptureSandboxSnapshot(wire.WithCorrelationOutgoing(ctx, fields), &vmmdpb.CaptureSandboxSnapshotRequest{
 		Instance: spec.Instance, AccountId: spec.AccountID, Plan: string(spec.Plan), BaseKey: spec.BaseKey, LayerKey: spec.LayerKey,
 		ImageKey: spec.ImageKey, VcpuCount: int32(spec.VCPU), MemSizeMib: int32(spec.MemSizeMiB), CpuMillicores: int32(spec.CPUMillicores),
-		NetworkMode: spec.Network, Namespace: namespace, CaptureId: captureID, Browser: spec.Browser,
+		NetworkMode: spec.Network, Namespace: namespace, CaptureId: captureID, Browser: spec.Browser, Docker: spec.Docker,
 	})
 	if err != nil {
 		return nil, liftErr(err)

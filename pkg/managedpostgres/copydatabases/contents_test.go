@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -94,19 +94,19 @@ func contentsRestore(t *testing.T, f *fixture, r Receipt, d copyinventory.Databa
 	if !filepath.IsAbs(tool) {
 		t.Skip("explicit PostgreSQL dump client required")
 	}
-	identity, e := age.GenerateX25519Identity()
+	identity, e := agekey.GenerateClassicIdentity()
 	if e != nil {
 		t.Fatal(e)
 	}
 	backend := &maintenanceArchiveBackend{}
 	key := "postgres-copies/" + d.Scope.OperationID + "/" + uuid.NewString() + ".age"
-	archive, e := copyarchive.Upload(t.Context(), backend, key, d, []*age.X25519Identity{identity}, 32<<20, func(ctx context.Context, w io.Writer) (copyarchive.Receipt, error) {
+	archive, e := copyarchive.Upload(t.Context(), backend, key, d, []*agekey.Identity{identity}, 32<<20, func(ctx context.Context, w io.Writer) (copyarchive.Receipt, error) {
 		return copyarchive.Export(ctx, source, d, tool, identity.Recipient(), w, 16<<20)
 	})
 	if e != nil {
 		t.Fatal("actual source archive", e)
 	}
-	staged, e := copyarchive.StageRetained(t.Context(), backend, key, d, []*age.X25519Identity{identity}, archive, t.TempDir(), 16<<20, 32<<20)
+	staged, e := copyarchive.StageRetained(t.Context(), backend, key, d, []*agekey.Identity{identity}, archive, t.TempDir(), 16<<20, 32<<20)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -158,17 +158,17 @@ func TestCopyDatabaseContentsIndependentManifestVerifiesRealArchiveAndOriginalKe
 	if e = source.QueryRow(t.Context(), "SELECT current_setting('TimeZone'),current_setting('DateStyle'),current_setting('bytea_output')").Scan(&zone, &date, &bytea); e != nil || zone != originalGUC["TimeZone"] || date != "SQL, DMY" || bytea != "escape" {
 		t.Fatal("capture persisted output settings", e)
 	}
-	original, _ := age.GenerateX25519Identity()
-	rotated, _ := age.GenerateX25519Identity()
+	original, _ := agekey.GenerateClassicIdentity()
+	rotated, _ := agekey.GenerateClassicIdentity()
 	sealed, e := copycontents.Seal(original.Recipient(), manifest)
 	if e != nil {
 		t.Fatal(e)
 	}
-	recovered, e := copycontents.Open([]*age.X25519Identity{rotated, original}, d, sealed)
+	recovered, e := copycontents.Open([]*agekey.Identity{rotated, original}, d, sealed)
 	if e != nil || recovered.Fingerprint() != manifest.Fingerprint() {
 		t.Fatal("original manifest handoff", e)
 	}
-	if _, e = copycontents.Open([]*age.X25519Identity{rotated}, d, sealed); !errors.Is(e, pgerrors.ErrUnavailable) {
+	if _, e = copycontents.Open([]*agekey.Identity{rotated}, d, sealed); !errors.Is(e, pgerrors.ErrUnavailable) {
 		t.Fatal("rotated key adopted original ciphertext", e)
 	}
 	for _, mode := range []string{"scope", "source_oid", "source_role", "fingerprint", "ciphertext", "recipient", "inventory"} {
@@ -190,7 +190,7 @@ func TestCopyDatabaseContentsIndependentManifestVerifiesRealArchiveAndOriginalKe
 		case "inventory":
 			expected.InventoryFingerprint = strings.Repeat("e", 64)
 		}
-		if actual, err := copycontents.Open([]*age.X25519Identity{original, rotated}, expected, input); !reflect.DeepEqual(actual, copycontents.Manifest{}) || err == nil {
+		if actual, err := copycontents.Open([]*agekey.Identity{original, rotated}, expected, input); !reflect.DeepEqual(actual, copycontents.Manifest{}) || err == nil {
 			t.Fatal("substituted original data manifest accepted", mode, err)
 		}
 	}

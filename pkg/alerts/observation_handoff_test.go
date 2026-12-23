@@ -9,8 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -60,7 +59,7 @@ func TestAlertFireDispatchUsesCommittedRecipients(t *testing.T) {
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      statetest.NewMem(unavailableHandoffLookup{MemStore: store}),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		PromQL:     &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
 		Dispatcher: dispatch, Now: func() time.Time { return rule.UpdatedAt.Add(time.Minute) }, Log: discardLog(),
 	})
@@ -83,7 +82,7 @@ func TestObserveOnlySettlesFireClaimedDuringModeChange(t *testing.T) {
 				t.Error(err)
 			}
 		}}),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		PromQL:     &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
 		Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog(),
 	})
@@ -130,10 +129,10 @@ func TestObserveOnlyWebhookResolveRetryDoesNotHoldOtherAccounts(t *testing.T) {
 			received = append(received, kind)
 			return webhookout.Result{StatusCode: 200}
 		})
-		idents := []*age.X25519Identity{ident}
+		idents := []*agekey.Identity{ident}
 		newEvaluator := func() *alerts.Evaluator {
 			return alerts.NewEvaluator(alerts.EvaluatorOptions{
-				Store: store, Identities: func() []*age.X25519Identity { return idents },
+				Store: store, Identities: func() []*agekey.Identity { return idents },
 				PromQL:     &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
 				Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog(),
 			})
@@ -210,7 +209,7 @@ func TestObserveOnlySettlesTimedOutDeferredWebhook(t *testing.T) {
 		ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 			Store:      statetest.NewMem(contextAwareDeliveryStore{MemStore: base}),
 			PromQL:     &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
-			Identity:   func() *age.X25519Identity { return ident },
+			Identity:   func() *agekey.Identity { return ident },
 			Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog(),
 		})
 		tick := func() {
@@ -265,7 +264,7 @@ func TestAnomalyWebhookRecoveryRetriesWithStableEventID(t *testing.T) {
 	for i, count := range []float64{400, 100, 100, 100} {
 		now := start.Add(time.Duration(i) * time.Minute)
 		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
-			Store: store, Identity: func() *age.X25519Identity { return ident },
+			Store: store, Identity: func() *agekey.Identity { return ident },
 			PromQL:     &anomalyProm{currentSamples: count, pastSamples: 100, trafficDays: 7},
 			Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog(),
 		})
@@ -320,7 +319,7 @@ func TestAnomalyPagerDutyRefireWaitsForInFlightResolve(t *testing.T) {
 		start := rule.UpdatedAt.Add(time.Minute)
 		run := func(count float64, now time.Time) error {
 			e := alerts.NewEvaluator(alerts.EvaluatorOptions{
-				Store: store, Identity: func() *age.X25519Identity { return ident },
+				Store: store, Identity: func() *agekey.Identity { return ident },
 				PromQL:     &anomalyProm{currentSamples: count, pastSamples: 100, trafficDays: 7},
 				Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 				Channels:   sender, Now: func() time.Time { return now }, Log: discardLog(),
@@ -395,7 +394,7 @@ func TestAnomalyResumedFireDoesNotBlockAnotherAccount(t *testing.T) {
 			return webhookout.Result{StatusCode: 200}
 		})
 		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
-			Store: store, Identities: func() []*age.X25519Identity { return []*age.X25519Identity{oldIdent, otherIdent} },
+			Store: store, Identities: func() []*agekey.Identity { return []*agekey.Identity{oldIdent, otherIdent} },
 			PromQL:     &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
 			Dispatcher: dispatch, Now: func() time.Time { return firedAt.Add(time.Minute) }, Log: discardLog(),
 		})

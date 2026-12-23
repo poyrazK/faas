@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/e2etest/gitarchive"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
@@ -46,7 +46,7 @@ type Fixture struct {
 	server        *httptest.Server
 	proxy         *httptest.Server
 	caPath        string
-	identity      *age.X25519Identity
+	identity      *agekey.Identity
 	identityPath  string
 	recipientPath string
 	certDirectory string
@@ -60,7 +60,7 @@ func New(t *testing.T) *Fixture {
 	f.caPath, f.identityPath, f.recipientPath = filepath.Join(dir, "provider-ca.pem"), filepath.Join(dir, "host.age"), filepath.Join(dir, "host.age.pub")
 	f.certDirectory = t.TempDir()
 	var err error
-	f.identity, err = age.GenerateX25519Identity()
+	f.identity, err = agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

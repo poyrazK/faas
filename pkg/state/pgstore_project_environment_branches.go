@@ -142,6 +142,12 @@ func (s *PgStore) ProjectEnvironmentBranchBySlug(ctx context.Context, accountID,
 	return branch, err
 }
 
+func (s *PgStore) CountProjectEnvironmentBranches(ctx context.Context, accountID string) (int, error) {
+	var count int
+	err := s.pool.QueryRow(ctx, `select count(*)::int from project_environment_branches where account_id = $1`, accountID).Scan(&count)
+	return count, mapErr(err)
+}
+
 func (s *PgStore) ListProjectEnvironmentBranches(ctx context.Context, accountID, projectID string) ([]ProjectEnvironmentBranch, error) {
 	return s.listProjectEnvironmentBranches(ctx, projectEnvironmentBranchSelect+`
 		 where b.account_id = $1 and b.project_id = $2
