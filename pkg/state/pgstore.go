@@ -1887,8 +1887,10 @@ func (s *PgStore) TouchKeyLastUsed(ctx context.Context, keyID string) error {
 	return err
 }
 
-// CountAPIKeys returns the number of non-revoked keys for the
-// account. Matches the partial index api_keys_active_grace_idx
+// CountAPIKeys returns the number of usable keys for the account:
+// neither revoked nor past expires_at. Expiry is lazy (a key nobody
+// presents again keeps status 'active'), so the status alone would
+// count dead keys against the plan. Matches the partial index api_keys_active_grace_idx
 // (status IN ('active','grace')) so the query is O(1) per account
 // in the common case. Used by create + rotate handlers to enforce
 // limits.KeysMax BEFORE minting a new key. Returns 0 for a fresh
@@ -1901,6 +1903,7 @@ func (s *PgStore) CountAPIKeys(ctx context.Context, accountID string) (int, erro
 	err := s.pool.QueryRow(ctx,
 		`select count(*) from api_keys k
 		 where k.account_id = $1 and k.status in ('active','grace')
+		   and (k.expires_at is null or k.expires_at > now())
 		   and not exists (select 1 from orgs o where o.id = k.org_id
 		     and not o.personal_org and o.resource_ownership_enabled)`,
 		accountID).Scan(&n)

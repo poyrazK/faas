@@ -1,6 +1,9 @@
 # Sandbox beta: letting an account in and out
 
-This runbook adds one account to the private sandbox beta, or takes it out.
+This runbook adds one account to the sandbox beta, or takes it out. Since the
+open beta (ADR-20261222150000) the `agents` flag is on by default, so the
+script matters for an account a rule keeps out, for the `stored_workflows`
+flag, and for taking an account out.
 Sandbox sessions, their SDK download and the agent API all belong to the
 `agents` product capability (ADR-20261027090013, ADR-20261023115741). The
 capability is not released by default, so an account the flag is off for
@@ -19,8 +22,8 @@ change. Run it where you run `gregalectl` with operator credentials.
   (`make sandbox-sdk-pack`).
 - **Account.** Find its UUID from the person's email:
   `gregalectl accounts find <email>`.
-- **Plan.** Hobby or above. Free holds no sandbox sessions: every sandbox limit
-  in `pkg/api/limits.go` is 0 on Free, so the script refuses a Free account.
+- **Plan.** Any. A Free account holds one plain ephemeral session
+  (ADR-20261222150000); the paid features answer 403 `agent_limit` on it.
   Changing the plan is the customer's choice; do not change it for them.
 
 ## Letting an account in
@@ -31,7 +34,7 @@ scripts/sandbox-beta-account.sh enable --account-id <uuid> --yes
 ```
 
 `check` prints the plan, the account status and the flag decisions.
-`enable` refuses a Free or non-active account, runs
+`enable` refuses a non-active account, runs
 `gregalectl flags allow` for `agents` and `stored_workflows`, and fails unless
 both decisions then read on. For an account let in before `enable` set both
 flags, run it again. `--reason` overrides the audit reason (default `sandbox beta`).

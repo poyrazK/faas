@@ -8,7 +8,7 @@ func insightsMetaCommon() []cliFlag {
 		{Name: "from", Short: "RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention)", Value: "TIME"},
 		{Name: "until", Short: "RFC 3339 time or duration ago (default now)", Value: "TIME"},
 		{Name: "unit", Short: "customer (default) or subject", Value: "UNIT"},
-		{Name: "by", Short: "breakdown: flag:KEY or property:KEY", Value: "BREAKDOWN"},
+		{Name: "by", Short: "breakdown: flag:KEY, property:KEY or profile:KEY", Value: "BREAKDOWN"},
 	}
 }
 

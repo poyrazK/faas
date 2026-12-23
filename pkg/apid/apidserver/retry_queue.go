@@ -67,6 +67,9 @@ func (s *server) enqueueRetry(ctx context.Context, app state.App, dep state.Depl
 		SourceBuildID: build.ID,
 		LogSpool:      spoolRoot(), Log: s.log,
 		ServiceRollout: app.Manifest.ExecutionMode == api.ExecutionModeService,
+		PrepareBuild: func(ctx context.Context, d state.Deployment) error {
+			return s.copyRetriedAgentCard(ctx, dep.ID, d.ID)
+		},
 	})
 	if err != nil {
 		if errors.Is(err, apidsource.ErrRetrySourceUnavailable) {
