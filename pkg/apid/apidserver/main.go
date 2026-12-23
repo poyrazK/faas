@@ -969,6 +969,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := srv.configureSandboxGroupCredentials(ctx, os.Getenv); err != nil {
 			slog.Error("apid: sandbox sessions refuse secret group credentials", "err", err)
 		}
+		if err := srv.configureA2ACredentials(ctx, os.Getenv); err != nil {
+			slog.Error("apid: outside agents refuse secret group credentials", "err", err)
+		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresUsageCollector(ctx) })
@@ -1982,6 +1985,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+	if srv.agentAPI.ConnectionsEnabled {
+		srv.configureTenantConnections(deps.pool)
+	}
 	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
 	if err != nil {
 		return fmt.Errorf("apid agents: %w", err)
@@ -2900,7 +2907,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgePostgresChanges, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
 	"sort"
 	"time"
 
@@ -24,12 +25,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound/routepolicy"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
 var (
 	// ErrSearchIntegration deliberately does not distinguish other accounts from missing integrations.
 	ErrSearchIntegration = errors.New("agents: invalid web search integration")
+	// ErrConnectionIntegration means an integration a connection names cannot
+	// serve it; like ErrSearchIntegration it does not say why.
+	ErrConnectionIntegration = errors.New("agents: invalid connection integration")
 	// ErrNotFound means the account has no such agent, version or run.
 	ErrNotFound = errors.New("agents: not found")
 	// ErrTenantNotFound means the account has no such platform tenant.
@@ -295,6 +300,8 @@ type Store struct {
 	q        *sqlc.Queries
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
+	// chainHash: see WithA2AChainHash.
+	chainHash func(appID string) string
 	// log reports work the store recovers from without failing the call,
 	// such as a cache entry it could not publish. Nil discards.
 	log *slog.Logger
@@ -389,6 +396,9 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, err
 		}
 	}
+	if err := s.checkConnections(ctx, tx, accountID, spec.CapabilityPolicy.Connections()); err != nil {
+		return Agent{}, Version{}, err
+	}
 	if err := s.checkIntegrations(ctx, tx, accountID, spec.Integrations); err != nil {
 		return Agent{}, Version{}, err
 	}
@@ -466,6 +476,27 @@ func (s *Store) checkSearch(ctx context.Context, tx pgx.Tx, accountID string, ra
 		}
 		if !b.Match(row.Name, row.Origin, row.AllowedMethods, row.AllowedPathPrefixes) || row.CredentialUpdatedAt.Valid == b.Anonymous {
 			return ErrSearchIntegration
+		}
+	}
+	return nil
+}
+
+// checkConnections requires each connection's integration to be one the
+// gateway can call the seller's MCP server with. A later change makes the
+// gateway refuse the calls instead.
+func (s *Store) checkConnections(ctx context.Context, tx pgx.Tx, accountID string, connections []api.AgentConnection) error {
+	for _, c := range connections {
+		if c.Provider != "" {
+			// The run's own tenant brings the credential, later.
+			continue
+		}
+		row, err := s.q.AgentConnectionIntegration(ctx, tx, sqlc.AgentConnectionIntegrationParams{ID: c.Integration, AccountID: accountID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read connection integration: %w", err)
+		}
+		route := routepolicy.Policy{AllowedMethods: row.AllowedMethods, AllowedPathPrefixes: row.AllowedPathPrefixes}
+		if err != nil || !route.AllowsRequest(http.MethodPost, c.Path) {
+			return fmt.Errorf("%w: %s", ErrConnectionIntegration, c.Name)
 		}
 	}
 	return nil

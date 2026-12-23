@@ -993,18 +993,20 @@ test('browser pdf and full-page screenshots', async () => {
 test('browser form and page actions', async () => {
   const { fake, client } = setup();
   const session = await client.create({ options: { browser: true } });
-  for (let seq = 1; seq <= 4; seq++) {
+  for (let seq = 1; seq <= 5; seq++) {
     fake.actionResults.set(seq, { kind: 'click', exit_code: 0, result: { url: 'https://e.test/' } });
   }
   await session.browserAction({ kind: 'click', selector: '#row', button: 'right', clickCount: 2 });
   await session.browserAction({ kind: 'drag', ref: 3, toSelector: '#done' });
   await session.browserAction({ kind: 'check', selector: '#terms', checked: false });
   await session.browserAction({ kind: 'wait', waitFor: 'network_idle' });
+  await session.browserAction({ kind: 'request_help', reason: 'payment' });
   assert.deepEqual(fake.actions, [
     { kind: 'click', selector: '#row', button: 'right', click_count: 2 },
     { kind: 'drag', ref: 3, to_selector: '#done' },
     { kind: 'check', selector: '#terms', checked: false },
     { kind: 'wait', wait_for: 'network_idle' },
+    { kind: 'request_help', reason: 'payment' },
   ]);
 });
 
