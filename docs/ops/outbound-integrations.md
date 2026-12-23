@@ -2316,3 +2316,108 @@ keyboard action per call, the computer-use loop.
 - **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP=1` on outboundd, and
   desktops on apid (`FAAS_SANDBOX_DESKTOP_BASE=1`). The query above lists
   these sessions too.
+
+#### Connections to a seller's own MCP servers (ADR-20261027090017 amendment 1)
+
+An agent version can name MCP servers under `capability_policy.data`. Each
+one is an outbound integration of the account: customer-owned, not an AI
+integration, with a sealed credential, and allowing `POST` to the server's
+path.
+
+```json
+{"data": {"connections": [
+  {"name": "billing", "integration": "<integration ID>", "path": "/mcp",
+   "tools": [{"name": "lookup_invoice", "read_only": true},
+             {"name": "refund"}]}
+]}}
+```
+
+- **Names.** A run calls `billing__lookup_invoice`. Tools the version does
+  not list are not offered. A listed tool the server does not have is hidden.
+- **Modes.** A `read_only` tool is allowed and any other waits for approval,
+  unless the version sets a `mode`. The server's `readOnlyHint` is ignored.
+- **Taint.** Results taint the run unless the connection is `trusted`. A tool
+  not marked `read_only` acts, so a tainted run's call follows `taint_mode`.
+- **What the server receives.** The integration's `Authorization` value,
+  `Gregale-Run`, and `Gregale-Tenant` when the run has a tenant. A run can
+  set none of them.
+- **Limits.** Each call, and each read of a server's tool list, takes one
+  admission from the integration, so its rate, concurrency, daily limit,
+  cooldown and circuit breaker apply. The integration's request timeout
+  bounds the whole exchange, at most 60 seconds. A tool list is reused for
+  60 seconds.
+- **Lost replies.** A call is never repeated. When the reply is lost, the run
+  is told that the call may have happened.
+- **Metrics.** `source="connection"` on `outbound_capability_calls_total` and
+  `outbound_capability_call_seconds`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_CONNECTIONS=1` on outboundd, then on apid.
+  Both are off by default. To stop it, clear outboundd's first: runs lose the
+  tools at once, and stored versions keep their policy.
+
+#### Customers' own sign-ins (ADR-20261027090017 amendment 1)
+
+Under the same switch, a seller registers its OAuth client at a provider and
+sends a customer a link to connect their account. The providers are `linear`,
+`github`, `slack`, `google_drive`, `gmail` and `notion`. **None has been
+signed in to for real yet.** They follow the providers' documents; do not
+turn the switch on before each has passed a live check.
+
+A policy names the provider in place of an integration, and each run uses
+what its own tenant connected:
+
+```json
+{"data": {"connections": [
+  {"name": "tasks", "provider": "linear",
+   "tools": [{"name": "list_issues", "read_only": true}, {"name": "save_issue"}]}
+]}}
+```
+
+1. `POST /v1/oauth-clients` stores the client. `GET /v1/oauth-clients` also
+   returns the `redirect_uri` to register with the provider.
+2. `POST /v1/tenant-connections` returns a link that works once, for 10
+   minutes. The customer sees who asks for what, then signs in.
+3. The browser returns to the seller with `connection_id` and
+   `connection_state`. The seller reads
+   `GET /v1/tenant-connections/{id}` for the outcome: a query can be forged.
+
+The CLI does the same: `gregale agent oauth client list|create|delete` and
+`gregale agent connection list|get|start|revoke`. The client secret is read
+from stdin or a variable, never from an argument.
+
+- **Webhooks.** An account receiver can subscribe to
+  `tenant_connection.connected` and `tenant_connection.reconnect_required`
+  (with the reason). A trigger queues them in the transaction that changes the
+  connection. A link nobody used, a refresh and a revocation send nothing.
+- **Who holds what.** apid seals the client secret and the code to outboundd
+  and cannot open either. outboundd exchanges the code and seals the tokens.
+  Without a sealing identity outboundd logs a warning and exchanges nothing.
+- **A failed sign-in** ends in `reconnect_required` with a reason:
+  `access_denied`, `provider_error`, `provider_rejected`,
+  `scopes_not_granted`, `sign_in_expired`, `exchange_uncertain` (the answer
+  was lost, so the code is not sent again) or `internal_error`.
+  `provider_unreachable` means the code was never taken.
+- **Refresh.** outboundd renews a grant 30 minutes before it expires. When the
+  provider refuses for another reason than the grant (a wrong client secret, a
+  rate limit, no route), the grant is kept and tried again after 5 minutes.
+  `grant_ended`, `scopes_not_granted`, `expired` and `refresh_uncertain` (the
+  answer was lost, and the refresh token may be spent) need a new sign-in.
+- **Suspending** a tenant stops use and refresh at once and keeps the grant.
+- **Revoking**, offboarding the tenant or deleting the account ends the grant.
+  outboundd then tells the provider, and tries for a day. After that the
+  tokens are deleted either way: look for "did not revoke" in its log.
+- **Reconnecting** replaces the earlier grant without revoking it at the
+  provider, because that could end the new one too.
+- **In a run.** Without a connection the provider's tools are not listed, and
+  a call says the customer has to connect. After a 401 outboundd renews the
+  grant once and calls again; concurrent runs share the refresh. A grant
+  connected or renewed within the last minute is not renewed again. The
+  provider gets the token only, not `Gregale-Tenant` or `Gregale-Run`.
+- **Limits.** Providers' calls have no integration to admit them. The run's
+  tool-call budget and the provider's own limits bound them.
+
+| Provider | What the seller has to know |
+|---|---|
+| `github` | For a GitHub App ask for the scope `app_permissions`; for an OAuth App name its scopes. An OAuth App's `repo` covers every repository, writes included |
+| `slack` | The app has to be internal or in the Marketplace |
+| `google_drive`, `gmail` | The OAuth client has to be marked for AI agents. Google ends both with one revocation, so ending one leaves the other's grant and only deletes the tokens here |
+| `notion` | Register the client once at `https://mcp.notion.com/register`; the scope is `default` |

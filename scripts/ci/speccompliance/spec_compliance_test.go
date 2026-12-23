@@ -593,6 +593,17 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-tool-statements/{id}":              true,
 	"POST /v1/sandbox-tool-statements/{id}/invoice":     true,
 	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
+
+	// Tenant connections belong to the same internal agents capability
+	// (ADR-20261027090017).
+	"GET /v1/oauth-clients":              true,
+	"POST /v1/oauth-clients":             true,
+	"DELETE /v1/oauth-clients/{id}":      true,
+	"GET /v1/tenant-connections":         true,
+	"POST /v1/tenant-connections":        true,
+	"GET /v1/tenant-connections/{id}":    true,
+	"DELETE /v1/tenant-connections/{id}": true,
+
 	"GET /v1/sandbox-sdk":                                     true,
 	"GET /v1/sandbox-sdk/{file}":                              true,
 	"GET /v1/sandboxes/{id}/usage":                            true, // ADR-20261214155209 §1
