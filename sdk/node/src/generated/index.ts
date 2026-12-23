@@ -3332,11 +3332,13 @@ export type { PlatformTenantSelfConsumerResponse } from './models/PlatformTenant
 export type { PlatformTenantSelfConsumerRevocationResponse } from './models/PlatformTenantSelfConsumerRevocationResponse.js';
 export type { PlatformTenantSelfConsumersResponse } from './models/PlatformTenantSelfConsumersResponse.js';
 export type { PlatformTenantSelfDeploymentResponse } from './models/PlatformTenantSelfDeploymentResponse.js';
+export type { PlatformTenantSelfFeaturesResponse } from './models/PlatformTenantSelfFeaturesResponse.js';
 export type { PlatformTenantSelfHealthResponse } from './models/PlatformTenantSelfHealthResponse.js';
 export type { PlatformTenantSelfHostnameResponse } from './models/PlatformTenantSelfHostnameResponse.js';
 export type { PlatformTenantSelfPlan } from './models/PlatformTenantSelfPlan.js';
 export type { PlatformTenantSelfPlanChange } from './models/PlatformTenantSelfPlanChange.js';
 export type { PlatformTenantSelfPlanChangeRequest } from './models/PlatformTenantSelfPlanChangeRequest.js';
+export type { PlatformTenantSelfPlanFeature } from './models/PlatformTenantSelfPlanFeature.js';
 export type { PlatformTenantSelfPlanResponse } from './models/PlatformTenantSelfPlanResponse.js';
 export type { PlatformTenantSelfStatementListResponse } from './models/PlatformTenantSelfStatementListResponse.js';
 export type { PlatformTenantSpendCapResponse } from './models/PlatformTenantSpendCapResponse.js';
