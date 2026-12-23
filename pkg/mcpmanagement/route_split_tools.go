@@ -42,7 +42,7 @@ type routeSplitChange struct {
 
 func registerRouteSplits(s *mcp.Server, m *management) {
 	register(s, m, "gregale_get_route_resources", "Read which routes an app's memory and CPU peaks come from over a window, and the split the platform suggests when one rarely-called route sizes the whole app. Read-only.", m.getRouteResources)
-	register(s, m, "gregale_list_route_splits", "List the app's route splits (a route moved to its own app) with their phase: creating, deploying, rule_live, done, rolled_back or undone. Read-only.", m.listRouteSplits)
+	register(s, m, "gregale_list_route_splits", "List the app's route splits (a route moved to its own app) with their phase: creating, deploying, rule_live, done, rolled_back or undone. A done split with undo_requested_at is being undone. Read-only.", m.listRouteSplits)
 	register(s, m, "gregale_plan_route_split", "Review applying the app's suggested route split (op apply: a new app serves the route, sized for it, and the app is sized down) or undoing a finished one (op undo: the app serves the route again at its earlier size and the route's app is deleted). Changes nothing; apply with gregale_apply_operation, then follow it with gregale_list_route_splits.", m.planRouteSplit)
 }
 
@@ -177,7 +177,7 @@ func (m *management) runRouteSplitChange(ctx context.Context, p *releasePlan, re
 			if err != nil {
 				return nil, err
 			}
-			if split.Phase == "undone" {
+			if split.Phase == "undone" || split.UndoRequestedAt != "" {
 				return split, nil
 			}
 		}

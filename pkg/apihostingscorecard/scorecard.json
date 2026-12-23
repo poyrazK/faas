@@ -203,9 +203,12 @@
       "name": "Capability acceptance: delivery",
       "category": "delivery",
       "description": "Each released delivery capability passes its catalogued acceptance test before it is offered to an account (ADR-20261023115741).",
-      "capabilities": ["alert-rollbacks", "apps", "builds", "claimable-deploys", "deploy-diff", "deploy-freezes", "deploy-overrides", "deploy-queue-controls", "deploy-scans", "deploy-tokens", "deployment-aliases", "environment-branches", "environment-clones", "environment-gitops", "environment-promotions", "environment-release-sets", "environments", "gitlab-deploys", "kubernetes-manifests", "projects", "registry-credentials", "release-approvals", "release-commands", "release-gates", "resource-labels", "rollback", "scenario-tests", "scheduled-releases", "service-migration", "source-ref-deploys", "starter-templates", "stateless-contract", "traffic-mirroring", "verification-contracts"],
+      "capabilities": ["alert-rollbacks", "apps", "builds", "claimable-deploys", "deploy-diff", "deploy-freezes", "deploy-overrides", "deploy-queue-controls", "deploy-scans", "deploy-tokens", "deployment-aliases", "environment-branches", "environment-clones", "environment-gitops", "environment-promotions", "environment-release-sets", "environments", "feature-flags", "flag-customers", "flag-notifications", "gitlab-deploys", "kubernetes-manifests", "projects", "registry-credentials", "release-approvals", "release-commands", "release-gates", "resource-labels", "rollback", "scenario-tests", "scheduled-releases", "service-migration", "source-ref-deploys", "starter-templates", "stateless-contract", "traffic-mirroring", "verification-contracts"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
+        {"kind": "test", "locator": "cmd/e2e/feature_flags_native_restore_metal_test.go::TestFeatureFlagsNativeParkRestoreMetal"},
+        {"kind": "test", "locator": "pkg/apid/apidserver/capability_gate_test.go::TestFlagCustomersFollowFeatureFlags"},
+        {"kind": "test", "locator": "pkg/flagnotify/flagnotify_test.go::TestRunner"},
         {"kind": "test", "locator": "pkg/apid/apidserver/handlers_project_environment_branches_test.go::TestEnvironmentBranchPublishesParentBuilds"},
         {"kind": "test", "locator": "cmd/gregale/commands_scheduled_releases_test.go::TestScheduledReleaseLines"},
         {"kind": "test", "locator": "cmd/gregale/deploy_preflight_test.go::TestDeployPreflightRepoSourcePreservesRef"},
@@ -295,9 +298,11 @@
       "name": "Capability acceptance: observability",
       "category": "observability",
       "description": "Each released observability capability passes its catalogued acceptance test before it is offered to an account (ADR-20261023115741).",
-      "capabilities": ["alert-presets", "alerts", "app-health", "audit-log", "custom-metrics", "debug", "debug-dependencies", "debug-regressions", "issue-alert-policies", "issue-ingest", "issue-ownership", "issue-saved-views", "issue-slack", "issue-split-rules", "issue-trackers", "log-drains", "logs", "metrics", "notification-channels", "production-debugger", "profile-captures", "resource-conditions", "route-resource-peaks", "status-page", "tracing", "wake-timeline"],
+      "capabilities": ["alert-presets", "alerts", "app-health", "audit-log", "custom-metrics", "debug", "debug-dependencies", "debug-regressions", "issue-alert-policies", "issue-ingest", "issue-ownership", "issue-saved-views", "issue-slack", "issue-split-rules", "issue-trackers", "log-drains", "logs", "metrics", "notification-channels", "product-analytics", "production-debugger", "profile-captures", "resource-conditions", "route-resource-peaks", "saved-insights", "status-page", "tracing", "wake-timeline"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
+        {"kind": "test", "locator": "pkg/apid/insights/insights_test.go::TestFunnelOrderWindowAndFlagBreakdown"},
+        {"kind": "test", "locator": "pkg/apid/insights/saved_test.go::TestRunSavedValues"},
         {"kind": "test", "locator": "pkg/routeresources/analyze_test.go::TestAnalyzeFindsHeavyRoute"},
         {"kind": "test", "locator": "cmd/gregale/commands_log_drains_test.go::TestCmdLogDrainsListJSON"},
         {"kind": "test", "locator": "pkg/apid/apidserver/handlers_resource_status_test.go::TestResourceStatusAPI"},
@@ -331,9 +336,11 @@
       "name": "Capability acceptance: runtime",
       "category": "reliability",
       "description": "Each released runtime capability passes its catalogued acceptance test before it is offered to an account (ADR-20261023115741).",
-      "capabilities": ["app-tasks", "autoscaling", "autoscaling-targets", "developer-environments", "env-vars", "function-runtimes", "health-probes", "image-runs", "instances", "interactive-app-sessions", "mcp-catalog-monitor", "mcp-gateway-auth", "mcp-oauth", "mcp-readiness-monitoring", "mcp-tasks", "park-and-wake", "reserved-concurrency", "resource-sizing", "runtime-binary", "runtime-go", "secrets", "service-bindings", "service-wake-ahead", "snapshot-lifecycle-hooks", "wake-page", "warm-pool", "workload-identity"],
+      "capabilities": ["app-tasks", "autoscaling", "autoscaling-targets", "desktop-runs", "developer-environments", "env-vars", "function-runtimes", "health-probes", "image-runs", "instances", "interactive-app-sessions", "mcp-catalog-monitor", "mcp-gateway-auth", "mcp-oauth", "mcp-readiness-monitoring", "mcp-tasks", "park-and-wake", "reserved-concurrency", "resource-sizing", "runtime-binary", "runtime-go", "secret-sync", "secrets", "service-bindings", "service-wake-ahead", "snapshot-lifecycle-hooks", "wake-page", "warm-pool", "workload-identity"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
+        {"kind": "test", "locator": "pkg/apid/secretsync/runner_test.go::TestRunnerMirrorsTheSource"},
+        {"kind": "test", "locator": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch"},
         {"kind": "test", "locator": "pkg/api/image_runs_test.go::TestValidateImageRunWorkdir"},
         {"kind": "test", "locator": "cmd/vmmd/workload_identity_config_test.go::TestLoadWorkloadIdentitySigner"},
         {"kind": "test", "locator": "pkg/api/deploy_validation_test.go::TestFunctionBinaryRuntime"},
@@ -417,9 +424,9 @@
       "name": "Disposable isolated execution",
       "category": "security",
       "description": "Untrusted source is admitted only through authenticated, bounded, networkless disposable execution and its payload is not returned in customer reads.",
-      "capabilities": ["disposable-runs"],
+      "capabilities": ["disposable-runs", "run-extensions"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
-      "evidence": [{"kind": "test", "locator": "pkg/apid/apidserver/handlers_executions_test.go::TestCreateExecutionSealsPayloadAndReturnsQueuedProjection"}]
+      "evidence": [{"kind": "test", "locator": "pkg/apid/apidserver/handlers_executions_test.go::TestCreateExecutionSealsPayloadAndReturnsQueuedProjection"}, {"kind": "test", "locator": "pkg/apid/apidserver/agent_pipeline_files_test.go::TestAgentPipelineFileInputs"}]
     },
     {
       "id": "durable-inbound-webhook-reliability",
