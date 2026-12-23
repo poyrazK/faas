@@ -2,6 +2,8 @@ package state_test
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -99,4 +101,121 @@ func platformTenantRefusals(t *testing.T, st state.Store, ctx context.Context) {
 	if got, err := rs.AccountPlatformTenantRefusals(ctx, acct.ID, yesterday); err != nil || len(got[tenant.ID]) != 4 {
 		t.Errorf("after prune = %+v, %v", got, err)
 	}
+}
+
+func TestPlatformTenantUpgradeRefusalsMem(t *testing.T) {
+	platformTenantUpgradeRefusals(t, state.NewMemStore(), context.Background())
+}
+
+func TestPlatformTenantUpgradeRefusalsPG(t *testing.T) {
+	s, pool, ctx := pgStoreAccountCreditsWithPool(t)
+	f, now := platformTenantUpgradeRefusals(t, s, ctx)
+	// AI limits, which outboundd marks once per integration and day, count
+	// too and need no plan.
+	day := now.Format(time.DateOnly)
+	integration := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO outbound_integrations(id,account_id,name,origin,token_hash,rate_per_second,burst,max_in_flight,
+		request_timeout_ms,provider_auth_mode,allowed_methods,allowed_path_prefixes,credential_source,owner_kind,ai_provider)
+		VALUES($1,$2,'refusals-ai','https://api.openai.com',decode(repeat('00',32),'hex'),100,20,4,30000,'managed','{POST}','{/v1}',
+		'customer_sealed','customer','openai')`, integration, f.account); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"tokens", "cost"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO outbound_ai_customer_limit_events
+			(integration_id, platform_tenant_id, usage_date, limit_kind, event, created_at) VALUES ($1, $2, $3, $4, 'reached', $5)`,
+			integration, f.tenant, day, kind, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.PlatformTenantUpgradeRefusals(ctx, f.account, f.tenant, now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ai := map[string]int64{}
+	for _, r := range got[f.tenant] {
+		ai[r.Kind] = r.Refusals
+	}
+	if ai[state.PlatformTenantRefusalAITokens] != 1 || ai[state.PlatformTenantRefusalAICost] != 1 {
+		t.Errorf("AI limits = %+v", got[f.tenant])
+	}
+}
+
+// adr: 20261223120000 — §3, §5: refusals before the current plan and of a
+// feature the customer has now do not count, a suspended customer has none,
+// and publishing marks the customer and sends one event.
+func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Context) (featureFixture, time.Time) {
+	f := newFeatureFixture(t, ctx, st)
+	rs := st.(state.PlatformTenantRefusalStore)
+	now := time.Now().UTC().Truncate(time.Hour)
+	started := now.Add(-time.Hour)
+	add := func(at time.Time, kind, feature string) {
+		t.Helper()
+		if err := rs.AddPlatformTenantRefusals(ctx, []state.PlatformTenantRefusal{{AccountID: f.account, TenantID: f.tenant, Day: at,
+			Kind: kind, Feature: feature, Refusals: 1, LastRefusedAt: at}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kinds := func() []string {
+		t.Helper()
+		all, err := rs.PlatformTenantUpgradeRefusals(ctx, f.account, "", now.AddDate(0, 0, -6), now.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		one, err := rs.PlatformTenantUpgradeRefusals(ctx, f.account, f.tenant, now.AddDate(0, 0, -6), now.Add(time.Minute))
+		if err != nil || len(one[f.tenant]) != len(all[f.tenant]) {
+			t.Fatalf("one customer = %+v, %v; account = %+v", one, err, all)
+		}
+		out := []string{}
+		for _, r := range all[f.tenant] {
+			out = append(out, r.Kind+"/"+r.Feature)
+		}
+		return out
+	}
+	want := func(what string, want ...string) {
+		t.Helper()
+		if got := kinds(); !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", what, got, want)
+		}
+	}
+	add(now, state.PlatformTenantRefusalSpendCap, "")
+	want("without a plan", "spend_cap/")
+	f.assign(t, f.plan(t, "small", []string{"sso"}).ID, started)
+	add(started.Add(-48*time.Hour), state.PlatformTenantRefusalRequestsDay, "")
+	add(now, state.PlatformTenantRefusalFeature, "exports")
+	add(now, state.PlatformTenantRefusalFeature, "sso") // since added to the plan
+	want("on the small plan", "feature/exports", "spend_cap/")
+
+	if _, err := f.features.GrantPlatformTenantFeature(ctx, state.PlatformTenantFeatureGrant{AccountID: f.account, TenantID: f.tenant,
+		FeatureKey: "exports", GrantedBy: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	want("granted the feature", "spend_cap/")
+
+	app := json.RawMessage(`{}`)
+	if _, _, err := st.(state.EventSubscriptionStore).UpsertEventSubscription(ctx, f.account, f.app, api.CustomerEventSource, "customer.*", app); err != nil {
+		t.Fatal(err)
+	}
+	event := api.CustomerUpgradeSignalEvent{TenantID: f.tenant, Refusals: 1, Days: 1, Kinds: []string{"spend_cap"}, Features: []string{}}
+	if err := rs.PublishPlatformTenantUpgradeSignal(ctx, f.account, now, event); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := rs.PlatformTenantUpgradeSignals(ctx, f.account); err != nil || !at[f.tenant].Equal(now) {
+		t.Errorf("published = %v, %v", at, err)
+	}
+	got := drainPlatformEvents(ctx, t, st)
+	if len(got) != 1 || got[0].Type != api.CustomerEventUpgradeSignal || got[0].Source != api.CustomerEventSource {
+		t.Errorf("events = %+v", got)
+	}
+	event.TenantID = uuid.NewString()
+	wantErr(t, "publish for a deleted customer", rs.PublishPlatformTenantUpgradeSignal(ctx, f.account, now, event), state.ErrNotFound)
+
+	tenants := st.(state.PlatformTenantStore)
+	if _, err := tenants.SetPlatformTenantStatus(ctx, f.account, f.tenant, state.PlatformTenantSuspended); err != nil {
+		t.Fatal(err)
+	}
+	want("suspended")
+	if _, err := tenants.SetPlatformTenantStatus(ctx, f.account, f.tenant, state.PlatformTenantActive); err != nil {
+		t.Fatal(err)
+	}
+	return f, now
 }

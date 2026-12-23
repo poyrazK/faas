@@ -62,11 +62,13 @@ func TestTenantPlanFeatures(t *testing.T) {
 	}
 	s.check("other_paths_stay_open", j.otherPaths)
 	s.check("customer_reads_own_features", j.selfFeatures)
+	s.check("refusals_are_an_upgrade_signal", j.upgradeSignal)
 	s.check("grant_unlocks_until_revoked", j.grant)
 	s.check("upgrade_page_names_features", j.upgradePage)
 	if !s.step("upgrade_unlocks_path", j.upgrade) {
 		return
 	}
+	s.check("upgrade_ends_the_signal", j.signalEnds)
 	s.check("used_feature_cannot_be_deleted", j.deleteInUse)
 }
 
@@ -77,6 +79,7 @@ type planFeaturesJourney struct {
 	large            string // plan ID
 	link             string // the refusal's upgrade_url
 	linkToken, token string
+	signalled        bool // the owner saw the upgrade signal
 }
 
 func (j *planFeaturesJourney) cli(t *testing.T, args ...string) map[string]any {
@@ -251,6 +254,65 @@ func (j *planFeaturesJourney) selfFeatures(t *testing.T) {
 	if allowed, _ := planFeature(doc, planFeaturePrivate); allowed {
 		t.Errorf("the customer has %s, which no journey plan includes: %s", planFeaturePrivate, compact(doc))
 	}
+}
+
+// upgradeSignals reads the owner's view of what the customer was refused
+// (ADR-20261223120000); false while the capability is off or the API
+// predates it.
+func (j *planFeaturesJourney) upgradeSignals(t *testing.T) (map[string]any, bool) {
+	t.Helper()
+	res := j.tg.run(t, time.Minute, "api", "tenant", "overview", "--id", j.tenant)
+	if res.exit != 0 {
+		if strings.Contains(res.problem(), "no such API route") {
+			return nil, false
+		}
+		t.Fatalf("tenant overview: %s", res.problem())
+	}
+	signal, ok := field(object(t, res.stdout), "upgrade_signal").(map[string]any)
+	return signal, ok
+}
+
+// upgradeSignal: a customer that keeps asking for the locked path becomes an
+// upgrade signal that names the large plan, and ranks above customers that
+// were refused nothing.
+func (j *planFeaturesJourney) upgradeSignal(t *testing.T) {
+	if _, ok := j.upgradeSignals(t); !ok {
+		t.Skip("upgrade signals are not released to this account (platform flags customer_360, upgrade_signals), or the API predates ADR-20261223120000")
+	}
+	for range 20 {
+		if r := j.call("/exports/all.csv", nil); !isLocked(r) {
+			t.Fatalf("the path is not locked: %s", r)
+		}
+	}
+	start := time.Now()
+	eventually(t, "the owner sees an upgrade signal", 2*time.Minute, 3*time.Second, func() (bool, string) {
+		signal, _ := j.upgradeSignals(t)
+		return field(signal, "signal") == true && str(signal, "suggested_plan.plan_id") == j.large, compact(signal)
+	})
+	j.signalled = true
+	t.Logf("metric upgrade_signal_visible_s=%.1f", time.Since(start).Seconds())
+	refused := true
+	for _, c := range issueObjects(field(j.cli(t, "ranking", "list", "--sort", "upgrade", "--limit", "100"), "customers")) {
+		_, has := field(c, "upgrade_signal").(map[string]any)
+		if has && !refused {
+			t.Fatalf("a refused customer ranks below one refused nothing: %s", compact(c))
+		}
+		refused = has
+		if str(c, "customer.id") == j.tenant && field(c, "upgrade_signal.signal") != true {
+			t.Fatalf("the ranking does not mark the customer: %s", compact(c))
+		}
+	}
+}
+
+// signalEnds: refusals from before the new plan do not count.
+func (j *planFeaturesJourney) signalEnds(t *testing.T) {
+	if !j.signalled {
+		t.Skip("no upgrade signal to end")
+	}
+	eventually(t, "the upgrade ends the signal", time.Minute, 3*time.Second, func() (bool, string) {
+		signal, ok := j.upgradeSignals(t)
+		return ok && field(signal, "signal") == false && num(signal, "refusals") == 0, compact(signal)
+	})
 }
 
 func (j *planFeaturesJourney) grant(t *testing.T) {

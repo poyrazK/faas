@@ -16,3 +16,6 @@ func (s *server) CheckCustomerMarginsForTest(ctx context.Context, now time.Time)
 func (s *server) CheckCustomerHealthForTest(ctx context.Context, now time.Time) int {
 	return s.checkCustomerHealth(ctx, now)
 }
+
+// SetCustomersNowForTest sets the clock Customer 360 reads with.
+func (s *server) SetCustomersNowForTest(now func() time.Time) { s.customers.Now = now }

@@ -126,12 +126,17 @@ API monetization is not released): `features_named`, `plans_list_features`
 `locked_path_refuses_with_link` (`403 tenant_feature_not_included`, `feature`,
 `upgrade_url`), `other_paths_stay_open` (a forged header changes nothing),
 `customer_reads_own_features` (needs an API key),
+`refusals_are_an_upgrade_signal` (ADR-20261223120000, internal: skips while
+`customer-360` or `upgrade-signals` is hidden; the overview names the large
+plan and `api tenant ranking list --sort upgrade` marks the customer),
 `grant_unlocks_until_revoked`, `upgrade_page_names_features`,
-`upgrade_unlocks_path` (through the refusal's own link) and
+`upgrade_unlocks_path` (through the refusal's own link),
+`upgrade_ends_the_signal` and
 `used_feature_cannot_be_deleted`. One plan change per run of the customer's
 ten per UTC day. Not covered: a grant ending by itself, a scheduled downgrade
 locking the path, rewrites, previews, asynchronous requests, WebSockets and
-`503 tenant_features_unavailable`; unit and store tests cover those.
+`503 tenant_features_unavailable`, the hourly `customer.upgrade_signal` event
+and its Slack starter; unit and store tests cover those.
 
 AI spend per customer (ADR-20261212122309, dark behind the AI gateway) has
 `TestAICustomerSpend` (full tier; the run's shared probe as the provider):

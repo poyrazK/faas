@@ -1,0 +1,102 @@
+package apidserver_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// adr: 20261223120000 — the owner sees what a customer was refused and the
+// smallest plan that would have allowed all of it, ranks customers by it and
+// gets one event; the signal goes away once the customer has what it wanted.
+func TestCustomerUpgradeSignal(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store, acct := *e.Store(), *e.Acct()
+	ctx, now := context.Background(), time.Now().UTC()
+	createFeatures(t, e, "exports", "sso")
+	budget := func(perDay int64) *api.PlatformTenantPlanBudget {
+		return &api.PlatformTenantPlanBudget{MaxRequestsPerMinute: 10, MaxRequestsPerDay: perDay}
+	}
+	rank := func(n int) *int { return &n }
+	plan := func(req api.PlatformTenantPlanRequest) string {
+		req.Currency = "USD"
+		return tenantJSON[api.PlatformTenantPlanResponse](t, e, http.MethodPost, tenantPlansPath, req, http.StatusCreated).ID
+	}
+	small := plan(api.PlatformTenantPlanRequest{Name: "small", Features: []string{}, RequestBudget: budget(100), SelfServeRank: rank(1)})
+	// medium has the feature and no bigger budget; large has both.
+	medium := plan(api.PlatformTenantPlanRequest{Name: "medium", Features: []string{"exports"}, RequestBudget: budget(100), SelfServeRank: rank(2)})
+	large := plan(api.PlatformTenantPlanRequest{Name: "large", Features: []string{"exports"}, RequestBudget: budget(1000), SelfServeRank: rank(3)})
+	create := func(ref string) string {
+		return tenantJSON[api.PlatformTenantResponse](t, e, http.MethodPost, accountTenantPath,
+			api.CreatePlatformTenantRequest{ExternalRef: ref, Name: ref}, http.StatusCreated).ID
+	}
+	quiet, keen := create("quiet"), create("keen")
+	tenantJSON[api.PlatformTenantPlanAssignmentResponse](t, e, http.MethodPost, accountTenantPath+"/"+keen+"/plan-assignments",
+		api.AssignPlatformTenantPlanRequest{PlanID: small}, http.StatusCreated)
+	// The plan starts at the next minute; refusals after that count.
+	at := now.Add(3 * time.Minute)
+	(*e.S()).SetCustomersNowForTest(func() time.Time { return at })
+	refuse := func(kind, feature string, n int64) {
+		t.Helper()
+		if err := store.AddPlatformTenantRefusals(ctx, []state.PlatformTenantRefusal{{AccountID: acct.ID, TenantID: keen, Day: at,
+			Kind: kind, Feature: feature, Refusals: n, LastRefusedAt: at}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overview := func(id string) *api.CustomerUpgradeSignal {
+		t.Helper()
+		return tenantJSON[api.Customer360Response](t, e, http.MethodGet, "/v1/account/customers/"+id, nil, http.StatusOK).UpgradeSignal
+	}
+	if u := overview(quiet); u == nil || u.Signal || u.Reasons == nil || u.SuggestedPlan != nil {
+		t.Fatalf("a customer refused nothing = %+v", u)
+	}
+
+	refuse(state.PlatformTenantRefusalFeature, "exports", 15)
+	if u := overview(keen); u == nil || u.Signal || u.Refusals != 15 || u.SuggestedPlan == nil || u.SuggestedPlan.PlanID != medium {
+		t.Fatalf("one limit, 15 refusals = %+v", u)
+	}
+	// The rule counts all kinds together; a spend cap asks for no plan.
+	refuse(state.PlatformTenantRefusalRequestsDay, "", 4)
+	refuse(state.PlatformTenantRefusalSpendCap, "", 1)
+	u := overview(keen)
+	if u == nil || !u.Signal || u.Refusals != 20 || len(u.Reasons) != 3 || u.Reasons[0].Feature != "exports" ||
+		u.SuggestedPlan == nil || u.SuggestedPlan.PlanID != large || u.SuggestedPlan.Name != "large" {
+		t.Fatalf("signal = %+v, plan %+v", u, u.SuggestedPlan)
+	}
+
+	list := tenantJSON[api.Customer360ListResponse](t, e, http.MethodGet, "/v1/account/customers?sort=upgrade", nil, http.StatusOK)
+	if list.Sort != api.Customer360SortUpgrade || len(list.Customers) != 2 || list.Customers[0].Customer.ID != keen ||
+		list.Customers[0].UpgradeSignal == nil || !list.Customers[0].UpgradeSignal.Signal || list.Customers[1].UpgradeSignal != nil {
+		t.Fatalf("ranking = %+v", list.Customers)
+	}
+
+	signals := func() map[string]time.Time {
+		t.Helper()
+		(*e.S()).CheckCustomerHealthForTest(ctx, at)
+		out, err := store.PlatformTenantUpgradeSignals(ctx, acct.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := signals(); len(got) != 1 || !got[keen].Equal(at) {
+		t.Fatalf("published = %v", got)
+	}
+	first := at
+	at = at.Add(time.Hour)
+	if got := signals(); !got[keen].Equal(first) {
+		t.Fatalf("published again without a new refusal: %v", got)
+	}
+
+	// Granted the feature: only the budget and the cap are left.
+	tenantJSON[api.PlatformTenantFeatureGrantResponse](t, e, http.MethodPut, accountTenantPath+"/"+keen+"/feature-grants/exports",
+		api.GrantPlatformTenantFeatureRequest{}, http.StatusOK)
+	if u := overview(keen); u == nil || u.Signal || u.Refusals != 5 {
+		t.Fatalf("after the grant = %+v", u)
+	}
+}

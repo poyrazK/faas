@@ -432,7 +432,7 @@ signals are internal while they are being built (ADR-20261223120000).
 
 | Kind | What the customer reached |
 |---|---|
-| `feature` | A path that needs a [feature](#include-features-in-a-plan) its plan does not include |
+| `feature` | A path that needs a [feature](api-monetization.md#plan-features) its plan does not include |
 | `requests_minute`, `requests_day` | Its request budget |
 | `ai_tokens`, `ai_cost` | A daily [AI limit](ai-gateway-customer-spend.md); counted once per integration and day |
 | `spend_cap` | Its monthly spend cap |

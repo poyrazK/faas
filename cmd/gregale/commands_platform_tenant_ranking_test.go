@@ -67,3 +67,24 @@ func TestCmdPlatformTenantRankingHealth(t *testing.T) {
 		t.Fatalf("query %q, output:\n%s", query, out)
 	}
 }
+
+// adr: 20261223120000 — ranking accepts --sort upgrade, and the refusal
+// column appears only when the server returned refusals.
+func TestCmdPlatformTenantRankingUpgrade(t *testing.T) {
+	list := api.Customer360ListResponse{Sort: "upgrade", Customers: []api.Customer360ListEntry{
+		{Customer: api.PlatformTenantResponse{ID: "t2", Name: "Beta"}, UpgradeSignal: &api.CustomerUpgradeSummary{Signal: true, Refusals: 25, Days: 2}},
+		{Customer: api.PlatformTenantResponse{ID: "t3", Name: "Gamma"}, UpgradeSignal: &api.CustomerUpgradeSummary{Refusals: 3, Days: 1}},
+	}}
+	var query string
+	stdout := withConsumersTestAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(list)
+	})
+	if code := main.CmdPlatformTenants([]string{"ranking", "--sort", "upgrade"}); code != 0 {
+		t.Fatalf("ranking exit %d", code)
+	}
+	if out := stdout.String(); !strings.Contains(query, "sort=upgrade") || !strings.Contains(out, "REFUSED (7D)") ||
+		!strings.Contains(out, "25 wants more") || strings.Contains(out, "3 wants more") || strings.Contains(out, "HEALTH") {
+		t.Fatalf("query %q, output:\n%s", query, out)
+	}
+}
