@@ -102,6 +102,21 @@ tenant-attributed traffic through a consumer key or JWT rule), Auth
 organization linking, the `issue.resolved` event's `linked_customers` and the
 `issue-resolved-notify-customers` starter.
 
+Tenant self-serve plan changes (ADR-20261219084814, behind API
+monetization) have `TestTenantUpgrade` (full tier; skips while the API
+predates the ADR or API monetization is not released): `plans_ranked`
+(stable `e2e-upgrade-small`/`-large` plans on the two lowest free ranks),
+`customer_on_small_plan` (stable `e2e-tenant-upgrade`, `api tenant plan
+set`), `tenant_token` (`platform_tenant:plan:read` + `:manage`),
+`offer_lists_ranked_plans` (no AI markup shown), `upgrade_applies_now`,
+`upgrade_recorded_as_self_serve` (`api tenant plan history`),
+`downgrade_waits_for_next_month` (pending until the next UTC month),
+`cancel_by_picking_current_plan` and `hosted_page_lists_plans` (`api tenant
+plan link`; a forged token is refused). Three changes per run of the
+customer's ten per UTC day. Not covered: the scheduled downgrade applying,
+a change through the hosted page, and `upgrade_url` on 429
+`tenant_request_budget_exceeded` and `outbound_ai_customer_limit`.
+
 Tenant plan features (ADR-20261221215854, behind API monetization) have
 `TestTenantPlanFeatures` (full tier; skips while the API predates the ADR or
 API monetization is not released): `features_named`, `plans_list_features`
