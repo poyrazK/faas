@@ -223,9 +223,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
-		"20261223182833200_agents_as_code.sql", "20261223182833300_agent_versions_spec_digest_idx.sql",
-		"20261223182833500_agent_dev_runs.sql", "20261223182833600_agent_release_tests.sql",
-		"20261223182833700_agent_dev_run_checks.sql", "20261223182833800_agent_images.sql"} {
+		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
+		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -269,7 +269,8 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042010_agent_event_subscriptions.sql", "20261217122042020_agent_platform_events.sql",
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
-	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"}
+	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
+	"20261223191826010_agent_missions.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mcp generate|validate|dev|test|tests|pull|adopt> [args]"
+	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|pull|adopt> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -38,31 +38,38 @@ func cmdAgents(args []string) int {
 	if args[0] == "inputs" {
 		return cmdAgentInputs(args[1:])
 	}
-	if args[0] == "oauth-clients" {
+	if args[0] == "missions" {
+		return cmdAgentMissions(args[1:])
+	}
+	if args[0] == "directory" {
+		return cmdAgentDirectory(args[1:])
+	}
+	switch args[0] {
+	case "listings":
+		return cmdAgentListings(args[1:])
+	case "allowances":
+		return cmdAgentAllowances(args[1:])
+	case "remotes":
+		return cmdAgentRemotes(args[1:])
+	case "approvals":
+		return cmdAgentApprovals(args[1:])
+	case "oauth-clients":
 		return cmdAgentOAuthClients(args[1:])
-	}
-	if args[0] == "connections" {
+	case "connections":
 		return cmdAgentConnections(args[1:])
-	}
-	if args[0] == "mcp-generate" {
+	case "mcp-generate":
 		return cmdAgentMCPGenerate(args[1:])
-	}
-	if args[0] == "validate" {
+	case "validate":
 		return cmdAgentValidate(args[1:])
-	}
-	if args[0] == "dev" {
+	case "dev":
 		return cmdAgentDev(args[1:])
-	}
-	if args[0] == "test" {
+	case "test":
 		return cmdAgentTest(args[1:])
-	}
-	if args[0] == "tests" {
+	case "tests":
 		return cmdAgentTests(args[1:])
-	}
-	if args[0] == "pull" {
+	case "pull":
 		return cmdAgentPull(args[1:])
-	}
-	if args[0] == "adopt" {
+	case "adopt":
 		return cmdAgentAdopt(args[1:])
 	}
 	return printUnknownSubcommand(os.Stderr, "agents", parent, args[0])

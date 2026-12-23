@@ -83,7 +83,18 @@ type Handler struct {
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
+	// A2APushClient delivers A2A push notifications (slice 5b-3); nil uses
+	// the shared egress-guarded webhook client.
+	A2APushClient *http.Client
+	// A2AOAuth verifies tokens of a listing's external OAuth issuer
+	// (slice 5a-2); nil uses JWKS over the egress-guarded client.
+	A2AOAuth A2ATokenVerifier
+	// A2AClient calls outside A2A agents for outbound tasks (slice 5c); nil
+	// uses the shared egress-guarded client without redirects.
+	A2AClient     *http.Client
+	a2aTokens     a2aTokenCache
+	a2aStreams    a2aStreamSet
+	AgentsEnabled func(ctx context.Context, accountID string) (bool, error)
 	// RunContextsEnabled reports whether the account's runs may name an
 	// agent context (the agent_run_contexts platform flag, on once every
 	// agent node attaches context drives); nil refuses them.
@@ -118,8 +129,40 @@ type Handler struct {
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
-	taskDeliveryMu         sync.Mutex
-	taskCallbackCursor     string
+	// MissionsReleased decides the agent_missions platform flag
+	// (ADR-20261218143724). Nil leaves the mission tools off.
+	MissionsReleased MissionsReleasedFunc
+	// DirectoryReleased decides the agent_directory platform flag
+	// (ADR-20261218143724 §2). Nil leaves the directory off.
+	DirectoryReleased DirectoryReleasedFunc
+	// MissionChannelReleased decides the agent_mission_channel platform
+	// flag (ADR-20261218143724 §4). Nil leaves the channel off.
+	MissionChannelReleased MissionsReleasedFunc
+	// CrossAccountReleased decides the agent_cross_account platform flag
+	// (ADR-20261218143724 §3). Nil keeps handoffs inside the account.
+	CrossAccountReleased MissionsReleasedFunc
+	// A2AOutboundReleased decides the agent_a2a platform flag for a sending
+	// app (ADR-20261218143724 §5.2). Nil leaves outside agents unreachable.
+	A2AOutboundReleased MissionsReleasedFunc
+	// ResumeCaller rebuilds the app credential of a call that waited for a
+	// mission budget decision (slice 1d); nil resumes without one.
+	ResumeCaller ResumeCallerFunc
+	// MissionReviewBase is the mission budget review page URL that a
+	// mission ID completes (slice 1d); empty sends no notices.
+	MissionReviewBase string
+	// A2AMissions decides the agent_missions flag for the account owning
+	// an A2A agent; inbound tasks then join context missions (slice 5d).
+	A2AMissions A2AMissionsFunc
+	// OpenA2ACredential has secretd open the secret group value an
+	// organization sends to an outside agent (amendment 14); nil refuses
+	// remotes whose credential is a secret group value.
+	OpenA2ACredential A2ACredentialOpener
+	// A2ASecretOwner authorizes naming an organization's secret group value
+	// as an outside agent's credential and returns the groups' owner
+	// account; it writes the refusal itself. nil refuses.
+	A2ASecretOwner     func(w http.ResponseWriter, r *http.Request, orgID string) (string, bool)
+	taskDeliveryMu     sync.Mutex
+	taskCallbackCursor string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore

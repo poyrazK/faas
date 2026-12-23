@@ -314,6 +314,8 @@ type Store struct {
 	q        *sqlc.Queries
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
+	// chainHash: see WithA2AChainHash.
+	chainHash func(appID string) string
 	// log reports work the store recovers from without failing the call,
 	// such as a cache entry it could not publish. Nil discards.
 	log *slog.Logger

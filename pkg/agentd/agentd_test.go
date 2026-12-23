@@ -209,9 +209,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
-		"20261223182833200_agents_as_code.sql",
-		"20261223182833500_agent_dev_runs.sql", "20261223182833600_agent_release_tests.sql",
-		"20261223182833700_agent_dev_run_checks.sql", "20261223182833800_agent_images.sql",
+		"20261223202430200_agents_as_code.sql",
+		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

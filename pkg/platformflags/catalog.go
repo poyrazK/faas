@@ -78,6 +78,23 @@ const (
 	// failed boots, liveness failures, restart-loop parks;
 	// ADR-20261215205834) for the accounts it releases.
 	IssueRuntimeFailures = "issue_runtime_failures"
+	// AgentMissions lists and runs the hosted agent mission tools
+	// (ADR-20261218143724) for the accounts it releases.
+	AgentMissions = "agent_missions"
+	// AgentDirectory serves hosted agent cards, gregale_find_agent and
+	// handoffs to a skill (ADR-20261218143724 §2) for the accounts it
+	// releases.
+	AgentDirectory = "agent_directory"
+	// AgentMissionChannel lists and runs the mission channel tools
+	// (ADR-20261218143724 §4) for the accounts it releases.
+	AgentMissionChannel = "agent_mission_channel"
+	// AgentCrossAccount lets hosted agents hand work to listed agents of
+	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
+	AgentCrossAccount = "agent_cross_account"
+	// AgentA2A serves listed hosted agents as A2A 1.0 servers and lets
+	// hosted agents send tasks to outside A2A agents their organization
+	// allows (ADR-20261218143724 §5) for the accounts it releases.
+	AgentA2A = "agent_a2a"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -584,6 +601,56 @@ var catalog = []Spec{
 		Parent:      "issues",
 		// On for every account since 2026-12-22, until an operator writes it.
 		Default: Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:         AgentMissions,
+		Label:       "Agent missions",
+		Description: "Let a hosted agent thread start a mission: handoffs from it and from every thread that receives one join the mission, count against its depth, thread and handoff limits, and appear on its timeline, and its root thread can finish or cancel all of it. Needs the agents capability too. Off, the mission tools answer that missions are unavailable; existing missions keep enforcing their limits.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentDirectory,
+		Label:       "Agent directory",
+		Description: "Let hosted agent threads find other agents in their account and organization by the card each declares under agent.card in gregale.yaml (gregale_find_agent, GET /v1/agent-directory), and hand work to one of an agent's skills, with the handoff's context checked against the skill's input schema. Needs the agents capability too. Off, gregale_find_agent answers that the directory is unavailable, handoffs refuse a skill, and the routes do not exist; cards are still stored with deployments.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionChannel,
+		Label:       "Agent mission channel",
+		Description: "Let the threads of a mission post to, read and subscribe to its topics (gregale_mission_post, gregale_mission_read, gregale_mission_subscribe). Subscribers are woken with the topic and latest sequence number, never a post's body. Needs agent_missions too. Off, the tools answer that the channel is unavailable; stored posts are kept with their mission.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentCrossAccount,
+		Label:       "Agents in other accounts",
+		Description: "Let an account list a hosted agent for named accounts or everyone (gregale agent listing), let an organization's owners and admins allow a listed agent with an approval mode (gregale agent allow), and let that organization's agents hand work to it, with held offers approved by people on either side. Results only: files, mission membership and pricing across accounts are not in this release. Off, handoffs stay inside the account and the routes do not exist; listings and allowances are kept.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentA2A,
+		Label:       "Agents over A2A",
+		Description: "Serve a listed hosted agent whose card accepts a2a as an A2A 1.0 server at /v1/a2a/agents/{app}: its agent card, SendMessage, SendStreamingMessage, GetTask, ListTasks, CancelTask and SubscribeToTask over JSON-RPC or HTTP+JSON. Callers use a Gregale API or agent key of an account the listing names, or a consumer key of the app; each task is a handoff to the app's handoffs inbox and paid skills are charged to the caller's consumer statement. Also lets a sending app's agents hand tasks to outside A2A agents its organization allows under /v1/orgs/{slug}/agent-remotes, as gregale_handoff agent \"a2a:<name>\"; apid sends, polls and cancels them. Off, the routes answer not found and outside agents are unreachable; tasks already made stay readable.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
 	},
 	{
 		Key:         PostgresSchemaRuns,

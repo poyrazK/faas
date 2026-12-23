@@ -2,6 +2,7 @@ package agents
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agenttools"
 )
@@ -43,3 +44,13 @@ func DesktopToolSchemaHelp(on bool) string {
 
 // CheckContext is checkContext for tests.
 var CheckContext = checkContext
+
+// SignA2AChainForTest signs a mission chain extension for app, as an
+// outbound send does (slice 5d), for its test.
+func SignA2AChainForTest(s *CallbackSigner, app string, depth int, ancestors []string, exp time.Time) string {
+	tok, err := s.signA2AChain(a2aChainClaims{Aud: app, Depth: depth, Ancestors: ancestors, Exp: exp})
+	if err != nil {
+		panic(err)
+	}
+	return tok
+}
