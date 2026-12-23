@@ -23,6 +23,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
@@ -82,6 +83,11 @@ func (m *Manager) CaptureSandboxSnapshot(ctx context.Context, c SandboxCapture) 
 	spec := SnapshotSpec{StorageKey: memKey, VMStateStorageKey: state.SnapshotVMStateKey(state.Snapshot{StorageKey: memKey})}
 	if state.SnapshotDriveKey(state.Snapshot{StorageKey: memKey}) == "" {
 		return nil, SnapshotInfo{}, errors.New("fcvm: sandbox capture keys must couple drive1")
+	}
+	// Only this node restores the capture, and a lost one is captured again,
+	// so it is not uploaded (ADR-20261128180407 amendment 4).
+	if store, ok := storage.NodeOnly(m.storage, memKey); ok {
+		spec.Storage = store
 	}
 	info, err := m.WarmSnapshot(ctx, c.Wake.Instance, spec)
 	if err != nil {

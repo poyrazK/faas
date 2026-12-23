@@ -130,3 +130,15 @@ Every schedd restart emptied the slots, so every shape cold-booted until it was 
 A schedd that stops in the middle of a capture leaves its slot claimed for ten minutes, and the shape cold-boots meanwhile. A release that changes the agent base, the guest kernel or Firecracker still captures everything again. Agent-run preset snapshots stay in memory.
 
 Rollout: the migration is additive and precedes schedd. An older schedd ignores the table and writes under its fixed keys, so a rollback leaves the recorded objects alone. Warm snapshots have not been switched on in production, so no stored object needs moving.
+
+## Amendment 4 (2026-12-23): warm snapshots stay on their node
+
+A warm snapshot was uploaded to the shared store before its capture ended, which on a remote object store takes about a minute per GB. The capture VM holds its RAM for that long, and only the node that made the snapshot ever restores it.
+
+1. **No upload.** vmmd writes a warm capture's objects to the node's artifact cache only, as ordinary evictable entries. A node whose storage has no cache in front of it writes to the store as before.
+2. **The cache sweep knows them.** The node cache sweep removes captures that no row references after six hours, and it did not read `sandbox_warm_snapshots`: a node would have dropped every warm snapshot at that age and fetched it again from the shared store. `capturing` and `ready` rows now count as live, so they are evicted last, and `deleting` ones are evicted first.
+3. **A lost copy is a cold boot.** When the cache has evicted a snapshot, or the node's disk is gone, the session that asks for it cold-boots, schedd retires the slot and the shape is captured again (ADR-005). For a node that is gone, the reaper removes the row; if the node returns, its sweep removes the files.
+
+Pause, fork and checkpoint captures are customer data and are still uploaded. Agent-run preset snapshots are unchanged.
+
+Rollout: nothing to migrate. Release vmmd with this before switching warm snapshots on. An older vmmd keeps uploading, and both kinds are deleted the same way.

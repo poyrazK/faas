@@ -5707,7 +5707,8 @@ type Querier interface {
 	// a compute node can drop cached captures nothing references. use is 'live'
 	// for a non-stale snapshot (evicted last), 'stale' for a stale one (evicted
 	// first) and 'other' for branch captures, crash captures and in-flight live
-	// migrations, which reference captures outside the snapshots table.
+	// migrations, which reference captures outside the snapshots table. A warm
+	// sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 	ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error)
 	// Approval policies whose only remaining approvals-capable channel is this
 	// one: deleting it would leave releases waiting for approval unannounced

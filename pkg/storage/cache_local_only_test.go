@@ -198,3 +198,61 @@ func TestWithNodeFirstPutWritesOnlyItsKeyLocally(t *testing.T) {
 		t.Fatalf("WithNodeFirstPut(uncached) = %v, %v; want not ok", ok, err)
 	}
 }
+
+// adr: 20261128180407 amendment 4 — a node-only write never reaches the
+// parent, and unlike a node-first one it may be evicted.
+func TestNodeOnlyEntriesAreNeverUploadedAndMayBeEvicted(t *testing.T) {
+	parent := newFakeBackend()
+	cache, err := storage.NewLocalCacheBackend(parent, filepath.Join(t.TempDir(), "cache"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const mem = "snap/sandbox-preset-n1/captures/c1/v2/mem"
+	store, ok := storage.NodeOnly(cache, mem)
+	if !ok {
+		t.Fatal("a cached key has no node-only store")
+	}
+	if err := store.Put(ctx, mem, strings.NewReader("memory")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readAll(ctx, cache, mem); err != nil || got != "memory" {
+		t.Fatalf("read = %q, %v", got, err)
+	}
+	if _, local, err := cache.LocalPath(mem); err != nil || !local {
+		t.Fatalf("local path = %v, %v", local, err)
+	}
+	if n, err := storage.PublishLocalPrefix(ctx, cache, "snap/", 0); err != nil || n != 0 || parent.puts.Load() != 0 || cache.LocalOnly(mem) {
+		t.Fatalf("published %d (%v), parent puts %d, local-only %v; want none", n, err, parent.puts.Load(), cache.LocalOnly(mem))
+	}
+	if err := cache.EvictLocal(mem); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(ctx, mem); !storage.IsNotFound(err) {
+		t.Fatalf("read after eviction = %v, want not found", err)
+	}
+	if _, ok := storage.NodeOnly(parent, mem); ok {
+		t.Fatal("a store without a cache offered node-only writes")
+	}
+}
+
+// A node-only entry over budget is evicted; a node-first one is not
+// (TestLocalOnlyEntriesStayUntilPublished).
+func TestNodeOnlyEntryYieldsToTheBudget(t *testing.T) {
+	cache, err := storage.NewLocalCacheBackend(newFakeBackend(), filepath.Join(t.TempDir(), "cache"), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const mem = "snap/sandbox-preset-n1/captures/c1/v2/mem"
+	store, _ := storage.NodeOnly(cache, mem)
+	if err := store.Put(ctx, mem, strings.NewReader("memory")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Put(ctx, "snap/other/captures/x/v2/mem", strings.NewReader("other")); err != nil {
+		t.Fatal(err)
+	}
+	if _, local, _ := cache.LocalPath(mem); local {
+		t.Fatal("a node-only entry survived eviction over budget")
+	}
+}

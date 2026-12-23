@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -103,6 +104,37 @@ func TestMemStoreNodeCacheRetentionLiveLayers(t *testing.T) {
 	} {
 		if got.LiveLayers[key] != want {
 			t.Errorf("LiveLayers[%s] = %v, want %v", key, got.LiveLayers[key], want)
+		}
+	}
+}
+
+// adr: 20261128180407 amendment 4 — a warm sandbox snapshot lives only in its
+// node's cache, so the sweep must see its row: live until schedd retires it.
+func TestPgStoreNodeCacheRetentionWarmSandboxSnapshots(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.OpenMigrated(t)
+	want := map[string]state.CaptureUse{}
+	for i, w := range []struct {
+		state string
+		use   state.CaptureUse
+	}{{"capturing", state.CaptureLive}, {"ready", state.CaptureLive}, {"deleting", state.CaptureStale}} {
+		id := strings.Repeat(string("abc"[i]), 32)
+		prefix := "snap/sandbox-preset-n1/captures/" + id + "/v2/"
+		if _, err := pool.Exec(ctx, `INSERT INTO sandbox_warm_snapshots (capture_id, slot_id, state, node_id, base_key, drive_id, drive_key,
+			vcpu, ram_mb, cpu_millicores, network, browser, cpu_platform, storage_key, vmstate_storage_key, fc_version, mem_bytes)
+			VALUES ($1, $1, $2, gen_random_uuid(), 'base/agent-base.ext4', 'preset', 'preset', 2, 1024, 2000, 'none', false, 'cpu', $3, $4, '1.17.0', 1)`,
+			id, w.state, prefix+"mem", prefix+"vmstate"); err != nil {
+			t.Fatal(err)
+		}
+		want[prefix] = w.use
+	}
+	got, err := state.NewPgStore(pool).NodeCacheRetention(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prefix, use := range want {
+		if got.Captures[prefix] != use {
+			t.Errorf("captures[%s] = %v, want %v", prefix, got.Captures[prefix], use)
 		}
 	}
 }
