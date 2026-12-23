@@ -22,9 +22,9 @@ var (
 // (ADR-20261215080439 amendment 1): the action that runs it, the blocks it
 // stands for, the folded screenshot block's index (-1 none) and whether the
 // turn ends with it; ok false when uses[i] runs alone.
-func DesktopRunGroupPlan(uses []desktoprun.ToolUse, i int, answered map[string]bool, w, h int) (kind string,
+func DesktopRunGroupPlan(uses []desktoprun.ToolUse, i int, answered map[string]bool, w, h int, waits bool) (kind string,
 	args agentstore.SandboxActionArgs, start, end, shot int, screenAfter, ok bool) {
-	g, ok := planDesktopRunGroup(uses, i, answered, w, h)
+	g, ok := planDesktopRunGroup(uses, i, answered, w, h, waits)
 	kind, args = g.action()
 	return kind, args, g.start, g.end, g.shot, g.screenAfter, ok
 }

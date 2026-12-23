@@ -685,6 +685,12 @@ const SandboxDesktopActionSteps = "desktop_steps"
 var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
 	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element", SandboxDesktopActionChooseFile}
 
+// SandboxDesktopStepWait is the desktop_steps step that pauses, for its
+// wait_ms (ADR-20261215080439 amendment 5). Only agentd records it, for a
+// computer-use run's wait members; it is no action of its own and not one
+// of the kinds an agent's steps take (SandboxDesktopStepKinds).
+const SandboxDesktopStepWait = "desktop_wait"
+
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
 // showing windows.

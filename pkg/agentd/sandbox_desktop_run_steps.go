@@ -3,7 +3,8 @@ package agentd
 // ADR-20261215080439 amendment 1: a run turn's consecutive screen-changing
 // toolset members run as one desktop_steps action, a screenshot or zoom
 // right after them is folded in, and a turn that ends with an action gets
-// the screen after it. Each block still gets its own tool_result.
+// the screen after it. Each block still gets its own tool_result. With
+// amendment 5's switch a wait between them is a step too.
 
 import (
 	"context"
@@ -41,12 +42,23 @@ type desktopRunGroup struct {
 // planDesktopRunGroup is the group that starts at uses[i], if any: at least
 // one step member that maps and validates, and either more steps, a folded
 // screenshot, or the end of the turn. ok is false when uses[i] runs alone
-// as before.
-func planDesktopRunGroup(uses []desktoprun.ToolUse, i int, answered map[string]bool, w, h int) (desktopRunGroup, bool) {
+// as before. With waits, a wait after the first step is a step as well
+// (amendment 5), unless nothing of the group follows it.
+func planDesktopRunGroup(uses []desktoprun.ToolUse, i int, answered map[string]bool, w, h int, waits bool) (desktopRunGroup, bool) {
 	g := desktopRunGroup{start: i, end: i, shot: -1}
-	typed := 0
+	typed, waited := 0, 0
 	for j := i; j < len(uses) && len(g.steps) < api.SandboxDesktopActionStepsMax; j++ {
 		u := uses[j]
+		if waits && len(g.steps) > 0 && !answered[u.ID] && u.Toolset == desktoprun.ToolsetName && u.Name == "wait" {
+			ms := int(desktopRunWaitFor(u.Input).Milliseconds())
+			if waited+ms > api.SandboxDesktopStepsWaitMaxMS {
+				break
+			}
+			waited += ms
+			g.steps = append(g.steps, agentstore.SandboxDesktopStep{Kind: api.SandboxDesktopStepWait, WaitMS: ms})
+			g.end = j + 1
+			continue
+		}
 		if answered[u.ID] || u.Toolset != desktoprun.ToolsetName || !desktopRunStepMembers[u.Name] {
 			break
 		}
@@ -73,6 +85,10 @@ func planDesktopRunGroup(uses []desktoprun.ToolUse, i int, answered map[string]b
 			if _, _, crop, refusal := desktopRunAction(u.Name, u.Input, w, h); refusal == "" {
 				g.shot, g.crop = g.end, crop
 			}
+		}
+		for g.shot < 0 && g.steps[len(g.steps)-1].Kind == api.SandboxDesktopStepWait {
+			// Nothing of the group follows the wait: it runs on its own.
+			g.steps, g.end = g.steps[:len(g.steps)-1], g.end-1
 		}
 	} else {
 		g.screenAfter = true
