@@ -406,3 +406,24 @@ func TestImageRunExitCodeMapsOutcomes(t *testing.T) {
 		}
 	}
 }
+
+// `gregale run list` used to pull an image named "list".
+func TestRunRefusesRunsVerbs(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	for _, args := range [][]string{{"run", "list"}, {"run", "list", "--limit", "5"}, {"run", "status", "run-1"}} {
+		stderr := captureStderr(t)
+		if code := main.Run(args); code != 1 {
+			t.Fatalf("%q: exit = %d, want 1", args, code)
+		}
+		if want := "gregale runs " + args[1]; !strings.Contains(stderr.String(), want) {
+			t.Fatalf("%q: stderr does not name %q: %s", args, want, stderr.String())
+		}
+	}
+	if requests != 0 {
+		t.Fatalf("a mistyped runs verb sent %d requests", requests)
+	}
+}

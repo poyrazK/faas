@@ -20,8 +20,7 @@ func (s *server) WithExecutionFileStorage(backend storage.StorageBackend) *serve
 }
 func (s *server) executionFilesService() runfiles.Service {
 	st, _ := s.store.(state.ExecutionFileStore)
-	recipients, _ := accountRecipients(hostSecretRecipient())
-	return runfiles.Service{Store: st, Storage: s.executionFileStorage, Recipients: recipients, Identities: accountIdentities()}
+	return runfiles.Service{Store: st, Storage: s.executionFileStorage, Recipients: accountServiceRecipients(), Identities: accountIdentities()}
 }
 func (s *server) executionFileAccess(w http.ResponseWriter, r *http.Request, acct state.Account) (runfiles.Access, bool) {
 	access, p := executionAccessForRequest(r)

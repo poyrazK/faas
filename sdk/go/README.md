@@ -467,7 +467,8 @@ The middleware also keeps the request's verified customer
 names that customer in `X-Gregale-AI-Customer` on AI gateway calls
 (`$GREGALE_OUTBOUND_URL/i/`, `/r/` and `/p/`), so their tokens and cost count
 toward the customer; a header you set wins. `faas.GregaleCustomerFromContext(ctx)`
-returns it.
+returns it. `faas.TenantHasFeature(r, "exports")` says whether that customer's
+plan includes a [feature](../../docs/api-monetization.md#plan-features).
 
 The middleware also captures `X-Faas-Deadline-Ms`, the time Gregale gives the
 request to run, and the transport sends the time still left on each managed

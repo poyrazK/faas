@@ -50,8 +50,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -63,7 +62,7 @@ import (
 // one written.
 func writePrivateKeyFixture(t *testing.T, path string, perm os.FileMode) (recipient string) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -285,7 +284,7 @@ func TestSec11_HostAgeIdentity_OnDiskInsecurePermsFailsFast(t *testing.T) {
 	// Public half also has to be valid (recipient-load path is
 	// separate but runs first; if it's broken the test would fire
 	// on the wrong code path).
-	pubID, err := age.GenerateX25519Identity()
+	pubID, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("gen pub id: %v", err)
 	}

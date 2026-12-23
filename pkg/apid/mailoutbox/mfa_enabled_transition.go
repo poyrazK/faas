@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	q "github.com/onebox-faas/faas/pkg/apid/mailoutbox/sqlc"
 	"github.com/onebox-faas/faas/pkg/auth"
 	"github.com/onebox-faas/faas/pkg/authcode"
@@ -70,7 +70,7 @@ func (s *Service) SavePendingMFAEnrollment(ctx context.Context, id, email string
 // enrollment timestamp/policy/revision and alert together. TOTP is checked after
 // lock waits and again after saving intent, so a blocked save cannot extend proof.
 // The host readers are for authentication only; no host secret enters the alert.
-func (s *Service) ConfirmMFAEnrollmentWithAlert(ctx context.Context, id, email, code string, identities []*age.X25519Identity) error {
+func (s *Service) ConfirmMFAEnrollmentWithAlert(ctx context.Context, id, email, code string, identities []*agekey.Identity) error {
 	if !s.mfaEnabledAlertEnabled() {
 		return internalmail.ErrDisabled
 	}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -66,7 +66,7 @@ func TestRecoveryReviewNotificationDispatcher(t *testing.T) {
 			}
 			d := NewDispatcher(s, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			unseals := 0
-			d.IdentityLoader = func() []*age.X25519Identity { unseals++; return loader() }
+			d.IdentityLoader = func() []*agekey.Identity { unseals++; return loader() }
 			d.HTTPClient = srv.Client()
 			d.Now = func() time.Time { return now }
 			d.deliverOne(ctx, rows[0])
@@ -143,7 +143,7 @@ func TestRecoveryReviewCompletionDispatcher(t *testing.T) {
 			}
 			d := NewDispatcher(s, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			unseals := 0
-			d.IdentityLoader = func() []*age.X25519Identity { unseals++; return loader() }
+			d.IdentityLoader = func() []*agekey.Identity { unseals++; return loader() }
 			d.HTTPClient = srv.Client()
 			d.Now = func() time.Time { return now }
 			d.deliverOne(ctx, rows[0])

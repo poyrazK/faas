@@ -41,12 +41,12 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
@@ -299,7 +299,8 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1",
 		// Runs read their screenshots from the artifact store, as on the control plane.
 		"FAAS_AGENTD_SANDBOX_WORKSPACES=1",
-		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"), "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
+		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"),
+		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"), "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
 	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
 	// cold-boots, schedd captures its shape once it closes, and the second
 	// open restores that capture.
@@ -514,7 +515,7 @@ func ageKeyEnv(t *testing.T) []string {
 	dir := t.TempDir()
 	var env []string
 	for _, name := range []string{"HOST", "FLEET"} {
-		identity, err := age.GenerateX25519Identity()
+		identity, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -8,8 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,10 +38,10 @@ const (
 
 // resealBlob opens a SealBytes envelope with the legacy identities and
 // re-seals it under namespace to the domain alone.
-func resealBlob(blob []byte, namespace string, maxBytes int, domain *age.X25519Identity, legacy []*age.X25519Identity) ([]byte, resealOutcome, error) {
+func resealBlob(blob []byte, namespace string, maxBytes int, domain *agekey.Identity, legacy []*agekey.Identity) ([]byte, resealOutcome, error) {
 	ns, plaintext, err := secretbox.OpenBytesMulti(legacy, blob)
 	if err != nil {
-		if _, _, domainErr := secretbox.OpenBytesMulti([]*age.X25519Identity{domain}, blob); domainErr == nil {
+		if _, _, domainErr := secretbox.OpenBytesMulti([]*agekey.Identity{domain}, blob); domainErr == nil {
 			return nil, resealCurrent, nil
 		}
 		return nil, resealFailed, nil
@@ -51,7 +50,7 @@ func resealBlob(blob []byte, namespace string, maxBytes int, domain *age.X25519I
 	if ns != namespace {
 		return nil, resealFailed, nil
 	}
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{domain.Recipient()}, namespace, plaintext, maxBytes)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{domain.Recipient()}, namespace, plaintext, maxBytes)
 	if err != nil {
 		return nil, resealFailed, err
 	}
@@ -118,7 +117,7 @@ type OutboundStore interface {
 // that opens with legacy is re-sealed, a row that opens only with domain is
 // already current. Run it only after every outboundd holds the domain
 // identity: a re-sealed row no longer opens with the fleet identity.
-func MigrateOutbound(ctx context.Context, store OutboundStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateOutbound(ctx context.Context, store OutboundStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: outbound migration needs the store, the domain identity and the legacy identities")
 	}
@@ -134,7 +133,7 @@ type OutboundLister interface {
 // legacy identities still open (ADR 20261022111812, the contract step's
 // precondition): outboundd may drop the fleet and host identities only once
 // Pending is zero. With no legacy identity left nothing can be pending.
-func CheckOutbound(ctx context.Context, store OutboundLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckOutbound(ctx context.Context, store OutboundLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: outbound check needs the store and the domain identity")
 	}
@@ -143,7 +142,7 @@ func CheckOutbound(ctx context.Context, store OutboundLister, domain *age.X25519
 
 // walkOutbound visits every outbound credential. With reseal nil it only
 // counts: a row the legacy identities open is pending.
-func walkOutbound(ctx context.Context, store OutboundLister, domain *age.X25519Identity, legacy []*age.X25519Identity, reseal func(context.Context, state.OutboundSealedCredential, []byte) (bool, error)) (MigrationReport, error) {
+func walkOutbound(ctx context.Context, store OutboundLister, domain *agekey.Identity, legacy []*agekey.Identity, reseal func(context.Context, state.OutboundSealedCredential, []byte) (bool, error)) (MigrationReport, error) {
 	report := MigrationReport{Domain: sealdomain.Outbound, Target: domain.Recipient().String()}
 	afterKind, afterID := "", ""
 	for {
@@ -186,7 +185,7 @@ type GithubWebhookStore interface {
 // SealGithubWebhookSecrets writes the sealed copy of every webhook secret
 // that has none yet, sealed to recipients (the source domain's write
 // recipients). The plaintext column stays until a later release drops it.
-func SealGithubWebhookSecrets(ctx context.Context, store GithubWebhookStore, recipients []*age.X25519Recipient) (MigrationReport, error) {
+func SealGithubWebhookSecrets(ctx context.Context, store GithubWebhookStore, recipients []*agekey.Recipient) (MigrationReport, error) {
 	if store == nil || len(recipients) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: webhook secret backfill needs the store and a recipient")
 	}

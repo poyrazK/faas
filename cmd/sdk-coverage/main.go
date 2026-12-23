@@ -442,6 +442,9 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-runs/{id}":                                   true,
 	"DELETE /v1/agent-runs/{id}":                                true,
 	"GET /v1/agent-runs/{id}/events":                            true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":        true,
+	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":       true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}":   true,
 	"GET /v1/agent-runs/{id}/outputs":                           true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":           true,
 	"GET /v1/agent-tools/pipelines/{id}/events":                 true, // internal app/workload Agent progress
@@ -3011,6 +3014,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/account/platform-tenants/{id}/plan-assignments":                             "AssignPlatformTenantPlan",
 	"POST /v1/account/platform-tenants/{id}/upgrade-link":                                 "MintPlatformTenantUpgradeLink",
 	"GET /v1/platform-tenant-self/health":                                                 "GetPlatformTenantSelfHealth",
+	"GET /v1/platform-tenant-self/features":                                               "GetPlatformTenantSelfFeatures",
 	"GET /v1/platform-tenant-self/plan":                                                   "GetPlatformTenantSelfPlan",
 	"POST /v1/platform-tenant-self/plan-changes":                                          "ChangePlatformTenantSelfPlan",
 	"GET /v1/platform-tenant-upgrade/plans":                                               "GetPlatformTenantUpgrade",

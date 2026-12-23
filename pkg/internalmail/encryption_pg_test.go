@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // DKIM records the current signing time. Compare the unchanged message and
@@ -38,7 +38,7 @@ func encryptionMessageContent(t *testing.T, raw []byte) any {
 	}{m.Header, string(body)}
 }
 
-func encryptionFixture(t *testing.T) (*pgFixture, *age.X25519Identity, *age.X25519Identity) {
+func encryptionFixture(t *testing.T) (*pgFixture, *agekey.Identity, *agekey.Identity) {
 	t.Helper()
 	f := domainFixture(t)
 	legacy := f.service.Codec.(AgeCodec).Identity
@@ -350,7 +350,7 @@ func TestPGEncryptionMigrationPreservesEveryCustodyStateAndNamespace(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherCodec, _ := NewKeyringCodec("isolated", EncryptionKeyID(legacy), []*age.X25519Identity{legacy, next})
+	otherCodec, _ := NewKeyringCodec("isolated", EncryptionKeyID(legacy), []*agekey.Identity{legacy, next})
 	otherService := *f.service
 	otherService.Store, otherService.Codec = other, otherCodec
 	otherDomain, err := otherService.RegisterDomain(t.Context(), "isolation.example.test")
@@ -439,7 +439,7 @@ func TestPGEncryptionActivationWaitsForExistingOwnerAndFencesRacingOperators(t *
 	}
 	third, fourth := encryptionIdentity(t), encryptionIdentity(t)
 	codec := f.service.Codec.(*KeyringCodec)
-	newCodec, err := NewKeyringCodec("platform", codec.legacyID, []*age.X25519Identity{codec.keys[codec.legacyID], next, third, fourth})
+	newCodec, err := NewKeyringCodec("platform", codec.legacyID, []*agekey.Identity{codec.keys[codec.legacyID], next, third, fourth})
 	if err != nil || f.store.ConfigureEncryption(t.Context(), newCodec) != nil {
 		t.Fatal("cannot stage racing selections", err)
 	}

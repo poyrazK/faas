@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|history|list|get|rm|price|grant|grants|revoke|granted|statements|finalize|invoice> [args]"
+	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|history|list|get|rm|price|spend-cap-set|spend-cap-delete|grant|grants|revoke|granted|statements|finalize|invoice|billing-policy|billing-policy-set|billing-policy-delete> [args]"
 	sandboxToolPublishUsage = "usage: gregale sandbox tool publish <session-id> --name NAME (--entrypoint FILE | --command CMD) --description TEXT --schema FILE --example NAME=FILE... [--output-schema FILE] [--timeout D] [--price USD] [--no-wait] [--wait-timeout D]"
 	sandboxToolWaitDefault  = 30 * time.Minute
 	sandboxToolCallUsage    = "usage: gregale sandbox tool call <name|owner.name>[@N] (--input FILE | --input-json JSON | --input - ) [--key KEY] [--no-wait] [--wait-timeout D]"
@@ -51,6 +51,16 @@ func cmdSandboxTools(args []string) int {
 		return cmdSandboxToolRm(args[1:])
 	case "price":
 		return cmdSandboxToolPrice(args[1:])
+	case "spend-cap-set":
+		return cmdSandboxToolSpendCapSet(args[1:])
+	case "spend-cap-delete":
+		return cmdSandboxToolSpendCapDelete(args[1:])
+	case "billing-policy":
+		return cmdSandboxToolBillingPolicy(args[1:])
+	case "billing-policy-set":
+		return cmdSandboxToolBillingPolicySet(args[1:])
+	case "billing-policy-delete":
+		return cmdSandboxToolBillingPolicyDelete(args[1:])
 	case "grant":
 		return cmdSandboxToolGrant(args[1:])
 	case "grants":
@@ -278,6 +288,9 @@ func cmdSandboxToolGet(args []string) int {
 	}
 	if len(t.Versions) == 0 {
 		_, _ = fmt.Fprintf(osStdout, "tool:     %s (no versions)\n", t.Name)
+	}
+	if t.SpendCapMillicents > 0 || t.GranteeSpend != nil {
+		printSandboxToolSpend(t)
 	}
 	return 0
 }

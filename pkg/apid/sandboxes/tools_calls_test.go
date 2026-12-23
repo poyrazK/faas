@@ -33,6 +33,9 @@ func (s *toolStore) CreateSandboxToolCall(_ context.Context, a agentstore.Sandbo
 	if s.version == nil || s.version.ID != a.VersionID || s.version.State != api.SandboxToolReady {
 		return agentstore.SandboxToolCall{}, false, agentstore.ErrNotFound
 	}
+	if s.capped && a.GrantID != "" {
+		return agentstore.SandboxToolCall{}, false, agentstore.ErrSandboxToolSpendCap
+	}
 	c := &agentstore.SandboxToolCall{ID: s.nextID("call"), AccountID: a.AccountID, CallerAccountID: a.CallerAccountID,
 		GrantID: a.GrantID, ToolID: s.version.ToolID, VersionID: a.VersionID,
 		ToolName: s.version.ToolName, N: s.version.N, State: api.SandboxToolCallQueued, Input: a.Input,
