@@ -113,11 +113,3 @@ func deliveryOpenerFromEnv(getenv func(string) string, haveSecretd, executionEna
 	}
 	return true, nil
 }
-
-// appRunsOn reports whether the ledger holds a live instance of appID on
-// nodeID.
-func appRunsOn(ledger *sched.NodeLedger) func(appID, nodeID string) bool {
-	return func(appID, nodeID string) bool {
-		return ledger != nil && ledger.AppInstancesByNode(appID)[nodeID] > 0
-	}
-}

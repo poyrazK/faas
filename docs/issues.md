@@ -184,10 +184,6 @@ record carrying the number of failures it represents.
 
 ## Runtime failures
 
-> **Rolling out.** Runtime failure issues are being turned on account by
-> account. Until they reach yours, these failures appear only in
-> `gregale debug status` and the app's logs.
-
 Gregale opens an issue when your app fails while it runs, with no SDK or code
 change. There is one issue per app for each kind of failure, across releases, so
 a failure that returns after you fixed it shows as a regression:
@@ -232,14 +228,20 @@ environment; changing it starts new issues without moving old history.
 
 | Strategy | Groups by | Use when |
 |---|---|---|
-| `legacy` (default) | every application frame | stacks are stable |
+| `legacy` (default for Go, REST and OpenTelemetry) | every application frame | stacks are stable |
 | `failure-site-v1` | the frame nearest the failure, plus an error code or message | callers vary but the failure is the same |
-| `cause-chain-v1` | the deepest reported cause | you wrap errors (`Error.cause`, `raise … from`, `%w`) |
+| `cause-chain-v1` (default for Node and Python) | the deepest reported cause | you wrap errors (`Error.cause`, `raise … from`, `%w`) |
+
+The Node and Python SDKs before 0.1.13 default to `legacy`. When you upgrade, an
+error that already has an issue opens a new one the next time it happens,
+including errors you had resolved or ignored. The old issue keeps its history
+and gets no new occurrences. To keep the old grouping, set the strategy to
+`legacy` before you upgrade.
 
 ```ts
 const issues = createIssueReporter({
   baseURL: apiURL, app: 'exports',
-  groupingStrategy: 'cause-chain-v1',
+  groupingStrategy: 'failure-site-v1',
 });
 issues.captureException(error, { error_code: 'INVALID_DATE' });
 ```
@@ -249,8 +251,8 @@ Use stable, low-cardinality `error_code` values, never customer IDs. A
 
 Bundled Node apps can map minified frames back to source with source maps,
 either in the reporter or published to Gregale at build or deploy time.
-Source maps need `failure-site-v1` or `cause-chain-v1`; with the default
-`legacy` strategy the reporter refuses source-map options at startup. See
+Source maps need `failure-site-v1` or `cause-chain-v1`; with `legacy` the
+reporter refuses source-map options at startup. See
 [Deployment-local Node source maps](issues-reference.md#deployment-local-node-source-maps)
 and [Publish source maps from Node builds](issues-reference.md#publish-source-maps-from-node-builds).
 
@@ -436,6 +438,14 @@ passwords in URLs) before storing an event and records which redactions it
 applied, but pattern matching cannot catch everything: keep secrets and personal
 data out of exception messages and log lines. Slack messages and tracker tickets contain IDs
 and counts only unless you add text yourself.
+
+## Investigate with an agent
+
+An agent connected through the [Gregale MCP server](mcp.md#investigate-an-issue)
+can list your issues and read one in full: the latest stack trace, crash logs,
+the first release that recorded it and the release before. Connect it with
+"Diagnose and recover" and allow diagnostics for the app. It gets read-only
+access to issues, and no customer IDs.
 
 ## Next steps
 

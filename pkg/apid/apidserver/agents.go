@@ -8,12 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
+	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
@@ -21,6 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -35,12 +37,13 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
-		Log: s.log,
+		Log:         s.log,
+		StartStream: startSSEStream,
 	}
 	if pool != nil {
 		keys := agentpayload.Keys{
-			Recipients: func() ([]*age.X25519Recipient, error) { return accountRecipients(hostSecretRecipient()) },
-			Identities: func(ctx context.Context) []*age.X25519Identity {
+			Recipients: func() ([]*agekey.Recipient, error) { return accountRecipients(hostSecretRecipient()) },
+			Identities: func(ctx context.Context) []*agekey.Identity {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}
@@ -50,6 +53,12 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
 		}
 		s.agentSessions = &agentsessions.Store{Pool: pool}
+	}
+	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp}
+	if pool != nil {
+		s.agentContexts.Store = agentcontextstore.New(pool)
+		// ADR-20261218233807 §7.3: a suite may run a hosted agent.
+		s.agentContexts.SuiteAgent = h.SuiteAgent
 	}
 	s.configureAgentCallbacks(h)
 	s.configureObservations(h)
@@ -142,6 +151,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		}
 	}
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
+	// ADR-20261027090019 amendment 5: runs name contexts once every agent
+	// node attaches their drives.
+	h.RunContextsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunContexts, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -280,6 +292,12 @@ func (s *server) getAgentRun(w http.ResponseWriter, r *http.Request, acct state.
 func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRunOutputs(w, r, acct)
+	}
+}
+
+func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunEvents(w, r, acct)
 	}
 }
 
@@ -604,6 +622,18 @@ func (s *server) deliverGitHubSubscriptions(ctx context.Context, accountID, deli
 		return nil
 	}
 	return s.agentAPI.DeliverGitHubEvent(ctx, accountID, deliveryID, event)
+}
+
+// agentContextRoute adapts an agent context handler method to an account
+// route. Without a configured handler it answers 503 through a nil Store.
+func (s *server) agentContextRoute(fn func(*agentcontextsapi.Handler, http.ResponseWriter, *http.Request, state.Account)) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		h := s.agentContexts
+		if h == nil {
+			h = &agentcontextsapi.Handler{Log: s.log}
+		}
+		fn(h, w, r, acct)
+	}
 }
 
 // Resolve resource-scoped results under the resolving key's app authority.

@@ -175,3 +175,26 @@ func TestSandboxListPagesNewestFirst(t *testing.T) {
 		t.Fatalf("ready %v %v", ready, err)
 	}
 }
+
+// adr: 20261218233807 amendment 9 — a suite trial's session is found by its
+// label, while it is open, so a worker that stopped adopts it.
+func TestOpenSandboxByLabel(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	sb, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Labels: map[string]string{"gregale-suite-trial": "suite-x-1"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, found, err := s.OpenSandboxByLabel(ctx, account, "gregale-suite-trial", "suite-x-1"); err != nil || !found || id != sb.ID {
+		t.Fatalf("OpenSandboxByLabel = %q %v %v; want %s", id, found, err, sb.ID)
+	}
+	if _, found, err := s.OpenSandboxByLabel(ctx, account, "gregale-suite-trial", "suite-x-2"); err != nil || found {
+		t.Fatalf("another trial's label found a session: %v %v", found, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state = 'closed', closed_at = now() WHERE id = $1`, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.OpenSandboxByLabel(ctx, account, "gregale-suite-trial", "suite-x-1"); err != nil || found {
+		t.Fatalf("a closed session was adopted: %v %v", found, err)
+	}
+}

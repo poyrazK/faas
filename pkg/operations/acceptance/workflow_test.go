@@ -484,6 +484,10 @@ func TestOperationWorkflowRetentionAndOwnerDeletion(t *testing.T) {
 						t.Fatalf("released workflow retention=%d %v", count, err)
 					}
 				} else {
+					// An organization with live apps cannot be marked for deletion (org_has_apps).
+					if err := store.DeleteApp(ctx, f.app.ID); err != nil {
+						t.Fatal(err)
+					}
 					if err := store.UpdateAccountStatus(ctx, f.account.ID, state.AccountDeletedPending); err != nil {
 						t.Fatal(err)
 					}

@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  actions: write        # cancel workflow runs
+  actions: write        # cancel workflow runs, dispatch ci-light
   contents: read
   pull-requests: read   # read each PR's mergeability
 
@@ -36,7 +36,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          sparse-checkout: scripts/ci/cancel_conflicted_pr_runs.py
+          sparse-checkout: |
+            scripts/ci/cancel_conflicted_pr_runs.py
+            scripts/ci/warm_main_caches.py
+            .github/workflows/ci-light.yml
+            go.sum
           sparse-checkout-cone-mode: false
       - name: cancel runs of pull requests that conflict with their base
         env:
@@ -46,3 +50,10 @@ jobs:
           args=(--repo "$GITHUB_REPOSITORY")
           if [[ "$DRY_RUN" == true ]]; then args+=(--dry-run); fi
           python3 scripts/ci/cancel_conflicted_pr_runs.py "${args[@]}"
+      # Here because this job already runs on every merge: cron alone starts
+      # five to eight hours late in this repository.
+      - name: refresh main's caches when today's are missing
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/warm_main_caches.py --repo "$GITHUB_REPOSITORY"

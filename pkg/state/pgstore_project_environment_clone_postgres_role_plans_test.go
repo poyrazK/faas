@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
@@ -37,7 +37,7 @@ type rolePlanFixture struct {
 	source copyinventory.ExportPlan
 	plan   copyroles.Plan
 	sealed copyroles.Sealed
-	key    *age.X25519Identity
+	key    *agekey.Identity
 }
 
 func cloneRolePlanFixture(t *testing.T, retainPins bool) rolePlanFixture {
@@ -61,7 +61,7 @@ func cloneRolePlanFixture(t *testing.T, retainPins bool) rolePlanFixture {
 	if _, err = s.RecordProjectEnvironmentClonePostgresCopyTarget(ctx, l, original.Scope.SourceDatabaseID, state.ProjectEnvironmentClonePostgresCopyTargetObservation{ProviderResourceID: target.ProviderResourceID, CreatedAt: at, Prepared: true}); err != nil {
 		t.Fatal(err)
 	}
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	pins, err := copyarchive.SealTarget(key.Recipient(), target)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func cloneRolePlanFixture(t *testing.T, retainPins bool) rolePlanFixture {
 			t.Fatal(err)
 		}
 	}
-	inventory, err := copyinventory.OpenInventory([]*age.X25519Identity{sourceKey}, original.Scope, original)
+	inventory, err := copyinventory.OpenInventory([]*agekey.Identity{sourceKey}, original.Scope, original)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +137,8 @@ func TestPgClonePostgresRolePlanWriteOnceConcurrentOwnershipAndHandoff(t *testin
 	if firsts != 1 {
 		t.Fatal("role plan committed more than once")
 	}
-	previous, _ := age.GenerateX25519Identity()
-	opened, err := copyroles.Open([]*age.X25519Identity{previous, f.key}, f.source, f.target, original.Sealed)
+	previous, _ := agekey.GenerateClassicIdentity()
+	opened, err := copyroles.Open([]*agekey.Identity{previous, f.key}, f.source, f.target, original.Sealed)
 	if err != nil || opened.Summary() != f.plan.Summary() {
 		t.Fatalf("durable original role plan recovery: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestPgClonePostgresRolePlanRejectsReplacementAndRetainsOriginalDependencies
 			case "reencrypt":
 				changed, sealErr = copyroles.Seal(f.key.Recipient(), f.plan)
 			case "key":
-				other, _ := age.GenerateX25519Identity()
+				other, _ := agekey.GenerateClassicIdentity()
 				changed, sealErr = copyroles.Seal(other.Recipient(), f.plan)
 			}
 			if sealErr != nil {

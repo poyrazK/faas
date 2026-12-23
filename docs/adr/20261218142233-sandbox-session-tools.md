@@ -153,7 +153,7 @@ The previous release never writes the new columns, so it runs beside this one.
 
 Known gaps in slice 1:
 
-- **Orphaned pipeline session.** A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.
+- **Orphaned pipeline session.** ~~A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.~~ Fixed, see amendment 2.
 - **Metrics.** ~~The ADR's metrics are not emitted yet.~~ Built, see amendment 1.
 - **Metal run.** The disk-only cold boot fetches the capture's drive1 from the snapshot store when no restore ran first; only a metal run proves it. Done 2026-12-20 on the nested-KVM test box: `TestMetalSandboxDiskOnlyStart` passes (a fork capture of a session without a volume, published to the shared store, starts disk-only by cold boot in 643 ms; its workspace file is there, its /tmp, its background process and the fork marker are not; the source runs on), `TestMetalSandboxFork` still passes, and leakcheck is clean before and after.
 
@@ -173,8 +173,8 @@ Known gaps in slice 1:
 
 Known gaps in slice 2:
 
-- **Large archives.** The archive is written within one step (45 s under a 60 s lease, without renewal); a slower archive fails the call with `files_failed` unless the snapshot is committed by the time of the lookup.
-- **Stale run state on a reclaim before dispatch.** A worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute). A save that fails right after the start closes the session at once.
+- **Large archives.** ~~The archive is written within one step (45 s under a 60 s lease).~~ Fixed before release: the archive step has `SandboxToolCallFilesSec` (600) and the worker renews its lease meanwhile. How large an archive fits in that time is not measured.
+- **Stale run state on a reclaim before dispatch.** ~~A worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute).~~ Fixed, see amendment 2.
 
 Not in this slice: the MCP toolset and grants (slice 3).
 
@@ -200,7 +200,7 @@ Known gaps in slice 3a:
 - **Own names.** On a connection that names the `sandbox-tools` toolset (not through `all`, so other connections make no extra API call on `tools/list`) and may call tools, every tool the account may call with a ready version is also listed under its own name (`NAME`, or `OWNER.NAME` for a granted tool), its description and input schema those of the newest ready version (for a granted tool, the newest its grant covers). Calling that name is a call of `gregale_call_sandbox_tool` with the arguments as the input, with the same authorization, audit and error results. `tools/list` re-reads the set at most once a minute (and at once after a publish through MCP); adding or removing a tool sends `notifications/tools/list_changed`. At most `SandboxToolMCPListedMax` (50) are listed, own tools first; a name a Gregale tool already has is not listed. These tools are never deferred by the 128-tool catalog cap.
 - **Results.** A call waits up to 20 s, below the API client's 30 s request timeout. A succeeded call answers its output object, a failed one an error result whose code is `sandbox_<error code>` (`sandbox_tool_error` for the command's own failure) with the exit code and stderr tail, and a longer call `done: false` with the call ID to read with `gregale_get_sandbox_tool_call`.
 
-Known gaps in slice 3b: the own-name listing is per connection and refreshed on `tools/list`, so a client that never lists again does not see a tool published elsewhere until it reconnects or lists; grants and revocations are CLI and API only.
+Known gaps in slice 3b: the own-name listing is per connection and refreshed on `tools/list`, so a client that never lists again does not see a tool published elsewhere until it reconnects or lists; grants and revocations are CLI and API only (built since, see amendment 3).
 
 ## As built (slice 4, warm starts)
 
@@ -224,7 +224,7 @@ Owner's choices, 2026-12-19: **the owner's own provider** (Gregale never holds t
 
 Known gaps in slice 5:
 
-- **No billing runs.** A month's statements are finalized and invoiced by hand (or from a script); ADR-1503's billing runs and ADR-1315's overdue blocking do not cover source `sandbox_tool` yet.
+- **No billing runs.** A month's statements are finalized and invoiced by hand (or from a script); ADR-1503's billing runs do not cover source `sandbox_tool` yet. Overdue blocking: see amendment 4.
 - **USD only.** Prices are in USD; an owner whose provider bills in another currency converts there.
 - **The grantee's view.** A grantee sees what each call charged, not a monthly total; the owner's statement is the record.
 - **A revoked grant's calls stay billable.** Charges belong to the month they were made in, whatever happens to the grant later.
@@ -240,3 +240,31 @@ Known gaps in slice 5:
 - **Dashboard.** Three panels on the agent runs dashboard: publishes, calls, times.
 - **Switch.** `faas_sandbox_tools` (`group_vars/control_plane/sandbox_sessions.yml`, default false) renders `FAAS_SANDBOX_TOOLS=1` into apid's production drop-in, only with `faas_sandbox_checkpoints` on. Runbook `SandboxToolsSwitchOn`.
 - **Journey.** `TestSandboxTools` (`tests/journeys/sandboxes_tools_test.go`) publishes a tool, calls it over the CLI and MCP, calls it from a second account through a priced grant, reads the charge on the owner's statement, revokes and deletes. It has not run yet: the feature is off on production.
+
+## Amendment 2 (2026-12-22): no leaked sessions
+
+A worker that died between starting a session and saving its id left that session running, at the owner's cost, until it expired. The worker now chooses the session's id and records it under its lease before the session starts (`SandboxToolProgress.CleanSessionID`; `SandboxToolRun.SessionID` with `starting`). `StartSandboxCheckpoint` takes the reserved id and returns the session already started under it, if any, so whoever reclaims the step goes on with the same session and never starts a second. A publish or call that ends instead (deleted, timed out) closes the reserved session like any other; one never started is not found, which closing ignores.
+
+## Amendment 3 (2026-12-22): call history and sharing from MCP
+
+- **History.** `GET /v1/sandbox-tools/{name}/calls?caller=&state=&limit=&cursor=` lists the calls of one of the owner's own tools, newest first: id, version, state, error, times, price and charge, and who made it, as the owner named the grantee (`owner`/`me` for its own calls). A call through an org's grant shows the org, not the member. Input, output and files stay on the call's own read. `caller` is a grantee's email or org slug, or `me`. A page holds 50 calls, at most `SandboxToolCallsPageMax` (200); the cursor is the last call's id. The first page has `totals` over every state for that caller: calls, succeeded, failed, active, average duration, and what grantees owe. Calls are kept `SandboxToolCallRetentionDays` (7) after they finish, so totals cover that window; statements remain the record of what is owed. A grantee does not see the history.
+- **Where.** CLI `gregale sandbox tool history NAME`; MCP `gregale_list_sandbox_tool_calls`.
+- **Sharing from MCP.** `gregale_grant_sandbox_tool`, `gregale_list_sandbox_tool_grants` and `gregale_revoke_sandbox_tool_grant`, in the `sandbox-tools` toolset.
+- **Approval.** A grant lets others spend the owner's money, so `POST .../grants` from an agent key is in the `billing` approval category (`pkg/agentapproval`), which asks a person by default. It was an unlisted write before, which asks only where the person chose `production`. A revoke asks under `delete`, like every DELETE.
+- **What the person sees.** The approval page shows a request's URL and the agent's own reason, not its body. A grant's terms (grantee, daily cap, versions, expiry, price) are therefore repeated as query parameters, and apid refuses an agent's grant without them, or anyone's whose URL and body differ. The CLI, the Go client and MCP add them.
+
+Known gap: an agent that sends its grant without the parameters is refused only after a person approved it.
+
+## Amendment 4 (2026-12-22): spend caps and overdue grantees
+
+The owner pays for every granted call, and until now only each grant's calls per day bounded that.
+
+- **Spend cap.** `PUT /v1/sandbox-tools/{name}/spend-cap {monthly_millicents}` (at most `SandboxToolSpendCapMaxMillicents`, US$100,000) and `DELETE` bound what grantees' calls of one tool may cost its owner in a UTC month, across all its grants. No cap by default. CLI `gregale sandbox tool spend-cap set NAME USD | delete NAME`. The owner's own calls never count, so a cap cannot lock the owner out.
+- **What counts.** Sessions are billed by measured use, so the cap counts that: a call's `sandbox_session_usage.billable_mb_ms` at the overage rate (`OverageMillicentsPerGBHour`), as agent budgets price sandbox use (ADR-20261209153953 §3). Included plan usage is not subtracted, so the owner's bill may be lower.
+- **Held, then settled.** Measured use is known only once a session closed. A grantee's call therefore holds the most it may use (`sandbox_tool_calls.reserved_mb_ms`: its version's memory for `timeout_sec` plus `SandboxToolSpendGraceSec`, 60) from the moment it is recorded, under the owner's agent lock, and is refused when spent, held and its own hold together pass the cap. A pass every 15 seconds settles finished calls into `sandbox_tool_spend` (tool, month of the call) once their session closed and its last usage frame came, or after 10 minutes without one. So calls made at once cannot pass the cap together; a tool with a long timeout reaches it early instead.
+- **The refusal.** `403 sandbox_tool_spend_cap_reached`, naming the day it resets. It does not carry the limit and observed amounts limit errors normally do: the caller is another account, and the owner's budget is not its business. The owner reads both on the tool (`spend_cap_millicents`, `grantee_spend`), in the CLI's `get` and in `gregale_describe_sandbox_tool`.
+- **Overdue grantees.** `PUT /v1/sandbox-tool-statements/billing-policy {block_overdue_after_days}` (0 to 365), `GET`, which also lists whom it refuses, and `DELETE`; CLI `gregale sandbox tool billing-policy get|set|delete`. One rule per owner, off by default, like ADR-1315's for API consumers. While a grantee's exported statement invoice is open or uncollectible that many days past its due date, its calls of any of the owner's tools, free ones too, answer `402 sandbox_tool_invoice_overdue`. Calls already queued finish.
+- **Getting back in.** The rule is read at each call, so there is no hold to lift. A refusal asks for the invoice's payment to be read again within `ConsumerOverdueHeldSyncInterval` (15 minutes), and a payment status older than `ConsumerOverdueStatusMaxAge` refuses no one (ADR-20261019180000).
+- **Approval.** Both routes, their DELETE included, are in the `billing` category, since loosening either lets calls cost more; an agent's PUT repeats its value in the URL as a grant does (amendment 3).
+
+Known gaps: archiving a call's files after its command ended runs past the grace minute when it is slow, so a call can use a little more than it held; no notice is sent as a cap nears; a deleted and republished tool starts a new month and has no cap.

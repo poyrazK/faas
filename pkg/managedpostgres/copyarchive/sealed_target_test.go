@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-func sealedTargetFixture(t *testing.T) (RestoreTarget, *age.X25519Identity) {
+func sealedTargetFixture(t *testing.T) (RestoreTarget, *agekey.Identity) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +37,8 @@ func TestSealedTargetRetainsExactPrivatePinsAndOriginalKeyAcrossRotation(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _ := age.GenerateX25519Identity()
-	actual, err := OpenTarget([]*age.X25519Identity{other, nil, id}, target.Scope, sealed)
+	other, _ := agekey.GenerateClassicIdentity()
+	actual, err := OpenTarget([]*agekey.Identity{other, nil, id}, target.Scope, sealed)
 	if err != nil || actual != target {
 		t.Fatalf("sealed target recovery: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestSealedTargetRetainsExactPrivatePinsAndOriginalKeyAcrossRotation(t *test
 	if a != b {
 		t.Fatal("timestamp zone changed target fingerprint")
 	}
-	if _, err := OpenTarget([]*age.X25519Identity{other}, target.Scope, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
+	if _, err := OpenTarget([]*agekey.Identity{other}, target.Scope, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatalf("missing original key: %v", err)
 	}
 }
@@ -71,7 +71,7 @@ func TestSealedTargetRejectsReceiptScopeOwnerAndCiphertextSubstitution(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			other, _ := age.GenerateX25519Identity()
+			other, _ := agekey.GenerateClassicIdentity()
 			expected := target.Scope
 			want := error(pgerrors.ErrConflict)
 			switch fault {
@@ -105,7 +105,7 @@ func TestSealedTargetRejectsReceiptScopeOwnerAndCiphertextSubstitution(t *testin
 				sealed.Ciphertext = make([]byte, api.PostgresCopyCiphertextMaxBytes+1)
 				want = pgerrors.ErrQuotaExceeded
 			}
-			actual, err := OpenTarget([]*age.X25519Identity{id, other}, expected, sealed)
+			actual, err := OpenTarget([]*agekey.Identity{id, other}, expected, sealed)
 			if !errors.Is(err, want) || actual != (RestoreTarget{}) {
 				t.Fatalf("substituted target recovered: %v", err)
 			}
@@ -155,7 +155,7 @@ func TestSealedTargetRejectsWrongNamespaceMalformedEnvelopeAndInnerPins(t *testi
 			}
 			h := sha256.Sum256(sealed.Ciphertext)
 			sealed.CiphertextSHA256 = hex.EncodeToString(h[:])
-			actual, err := OpenTarget([]*age.X25519Identity{id}, target.Scope, sealed)
+			actual, err := OpenTarget([]*agekey.Identity{id}, target.Scope, sealed)
 			if !errors.Is(err, want) || actual != (RestoreTarget{}) {
 				t.Fatalf("invalid encrypted target pins recovered: %v", err)
 			}

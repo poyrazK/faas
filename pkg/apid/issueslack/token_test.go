@@ -1,7 +1,7 @@
 package issueslack
 
 import (
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -9,11 +9,11 @@ import (
 )
 
 func TestSlackTokensRequireNamespaceAndKeyOverlap(t *testing.T) {
-	old, err := age.GenerateX25519Identity()
+	old, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestSlackTokensRequireNamespaceAndKeyOverlap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		token, err := OpenToken([]*age.X25519Identity{current, old}, blob)
+		token, err := OpenToken([]*agekey.Identity{current, old}, blob)
 		if namespace == state.IssueSlackTokenNamespace {
 			if err != nil || token != "xoxb-fake-token" {
 				t.Fatal("key overlap", err)
@@ -30,7 +30,7 @@ func TestSlackTokensRequireNamespaceAndKeyOverlap(t *testing.T) {
 		} else if err == nil || token != "" {
 			t.Fatal("wrong namespace accepted")
 		}
-		if _, err = OpenToken([]*age.X25519Identity{current}, blob); err == nil {
+		if _, err = OpenToken([]*agekey.Identity{current}, blob); err == nil {
 			t.Fatal("wrong key accepted")
 		}
 	}

@@ -10,7 +10,9 @@
 # agent base is built from node:22-alpine with the three harnesses and this
 # checkout's guest-init. The run holds the host acceptance lock, refuses to
 # start while another session's Firecracker VMs run, runs leakcheck before
-# and after, and removes its work directory.
+# and after, and removes its work directory. METAL_RUN picks other tests of
+# the same base (TestMetalAgentRunContext, ADR-20261027090019 step 4);
+# FAAS_TEST_KERNEL and FAAS_TEST_FC_VERSION fit the run to another host.
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -53,8 +55,9 @@ chmod 0644 "$work/agent-base.ext4"
 
 echo "== metal test"
 rc=0
-env TMPDIR="$work" FAAS_TEST_KERNEL=/srv/fc/base/vmlinux-6.1.134 FAAS_TEST_FC_VERSION=1.7.0 \
+env TMPDIR="$work" FAAS_TEST_KERNEL="${FAAS_TEST_KERNEL:-/srv/fc/base/vmlinux-6.1.134}" \
+  FAAS_TEST_FC_VERSION="${FAAS_TEST_FC_VERSION:-1.7.0}" \
   FAAS_TEST_AGENT_RUN_BASE="$work/agent-base.ext4" FAAS_TEST_VMMD_BINARY="$bin/vmmd" \
-  "$bin/fcvm.metal.test" -test.count=1 -test.run '^TestMetalAgentRun$' -test.v -test.timeout 30m || rc=$?
+  "$bin/fcvm.metal.test" -test.count=1 -test.run "${METAL_RUN:-^TestMetalAgentRun\$}" -test.v -test.timeout 30m || rc=$?
 bash "$dir/leakcheck/leakcheck.sh" || rc=1
 exit "$rc"

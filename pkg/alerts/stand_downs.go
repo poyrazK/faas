@@ -6,8 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -198,7 +197,7 @@ feed:
 	return delivered, abandoned
 }
 
-func (e *Evaluator) sendChannelStandDown(ctx context.Context, store state.AlertChannelStandDownStore, chans state.NotificationChannelStore, ids []*age.X25519Identity, s state.AlertChannelStandDown) (delivered, abandoned bool) {
+func (e *Evaluator) sendChannelStandDown(ctx context.Context, store state.AlertChannelStandDownStore, chans state.NotificationChannelStore, ids []*agekey.Identity, s state.AlertChannelStandDown) (delivered, abandoned bool) {
 	if ctx.Err() != nil {
 		return false, false
 	}

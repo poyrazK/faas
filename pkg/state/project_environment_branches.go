@@ -44,10 +44,13 @@ const (
 )
 
 var (
-	ErrProjectEnvironmentBranchDepth    = fmt.Errorf("%w: environment branch depth limit reached", ErrConflict)
-	ErrProjectEnvironmentBranchLimit    = fmt.Errorf("%w: environment branch limit reached", ErrConflict)
-	ErrProjectEnvironmentBranchChildren = fmt.Errorf("%w: environment has branches", ErrConflict)
-	ErrProjectEnvironmentNotBranch      = fmt.Errorf("%w: environment is not a branch", ErrNotFound)
+	ErrProjectEnvironmentBranchDepth = fmt.Errorf("%w: environment branch depth limit reached", ErrConflict)
+	// ErrProjectEnvironmentBranchProtected refuses to protect a branch: a
+	// protected environment is never deleted, and a branch always expires.
+	ErrProjectEnvironmentBranchProtected = fmt.Errorf("%w: an environment branch cannot be protected", ErrConflict)
+	ErrProjectEnvironmentBranchLimit     = fmt.Errorf("%w: environment branch limit reached", ErrConflict)
+	ErrProjectEnvironmentBranchChildren  = fmt.Errorf("%w: environment has branches", ErrConflict)
+	ErrProjectEnvironmentNotBranch       = fmt.Errorf("%w: environment is not a branch", ErrNotFound)
 	// ErrProjectEnvironmentBranchContainedObjects refuses a contained or
 	// simulated branch of an environment with object storage unless the
 	// request admits the bridge object relay (ADR-20261031193635 slices 6a
@@ -183,6 +186,12 @@ type ProjectEnvironmentBranchCreate struct {
 	// object relay (ADR-20261031193635 slice 6c). apid sets it only behind
 	// api.EnvironmentBranchContainedObjectsEnv.
 	ContainedObjects bool
+	// RefuseManagedData refuses a parent that binds managed PostgreSQL or
+	// object storage (*ProjectEnvironmentCloneManagedBindingsError), for a
+	// plan whose branches carry no data.
+	RefuseManagedData bool
+	// OmitCrons leaves the parent's crons out of the branch.
+	OmitCrons bool
 }
 
 func (r ProjectEnvironmentBranchCreate) validate() error {
@@ -227,6 +236,12 @@ type ProjectEnvironmentBranchWorkload struct {
 	AppID              string
 	WorkloadSlug       string
 	SourceDeploymentID string
+}
+
+// ProjectEnvironmentBranchCounter counts an account's live branches in every
+// project, as the create's limit does.
+type ProjectEnvironmentBranchCounter interface {
+	CountProjectEnvironmentBranches(ctx context.Context, accountID string) (int, error)
 }
 
 // ProjectEnvironmentBranchStore creates, reads and retires branches.
@@ -424,6 +439,18 @@ func (m *MemStore) ProjectEnvironmentBranchBySlug(_ context.Context, accountID, 
 	return m.projectEnvironmentBranchBySlugLocked(accountID, projectID, slug)
 }
 
+func (m *MemStore) CountProjectEnvironmentBranches(_ context.Context, accountID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, b := range m.projectEnvironmentBranches {
+		if b.AccountID == accountID {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (m *MemStore) ListProjectEnvironmentBranches(_ context.Context, accountID, projectID string) ([]ProjectEnvironmentBranch, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -500,7 +527,7 @@ func (m *MemStore) ProjectEnvironmentBranchWorkloads(_ context.Context, accountI
 // branchSourceDeploymentLocked mirrors ReadProjectEnvironmentCloneSelectedArtifact:
 // the active release set's member, else the newest live serving deployment.
 func (m *MemStore) branchSourceDeploymentLocked(projectID, parentSlug, appID, scope string) Deployment {
-	if release := m.activeProjectReleaseSets[releaseKey(projectID, parentSlug)]; release != "" {
+	if release := m.activeProjectReleaseSets[releaseKey(projectID, parentSlug)]; release != "" && (!IsProductionScope(scope) || !m.outsideProductionReleaseLocked(appID)) {
 		d := m.deployments[releaseMemberForApp(m.projectReleaseSets[release], appID)]
 		if d.AppID != appID || d.Status != DeployLive {
 			return Deployment{}
@@ -631,6 +658,11 @@ func (m *MemStore) DeleteProjectEnvironmentBranch(ctx context.Context, accountID
 	if err != nil {
 		m.mu.Unlock()
 		return err
+	}
+	// Protection never holds a branch past its expiry.
+	if env, ok := m.projectEnvironments[branch.EnvironmentID]; ok && env.Protected {
+		env.Protected = false
+		m.projectEnvironments[branch.EnvironmentID] = env
 	}
 	m.retireProjectEnvironmentDeploymentsLocked(projectID, slug)
 	m.mu.Unlock()

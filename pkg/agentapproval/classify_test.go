@@ -87,6 +87,11 @@ func TestClassify(t *testing.T) {
 		{"POST /v1/apps/{slug}/deploy-tokens", api.AgentApprovalCredentials, TargetNone},
 		{"PATCH /v1/account/plan", api.AgentApprovalBilling, TargetNone},
 		{"PATCH /v1/orgs/{slug}/plan", api.AgentApprovalBilling, TargetNone},
+		{"POST /v1/sandbox-tools/{name}/grants", api.AgentApprovalBilling, TargetNone},
+		{"PUT /v1/sandbox-tools/{name}/spend-cap", api.AgentApprovalBilling, TargetNone},
+		{"DELETE /v1/sandbox-tools/{name}/spend-cap", api.AgentApprovalBilling, TargetNone},
+		{"PUT /v1/sandbox-tool-statements/billing-policy", api.AgentApprovalBilling, TargetNone},
+		{"DELETE /v1/sandbox-tool-statements/billing-policy", api.AgentApprovalBilling, TargetNone},
 		{"POST /v1/billing/cancel", api.AgentApprovalBilling, TargetNone},
 		{"PUT /v1/orgs/{slug}/billing/email", api.AgentApprovalBilling, TargetNone},
 		{"PUT /v1/account/billing-connections/{provider}", api.AgentApprovalBilling, TargetNone},
@@ -240,6 +245,11 @@ func TestClassificationCoversTheSpec(t *testing.T) {
 	for pattern := range productionRouteOnly {
 		if ops[pattern] {
 			t.Errorf("%s is an operation of api/openapi.yaml; list it in production", pattern)
+		}
+	}
+	for pattern := range billingRouteOnly {
+		if ops[pattern] {
+			t.Errorf("%s is an operation of api/openapi.yaml; list it in billing", pattern)
 		}
 	}
 	for op := range ops {

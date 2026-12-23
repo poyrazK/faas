@@ -13,19 +13,18 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 func TestSandboxTypedCredential(t *testing.T) {
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	m, _, _ := newPureManager()
-	m.SetHostIdentities([]*age.X25519Identity{fleet})
+	m.SetHostIdentities([]*agekey.Identity{fleet})
 	set := "4f0c8a52-6a8e-4f2e-9a43-1d2c3b4a5f60"
 	ns := api.SandboxCredentialsNamespace(set)
 	groupValue, err := secretbox.SealBytes(fleet.Recipient(), ns, []byte("from-a-group"), 4096)

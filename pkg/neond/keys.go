@@ -10,8 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -73,7 +72,7 @@ type ProjectKeys struct {
 	// Identities are the neon seal domain's (sealdomain.Neon): the current
 	// identity first, which new keys are sealed to, then its previous twin
 	// during a rotation. Only neond holds them.
-	Identities []*age.X25519Identity
+	Identities []*agekey.Identity
 	Store      KeyStore
 }
 

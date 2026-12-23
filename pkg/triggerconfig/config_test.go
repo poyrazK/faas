@@ -7,15 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-func newIdentity(t *testing.T) *age.X25519Identity {
+func newIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -44,7 +43,7 @@ func TestKafkaConfigSealOpenRoundTripPreservesUnknownFields(t *testing.T) {
 	identity := newIdentity(t)
 	raw := json.RawMessage(`{"brokers":["b:9092"],"topic":"orders","group":"g","future_field":{"kept":true},"sasl":{"mechanism":"PLAIN","username":"svc","password":"sasl-secret"},"tls":{"client_cert":"cert","client_key":"PRIVATE KEY"}}`)
 
-	sealed, err := Seal(api.TriggerKindKafka, raw, []*age.X25519Recipient{identity.Recipient()})
+	sealed, err := Seal(api.TriggerKindKafka, raw, []*agekey.Recipient{identity.Recipient()})
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -64,7 +63,7 @@ func TestKafkaConfigSealOpenRoundTripPreservesUnknownFields(t *testing.T) {
 		t.Fatalf("sealed credential leaves missing: %s", sealed)
 	}
 
-	opened, err := Open(api.TriggerKindKafka, sealed, []*age.X25519Identity{identity})
+	opened, err := Open(api.TriggerKindKafka, sealed, []*agekey.Identity{identity})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -143,10 +142,10 @@ func TestOpenRejectsWrongNamespaceCorruptCiphertextAndMissingIdentity(t *testing
 	}
 	encodedWrong, _ := json.Marshal(wrongNamespace)
 	wrongRaw := json.RawMessage(`{"sasl":{"password_sealed":` + string(encodedWrong) + `}}`)
-	if _, err := Open(api.TriggerKindKafka, wrongRaw, []*age.X25519Identity{identity}); err == nil || !strings.Contains(err.Error(), "namespace") {
+	if _, err := Open(api.TriggerKindKafka, wrongRaw, []*agekey.Identity{identity}); err == nil || !strings.Contains(err.Error(), "namespace") {
 		t.Fatalf("wrong namespace error = %v", err)
 	}
-	if _, err := Open(api.TriggerKindKafka, json.RawMessage(`{"sasl":{"password_sealed":"bm90LWFnZQ=="}}`), []*age.X25519Identity{identity}); err == nil {
+	if _, err := Open(api.TriggerKindKafka, json.RawMessage(`{"sasl":{"password_sealed":"bm90LWFnZQ=="}}`), []*agekey.Identity{identity}); err == nil {
 		t.Fatal("corrupt ciphertext error = nil")
 	}
 	if _, err := Open(api.TriggerKindKafka, wrongRaw, nil); !errors.Is(err, ErrIdentityUnavailable) {
@@ -167,7 +166,7 @@ func TestMergeForUpdatePreservesRotatesAndDeletesSecretBlocks(t *testing.T) {
 	newIdentity := newIdentity(t)
 	stored, err := Seal(api.TriggerKindKafka,
 		json.RawMessage(`{"brokers":["old:9092"],"sasl":{"username":"old","password":"old-secret"},"tls":{"client_key":"old-key"}}`),
-		[]*age.X25519Recipient{oldIdentity.Recipient()})
+		[]*agekey.Recipient{oldIdentity.Recipient()})
 	if err != nil {
 		t.Fatalf("Seal stored: %v", err)
 	}
@@ -193,11 +192,11 @@ func TestMergeForUpdatePreservesRotatesAndDeletesSecretBlocks(t *testing.T) {
 		bytes.Contains(preserved, []byte("password_set")) || !bytes.Contains(preserved, []byte(`"future":1`)) {
 		t.Fatalf("preserve merge = %s", preserved)
 	}
-	resealed, err := SealMerged(api.TriggerKindKafka, preserved, []*age.X25519Recipient{newIdentity.Recipient()})
+	resealed, err := SealMerged(api.TriggerKindKafka, preserved, []*agekey.Recipient{newIdentity.Recipient()})
 	if err != nil {
 		t.Fatalf("SealMerged preserve: %v", err)
 	}
-	opened, err := Open(api.TriggerKindKafka, resealed, []*age.X25519Identity{oldIdentity})
+	opened, err := Open(api.TriggerKindKafka, resealed, []*agekey.Identity{oldIdentity})
 	if err != nil || !bytes.Contains(opened, []byte("old-secret")) || !bytes.Contains(opened, []byte("old-key")) {
 		t.Fatalf("kept credentials open = %s, %v; want them under the key they were sealed to", opened, err)
 	}
@@ -228,14 +227,14 @@ func TestMergeForUpdatePreservesRotatesAndDeletesSecretBlocks(t *testing.T) {
 // the validator.
 func TestUpdateKeepsCredentialsWithoutOpening(t *testing.T) {
 	domain, fleet := newIdentity(t), newIdentity(t)
-	both := []*age.X25519Recipient{domain.Recipient(), fleet.Recipient()}
+	both := []*agekey.Recipient{domain.Recipient(), fleet.Recipient()}
 	stored, err := Seal(api.TriggerKindKafka,
 		json.RawMessage(`{"brokers":["b:9092"],"sasl":{"mechanism":"PLAIN","username":"svc","password":"stored-secret"}}`), both)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []*age.X25519Identity{domain, fleet} {
-		if opened, err := Open(api.TriggerKindKafka, stored, []*age.X25519Identity{id}); err != nil || !bytes.Contains(opened, []byte("stored-secret")) {
+	for _, id := range []*agekey.Identity{domain, fleet} {
+		if opened, err := Open(api.TriggerKindKafka, stored, []*agekey.Identity{id}); err != nil || !bytes.Contains(opened, []byte("stored-secret")) {
 			t.Fatalf("a credential sealed to both recipients does not open with each: %s, %v", opened, err)
 		}
 	}
@@ -269,7 +268,7 @@ func TestUpdateKeepsCredentialsWithoutOpening(t *testing.T) {
 	if err != nil || bytes.Contains(sealed, []byte("legacy-secret")) {
 		t.Fatalf("a legacy plaintext password left the update unsealed: %s, %v", sealed, err)
 	}
-	if opened, err := Open(api.TriggerKindKafka, sealed, []*age.X25519Identity{domain}); err != nil || !bytes.Contains(opened, []byte("legacy-secret")) {
+	if opened, err := Open(api.TriggerKindKafka, sealed, []*agekey.Identity{domain}); err != nil || !bytes.Contains(opened, []byte("legacy-secret")) {
 		t.Fatalf("legacy password after the update = %s, %v", opened, err)
 	}
 }

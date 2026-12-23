@@ -2,8 +2,8 @@ package mcpcatalog
 
 import (
 	"context"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -54,7 +54,7 @@ func TestEnvironmentCatalogObserverTarget(t *testing.T) {
 			if _, e = store.ConfigureMCPCatalogMonitor(ctx, account.ID, app.ID, cfg); e != nil {
 				t.Fatal(e)
 			}
-			identity, e := age.GenerateX25519Identity()
+			identity, e := agekey.GenerateClassicIdentity()
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -66,7 +66,7 @@ func TestEnvironmentCatalogObserverTarget(t *testing.T) {
 				t.Fatal(e)
 			}
 			unsealed, probed := 0, 0
-			runner := ObserverRunner{Store: store, Domain: "apps.example", Identities: func(context.Context) []*age.X25519Identity { unsealed++; return []*age.X25519Identity{identity} }, Endpoint: func(_ context.Context, a state.App, d state.Deployment) (string, error) {
+			runner := ObserverRunner{Store: store, Domain: "apps.example", Identities: func(context.Context) []*agekey.Identity { unsealed++; return []*agekey.Identity{identity} }, Endpoint: func(_ context.Context, a state.App, d state.Deployment) (string, error) {
 				if a.ID != app.ID || d.ID != dep.ID || d.Scope != "staging" {
 					t.Fatal("wrong environment resolved")
 				}

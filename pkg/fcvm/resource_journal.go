@@ -80,6 +80,9 @@ func resourceLeaseMatches(a, b Lease) bool {
 	// cgroupParent is private and absent from JSON too: a lease read back
 	// from a record finds it from the process's cgroup (tenantCgroupParent).
 	b.cgroupParent = a.cgroupParent
+	// sandboxCLI is private, absent from JSON and remade when a session is
+	// adopted, so the recorded lease never carries the live one's.
+	b.sandboxCLI = a.sandboxCLI
 	b.CPUMillicores = a.CPUMillicores
 	return a == b
 }

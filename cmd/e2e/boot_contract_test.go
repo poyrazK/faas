@@ -16,8 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/cosign"
 	"github.com/onebox-faas/faas/pkg/daemonunit"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -83,7 +82,7 @@ func TestBootContract_APIDRenderedConfigAndProductionListeners(t *testing.T) {
 	fleetAgeRecipientPath := filepath.Join(socketDir, "fleet.age.pub")
 	writeBootKey(t, sessionKeyPath, []byte(randomHexKey(t)), 0o400)
 	writeBootKey(t, hostHMACPath, randomBytes(t, 32), 0o400)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate host age identity: %v", err)
 	}
@@ -281,7 +280,7 @@ func TestBootContract_ImagedRenderedConfigAndFunctionRunners(t *testing.T) {
 	fixtureRoot := t.TempDir()
 	hostAgePath := filepath.Join(fixtureRoot, "host.age")
 	fleetAgePath := filepath.Join(fixtureRoot, "fleet.age")
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate host age identity: %v", err)
 	}

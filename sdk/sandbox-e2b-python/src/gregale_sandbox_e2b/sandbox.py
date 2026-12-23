@@ -34,6 +34,7 @@ from .errors import (
 )
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
 from . import volume as volume_module
+from .sync import SyncResult, sync_workspace
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -712,6 +713,31 @@ class Sandbox:
             raise SandboxException(f"sandbox port {port} has no public TCP port: call sandbox.expose_port({port}, tcp=True) first")
         return str(address)
 
+    def sync(
+        self,
+        local_dir: str,
+        *,
+        to: Optional[str] = None,
+        direction: str = "both",
+        on_conflict: str = "fail",
+        dry_run: bool = False,
+        state_dir: Optional[str] = None,
+    ) -> SyncResult:
+        """Gregale only: keeps local_dir and a /workspace directory (to, default
+        /workspace) in step, three-way against the base the last sync agreed
+        on, which the gregale CLI shares (ADR-20261218140941).
+
+        direction is both, push or pull. A path changed on both sides is a
+        conflict: on_conflict fail (default) reports it in the result and
+        changes nothing; local or remote picks a side; keep-both keeps the
+        sandbox's copy as <path>.remote-conflict. dry_run plans only. Ignores
+        node_modules/ and the like, the root's .gitignore and .gregaleignore
+        and nested .gitignore files; .git is never synced. Whole files, up to
+        SYNC_MAX_TRANSFER_BYTES each way; use `gregale sandbox session sync`
+        for chunked, resumable transfers and the git fast path.
+        """
+        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, state_dir=state_dir)
+
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.
 
@@ -961,6 +987,8 @@ class Sandbox:
         1 MiB is refused). Needs browser=True."""
         res = self._browser_action({"kind": "snapshot", "screenshot": True, "full_page": full_page or None})
         if not res.get("screenshot_url"):
+            if (res.get("result") or {}).get("screenshot_withheld"):
+                raise SandboxException("card details on the page could not be covered; try again once the page has settled")
             too_large = (res.get("result") or {}).get("screenshot_too_large")
             raise SandboxException("the page's image is over 1 MiB; take the viewport instead" if too_large else "the screenshot was not kept")
         return self._conn.control_bytes("GET", f"/actions/{res['seq']}/screenshot")

@@ -310,8 +310,10 @@ func (s *Server) backupNamedVolumesInBackground(ctx context.Context, instance st
 // the session ended meanwhile.
 func (s *Server) backupNamedVolumesOnce(ctx context.Context, instance string, act *sandboxActivity) bool {
 	requested := act.namedVersionWanted.Swap(false)
-	if requested {
-		s.syncSandboxGuest(ctx, instance, act)
+	if requested && !s.syncSandboxGuest(ctx, instance, act) {
+		// The version may miss what the session wrote before the request, so
+		// it does not answer it: agentd asks again.
+		requested = false
 	}
 	for _, ev := range s.backupNamedVolumes(ctx, act, false, requested) {
 		select {
@@ -359,20 +361,30 @@ type sandboxGuestSyncer interface {
 }
 
 // syncSandboxGuest flushes the guest's page cache to its drives, so a
-// requested or final version holds what the session wrote before it. A
-// frozen guest is thawed first: it cannot run sync. A guest that cannot be
-// synced is backed up as it is, as a periodic version is.
-func (s *Server) syncSandboxGuest(ctx context.Context, instance string, act *sandboxActivity) {
+// requested or final version holds what the session wrote before it, and
+// reports whether it did. A frozen guest is thawed and a quiet-paused one
+// (ADR-1151) resumed first: neither can run sync.
+func (s *Server) syncSandboxGuest(ctx context.Context, instance string, act *sandboxActivity) bool {
 	syncer, ok := s.vmm.(sandboxGuestSyncer)
 	if !ok {
-		return
+		return false
 	}
+	// Marked first, so nothing pauses the guest again before the sync ends.
+	s.beginActivity(instance)
+	defer s.endActivity(instance)
 	if err := s.thawSandbox(ctx, instance, act); err != nil {
 		s.log.Warn("sandbox: thaw before a named volume version failed", "instance", instance, "err", err)
+		return false
+	}
+	if err := s.prepareGuest(ctx, instance); err != nil {
+		s.log.Warn("sandbox: resume before a named volume version failed", "instance", instance, "err", err)
+		return false
 	}
 	if err := syncer.SyncSandbox(ctx, instance); err != nil {
 		s.log.Warn("sandbox: guest sync before a named volume version failed", "instance", instance, "err", err)
+		return false
 	}
+	return true
 }
 
 // writesNamedVolume reports whether a running session writes the volume.

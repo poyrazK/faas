@@ -12,8 +12,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -59,7 +58,7 @@ func (m *Manager) SetSealChunked(on bool) {
 // 3e): a node whose runtime identity is retired seals to the runtime
 // domain's public recipient, which only the control plane's secretd opens.
 // nil restores the default. NOT safe to call concurrently with captures.
-func (m *Manager) SetCaptureRecipient(r *age.X25519Recipient) {
+func (m *Manager) SetCaptureRecipient(r *agekey.Recipient) {
 	m.captureRecipient = r
 }
 
@@ -68,7 +67,7 @@ func (m *Manager) SetCaptureRecipient(r *age.X25519Recipient) {
 // secretd reads the sealed key from the capture's row). A RuntimeSecretOpener
 // that also implements it opens capture keys too.
 type CaptureKeyOpener interface {
-	OpenCaptureKey(ctx context.Context, appID, captureID string) (*age.X25519Identity, error)
+	OpenCaptureKey(ctx context.Context, appID, captureID string) (*agekey.Identity, error)
 }
 
 // openSealedSnapshot attaches the decrypting backend to a sealed capture.
@@ -81,7 +80,7 @@ func (m *Manager) openSealedSnapshot(ctx context.Context, appID string, snap *Sn
 	if m.storage == nil {
 		return errors.New("fcvm: sealed capture requires a storage backend")
 	}
-	var identity *age.X25519Identity
+	var identity *agekey.Identity
 	var err error
 	if remote, ok := m.runtimeOpener.(CaptureKeyOpener); ok && m.runtimeOpener != nil {
 		if appID == "" || snap.CaptureID == "" {

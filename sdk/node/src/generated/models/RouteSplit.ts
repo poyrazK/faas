@@ -27,6 +27,10 @@ export type RouteSplit = {
   phase: 'creating' | 'deploying' | 'rule_live' | 'done' | 'rolled_back' | 'undone';
   warning?: string;
   error?: string;
+  /**
+   * Set on a done split whose undo is under way: the route stays on its own app until the app runs at previous_ram_mb again.
+   */
+  undo_requested_at?: string;
   created_at: string;
   updated_at: string;
 };

@@ -119,8 +119,9 @@ config :my_app, MyApp.Repo,
   ]
 ```
 
-- **`prepare: :unnamed`.** The pooler can't keep named prepared statements
-  between transactions.
+- **`prepare: :unnamed`.** Gregale's pooler handles named prepared
+  statements too. Unnamed ones also work behind
+  [poolers that can't](pgbouncer-prepared-statements.md).
 - **`backoff_min`.** A wake from a snapshot drops every database
   connection. With DBConnection's default 1 s backoff, the first request
   after a wake waited 1.7 to 2.3 s in our test; with 10 ms it answered in

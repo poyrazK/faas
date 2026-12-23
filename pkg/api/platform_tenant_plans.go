@@ -47,6 +47,11 @@ type PlatformTenantPlanRequest struct {
 	// plans (higher is bigger, unique in the account). Like the AI terms,
 	// null clears it on update and a missing key keeps it.
 	SelfServeRank *int `json:"self_serve_rank"`
+	// Features are the catalog keys the plan includes (ADR-20261221215854):
+	// null does not restrict features, an empty list includes none. Like
+	// the AI terms, null clears the list on update and a missing key keeps
+	// it.
+	Features []string `json:"features"`
 }
 
 // PlatformTenantPlanResponse is one tenant plan.
@@ -73,9 +78,12 @@ type PlatformTenantPlanResponse struct {
 	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
 	AIMarkupBasisPoints                *int64 `json:"ai_markup_basis_points,omitempty"`
 	// SelfServeRank offers the plan to tenants (ADR-20261219084814).
-	SelfServeRank *int      `json:"self_serve_rank,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	SelfServeRank *int `json:"self_serve_rank,omitempty"`
+	// Features are the features the plan includes; null does not restrict
+	// them (ADR-20261221215854).
+	Features  []string  `json:"features"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // PlatformTenantPlanListResponse lists an account's tenant plans by name.
@@ -179,6 +187,15 @@ type PlatformTenantSelfPlan struct {
 	// AI daily limits per customer in every AI integration.
 	AICustomerDailyTokenLimit          *int64 `json:"ai_customer_daily_token_limit,omitempty"`
 	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
+	// Features are what the plan includes, by key; null when it includes
+	// everything (ADR-20261221215854).
+	Features []PlatformTenantSelfPlanFeature `json:"features"`
+}
+
+// PlatformTenantSelfPlanFeature is a feature a plan includes.
+type PlatformTenantSelfPlanFeature struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }
 
 // PlatformTenantSelfPlanChange is a tenant's plan change: kind upgrade

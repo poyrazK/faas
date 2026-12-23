@@ -66,22 +66,29 @@ type Rollout struct {
 	Revision          int64         `json:"revision"`
 	Decided           *time.Time    `json:"decided_at"`
 	enrolled          int
+	expired           bool
 }
 
-const rolloutFields = `id::text,config,prompt_name,control_revision,candidate_revision,starts_at,closes_at,state,reason,revision,decided_at,enrolled`
+const rolloutFields = `id::text,config,prompt_name,control_revision,candidate_revision,starts_at,closes_at,state,reason,revision,decided_at,enrolled,starts_at<=now()-interval '30 days'`
 
 func scanRollout(row pgx.Row) (Rollout, error) {
 	var r Rollout
 	var stored savedRolloutConfig
-	err := row.Scan(&r.ID, &stored, &r.Prompt, &r.ControlRevision, &r.CandidateRevision, &r.Start, &r.Close, &r.State, &r.Reason, &r.Revision, &r.Decided, &r.enrolled)
+	err := row.Scan(&r.ID, &stored, &r.Prompt, &r.ControlRevision, &r.CandidateRevision, &r.Start, &r.Close, &r.State, &r.Reason, &r.Revision, &r.Decided, &r.enrolled, &r.expired)
 	r.Config, r.receipt, r.AgentRun = stored.RolloutConfig, stored.Receipt, stored.Run
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
 	return r, err
 }
+
+// hidden is an expired rollout without a management view. A promoted one
+// stays visible: it still sends new tasks to the candidate, so an operator
+// must be able to find and stop it.
+func (r Rollout) hidden() bool { return r.expired && r.State != "promoted" }
+
 func (s *Store) Rollouts(ctx context.Context, account, app string) ([]Rollout, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+rolloutFields+` FROM outbound_ai_rollouts WHERE account_id=$1 AND app_id=$2 AND starts_at>now()-interval '30 days' ORDER BY starts_at DESC`, account, app)
+	rows, err := s.pool.Query(ctx, `SELECT `+rolloutFields+` FROM outbound_ai_rollouts WHERE account_id=$1 AND app_id=$2 AND (starts_at>now()-interval '30 days' OR state='promoted') ORDER BY starts_at DESC`, account, app)
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +106,8 @@ func (s *Store) Rollouts(ctx context.Context, account, app string) ([]Rollout, e
 
 // Always recheck account, binding, deployment, prompt, route and canary
 // state. Ordered OpenAI routes with explicit models have a fixed primary.
+// A production deployment's scope is stored as 'default', and so is a PR
+// preview's, whose app names its parent.
 func pins(ctx context.Context, tx pgx.Tx, account, app string, c RolloutConfig) (Rollout, error) {
 	var r Rollout
 	err := tx.QueryRow(ctx, `SELECT a.updated_at,b.updated_at,p.name
@@ -106,8 +115,8 @@ func pins(ctx context.Context, tx pgx.Tx, account, app string, c RolloutConfig) 
  JOIN outbound_ai_routes b ON b.account_id=a.account_id
  JOIN outbound_ai_prompts p ON p.id=$5 AND p.account_id=a.account_id AND p.live_version=$6
  JOIN outbound_ai_prompt_versions v ON v.prompt_id=p.id AND v.version=p.live_version AND v.route_id=a.id
- JOIN apps x ON x.id=$2 AND x.account_id=a.account_id AND x.status='active'
- JOIN deployments d ON d.id=$7 AND d.app_id=x.id AND d.status='live' AND d.scope='prod'
+ JOIN apps x ON x.id=$2 AND x.account_id=a.account_id AND x.status='active' AND coalesce(x.preview_of_slug,'')=''
+ JOIN deployments d ON d.id=$7 AND d.app_id=x.id AND d.status='live' AND d.scope IN ('','default','production')
  WHERE a.account_id=$1 AND a.id=$3 AND b.id=$4 AND a.format='openai' AND b.format=a.format
  AND a.strategy='ordered' AND b.strategy='ordered'
  AND NOT EXISTS (SELECT FROM outbound_ai_route_canaries WHERE route_id IN (a.id,b.id) AND state='active')
@@ -145,7 +154,7 @@ func evidence(ctx context.Context, tx pgx.Tx, account, app string, c RolloutConf
 			return err
 		}
 		if !ok {
-			return ErrConflict
+			return refuse("The CI suite version and digest are not approved for this app.")
 		}
 	}
 	if c.Comparison != "" {
@@ -162,7 +171,7 @@ func evidence(ctx context.Context, tx pgx.Tx, account, app string, c RolloutConf
 			return err
 		}
 		if !ok {
-			return ErrConflict
+			return refuse("The comparison must have passed recently on the control route and match both routes' first targets.")
 		}
 	}
 	return nil
@@ -184,18 +193,25 @@ func (s *Store) launch(ctx context.Context, account, app string, c RolloutConfig
 	if err = tx.QueryRow(ctx, `SELECT 1 FROM apps WHERE id=$1 AND account_id=$2 FOR UPDATE`, app, account).Scan(&n); err != nil {
 		return Rollout{}, err
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM outbound_ai_rollouts WHERE app_id=$1 AND starts_at<=now()-interval '30 days'`, app); err != nil {
+	// Prune what expired rollouts measured, never the rollouts: an app that
+	// still names one is served through it.
+	if _, err = tx.Exec(ctx, `DELETE FROM outbound_ai_rollout_tasks t USING outbound_ai_rollouts r
+ WHERE r.id=t.rollout_id AND r.app_id=$1 AND r.starts_at<=now()-interval '30 days'`, app); err != nil {
 		return Rollout{}, err
 	}
 	var overlap bool
-	err = tx.QueryRow(ctx, `SELECT count(*),coalesce(bool_or(state<>'stopped' AND config->>'prompt_id'=$2),false) FROM outbound_ai_rollouts WHERE app_id=$1`, app, c.PromptID).Scan(&n, &overlap)
+	err = tx.QueryRow(ctx, `SELECT count(*),coalesce(bool_or(state<>'stopped' AND config->>'prompt_id'=$2),false) FROM outbound_ai_rollouts
+ WHERE app_id=$1 AND starts_at>now()-interval '30 days'`, app, c.PromptID).Scan(&n, &overlap)
 	if err != nil {
 		return Rollout{}, err
 	}
-	if overlap || n >= 20 {
-		return Rollout{}, ErrConflict
+	if overlap {
+		return Rollout{}, refuse("This prompt already has a task canary. Stop it first.")
 	}
-	rev, err := pins(ctx, tx, account, app, c)
+	if n >= api.AITaskRolloutsPerApp {
+		return Rollout{}, &Refusal{Reason: "This app reached its limit of task canaries started in the last 30 days.", Limit: api.AITaskRolloutsPerApp, Observed: n}
+	}
+	rev, err := operatorPins(ctx, tx, account, app, c)
 	if err != nil {
 		return Rollout{}, err
 	}
@@ -245,7 +261,7 @@ func (s *Store) RuntimePlan(ctx context.Context, k Scope) (string, error) {
 	err := s.pool.QueryRow(ctx, `SELECT a.plan FROM outbound_ai_rollouts r
  JOIN accounts a ON a.id=r.account_id AND a.status='active'
  JOIN instances i ON i.app_id=r.app_id AND i.deployment_id::text=r.config->>'deployment_id'
- WHERE r.id=$1 AND r.app_id=$2 AND r.account_id=$3 AND i.id=$4 AND r.starts_at>now()-interval '30 days'`, k.ID, k.App, k.Account, k.Instance).Scan(&plan)
+ WHERE r.id=$1 AND r.app_id=$2 AND r.account_id=$3 AND i.id=$4`, k.ID, k.App, k.Account, k.Instance).Scan(&plan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -275,7 +291,7 @@ func (s *Store) withRollout(ctx context.Context, k Scope, exclusive bool, do fun
 		lock = " FOR NO KEY UPDATE"
 	}
 	r, err := scanRollout(tx.QueryRow(ctx, `SELECT `+rolloutFields+` FROM outbound_ai_rollouts
- WHERE account_id=$1 AND app_id=$2 AND id=$3 AND starts_at>now()-interval '30 days'`+lock, k.Account, k.App, k.ID))
+ WHERE account_id=$1 AND app_id=$2 AND id=$3`+lock, k.Account, k.App, k.ID))
 	if err != nil {
 		return err
 	}
@@ -286,7 +302,8 @@ func (s *Store) withRollout(ctx context.Context, k Scope, exclusive bool, do fun
 }
 
 // taskArm reads an enrolled task's arm without locking anything; "" means
-// the task has no row (never enrolled, or past the enrollment cap).
+// the task has no row (never enrolled, or past the enrollment cap) or the
+// rollout expired.
 func (s *Store) taskArm(ctx context.Context, k Scope, task string) (string, error) {
 	var arm string
 	err := s.pool.QueryRow(ctx, `SELECT t.arm FROM outbound_ai_rollout_tasks t JOIN outbound_ai_rollouts r ON r.id=t.rollout_id
@@ -296,6 +313,11 @@ func (s *Store) taskArm(ctx context.Context, k Scope, task string) (string, erro
 	}
 	return arm, err
 }
+
+// untracked reports whether the rollout serves a task without a row: past
+// the enrollment cap or after expiry. An app that keeps calling a forgotten
+// rollout stays served, but nothing is recorded any more.
+func (r Rollout) untracked() bool { return r.expired || r.enrolled >= maxEnrollment }
 
 // untrackedArm is how a task without a row is served: the promoted route
 // after promotion, the control route otherwise. It is never measured.
@@ -316,7 +338,7 @@ func routeFor(r Rollout, arm string) string {
 
 // Enroll assigns a task to an arm once. It rechecks the pins for every
 // task but never holds the rollout lock beyond the enrollment counter's own
-// update. Past the enrollment cap a task is served untracked
+// update. Past the enrollment cap or after expiry a task is served untracked
 // on the control (or promoted) route instead of failing: the app's traffic
 // keeps flowing, only the receipt is missing.
 func (s *Store) Enroll(ctx context.Context, k Scope, task string) (Assignment, error) {
@@ -326,6 +348,14 @@ func (s *Store) Enroll(ctx context.Context, k Scope, task string) (Assignment, e
 	}
 	err := s.withRollout(ctx, k, false, func(tx pgx.Tx, r Rollout) error {
 		a.TaskID = task
+		untracked := func() {
+			a.Arm, a.Trace, a.Started = untrackedArm(r), "g4_"+uuid.NewString(), time.Now().UTC()
+			a.Route = routeFor(r, a.Arm)
+		}
+		if r.expired {
+			untracked()
+			return r.current(ctx, tx, k.Account, k.App)
+		}
 		err := tx.QueryRow(ctx, `SELECT arm,trace_id,started_at FROM outbound_ai_rollout_tasks WHERE rollout_id=$1 AND task_id=$2`, k.ID, task).Scan(&a.Arm, &a.Trace, &a.Started)
 		if err == nil {
 			if err := r.current(ctx, tx, k.Account, k.App); err != nil {
@@ -344,8 +374,7 @@ func (s *Store) Enroll(ctx context.Context, k Scope, task string) (Assignment, e
 		err = tx.QueryRow(ctx, `UPDATE outbound_ai_rollouts SET enrolled=enrolled+1 WHERE id=$1 AND enrolled<$2
  RETURNING state,clock_timestamp()<closes_at`, k.ID, maxEnrollment).Scan(&state, &open)
 		if errors.Is(err, pgx.ErrNoRows) {
-			a.Arm, a.Trace, a.Started = untrackedArm(r), "g4_"+uuid.NewString(), time.Now().UTC()
-			a.Route = routeFor(r, a.Arm)
+			untracked()
 			return nil
 		}
 		if err != nil {
@@ -393,6 +422,10 @@ func (s *Store) Outcome(ctx context.Context, k Scope, task string, o Outcome) er
 		return err
 	}
 	return s.withRollout(ctx, k, measured(arm), func(tx pgx.Tx, r Rollout) error {
+		if r.expired {
+			// Accepted, but the evidence is closed.
+			return nil
+		}
 		var arm string
 		err := tx.QueryRow(ctx, `UPDATE outbound_ai_rollout_tasks SET event_id=$3,reported_at=clock_timestamp(),completed=$4,quality_passed=$5
  WHERE rollout_id=$1 AND task_id=$2 AND event_id IS NULL RETURNING arm`, k.ID, task, o.EventID, o.Status == "completed", o.Quality).Scan(&arm)
