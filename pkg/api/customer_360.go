@@ -25,6 +25,10 @@ type Customer360Response struct {
 	// HealthScore is the customer's health score with its 30-day trend
 	// (ADR-20261220191127); absent when the capability is off for the owner.
 	HealthScore *Customer360HealthScore `json:"health_score,omitempty"`
+	// UpgradeSignal is what the customer was refused in the last
+	// UpgradeSignalWindowDays (ADR-20261223120000); absent when the
+	// capability is off for the owner.
+	UpgradeSignal *CustomerUpgradeSignal `json:"upgrade_signal,omitempty"`
 	// Unavailable names parts that could not be read, so a missing part is
 	// never shown as empty.
 	Unavailable []string `json:"unavailable,omitempty"`
@@ -145,6 +149,9 @@ const (
 	// Customer360SortHealth ranks the lowest health score first, customers
 	// without a score last (ADR-20261220191127 §4).
 	Customer360SortHealth = "health"
+	// Customer360SortUpgrade ranks upgrade signals first, most refusals
+	// first (ADR-20261223120000 §5).
+	Customer360SortUpgrade = "upgrade"
 )
 
 // Customer360ListResponse ranks the account's customers for one UTC month.
@@ -180,6 +187,10 @@ type Customer360ListEntry struct {
 	// Health is the customer's health score and band, when the capability
 	// is on and the customer has a score (ADR-20261220191127).
 	Health *CustomerHealthSummary `json:"health,omitempty"`
+	// UpgradeSignal sums what the customer was refused in the last
+	// UpgradeSignalWindowDays, whatever month is ranked; absent when it was
+	// refused nothing or the capability is off (ADR-20261223120000).
+	UpgradeSignal *CustomerUpgradeSummary `json:"upgrade_signal,omitempty"`
 }
 
 // Customer360CostMethod names how cost is estimated: each app's Gregale cost

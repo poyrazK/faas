@@ -23,7 +23,7 @@ func TestStartersSimulateCompletely(t *testing.T) {
 			files, err := storedworkflowtemplates.Materialize(name, dir)
 			expectedFiles := 6
 			switch name {
-			case "approval-flow", "alert-incident-io", "customer-health-slack":
+			case "approval-flow", "alert-incident-io", "customer-health-slack", "customer-upgrade-slack":
 				expectedFiles = 8
 			case "issue-resolved-notify-customers":
 				expectedFiles = 5
@@ -94,6 +94,7 @@ func TestPlatformEventStartersUseManagedIntegrations(t *testing.T) {
 		{"customer-lifecycle-slack", "event gregale.product/product.customer.*"},
 		{"issue-resolved-notify-customers", "event gregale.issues/issue.resolved"},
 		{"customer-health-slack", "event gregale.customers/customer.health_band_changed"},
+		{"customer-upgrade-slack", "event gregale.customers/customer.upgrade_signal"},
 		{"scheduled-report", "schedule 0 9 * * 1-5"},
 		{"contact-sync", "manual"},
 	}
@@ -260,5 +261,46 @@ func TestRejectUnknownTemplateBeforeWriting(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("created destination: %v", err)
+	}
+}
+
+// adr: 20261223120000 — §5: the upgrade starter reads the signal as Gregale
+// publishes it, with and without a plan that would help.
+func TestCustomerUpgradeStarterReadsSignal(t *testing.T) {
+	bundle, err := storedworkflowtemplates.Load("customer-upgrade-slack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trigger := bundle.Definition.Trigger; trigger.Source != api.CustomerEventSource || trigger.EventType != api.CustomerEventUpgradeSignal {
+		t.Fatalf("trigger = %+v", trigger)
+	}
+	const start = "Customer t1 wants more than its plan: refused 25 times on 2 of the last 7 days. Main limit: requests_day. "
+	for plan, want := range map[string]struct{ step, text string }{
+		"p2": {"plan_helps", start + "Plan p2 would allow it."},
+		"":   {"no_plan_helps", start + "No self-serve plan would allow it."},
+	} {
+		input, err := json.Marshal(map[string]any{"id": "e1", "source": api.CustomerEventSource, "type": api.CustomerEventUpgradeSignal,
+			"data": api.CustomerUpgradeSignalEvent{TenantID: "t1", Refusals: 25, Days: 2, Kinds: []string{api.CustomerUpgradeRequestsDay},
+				Features: []string{}, SuggestedPlanID: plan}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := state.SimulateStoredWorkflow(t.Context(), api.SimulateStoredWorkflowRequest{Definition: bundle.Definition, Input: input,
+			MockOutputs: map[string]json.RawMessage{want.step: json.RawMessage(`{"status":200,"body":{"ok":true}}`)}}, api.PlanHobby)
+		if err != nil || !result.Complete {
+			t.Fatalf("plan %q: %+v %v", plan, result, err)
+		}
+		for _, step := range result.Trace {
+			if step.StepName != want.step {
+				if step.State != "skipped" {
+					t.Fatalf("plan %q: step %s = %s, want skipped", plan, step.StepName, step.State)
+				}
+				continue
+			}
+			var message struct{ Text string }
+			if err := json.Unmarshal(step.Input, &message); err != nil || message.Text != want.text {
+				t.Fatalf("plan %q: text = %q, %v; want %q", plan, message.Text, err, want.text)
+			}
+		}
 	}
 }

@@ -2,9 +2,13 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -51,4 +55,63 @@ func (s *PgStore) AccountPlatformTenantRefusals(ctx context.Context, accountID s
 
 func (s *PgStore) PrunePlatformTenantRefusals(ctx context.Context, before time.Time) (int64, error) {
 	return sqlc.New().DeletePlatformTenantRefusalsBefore(ctx, s.pool, healthDate(&before))
+}
+
+func (s *PgStore) PlatformTenantUpgradeRefusals(ctx context.Context, accountID, tenantID string, since, now time.Time) (map[string][]PlatformTenantRefusal, error) {
+	out := map[string][]PlatformTenantRefusal{}
+	if !issueUUID(accountID).Valid || tenantID != "" && !issueUUID(tenantID).Valid {
+		return out, nil
+	}
+	rows, err := sqlc.New().ListPlatformTenantUpgradeRefusals(ctx, s.pool, sqlc.ListPlatformTenantUpgradeRefusalsParams{
+		AccountID: issueUUID(accountID), TenantID: issueUUID(tenantID), Since: healthDate(&since), Now: issueTime(now.UTC())})
+	if err != nil {
+		return nil, fmt.Errorf("platform tenant upgrade refusals: %w", err)
+	}
+	for _, r := range rows {
+		out[r.TenantID] = append(out[r.TenantID], PlatformTenantRefusal{AccountID: accountID, TenantID: r.TenantID,
+			Day: healthDay(r.Day.Time), Kind: r.Kind, Feature: r.Feature, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC()})
+	}
+	return out, nil
+}
+
+func (s *PgStore) PlatformTenantUpgradeSignals(ctx context.Context, accountID string) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	if !issueUUID(accountID).Valid {
+		return out, nil
+	}
+	rows, err := sqlc.New().ListPlatformTenantUpgradeSignals(ctx, s.pool, issueUUID(accountID))
+	if err != nil {
+		return nil, fmt.Errorf("platform tenant upgrade signals: %w", err)
+	}
+	for _, r := range rows {
+		out[r.TenantID] = r.PublishedAt.Time.UTC()
+	}
+	return out, nil
+}
+
+func (s *PgStore) PublishPlatformTenantUpgradeSignal(ctx context.Context, accountID string, at time.Time, event api.CustomerUpgradeSignalEvent) error {
+	account, tenant := issueUUID(accountID), issueUUID(event.TenantID)
+	if !account.Valid || !tenant.Valid {
+		return ErrInvalidArgument
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("customer upgrade signal: %w", err)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := sqlc.New()
+		n, err := q.UpsertPlatformTenantUpgradeSignal(ctx, tx, sqlc.UpsertPlatformTenantUpgradeSignalParams{
+			TenantID: tenant, AccountID: account, PublishedAt: issueTime(at.UTC())})
+		if err != nil {
+			return fmt.Errorf("mark customer upgrade signal: %w", err)
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		if err := q.PublishCustomerHealthEvent(ctx, tx, sqlc.PublishCustomerHealthEventParams{
+			AccountID: account, EventType: api.CustomerEventUpgradeSignal, Data: data}); err != nil {
+			return fmt.Errorf("publish customer upgrade signal: %w", err)
+		}
+		return nil
+	})
 }

@@ -32,6 +32,9 @@ const (
 	PartSLO      = "slo"
 	// PartHealthScore: the health score (ADR-20261220191127).
 	PartHealthScore = "health_score"
+	// PartUpgradeSignal: refusals and the plan that would help
+	// (ADR-20261223120000).
+	PartUpgradeSignal = "upgrade_signal"
 	// PartAI: AI gateway spend (ADR-20261212122309).
 	PartAI = "ai"
 	// PartFlagsTruncated: the account has more flag decisions than one

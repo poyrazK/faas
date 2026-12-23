@@ -18145,6 +18145,15 @@
     "kind": "operational"
   },
   {
+    "table": "platform_tenant_upgrade_signals",
+    "columns": [
+      "account_id",
+      "published_at",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "platform_tenant_usage_minutes",
     "columns": [
       "account_id",

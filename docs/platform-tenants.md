@@ -424,6 +424,53 @@ GET /v1/platform-tenant-self/health
 That score leaves out `negative_margin`, so the customer never learns your
 costs and its score can be higher than the one you see. It has no trend.
 
+### Find customers who want a bigger plan
+
+When a customer asks for more than it bought, Gregale refuses the request and
+counts it. A customer that keeps being refused is an upgrade signal. The
+signals are internal while they are being built (ADR-20261223120000).
+
+| Kind | What the customer reached |
+|---|---|
+| `feature` | A path that needs a [feature](#include-features-in-a-plan) its plan does not include |
+| `requests_minute`, `requests_day` | Its request budget |
+| `ai_tokens`, `ai_cost` | A daily [AI limit](ai-gateway-customer-spend.md); counted once per integration and day |
+| `spend_cap` | Its monthly spend cap |
+
+A customer is a signal when it was refused on at least 2 of the last 7 UTC
+days, or at least 20 times in one of them. Refusals from before its current
+plan started do not count, nor do refusals of a feature you have since given
+it. An overdue invoice is not a signal, and a suspended customer never is one.
+
+```sh
+gregale api tenant ranking list --sort upgrade           # who wants more
+gregale api tenant overview --external-ref customer-42   # what, and which plan
+```
+
+The overview's `upgrade_signal` lists what the customer was refused and
+`suggested_plan`: the smallest self-serve plan that would have allowed all of
+it. It is `null` when none would, for example when the customer is on your
+biggest plan. A spend cap is the customer's own limit, so no plan is suggested
+for it.
+
+The ranking carries each refused customer's `upgrade_signal` and accepts
+`sort=upgrade`: signals first, most refusals first. It always covers the last
+7 days, whatever month you rank.
+
+The `customer.upgrade_signal` [event](events.md) on source
+`gregale.customers` fires at most once per customer per UTC day, and only when
+the customer was refused again since the last one. The `customer-upgrade-slack`
+workflow starter posts it to Slack:
+
+```sh
+gregale workflow stored init --template customer-upgrade-slack
+```
+
+Counts reach these views within about 15 seconds, and signals are checked
+hourly. They are for finding customers to talk to, not for billing. On a
+customer's own hostname every visitor counts as that customer, crawlers
+included.
+
 ### Link an issue to the customers it hurt
 
 Link an issue to customers so that, when it is resolved, a workflow can

@@ -1538,6 +1538,9 @@ type MemStore struct {
 	// platformTenantRefusals counts refusals by tenant, day, kind and
 	// feature (ADR-20261223120000).
 	platformTenantRefusals map[memTenantRefusalKey]PlatformTenantRefusal
+	// platformTenantUpgradeSignals is when each tenant's upgrade signal was
+	// last published.
+	platformTenantUpgradeSignals map[string]time.Time
 	// customerHealthLocked is the health pass lock.
 	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys

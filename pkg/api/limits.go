@@ -2520,6 +2520,15 @@ const (
 	PlatformTenantRefusalDays = 30
 )
 
+// Upgrade signals (ADR-20261223120000 §3): a customer refused on
+// UpgradeSignalMinDays of the last UpgradeSignalWindowDays UTC days, or
+// UpgradeSignalDayRefusals times in one of them, wants more than its plan.
+const (
+	UpgradeSignalWindowDays  = 7
+	UpgradeSignalMinDays     = 2
+	UpgradeSignalDayRefusals = 20
+)
+
 // Self-serve tenant plan changes (ADR-20261219084814).
 const (
 	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:
