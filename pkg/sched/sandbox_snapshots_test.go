@@ -9,6 +9,7 @@ package sched_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,8 @@ type snapRouter struct {
 	*agentRouter
 	mu          sync.Mutex
 	failRestore bool
+	// failCapture fails the captures it reports true for.
+	failCapture func(sched.SandboxSpec) bool
 	specs       []sched.SandboxSpec
 	captured    []capture
 	resident    []bool
@@ -58,6 +61,9 @@ func (r *snapRouter) CaptureSandboxSnapshot(_ context.Context, nodeID string, sp
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.captured = append(r.captured, capture{spec: spec, node: nodeID, namespace: namespace, captureID: captureID})
+	if r.failCapture != nil && r.failCapture(spec) {
+		return nil, errors.New("capture failed")
+	}
 	r.resident = append(r.resident, r.ledger.ResidentFor(spec.Instance))
 	key := "snap/" + namespace + "/captures/" + captureID + "/v2/mem"
 	return &sched.AgentRunSnapshot{StorageKey: key, VMStateStorageKey: key + "-state", FCVersion: "1.7.0", MemBytes: 1 << 30}, nil

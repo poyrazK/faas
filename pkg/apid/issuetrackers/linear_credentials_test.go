@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -19,8 +19,8 @@ func (f linearVerifierFunc) VerifyLinearConnection(c context.Context, token, tea
 }
 
 func TestLinearCredentialScopeAndRotation(t *testing.T) {
-	old, _ := age.GenerateX25519Identity()
-	current, _ := age.GenerateX25519Identity()
+	old, _ := agekey.GenerateClassicIdentity()
+	current, _ := agekey.GenerateClassicIdentity()
 	identity := issuetracker.LinearIdentity{WorkspaceID: "11111111-1111-4111-8111-111111111111", TeamID: "22222222-2222-4222-8222-222222222222", ViewerID: "33333333-3333-4333-8333-333333333333"}
 	calls := 0
 	verify := linearVerifierFunc(func(_ context.Context, token, team string) (issuetracker.LinearIdentity, error) {
@@ -35,7 +35,7 @@ func TestLinearCredentialScopeAndRotation(t *testing.T) {
 	if err != nil || bytes.Contains(sealed, []byte("lin_api_secret")) {
 		t.Fatal("seal failed or plaintext persisted", err)
 	}
-	token, err := OpenLinearCredential([]*age.X25519Identity{current, old}, scope, sealed)
+	token, err := OpenLinearCredential([]*agekey.Identity{current, old}, scope, sealed)
 	if err != nil || token != "lin_api_secret" {
 		t.Fatal("rotation failed", err)
 	}
@@ -45,15 +45,15 @@ func TestLinearCredentialScopeAndRotation(t *testing.T) {
 	} {
 		changed := scope
 		change(&changed)
-		if _, err := OpenLinearCredential([]*age.X25519Identity{old}, changed, sealed); err == nil {
+		if _, err := OpenLinearCredential([]*agekey.Identity{old}, changed, sealed); err == nil {
 			t.Fatal("cross-scope ciphertext accepted")
 		}
 	}
-	if _, err := OpenLinearCredential([]*age.X25519Identity{current}, scope, sealed); err == nil {
+	if _, err := OpenLinearCredential([]*agekey.Identity{current}, scope, sealed); err == nil {
 		t.Fatal("wrong key accepted")
 	}
 	wrong, _ := secretbox.SealBytes(old.Recipient(), "other", []byte(`{}`), 0)
-	if _, err := OpenLinearCredential([]*age.X25519Identity{old}, scope, wrong); err == nil {
+	if _, err := OpenLinearCredential([]*agekey.Identity{old}, scope, wrong); err == nil {
 		t.Fatal("wrong namespace accepted")
 	}
 	_, _, err = SealLinearCredential(context.Background(), verify, old.Recipient(), "invalid", app, identity.TeamID, "lin_api_secret")
@@ -69,7 +69,7 @@ func TestLinearCredentialScopeAndRotation(t *testing.T) {
 }
 
 func TestLinearSigningSecretIsSealedWithScopeAndPreservesTokenAccess(t *testing.T) {
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	identity := issuetracker.LinearIdentity{WorkspaceID: "11111111-1111-4111-8111-111111111111", TeamID: "22222222-2222-4222-8222-222222222222", ViewerID: "33333333-3333-4333-8333-333333333333"}
 	verifier := linearVerifierFunc(func(context.Context, string, string) (issuetracker.LinearIdentity, error) { return identity, nil })
 	secret := "linear_signing_secret_1234567890abcdef"
@@ -77,16 +77,16 @@ func TestLinearSigningSecretIsSealedWithScopeAndPreservesTokenAccess(t *testing.
 	if err != nil || bytes.Contains(sealed, []byte(secret)) {
 		t.Fatal("secret not sealed", err)
 	}
-	got, err := OpenLinearWebhookSecret([]*age.X25519Identity{key}, scope, sealed)
+	got, err := OpenLinearWebhookSecret([]*agekey.Identity{key}, scope, sealed)
 	if err != nil || got != secret {
 		t.Fatal(err)
 	}
-	token, err := OpenLinearCredential([]*age.X25519Identity{key}, scope, sealed)
+	token, err := OpenLinearCredential([]*agekey.Identity{key}, scope, sealed)
 	if err != nil || token != "lin_api_secret" {
 		t.Fatal("token compatibility lost", err)
 	}
 	scope.AppID = scope.AccountID
-	if _, err := OpenLinearWebhookSecret([]*age.X25519Identity{key}, scope, sealed); err == nil {
+	if _, err := OpenLinearWebhookSecret([]*agekey.Identity{key}, scope, sealed); err == nil {
 		t.Fatal("cross-app callback key accepted")
 	}
 }

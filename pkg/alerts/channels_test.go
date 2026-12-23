@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -38,7 +37,7 @@ func (r *recordingChannels) Send(_ context.Context, t alertchannels.Target, msg 
 
 // seedChannelRule replaces seedRule's rule with one that has no webhook
 // and delivers to a Slack and an email channel.
-func seedChannelRule(t *testing.T, store *state.MemStore) (state.AlertRule, *age.X25519Identity) {
+func seedChannelRule(t *testing.T, store *state.MemStore) (state.AlertRule, *agekey.Identity) {
 	t.Helper()
 	ctx := context.Background()
 	base, ident, _ := seedRule(t, store, state.AlertMetricErrorRate, state.AlertGt, 5)
@@ -80,7 +79,7 @@ func TestEvaluator_ChannelOnlyRuleFiresAndResolves(t *testing.T) {
 		Store:      store,
 		PromQL:     &selectivePromQL{fn: func(string) (float64, error) { return value, nil }},
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatch,
 		Channels:   channels,
 		ChannelOutcome: func(kind, outcome string) {
@@ -137,7 +136,7 @@ func TestEvaluator_ChannelOnlyRuleFailsWhenNoChannelAccepts(t *testing.T) {
 	channels := &recordingChannels{fail: map[string]error{"email": errors.New("down"), "slack": errors.New("down")}}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store: store, PromQL: &selectivePromQL{fn: func(string) (float64, error) { return 50, nil }},
-		Audit: audit.New(store, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return ident },
+		Audit: audit.New(store, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return ident },
 		Dispatcher: &recordingDispatcher{}, Channels: channels, Log: discardLog(),
 	})
 	stats, err := ev.RunOnce(context.Background())

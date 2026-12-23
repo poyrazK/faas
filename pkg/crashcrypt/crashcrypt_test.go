@@ -7,8 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
@@ -18,7 +17,7 @@ func TestBackendStoresOnlyCiphertext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +44,7 @@ func TestBackendStoresOnlyCiphertext(t *testing.T) {
 	}
 
 	// Another node opens the sealed key with the fleet identity and reads it back.
-	opened, err := OpenKey([]*age.X25519Identity{fleet}, "cap-1", sealed)
+	opened, err := OpenKey([]*agekey.Identity{fleet}, "cap-1", sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +57,7 @@ func TestBackendStoresOnlyCiphertext(t *testing.T) {
 	if !bytes.Equal(got, secret) {
 		t.Fatal("round trip differs")
 	}
-	if _, err := OpenKey([]*age.X25519Identity{fleet}, "cap-2", sealed); err == nil {
+	if _, err := OpenKey([]*agekey.Identity{fleet}, "cap-2", sealed); err == nil {
 		t.Fatal("sealed key opened for another capture")
 	}
 	if _, err := be.Get(ctx, "snap/missing"); !storage.IsNotFound(err) {

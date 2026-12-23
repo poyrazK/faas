@@ -2,13 +2,13 @@ package issuetrackers
 
 import (
 	"context"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // ConfigureLinearConnection returns public metadata; it never exposes ciphertext.
-func ConfigureLinearConnection(ctx context.Context, store state.IssueTrackerLinearStore, verifier LinearConnectionVerifier, recipients []*age.X25519Recipient, accountID, appID string, in api.UpdateIssueTrackerLinearConnectionRequest) (api.IssueTrackerLinearConnection, error) {
+func ConfigureLinearConnection(ctx context.Context, store state.IssueTrackerLinearStore, verifier LinearConnectionVerifier, recipients []*agekey.Recipient, accountID, appID string, in api.UpdateIssueTrackerLinearConnectionRequest) (api.IssueTrackerLinearConnection, error) {
 	if in.ExpectedRevision < 0 || !in.Connected && (in.APIKey != "" || in.TeamID != "" || in.WebhookSecret != "") {
 		return api.IssueTrackerLinearConnection{}, api.ErrValidation("expected_revision must be nonnegative; disconnected requests must omit credentials and team")
 	}

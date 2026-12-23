@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/billing"
@@ -202,6 +202,54 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 		}
 		return allowed
 	}
+	// Every new reservation passes admission. A restore is recovery, so late
+	// usage readings do not refuse it (ADR-20261222122624).
+	admission := func(restore bool) func(context.Context, string) error {
+		return func(ctx context.Context, accountID string) error {
+			usagePolicy := registry.UsagePolicy().Enabled
+			account, lookupErr := state.BillingResourceAccount(ctx, accountStore, accountID)
+			if lookupErr != nil {
+				if metrics != nil {
+					metrics.ObserveAdmission(lookupErr)
+				}
+				return lookupErr
+			}
+			// Every create and restore path admits here, so the plan
+			// refusal the create route makes also covers Compose, dev,
+			// pipeline mirrors and restores (bug hunt 33 H1,
+			// ADR-20261110184700).
+			if managedPostgresNotInPlan(api.Plan(account.Plan)) {
+				if metrics != nil {
+					metrics.ObserveAdmission(managedpostgres.ErrNotInPlan)
+				}
+				return managedpostgres.ErrNotInPlan
+			}
+			if !usagePolicy {
+				return nil
+			}
+			limits, ok := api.ManagedPostgresLimitsFor(api.Plan(account.Plan))
+			if !ok || limits.DatabasesMax <= 0 {
+				admitErr := managedpostgres.ErrQuotaExceeded
+				if metrics != nil {
+					metrics.ObserveAdmission(admitErr)
+				}
+				return admitErr
+			}
+			overageOn, overageErr := managedPostgresStoredOverage(ctx, store, overage, account, accountID)
+			if overageErr != nil {
+				return overageErr
+			}
+			check := registry.UsagePolicy().AdmitWithCeilings
+			if restore {
+				check = registry.UsagePolicy().AdmitRestoreWithCeilings
+			}
+			admitErr := check(ctx, store, accountID, time.Now().UTC(), managedPostgresUsageCeilings(limits, overageOn))
+			if metrics != nil {
+				metrics.ObserveAdmission(admitErr)
+			}
+			return admitErr
+		}
+	}
 	service, err := managedpostgres.NewService(registry, store, managedpostgres.ServiceOptions{
 		ProvisioningEnabled: provisioningGate,
 		OperationsEnabled:   operationsGate,
@@ -269,46 +317,8 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 			}
 			return nil
 		},
-		Admit: func(ctx context.Context, accountID string) error {
-			usagePolicy := registry.UsagePolicy().Enabled
-			account, lookupErr := state.BillingResourceAccount(ctx, accountStore, accountID)
-			if lookupErr != nil {
-				if metrics != nil {
-					metrics.ObserveAdmission(lookupErr)
-				}
-				return lookupErr
-			}
-			// Every create and restore path admits here, so the plan
-			// refusal the create route makes also covers Compose, dev,
-			// pipeline mirrors and restores (bug hunt 33 H1,
-			// ADR-20261110184700).
-			if managedPostgresNotInPlan(api.Plan(account.Plan)) {
-				if metrics != nil {
-					metrics.ObserveAdmission(managedpostgres.ErrNotInPlan)
-				}
-				return managedpostgres.ErrNotInPlan
-			}
-			if !usagePolicy {
-				return nil
-			}
-			limits, ok := api.ManagedPostgresLimitsFor(api.Plan(account.Plan))
-			if !ok || limits.DatabasesMax <= 0 {
-				admitErr := managedpostgres.ErrQuotaExceeded
-				if metrics != nil {
-					metrics.ObserveAdmission(admitErr)
-				}
-				return admitErr
-			}
-			overageOn, overageErr := managedPostgresStoredOverage(ctx, store, overage, account, accountID)
-			if overageErr != nil {
-				return overageErr
-			}
-			admitErr := registry.UsagePolicy().AdmitWithCeilings(ctx, store, accountID, time.Now().UTC(), managedPostgresUsageCeilings(limits, overageOn))
-			if metrics != nil {
-				metrics.ObserveAdmission(admitErr)
-			}
-			return admitErr
-		},
+		Admit:        admission(false),
+		AdmitRestore: admission(true),
 	})
 	if err != nil {
 		return nil, nil, nil, nil, nil, nil, err
@@ -331,7 +341,7 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 	}
 	secretSink, err := newAppSecretCredentialSink(
 		accountStore,
-		func() *age.X25519Recipient {
+		func() *agekey.Recipient {
 			if setSecretRecipient == nil {
 				return nil
 			}
@@ -437,7 +447,7 @@ func hostCredentialHMACKey() []byte {
 	return hostHMACKeyBytes()
 }
 
-func hostCredentialIdentities() []*age.X25519Identity {
+func hostCredentialIdentities() []*agekey.Identity {
 	if mfaIdentities != nil {
 		if ids := mfaIdentities(); len(ids) > 0 {
 			return ids
@@ -445,7 +455,7 @@ func hostCredentialIdentities() []*age.X25519Identity {
 	}
 	if mfaIdentity != nil {
 		if id := mfaIdentity(); id != nil {
-			return []*age.X25519Identity{id}
+			return []*agekey.Identity{id}
 		}
 	}
 	return nil

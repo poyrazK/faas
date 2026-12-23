@@ -815,6 +815,15 @@ type AgentRunEvent struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AgentRunIssue struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	IssueID      pgtype.UUID
+	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID
@@ -1837,12 +1846,20 @@ type SandboxTemplate struct {
 }
 
 type SandboxTool struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	Name      string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	Name               string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	DeletedAt          pgtype.Timestamptz
+	SpendCapMillicents pgtype.Int8
+}
+
+type SandboxToolBillingPolicy struct {
+	AccountID             pgtype.UUID
+	BlockOverdueAfterDays int32
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
 }
 
 type SandboxToolCall struct {
@@ -1870,6 +1887,9 @@ type SandboxToolCall struct {
 	UpdatedAt       pgtype.Timestamptz
 	StartedAt       pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
+	SessionID       pgtype.UUID
+	ReservedMbMs    int64
+	SettledAt       pgtype.Timestamptz
 }
 
 type SandboxToolCharge struct {
@@ -1899,6 +1919,13 @@ type SandboxToolGrant struct {
 	ExpiresAt       pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	RevokedAt       pgtype.Timestamptz
+}
+
+type SandboxToolSpend struct {
+	ToolID       pgtype.UUID
+	PeriodStart  pgtype.Timestamptz
+	BillableMbMs int64
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type SandboxToolStatement struct {
@@ -1988,6 +2015,7 @@ type SandboxWarmSnapshot struct {
 	MemBytes          int64
 	ChangedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	Docker            bool
 }
 
 type SandboxWorkflowStage struct {
@@ -2041,6 +2069,19 @@ type UsageMinute struct {
 	MbSeconds  int64
 	MeterKind  string
 	SandboxID  pgtype.UUID
+}
+
+type UsageStatementInvoiceExport struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	SourceKind           string
+	StatementID          pgtype.UUID
+	Status               string
+	PaymentStatus        pgtype.Text
+	AmountRemainingMinor pgtype.Int8
+	DueAt                pgtype.Timestamptz
+	StatusSyncedAt       pgtype.Timestamptz
+	NextStatusSyncAt     pgtype.Timestamptz
 }
 
 type WorkflowEvent struct {

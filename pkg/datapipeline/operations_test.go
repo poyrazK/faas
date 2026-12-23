@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -196,7 +196,7 @@ func scheduledFixture(t *testing.T) (*Service, *PostgresStore, *Worker, *pgxpool
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &Worker{Store: store, Engine: engine, Identities: []*age.X25519Identity{key}, Allowed: s.Allowed}
+	w := &Worker{Store: store, Engine: engine, Identities: []*agekey.Identity{key}, Allowed: s.Allowed}
 	return s, store, w, source, target, p
 }
 

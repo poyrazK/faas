@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -15,8 +14,8 @@ import (
 // still count as legacy; plaintext credentials are sealed; configs without
 // credentials are current.
 func TestReseal(t *testing.T) {
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -24,8 +23,8 @@ func TestReseal(t *testing.T) {
 	}
 	domain, fleet, stranger := newID(), newID(), newID()
 	plain := json.RawMessage(`{"brokers":["b:9092"],"topic":"orders","sasl":{"mechanism":"PLAIN","username":"svc","password":"sasl-secret"},"tls":{"client_cert":"cert","client_key":"PRIVATE KEY"}}`)
-	seal := func(raw json.RawMessage, to ...*age.X25519Identity) json.RawMessage {
-		var rs []*age.X25519Recipient
+	seal := func(raw json.RawMessage, to ...*agekey.Identity) json.RawMessage {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -53,7 +52,7 @@ func TestReseal(t *testing.T) {
 		}
 		return out
 	}()
-	legacy := []*age.X25519Identity{fleet}
+	legacy := []*agekey.Identity{fleet}
 	for _, tc := range []struct {
 		name string
 		kind api.TriggerKind
@@ -89,7 +88,7 @@ func TestReseal(t *testing.T) {
 			if _, err := Open(tc.kind, out, legacy); err == nil {
 				t.Fatal("the fleet identity still opens the re-sealed config")
 			}
-			opened, err := Open(tc.kind, out, []*age.X25519Identity{domain})
+			opened, err := Open(tc.kind, out, []*agekey.Identity{domain})
 			if err != nil {
 				t.Fatalf("the domain does not open the re-sealed config: %v", err)
 			}
