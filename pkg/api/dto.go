@@ -619,8 +619,8 @@ type CreateAppRequest struct {
 	// the app's type.
 	Pause string `json:"pause,omitempty"`
 	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
-	// for new deployments: omitted, new
-	// apps on a plan with Issues capture (ADR-20261223170000).
+	// for new deployments. Omitted, new apps on a plan with Issues get auto
+	// while the feature is released (ADR-20261223170000).
 	IssueCapture     string           `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
