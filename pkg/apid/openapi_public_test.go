@@ -34,7 +34,7 @@ func decodeSpec(t *testing.T, raw []byte) specShape {
 func TestHostedAgentConsoleContractStaysPrivate(t *testing.T) {
 	full := decodeSpec(t, OpenAPIYAML())
 	public := decodeSpec(t, PublicOpenAPIYAML())
-	for _, path := range []string{"/v1/agent-runs", "/v1/agent-runs/{id}", "/v1/agent-runs/{id}/events", "/v1/agent-runs/{id}/outputs",
+	for _, path := range []string{"/v1/agent-runs", "/v1/agent-runs/{id}", "/v1/agent-runs/{id}/events", "/v1/agent-runs/{id}/events/{seq}/content", "/v1/agent-runs/{id}/outputs",
 		"/v1/apps/{slug}/workflows/{name}/agent-sessions",
 		"/v1/apps/{slug}/session-agents",
 		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}",

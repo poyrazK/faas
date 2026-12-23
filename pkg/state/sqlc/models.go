@@ -1693,6 +1693,14 @@ type AgentRunContext struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+// ADR-20261223080000: the finished run a run continues.
+type AgentRunContinuation struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	FromRunID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261222121500: append-only metadata of an agent run; never a prompt, tool arguments, a result or output text.
 type AgentRunEvent struct {
 	RunID     pgtype.UUID
@@ -1700,6 +1708,17 @@ type AgentRunEvent struct {
 	Type      string
 	Data      []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261222121500 amendment 1: redacted content of a run's events, only for versions with record_content.
+type AgentRunEventContent struct {
+	RunID           pgtype.UUID
+	Seq             int64
+	Input           pgtype.Text
+	InputTruncated  bool
+	Output          pgtype.Text
+	OutputTruncated bool
+	CreatedAt       pgtype.Timestamptz
 }
 
 // ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
@@ -1748,9 +1767,12 @@ type AgentRunTimeline struct {
 	AccountID pgtype.UUID
 	LastSeq   int64
 	// ADR-20261222121500: events refused because the timeline was full.
-	Dropped    int64
-	FinishedAt pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
+	Dropped      int64
+	FinishedAt   pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	ContentBytes int64
+	// ADR-20261222121500 amendment 1: events kept without their content because the run or the account reached its content limit.
+	ContentDropped int64
 }
 
 // ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
@@ -1768,6 +1790,20 @@ type AgentRunUsage struct {
 	PeakPrivateMb       int64
 	ColdBoot            bool
 	RecordedAt          pgtype.Timestamptz
+}
+
+// ADR-20261223080000: the workspace a finished run left for a follow-up run, or why it left none.
+type AgentRunWorkspace struct {
+	RunID      pgtype.UUID
+	AccountID  pgtype.UUID
+	Status     string
+	Reason     pgtype.Text
+	StorageKey pgtype.Text
+	Sha256     pgtype.Text
+	SizeBytes  pgtype.Int8
+	HasSession bool
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
@@ -1841,6 +1877,8 @@ type AgentVersion struct {
 	PauseDuringModelCalls bool
 	// ADR-20261027090016 amendment 1: the tools a run of this version may call over the capability gateway, and its per-run tool-call budget. Written by apid; read by outboundd.
 	CapabilityPolicy []byte
+	RecordContent    bool
+	KeepWorkspace    bool
 }
 
 type AgentWebhookReceipt struct {

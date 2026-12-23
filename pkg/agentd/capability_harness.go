@@ -2,7 +2,6 @@ package agentd
 
 import (
 	"encoding/json"
-	"slices"
 	"strconv"
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
@@ -76,10 +75,10 @@ func mcpServersJSON(key string, server map[string]any) string {
 
 // wireCapabilities registers the gateway with the run's preset harness when
 // the run has the gateway's URL and runs the preset's own command.
-func wireCapabilities(env map[string]string, command []string, preset agentpresets.Preset, isPreset bool) []string {
+func wireCapabilities(env map[string]string, command []string, preset agentpresets.Preset, presetCommand bool) []string {
 	url := env[api.AgentCapabilityMCPURLEnv]
 	wiring, ok := presetCapabilityWirings[preset.Name]
-	if url == "" || !isPreset || !ok || !slices.Equal(command, preset.Run) {
+	if url == "" || !presetCommand || !ok {
 		return command
 	}
 	if wiring.env != nil {
