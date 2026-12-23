@@ -1,4 +1,4 @@
--- filename: 20261223170600300_agent_images.sql
+-- filename: 20261223182833800_agent_images.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -1,4 +1,4 @@
--- filename: 20261223170600150_agent_release_tests.sql
+-- filename: 20261223182833600_agent_release_tests.sql
 -- migration-compat: expand
 
 -- +goose Up

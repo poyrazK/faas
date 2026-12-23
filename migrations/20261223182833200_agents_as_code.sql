@@ -1,4 +1,4 @@
--- filename: 20261223164425200_agents_as_code.sql
+-- filename: 20261223182833200_agents_as_code.sql
 -- migration-compat: expand
 -- ADR-20261223120000 §2-§3: hosted agents released with an app.
 

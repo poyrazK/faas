@@ -30,7 +30,7 @@ func DesktopToolSchemaChooseFile(chooseFile bool) string {
 // BrowserToolProperties is gregale_browser's input schema properties with
 // the form actions on or off, for its test.
 func BrowserToolProperties(form bool) map[string]any {
-	return agenttools.Browser(false, form).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
+	return agenttools.Browser(false, form, false).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
 }
 
 // DesktopToolSchemaHelp is gregale_desktop's description and input schema

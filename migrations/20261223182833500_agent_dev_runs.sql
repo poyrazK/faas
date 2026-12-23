@@ -1,4 +1,4 @@
--- filename: 20261223170600100_agent_dev_runs.sql
+-- filename: 20261223182833500_agent_dev_runs.sql
 -- migration-compat: expand
 
 -- +goose Up

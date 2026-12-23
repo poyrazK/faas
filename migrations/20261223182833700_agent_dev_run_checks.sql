@@ -1,4 +1,4 @@
--- filename: 20261223170600200_agent_dev_run_checks.sql
+-- filename: 20261223182833700_agent_dev_run_checks.sql
 -- migration-compat: expand
 -- ADR-20261223120000 §7: agents.state 'dev' is the hidden agent that dev runs
 -- of a name belong to; agent_runs.trigger marks those runs 'dev', or 'test' for

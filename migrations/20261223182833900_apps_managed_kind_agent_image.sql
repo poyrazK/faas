@@ -1,4 +1,4 @@
--- filename: 20261223170600400_apps_managed_kind_agent_image.sql
+-- filename: 20261223182833900_apps_managed_kind_agent_image.sql
 -- migration-compat: expand
 -- ADR-20261223120000 §6: managed_kind 'agent_image' is the app that builds one
 -- agent image. Every existing row satisfies the wider CHECK, and no moment is

@@ -1,4 +1,4 @@
--- filename: 20261223164425100_agents_only_apps.sql
+-- filename: 20261223182833100_agents_only_apps.sql
 -- migration-compat: expand
 -- ADR-20261223120000 §9: apps.type 'agents' is an app that only releases
 -- hosted agents. Every existing row satisfies the wider CHECK. The new one

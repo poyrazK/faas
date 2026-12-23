@@ -1646,10 +1646,10 @@ type Store interface {
 	// Optional fields: nil/"" → NULL column.
 	CreateAPIKeyWithExpiryAndProvenance(ctx context.Context, accountID string, hash []byte, label string, scopes []string, expiresAt *time.Time, createdIP, createdUA string, parent *string) (APIKey, error)
 
-	// CountAPIKeys returns the number of non-revoked keys owned
-	// by the account. Used by the create + rotate handlers to
+	// CountAPIKeys returns the number of keys owned by the account
+	// that are neither revoked nor expired. Used by the create + rotate handlers to
 	// enforce limits.KeysMax BEFORE minting a new key. The
-	// "non-revoked" filter matches the partial index
+	// status filter matches the partial index
 	// api_keys_active_grace_idx; the query is O(1) per
 	// account in the common case. Returns 0 on a fresh account.
 	// Keys bound to an organization that owns its resources are left
