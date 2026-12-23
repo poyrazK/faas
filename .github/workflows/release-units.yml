@@ -248,7 +248,7 @@ jobs:
           # commit predates it). Nothing is released when production already
           # runs the selected commit; a capped release leaves the rest to the
           # next run (a merge, or the 10-minute schedule).
-          capped="" current=""
+          capped="" current="" from=""
           if [[ -n "$target" ]]; then
             from="$BASE_SHA"
             last="$(python3 "$tools/last_deployed.py")"
@@ -305,6 +305,7 @@ jobs:
           fi
           # Empty when no commit is releasable; nothing downstream runs then.
           echo "release_sha=${target}" >> "$GITHUB_OUTPUT"
+          echo "since_sha=${from}" >> "$GITHUB_OUTPUT"
           eligible="$(jq -r .eligible "$OUT_DIR/report.json")"
           deployable="$(jq -r '.deployable | join(",")' "$OUT_DIR/report.json")"
           {
@@ -385,9 +386,13 @@ jobs:
       # daemons build from; the release is built only when they pass. No
       # database URL reaches them: on the control plane it would be
       # production's.
+      # Every merge since the commit production last took is considered:
+      # main runs no CI of its own (ADR-20261029121500, amendment 2).
       - name: Test the shipped tree
+        id: shipped-tree
         if: steps.detect.outputs.eligible == 'true'
         env:
+          SINCE_SHA: ${{ steps.detect.outputs.since_sha }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.detect.outputs.release_sha }}
           REPORT: ${{ runner.temp }}/gregale-units/report.json
@@ -404,7 +409,7 @@ jobs:
           unset DATABASE_URL SPLIT_DATABASE_URL PGHOST PGPASSWORD PGUSER PGDATABASE
           export FAAS_SKIP_PG_TESTS=1
           shipped="$(jq -r '[.lanes[] | select(.eligible) | .changed[]] | unique | join(",")' "$REPORT")"
-          python3 "$RUNNER_TEMP/unit-tools/tested_tree.py" --commit "$RELEASE_SHA" --daemons "$shipped" --output "$PLAN"
+          python3 "$RUNNER_TEMP/unit-tools/tested_tree.py" --commit "$RELEASE_SHA" --since "$SINCE_SHA" --daemons "$shipped" --output "$PLAN"
           {
             echo
             echo "**Tested as shipped:** $(jq -r '"\(.verdict): \(.reason)"' "$PLAN")"
@@ -426,6 +431,16 @@ jobs:
             echo "**Not released:** the shipped tree fails its tests (see the log)." >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
+
+      # cap_past_red_light.py reads this, so one bad commit at the blast cap
+      # does not hold the lane: the next run releases a later commit.
+      - name: Mark the commit whose tree failed
+        if: failure() && steps.shipped-tree.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shipped-tree-failed-${{ steps.detect.outputs.release_sha }}
+          path: ${{ runner.temp }}/gregale-units/report.json
+          retention-days: 14
 
       - name: Build unit binaries
         if: steps.detect.outputs.eligible == 'true'
