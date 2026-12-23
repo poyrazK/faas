@@ -374,7 +374,7 @@ func (im *importer) takeSkill(src, rest string) error {
 	name, _, nested := strings.Cut(rest, "/")
 	root := strings.TrimSuffix(src, rest) + name
 	if _, err := fs.Stat(im.fsys, path.Join(root, "SKILL.md")); !nested || err != nil {
-		return nil // not an Agent Skill
+		return nil //nolint:nilerr // Without a SKILL.md it is not an Agent Skill.
 	}
 	data, ok := im.read(src)
 	if !ok {
