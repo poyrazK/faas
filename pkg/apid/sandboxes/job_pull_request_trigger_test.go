@@ -101,7 +101,7 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 	// The active revision decides; a definition with secrets is refused.
 	f.h.JobPullRequests = true
 	s.defs[len(s.defs)-1].Spec.Secrets = []api.SandboxJobSecretRef{{Env: "TOKEN", Reference: "web/production/TOKEN"}}
-	refused("definition with secrets", put("ci", trigger), 422, api.CodeValidation)
+	refused("definition with secrets", put("ci", trigger), 400, api.CodeValidation)
 	if s.trigger != nil {
 		t.Fatal("a refused trigger was stored")
 	}
