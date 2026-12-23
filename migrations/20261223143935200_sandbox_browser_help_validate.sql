@@ -1,6 +1,6 @@
--- filename: 20261223122529150_sandbox_browser_help_validate.sql
+-- filename: 20261223143935200_sandbox_browser_help_validate.sql
 -- migration-compat: expand
--- ADR-20261202083459 amendment 1: validates the CHECKs 20261223122503991
+-- ADR-20261202083459 amendment 1: validates the CHECKs 20261223143935100
 -- added, each in its own transaction so the scan never blocks writes, before
 -- briefly locking to drop the narrower ones they replace.
 -- +goose NO TRANSACTION
@@ -23,7 +23,7 @@ ALTER TABLE sandbox_browser_challenges DROP CONSTRAINT IF EXISTS sandbox_browser
 
 -- +goose Down
 SET lock_timeout = '5s';
--- Rows of the new kinds may exist until 20261223122503991 rolls back, so the
+-- Rows of the new kinds may exist until 20261223143935100 rolls back, so the
 -- narrower CHECKs come back NOT VALID.
 -- +goose StatementBegin
 DO $help$
