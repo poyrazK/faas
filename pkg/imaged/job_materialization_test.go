@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/oci"
@@ -449,7 +449,7 @@ func TestMaterializeJobUsesJobRegistryCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("JobCreate: %v", err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("Generate identity: %v", err)
 	}

@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/e2etest"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
@@ -322,11 +322,11 @@ func hostedReportDownloadHandler(t *testing.T, f *runFixture, store *state.PgSto
 	registry, err := objectstorage.NewRegistry(config, func(string) string { return "report-fixture" },
 		map[string]objectstorage.Factory{"s3": objectstorage.NewS3})
 	requireReport(t, err)
-	var identities []*age.X25519Identity
+	var identities []*agekey.Identity
 	for _, name := range []string{"host.age", "fleet.age"} {
 		raw, err := os.ReadFile(filepath.Join(f.root, name))
 		requireReport(t, err)
-		identity, err := age.ParseX25519Identity(strings.TrimSpace(string(raw)))
+		identity, err := agekey.ParseIdentity(strings.TrimSpace(string(raw)))
 		requireReport(t, err)
 		identities = append(identities, identity)
 	}

@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -31,7 +30,7 @@ func TestRealtimeHost_SealsInTheAccountDomain(t *testing.T) {
 	if _, _, err := secretbox.OpenBytes(fleet, sealed); err == nil {
 		t.Fatal("the fleet identity opens a realtime credential sealed in domain mode")
 	}
-	old, err := secretbox.SealBytesTo([]*age.X25519Recipient{fleet.Recipient()}, api.RealtimeAuthTokenNamespace, []byte("rt-old"), api.RealtimeCallbackAuthTokenMaxBytes)
+	old, err := secretbox.SealBytesTo([]*agekey.Recipient{fleet.Recipient()}, api.RealtimeAuthTokenNamespace, []byte("rt-old"), api.RealtimeCallbackAuthTokenMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
 // pausedGuestVMM's guest is quiet-paused: it answers only once resumed.
@@ -14,6 +17,8 @@ type pausedGuestVMM struct {
 	quietStubVMM
 	syncErr error
 	synced  int
+	// syncedAtPause is synced as the capture began.
+	syncedAtPause int
 }
 
 func (v *pausedGuestVMM) answer() error {
@@ -29,6 +34,11 @@ func (v *pausedGuestVMM) SyncSandbox(context.Context, string) error {
 	}
 	v.synced++
 	return nil
+}
+
+func (v *pausedGuestVMM) PauseSandbox(_ context.Context, p fcvm.SandboxPause) (fcvm.SandboxPaused, bool, error) {
+	v.syncedAtPause = v.synced
+	return fcvm.SandboxPaused{Snapshot: &fcvm.Snapshot{StorageKey: p.CaptureID}}, false, nil
 }
 
 func (v *pausedGuestVMM) SandboxSessionEnvCount(context.Context, string, string) (int, error) {
@@ -52,6 +62,33 @@ func TestSyncSandboxGuestResumesAQuietPausedGuest(t *testing.T) {
 			}
 			if (tc.vmm.synced == 1) != tc.want {
 				t.Fatalf("the guest synced %d times", tc.vmm.synced)
+			}
+		})
+	}
+}
+
+func TestPauseSyncsAGuestThatWritesNamedVolumes(t *testing.T) {
+	writers := []namedVolumeWriter{{volumeID: "vol-a"}}
+	for _, tc := range []struct {
+		name    string
+		writers []namedVolumeWriter
+		syncErr error
+		want    int
+	}{
+		{"writer", writers, nil, 1},
+		{"no named volume written", nil, nil, 0},
+		{"a failed sync still pauses", writers, errors.New("boom"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vmm := &pausedGuestVMM{syncErr: tc.syncErr}
+			s := New(vmm, nil, "1.17.0", nil)
+			paused, refused, err := s.pauseSandbox(t.Context(), "vm-a", &sandboxActivity{namedWriters: tc.writers},
+				&vmmdpb.RunSandboxPause{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10"})
+			if err != nil || refused != nil || paused == nil {
+				t.Fatalf("pause = %v, refused %v, err %v", paused, refused, err)
+			}
+			if vmm.syncedAtPause != tc.want {
+				t.Fatalf("the guest synced %d times before the capture, want %d", vmm.syncedAtPause, tc.want)
 			}
 		})
 	}

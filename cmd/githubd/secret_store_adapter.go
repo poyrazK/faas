@@ -11,9 +11,9 @@ import (
 	"context"
 	"errors"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -23,10 +23,10 @@ import (
 // plaintext column only for a row written before the copy existed.
 type stateSecretStoreAdapter struct {
 	store      *state.PgStore
-	identities []*age.X25519Identity
+	identities []*agekey.Identity
 }
 
-func newStateSecretStoreAdapter(pool *pgxpool.Pool, identities []*age.X25519Identity) *stateSecretStoreAdapter {
+func newStateSecretStoreAdapter(pool *pgxpool.Pool, identities []*agekey.Identity) *stateSecretStoreAdapter {
 	return &stateSecretStoreAdapter{store: state.NewPgStore(pool), identities: identities}
 }
 
@@ -49,7 +49,7 @@ func (a *stateSecretStoreAdapter) GetGithubWebhookSecret(ctx context.Context, in
 // webhookSecretFromRow prefers the sealed copy. A sealed copy that does
 // not open is an error, never a silent fall back to the plaintext column:
 // it means the identity is missing or the row was tampered with.
-func webhookSecretFromRow(row state.GithubWebhookSecret, identities []*age.X25519Identity) ([]byte, error) {
+func webhookSecretFromRow(row state.GithubWebhookSecret, identities []*agekey.Identity) ([]byte, error) {
 	if len(row.Sealed) > 0 {
 		if len(identities) == 0 {
 			return nil, errors.New("githubd: sealed webhook secret but no identity loaded")

@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -30,7 +30,7 @@ func runFleetSealRetireReleaseKey(args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("unexpected positional argument")
 	}
-	if _, err := age.ParseX25519Recipient(*kid); err != nil {
+	if _, err := agekey.ParseRecipient(*kid); err != nil {
 		return errors.New("require a valid previous age recipient with --kid")
 	}
 	current, err := secretbox.LoadHostKey(*currentKey)

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -158,7 +158,7 @@ func TestAgentMCPAdmissionAndReplay(t *testing.T) {
 	if err != nil || !slices.Equal(claim.OutboundIntegrationIDs, []string{offer.ID}) {
 		t.Fatal("integration grant", err)
 	}
-	payload, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	payload, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil || payload.Source != task.Definition.Source || bytes.Contains(payload.Input, []byte("credential")) ||
 		!bytes.Contains(payload.Input, []byte(`"q":"test"`)) {
 		t.Fatal("sealed Run input did not match the authorized request", err)

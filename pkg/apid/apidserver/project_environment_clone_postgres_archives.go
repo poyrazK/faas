@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -20,7 +20,7 @@ type clonePostgresArchiveStorage struct {
 	Backend         storage.StorageBackend
 }
 
-type clonePostgresArchiveProduce func(context.Context, copyinventory.DatabaseExport, *age.X25519Recipient, io.Writer) (copyarchive.Receipt, error)
+type clonePostgresArchiveProduce func(context.Context, copyinventory.DatabaseExport, *agekey.Recipient, io.Writer) (copyarchive.Receipt, error)
 
 // The plan is derived from the original sealed inventory and authenticated
 // admission receipts. Its private immutable requirements prevent caller edits
@@ -65,7 +65,7 @@ func (s *server) projectEnvironmentClonePostgresArchive(ctx context.Context, lea
 	if !a.Scope.Equal(d.Scope) || a.InventoryFingerprint != d.InventoryFingerprint || a.DatabaseOID != oid || a.StorageID != artifact.ID || a.StorageFingerprint != artifact.Fingerprint {
 		return copyarchive.Receipt{}, managedpostgres.ErrConflict
 	}
-	var identities []*age.X25519Identity
+	var identities []*agekey.Identity
 	for _, id := range accountIdentities() {
 		if id != nil && id.Recipient().String() == a.KeyID {
 			identities = append(identities, id)
