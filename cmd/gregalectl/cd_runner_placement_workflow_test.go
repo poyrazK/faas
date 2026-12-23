@@ -54,6 +54,7 @@ func TestCDCoordinationJobsDefaultToFleetRunner(t *testing.T) {
 		{"cd-platform.yml", "hosted_runners", []string{"plan", "verify"}},
 		{"cd-controlplane.yml", "hosted_runner", []string{"deploy"}},
 		{"cd-compute.yml", "hosted_runner", []string{"preflight"}},
+		{"cd-database.yml", "hosted_runner", []string{"plan"}},
 	} {
 		workflow := read(tc.file)
 		want := fmt.Sprintf(`runs-on: ${{ inputs.%s && 'ubuntu-latest' || %s }}`, tc.input, fleetRunner)
@@ -90,7 +91,7 @@ func TestCDStagesTargetTheSelectedEnvironment(t *testing.T) {
 	if passed := strings.Count(platform, "deploy_environment: ${{ inputs.deploy_environment }}"); passed != calls {
 		t.Errorf("cd-platform passes deploy_environment to %d of %d stage calls", passed, calls)
 	}
-	for _, name := range []string{"cd-platform.yml", "cd-controlplane.yml", "cd-compute.yml"} {
+	for _, name := range []string{"cd-platform.yml", "cd-controlplane.yml", "cd-compute.yml", "cd-database.yml"} {
 		workflow := readWorkflow(t, name)
 		if !strings.Contains(workflow, "      deploy_environment:\n") {
 			t.Errorf("%s does not declare deploy_environment", name)

@@ -2441,3 +2441,36 @@ lane fails on any skip. `FAAS_DBVM_KERNEL`, `FAAS_DBVM_FIRECRACKER` and
 part of what the 2026-11-11 amendment owed: a read served by the standby, a
 write refused there (`25006`) even with read-only mode off, and a standby
 session ended by its promotion.
+
+## Amendment: releases reach database nodes (2026-12-24)
+
+The release lanes hold `pgproxyd` and `dbbackupd` for "the full release", but
+the full release (`cd-platform`) had no database stage. Database nodes changed
+only when an operator ran `make bootstrap-database-nodes`, while schedd moved
+ahead with every release.
+
+- `cd-platform` now calls `cd-database.yml` after the compute fleet. The stage
+  reads the release's manifest template and does nothing when it names no
+  database host, which is today's fleet. Otherwise a failure fails the release.
+- It runs `deploy/ansible/database_node_release.yml`, one node at a time:
+  verify and unpack the signed release, switch `/opt/faas/current`, then
+  restart the archive keeper, vmmd (which adopts the running databases) and
+  pgproxyd (whose sessions reconnect). Each must report ready and run from the
+  release. If one does not, the node returns to its previous release and no
+  later node is touched.
+- It replaces binaries only. The full converge renders archive credentials and
+  the public certificate from operator variables that CI does not hold, so CI
+  must not run it. A change to configuration, units, Firecracker or the guest
+  kernel still needs `make bootstrap-database-nodes`.
+- The signed release now carries `pgproxyd` and `dbbackupd`. `make build` made
+  them, but the bundle's fixed list lacked them, so no release up to rc.420
+  could set up a database node. The `database_node` role also unpacked the
+  flat tarball one directory too high, where no unit looks for a binary. It
+  now fails early on a release without the daemons.
+- A node nobody has bootstrapped yet is reported and skipped.
+- Old releases are removed, keeping the active one, the previous one and three
+  more. Nothing pruned them before.
+
+The unit lane still holds both daemons, so between full releases a database
+node can be behind the control plane. schedd must keep accepting a node one
+full release old.

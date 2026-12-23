@@ -1,0 +1,110 @@
+---
+# Roll a signed release onto the database nodes (ADR-1027), one node at a
+# time. cd-platform runs it through cd-database.yml after the control plane
+# and compute nodes; by hand, pass the same database_node_release_* variables
+# database_node.yml takes.
+#
+# It replaces binaries only. Configuration, the guest kernel and Firecracker
+# still come from `make bootstrap-database-nodes`: that converge renders
+# archive credentials and the public certificate from operator variables CI
+# does not hold, so running it without them would blank them.
+#
+# A node whose daemons do not all come back ready on the release returns to
+# its previous one, and the play stops before the next node.
+- name: Roll the release onto database nodes
+  hosts: database_nodes
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    faas_box_role: database
+  tasks:
+    - name: database release — require a full release SHA
+      ansible.builtin.assert:
+        that:
+          - database_node_release_tarball | default('') | length > 0
+          - database_node_release_git_sha | default('') is match('^[0-9a-f]{40}$')
+        fail_msg: >-
+          database_node_release.yml needs database_node_release_tarball and
+          the release's 40-character database_node_release_git_sha.
+
+    - name: database release — read the active release
+      ansible.builtin.command: readlink -f /opt/faas/current
+      register: database_node_previous
+      changed_when: false
+      failed_when: false
+
+    - name: database release — find the enabled daemons
+      ansible.builtin.command: "systemctl is-enabled faas-{{ item }}.service"
+      loop: [dbbackupd, vmmd, pgproxyd]
+      register: database_node_enabled
+      changed_when: false
+      failed_when: false
+
+    - name: database release — list the enabled daemons
+      ansible.builtin.set_fact:
+        database_node_enabled_daemons: "{{ database_node_enabled.results | selectattr('stdout', 'equalto', 'enabled') | map(attribute='item') | list }}"
+
+    # A host the manifest names but nobody has converged yet has no release to
+    # replace and no configuration to run one with.
+    - name: database release — skip a node that is not bootstrapped
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} runs no database vmmd yet; bootstrap it
+          with `make bootstrap-database-nodes`. The release was not installed.
+      when: "'vmmd' not in database_node_enabled_daemons"
+
+    - name: database release — install and activate
+      when: "'vmmd' in database_node_enabled_daemons"
+      vars:
+        database_node_release_dir: "/opt/faas/releases/{{ database_node_release_git_sha }}"
+      block:
+        - name: database release — stage the signed release
+          ansible.builtin.include_role:
+            name: database_node
+            tasks_from: release_stage.yml
+
+        - name: database release — activate it
+          block:
+            - name: database release — switch and restart
+              ansible.builtin.include_role:
+                name: database_node
+                tasks_from: release_activate.yml
+              vars:
+                database_node_activate_dir: "{{ database_node_release_dir }}"
+          rescue:
+            - name: database release — return to the previous release
+              ansible.builtin.include_role:
+                name: database_node
+                tasks_from: release_activate.yml
+              vars:
+                database_node_activate_dir: "{{ database_node_previous.stdout }}"
+              when: database_node_previous.stdout is match('^/opt/faas/releases/[0-9a-f]+$')
+
+            - name: database release — stop the rollout
+              ansible.builtin.fail:
+                msg: >-
+                  {{ inventory_hostname }} did not come up on
+                  {{ database_node_release_git_sha }} and is back on
+                  {{ database_node_previous.stdout }}. No later node was changed.
+
+        # Every release leaves a directory behind, and database nodes have no
+        # other pruning. Only release directories are candidates, never the
+        # active or the previous one.
+        - name: database release — remove old releases
+          ansible.builtin.shell:
+            cmd: >-
+              set -euo pipefail;
+              cd /opt/faas/releases;
+              ls -1dt -- */ | tr -d / | grep -E '^[0-9a-f]{7,40}$'
+              | grep -vxF -e "$ACTIVE" -e "$PREVIOUS"
+              | tail -n +$((KEEP + 1))
+              | while read -r old; do rm -rf -- "./$old"; echo "$old"; done || true
+            executable: /bin/bash
+          environment:
+            ACTIVE: "{{ database_node_release_git_sha }}"
+            PREVIOUS: "{{ database_node_previous.stdout | basename }}"
+            KEEP: "{{ database_node_release_keep | default(3) | string }}"
+          register: database_node_pruned
+          changed_when: database_node_pruned.stdout | length > 0

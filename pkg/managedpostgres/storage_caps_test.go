@@ -44,7 +44,7 @@ func TestStorageWaterLevel(t *testing.T) {
 }
 
 func TestPlanStorageCaps(t *testing.T) {
-	if _, err := planStorageCaps(0, nil); !errors.Is(err, ErrInvalid) {
+	if _, err := planStorageCaps(0, 0, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatal("a zero pool must be refused, not read as no room", err)
 	}
 	for _, tc := range []struct {
@@ -90,7 +90,7 @@ func TestPlanStorageCaps(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan, err := planStorageCaps(tc.pool, tc.scopes)
+			plan, err := planStorageCaps(tc.pool, 0, tc.scopes)
 			if err != nil {
 				t.Fatal(err)
 			}

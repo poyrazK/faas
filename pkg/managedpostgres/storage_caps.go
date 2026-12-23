@@ -86,11 +86,14 @@ func (p storageCapPlan) blocked() bool { return p.remaining == 0 }
 // database alone gets its size plus R, as the ADR states it. Between two
 // sweeps several scopes can each use R; the next sweep shrinks R, so the
 // overshoot never compounds.
-func planStorageCaps(pool int64, scopes []storageCapScope) (storageCapPlan, error) {
-	if pool <= 0 {
+//
+// allocated is what the subject's databases without a provider limit take
+// from the pool. They get no decision, but leave the others less to grow by.
+func planStorageCaps(pool, allocated int64, scopes []storageCapScope) (storageCapPlan, error) {
+	if pool <= 0 || allocated < 0 {
 		return storageCapPlan{}, ErrInvalid
 	}
-	plan := storageCapPlan{pool: pool}
+	plan := storageCapPlan{pool: pool, used: allocated}
 	for _, scope := range scopes {
 		if len(scope.sizes) == 0 {
 			return storageCapPlan{}, ErrInvalid
@@ -184,11 +187,11 @@ func (e *CapEnforcer) enforceStoragePool(ctx context.Context, subjectID string, 
 		summary.StorageUncapped++
 		return nil
 	}
-	scopes, providers, err := e.observeStorageScopes(ctx, databases, summary)
+	scopes, allocated, providers, err := e.observeStorageScopes(ctx, databases, summary)
 	if err != nil || len(scopes) == 0 {
 		return err
 	}
-	plan, err := planStorageCaps(limits.StoragePool, scopes)
+	plan, err := planStorageCaps(limits.StoragePool, allocated, scopes)
 	if err != nil {
 		return err
 	}
@@ -202,7 +205,7 @@ func (e *CapEnforcer) enforceStoragePool(ctx context.Context, subjectID string, 
 			continue
 		}
 		attrs := []any{"subject_id", subjectID, "database_ids", decision.databaseIDs,
-			"pool_bytes", plan.pool, "subject_used_bytes", plan.used, "limit_bytes", decision.current,
+			"pool_bytes", plan.pool, "subject_used_bytes", plan.used, "allocated_bytes", allocated, "limit_bytes", decision.current,
 			"target_bytes", decision.target, "blocked_branches", decision.blocked}
 		if e.storageMode != CapEnforcementOn {
 			summary.StorageScopesShadowed++
@@ -220,12 +223,19 @@ func (e *CapEnforcer) enforceStoragePool(ctx context.Context, subjectID string, 
 }
 
 // observeStorageScopes reads each database's size and its provider object's
-// limit, grouping databases that share one. A subject is skipped, not failed,
-// when its provider cannot hold a storage limit.
-func (e *CapEnforcer) observeStorageScopes(ctx context.Context, databases []Database, summary *CapSweepSummary) ([]storageCapScope, map[string]StorageCapProvider, error) {
+// limit, grouping databases that share one.
+//
+// A database whose provider holds no storage limit (a native one, whose fixed
+// volume already stops it at its spec) gets no scope. Its allocated volume,
+// which is also what it is metered on, is returned apart and still counts
+// against the pool. Only a subject with no limitable database is unsupported:
+// one native database must not lift the limits of the others.
+func (e *CapEnforcer) observeStorageScopes(ctx context.Context, databases []Database, summary *CapSweepSummary) ([]storageCapScope, int64, map[string]StorageCapProvider, error) {
 	byScope := make(map[string]*storageCapScope)
 	providers := make(map[string]StorageCapProvider)
 	var order []string
+	var allocated int64
+	unlimited := false
 	for _, database := range databases {
 		// A restored copy holding the restore slot shares its source's pages
 		// and is left out of the pool (ADR-20261031123259 decision 6):
@@ -244,19 +254,22 @@ func (e *CapEnforcer) observeStorageScopes(ctx context.Context, databases []Data
 		}
 		backend, err := e.registry.Resolve(database.BackendID, database.BackendFingerprint)
 		if err != nil {
-			return nil, nil, err
+			return nil, 0, nil, err
 		}
 		provider, ok := backend.Provider.(StorageCapProvider)
 		if !ok {
-			summary.StorageUnsupported++
-			return nil, nil, nil
+			unlimited = true
+			if allocated, err = addUsage(allocated, max(0, database.Spec.StorageLimitBytes)); err != nil {
+				return nil, 0, nil, err
+			}
+			continue
 		}
 		observed, err := provider.ObserveStorageCap(ctx, databaseDataResource(database))
 		if err != nil {
-			return nil, nil, err
+			return nil, 0, nil, err
 		}
 		if observed.Scope == "" || observed.SizeBytes < 0 || observed.LimitBytes < 0 {
-			return nil, nil, fmt.Errorf("database %s: invalid storage observation: %w", database.ID, ErrUnavailable)
+			return nil, 0, nil, fmt.Errorf("database %s: invalid storage observation: %w", database.ID, ErrUnavailable)
 		}
 		scope, ok := byScope[observed.Scope]
 		if !ok {
@@ -275,5 +288,8 @@ func (e *CapEnforcer) observeStorageScopes(ctx context.Context, databases []Data
 	for _, key := range order {
 		scopes = append(scopes, *byScope[key])
 	}
-	return scopes, providers, nil
+	if unlimited && len(scopes) == 0 {
+		summary.StorageUnsupported++
+	}
+	return scopes, allocated, providers, nil
 }

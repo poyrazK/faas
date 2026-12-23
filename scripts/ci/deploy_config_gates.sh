@@ -91,6 +91,7 @@ syntax() {
   ansible-playbook --syntax-check tenant_egress_gateway.yml
   # ADR-1027: the database node converge entrypoint.
   ansible-playbook --syntax-check database_node.yml
+  ansible-playbook --syntax-check database_node_release.yml
   # Gate-F: the opt-in acceptance playbooks. Neither was parsed by any
   # job, so a syntax error in them would only surface when an operator
   # ran one by hand against a real host.

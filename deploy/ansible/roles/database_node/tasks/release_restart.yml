@@ -1,0 +1,30 @@
+---
+- name: "database_node — restart {{ database_node_daemon.name }}"
+  ansible.builtin.systemd_service:
+    name: "faas-{{ database_node_daemon.name }}.service"
+    state: restarted
+
+# vmmd is ready once every PostgreSQL base is built, which takes minutes when
+# the release changes guest-init or an image.
+- name: "database_node — wait for {{ database_node_daemon.name }}"
+  ansible.builtin.uri:
+    url: "http://{{ database_node_metrics_host | default('127.0.0.1') }}:{{ database_node_daemon.port }}/readyz"
+    status_code: 200
+  register: database_node_daemon_ready
+  retries: "{{ database_node_daemon.retries }}"
+  delay: "{{ database_node_ready_delay }}"
+  until: database_node_daemon_ready.status == 200
+
+- name: "database_node — require {{ database_node_daemon.name }} to run from the release"
+  ansible.builtin.shell:
+    cmd: >-
+      set -euo pipefail;
+      pid=$(systemctl show --property=MainPID --value faas-{{ database_node_daemon.name }}.service);
+      test "$pid" -gt 0;
+      readlink "/proc/$pid/exe"
+    executable: /bin/bash
+  register: database_node_daemon_exe
+  changed_when: false
+  failed_when: >-
+    database_node_daemon_exe.rc != 0 or
+    database_node_daemon_exe.stdout != database_node_activate_dir ~ '/bin/' ~ database_node_daemon.name

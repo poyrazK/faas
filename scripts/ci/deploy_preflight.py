@@ -69,7 +69,7 @@ HERE = pathlib.Path(__file__).parent
 
 FREEZE_LABEL = "deploy-freeze"
 # Runs of these workflows change production: one in flight means wait.
-DEPLOY_WORKFLOWS = ("cd-platform.yml", "cd-compute.yml", "cd-controlplane.yml", "cd-edge-units.yml", "cd-edge-node.yml")
+DEPLOY_WORKFLOWS = ("cd-platform.yml", "cd-compute.yml", "cd-database.yml", "cd-controlplane.yml", "cd-edge-units.yml", "cd-edge-node.yml")
 UNITS_WORKFLOW = "release-units.yml"
 LIGHT_WORKFLOW = "ci-light.yml"
 # release-units.yml job names: a run whose lane jobs are queued or running

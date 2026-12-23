@@ -19,6 +19,22 @@ schedd's `[database_scheduler]`. No series carries a database or account
 id. To find one customer's database, look up its `node_id` in
 `database_vms` on the control plane.
 
+## Releases
+
+Every full release (`cd-platform`) rolls the database nodes last, through
+`cd-database.yml`: one node at a time, binaries only. Running databases keep
+running. Client sessions through the node's `pgproxyd` drop and reconnect.
+
+- **The stage failed.** The failing node is back on its previous release, and
+  later nodes were not touched. The job's last failed task names the daemon.
+  Read its journal on the node, fix the cause, then dispatch `cd-database` with
+  the same `release_tag`. If the node could not return either, its daemons are
+  still down: treat it as `FaasDatabaseNodeDaemonDown`.
+- **"runs no database vmmd yet".** The node was never converged. Run
+  `make bootstrap-database-nodes`.
+- **The release changes configuration, a unit file, Firecracker or the guest
+  kernel.** Run `make bootstrap-database-nodes` as well. CI does not.
+
 ## FaasDatabaseNodeDaemonDown (page)
 
 `pgproxyd` or `vmmd` on a database node has not answered a scrape for 2

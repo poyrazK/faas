@@ -41,6 +41,11 @@ var supportBinaryNames = []string{
 	// Connection-survival ADR P2: forwardd, started by the forwardd_service
 	// role from the active release.
 	"forwardd",
+	// ADR-1027: a native database node runs both from the active release
+	// (pgproxyd_service and dbbackupd_service). Make built them, but no
+	// release carried them, so no node could be set up from one.
+	"pgproxyd",
+	"dbbackupd",
 	"schedd-brokerq-apply",
 	"s3-gatewayd",
 	"vmmd-jail-helper",
