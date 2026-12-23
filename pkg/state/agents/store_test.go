@@ -214,7 +214,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql",
 		// ADR-20261223130000: private app calls and session groups.
-		"20261223150741100_sandbox_private_access.sql"} {
+		"20261223180949100_sandbox_private_access.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

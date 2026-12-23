@@ -35,6 +35,8 @@ func VMCgroupIntForTest(plan api.Plan, instance, name string) (int64, error) {
 // SandboxRootLayerForTest builds a sandbox session's private layer drive.
 func SandboxRootLayerForTest(t *testing.T) string { return sandboxRootLayer(t) }
 
+// adr: 20261223130000
+
 // SellerImageDriveForTest packs an unpacked image root as a session image drive.
 func SellerImageDriveForTest(t *testing.T, root string) string { return sellerImageDrive(t, root) }
 

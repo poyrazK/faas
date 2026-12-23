@@ -6991,7 +6991,7 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Configure hosted MCP connections, answer agent questions and decide run approvals",
+		Short:   "Configure hosted MCP connections, customer sign-ins, agent questions and run approvals",
 		Subcommands: []cliSub{
 			{Name: "mcp-generate", Short: "Print a read-only MCP connection as a Run task manifest offline", Positionals: []string{"<connection>"},
 				Flags: []cliFlag{
@@ -7033,6 +7033,59 @@ var cliCommands = []cliCommand{
 					},
 					Examples: []string{"gregale agent run deny run_0123 apr_0456 --note \"wrong repository\""}},
 			}},
+			{Name: "oauth-clients", Short: "Manage the OAuth clients your customers sign in through", Subcommands: []cliSub{
+				{Name: subList, Short: "List your OAuth clients and the redirect URI each provider needs",
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent oauth client list"}},
+				{Name: "create", Short: "Register your OAuth client at a provider",
+					Notes: []string{"The client secret is read from stdin or a variable, sealed, and never shown again."},
+					Flags: []cliFlag{
+						{Name: "provider", Short: "provider ID, such as linear", Value: "ID", Req: true},
+						{Name: "name", Short: "your product, as customers read it when they connect", Value: "NAME", Req: true},
+						{Name: "client-id", Short: "OAuth client ID the provider gave you", Value: "ID", Req: true},
+						{Name: "return-origin", Short: "your site customers may return to, such as https://app.example.com (repeatable)", Value: "URL", Req: true, Repeatable: true},
+						{Name: "from-stdin", Short: "read the client secret from stdin", Bool: true},
+						{Name: "secret-env", Short: "variable holding the client secret", Value: "NAME"},
+						{Name: "tenant", Short: "use the client for one platform tenant only", Value: "ID"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent oauth client create --provider linear --name \"Example App\" --client-id $LINEAR_CLIENT_ID --secret-env LINEAR_CLIENT_SECRET --return-origin https://app.example.com"}},
+				{Name: "delete", Short: "Delete an OAuth client no customer is connected through", Positionals: []string{"<id>"},
+					Flags: []cliFlag{
+						{Name: "yes", Short: "skip the confirmation", Bool: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent oauth client delete 37d2c238-b3d1-4079-9371-638e34720fa2 --yes"}},
+			}},
+			{Name: "connections", Short: "Connect customers' accounts and see or revoke what they connected", Subcommands: []cliSub{
+				{Name: subList, Short: "List connections, of one tenant or all",
+					Flags: []cliFlag{
+						{Name: "tenant", Short: "platform tenant ID", Value: "ID"},
+						{Name: "limit", Short: "page size (1-100, default 50)", Value: "N"},
+						{Name: "after", Short: "last connection ID of the page before", Value: "ID"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent connection list"}},
+				{Name: "get", Short: "Show one connection", Positionals: []string{"<id>"},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent connection get 37d2c238-b3d1-4079-9371-638e34720fa2"}},
+				{Name: "start", Short: "Make the link one customer signs in with",
+					Notes: []string{"The link works once and for 10 minutes. Whoever opens it connects their account as this customer, so send it to nobody else."},
+					Flags: []cliFlag{
+						{Name: "tenant", Short: "platform tenant ID", Value: "ID", Req: true},
+						{Name: "provider", Short: "provider ID, such as linear", Value: "ID", Req: true},
+						{Name: "scope", Short: "access to ask for (repeatable)", Value: "SCOPE", Req: true, Repeatable: true},
+						{Name: "return-url", Short: "page on one of your return origins the customer comes back to", Value: "URL", Req: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent connection start --tenant $TENANT_ID --provider linear --scope read --return-url https://app.example.com/connected"}},
+				{Name: "revoke", Short: "End a connection and revoke it at the provider", Positionals: []string{"<id>"},
+					Flags: []cliFlag{
+						{Name: "yes", Short: "skip the confirmation", Bool: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent connection revoke 37d2c238-b3d1-4079-9371-638e34720fa2 --yes"}},
+			}},
 		},
 	},
 	{
@@ -7065,6 +7118,8 @@ var cliCommands = []cliCommand{
 		{Name: "merge", Short: "Merge an issue into another issue group", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "target", Short: "destination issue UUID", Value: "UUID", Req: true})},
 		{Name: "split", Short: "Split an original group back out of an issue", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "member", Short: "original group UUID to split out", Value: "UUID", Req: true})}, {Name: "impact-alert", Short: "Read or configure customer-impact alert threshold", Flags: issueAppFlags}, {Name: "compound-alerts", Short: "Manage and preview shared-window event and customer conditions", Subcommands: issueModeSubs(issueCompoundAlertFlags, "get", "Read the compound rules", "save", "Save a compound rule", "remove", "Remove a compound rule", "preview", "Preview a rule against retained events"), Flags: issueCompoundAlertFlags}, {Name: "tickets", Short: "Create tracker tickets or preview and apply lifecycle sync", Positionals: []string{"<create|sync|auto-sync|linear-connection>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "provider", Value: "PROVIDER"}, {Name: "target", Value: "TARGET"}, {Name: "title", Value: "TEXT"}, {Name: "request-id", Value: "UUID"}, {Name: "description", Value: "TEXT"}, {Name: "token-env", Value: "NAME"}, {Name: "journal-dir", Value: "PATH"}, {Name: "recover-url", Value: "URL"}, {Name: "recover", Bool: true}, {Name: "link", Value: "UUID"}, {Name: "direction", Value: "push|pull|outbound|inbound|both"}, {Name: "apply", Bool: true}, {Name: "deployment", Value: "UUID"}, {Name: "linear-state", Value: "UUID"}, {Name: "webhook-secret-env", Value: "NAME"}, {Name: "linear-open-state", Value: "UUID"}, {Name: "linear-resolved-state", Value: "UUID"}, {Name: "native", Bool: true}, {Name: "enable", Bool: true}, {Name: "disable", Bool: true}, {Name: "connect", Bool: true}, {Name: "disconnect", Bool: true}, {Name: "team", Value: "UUID"}}}, {Name: "links", Short: "Manage GitHub and Linear tracker references", Positionals: []string{"<list|save|delete>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "url", Value: "URL"}, {Name: "title", Value: "TEXT"}, {Name: "link", Value: "UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "customers", Short: "Link the customers an issue hurt, for the resolved notice", Positionals: []string{"<list|link|unlink>"}, Examples: []string{"gregale debug issue customers link --app my-api --issue ISSUE_ID --affected", "gregale debug issue customers link --app my-api --issue ISSUE_ID --customer ref:acme"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "customer", Value: "ID|ref:REF", Short: "customer tenant UUID or ref:EXTERNAL_REF (repeatable)"}, {Name: "affected", Bool: true, Short: "link every verified customer the issue has hurt so far"}}}, {Name: "teams", Short: "Manage team members and shared inboxes", Positionals: []string{"<list|get|save|delete|inbox>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "members", Value: "UUID,UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "codeowners", Short: "Preview or replace ownership rules from a bounded CODEOWNERS subset", Positionals: []string{"<preview|apply>"}, Flags: []cliFlag{{Name: "file", Value: "PATH", Req: true}, {Name: "bindings-file", Value: "PATH", Req: true}, {Name: "source-root", Value: "PATH", Req: true}, {Name: "app", Value: "SLUG"}, {Name: "replace", Bool: true, Short: "explicitly replace the existing policy"}}}, {Name: "views", Short: "Manage and apply shared saved issue inbox filters", Positionals: []string{"<list|get|save|delete|apply>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "state", Value: "STATE"}, {Name: "environment", Value: "NAME"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER"}, {Name: "sort", Value: "ORDER"}, {Name: "min-customers", Value: "N"}, {Name: "tag", Value: "KEY=VALUE"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "compare-releases", Short: "Compare observed request health and Issues across deployments", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "baseline", Value: "UUID", Req: true}, {Name: "candidate", Value: "UUID", Req: true}, {Name: "environment", Value: "NAME"}}}, {Name: "bulk", Short: "Atomically triage up to 50 selected issue groups", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issues", Value: "UUID,UUID", Req: true}, {Name: "action", Value: "ACTION", Req: true}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "UUID"}, {Name: "deployment", Value: "UUID"}, {Name: "until", Value: "RFC3339"}}}, {Name: "source-maps", Short: "Publish, inspect or retire deployment mapping artifacts", Subcommands: issueModeSubs(issueSourceMapFlags, "publish", "Publish a deployment's mapping artifact", "status", "Show a deployment's mapping artifact", "retire", "Retire a deployment's mapping artifact"), Flags: issueSourceMapFlags},
 		{Name: "lifecycle-alerts", Short: "Read, save or preview new-issue/regression alert filters", Subcommands: issueModeSubs(issueLifecycleAlertFlags, "get", "Read the alert filters", "save", "Save the alert filters", "preview", "Preview the alerts a draft would send"), Flags: issueLifecycleAlertFlags},
+		{Name: "explain", Short: "Ask an agent run to explain an issue from its evidence and source", Positionals: []string{"<issue-id>"}, Examples: []string{"gregale debug issue explain ISSUE_ID --app my-api --wait"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"}, cliFlag{Name: "no-source", Bool: true, Short: "use the issue's evidence only, without the repository"}, cliFlag{Name: "wait", Bool: true, Short: "wait for the answer"})},
+		{Name: "explanations", Short: "Show an issue's explanations", Positionals: []string{"<issue-id>"}, Flags: issueAppFlags},
 		{Name: "ownership-rules", Short: "Read or replace automatic assignment rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON policy file to replace rules; use - for stdin", Value: "PATH"})}, {Name: "tokens", Short: "List ingest credentials", Flags: issueAppFlags}, {Name: "delete", Short: "Delete an issue and its retained events", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "yes", Bool: true, Short: "confirm the delete", Req: true})}, {Name: "frequency-alerts", Short: "Read or replace event-rate alert rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON {\"rules\": [...]} to replace the rules; use - for stdin", Value: "PATH"})}, {Name: "create-token", Short: "Create a deployment-bound ingest credential for outside reporters", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "deployment", Short: "deployment UUID or vN the credential is bound to", Req: true, Value: "UUID|vN"}, cliFlag{Name: "name", Short: "token name (default issues)", Value: "NAME"}, cliFlag{Name: "expires-in", Short: "token lifetime, at most 90 days (default 24h)", Value: "D"}, cliFlag{Name: "environment", Short: "project release environment (alias --env; default application)", Value: "ENV"})}, {Name: "revoke-token", Short: "Revoke an ingest credential", Positionals: []string{"<token-id>"}, Flags: issueAppFlags},
 	}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "application slug"}, {Name: "deployment", Value: "UUID", Short: "fixed or token-bound deployment"}, {Name: "state", Value: "STATE", Short: "filter issue state"}, {Name: "environment", Value: "ENV", Short: "environment filter"}, {Name: "cursor", Value: "CURSOR", Short: "issue-list or occurrence cursor"}, {Name: "release-cursor", Value: "CURSOR", Short: "release history cursor"}, {Name: "activity-cursor", Value: "CURSOR", Short: "activity history cursor"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER", Short: "list filter me, unassigned, or account UUID; assignment owner UUID"}, {Name: "sort", Value: "ORDER", Short: "list order: recent or impact by verified customers in 24h"}, {Name: "tag", Value: "KEY=VALUE", Short: "allowed operational tag filter over retained occurrences in 24h"}, {Name: "min-customers", Value: "N", Short: "issue list threshold, or impact-alert policy threshold (0 disables)"}, {Name: "since", Value: "RFC3339", Short: "impact window start"}, {Name: "until", Value: "RFC3339", Short: "ignore until"}, {Name: "name", Value: "NAME", Short: "credential name"}, {Name: "expires-in", Value: "D", Short: "credential lifetime"}, {Name: "rules-file", Value: "PATH", Short: "ownership-rules JSON policy file to replace rules; use - for stdin"}}},
 

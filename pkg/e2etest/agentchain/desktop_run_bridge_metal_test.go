@@ -463,6 +463,8 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 		{{Name: "mouse_move", Input: in(map[string]any{"coordinate": []int{640, 400}})},
 			{Name: "type", Input: in(map[string]string{"text": "echo steps-ok > /tmp/run-steps-check"})},
 			{Name: "key", Input: in(map[string]string{"text": "Return"})},
+			// Amendment 5: a wait stays in the group.
+			{Name: "wait", Input: in(map[string]any{"duration": 1})},
 			{Name: "type", Input: in(map[string]string{"text": "echo two >> /tmp/run-steps-check"})},
 			{Name: "key", Input: in(map[string]string{"text": "Return"})},
 			{Name: "screenshot"}},
@@ -496,7 +498,8 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 			t.Errorf("a turn ending with an action got no screen after it: %+v", last)
 		}
 	} else if len(seqs) != len(chain) {
-		t.Errorf("ungrouped chain ran as %d actions, want %d", len(seqs), len(chain))
+		// The wait is no action: its Seq 0 counts as the odd one.
+		t.Errorf("ungrouped chain ran as %d actions, want %d", len(seqs)-1, len(chain)-1)
 	}
 	got, err := d.exec(ctx, session, []string{"cat", "/tmp/run-steps-check"}, false, false, 20*time.Second)
 	if err != nil || got.Stdout != "steps-ok\ntwo\n" {

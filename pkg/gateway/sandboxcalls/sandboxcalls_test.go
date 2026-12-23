@@ -1,5 +1,7 @@
 package sandboxcalls_test
 
+// adr: 20261223130000 — who a sandbox may call, decided per connection and request.
+
 import (
 	"bufio"
 	"context"

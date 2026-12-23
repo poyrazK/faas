@@ -173,6 +173,11 @@ type SandboxConfig struct {
 	// the screen (ADR-20261215080439 amendment 1;
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS).
 	DesktopRunSteps bool
+	// DesktopRunWaitSteps has a wait between grouped actions run as a step
+	// of the group instead of ending it (amendment 5;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS). Every agent-run node's
+	// vmmd must know the step first.
+	DesktopRunWaitSteps bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {

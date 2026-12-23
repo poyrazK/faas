@@ -3,7 +3,8 @@
 -- a compute node can drop cached captures nothing references. use is 'live'
 -- for a non-stale snapshot (evicted last), 'stale' for a stale one (evicted
 -- first) and 'other' for branch captures, crash captures and in-flight live
--- migrations, which reference captures outside the snapshots table.
+-- migrations, which reference captures outside the snapshots table. A warm
+-- sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 SELECT storage_key::text AS key, (CASE WHEN stale THEN 'stale' ELSE 'live' END)::text AS use
   FROM snapshots
  WHERE storage_key LIKE 'snap/%'
@@ -26,7 +27,11 @@ SELECT mem_storage_key::text, 'other'::text
 UNION ALL
 SELECT mem_storage_key::text, 'other'::text
   FROM migration_leases
- WHERE mem_storage_key LIKE 'snap/%';
+ WHERE mem_storage_key LIKE 'snap/%'
+UNION ALL
+SELECT storage_key::text, (CASE WHEN state = 'deleting' THEN 'stale' ELSE 'live' END)::text
+  FROM sandbox_warm_snapshots
+ WHERE storage_key LIKE 'snap/%';
 
 -- name: ListRuntimeReleaseRetention :many
 -- ADR-20261114182830: every runtime release, and whether a compute node must
