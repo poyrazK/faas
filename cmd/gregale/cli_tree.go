@@ -540,6 +540,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent input list", "agents inputs list"},
 	{"agent input respond", "agents inputs respond"},
 	{"agent mcp generate", "agents mcp-generate"},
+	{"agent validate", "agents validate"},
 
 	// Account.
 	{"account mfa", "mfa"},

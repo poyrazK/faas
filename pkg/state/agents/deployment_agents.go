@@ -1,0 +1,314 @@
+package agents
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// DeployedAgent is one agent of an app's gregale.yaml (ADR-20261223120000).
+// Its spec names integrations and buckets; Resolve replaces them with IDs.
+type DeployedAgent struct {
+	Name        string
+	Description string
+	Spec        VersionSpec
+}
+
+// DeployTarget is the deployment that declares agents: the app that manages
+// them, and the scope its buckets are looked up in.
+type DeployTarget struct {
+	AccountID, AppID, Scope string
+	// Preview is a pull request preview of AppID: it adds versions, and
+	// leaves the description of an agent that exists as it is.
+	Preview bool
+}
+
+// ReferenceError kinds other than AI integrations.
+const (
+	ReferenceBucket   = "bucket"
+	ReferenceEndpoint = "inbound endpoint"
+)
+
+// EndpointBoundError is a webhook trigger on an endpoint that a person bound
+// to another workflow. That binding would win, so the trigger would never fire.
+type EndpointBoundError struct{ Agent, Endpoint, Workflow string }
+
+func (e *EndpointBoundError) Error() string {
+	return fmt.Sprintf("agents: %s: endpoint %s already starts workflow %s", e.Agent, e.Endpoint, e.Workflow)
+}
+
+// ErrNotReleased is a run of a managed agent whose app has no release that
+// includes the agent.
+var ErrNotReleased = errors.New("agents: the agent is not released")
+
+// ErrReleased is a delete of an agent its app has released.
+var ErrReleased = errors.New("agents: the agent is released with its app")
+
+// ManagedError is a change the app that manages an agent must make: App is
+// that app's slug.
+type ManagedError struct{ Agent, App string }
+
+func (e *ManagedError) Error() string {
+	return fmt.Sprintf("agents: %s is managed by app %s", e.Agent, e.App)
+}
+
+// UnmanagedError is a deploy that declares an agent made through the API.
+type UnmanagedError struct{ Agent string }
+
+func (e *UnmanagedError) Error() string {
+	return fmt.Sprintf("agents: %s was made through the API", e.Agent)
+}
+
+// ReferenceError is a named resource a deployed agent uses that the account
+// does not have, or has more than once.
+type ReferenceError struct {
+	Agent, Kind, Name string
+	Ambiguous         bool
+}
+
+func (e *ReferenceError) Error() string {
+	return fmt.Sprintf("agents: %s: %s %q not usable (ambiguous=%t)", e.Agent, e.Kind, e.Name, e.Ambiguous)
+}
+
+// ResolveDeployment returns the version of every declared agent, by name,
+// for the deployment that declares them. An agent whose content is
+// unchanged keeps its version. A version made here runs nowhere until a
+// deployment that pins it is released, so a deploy that fails later leaves
+// nothing to undo.
+func (s *Store) ResolveDeployment(ctx context.Context, t DeployTarget, declared []DeployedAgent, maxAgents int) (map[string]int, error) {
+	pins := make(map[string]int, len(declared))
+	if len(declared) == 0 {
+		return pins, nil
+	}
+	err := s.locked(ctx, t.AccountID, func(tx pgx.Tx) error {
+		for _, d := range declared {
+			agent, err := s.deployedAgent(ctx, tx, t, d, maxAgents)
+			if err != nil {
+				return err
+			}
+			if err := s.resolveNames(ctx, tx, t, &d); err != nil {
+				return err
+			}
+			if pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pins, nil
+}
+
+// deployedAgent returns the declared agent, creating it when the account has
+// none of that name. An agent whose app was deleted passes to this app.
+func (s *Store) deployedAgent(ctx context.Context, tx pgx.Tx, t DeployTarget, d DeployedAgent, maxAgents int) (Agent, error) {
+	accountID, appID := t.AccountID, t.AppID
+	agent, err := s.activeAgent(ctx, tx, accountID, d.Name)
+	if errors.Is(err, ErrNotFound) {
+		n, err := s.q.CountActiveAgents(ctx, tx, accountID)
+		if err != nil {
+			return Agent{}, fmt.Errorf("count agents: %w", err)
+		}
+		if int(n) >= maxAgents {
+			return Agent{}, &LimitError{Limit: "AgentsPerAccount", Max: maxAgents, Observed: int(n)}
+		}
+		row, err := s.q.InsertAgent(ctx, tx, sqlc.InsertAgentParams{AccountID: accountID, Name: d.Name, Description: d.Description, AppID: optText(appID)})
+		if err != nil {
+			return Agent{}, fmt.Errorf("insert deployed agent: %w", err)
+		}
+		return agentFrom(sqlc.GetActiveAgentRow(row)), nil
+	}
+	if err != nil {
+		return Agent{}, err
+	}
+	if agent.AppID == "" {
+		return Agent{}, &UnmanagedError{Agent: d.Name}
+	}
+	if agent.AppID != appID {
+		slug, err := s.managingApp(ctx, tx, accountID, agent)
+		if err != nil {
+			return Agent{}, err
+		}
+		if slug != "" {
+			return Agent{}, &ManagedError{Agent: d.Name, App: slug}
+		}
+	}
+	if agent.AppID != appID || !t.Preview && agent.Description != d.Description {
+		if _, err := s.q.ClaimAgentForApp(ctx, tx, sqlc.ClaimAgentForAppParams{AppID: appID, Description: d.Description,
+			AgentID: agent.ID, AccountID: accountID}); err != nil {
+			return Agent{}, fmt.Errorf("claim deployed agent: %w", err)
+		}
+		agent.AppID, agent.Description = appID, d.Description
+	}
+	return agent, nil
+}
+
+// deployedVersion reuses the agent's version of the same content, or adds
+// one. These versions do not count toward the per-agent cap: a rollback may
+// need any of them, and only a changed agent makes one.
+func (s *Store) deployedVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec) (int, error) {
+	digest, err := spec.digest()
+	if err != nil {
+		return 0, err
+	}
+	found, err := s.q.AgentVersionByDigest(ctx, tx, sqlc.AgentVersionByDigestParams{AgentID: agent.ID, AccountID: accountID, SpecDigest: digest})
+	if err == nil {
+		return int(found), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("find version by content: %w", err)
+	}
+	_, version, err := s.addVersion(ctx, tx, accountID, agent, spec, digest)
+	return version.Version, err
+}
+
+// digest names the version's content once its names are IDs.
+func (v VersionSpec) digest() (string, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("encode agent version: %w", err)
+	}
+	sum := sha256.Sum256(append([]byte("gregale-agent-version-v1\n"), raw...))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// resolveNames replaces the integration and bucket names of a declared agent
+// with their IDs. Buckets are the deploying app's, in its scope.
+func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
+	integrations := make(map[string]string, len(d.Spec.Integrations))
+	for _, provider := range sortedKeys(d.Spec.Integrations) {
+		name := d.Spec.Integrations[provider]
+		ids, err := s.q.AgentModelIntegrationsNamed(ctx, tx, sqlc.AgentModelIntegrationsNamedParams{AccountID: t.AccountID, Name: name, AiProvider: provider})
+		if err != nil {
+			return fmt.Errorf("find model integration: %w", err)
+		}
+		if len(ids) != 1 {
+			return &ReferenceError{Agent: d.Name, Kind: provider + " AI integration", Name: name, Ambiguous: len(ids) > 1}
+		}
+		integrations[provider] = ids[0]
+	}
+	d.Spec.Integrations = nilIfEmpty(integrations)
+	deliveries := append([]Delivery(nil), d.Spec.Deliveries...)
+	for i := range deliveries {
+		if deliveries[i].Type != api.AgentDeliveryBucket {
+			continue
+		}
+		id, err := s.q.AgentBucketNamed(ctx, tx, sqlc.AgentBucketNamedParams{AccountID: t.AccountID, AppID: t.AppID, Scope: t.Scope, Name: deliveries[i].Bucket})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &ReferenceError{Agent: d.Name, Kind: ReferenceBucket, Name: deliveries[i].Bucket}
+		}
+		if err != nil {
+			return fmt.Errorf("find delivery bucket: %w", err)
+		}
+		deliveries[i].Bucket = id
+	}
+	d.Spec.Deliveries = deliveries
+	return s.resolveEndpoints(ctx, tx, t, d)
+}
+
+// resolveEndpoints replaces the endpoint each webhook trigger names with the
+// source of that endpoint's events. Endpoints are the deploying app's.
+func (s *Store) resolveEndpoints(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
+	triggers := append([]api.AgentTrigger(nil), d.Spec.Triggers...)
+	for i := range triggers {
+		name := triggers[i].Endpoint
+		if triggers[i].Kind != api.AgentTriggerWebhook {
+			continue
+		}
+		endpoint, err := s.q.AgentInboundEndpointNamed(ctx, tx, sqlc.AgentInboundEndpointNamedParams{AccountID: t.AccountID, AppID: t.AppID, Name: name})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &ReferenceError{Agent: d.Name, Kind: ReferenceEndpoint, Name: name}
+		}
+		if err != nil {
+			return fmt.Errorf("find inbound endpoint: %w", err)
+		}
+		if endpoint.BoundWorkflow != "" {
+			return &EndpointBoundError{Agent: d.Name, Endpoint: name, Workflow: endpoint.BoundWorkflow}
+		}
+		trigger := *triggers[i].Workflow.Trigger
+		trigger.Source = api.InboundWebhookEventSource(endpoint.Provider, endpoint.ID)
+		triggers[i].Workflow.Trigger = &trigger
+	}
+	d.Spec.Triggers = triggers
+	return nil
+}
+
+// managingApp is the slug of the app that manages the agent; empty when none
+// does, or when that app was deleted.
+func (s *Store) managingApp(ctx context.Context, tx pgx.Tx, accountID string, agent Agent) (string, error) {
+	if agent.AppID == "" {
+		return "", nil
+	}
+	slug, err := s.q.AgentManagingApp(ctx, tx, sqlc.AgentManagingAppParams{AppID: agent.AppID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read managing app: %w", err)
+	}
+	return slug, nil
+}
+
+// deletable refuses to delete an agent its app has released: the next run
+// its release starts would fail.
+func (s *Store) deletable(ctx context.Context, tx pgx.Tx, accountID string, agent Agent) error {
+	app, err := s.managingApp(ctx, tx, accountID, agent)
+	if err != nil || app == "" {
+		return err
+	}
+	version, err := s.q.ReleasedAgentVersion(ctx, tx, sqlc.ReleasedAgentVersionParams{AppID: agent.AppID, Name: agent.Name})
+	if err != nil {
+		return fmt.Errorf("read released version: %w", err)
+	}
+	if version > 0 {
+		return ErrReleased
+	}
+	return nil
+}
+
+// defaultVersion is the version a run that names none gets. The released
+// version is read from the app's deployments, never stored, so releasing or
+// rolling back the app is all it takes to change it (ADR-20261223120000 §2).
+func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID, deploymentID string) (int, error) {
+	if agent.AppID == "" {
+		return agent.LatestVersion, nil
+	}
+	app, err := s.managingApp(ctx, tx, accountID, agent)
+	if err != nil {
+		return 0, err
+	}
+	if app == "" {
+		return 0, ErrNotReleased
+	}
+	if deploymentID != "" {
+		version, err := s.q.DeploymentAgentVersion(ctx, tx, sqlc.DeploymentAgentVersionParams{DeploymentID: deploymentID, AppID: agent.AppID, Name: agent.Name})
+		if err == nil && version > 0 {
+			return int(version), nil
+		}
+		if err == nil {
+			return 0, ErrNotReleased
+		}
+		// Another app's workflow runs the released version.
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("read deployment's agent version: %w", err)
+		}
+	}
+	version, err := s.q.ReleasedAgentVersion(ctx, tx, sqlc.ReleasedAgentVersionParams{AppID: agent.AppID, Name: agent.Name})
+	if err != nil {
+		return 0, fmt.Errorf("read released version: %w", err)
+	}
+	if version == 0 {
+		return 0, ErrNotReleased
+	}
+	return int(version), nil
+}

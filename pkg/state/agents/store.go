@@ -161,6 +161,9 @@ type VersionSpec struct {
 	// CapabilityPolicy is what a run may do over the capability gateway
 	// (ADR-20261027090016 amendment 1); nil allows only the models.
 	CapabilityPolicy *api.AgentCapabilityPolicy
+	// Triggers are the generated workflows that start the version while its
+	// app has it released (ADR-20261223120000 §4). Only a deploy sets them.
+	Triggers []api.AgentTrigger
 }
 
 // Agent is an agent definition.
@@ -171,6 +174,9 @@ type Agent struct {
 	LatestVersion int
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// AppID is the app whose gregale.yaml manages the agent
+	// (ADR-20261223120000 §3); empty for one made through the API.
+	AppID string
 }
 
 // Version is one immutable agent version.
@@ -237,13 +243,16 @@ func PlanLimits(plan api.Plan) AdmitLimits {
 type Admission struct {
 	AccountID string
 	Agent     string // the agent's name
-	Version   int    // 0: the latest
-	TenantID  string // empty: the seller's own run
-	Trigger   string
-	DedupeKey string
-	Prompt    *string
-	Inputs    json.RawMessage
-	Checkout  *Checkout
+	Version   int    // 0: the released version of a managed agent, else the latest
+	// DeploymentID is the deployment a workflow run belongs to: without a
+	// Version, a managed agent runs the version that deployment pins.
+	DeploymentID string
+	TenantID     string // empty: the seller's own run
+	Trigger      string
+	DedupeKey    string
+	Prompt       *string
+	Inputs       json.RawMessage
+	Checkout     *Checkout
 	// Context is the agent context whose drives the run's VM gets.
 	Context *RunContext
 	GitHub  *GitHubTarget
@@ -349,7 +358,7 @@ func (s *Store) CreateAgent(ctx context.Context, accountID, name, description st
 			return fmt.Errorf("insert agent: %w", err)
 		}
 		agent = agentFrom(sqlc.GetActiveAgentRow(row))
-		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec)
+		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec, "")
 		return err
 	})
 	return agent, version, err
@@ -364,16 +373,23 @@ func (s *Store) AddVersion(ctx context.Context, accountID, name string, spec Ver
 		if agent, err = s.activeAgent(ctx, tx, accountID, name); err != nil {
 			return err
 		}
+		if managed, err := s.managingApp(ctx, tx, accountID, agent); err != nil {
+			return err
+		} else if managed != "" {
+			return &ManagedError{Agent: name, App: managed}
+		}
 		if agent.LatestVersion >= maxVersions {
 			return &LimitError{Limit: "AgentVersionsPerAgent", Max: maxVersions, Observed: agent.LatestVersion}
 		}
-		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec)
+		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec, "")
 		return err
 	})
 	return agent, version, err
 }
 
-func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec) (Agent, Version, error) {
+// addVersion inserts the agent's next version; digest is empty for one made
+// through the API.
+func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec, digest string) (Agent, Version, error) {
 	next, err := s.q.BumpAgentVersion(ctx, tx, sqlc.BumpAgentVersionParams{AgentID: agent.ID, AccountID: accountID})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("bump agent version: %w", err)
@@ -407,6 +423,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode capability policy: %w", err)
 		}
 	}
+	triggers := []byte("[]")
+	if len(spec.Triggers) > 0 {
+		if triggers, err = json.Marshal(spec.Triggers); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode triggers: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -417,7 +439,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
-		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy,
+		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, SpecDigest: optText(digest), Triggers: triggers,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -537,6 +559,9 @@ func (s *Store) DeleteAgent(ctx context.Context, accountID, name string) error {
 		if err != nil {
 			return err
 		}
+		if err := s.deletable(ctx, tx, accountID, agent); err != nil {
+			return err
+		}
 		live, err := s.q.CountLiveAgentRuns(ctx, tx, sqlc.CountLiveAgentRunsParams{AgentID: agent.ID, AccountID: accountID})
 		if err != nil {
 			return fmt.Errorf("count live runs: %w", err)
@@ -573,7 +598,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		}
 		number := a.Version
 		if number == 0 {
-			number = agent.LatestVersion
+			if number, err = s.defaultVersion(ctx, tx, agent, a.AccountID, a.DeploymentID); err != nil {
+				return err
+			}
 		}
 		version, err := s.version(ctx, tx, a.AccountID, agent.ID, number)
 		if err != nil {
@@ -886,7 +913,7 @@ func (s *Store) locked(ctx context.Context, accountID string, fn func(pgx.Tx) er
 
 func agentFrom(row sqlc.GetActiveAgentRow) Agent {
 	return Agent{ID: row.ID, Name: row.Name, Description: row.Description, LatestVersion: int(row.LatestVersion),
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}
+		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, AppID: row.AppID}
 }
 
 func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {

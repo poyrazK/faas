@@ -1639,6 +1639,9 @@ type Manifest struct {
 	// Realtime declares managed realtime endpoints by slug
 	// (ADR-20261019102657).
 	Realtime *RealtimeConfig `yaml:"realtime,omitempty"`
+	// Agents are the hosted agents released with this app
+	// (ADR-20261223120000).
+	Agents []AgentConfig `yaml:"agents,omitempty"`
 	// Labels are the app's key/value labels (ADR-20261031100025 §7). A deploy
 	// sets these keys and removes none: a key dropped from the manifest stays
 	// until `gregale app label unset` removes it. Labels are not secret.
@@ -2393,6 +2396,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		return err
 	}
 	if err := m.validateCaches(); err != nil {
+		return err
+	}
+	if err := m.validateAgents(plan); err != nil {
 		return err
 	}
 	if m.Protection != "" && m.Protection != api.AppProtectionStateOn && m.Protection != api.AppProtectionStateOff {
