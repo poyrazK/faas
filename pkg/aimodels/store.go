@@ -68,7 +68,9 @@ func (s *Store) Suppliers(ctx context.Context) ([]Supplier, error) {
 }
 
 // PutSupplier creates or replaces the supplier with the update's name. A new
-// origin needs a new key, so a stored key is never sent to another host.
+// origin needs a new key, so a stored key is never sent to another host. The
+// proposed row carries the stored key because Postgres checks its constraints
+// before it looks for a conflict.
 func (s *Store) PutSupplier(ctx context.Context, update SupplierUpdate) error {
 	if !update.Valid() {
 		return ErrInvalid
@@ -76,14 +78,15 @@ func (s *Store) PutSupplier(ctx context.Context, update SupplierUpdate) error {
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO ai_model_suppliers AS supplier
 		    (id, name, origin, authorization_sealed, resale_approval, daily_cost_limit_millicents, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		VALUES ($1, $2, $3, COALESCE($4::bytea, (SELECT stored.authorization_sealed FROM ai_model_suppliers stored WHERE stored.name = $2)),
+		        $5, $6, $7)
 		ON CONFLICT (name) DO UPDATE SET
 		    origin = EXCLUDED.origin,
-		    authorization_sealed = COALESCE(EXCLUDED.authorization_sealed, supplier.authorization_sealed),
+		    authorization_sealed = COALESCE($4::bytea, supplier.authorization_sealed),
 		    resale_approval = EXCLUDED.resale_approval,
 		    daily_cost_limit_millicents = EXCLUDED.daily_cost_limit_millicents,
 		    enabled = EXCLUDED.enabled, updated_at = now()
-		 WHERE supplier.origin = EXCLUDED.origin OR EXCLUDED.authorization_sealed IS NOT NULL
+		 WHERE supplier.origin = EXCLUDED.origin OR $4::bytea IS NOT NULL
 		    OR supplier.authorization_sealed IS NULL`,
 		uuid.New(), update.Name, update.Origin, update.SealedKey, update.ResaleApproval, update.DailyCostLimitMillicents, update.Enabled)
 	if err != nil {
@@ -333,7 +336,7 @@ func (s *Store) Connect(ctx context.Context, accountID string, maxIntegrations i
 		return "", storeError("connect Gregale models", err)
 	}
 	policy, ok := api.AIOutboundRequestPolicyForPlan(api.Plan(plan))
-	if !ok {
+	if !ok || api.Plan(plan) == api.PlanFree {
 		return "", ErrInvalid
 	}
 	var active int

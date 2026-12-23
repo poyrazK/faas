@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -53,5 +54,22 @@ func TestAIModelsModelAndGrant(t *testing.T) {
 	}
 	if len(*seen) != 3 {
 		t.Fatalf("a refused command sent a request: %+v", *seen)
+	}
+}
+
+func TestAIModelsListJSON(t *testing.T) {
+	seen := operatorAPIServer(t, api.AIModelCatalog{Suppliers: []api.AIModelSupplier{{Name: "host-a", KeyConfigured: true}}})
+	out, stderr, restore := captureOperatorIO()
+	defer restore()
+	jsonOutput = true
+	if code := run([]string{"ai-models", "list"}); code != 0 {
+		t.Fatalf("run = %d, stderr=%s", code, stderr.String())
+	}
+	if path := (*seen)[0].path; path != "/v1/admin/ai-models" {
+		t.Fatalf("path = %q", path)
+	}
+	var catalog api.AIModelCatalog
+	if err := json.Unmarshal(out.Bytes(), &catalog); err != nil || len(catalog.Suppliers) != 1 || !catalog.Suppliers[0].KeyConfigured {
+		t.Fatalf("json = %q, err = %v", out.String(), err)
 	}
 }
