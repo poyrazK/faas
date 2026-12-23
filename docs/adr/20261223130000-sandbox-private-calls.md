@@ -72,7 +72,9 @@ process -> 198.19.0.0/16 (guest-local) -> guest-init -> vsock 1045
   gives guest-init the session's names (`private_start`). It answers DNS for
   those, and for `*.sandbox.internal` in a group, with an address from
   198.19.0.0/16 (RFC 2544, never routed), one per name. Every other query goes
-  to the resolver the session already had. A peer's address says nothing
+  to the resolver the session already had; if none answers, an `.internal`
+  name does not exist, because musl retries any other failure until its
+  timeout. A peer's address says nothing
   about whether the peer exists; the platform decides at connect.
 - **Resolver file.** guest-init covers `/etc/resolv.conf` with a bind mount
   and leaves the file itself alone, so a disk that later boots without the
@@ -82,8 +84,10 @@ process -> 198.19.0.0/16 (guest-local) -> guest-init -> vsock 1045
   `private_start` comes only after them.
 - **Ports.** The range is local to the guest. A `sk_lookup` BPF program sends
   a connection to any port in it to guest-init's one socket, which reads the
-  name and port from the address dialled. This needs no iptables, so it works
-  in customer images and from Docker containers.
+  name and port from the address dialled. The socket is plain TCP: a sockmap
+  refuses Go's default MPTCP listener. This needs no iptables, so it works in
+  customer images and from Docker containers. `TestMetalSandboxPrivateCalls`
+  covers both, and pause and resume, on guest kernels 6.18.69 and 6.1.155.
 - **Identity.** vmmd writes the session id, account, instance and its own node
   from the VM's lease ahead of the guest's bytes. The guest sends only a name and a port.
 - **Socket.** gatewayd-internal accepts only root (vmmd) on the socket, by
