@@ -1,7 +1,6 @@
 # Reuse a prepared sandbox and share data between sessions
 
-Two features save setup time and move data between sandbox sessions
-(ADR-20261209094558):
+Two features save setup time and move data between sandbox sessions:
 
 - **A checkpoint** saves a running session once: its memory, its root
   filesystem and its `/workspace`. Any number of sessions then start from it,
