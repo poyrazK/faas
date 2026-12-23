@@ -77,7 +77,8 @@ func sandboxSyncTrashRoot() (string, error) {
 
 // keepSandboxSyncReplaced answers an Apply Preserve hook that keeps the
 // local files of localDir it is about to replace. The sync stops, with
-// nothing changed, when they cannot be kept. id receives the run's ID.
+// nothing changed, when they cannot be kept. id receives the run's ID; a
+// second call adds its files to that run.
 func keepSandboxSyncReplaced(root *os.Root, localDir, sandboxID string, id *string) func([]wsync.Replaced) error {
 	return func(files []wsync.Replaced) error {
 		if len(files) == 0 {
@@ -90,10 +91,21 @@ func keepSandboxSyncReplaced(root *os.Root, localDir, sandboxID string, id *stri
 		now := sandboxSyncTrashNow().UTC()
 		run := sandboxSyncTrashRun{Version: 1, ID: now.Format("20060102-150405") + "-" + uuid.NewString()[:8], At: now,
 			SandboxID: sandboxID, Local: localDir}
+		if *id != "" {
+			if run, err = readSandboxSyncTrashRun(trash, *id); err != nil {
+				return fmt.Errorf("keep the files this sync replaces: %w", err)
+			}
+		}
 		run.dir = filepath.Join(trash, run.ID)
+		// A failure leaves an earlier call's files as they were kept.
+		undo := func() {
+			if *id == "" {
+				_ = os.RemoveAll(run.dir)
+			}
+		}
 		for _, f := range files {
 			if err := keepSandboxSyncFile(root, localDir, run.dir, f.Entry); err != nil {
-				_ = os.RemoveAll(run.dir)
+				undo()
 				return fmt.Errorf("keep a copy of %s before replacing it: %w", f.Path, err)
 			}
 			run.Files = append(run.Files, sandboxSyncTrashFile{Entry: f.Entry, Now: f.Now})
@@ -104,7 +116,7 @@ func keepSandboxSyncReplaced(root *os.Root, localDir, sandboxID string, id *stri
 			err = os.WriteFile(filepath.Join(run.dir, sandboxSyncTrashManifest), data, 0o600)
 		}
 		if err != nil {
-			_ = os.RemoveAll(run.dir)
+			undo()
 			return fmt.Errorf("keep the files this sync replaces: %w", err)
 		}
 		*id = run.ID
@@ -143,6 +155,24 @@ func keepSandboxSyncFile(root *os.Root, localDir, runDir string, e wsync.Entry) 
 	return errors.Join(err, out.Close())
 }
 
+func readSandboxSyncTrashRun(trash, id string) (sandboxSyncTrashRun, error) {
+	run := sandboxSyncTrashRun{}
+	dir := filepath.Join(trash, id)
+	//nolint:forbidigo // the CLI's own state file under the user cache directory
+	data, err := os.ReadFile(filepath.Join(dir, sandboxSyncTrashManifest))
+	if err != nil {
+		return run, err
+	}
+	if err := json.Unmarshal(data, &run); err != nil {
+		return run, err
+	}
+	if run.Version != 1 || run.ID != id {
+		return run, fmt.Errorf("%s is not a kept sync", id)
+	}
+	run.dir = dir
+	return run, nil
+}
+
 // sandboxSyncTrashRuns lists the kept runs, newest first.
 func sandboxSyncTrashRuns(trash string) ([]sandboxSyncTrashRun, error) {
 	entries, err := os.ReadDir(trash)
@@ -154,14 +184,10 @@ func sandboxSyncTrashRuns(trash string) ([]sandboxSyncTrashRun, error) {
 	}
 	var runs []sandboxSyncTrashRun
 	for _, e := range entries {
-		dir := filepath.Join(trash, e.Name())
-		//nolint:forbidigo // the CLI's own state file under the user cache directory
-		data, err := os.ReadFile(filepath.Join(dir, sandboxSyncTrashManifest))
-		var run sandboxSyncTrashRun
-		if err != nil || json.Unmarshal(data, &run) != nil || run.Version != 1 || run.ID != e.Name() {
+		run, err := readSandboxSyncTrashRun(trash, e.Name())
+		if err != nil {
 			continue
 		}
-		run.dir = dir
 		runs = append(runs, run)
 	}
 	sort.Slice(runs, func(i, j int) bool { return runs[i].At.After(runs[j].At) })

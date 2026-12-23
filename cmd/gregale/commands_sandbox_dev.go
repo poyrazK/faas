@@ -142,7 +142,7 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 		o.create.Network = &api.SandboxNetwork{Mode: *network}
 	}
 	o.create.LifetimeS = int((*lifetime + time.Second - 1) / time.Second)
-	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, Resume: true, Brief: true}
+	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, Resume: true, Brief: true, Merge: true}
 	return o, nil
 }
 

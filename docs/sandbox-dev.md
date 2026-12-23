@@ -60,8 +60,11 @@ The first command prints the ID to use in the second. A session you pass with
 
 ## When both sides change a file
 
-Changes to different files merge on their own. When the same file changed on
-both sides, the sync stops for you to decide and overwrites neither version.
+Changes to different files need nothing from you. When a text file under
+256 KiB was edited on both sides, the edits are merged if they are on
+different lines and not next to each other. Your version from before the merge
+is kept, as below. Anything else changed on both sides stops the sync for you
+to decide, and neither version is overwritten.
 Choose a rule up front with `--on-conflict local`, `remote` or `keep-both`.
 
 If the last sync cannot finish, because of a conflict or a lost connection,

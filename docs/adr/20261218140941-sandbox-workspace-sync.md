@@ -256,6 +256,29 @@ follows. It adds no API: every call is one the CLI already makes.
 - It does not restart the program on a change: development servers watch
   their own files, which the sync writes.
 
+### Merging edits (amendment 5, owner 2026-12-23)
+
+A two-way CLI sync merges a file both sides edited, by lines against the
+version both agreed on (`pkg/textmerge`, a Myers diff and a three-way walk),
+when all three versions are UTF-8 text under `ChunkThreshold` and the edits
+neither overlap nor touch. A `.json` file that was valid in every version and
+is not after the merge stays a conflict. `--merge=false` turns it off, and
+`--on-conflict local|remote` names a winner, so nothing is merged then.
+
+- **Contents of the base.** After each sync the CLI keeps the base's text
+  files under `<user cache>/gregale/sync/<pair>.bases/<sha256>`, up to
+  256 MiB for a pair, removed 14 days after its last sync. Without the
+  contents (a base an SDK saved, a file past the limit) a file edited on both
+  sides is a conflict, as before.
+- **Order.** The merge is computed before anything changes; if other
+  conflicts remain, nothing is written. Then pulls, the merged files (written
+  here through the apply engine, the local version going to the trash), and
+  the push, which sends them in place of the sandbox's version. The plan
+  after a merge is an ordinary one: the base moves to the sandbox's version
+  and the merged file is a local edit of it. A failed push leaves the merged
+  file here, and the next sync merges it again to the same text.
+- The MCP tool runs the CLI, so it merges too. The SDKs do not.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
