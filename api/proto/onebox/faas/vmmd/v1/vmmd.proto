@@ -4148,6 +4148,10 @@ message CaptureSandboxSnapshotRequest {
   // waits for, stops it and deletes its profile) before the capture, so
   // nothing that runs is in the snapshot (ADR-20261116182615 §2).
   bool browser = 13;
+  // docker captures the Docker shape: vmmd reads the Docker Engine's
+  // binaries into the guest's page cache before the capture and starts none
+  // of them (ADR-20261207161113 §13).
+  bool docker = 14;
 }
 
 // RunSandboxFreeze asks vmmd to freeze the idle VM in place (ADR-1151),
