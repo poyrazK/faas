@@ -22,6 +22,18 @@ type DeployedAgent struct {
 	Spec        VersionSpec
 }
 
+// DeployTarget is the deployment that declares agents: the app that manages
+// them, and the scope its buckets are looked up in.
+type DeployTarget struct {
+	AccountID, AppID, Scope string
+	// Preview is a pull request preview of AppID: it adds versions, and
+	// leaves the description of an agent that exists as it is.
+	Preview bool
+}
+
+// ReferenceBucket is the ReferenceError kind of a delivery bucket.
+const ReferenceBucket = "bucket"
+
 // ErrNotReleased is a run of a managed agent whose app has no release that
 // includes the agent.
 var ErrNotReleased = errors.New("agents: the agent is not released")
@@ -56,25 +68,25 @@ func (e *ReferenceError) Error() string {
 }
 
 // ResolveDeployment returns the version of every declared agent, by name,
-// for the deployment of appID that declares them. An agent whose content is
+// for the deployment that declares them. An agent whose content is
 // unchanged keeps its version. A version made here runs nowhere until a
 // deployment that pins it is released, so a deploy that fails later leaves
 // nothing to undo.
-func (s *Store) ResolveDeployment(ctx context.Context, accountID, appID, scope string, declared []DeployedAgent, maxAgents int) (map[string]int, error) {
+func (s *Store) ResolveDeployment(ctx context.Context, t DeployTarget, declared []DeployedAgent, maxAgents int) (map[string]int, error) {
 	pins := make(map[string]int, len(declared))
 	if len(declared) == 0 {
 		return pins, nil
 	}
-	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
+	err := s.locked(ctx, t.AccountID, func(tx pgx.Tx) error {
 		for _, d := range declared {
-			agent, err := s.deployedAgent(ctx, tx, accountID, appID, d, maxAgents)
+			agent, err := s.deployedAgent(ctx, tx, t, d, maxAgents)
 			if err != nil {
 				return err
 			}
-			if err := s.resolveNames(ctx, tx, accountID, appID, scope, &d); err != nil {
+			if err := s.resolveNames(ctx, tx, t, &d); err != nil {
 				return err
 			}
-			if pins[d.Name], err = s.deployedVersion(ctx, tx, accountID, agent, d.Spec); err != nil {
+			if pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec); err != nil {
 				return err
 			}
 		}
@@ -88,7 +100,8 @@ func (s *Store) ResolveDeployment(ctx context.Context, accountID, appID, scope s
 
 // deployedAgent returns the declared agent, creating it when the account has
 // none of that name. An agent whose app was deleted passes to this app.
-func (s *Store) deployedAgent(ctx context.Context, tx pgx.Tx, accountID, appID string, d DeployedAgent, maxAgents int) (Agent, error) {
+func (s *Store) deployedAgent(ctx context.Context, tx pgx.Tx, t DeployTarget, d DeployedAgent, maxAgents int) (Agent, error) {
+	accountID, appID := t.AccountID, t.AppID
 	agent, err := s.activeAgent(ctx, tx, accountID, d.Name)
 	if errors.Is(err, ErrNotFound) {
 		n, err := s.q.CountActiveAgents(ctx, tx, accountID)
@@ -119,7 +132,7 @@ func (s *Store) deployedAgent(ctx context.Context, tx pgx.Tx, accountID, appID s
 			return Agent{}, &ManagedError{Agent: d.Name, App: slug}
 		}
 	}
-	if agent.AppID != appID || agent.Description != d.Description {
+	if agent.AppID != appID || !t.Preview && agent.Description != d.Description {
 		if _, err := s.q.ClaimAgentForApp(ctx, tx, sqlc.ClaimAgentForAppParams{AppID: appID, Description: d.Description,
 			AgentID: agent.ID, AccountID: accountID}); err != nil {
 			return Agent{}, fmt.Errorf("claim deployed agent: %w", err)
@@ -160,11 +173,11 @@ func (v VersionSpec) digest() (string, error) {
 
 // resolveNames replaces the integration and bucket names of a declared agent
 // with their IDs. Buckets are the deploying app's, in its scope.
-func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, accountID, appID, scope string, d *DeployedAgent) error {
+func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
 	integrations := make(map[string]string, len(d.Spec.Integrations))
 	for _, provider := range sortedKeys(d.Spec.Integrations) {
 		name := d.Spec.Integrations[provider]
-		ids, err := s.q.AgentModelIntegrationsNamed(ctx, tx, sqlc.AgentModelIntegrationsNamedParams{AccountID: accountID, Name: name, AiProvider: provider})
+		ids, err := s.q.AgentModelIntegrationsNamed(ctx, tx, sqlc.AgentModelIntegrationsNamedParams{AccountID: t.AccountID, Name: name, AiProvider: provider})
 		if err != nil {
 			return fmt.Errorf("find model integration: %w", err)
 		}
@@ -179,9 +192,9 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, accountID, appID, s
 		if deliveries[i].Type != api.AgentDeliveryBucket {
 			continue
 		}
-		id, err := s.q.AgentBucketNamed(ctx, tx, sqlc.AgentBucketNamedParams{AccountID: accountID, AppID: appID, Scope: scope, Name: deliveries[i].Bucket})
+		id, err := s.q.AgentBucketNamed(ctx, tx, sqlc.AgentBucketNamedParams{AccountID: t.AccountID, AppID: t.AppID, Scope: t.Scope, Name: deliveries[i].Bucket})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return &ReferenceError{Agent: d.Name, Kind: "bucket", Name: deliveries[i].Bucket}
+			return &ReferenceError{Agent: d.Name, Kind: ReferenceBucket, Name: deliveries[i].Bucket}
 		}
 		if err != nil {
 			return fmt.Errorf("find delivery bucket: %w", err)

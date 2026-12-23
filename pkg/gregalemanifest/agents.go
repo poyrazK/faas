@@ -3,10 +3,7 @@ package gregalemanifest
 import (
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"math/big"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -76,6 +73,9 @@ func (m *Manifest) validateAgents(plan api.Plan) error {
 	if len(m.Agents) == 0 {
 		return nil
 	}
+	if m.Function != nil || len(m.Functions) > 0 {
+		return errors.New("agents: a function's manifest cannot declare agents; declare them with an app")
+	}
 	if limit := api.AgentsPerManifest[plan.PlanIndex()]; len(m.Agents) > limit {
 		return fmt.Errorf("agents: %d agents exceed the %s plan's limit of %d", len(m.Agents), plan, limit)
 	}
@@ -125,7 +125,49 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if _, err := a.BudgetMillicents(); err != nil {
 		return err
 	}
-	return a.validateTools()
+	if err := a.validateTools(); err != nil {
+		return err
+	}
+	if err := a.validateModels(); err != nil {
+		return err
+	}
+	return a.validateDeliver()
+}
+
+func (a *AgentConfig) validateModels() error {
+	variables := a.Harness.Models
+	if len(variables) == 0 {
+		preset, _ := agentpresets.Lookup(a.Harness.Preset)
+		variables = preset.Models
+	}
+	for provider, name := range a.Models {
+		if _, ok := variables[provider]; !ok {
+			return fmt.Errorf("models.%s: the harness reads no base URL for %q (harness.models)", provider, provider)
+		}
+		if name == "" {
+			return fmt.Errorf("models.%s must name an AI integration", provider)
+		}
+	}
+	return nil
+}
+
+func (a *AgentConfig) validateDeliver() error {
+	seen := map[string]bool{}
+	for i, d := range a.Deliver {
+		bucket := d.Type == api.AgentDeliveryBucket
+		switch {
+		case !bucket && d.Type != api.AgentDeliveryGitHubComment && d.Type != api.AgentDeliveryEmail:
+			return fmt.Errorf("deliver[%d].type must be %s, %s or %s", i, api.AgentDeliveryGitHubComment, api.AgentDeliveryBucket, api.AgentDeliveryEmail)
+		case seen[d.Type]:
+			return fmt.Errorf("deliver[%d]: an agent declares each delivery type once", i)
+		case bucket && d.Bucket == "":
+			return fmt.Errorf("deliver[%d].bucket must name one of the app's buckets", i)
+		case bucket && d.Field != "" || !bucket && (d.Bucket != "" || d.Prefix != ""):
+			return fmt.Errorf("deliver[%d]: field is for a comment or an email, bucket and prefix for a bucket", i)
+		}
+		seen[d.Type] = true
+	}
+	return nil
 }
 
 func (a *AgentConfig) validateTools() error {
@@ -138,6 +180,14 @@ func (a *AgentConfig) validateTools() error {
 		default:
 			return fmt.Errorf("tools.%s must be %s, %s or %s", tool, api.AgentCapabilityAllow, api.AgentCapabilityApprove, api.AgentCapabilityDeny)
 		}
+	}
+	for _, tool := range a.Sensitive {
+		if mode := a.Tools[tool]; mode == "" || mode == api.AgentCapabilityDeny {
+			return fmt.Errorf("sensitive: %q is not a tool that tools allows", tool)
+		}
+	}
+	if a.ToolCalls < 0 {
+		return errors.New("tool_calls must be positive, or omitted for the plan's limit")
 	}
 	return nil
 }
@@ -223,23 +273,4 @@ func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, erro
 		a.PromptText = string(b)
 	}
 	return nil
-}
-
-// ReadAgentFile reads a file the agents section names from root, a project
-// directory opened with os.OpenRoot, so a link cannot leave the project.
-func ReadAgentFile(root *os.Root, file string, limit int) ([]byte, error) {
-	f, err := root.Open(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	if info, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !info.Mode().IsRegular() {
-		return nil, nil
-	}
-	return io.ReadAll(io.LimitReader(f, int64(limit)+1))
 }

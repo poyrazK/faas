@@ -45,6 +45,7 @@ func enqueueProjectImage(ctx context.Context, store Store, notif Notifier, p Enq
 		ReleaseCommand: append([]string(nil), p.ReleaseCommand...), ReleaseCommandShell: p.ReleaseCommandShell,
 		OverridePort: p.ImagePort, FullRootfsAllowAuto: p.FullRootfsAllowAuto,
 		Workflows:       append(json.RawMessage(nil), p.Workflows...),
+		AgentVersions:   p.AgentVersions,
 		InferredProfile: profile,
 	}
 	// Safe project candidates must not replace the serving artifact as each

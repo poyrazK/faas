@@ -244,12 +244,12 @@ type Admission struct {
 	// DeploymentID is the deployment a workflow run belongs to: without a
 	// Version, a managed agent runs the version that deployment pins.
 	DeploymentID string
-	TenantID  string // empty: the seller's own run
-	Trigger   string
-	DedupeKey string
-	Prompt    *string
-	Inputs    json.RawMessage
-	Checkout  *Checkout
+	TenantID     string // empty: the seller's own run
+	Trigger      string
+	DedupeKey    string
+	Prompt       *string
+	Inputs       json.RawMessage
+	Checkout     *Checkout
 	// Context is the agent context whose drives the run's VM gets.
 	Context *RunContext
 	GitHub  *GitHubTarget
