@@ -32,6 +32,20 @@ const (
 	agentRunDestroyTimeout = 10 * time.Second
 )
 
+// agentRunExchangeTimeout bounds one run's exchange. Restoring and saving a
+// workspace have their own time in the guest (ADR-20261223080000), so
+// neither can cost the run its result.
+func agentRunExchangeTimeout(req agentrunproto.Request) time.Duration {
+	d := time.Duration(req.TimeoutSec)*time.Second + agentRunExchangeSlack
+	if req.Restore != nil {
+		d += api.AgentRunWorkspaceRestoreSec * time.Second
+	}
+	if req.KeepWorkspace != nil {
+		d += api.AgentRunWorkspaceSaveSec * time.Second
+	}
+	return d
+}
+
 // AgentRunWakeRequest is the machine for one agent run (ADR-20261027090010 §6): the
 // agent-base drive0, the platform agent layer (drive1) that holds
 // /etc/faas/agent.json, and the size admission chose. Command, prompt and
@@ -225,7 +239,7 @@ func (m *Manager) agentRunExchange(ctx context.Context, instance string, inst *I
 	if !ok {
 		return agentrunproto.Result{}, ErrAgentRunNotConfigured
 	}
-	runCtx, stop := context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second+agentRunExchangeSlack)
+	runCtx, stop := context.WithTimeout(ctx, agentRunExchangeTimeout(req))
 	defer stop()
 	conn, err := dialer.DialAgentRun(runCtx, inst.Lease)
 	if err != nil {

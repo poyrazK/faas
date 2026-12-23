@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -129,5 +130,52 @@ func TestGetRunUsage(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil || run.Usage == nil || run.Usage.ModelSpendMillicents != 1200 ||
 		run.Usage.ModelCalls != 4 || run.Usage.ToolCalls != 7 || run.Usage.BootMS == nil || run.Usage.PeakMemoryMB != nil {
 		t.Fatalf("run %s %v", rec.Body, err)
+	}
+}
+
+func (f *fakeStore) RunEventContent(context.Context, string, string, int64) (agentstore.RunEventContent, error) {
+	return f.content, f.err
+}
+
+// adr: 20261222121500 amendment 1 — a version records content only when it
+// says so, and reports it.
+func TestCreateAgentRecordContentIsOptIn(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"name":"t","harness":{"preset":"codex"},"prompt_template":"p"}`:                        false,
+		`{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","record_content":false}`: false,
+		`{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","record_content":true}`:  true,
+	} {
+		store := &fakeStore{}
+		rec := serve(newHandler(store).CreateAgent, api.PlanPro, http.MethodPost, "/v1/agents", body, nil)
+		if rec.Code != http.StatusCreated || store.spec.RecordContent != want || strings.Contains(rec.Body.String(), `"record_content":true`) != want {
+			t.Errorf("%s: %d, stored %v, %s", body, rec.Code, store.spec.RecordContent, rec.Body)
+		}
+	}
+}
+
+func TestGetRunEventContent(t *testing.T) {
+	input, at := `{"url":"x"}`, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	store := &fakeStore{content: agentstore.RunEventContent{Type: api.AgentRunEventToolStarted, Input: &input, InputTruncated: true, RecordedAt: at}}
+	h := newHandler(store)
+	get := func(seq string) *httptest.ResponseRecorder {
+		return serve(h.GetRunEventContent, api.PlanPro, http.MethodGet, "/", "", map[string]string{"id": runID, "seq": seq})
+	}
+	rec := get("4")
+	var got api.AgentRunEventContent
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 || got.Seq != 4 || got.Type != "tool_started" || got.Input == nil ||
+		*got.Input != input || !got.InputTruncated || got.Output != nil || !got.ExpiresAt.Equal(at.AddDate(0, 0, api.AgentRunContentRetentionDays)) ||
+		rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("content %d %s %v", rec.Code, rec.Body, err)
+	}
+	for _, seq := range []string{"0", "-1", "x"} {
+		if rec := get(seq); rec.Code != 400 {
+			t.Errorf("seq %q answered %d", seq, rec.Code)
+		}
+	}
+	for err, code := range map[error]string{agentstore.ErrNoContent: api.CodeAgentRunContentNotFound, agentstore.ErrNotFound: api.CodeAgentRunNotFound} {
+		store.err = err
+		if rec := get("4"); rec.Code != 404 || problemCode(t, rec) != code {
+			t.Errorf("%v answered %d %s", err, rec.Code, rec.Body)
+		}
 	}
 }

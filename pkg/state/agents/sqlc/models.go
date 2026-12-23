@@ -829,12 +829,29 @@ type AgentRunContext struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type AgentRunContinuation struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	FromRunID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentRunEvent struct {
 	RunID     pgtype.UUID
 	Seq       int64
 	Type      string
 	Data      []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentRunEventContent struct {
+	RunID           pgtype.UUID
+	Seq             int64
+	Input           pgtype.Text
+	InputTruncated  bool
+	Output          pgtype.Text
+	OutputTruncated bool
+	CreatedAt       pgtype.Timestamptz
 }
 
 type AgentRunIssue struct {
@@ -875,12 +892,14 @@ type AgentRunSandboxTaskCall struct {
 }
 
 type AgentRunTimeline struct {
-	RunID      pgtype.UUID
-	AccountID  pgtype.UUID
-	LastSeq    int64
-	Dropped    int64
-	FinishedAt pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
+	RunID          pgtype.UUID
+	AccountID      pgtype.UUID
+	LastSeq        int64
+	Dropped        int64
+	FinishedAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	ContentBytes   int64
+	ContentDropped int64
 }
 
 type AgentRunUsage struct {
@@ -897,6 +916,19 @@ type AgentRunUsage struct {
 	PeakPrivateMb       int64
 	ColdBoot            bool
 	RecordedAt          pgtype.Timestamptz
+}
+
+type AgentRunWorkspace struct {
+	RunID      pgtype.UUID
+	AccountID  pgtype.UUID
+	Status     string
+	Reason     pgtype.Text
+	StorageKey pgtype.Text
+	Sha256     pgtype.Text
+	SizeBytes  pgtype.Int8
+	HasSession bool
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
 }
 
 type AgentSandboxSpend struct {
@@ -948,6 +980,8 @@ type AgentVersion struct {
 	Deliveries            []byte
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
+	RecordContent         bool
+	KeepWorkspace         bool
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte

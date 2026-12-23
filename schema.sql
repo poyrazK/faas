@@ -1821,6 +1821,39 @@ $$;
 
 
 --
+-- Name: append_agent_run_event_content(uuid, uuid, text, jsonb, bigint, text, boolean, text, boolean, bigint, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint, p_input text, p_input_truncated boolean, p_output text, p_output_truncated boolean, p_run_bytes bigint, p_day_bytes bigint) RETURNS bigint
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_seq  bigint;
+    v_used bigint;
+    v_size bigint := coalesce(octet_length(p_input), 0) + coalesce(octet_length(p_output), 0);
+BEGIN
+    v_seq := append_agent_run_event(p_run, p_account, p_type, p_data, p_max);
+    IF v_seq IS NULL OR v_size = 0 OR NOT EXISTS (
+        SELECT 1 FROM agent_runs r JOIN agent_versions v ON v.agent_id = r.agent_id AND v.version = r.agent_version
+         WHERE r.id = p_run AND r.account_id = p_account AND v.record_content) THEN
+        RETURN v_seq;
+    END IF;
+    SELECT content_bytes INTO v_used FROM agent_run_timelines WHERE run_id = p_run;
+    IF v_used + v_size > p_run_bytes OR (v_used = 0 AND p_day_bytes <= (
+        SELECT coalesce(sum(t.content_bytes), 0) FROM agent_run_timelines t
+         WHERE t.account_id = p_account AND t.created_at > now() - interval '1 day')) THEN
+        UPDATE agent_run_timelines SET content_dropped = content_dropped + 1 WHERE run_id = p_run;
+        RETURN v_seq;
+    END IF;
+    INSERT INTO agent_run_event_contents (run_id, seq, input, input_truncated, output, output_truncated)
+    VALUES (p_run, v_seq, p_input, coalesce(p_input_truncated, false), p_output, coalesce(p_output_truncated, false));
+    UPDATE agent_run_timelines SET content_bytes = content_bytes + v_size WHERE run_id = p_run;
+    RETURN v_seq;
+END;
+$$;
+
+
+--
 -- Name: append_initial_status_incident_update(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -42912,6 +42945,51 @@ COMMENT ON TABLE public.agent_run_contexts IS 'ADR-20261027090019 §3 the contex
 
 
 --
+-- Name: agent_run_continuations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_continuations (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    from_run_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_continuations_self_check CHECK ((run_id <> from_run_id))
+);
+
+
+--
+-- Name: TABLE agent_run_continuations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_continuations IS 'ADR-20261223080000: the finished run a run continues.';
+
+
+--
+-- Name: agent_run_event_contents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_event_contents (
+    run_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    input text,
+    input_truncated boolean DEFAULT false NOT NULL,
+    output text,
+    output_truncated boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT agent_run_event_contents_input_check CHECK ((octet_length(input) <= 32768)),
+    CONSTRAINT agent_run_event_contents_output_check CHECK ((octet_length(output) <= 32768)),
+    CONSTRAINT agent_run_event_contents_part_check CHECK (((input IS NOT NULL) OR (output IS NOT NULL)))
+);
+
+
+--
+-- Name: TABLE agent_run_event_contents; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_event_contents IS 'ADR-20261222121500 amendment 1: redacted content of a run''s events, only for versions with record_content.';
+
+
+--
 -- Name: agent_run_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43037,6 +43115,8 @@ CREATE TABLE public.agent_run_timelines (
     dropped bigint DEFAULT 0 NOT NULL,
     finished_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    content_bytes bigint DEFAULT 0 NOT NULL,
+    content_dropped bigint DEFAULT 0 NOT NULL,
     CONSTRAINT agent_run_timelines_dropped_check CHECK ((dropped >= 0)),
     CONSTRAINT agent_run_timelines_last_seq_check CHECK ((last_seq >= 0))
 );
@@ -43047,6 +43127,13 @@ CREATE TABLE public.agent_run_timelines (
 --
 
 COMMENT ON COLUMN public.agent_run_timelines.dropped IS 'ADR-20261222121500: events refused because the timeline was full.';
+
+
+--
+-- Name: COLUMN agent_run_timelines.content_dropped; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_timelines.content_dropped IS 'ADR-20261222121500 amendment 1: events kept without their content because the run or the account reached its content limit.';
 
 
 --
@@ -43084,6 +43171,38 @@ CREATE TABLE public.agent_run_usage (
 --
 
 COMMENT ON TABLE public.agent_run_usage IS 'ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd''s usage frame; not billed yet.';
+
+
+--
+-- Name: agent_run_workspaces; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_workspaces (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    status text NOT NULL,
+    reason text,
+    storage_key text,
+    sha256 text,
+    size_bytes bigint,
+    has_session boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_run_workspaces_kept_check CHECK (((status <> 'kept'::text) OR ((storage_key IS NOT NULL) AND (sha256 IS NOT NULL) AND (size_bytes IS NOT NULL)))),
+    CONSTRAINT agent_run_workspaces_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 64))),
+    CONSTRAINT agent_run_workspaces_refusal_check CHECK (((status = 'not_kept'::text) = (reason IS NOT NULL))),
+    CONSTRAINT agent_run_workspaces_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_run_workspaces_size_bytes_check CHECK ((size_bytes > 0)),
+    CONSTRAINT agent_run_workspaces_status_check CHECK ((status = ANY (ARRAY['saving'::text, 'kept'::text, 'not_kept'::text]))),
+    CONSTRAINT agent_run_workspaces_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512)))
+);
+
+
+--
+-- Name: TABLE agent_run_workspaces; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_workspaces IS 'ADR-20261223080000: the workspace a finished run left for a follow-up run, or why it left none.';
 
 
 --
@@ -43292,6 +43411,8 @@ CREATE TABLE public.agent_versions (
     deliveries jsonb DEFAULT '[]'::jsonb NOT NULL,
     pause_during_model_calls boolean DEFAULT true NOT NULL,
     capability_policy jsonb,
+    record_content boolean DEFAULT false NOT NULL,
+    keep_workspace boolean DEFAULT false NOT NULL,
     spec_digest text,
     triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -85866,6 +85987,22 @@ ALTER TABLE ONLY public.agent_run_contexts
 
 
 --
+-- Name: agent_run_continuations agent_run_continuations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_continuations
+    ADD CONSTRAINT agent_run_continuations_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_event_contents agent_run_event_contents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_event_contents
+    ADD CONSTRAINT agent_run_event_contents_pkey PRIMARY KEY (run_id, seq);
+
+
+--
 -- Name: agent_run_events agent_run_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -85935,6 +86072,14 @@ ALTER TABLE ONLY public.agent_run_timelines
 
 ALTER TABLE ONLY public.agent_run_usage
     ADD CONSTRAINT agent_run_usage_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_workspaces agent_run_workspaces_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_workspaces
+    ADD CONSTRAINT agent_run_workspaces_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -105685,6 +105830,20 @@ CREATE INDEX agent_run_contexts_version_idx ON public.agent_run_contexts USING b
 
 
 --
+-- Name: agent_run_continuations_from_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_continuations_from_idx ON public.agent_run_continuations USING btree (from_run_id);
+
+
+--
+-- Name: agent_run_event_contents_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_event_contents_created_idx ON public.agent_run_event_contents USING btree (created_at);
+
+
+--
 -- Name: agent_run_issues_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105734,6 +105893,13 @@ CREATE INDEX agent_run_sandbox_task_calls_account_idx ON public.agent_run_sandbo
 
 
 --
+-- Name: agent_run_timelines_account_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_timelines_account_created_idx ON public.agent_run_timelines USING btree (account_id, created_at);
+
+
+--
 -- Name: agent_run_timelines_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105752,6 +105918,20 @@ CREATE INDEX agent_run_timelines_finished_idx ON public.agent_run_timelines USIN
 --
 
 CREATE INDEX agent_run_usage_account_idx ON public.agent_run_usage USING btree (account_id, recorded_at DESC);
+
+
+--
+-- Name: agent_run_workspaces_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_workspaces_account_idx ON public.agent_run_workspaces USING btree (account_id, created_at) WHERE (status = 'kept'::text);
+
+
+--
+-- Name: agent_run_workspaces_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_workspaces_expires_idx ON public.agent_run_workspaces USING btree (expires_at);
 
 
 --
@@ -131877,6 +132057,22 @@ ALTER TABLE ONLY public.agent_run_contexts
 
 ALTER TABLE ONLY public.agent_run_contexts
     ADD CONSTRAINT agent_run_contexts_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.agent_context_versions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_continuations agent_run_continuations_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_continuations
+    ADD CONSTRAINT agent_run_continuations_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_event_contents agent_run_event_contents_event_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_event_contents
+    ADD CONSTRAINT agent_run_event_contents_event_fkey FOREIGN KEY (run_id, seq) REFERENCES public.agent_run_events(run_id, seq) ON DELETE CASCADE;
 
 
 --

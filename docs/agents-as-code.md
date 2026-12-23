@@ -4,7 +4,7 @@ Declare hosted agents in `gregale.yaml`, with each prompt in its own file. A
 new version of an agent is reviewed in a pull request, goes live with your
 app's production release, and goes back when you roll the release back.
 
-Gregale agents must be enabled for your account.
+Agents as code must be enabled for your account.
 
 ## Declare an agent
 

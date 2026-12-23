@@ -27,6 +27,7 @@ func TestAgentsAsCode(t *testing.T) {
 	t.Parallel()
 	j := &agentsAsCodeJourney{agentToolsJourney: agentToolsJourney{tg: tg, name: tg.slug("aac"), created: true}, dir: t.TempDir()}
 	j.available(t)
+	j.released(t, "agents-as-code")
 	t.Cleanup(func() { j.deleteAgent(t) }) // after the app, which owns it
 	j.app = tg.app(t, "agents-only")
 	s := newStory(t)

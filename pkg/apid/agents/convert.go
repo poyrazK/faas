@@ -2,6 +2,7 @@ package agents
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -32,7 +33,8 @@ func versionJSON(v agentstore.Version) api.AgentVersion {
 			Harness:        api.AgentHarness{Preset: h.Preset, Image: h.Image, Run: h.Run, Models: h.Models},
 			PromptTemplate: v.PromptTemplate, RAMMB: v.RAMMB, TimeoutSec: v.TimeoutSec,
 			Integrations: v.Integrations, AIBudgetMillicents: v.AIBudgetMillicents, Deliveries: deliveriesJSON(v.Deliveries),
-			PauseDuringModelCalls: &pause, CapabilityPolicy: policy,
+			PauseDuringModelCalls: &pause, CapabilityPolicy: policy, RecordContent: v.RecordContent,
+			KeepWorkspace: v.KeepWorkspace,
 		},
 		CreatedAt: v.CreatedAt,
 	}
@@ -77,5 +79,19 @@ func runJSON(r agentstore.Run) api.AgentRun {
 	if g := r.GitHub; g != nil {
 		out.GitHub = &api.AgentGitHubTarget{Repository: g.Repository, Number: g.Number, InstallationID: g.InstallationID}
 	}
+	out.ContinuedFrom, out.Workspace = r.ContinuedFrom, workspaceJSON(r.Workspace, time.Now())
 	return out
+}
+
+func workspaceJSON(w *agentstore.Workspace, now time.Time) *api.AgentRunWorkspace {
+	switch {
+	case w == nil:
+		return nil
+	case !w.Kept:
+		return &api.AgentRunWorkspace{Status: api.AgentRunWorkspaceNotKept, Reason: w.Reason}
+	case !now.Before(w.ExpiresAt):
+		return &api.AgentRunWorkspace{Status: api.AgentRunWorkspaceExpired}
+	}
+	expires := w.ExpiresAt
+	return &api.AgentRunWorkspace{Status: api.AgentRunWorkspaceKept, Bytes: w.Bytes, Session: w.Session, ExpiresAt: &expires}
 }

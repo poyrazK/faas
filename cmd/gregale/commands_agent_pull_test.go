@@ -92,11 +92,13 @@ func TestPullAgents(t *testing.T) {
 // A setting the file cannot express is refused by name and nothing is written.
 func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
-		"harness.build": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
-		"taint_mode":    func(a *api.Agent) { a.Version.CapabilityPolicy.TaintMode = "deny" },
-		"data":          func(a *api.Agent) { a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{} },
-		"int-9":         func(a *api.Agent) { a.Version.Integrations["openai"] = "int-9" },
-		"managed":       func(a *api.Agent) { a.AppID = "app-1" },
+		"harness.build":  func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
+		"record_content": func(a *api.Agent) { a.Version.RecordContent = true },
+		"keep_workspace": func(a *api.Agent) { a.Version.KeepWorkspace = true },
+		"taint_mode":     func(a *api.Agent) { a.Version.CapabilityPolicy.TaintMode = "deny" },
+		"data":           func(a *api.Agent) { a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{} },
+		"int-9":          func(a *api.Agent) { a.Version.Integrations["openai"] = "int-9" },
+		"managed":        func(a *api.Agent) { a.AppID = "app-1" },
 	} {
 		t.Run(want, func(t *testing.T) {
 			client, dir := pullFixture(t, change)

@@ -35,11 +35,11 @@ func TestLoadSourceRefManifestAgents(t *testing.T) {
 			"web/gregale.yaml": sourceAgentsYAML, "web/agents/triage.md": "Triage", "agents/triage.md": "wrong"}},
 		{name: "missing", files: map[string]string{"gregale.yaml": sourceAgentsYAML}, want: "not a file"},
 		{name: "a link", files: map[string]string{"gregale.yaml": sourceAgentsYAML}, link: true, want: "regular file"},
-		{name: "capability off", files: map[string]string{"gregale.yaml": sourceAgentsYAML, "agents/triage.md": "Triage"}, off: true, want: `unknown key "agents"`},
+		{name: "flag off", files: map[string]string{"gregale.yaml": sourceAgentsYAML, "agents/triage.md": "Triage"}, off: true, want: `unknown key "agents"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			archive := agentSourceArchive(t, tc.files, tc.link)
-			m, problem := loadSourceRefManifest(archive, state.App{Slug: "shop", Type: state.AppTypeApp, RootDir: tc.root}, api.PlanPro, !tc.off)
+			m, problem := loadSourceRefManifest(archive, state.App{Slug: "shop", Type: state.AppTypeApp, RootDir: tc.root}, api.PlanPro, manifestAgents{steps: true, declared: !tc.off})
 			if tc.want == "" {
 				if problem != nil || m.Agents[0].PromptText != "Triage" {
 					t.Fatalf("manifest %+v, problem %+v", m, problem)
@@ -102,7 +102,7 @@ func TestEnqueueBuildPinsAgents(t *testing.T) {
 			store := &bridgeStubStore{app: state.App{ID: "app-1", AccountID: "acct-1", Status: state.AppActive},
 				account: state.Account{ID: "acct-1", Plan: api.PlanPro}}
 			bridge := newBridge(t, store, &bridgeStubNotifier{})
-			bridge.agentSteps = func(state.Account) bool { return true }
+			bridge.agentsAsCode = func(state.Account) bool { return true }
 			bridge.deploymentAgents = func(_ context.Context, acct state.Account, app state.App, _ string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem) {
 				if acct.ID != "acct-1" || acct.Plan != api.PlanPro || app.ID != "app-1" || m.Agents[0].PromptText != "Triage" {
 					t.Errorf("pinned for account %+v, app %s", acct, app.ID)

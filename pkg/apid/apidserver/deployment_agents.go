@@ -14,12 +14,30 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // bridgeAgentPinner is server.deploymentAgents, as the GitHub bridge calls it.
 type bridgeAgentPinner func(ctx context.Context, acct state.Account, app state.App, scope string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem)
+
+// agentsAsCodeCapability is a sub-feature of the agents capability: agents may
+// be released to an account that cannot declare them yet.
+const agentsAsCodeCapability = "agents-as-code"
+
+// agentsAsCodeAllowed reports whether acct may declare agents in gregale.yaml.
+func (s *server) agentsAsCodeAllowed(acct state.Account) bool {
+	return s.capGate == nil || s.capGate.Enabled(agentsAsCodeCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+}
+
+func (s *server) manifestAgents(acct state.Account) manifestAgents {
+	return manifestAgents{steps: s.agentStepsAllowed(acct), declared: s.agentsAsCodeAllowed(acct)}
+}
+
+func (b *githubdBridge) manifestAgents(acct state.Account) manifestAgents {
+	return manifestAgents{steps: b.agentSteps != nil && b.agentSteps(acct), declared: b.agentsAsCode != nil && b.agentsAsCode(acct)}
+}
 
 // deploymentAgents returns the agent versions a deployment of m pins
 // (ADR-20261223120000 §2). A manifest that declares no agent pins none; a

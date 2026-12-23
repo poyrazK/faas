@@ -39,12 +39,16 @@ import (
 // YAML/JSON payload that doesn't pass the per-kind validator.
 const CodeAppManifestInvalid = "app_manifest_invalid"
 
+// manifestAgents is what a manifest may do with agents for one account:
+// workflow steps that run an agent, and agents it declares itself.
+type manifestAgents struct{ steps, declared bool }
+
 // validateManifest loads + validates a gregale.yaml blob from disk.
 // Returns *Manifest on success and *api.Problem on validation
 // failure so the handler can write the response directly.
 //
 //nolint:unused // reserved for the manifest scan-service reconciliation PR.
-func validateManifest(dir string, acctPlan api.Plan, agentSteps bool) (*gregalemanifest.Manifest, *api.Problem) {
+func validateManifest(dir string, acctPlan api.Plan, allowed manifestAgents) (*gregalemanifest.Manifest, *api.Problem) {
 	m, ok, err := gregalemanifest.Load(dir)
 	if err != nil {
 		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid,
@@ -56,7 +60,7 @@ func validateManifest(dir string, acctPlan api.Plan, agentSteps bool) (*gregalem
 		// this as "no work to do" rather than 4xx.
 		return nil, nil
 	}
-	if prob := validateManifestAgainstPlan(m, acctPlan, agentSteps); prob != nil {
+	if prob := validateManifestAgainstPlan(m, acctPlan, allowed); prob != nil {
 		return nil, prob
 	}
 	if err := m.ValidateForPlan(acctPlan); err != nil {
@@ -78,7 +82,7 @@ func validateManifest(dir string, acctPlan api.Plan, agentSteps bool) (*gregalem
 // fmt.Errorf. The wrapper maps the manifest error onto the
 // CodeAppManifestInvalid RFC 7807 code so the customer sees a
 // stable, machine-readable error code from the CLI or the dashboard.
-func validateManifestBytes(b []byte, acctPlan api.Plan, agentSteps bool) (*gregalemanifest.Manifest, *api.Problem) {
+func validateManifestBytes(b []byte, acctPlan api.Plan, allowed manifestAgents) (*gregalemanifest.Manifest, *api.Problem) {
 	m, err := gregalemanifest.ParseBytes(b)
 	if err != nil {
 		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid,
@@ -89,7 +93,7 @@ func validateManifestBytes(b []byte, acctPlan api.Plan, agentSteps bool) (*grega
 		// shipping a blank blob. Treat as absent, not error.
 		return nil, nil
 	}
-	if prob := validateManifestAgainstPlan(m, acctPlan, agentSteps); prob != nil {
+	if prob := validateManifestAgainstPlan(m, acctPlan, allowed); prob != nil {
 		return nil, prob
 	}
 	if err := m.ValidateForPlan(acctPlan); err != nil {
@@ -110,15 +114,15 @@ func validateManifestBytes(b []byte, acctPlan api.Plan, agentSteps bool) (*grega
 // When the per-kind trigger quotas land (PR-B in the trigger cluster),
 // this function will grow per-kind counts against TriggerLimitPerApp /
 // TriggerLimitPerAccount / TriggerBatchSizeMax.
-func validateManifestAgainstPlan(m *gregalemanifest.Manifest, acctPlan api.Plan, agentSteps bool) *api.Problem {
+func validateManifestAgainstPlan(m *gregalemanifest.Manifest, acctPlan api.Plan, allowed manifestAgents) *api.Problem {
 	if m == nil {
 		return nil
 	}
-	if (len(m.Agents) > 0 || m.AgentsOnly) && !agentSteps {
-		// The section stays unknown while the agents capability is off.
+	if (len(m.Agents) > 0 || m.AgentsOnly) && !allowed.declared {
+		// The section stays unknown until agents as code is released to the account.
 		return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", `unknown key "agents"`)
 	}
-	if prob := validateWorkflowDefinitionsAgainstPlan(m.Workflows, acctPlan, agentSteps); prob != nil {
+	if prob := validateWorkflowDefinitionsAgainstPlan(m.Workflows, acctPlan, allowed.steps); prob != nil {
 		return prob
 	}
 	if (len(m.Triggers) > 0 || len(m.EventTriggers) > 0) && !acctPlan.TriggersAllowed() {

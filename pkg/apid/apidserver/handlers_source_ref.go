@@ -324,7 +324,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 	}
-	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil || reviewedFirstGit != nil, s.agentStepsAllowed(acct))
+	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil || reviewedFirstGit != nil, s.manifestAgents(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
