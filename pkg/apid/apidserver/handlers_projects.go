@@ -228,6 +228,23 @@ func (s *server) projectStagesRemainProblem(r *http.Request, acct state.Account,
 	return nil
 }
 
+func (s *server) projectDeleteProblem(project state.Project, err error) *api.Problem {
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		return projectNotFound(project.Slug)
+	case errors.Is(err, state.ErrProjectCloneRecordsRetained):
+		s.log.Warn("apid: project delete blocked by environment clone records", "project_id", project.ID)
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Project deletion is blocked",
+			"a finished environment clone still holds records of the managed data it copied; contact support to remove them")
+	case errors.Is(err, state.ErrConflict):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Project deletion is blocked",
+			"project resources changed; inspect its environments and running clones before deleting")
+	default:
+		s.log.Error("apid: delete project", "project_id", project.ID, "err", err)
+		return api.ErrCapacity("could not delete project")
+	}
+}
+
 func (s *server) deleteProject(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	project, ok := s.loadProject(w, r, acct)
 	if !ok {
@@ -249,16 +266,7 @@ func (s *server) deleteProject(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	if err := checked.DeleteProjectIfNoStages(r.Context(), acct.ID, project.ID); err != nil {
-		if errors.Is(err, state.ErrNotFound) {
-			api.WriteProblem(w, projectNotFound(project.Slug))
-			return
-		}
-		if errors.Is(err, state.ErrConflict) {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Project deletion is blocked",
-				"project resources changed; inspect its environments and running clones before deleting"))
-			return
-		}
-		api.WriteProblem(w, api.ErrCapacity("could not delete project"))
+		api.WriteProblem(w, s.projectDeleteProblem(project, err))
 		return
 	}
 	s.audit.Emit(r.Context(), "project.deleted", &acct.ID, map[string]any{
