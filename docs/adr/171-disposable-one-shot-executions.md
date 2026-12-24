@@ -404,3 +404,48 @@ production never offered it.
 **Unchanged.** ADR-383's gates before production: native residency, latency
 and peak memory measurements, `make test-metal` and `make leakcheck`. The
 extensions stay preview.
+
+## Amendment 12 (2026-12-24): data templates restore with NumPy and pandas loaded
+
+A `python-data-v1` template was captured before any Python process existed, so
+every restored Run still spent about 1.7 s of CPU importing NumPy and pandas.
+
+**Decision.**
+
+1. A data guest starts its one interpreter and imports the profile before its
+   Run arrives. The interpreter then waits on a pipe and runs exactly one Run
+   through the unchanged wrapper. vmmd captures the template once the guest
+   reports `execution-warm`. No customer byte exists in the guest at that point.
+2. Before it reads any customer code, the interpreter reseeds what the imports
+   had seeded: `random`, NumPy's global generator and `tempfile`'s names
+   (invariant 5). `os.urandom`, `secrets`, `uuid4` and
+   `numpy.random.default_rng` read the kernel pool, which the resume hook
+   already reseeds.
+3. Warming is an optimisation. A cold boot does not wait for it to report
+   ready. A guest whose import fails reports `execution-import-failed` first
+   and starts a fresh interpreter for the Run; vmmd logs it. A guest that never reports `execution-warm` (a base staged by an older
+   release) is captured after 30 s without it.
+4. CPU spent before the Run arrived is not reported as the Run's.
+5. A warm interpreter leaves without tearing its libraries down. In a restored
+   guest each page of them is read back from the template when first touched,
+   and teardown touches all of them: 0.6 s of a 0.8 s Run. It still waits for
+   the program's threads, runs its exit handlers, writes out the
+   regular files left open, finalizes what the program's own module holds and
+   flushes its output. It does not run `__del__` on other objects that are
+   alive at the end, which Python does not promise either. A program that raises or calls `sys.exit` exits as
+   usual.
+
+On the AWS test host a small Run restored from a template now takes 0.2–0.4 s
+instead of 1.9–2.7 s
+([evidence](../ops/evidence/20261224-run-data-warm-template/README.md)).
+
+**Accepted sharing.** Runs restored from one template also share what Python
+fixes at start: the string-hash secret, the address layout and the stack
+canary. A customer who learns them from their own Run knows them for other
+Runs of that template. They protect a process against its own input, not one
+customer from another; the VM boundary does that. Code that must resist
+hash-flooding from untrusted input should not rely on this profile's secret.
+
+**Unchanged.** The plain runtimes import nothing and are captured as before.
+The profile stays off by default, and ADR-383's gates before production still
+apply.

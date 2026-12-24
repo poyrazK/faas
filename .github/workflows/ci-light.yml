@@ -869,6 +869,18 @@ jobs:
             python3 scripts/sandbox_sdk_pack.py check
           fi
           [[ "$ran" == 1 ]] || echo "no sandbox SDK changed"
+      # The run_code tool through the real Claude, OpenAI and Vercel AI SDKs,
+      # against a local fake server: no key and no billed call.
+      - name: run_code agent tool examples
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^(examples/run-code-tool/|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+            npm --prefix examples/run-code-tool ci --ignore-scripts --no-audit --no-fund
+            npm --prefix examples/run-code-tool test
+          else
+            echo "no change to examples/run-code-tool"
+          fi
       - name: generated Python PostgreSQL starter TLS recovery
         if: matrix.shard == 1
         env:
