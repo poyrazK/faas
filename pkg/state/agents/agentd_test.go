@@ -198,6 +198,20 @@ func TestRequeuedRunLetsOtherAccountsPass(t *testing.T) {
 	}
 }
 
+// A run asked to cancel while it waits in the queue, as when its issue is
+// erased, is claimed at once: the claim is what ends it.
+func TestCancelRequestedRunSkipsTheRetryWait(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	run := admit(t, s, agents.Admission{}).ID
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET cancel_requested_at=now(), updated_at=now()+interval '1 second' WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || !found || claim.RunID != run || !claim.CancelRequested {
+		t.Fatalf("claim %+v %v %v, want the run asked to cancel", claim, found, err)
+	}
+}
+
 // retryNow ends the wait of every run that went back to the queue.
 func retryNow(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()

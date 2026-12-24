@@ -396,26 +396,29 @@ UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), u
 -- longest wait. One row per account, so one account's backlog neither fills
 -- the claim window nor takes a slot before an account with fewer runs.
 -- An account's runs keep their order. When its oldest run went back to the
--- queue (updated_at moves only then while a run is queued), the account
--- waits retry_delay_seconds, so a run no node can place does not take every
--- turn. The list locks nothing: ClaimRun takes the account's lock and reads
--- its oldest run again with ReadClaimableAgentRunHead.
+-- queue (which moves updated_at), the account waits retry_delay_seconds, so
+-- a run no node can place does not take every turn. A queued run asked to
+-- cancel, as when its issue is erased, does not wait: claiming it ends it.
+-- The list locks nothing: ClaimRun takes the account's lock and reads its
+-- oldest run again with ReadClaimableAgentRunHead.
 WITH heads AS (
- SELECT DISTINCT ON (r.account_id) r.id, r.account_id, r.queued_at, r.updated_at FROM agent_runs r
+ SELECT DISTINCT ON (r.account_id) r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
   WHERE r.state='queued' ORDER BY r.account_id, r.queued_at, r.id
 )
 SELECT h.account_id::text AS account_id FROM heads h
  CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
   WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
- WHERE h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision)
+ WHERE h.updated_at <= h.queued_at OR h.cancel_requested_at IS NOT NULL
+  OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision)
  ORDER BY live.started, h.queued_at, h.id LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ReadClaimableAgentRunHead :one
 -- The account's oldest queued run, unless it waits for its next try. Read
 -- under the account's lock, so it sees every claim committed before it.
-SELECT h.id::text AS id FROM (SELECT r.id, r.queued_at, r.updated_at FROM agent_runs r
+SELECT h.id::text AS id FROM (SELECT r.id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
   WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state='queued' ORDER BY r.queued_at, r.id LIMIT 1) h
- WHERE h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision);
+ WHERE h.updated_at <= h.queued_at OR h.cancel_requested_at IS NOT NULL
+  OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision);
 
 -- name: AgentRunQueueStats :one
 -- Every account's queued runs and how long the oldest has waited, for
