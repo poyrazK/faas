@@ -27533,7 +27533,7 @@ SET state=$1::text, progress=$2::jsonb,
   error_code=NULLIF($7::text, ''), error_message=NULLIF($8::text, ''),
   started_at=CASE WHEN $1::text <> 'queued' THEN coalesce(started_at, now()) ELSE started_at END,
   finished_at=CASE WHEN $1::text IN ('succeeded','failed') THEN coalesce(finished_at, now()) ELSE NULL END,
-  next_at=now() + make_interval(secs => $9::int),
+  next_at=now() + make_interval(secs => $9::float8),
   lease_token=CASE WHEN $10::boolean THEN NULL ELSE lease_token END,
   lease_until=CASE WHEN $10::boolean THEN NULL ELSE lease_until END, updated_at=now()
 WHERE id=$11::text::uuid AND lease_token=$12::text AND lease_until > now()
@@ -27548,7 +27548,7 @@ type SaveSandboxToolCallParams struct {
 	StderrTail   string
 	ErrorCode    string
 	ErrorMessage string
-	DelaySeconds int32
+	DelaySeconds float64
 	Release      bool
 	CallID       string
 	Token        string

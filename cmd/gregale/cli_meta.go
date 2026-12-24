@@ -6213,7 +6213,7 @@ var cliCommands = []cliCommand{
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
-				{Name: "static-egress", Short: "leave from a published IPv4 address you can allowlist (see sandbox egress address list); uses web unless --network says registries", Value: "KIND",
+				{Name: "static-egress", Short: "leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries", Value: "KIND",
 					ClosedSet: []string{api.SandboxStaticEgressSharedMode}},
 				{Name: "browser", Short: "boot the sandbox browser in the session", Bool: true},
 				{Name: "record", Short: "record the browser session", Bool: true},
@@ -6812,7 +6812,7 @@ var cliCommands = []cliCommand{
 		Short:   "List the fixed addresses static egress sandbox sessions leave from",
 		Subcommands: []cliSub{
 			{Name: subList, Short: "List the addresses to put in an allowlist",
-				Notes:    []string{"A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them. The list covers IPv4 only: a session may reach a host that has an IPv6 address over IPv6, so connect to it over IPv4. Other customers' sandboxes leave from them too: keep your own authentication in place."},
+				Notes:    []string{"A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers' sandboxes leave from them too: keep your own authentication in place."},
 				Examples: []string{"gregale sandbox egress address list", "gregale sandbox egress address list --json"}},
 		},
 	},

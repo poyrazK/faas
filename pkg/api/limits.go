@@ -14483,6 +14483,11 @@ const (
 	// A tenant has TenantConnectionStartTTLSec to open a connection link and
 	// finish signing in with it.
 	TenantConnectionStartTTLSec = 600
+	// TenantConnectionPageMissesPerMinute bounds the well-formed links, and
+	// apart from them the provider answers, one address may send that match
+	// no sign-in. An office shares an address, so it is well above what
+	// people reach by reloading a used link.
+	TenantConnectionPageMissesPerMinute = 60
 	// TenantConnectionReturnWaitSec is how long the browser waits for
 	// outboundd's exchange before it goes back to the seller.
 	TenantConnectionReturnWaitSec = 8

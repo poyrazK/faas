@@ -17,14 +17,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gregale-dev/gregale-go/internal/wsync"
 )
@@ -272,6 +276,28 @@ type fakeSandbox struct {
 	mu         sync.Mutex
 	calls      []string
 	beforeSync func()
+	// store is the guest's chunk store; stored counts the bytes sent to it.
+	store  map[string][]byte
+	stored int
+	// fail holds calls to refuse with a 503, one entry per call.
+	fail []string
+	// noChunks is a sandbox from before chunks.
+	noChunks bool
+}
+
+// index stores the chunks of a workspace file, as the guest finds them there.
+func (f *fakeSandbox) index(root *os.Root, name string) {
+	file, err := root.Open(name)
+	if err != nil {
+		return
+	}
+	defer func() { _ = file.Close() }()
+	if err := wsync.Chunks(file, func(ref wsync.ChunkRef, data []byte) error {
+		f.store[ref.Hash] = bytes.Clone(data)
+		return nil
+	}); err != nil {
+		f.t.Errorf("chunk %s: %v", name, err)
+	}
 }
 
 func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -296,7 +322,19 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sub := strings.TrimPrefix(r.URL.Path, prefix)
 	f.mu.Lock()
 	f.calls = append(f.calls, r.Method+" "+sub)
+	failed := slices.Index(f.fail, sub)
+	if failed >= 0 {
+		f.fail = slices.Delete(f.fail, failed, failed+1)
+	}
 	f.mu.Unlock()
+	if f.noChunks && strings.HasPrefix(sub, "/files:chunks-") {
+		writeJSON(501, map[string]string{"code": "sandbox_unsupported"})
+		return
+	}
+	if failed >= 0 {
+		writeJSON(503, map[string]string{})
+		return
+	}
 	root, err := os.OpenRoot(f.workspace)
 	if err != nil {
 		writeJSON(500, map[string]string{"detail": err.Error()})
@@ -337,8 +375,49 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, p)
 			}
 		}
-		if err := wsync.WriteFetchStream(w, root, r.URL.Query().Get("path"), paths, wsync.FetchOptions{MaxBytes: 1 << 30}); err != nil {
+		fetchOpts := wsync.FetchOptions{MaxBytes: 1 << 30}
+		if r.URL.Query().Get("chunked") == "true" {
+			fetchOpts.Index = wsync.NewChunkIndex(chunkIndexEntries)
+		}
+		if err := wsync.WriteFetchStream(w, root, r.URL.Query().Get("path"), paths, fetchOpts); err != nil {
 			f.t.Errorf("fetch: %v", err)
+		}
+	case "/files:chunks-missing":
+		var req struct {
+			Hashes  []string `json:"hashes"`
+			Sources []string `json:"sources"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		for _, p := range req.Sources {
+			f.index(root, path.Join(r.URL.Query().Get("path"), p))
+		}
+		missing := []string{}
+		for _, h := range req.Hashes {
+			if _, ok := f.store[h]; !ok {
+				missing = append(missing, h)
+			}
+		}
+		writeJSON(200, map[string]any{"missing": missing})
+	case "/files:chunks-put":
+		if _, err := wsync.ReadChunks(r.Body, maxChunksPerCall, func(h string, data []byte) error {
+			f.store[h] = data
+			f.stored += len(data)
+			return nil
+		}); err != nil {
+			writeJSON(400, map[string]string{"detail": err.Error()})
+			return
+		}
+		writeJSON(200, map[string]any{})
+	case "/files:chunks-get":
+		body, _ := io.ReadAll(r.Body)
+		_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				f.index(root, p)
+			}
+			return nil
+		})
+		if err := wsync.WriteChunks(w, strings.Fields(string(body)), f.chunk); err != nil {
+			f.t.Errorf("chunks-get: %v", err)
 		}
 	case "/files:sync":
 		if f.beforeSync != nil {
@@ -355,7 +434,12 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer func() { _ = sub.Close() }()
-		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true})
+		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true, Chunks: f.chunk})
+		var applyErr *wsync.ApplyError
+		if errors.As(err, &applyErr) && applyErr.Code == wsync.ApplyCodeMissingChunk {
+			writeJSON(409, map[string]string{"code": "sandbox_sync_missing_chunks", "detail": err.Error()})
+			return
+		}
 		if err != nil {
 			writeJSON(400, map[string]string{"detail": err.Error()})
 			return
@@ -370,8 +454,13 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (f *fakeSandbox) chunk(h string) ([]byte, bool) {
+	data, ok := f.store[h]
+	return data, ok
+}
+
 func newFake(t *testing.T) (*fakeSandbox, *Client) {
-	f := &fakeSandbox{t: t, workspace: t.TempDir()}
+	f := &fakeSandbox{t: t, workspace: t.TempDir(), store: map[string][]byte{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return f, New(srv.URL, "key-1")
@@ -527,5 +616,70 @@ func TestSyncSubdirectoryAndBadOptions(t *testing.T) {
 	}
 	if _, err := New(c.BaseURL, "wrong").Sync(context.Background(), sandboxID, local, Options{StateDir: state}); err == nil {
 		t.Error("a refused API key must fail the sync")
+	}
+}
+
+func TestSyncSendsOnlyChangedChunks(t *testing.T) {
+	delay := retryDelay
+	retryDelay = func(int) time.Duration { return 0 }
+	defer func() { retryDelay = delay }()
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	opts := Options{StateDir: state}
+	var b strings.Builder
+	for i := range 65536 {
+		b.WriteString(sha(fmt.Sprint(i))[:32])
+	}
+	data := b.String()
+	edited := data[:1<<20] + "an edit" + data[1<<20:]
+
+	writeTree(t, local, map[string]string{"big.bin": data, "small.txt": "s"})
+	res, err := c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied || res.Pushed.Chunks == nil || res.Pushed.Chunks.Total < 10 || res.Pushed.Chunks.Reused != 0 {
+		t.Fatalf("first sync: %+v %+v %v", res, res.Pushed.Chunks, err)
+	}
+	if readFile(t, f.workspace, "big.bin") != data {
+		t.Fatal("the file did not arrive as sent")
+	}
+
+	// An edit goes up as the chunks around it, over a failed call and chunks
+	// the sandbox dropped before the apply.
+	f.store, f.stored = map[string][]byte{}, 0
+	f.fail = []string{"/files:chunks-put"}
+	f.beforeSync = func() { f.store, f.beforeSync = map[string][]byte{}, nil }
+	writeTree(t, local, map[string]string{"big.bin": edited})
+	res, err = c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied || res.Pushed.Chunks == nil || res.Pushed.Chunks.Transferred > 3 || res.Pushed.Chunks.Reused < 5 {
+		t.Fatalf("edit: %+v %+v %v", res, res.Pushed.Chunks, err)
+	}
+	if readFile(t, f.workspace, "big.bin") != edited || f.stored > 6*wsync.ChunkMax {
+		t.Fatalf("the edit did not arrive as sent, or %d bytes went up", f.stored)
+	}
+
+	// And down the same way; the chunk store is empty once they are used.
+	writeTree(t, f.workspace, map[string]string{"big.bin": data})
+	f.fail = []string{"/files:chunks-get"}
+	res, err = c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied || res.Pulled.Chunks == nil || res.Pulled.Chunks.Transferred > 3 || res.Pulled.Chunks.Reused < 5 {
+		t.Fatalf("pull: %+v %+v %v", res, res.Pulled.Chunks, err)
+	}
+	if readFile(t, local, "big.bin") != data || exists(state, "chunks") {
+		t.Fatal("the pulled file is not the sandbox's, or its chunks were left behind")
+	}
+}
+
+func TestSyncSendsWholeFilesToASandboxFromBeforeChunks(t *testing.T) {
+	f, c := newFake(t)
+	f.noChunks = true
+	local := t.TempDir()
+	data := strings.Repeat("0123456789abcdef", 32<<10)
+	writeTree(t, local, map[string]string{"big.txt": data})
+	res, err := c.Sync(context.Background(), sandboxID, local, Options{StateDir: t.TempDir()})
+	if err != nil || !res.Applied || res.Pushed.Chunks != nil || readFile(t, f.workspace, "big.txt") != data {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if n := len(slices.DeleteFunc(f.calls, func(s string) bool { return s != "POST /files:chunks-missing" })); n != 1 {
+		t.Errorf("asked %d times, want once: a refusal is not retried", n)
 	}
 }

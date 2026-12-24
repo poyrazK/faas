@@ -275,6 +275,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		handler.Capabilities = capabilities
 	}
+	if !cfg.AgentRunsEnabled || !agentConnectionsEnabled() {
+		startTenantEndings(ctx, pool, domainPath, fleetPath, log)
+	}
 	if cfg.WorkflowOutboundEnabled || os.Getenv("FAAS_WORKFLOW_OUTBOUND_ENABLED") == "1" {
 		authorizer, err := outbound.NewPostgresWorkflowAuthorizer(pool)
 		if err != nil {

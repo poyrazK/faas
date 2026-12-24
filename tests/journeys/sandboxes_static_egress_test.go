@@ -14,7 +14,8 @@ import (
 // the session leaves the internet from one of them.
 //
 // GREGALE_E2E_IP_ECHO_URL, default https://api.ipify.org, is a page that
-// answers the caller's address. The test skips where the pool is empty or
+// answers the caller's address, and GREGALE_E2E_IP6_ECHO_URL, default
+// https://api6.ipify.org, one reached over IPv6. The test skips where the pool is empty or
 // static egress is off.
 func TestSandboxStaticEgress(t *testing.T) {
 	tg := needs(t, tierFull, true)
@@ -26,9 +27,9 @@ func TestSandboxStaticEgress(t *testing.T) {
 	s.check("refused_without_a_network", j.staticEgressNeedsNetwork)
 }
 
-// staticEgressPool lists the shared addresses with the CLI and skips where
-// there are none.
-func (j *sandboxJourney) staticEgressPool(t *testing.T) []string {
+// staticEgressPool lists the shared IPv4 and IPv6 addresses with the CLI and
+// skips where there are none.
+func (j *sandboxJourney) staticEgressPool(t *testing.T) (pool, pool6 []string) {
 	t.Helper()
 	res := j.tg.run(t, time.Minute, "sandbox", "egress", "address", "list", "--json")
 	if res.exit != 0 {
@@ -37,21 +38,28 @@ func (j *sandboxJourney) staticEgressPool(t *testing.T) []string {
 		}
 		t.Fatalf("egress address list: exit %d: %s", res.exit, j.tg.redact(tail(string(res.stderr), 500)))
 	}
-	list, _ := object(t, res.stdout)["shared"].([]any)
-	var pool []string
-	for _, v := range list {
-		if ip, ok := v.(string); ok {
-			pool = append(pool, ip)
-		}
-	}
+	list := object(t, res.stdout)
+	pool, pool6 = stringList(list["shared"]), stringList(list["shared6"])
 	if len(pool) == 0 {
 		t.Skip("the shared egress pool has no address here")
 	}
-	return pool
+	return pool, pool6
+}
+
+// stringList is the strings of a decoded JSON array.
+func stringList(v any) []string {
+	list, _ := v.([]any)
+	var out []string
+	for _, e := range list {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (j *sandboxJourney) sharedStaticEgress(t *testing.T) {
-	pool := j.staticEgressPool(t)
+	pool, pool6 := j.staticEgressPool(t)
 	echo := os.Getenv("GREGALE_E2E_IP_ECHO_URL")
 	if echo == "" {
 		echo = "https://api.ipify.org"
@@ -71,9 +79,24 @@ func (j *sandboxJourney) sharedStaticEgress(t *testing.T) {
 	if n, _ := created["network"].(map[string]any); n["mode"] != "web" || n["static_egress"] != "shared" {
 		t.Errorf("session network = %v, want web with shared static egress", created["network"])
 	}
-	out := j.run(t, id, j.waitReady(t, id), "user", "curl -4 -sS --max-time 30 "+echo)
+	token := j.waitReady(t, id)
+	out := j.run(t, id, token, "user", "curl -4 -sS --max-time 30 "+echo)
 	if ip := strings.TrimSpace(out.Stdout); out.ExitCode != 0 || !slices.Contains(pool, ip) {
 		t.Errorf("the session left from %q (exit %d, %s); want one of %v", ip, out.ExitCode, tail(out.Stderr, 200), pool)
+	}
+	if len(pool6) == 0 {
+		t.Log("the list has no IPv6 addresses; IPv6 is not checked")
+		return
+	}
+	echo6 := os.Getenv("GREGALE_E2E_IP6_ECHO_URL")
+	if echo6 == "" {
+		echo6 = "https://api6.ipify.org"
+	}
+	out = j.run(t, id, token, "user", "curl -6 -sS --max-time 30 "+echo6)
+	if ip := strings.TrimSpace(out.Stdout); out.ExitCode != 0 {
+		t.Logf("the session has no IPv6 path to %s (exit %d, %s); IPv6 is not checked", echo6, out.ExitCode, tail(out.Stderr, 200))
+	} else if !slices.Contains(pool6, ip) {
+		t.Errorf("the session left over IPv6 from %q; want one of %v", ip, pool6)
 	}
 }
 

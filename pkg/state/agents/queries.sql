@@ -7277,7 +7277,7 @@ SET state=sqlc.arg(new_state)::text, progress=sqlc.arg(new_progress)::jsonb,
   error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
   started_at=CASE WHEN sqlc.arg(new_state)::text <> 'queued' THEN coalesce(started_at, now()) ELSE started_at END,
   finished_at=CASE WHEN sqlc.arg(new_state)::text IN ('succeeded','failed') THEN coalesce(finished_at, now()) ELSE NULL END,
-  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::int),
+  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::float8),
   lease_token=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_token END,
   lease_until=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END, updated_at=now()
 WHERE id=sqlc.arg(call_id)::text::uuid AND lease_token=sqlc.arg(token)::text AND lease_until > now();
