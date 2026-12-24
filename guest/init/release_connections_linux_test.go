@@ -106,7 +106,7 @@ func releaseInPrivateNetns() error {
 		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 		var timeout net.Error
 		if _, err := conn.Read(make([]byte, 1)); err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
-			return fmt.Errorf("off-guest %s still open after release: %v", end, err)
+			return fmt.Errorf("off-guest %s is still open after release", end)
 		}
 	}
 	_ = loClient.SetWriteDeadline(time.Now().Add(time.Second))
