@@ -141,7 +141,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 	now := f.now()
 	sb := agentstore.Sandbox{ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1), AccountID: a.AccountID, TenantID: a.TenantID,
 		Kind: a.Kind, Preset: a.Preset, RAMMB: a.RAMMB, NetworkMode: a.NetworkMode, State: agentstore.SandboxQueued,
-		IdleTimeoutSec: a.IdleTimeoutSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames,
 		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules}
@@ -195,7 +195,7 @@ func (f *fakeStore) Sandboxes(_ context.Context, accountID string, filter agents
 	return out, nil
 }
 
-func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id string, idle int, expires time.Time) (agentstore.Sandbox, error) {
+func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id string, idle, lifetime int, expires time.Time) (agentstore.Sandbox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i, err := f.find(accountID, id)
@@ -206,6 +206,9 @@ func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id strin
 		return f.sessions[i], agentstore.ErrFinished
 	}
 	f.sessions[i].IdleTimeoutSec, f.sessions[i].ExpiresAt = idle, expires
+	if lifetime != 0 && f.sessions[i].LifetimeSec != 0 {
+		f.sessions[i].LifetimeSec = lifetime
+	}
 	return f.sessions[i], nil
 }
 
@@ -737,6 +740,27 @@ func TestUpdateWithinThePlan(t *testing.T) {
 	var p api.Problem
 	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"idle_timeout_s":60}`, sb.ID, &p); code != http.StatusConflict || p.Code != api.CodeSandboxEnded {
 		t.Fatalf("an ended session: %d %q", code, p.Code)
+	}
+}
+
+// A started session's end was moved to its claim plus its lifetime: a change
+// counts from there, and an idle-only change is not a lifetime past the plan.
+func TestUpdateCountsFromTheStart(t *testing.T) {
+	f := newFixture(t)
+	sb, _ := f.create(t, pro(), `{"preset":"codex","lifetime_s":1800}`)
+	waited := 20 * time.Minute
+	f.now = f.now.Add(waited)
+	f.store.mu.Lock()
+	f.store.sessions[0].State, f.store.sessions[0].ExpiresAt = agentstore.SandboxReady, f.now.Add(30*time.Minute)
+	f.store.mu.Unlock()
+	var got api.Sandbox
+	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"idle_timeout_s":120}`, sb.ID, &got); code != http.StatusOK ||
+		!got.ExpiresAt.Equal(f.now.Add(30*time.Minute)) {
+		t.Fatalf("idle-only update = %d %+v", code, got)
+	}
+	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"lifetime_s":3600}`, sb.ID, &got); code != http.StatusOK ||
+		!got.ExpiresAt.Equal(f.now.Add(time.Hour)) {
+		t.Fatalf("lifetime update = %d, ends %s, want %s", code, got.ExpiresAt, f.now.Add(time.Hour))
 	}
 }
 

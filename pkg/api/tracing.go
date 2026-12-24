@@ -141,6 +141,11 @@ const (
 // rejects the frame as an unknown codec, which the SDK does not retry.
 const TraceCodecMetricsSignal byte = 0x40
 
+// TraceCodecIssuesSignal marks a frame that carries one JSON issue event from
+// the automatic capture hooks (ADR-20261223211542). A host that predates it
+// rejects the frame as an unknown codec, which guest-init does not retry.
+const TraceCodecIssuesSignal byte = 0x80
+
 // SplitTraceCodec separates a frame's codec byte into its payload codec and
 // whether it carries logs. A metrics frame keeps its signal bit in base, so
 // a caller that only knows traces and logs rejects it as an unknown codec.
@@ -149,20 +154,15 @@ func SplitTraceCodec(codec byte) (base byte, logs bool) {
 }
 
 // TraceFrameSignal separates a frame's codec byte into its payload codec and
-// its signal: 0 for traces, TraceCodecLogsSignal or TraceCodecMetricsSignal.
-// ok is false when both signal bits are set.
+// its signal: 0 for traces, or one of the TraceCodec*Signal bits. ok is false
+// when more than one signal bit is set.
 func TraceFrameSignal(codec byte) (base, signal byte, ok bool) {
-	logs, metrics := codec&TraceCodecLogsSignal != 0, codec&TraceCodecMetricsSignal != 0
-	base = codec &^ (TraceCodecLogsSignal | TraceCodecMetricsSignal)
-	switch {
-	case logs && metrics:
+	const signals = TraceCodecLogsSignal | TraceCodecMetricsSignal | TraceCodecIssuesSignal
+	base, signal = codec&^signals, codec&signals
+	if signal&(signal-1) != 0 {
 		return base, 0, false
-	case logs:
-		return base, TraceCodecLogsSignal, true
-	case metrics:
-		return base, TraceCodecMetricsSignal, true
 	}
-	return base, 0, true
+	return base, signal, true
 }
 
 // Guest tracing ack bytes, written once by the host per frame. The guest

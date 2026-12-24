@@ -100,6 +100,10 @@ export type AppManifest = {
    */
   pause?: 'between_requests' | 'when_idle' | 'never';
   /**
+   * The app's automatic issue capture setting. Absent means it was never chosen, which is off.
+   */
+  issue_capture?: 'auto' | 'off';
+  /**
    * Upper bound on time-to-ready (seconds). Per-plan cap enforced by Validate. Default 0 means 'use plan default'.
    */
   startup_deadline_s?: number | null;
