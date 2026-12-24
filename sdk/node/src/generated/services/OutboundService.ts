@@ -1865,18 +1865,28 @@ export class OutboundService {
   public static compareOutboundAiModels({
     route,
     requestBody,
+    idempotencyKey,
   }: {
     /**
      * AI route ID.
      */
     route: string,
     requestBody: AIComparisonRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
   }): CancelablePromise<AIComparison> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/outbound/ai-routes/{route}/comparisons',
       path: {
         'route': route,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -2934,18 +2944,28 @@ export class OutboundService {
   public static launchAiTaskRollout({
     slug,
     requestBody,
+    idempotencyKey,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: AITaskRolloutLaunch,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
   }): CancelablePromise<AITaskRollout> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/ai-rollouts',
       path: {
         'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3159,6 +3179,7 @@ export class OutboundService {
     slug,
     rollout,
     requestBody,
+    idempotencyKey,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3169,6 +3190,12 @@ export class OutboundService {
      */
     rollout: string,
     requestBody: AITaskRolloutDecision,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
   }): CancelablePromise<AITaskRollout> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
@@ -3176,6 +3203,9 @@ export class OutboundService {
       path: {
         'slug': slug,
         'rollout': rollout,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
       },
       body: requestBody,
       mediaType: 'application/json',

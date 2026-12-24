@@ -84,6 +84,7 @@ export type { AIDevelopmentToken } from './models/AIDevelopmentToken.js';
 export type { AIDevelopmentTokenID } from './models/AIDevelopmentTokenID.js';
 export type { AIRouteIDPath } from './models/AIRouteIDPath.js';
 export type { AITaskAssignment } from './models/AITaskAssignment.js';
+export type { AITaskCIEvidence } from './models/AITaskCIEvidence.js';
 export type { AITaskConfig } from './models/AITaskConfig.js';
 export type { AITaskGroup } from './models/AITaskGroup.js';
 export type { AITaskIDPath } from './models/AITaskIDPath.js';

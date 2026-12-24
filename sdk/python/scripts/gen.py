@@ -510,7 +510,9 @@ def _generate(spec: Path, output: Path, overwrite: bool) -> None:
     log = (result.stdout + result.stderr).splitlines()
     dropped = sorted({line.strip() for line in log if line.startswith("/components/schemas/")})
     if dropped and spec.resolve() == PUBLIC_SPEC.resolve():
-        sys.exit("gen: the generator dropped public schemas, name their inline objects as components: " + ", ".join(dropped))
+        sys.exit(
+            "gen: the generator dropped public schemas, name their inline objects as components: " + ", ".join(dropped)
+        )
 
 
 def regen(overwrite: bool = True) -> None:
