@@ -34,6 +34,13 @@ done
 
 exec 9>/var/lock/faas-builder-acceptance.lock
 flock -w "${LOCK_WAIT_S:-900}" 9 || { echo "sandbox-isolation: acceptance lock held" >&2; exit 75; }
+# VM slots, jail uids and the host firewall are shared with a live node.
+for service in faas-vmmd faas-schedd faas-imaged faas-builderd faas-gatewayd-internal faas-gatewayd-public; do
+  if systemctl is-active --quiet "$service"; then
+    echo "sandbox-isolation: $service is active; use a drained host" >&2
+    exit 1
+  fi
+done
 for exe in /proc/[0-9]*/exe; do
   target=$(readlink "$exe" 2>/dev/null || true)
   if [[ ${target##*/} == firecracker* ]]; then
@@ -44,8 +51,15 @@ done
 
 mkdir -p "$work/tmp" "$work/jail"
 work=$(cd "$work" && pwd)
+# The test puts the firewall back itself, unless it is killed or times out.
+{
+  printf 'table inet faas\ndelete table inet faas\n'
+  if nft list table inet faas >/dev/null 2>&1; then nft list table inet faas; fi
+} > "$work/firewall.nft"
+nft -c -f "$work/firewall.nft" || { echo "sandbox-isolation: the host firewall would not load back" >&2; rm -rf --one-file-system "$work"; exit 1; }
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
+  nft -f "$work/firewall.nft" || { echo "sandbox-isolation: restore the host firewall from $work/firewall.nft" >&2; return; }
   if ! findmnt -rn -o TARGET | grep -q "^$work/"; then
     rm -rf --one-file-system "$work"
   else
@@ -77,4 +91,12 @@ for name in $tests; do
   grep -q -- "^--- PASS: $name " "$work/metal.log" || { echo "sandbox-isolation: $name did not pass" >&2; rc=1; }
 done
 bash "$repo_root/deploy/scripts/leakcheck.sh" || rc=1
+# leakcheck knows only the node's own jail path.
+shopt -s nullglob
+for leaked in "$work"/jail/firecracker*/*/; do
+  echo "sandbox-isolation: LEAK: jail $leaked" >&2; rc=1
+done
+if findmnt -rn -o TARGET | grep "^$work/"; then
+  echo "sandbox-isolation: LEAK: the mounts above" >&2; rc=1
+fi
 exit "$rc"

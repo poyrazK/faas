@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -22,7 +23,10 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/crashcapturewire"
 	"github.com/onebox-faas/faas/pkg/netns"
+	"github.com/onebox-faas/faas/pkg/rehearsalobj"
+	"github.com/onebox-faas/faas/pkg/rehearsalpg"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -38,12 +42,12 @@ func useMetalHostFirewall(t *testing.T) {
 
 	const replace = "table inet faas\ndelete table inet faas\n"
 	dir := t.TempDir()
-	load := func(name, table string) error {
+	load := func(name, table string, flags ...string) error {
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, []byte(replace+table), 0o600); err != nil {
 			return err
 		}
-		if out, err := exec.Command("nft", "-f", path).CombinedOutput(); err != nil {
+		if out, err := exec.Command("nft", append(flags, "-f", path)...).CombinedOutput(); err != nil {
 			return fmt.Errorf("nft -f %s: %w\n%s", name, err, out)
 		}
 		return nil
@@ -56,6 +60,9 @@ func useMetalHostFirewall(t *testing.T) {
 	table := strings.Replace(rendered, "flush ruleset\n", "", 1)
 	if table == rendered {
 		t.Fatal("the host policy no longer starts with a flush; check how this test replaces it")
+	}
+	if err := load("restore.nft", saved, "-c"); err != nil {
+		t.Fatalf("the host firewall would not load back; nothing changed: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := load("restore.nft", saved); err != nil {
@@ -168,15 +175,19 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 	prepareIPv6MetalHost(t, m)
 	ctx := context.Background()
 
-	// Channels as vmmd opens them: one for every VM, two for some sessions.
-	const everyVMPort = VsockOutboundRelayHostPort
+	// The ports cmd/vmmd serves for every VM, sessions included, and the two
+	// only some sessions get. A handler added there belongs here too.
+	everyVM := []uint32{VsockStatelessAdvisoryHostPort, VsockGuestEventHostPort, VsockWorkloadIdentityHostPort, VsockRuntimeConfigHostPort,
+		VsockOutboundRelayHostPort, crashcapturewire.Port, api.ProfileVsockPort, api.TraceVsockPort}
 	callers := make(chan string, 64)
 	v := m.vmm.(*JailerVMM)
-	if err := v.RegisterGuestVsockStreamHandler(everyVMPort, func(instance string, _ net.Conn) (string, error) {
-		callers <- instance
-		return "", nil
-	}); err != nil {
-		t.Fatal(err)
+	for _, port := range everyVM {
+		if err := v.RegisterGuestVsockStreamHandler(port, func(instance string, _ net.Conn) (string, error) {
+			callers <- instance
+			return "", nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.DockerMirrorHostPort} {
 		if err := v.registerGuestVsockLeaseHandler(port, 0, func(l Lease, _ net.Conn) (string, error) {
@@ -186,6 +197,9 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Neither session runs Docker, so the mirror stays closed to both.
+	channels := append(slices.Clone(everyVM), sandboxproto.CLIHostPort)
+	slices.Sort(channels)
 
 	web := webMetalWake(t, base, "sbx-iso-web")
 	web.EgressAllow = []string{"v6.example.com"}
@@ -209,9 +223,14 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 	bridge6 := netns.TenantIPv6Addr(bridge)
 
 	t.Run("host services", func(t *testing.T) {
-		// sshd, vmmd's gRPC and metrics, the service proxies and every
-		// bridge resolver.
-		ports := []int{22, 9091, 10080, 10085, 50051, netns.ServiceDiscoveryDNSPort, netns.SandboxRegistriesDNSPort, netns.SandboxWebDNSPort}
+		// sshd, the public entry, vmmd's gRPC and metrics, every proxy and
+		// every resolver on the bridge.
+		ports := []int{22, 80, netns.ServiceProxyHTTPSPort, 9091, 50051,
+			netns.ServiceProxyPort, netns.LegacyServiceProxyPort, api.ServiceTCPProxyPort, api.DatabaseRouteProxyPort,
+			rehearsalpg.ProxyPort, rehearsalobj.ProxyPort, api.EnvironmentBranchObjectRelayPort,
+			netns.ServiceDiscoveryDNSPort, netns.RehearsalServiceDiscoveryDNSPort, netns.SandboxRegistriesDNSPort, netns.SandboxWebDNSPort}
+		slices.Sort(ports)
+		ports = slices.Compact(ports)
 		hosts := []string{bridge.String(), "[" + bridge6.String() + "]", metalUplinkAddr(t)}
 		var targets []string
 		for _, host := range hosts {
@@ -271,23 +290,35 @@ for target in sys.argv[1:]:
 	})
 
 	t.Run("another account's session", func(t *testing.T) {
-		ports := []int{22, 3000, 8080}
+		// A VM's address forwards only the app port to its guest.
 		for _, s := range sessions {
-			for _, port := range ports {
-				rootExec(t, m, s.req.Instance, s.req.SandboxID, fmt.Sprintf(
-					"setsid python3 -m http.server %d --bind :: --directory /etc >/dev/null 2>&1 < /dev/null & "+
-						"for i in $(seq 50); do python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", %d), 1)' 2>/dev/null && break; sleep 0.1; done", port, port))
-				body, _ := portRequest(t, m, s.req.Instance, s.req.SandboxID, port, "GET / HTTP/1.0\r\n\r\n")
-				if !strings.HasPrefix(body, "HTTP/1.0 200") {
-					t.Fatalf("%s does not serve port %d: %q", s.req.Instance, port, body)
-				}
+			rootExec(t, m, s.req.Instance, s.req.SandboxID, fmt.Sprintf(
+				"setsid python3 -m http.server %d --bind :: --directory /etc >/dev/null 2>&1 < /dev/null & "+
+					"for i in $(seq 50); do python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", %[1]d), 1)' 2>/dev/null && break; sleep 0.1; done", netns.AppPort))
+			// The host gets an answer, so silence below is a refusal.
+			target := net.JoinHostPort(s.inst.Net.HostIP.String(), strconv.Itoa(netns.AppPort))
+			c, err := net.DialTimeout("tcp", target, 5*time.Second)
+			if err != nil {
+				t.Fatalf("%s does not answer the host on %s: %v", s.req.Instance, target, err)
+			}
+			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+			_, _ = io.WriteString(c, "GET / HTTP/1.0\r\n\r\n")
+			body, _ := io.ReadAll(c)
+			_ = c.Close()
+			if !strings.HasPrefix(string(body), "HTTP/1.0 200") {
+				t.Fatalf("%s answers the host on %s with %q", s.req.Instance, target, body)
+			}
+			if addrs := agRun(t, "ip", "netns", "exec", s.inst.Net.Netns, "ip", "-6", "addr"); !strings.Contains(addrs, netns.TenantIPv6Addr(s.inst.Net.HostIP).String()+"/") {
+				t.Fatalf("%s has no IPv6 address to reach:\n%s", s.req.Instance, addrs)
 			}
 		}
 		for i, s := range sessions {
 			other := sessions[1-i].inst.Net.HostIP
 			var targets []string
-			for _, port := range ports {
-				targets = append(targets, fmt.Sprintf("%s:%d", other, port), fmt.Sprintf("[%s]:%d", netns.TenantIPv6Addr(other), port))
+			for _, host := range []string{other.String(), "[" + netns.TenantIPv6Addr(other).String() + "]"} {
+				for _, port := range []int{22, netns.AppPort, int(sandboxproto.VsockPort)} {
+					targets = append(targets, host+":"+strconv.Itoa(port))
+				}
 			}
 			if open := openTargets(t, m, s.req, targets); len(open) > 0 {
 				t.Errorf("%s reaches another account's session on %v", s.req.Instance, open)
@@ -320,12 +351,12 @@ cids = [c for c in range(3, 259) if c != own]
 with ThreadPoolExecutor(64) as pool:
     print("cids", *[c for c, ok in zip(cids, pool.map(lambda c: dial(c, %d, 2), cids)) if ok])
 '`, sandboxproto.VsockPort))
-			want := fmt.Sprintf("host %d %d\ncids\n", everyVMPort, sandboxproto.CLIHostPort)
+			want := "host " + strings.Trim(fmt.Sprint(channels), "[]") + "\ncids\n"
 			if code != 0 || out != want {
 				t.Errorf("%s: vsock (exit %d):\n%s\nwant:\n%s", s.req.Instance, code, out, want)
 			}
 			// vmmd names the caller by its listener, never by the guest's word.
-			for range 2 {
+			for range channels {
 				select {
 				case got := <-callers:
 					if got != s.req.Instance {
