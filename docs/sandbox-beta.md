@@ -12,6 +12,10 @@ runs commands, reads and writes files, serves ports and drives a browser in
 it. A session freezes when it goes quiet and thaws on the next call, and
 frozen time is free.
 
+If your agent only needs to run one piece of code and read the answer, a
+[code run](executions.md#run-or-sandbox) is simpler: there is no session to
+create or close. Code runs need the Hobby, Pro or Scale plan.
+
 ## Get access
 
 1. Every account has sandboxes: `gregale feature list` shows the `agents`
@@ -251,7 +255,10 @@ These are built but switched off. Write to us if you need one.
   `network.static_egress: "shared"` (Hobby and up) leaves from a short,
   published list of addresses you can allowlist. `GET
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
-  `registries` and does not combine with an egress proxy.
+  `registries` and does not combine with an egress proxy. In the CLI:
+  `gregale sandbox egress address list` and
+  `gregale sandbox session create --static-egress shared`. The list covers
+  IPv4 only; IPv6 connections leave from other addresses.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

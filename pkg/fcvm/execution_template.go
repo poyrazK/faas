@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // ExecutionTemplateCapture can boot only a new, payload-free platform guest.
@@ -102,6 +103,9 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 	if err := waiter.WaitExecutionTemplateReady(ctx, id, api.ExecutionTemplateCaptureTimeout); err != nil {
 		return nil, info, fmt.Errorf("fcvm: execution template readiness: %w", err)
 	}
+	if err := m.awaitExecutionTemplateWarm(ctx, id, c); err != nil {
+		return nil, info, err
+	}
 	backing, ok := m.awaitInstanceBacking(ctx, id)
 	if !ok || backing.Kernel != "sha256:"+c.KernelDigest || backing.Base != "sha256:"+c.BaseDigest {
 		return nil, info, ErrSnapshotBackingChanged
@@ -134,6 +138,33 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 	return snap, info, nil
 }
 
+var errExecutionImportFailed = errors.New("the guest could not import its profile")
+
+// awaitExecutionTemplateWarm waits until a data guest has imported NumPy and
+// pandas (ADR-171 amendment 12), so its template restores with them loaded. A
+// guest that never says so (a base staged by an older release, a very slow
+// import), or that reports a failed import, is still captured: its Runs import for themselves, as before.
+func (m *Manager) awaitExecutionTemplateWarm(ctx context.Context, id string, c ExecutionTemplateCapture) error {
+	if c.LayerKey != storagekey.ExecutionMarkerLayer(string(api.ExecutionProfilePythonDataV1)) {
+		return nil
+	}
+	waiter, ok := m.vmm.(interface {
+		WaitExecutionTemplateWarm(context.Context, string, time.Duration) error
+	})
+	if !ok {
+		return nil
+	}
+	err := waiter.WaitExecutionTemplateWarm(ctx, id, api.ExecutionTemplateWarmTimeout)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errExecutionImportFailed) {
+		return fmt.Errorf("fcvm: execution template warm start: %w", err)
+	}
+	m.log.Warn("execution template captured without its profile imported", "layer_key", c.LayerKey, "base_digest", c.BaseDigest, "timeout", api.ExecutionTemplateWarmTimeout, "err", err)
+	return nil
+}
+
 func validBackingDigest(s string) bool {
 	if len(s) != 64 {
 		return false
@@ -148,6 +179,22 @@ func validBackingDigest(s string) bool {
 
 func (v *JailerVMM) WaitExecutionTemplateReady(ctx context.Context, instance string, timeout time.Duration) error {
 	return v.waitConsoleMarker(ctx, instance, "guest-init: stage execution-ready", timeout)
+}
+
+// WaitExecutionTemplateWarm waits for guest-init's report that the profile's
+// imports have settled. guest-init reports a failure before that, so by then
+// the console holds it.
+func (v *JailerVMM) WaitExecutionTemplateWarm(ctx context.Context, instance string, timeout time.Duration) error {
+	if err := v.waitConsoleMarker(ctx, instance, "guest-init: stage execution-warm", timeout); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	rec := v.recs[instance]
+	v.mu.Unlock()
+	if rec != nil && consoleContains(rec.consolePath, "guest-init: stage execution-import-failed") {
+		return errExecutionImportFailed
+	}
+	return nil
 }
 
 func platformTemplateKey(key, prefix string) bool {

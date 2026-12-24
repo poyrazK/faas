@@ -18,8 +18,8 @@ import (
 )
 
 type scopedRoutesTestStore struct {
-	*state.MemStore // teststorecheck:allow scoped routes type-asserts the optional state.ScopedRouteStore
-	extraRoutes     int
+	MemStore    *state.MemStore
+	extraRoutes int
 }
 
 type scopedTelemetryIdentityTestStore struct {
@@ -55,8 +55,8 @@ func TestScopedTelemetryIdentityClassifiesLookupErrors(t *testing.T) {
 }
 
 type routeComparisonHTTPStore struct {
-	*state.MemStore // teststorecheck:allow route traffic type-asserts the optional routeTrafficReader
-	previousUntil   time.Time
+	MemStore      *state.MemStore
+	previousUntil time.Time
 }
 
 func (s routeComparisonHTTPStore) RouteReleaseTelemetryCompleteness(context.Context, string, time.Time, time.Time, time.Time) ([]string, error) {
@@ -128,7 +128,7 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 	}
 	// A scoped reader contributes only the selected namespace; the aggregate
 	// Prometheus/catalog paths are not used by an explicit selector.
-	e.s.store = scopedRoutesTestStore{MemStore: e.store}
+	e.s.store = statetest.NewMem(scopedRoutesTestStore{MemStore: e.store})
 	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?scope=default", nil, nil)
 	if r.Code != 200 || !strings.Contains(r.Body.String(), "GET /default") || strings.Contains(r.Body.String(), "GET /staging") {
 		t.Fatal("default route snapshot mixed environments")
@@ -145,7 +145,7 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 2 || routes.Routes[0] != "GET /default" || routes.Routes[1] != "GET /production" || routes.CapHit || routes.ObservedCapHit {
 		t.Fatalf("production should show both lanes without treating unclassified requests as overflow: %d %s", r.Code, r.Body)
 	}
-	e.s.store = scopedRoutesTestStore{MemStore: e.store, extraRoutes: api.RouteMetricsPerAppCap - 1}
+	e.s.store = statetest.NewMem(scopedRoutesTestStore{MemStore: e.store, extraRoutes: api.RouteMetricsPerAppCap - 1})
 	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?environment=production", nil, nil)
 	routes = api.AppRoutesResponse{}
 	if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &routes) != nil ||
@@ -153,7 +153,7 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 		t.Fatalf("production should report truncation when there are too many named routes: %d %s", r.Code, r.Body)
 	}
 	compareUntil := time.Now().UTC().Add(-api.RouteReleaseEvidenceSettleLag - time.Minute).Truncate(time.Minute)
-	e.s.store = routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)}
+	e.s.store = statetest.NewMem(routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)})
 	for _, tc := range []struct {
 		environment string
 		requests    int64
