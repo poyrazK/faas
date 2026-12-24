@@ -77,8 +77,8 @@ func (h *Handler) authorizeAgentRun(w http.ResponseWriter, r *http.Request, run 
 	return grant, true
 }
 
-// agentRunCall is one admitted call of a run, before its provider call.
-type agentRunCall struct {
+// admittedAgentRunCall is one admitted call of a run, before its provider call.
+type admittedAgentRunCall struct {
 	run         AgentRunIdentity
 	grant       AgentRunGrant
 	integration Integration
@@ -94,7 +94,7 @@ type agentRunCall struct {
 // is left gets a lower output ceiling that does (ADR-20261224143815). A
 // billable call the gateway cannot price is refused, because the cap could
 // not bound it.
-func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWriter, r *http.Request, call agentRunCall) bool {
+func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWriter, r *http.Request, call admittedAgentRunCall) bool {
 	var reserve int64
 	if call.plan != nil {
 		reserve = call.plan.reserve.cost
@@ -123,7 +123,7 @@ func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWrite
 	return decision.Granted
 }
 
-func (h *Handler) holdAgentRunSpend(ctx context.Context, call agentRunCall, reserve int64) (AgentRunSpendDecision, error) {
+func (h *Handler) holdAgentRunSpend(ctx context.Context, call admittedAgentRunCall, reserve int64) (AgentRunSpendDecision, error) {
 	expires := time.Now().Add(max(call.timeout, 0) + api.AgentRunAIReservationSlackSec*time.Second)
 	return h.AgentRunSpend.ReserveAgentRunSpend(ctx, call.run.RunID, call.run.AccountID, call.leaseID,
 		call.grant.AIBudgetMillicents, reserve, expires)
@@ -133,7 +133,7 @@ func (h *Handler) holdAgentRunSpend(ctx context.Context, call agentRunCall, rese
 // that would fit once the run's calls in flight settle gets a 429, which SDKs
 // retry. Any other gets a 403: the cap never resets, so a retry could not
 // succeed.
-func (h *Handler) refuseAgentRunSpend(w http.ResponseWriter, r *http.Request, call agentRunCall, decision AgentRunSpendDecision) {
+func (h *Handler) refuseAgentRunSpend(w http.ResponseWriter, r *http.Request, call admittedAgentRunCall, decision AgentRunSpendDecision) {
 	if decision.HeldMillicents > 0 && decision.LeftMillicents > 0 && leastAgentRunReserve(r, call) <= decision.LeftMillicents {
 		h.Metrics.ObserveRejection(call.metricID, ReasonAgentRunBudgetHeld)
 		w.Header().Set("X-Gregale-Outbound-Rejection", ReasonAgentRunBudgetHeld)
@@ -151,7 +151,7 @@ func (h *Handler) refuseAgentRunSpend(w http.ResponseWriter, r *http.Request, ca
 // calls find some too, and then all of it. An answer shorter than
 // api.OutboundAIDefaultOutputReserveTokens is worth sending only when no call
 // in flight can free more room.
-func capAgentRunOutput(r *http.Request, call agentRunCall, decision AgentRunSpendDecision) (int64, bool) {
+func capAgentRunOutput(r *http.Request, call admittedAgentRunCall, decision AgentRunSpendDecision) (int64, bool) {
 	room := decision.LeftMillicents - decision.HeldMillicents
 	fit := func(cost, minimum int64) (int64, bool) {
 		return fitOutputCeiling(r, call.integration, call.plan, call.ai, AIBudgetLeft{Tokens: -1, CostMillicents: cost}, minimum)
@@ -173,7 +173,7 @@ func capAgentRunOutput(r *http.Request, call agentRunCall, decision AgentRunSpen
 
 // leastAgentRunReserve is the least the call can reserve: its cost at the
 // lowest ceiling the gateway writes, or its own reservation.
-func leastAgentRunReserve(r *http.Request, call agentRunCall) int64 {
+func leastAgentRunReserve(r *http.Request, call admittedAgentRunCall) int64 {
 	if call.plan == nil {
 		return 0
 	}

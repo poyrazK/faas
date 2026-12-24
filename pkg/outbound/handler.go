@@ -721,7 +721,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = h.Backend.Release(context.WithoutCancel(ctx), integration.ID, decision.LeaseID)
 	}()
 	if isAgentRun {
-		if !h.reserveAgentRunSpend(ctx, w, r, agentRunCall{run: agentRun, grant: agentRunGrant, integration: integration, plan: aiPlan,
+		if !h.reserveAgentRunSpend(ctx, w, r, admittedAgentRunCall{run: agentRun, grant: agentRunGrant, integration: integration, plan: aiPlan,
 			ai: aiReq, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
 			return
 		}
