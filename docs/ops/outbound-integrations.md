@@ -2088,6 +2088,10 @@ server itself. Nothing is written to the read-only agent-base drive.
     `allowed`, `denied`, `budget`, `disabled` or `failed`;
   - `outbound_capability_call_seconds{source}`;
   - `agent_budget_exhausted_total{kind}`;
+  - `agent_memory_runs_total{result}`: finished runs read for facts to remember
+    (ADR-20261224201500), `result` being `kept`, `nothing`, `integration_unavailable`,
+    `call_failed` (tried up to three times) or `bad_answer`. Off unless
+    `faas_agent_memory` is on;
   - `agent_run_tainted_total`: runs tainted by a tool result (ADR-20261027090016
     amendment 5).
 

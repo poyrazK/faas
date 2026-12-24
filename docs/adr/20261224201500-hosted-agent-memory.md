@@ -16,9 +16,11 @@ values the agent must decide to write under a key. Context packages
 
 ## Decision
 
-1. **`memory: true` on an agent version**, off by default. It requires
-   `record_content`, because facts are read from the recorded, redacted content,
-   and one model integration. A version without either is refused at create.
+1. **`memory: {model, provider}` on an agent version**, off by default. It names the
+   model that reads runs, on one of the version's own integrations; `provider` may
+   be left out when there is one. It requires `record_content`, because facts are
+   read from the recorded, redacted content. A version without either is refused
+   at create. Dev and test runs teach nothing.
 2. **Facts save themselves unless they are risky** (owner decision). After a run
    succeeds, a worker in outboundd asks a model for at most
    `AgentMemoryFactsPerRunMax` facts worth keeping. A fact is `active` at once
@@ -38,7 +40,8 @@ values the agent must decide to write under a key. Context packages
    miss.
 5. **Scope is the agent and the tenant.** A run of tenant A never sees a fact from
    tenant B or from the seller's own runs, and the reverse. The run's identity
-   decides the scope; no argument can name another.
+   decides the scope; no argument can name another. Tenant deletion and agent
+   deletion remove their facts.
 6. **The customer's key pays.** Extraction uses the version's own integration
    under the caller `agent_memory`, so its caps, guardrails and accounting apply.
    A refused or failed extraction loses that run's facts and never changes the
@@ -46,7 +49,8 @@ values the agent must decide to write under a key. Context packages
 7. **Facts replace, they do not pile up.** The model sees the scope's current facts
    and may name one that a new fact replaces. A pending fact replaces its target
    only when it is accepted. The same text again only renews its date. Past the
-   plan's limit the fact confirmed longest ago is removed.
+   plan's limit the fact confirmed longest ago is removed. Pending facts are
+   counted apart, so a hostile page cannot push out what the agent knows.
 8. **A person can see and undo all of it**: list, accept, reject, edit and delete a
    fact, and delete every fact of a tenant. Each fact names its run. Deleting the
    agent, tenant or account deletes its facts.
@@ -61,7 +65,7 @@ finished run, written with the run's terminal state, so a run is read once.
 
 | Limit (`pkg/api/limits.go`) | Free / Hobby / Pro / Scale |
 |---|---|
-| `AgentMemoryFactsMax` per agent and tenant | 0 / 100 / 500 / 1000 |
+| `AgentMemoryFactsMax` per agent, tenant and state | 0 / 100 / 500 / 1000 |
 | `AgentMemoryAccountFactsMax` | 0 / 1 000 / 25 000 / 250 000 |
 | `AgentMemoryFactMaxBytes` | 500 |
 | `AgentMemoryFactsPerRunMax` | 5 |
@@ -75,16 +79,22 @@ finished run, written with the run's terminal state, so a run is read once.
 Memory turns one bad page into a lasting instruction, so the review rule in §2 is
 the load-bearing part. The state comes from the run's stored taint, never from
 the model. The extraction prompt treats content as data, and a fact is redacted
-again before it is stored. An untainted run can still carry a tenant's own
+again before it is stored. The model is never shown pending facts: a clean run
+could repeat one, and so accept it. Agent runs have no network but the relay, so
+the taint mark covers every way outside content comes in. An untainted run can still carry a tenant's own
 hostile prompt; tenant scope keeps that inside the tenant.
 
 ## Rollout
 
-Dark behind an internal capability `agent-memory` and `FAAS_AGENT_MEMORY`, default off.
+Dark behind the platform flag `agent_memory` (which accounts may ask for it) and
+`faas_agent_memory`, which sets `FAAS_OUTBOUND_AGENT_MEMORY` (extraction and search) and
+`FAAS_AGENTD_MEMORY` (the summary). Both are off.
 
-1. Migration, store, limits, version field, owner API and CLI.
-2. Extraction worker.
-3. Summary and `gregale_search_memory`.
+1. Migration, limits, version field, extraction, summary, `gregale_search_memory` and
+   the owner API: `GET` and `DELETE /v1/agents/{agent}/memories`, `PATCH` and `DELETE
+   /v1/agents/{agent}/memories/{memory}`. Rejecting a fact is deleting it.
+2. CLI, `gregale.yaml` and `gregale agent pull`.
+3. A run with a real model per preset.
 4. A journey: a second run knows what the first was told; a run that read a web page
    leaves a pending fact that no run sees until it is accepted; one tenant's
    fact never reaches another.

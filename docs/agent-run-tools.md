@@ -274,3 +274,36 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 
 One tool result is at most 256 KiB, and longer results are shortened. A
 desktop picture is at most 1 MiB.
+
+## Remember between runs
+
+Give an agent version `memory` to let later runs know what earlier ones learned:
+
+```json
+{"record_content": true, "integrations": {"openai": "INTEGRATION_ID"}, "memory": {"model": "MODEL"}}
+```
+
+After a run succeeds, that model reads its recorded content and keeps up to 5
+short facts. The call uses the version's own integration, so it counts against
+its limits and is billed to it. Set `memory.provider` when the version has more
+than one integration.
+
+A new run is told the most recent facts and can find others with
+`gregale_search_memory`, which needs no entry in the capability policy and does
+not count as a tool call. Facts belong to one agent and one tenant: a run for
+one tenant never sees another's.
+
+A run that read content someone else may have written, such as a web page or a
+GitHub issue, does not change what the agent knows. Its facts wait as `pending`
+until you accept them:
+
+| Request | Result |
+|---|---|
+| `GET /v1/agents/{agent}/memories?state=pending` | Lists facts. `tenant` takes a tenant ID, or `none` for your own runs. |
+| `PATCH /v1/agents/{agent}/memories/{memory}` | `{"state": "active"}` accepts a fact and `{"text": "..."}` edits it. |
+| `DELETE /v1/agents/{agent}/memories/{memory}` | Forgets or rejects one fact. |
+| `DELETE /v1/agents/{agent}/memories?tenant=TENANT` | Forgets everything about one tenant. |
+
+A fact is deleted after 180 days if no run confirms it again, and after 30 days
+if you never decide on it. An agent keeps 100 (Hobby), 500 (Pro) or 1,000 (Scale)
+facts per tenant.
