@@ -29,6 +29,13 @@ import (
 // os.urandom, secrets, uuid4 and numpy.random.default_rng read the kernel's
 // pool, which guest-init's resume hook reseeds before the Run is sent.
 // pythonWrapper then runs unchanged.
+//
+// Two costs would remain in a restored guest, where each page of the libraries
+// is read back from the template when first touched: a garbage collection and
+// the interpreter's teardown both visit every imported object. The imports are
+// therefore frozen out of collections, and warmPythonExit does what a finished
+// program is owed (its threads, its exit handlers, its output) and then leaves
+// without the teardown. A program that raises or calls sys.exit exits as usual.
 const (
 	warmPythonPrelude = warmPythonQuiet + warmPythonImports + warmPythonReceive
 
@@ -48,6 +55,9 @@ import numpy, pandas
 del _package, _expected
 `
 	warmPythonReceive = `
+import atexit as _atexit, gc as _gc, threading as _threading
+_gc.collect()
+_gc.freeze()
 sys.stdout.flush()
 sys.stderr.flush()
 os.dup2(_out, 1)
@@ -68,7 +78,15 @@ if "tempfile" in sys.modules: sys.modules["tempfile"]._name_sequence = None
 os.environ.update(_run["env"])
 os.chdir(_run["dir"])
 sys.argv = ["-c"] + _run["args"]
+_leave = os._exit
 del _chunks, _chunk, _run, _null, _out, _err
+`
+	warmPythonExit = `
+_threading._shutdown()
+_atexit._run_exitfuncs()
+for _stream in (sys.stdout, sys.stderr):
+    if _stream is not None and not _stream.closed: _stream.flush()
+_leave(0)
 `
 )
 
@@ -143,7 +161,7 @@ func (e *Executor) startWarm() (*warmInterpreter, error) {
 	}
 	// The Run's own deadline and cancellation kill the process group, so the
 	// interpreter itself is bound to no context.
-	cmd := e.build(context.Background(), path, "-I", "-c", warmPythonPrelude+pythonWrapper, string(packages))
+	cmd := e.build(context.Background(), path, "-I", "-c", warmPythonPrelude+pythonWrapper+warmPythonExit, string(packages))
 	if cmd == nil {
 		return nil, errors.New("execution interpreter unavailable")
 	}

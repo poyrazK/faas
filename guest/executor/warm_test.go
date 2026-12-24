@@ -42,8 +42,8 @@ func warmTestExecutor(t *testing.T, imports string) *Executor {
 		args = append([]string(nil), args...)
 		for i, arg := range args {
 			switch arg {
-			case warmPythonPrelude + pythonWrapper:
-				args[i] = warmPythonQuiet + imports + warmPythonReceive + head + "outbound = None\n" + runBody
+			case warmPythonPrelude + pythonWrapper + warmPythonExit:
+				args[i] = warmPythonQuiet + imports + warmPythonReceive + head + "outbound = None\n" + runBody + warmPythonExit
 			case pythonWrapper:
 				args[i] = head + "outbound = None\n" + runBody
 			}
@@ -118,6 +118,49 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return body
+}
+
+// Leaving without the interpreter's teardown still finishes what the program
+// started: its threads, its exit handlers and its files.
+func TestWarmInterpreterFinishesTheProgramBeforeItExits(t *testing.T) {
+	e := warmTestExecutor(t, fakeWarmImports)
+	<-e.Warm()
+	req := dataProfileRequest()
+	req.TimeoutMS = 20_000
+	req.OutputFiles = []string{"exit.txt", "thread.txt"}
+	req.Source = `import atexit, os, threading, time
+def main(input, context):
+    def write(name):
+        with open(os.path.join(context["output_dir"], name), "w") as f: f.write("done")
+    def late():
+        time.sleep(0.3)
+        write("thread.txt")
+    atexit.register(write, "exit.txt")
+    threading.Thread(target=late).start()
+    return 1
+`
+	result, err := e.Handle(t.Context(), req, nil, nil)
+	if err != nil || result.Status != api.ExecutionStatusSucceeded || len(result.Artifacts) != 2 {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	for _, artifact := range result.Artifacts {
+		if string(artifact.Content) != "done" {
+			t.Fatalf("artifact %s = %q", artifact.Name, artifact.Content)
+		}
+	}
+}
+
+// A program that raises still fails after a warm start.
+func TestWarmInterpreterReportsAFailedProgram(t *testing.T) {
+	e := warmTestExecutor(t, fakeWarmImports)
+	<-e.Warm()
+	req := dataProfileRequest()
+	req.TimeoutMS = 20_000
+	req.Source = "import sys\ndef main(input, context): sys.exit(3)"
+	result, err := e.Handle(t.Context(), req, nil, nil)
+	if err != nil || result.Status != api.ExecutionStatusFailed || result.FailureCode != "guest_error" {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
 }
 
 // A Run that finds the imports failed starts its own interpreter.
