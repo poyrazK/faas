@@ -814,7 +814,7 @@ func (s *server) createManagedPostgresBinding(w http.ResponseWriter, r *http.Req
 	// The binding's credentials are delivered as a secret in its scope, so a
 	// project app's "production" binds into the lane production is served
 	// from, as a secret write does (appValueScope).
-	scope, prob := s.appValueScope(r.Context(), app, req.Scope)
+	scope, prob := s.requestedAppScope(r.Context(), app, req.Scope)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

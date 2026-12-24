@@ -28,6 +28,9 @@ type aiCallPlan struct {
 	// (ADR-20261128190000). hasBody is planAICall's, for re-estimating.
 	outputCappable bool
 	hasBody        bool
+	// batchUnpriced marks a batch creation with a request whose model has no
+	// price (planBatch), so its reservation is too low.
+	batchUnpriced bool
 }
 
 // aiCallRejection is a guardrail refusal sent before admission.

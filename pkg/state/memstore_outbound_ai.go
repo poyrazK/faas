@@ -58,6 +58,17 @@ func (m *MemStore) SetOutboundAIPolicy(_ context.Context, accountID, integration
 			return ErrInvalidArgument
 		}
 	}
+	if policy.Provider != "" && offer.AIProvider == "" {
+		others := 0
+		for id, other := range m.outboundIntegrationOffers {
+			if id != integrationID && other.AccountID == accountID && other.OwnerKind == "customer" && other.Enabled && other.AIProvider != "" {
+				others++
+			}
+		}
+		if err := outboundAIAgentConversion(m.accounts[accountID].Plan, offer.Origin, others); err != nil {
+			return err
+		}
+	}
 	offer.AISemanticCache = semantic
 	offer.AIProvider = policy.Provider
 	offer.AIDailyTokenLimit = copyInt64Ptr(policy.DailyTokenLimit)

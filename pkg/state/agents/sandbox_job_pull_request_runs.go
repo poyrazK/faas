@@ -1,0 +1,211 @@
+package agents
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// ErrSandboxJobPullRequestRunLost means another worker claimed or finished
+// the run.
+var ErrSandboxJobPullRequestRunLost = errors.New("sandbox job pull request run was claimed again")
+
+const (
+	SandboxJobPullRequestWaiting = "waiting"
+	SandboxJobPullRequestRunning = "running"
+
+	SandboxJobPullRequestSuccess        = "success"
+	SandboxJobPullRequestFailure        = "failure"
+	SandboxJobPullRequestTimedOut       = "timed_out"
+	SandboxJobPullRequestCancelled      = "cancelled"
+	SandboxJobPullRequestActionRequired = "action_required"
+
+	SandboxJobPullRequestSuperseded        = "superseded"
+	SandboxJobPullRequestClosed            = "pull_request_closed"
+	SandboxJobPullRequestDraft             = "pull_request_draft"
+	SandboxJobPullRequestBaseBranch        = "base_branch"
+	SandboxJobPullRequestTriggerRemoved    = "trigger_removed"
+	SandboxJobPullRequestDisabled          = "disabled"
+	SandboxJobPullRequestFork              = "fork"
+	SandboxJobPullRequestDefinitionSecrets = "definition_secrets"
+	SandboxJobPullRequestRunLimit          = "SandboxJobPullRequestRunsWaitingMax"
+	SandboxJobPullRequestGitHubUnavailable = "github_unavailable"
+	SandboxJobPullRequestNoCapacity        = "no_capacity"
+)
+
+// repeatablePullRequestReasons stopped a run before it tested the commit, so a
+// later event for the same commit starts it over.
+var repeatablePullRequestReasons = []string{
+	SandboxJobPullRequestSuperseded, SandboxJobPullRequestClosed, SandboxJobPullRequestDraft, SandboxJobPullRequestBaseBranch,
+	SandboxJobPullRequestTriggerRemoved, SandboxJobPullRequestDisabled, SandboxJobPullRequestDefinitionSecrets,
+	SandboxJobPullRequestRunLimit, SandboxJobPullRequestGitHubUnavailable, SandboxJobPullRequestNoCapacity,
+}
+
+// SandboxJobPullRequestEvent is a verified delivery for an account's
+// repository. Runs trust it only as a hint: the worker reads the pull request
+// again before it starts a job.
+type SandboxJobPullRequestEvent struct {
+	Repository     string
+	RepositoryID   int64
+	InstallationID int64
+	Number         int64
+	HeadSHA        string
+	BaseBranch     string
+	Fork           bool
+	// Start is false for events that only end runs, such as a closed one.
+	Start bool
+}
+
+// SandboxJobPullRequestLink ties a job to the pull request run that started
+// it. The number separates its cache from every branch's.
+type SandboxJobPullRequestLink struct {
+	RunID               string `json:"run_id"`
+	Number              int64  `json:"number"`
+	Generation          int    `json:"generation,omitempty"`
+	InfrastructureRetry int    `json:"infrastructure_retry,omitempty"`
+}
+
+// Key holds spaces, which reserves it outside the public idempotency-key
+// grammar.
+func (l SandboxJobPullRequestLink) Key() string {
+	key := "pull request sandbox " + l.RunID + " " + strconv.Itoa(l.Generation)
+	if l.InfrastructureRetry > 0 {
+		key += " retry " + strconv.Itoa(l.InfrastructureRetry)
+	}
+	return key
+}
+
+// SandboxJobPullRequestRun is one trigger's claimed run for one head commit.
+type SandboxJobPullRequestRun struct {
+	SandboxJobPullRequestLink
+	AccountID, Definition     string
+	Repository                string
+	RepositoryID              int64
+	InstallationID            int64
+	HeadSHA                   string
+	State, Reason, StopReason string
+	JobID                     string
+	// Recheck asks a running run to read its pull request again.
+	Recheck  bool
+	Attempts int
+	Age      time.Duration
+	claim    string
+}
+
+// RecordSandboxJobPullRequest notes a pull request event: live runs of the
+// pull request read it again, and each matching trigger gets one run for the
+// head commit. A redelivered event starts nothing twice.
+func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string, e SandboxJobPullRequestEvent) error {
+	return s.locked(ctx, account, func(tx pgx.Tx) error {
+		if err := s.q.RecheckSandboxJobPullRequestRuns(ctx, tx, sqlc.RecheckSandboxJobPullRequestRunsParams{
+			AccountID: account, RepositoryID: e.RepositoryID, PullNumber: e.Number,
+		}); err != nil {
+			return err
+		}
+		if !e.Start {
+			return nil
+		}
+		names, err := s.q.MatchSandboxJobPullRequestTriggers(ctx, tx, sqlc.MatchSandboxJobPullRequestTriggersParams{
+			AccountID: account, RepositoryID: e.RepositoryID, BaseBranch: e.BaseBranch,
+		})
+		if err != nil || len(names) == 0 {
+			return err
+		}
+		waiting, err := s.q.CountWaitingSandboxJobPullRequestRuns(ctx, tx, account)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			var result, reason string
+			switch {
+			case e.Fork:
+				result, reason = SandboxJobPullRequestActionRequired, SandboxJobPullRequestFork
+			case int(waiting) >= api.SandboxJobPullRequestRunsWaitingMax:
+				result, reason = SandboxJobPullRequestFailure, SandboxJobPullRequestRunLimit
+			default:
+				waiting++
+			}
+			if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
+				AccountID: account, Name: name, Repository: e.Repository, RepositoryID: e.RepositoryID, InstallationID: e.InstallationID,
+				PullNumber: e.Number, HeadSha: e.HeadSHA, Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ClaimSandboxJobPullRequestRun leases the next due run.
+func (s *Store) ClaimSandboxJobPullRequestRun(ctx context.Context) (SandboxJobPullRequestRun, error) {
+	row, err := s.q.ClaimSandboxJobPullRequestRun(ctx, s.pool, api.SandboxJobPullRequestClaimSeconds)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxJobPullRequestRun{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxJobPullRequestRun{}, err
+	}
+	return SandboxJobPullRequestRun{
+		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
+		AccountID:                 row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
+		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
+		JobID: row.JobID, Recheck: row.Recheck, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
+	}, nil
+}
+
+func pullRequestRunWrite(rows int64, err error) error {
+	if err == nil && rows == 0 {
+		return ErrSandboxJobPullRequestRunLost
+	}
+	return err
+}
+
+// DelaySandboxJobPullRequestRun hands the run back for a later claim. A
+// non-empty reason counts an attempt and is kept as the run's last obstacle.
+func (s *Store) DelaySandboxJobPullRequestRun(ctx context.Context, run SandboxJobPullRequestRun, delay time.Duration, reason string) error {
+	attempt := int32(0)
+	if reason != "" {
+		attempt = 1
+	}
+	return pullRequestRunWrite(s.q.DelaySandboxJobPullRequestRun(ctx, s.pool, sqlc.DelaySandboxJobPullRequestRunParams{
+		ID: run.RunID, Claim: run.claim, DelaySeconds: int32(delay / time.Second), Recheck: run.Recheck, Reason: reason, Attempt: attempt,
+	}))
+}
+
+// StartSandboxJobPullRequestRun records the run's admitted job.
+func (s *Store) StartSandboxJobPullRequestRun(ctx context.Context, run SandboxJobPullRequestRun, job SandboxJob) error {
+	revision := 0
+	if job.Request.Definition != nil {
+		revision = job.Request.Definition.Revision
+	}
+	return pullRequestRunWrite(s.q.StartSandboxJobPullRequestRun(ctx, s.pool, sqlc.StartSandboxJobPullRequestRunParams{
+		ID: run.RunID, Claim: run.claim, JobID: job.ID, Revision: optInt(revision),
+	}))
+}
+
+// StopSandboxJobPullRequestRun makes the run cancel its job and finish.
+func (s *Store) StopSandboxJobPullRequestRun(ctx context.Context, run SandboxJobPullRequestRun, reason string) error {
+	return pullRequestRunWrite(s.q.StopSandboxJobPullRequestRun(ctx, s.pool, sqlc.StopSandboxJobPullRequestRunParams{ID: run.RunID, Claim: run.claim, StopReason: reason}))
+}
+
+// ReplaceSandboxJobPullRequestRuns stops the trigger's other live runs for the
+// pull request and reports how many have yet to finish.
+func (s *Store) ReplaceSandboxJobPullRequestRuns(ctx context.Context, run SandboxJobPullRequestRun) (int, error) {
+	live, err := s.q.ReplaceSandboxJobPullRequestRuns(ctx, s.pool, sqlc.ReplaceSandboxJobPullRequestRunsParams{ID: run.RunID, Claim: run.claim})
+	return int(live), err
+}
+
+// RetrySandboxJobPullRequestRun admits a new job after an infrastructure
+// failure that ran no command.
+func (s *Store) RetrySandboxJobPullRequestRun(ctx context.Context, run SandboxJobPullRequestRun, delay time.Duration) error {
+	return pullRequestRunWrite(s.q.RetrySandboxJobPullRequestRun(ctx, s.pool, sqlc.RetrySandboxJobPullRequestRunParams{ID: run.RunID, Claim: run.claim, DelaySeconds: int32(delay / time.Second)}))
+}
+
+func (s *Store) FinishSandboxJobPullRequestRun(ctx context.Context, run SandboxJobPullRequestRun, result, reason string) error {
+	return pullRequestRunWrite(s.q.FinishSandboxJobPullRequestRun(ctx, s.pool, sqlc.FinishSandboxJobPullRequestRunParams{ID: run.RunID, Claim: run.claim, Result: result, Reason: reason}))
+}

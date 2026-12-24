@@ -2794,7 +2794,7 @@ The AI gateway is not enabled on this platform
 
 ### `outbound_ai_gateway_unavailable`
 
-HTTP 403 Forbidden · AI gateway unavailable; AI access tokens unavailable; The AI gateway is not enabled for this account
+HTTP 403 Forbidden · AI gateway unavailable; The AI gateway is not enabled for this account; AI access tokens unavailable
 
 ### `outbound_ai_max_tokens_exceeded`
 

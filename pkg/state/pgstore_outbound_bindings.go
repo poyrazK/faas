@@ -330,6 +330,18 @@ func (s *PgStore) CreateOutboundIntegration(ctx context.Context, offer OutboundI
 	if active >= MaxCustomerOutboundIntegrations {
 		return OutboundIntegrationOffer{}, ErrOutboundIntegrationLimit
 	}
+	// ADR-20261223163000 slice 3: a plan with only the agent allowance.
+	if limits, ok := api.OutboundAIAgentAllowanceForPlan(api.Plan(plan)); ok && offer.AIProvider != "" {
+		var ai int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM outbound_integrations
+			 WHERE account_id = $1 AND owner_kind = 'customer' AND enabled AND ai_provider IS NOT NULL`, accountID).Scan(&ai); err != nil {
+			return OutboundIntegrationOffer{}, mapErr(err)
+		}
+		if ai >= limits.OutboundAIAgentIntegrationsMax {
+			return OutboundIntegrationOffer{}, ErrOutboundIntegrationLimit
+		}
+	}
 	zeroTokenHash := make([]byte, 32) // Managed integrations authenticate with workload identity.
 	_, err = tx.Exec(ctx, `
 		INSERT INTO outbound_integrations

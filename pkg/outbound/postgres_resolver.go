@@ -44,7 +44,10 @@ func (r *PostgresResolver) Integration(ctx context.Context, id string) (Integrat
 	if closeErr := results.Close(); err == nil && closeErr != nil {
 		return Integration{}, closeErr
 	}
-	return integration, err
+	if err != nil {
+		return integration, err
+	}
+	return integration, r.applyAIAgentAllowance(ctx, integrationID, &integration)
 }
 
 const integrationPolicySQL = `

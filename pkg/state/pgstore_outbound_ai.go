@@ -50,7 +50,17 @@ func (s *PgStore) SetOutboundAIPolicy(ctx context.Context, accountID, integratio
 	if err != nil {
 		return err
 	}
-	command, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if policy.Provider != "" {
+		if err := checkOutboundAIAgentConversion(ctx, tx, accountID, integrationID); err != nil {
+			return err
+		}
+	}
+	command, err := tx.Exec(ctx, `
 		UPDATE outbound_integrations
 		   SET ai_provider = NULLIF($3, ''), ai_daily_token_limit = $4,
 		       ai_daily_cost_limit_millicents = $5, ai_monthly_cost_limit_millicents = $6,
@@ -98,9 +108,44 @@ func (s *PgStore) SetOutboundAIPolicy(ctx context.Context, accountID, integratio
 		return mapErr(err)
 	}
 	if command.RowsAffected() != 1 {
+		_ = tx.Rollback(ctx) // the lookup below takes its own connection
 		return s.refusedOutboundAIUpdate(ctx, accountID, integrationID)
 	}
-	return nil
+	return mapErr(tx.Commit(ctx))
+}
+
+// checkOutboundAIAgentConversion holds an ordinary integration that becomes
+// an AI one to the rules of a new AI integration. The account lock is the one
+// CreateOutboundIntegration takes, so the two cannot pass each other.
+func checkOutboundAIAgentConversion(ctx context.Context, tx pgx.Tx, accountID, integrationID string) error {
+	account, integration := mustPgUUID(accountID), mustPgUUID(integrationID)
+	var plan string
+	if err := tx.QueryRow(ctx, `SELECT plan FROM accounts WHERE id = $1`, account).Scan(&plan); err != nil {
+		return mapErr(err)
+	}
+	if _, ok := api.OutboundAIAgentAllowanceForPlan(api.Plan(plan)); !ok {
+		return nil
+	}
+	if err := tx.QueryRow(ctx, `SELECT plan FROM accounts WHERE id = $1 FOR UPDATE`, account).Scan(&plan); err != nil {
+		return mapErr(err)
+	}
+	var origin string
+	var isAI bool
+	var others int
+	if err := tx.QueryRow(ctx, `
+		SELECT integration.origin, integration.ai_provider IS NOT NULL,
+		       (SELECT count(*) FROM outbound_integrations other
+		         WHERE other.account_id = $1 AND other.id <> $2 AND other.owner_kind = 'customer'
+		           AND other.enabled AND other.ai_provider IS NOT NULL)
+		  FROM outbound_integrations integration
+		 WHERE integration.account_id = $1 AND integration.id = $2 AND integration.owner_kind = 'customer'`,
+		account, integration).Scan(&origin, &isAI, &others); err != nil {
+		return mapErr(err)
+	}
+	if isAI {
+		return nil
+	}
+	return outboundAIAgentConversion(api.Plan(plan), origin, others)
 }
 
 // refusedOutboundAIUpdate tells an integration that refused the values from

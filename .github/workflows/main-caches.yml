@@ -1,0 +1,19 @@
+name: main-caches
+
+# Runs ci-light on main so it saves the Go caches pull requests restore.
+# cancel-conflicted-pr-runs.yml, which runs on every merge, dispatches this
+# through scripts/ci/warm_main_caches.py when a cache is missing
+# (docs/adr/20261029121500-light-pull-request-ci.md, amendments 2 and 3).
+# CI runs on pull requests only, so a dispatch on any other branch does nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci-light.yml

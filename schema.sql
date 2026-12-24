@@ -79915,6 +79915,71 @@ CREATE TABLE public.sandbox_job_definitions (
 
 
 --
+-- Name: sandbox_job_pull_request_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_pull_request_checks (
+    run_id uuid NOT NULL,
+    check_id bigint,
+    number integer DEFAULT 1 NOT NULL,
+    completed boolean DEFAULT false NOT NULL,
+    settled boolean DEFAULT false NOT NULL,
+    seen text DEFAULT ''::text NOT NULL,
+    delivered text DEFAULT ''::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claim uuid,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_job_pull_request_checks_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT sandbox_job_pull_request_checks_check CHECK (((NOT completed) OR (check_id IS NOT NULL))),
+    CONSTRAINT sandbox_job_pull_request_checks_check_id_check CHECK ((check_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_checks_number_check CHECK ((number > 0))
+);
+
+
+--
+-- Name: sandbox_job_pull_request_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_pull_request_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    repository text NOT NULL,
+    repository_id bigint NOT NULL,
+    installation_id bigint NOT NULL,
+    pull_number bigint NOT NULL,
+    head_sha text NOT NULL,
+    state text DEFAULT 'waiting'::text NOT NULL,
+    result text,
+    reason text DEFAULT ''::text NOT NULL,
+    stop_reason text DEFAULT ''::text NOT NULL,
+    recheck boolean DEFAULT true NOT NULL,
+    generation integer DEFAULT 0 NOT NULL,
+    infrastructure_retry integer DEFAULT 0 NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    revision integer,
+    job_id uuid,
+    claim uuid,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_job_pull_request_runs_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT sandbox_job_pull_request_runs_check CHECK (((state = 'done'::text) = (result IS NOT NULL))),
+    CONSTRAINT sandbox_job_pull_request_runs_check1 CHECK (((state <> 'running'::text) OR (job_id IS NOT NULL))),
+    CONSTRAINT sandbox_job_pull_request_runs_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT sandbox_job_pull_request_runs_head_sha_check CHECK ((head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text)),
+    CONSTRAINT sandbox_job_pull_request_runs_infrastructure_retry_check CHECK ((infrastructure_retry >= 0)),
+    CONSTRAINT sandbox_job_pull_request_runs_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_runs_pull_number_check CHECK ((pull_number > 0)),
+    CONSTRAINT sandbox_job_pull_request_runs_repository_check CHECK ((repository <> ''::text)),
+    CONSTRAINT sandbox_job_pull_request_runs_repository_id_check CHECK ((repository_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_runs_result_check CHECK ((result = ANY (ARRAY['success'::text, 'failure'::text, 'timed_out'::text, 'cancelled'::text, 'action_required'::text]))),
+    CONSTRAINT sandbox_job_pull_request_runs_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'running'::text, 'done'::text]))),
+    CONSTRAINT sandbox_job_pull_request_runs_stop_reason_check CHECK ((stop_reason = ANY (ARRAY[''::text, 'superseded'::text, 'pull_request_closed'::text])))
+);
+
+
+--
 -- Name: sandbox_job_pull_request_triggers; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82629,7 +82694,7 @@ CREATE TABLE public.static_egress_addresses (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'app'::text NOT NULL,
-    CONSTRAINT static_egress_addresses_ip_check CHECK (((family(ip) = 4) AND (masklen(ip) = 32))),
+    CONSTRAINT static_egress_addresses_family_check CHECK ((((family(ip) = 4) AND (masklen(ip) = 32)) OR ((family(ip) = 6) AND (masklen(ip) = 128) AND (kind = 'sandbox_pool'::text)))),
     CONSTRAINT static_egress_addresses_kind_check CHECK (((kind = ANY (ARRAY['app'::text, 'sandbox_pool'::text, 'sandbox_dedicated'::text])) AND ((kind <> 'sandbox_pool'::text) OR (account_id IS NULL)))),
     CONSTRAINT static_egress_addresses_note_check CHECK ((length(note) <= 200))
 );
@@ -102727,6 +102792,30 @@ ALTER TABLE ONLY public.sandbox_job_definitions
 
 
 --
+-- Name: sandbox_job_pull_request_checks sandbox_job_pull_request_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_checks
+    ADD CONSTRAINT sandbox_job_pull_request_checks_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_account_id_name_repository_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_runs
+    ADD CONSTRAINT sandbox_job_pull_request_runs_account_id_name_repository_id_key UNIQUE (account_id, name, repository_id, pull_number, head_sha);
+
+
+--
+-- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_runs
+    ADD CONSTRAINT sandbox_job_pull_request_runs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_job_pull_request_triggers sandbox_job_pull_request_triggers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -119542,6 +119631,27 @@ CREATE INDEX sandbox_desktop_runs_thinking_idx ON public.sandbox_desktop_runs US
 --
 
 CREATE INDEX sandbox_extractions_pending_idx ON public.sandbox_extractions USING btree (created_at) WHERE (state <> 'done'::text);
+
+
+--
+-- Name: sandbox_job_pull_request_checks_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_job_pull_request_checks_open_idx ON public.sandbox_job_pull_request_checks USING btree (run_id) WHERE (NOT settled);
+
+
+--
+-- Name: sandbox_job_pull_request_runs_done_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_job_pull_request_runs_done_idx ON public.sandbox_job_pull_request_runs USING btree (updated_at) WHERE (state = 'done'::text);
+
+
+--
+-- Name: sandbox_job_pull_request_runs_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_job_pull_request_runs_due_idx ON public.sandbox_job_pull_request_runs USING btree (next_at, id) WHERE (state <> 'done'::text);
 
 
 --
@@ -151799,6 +151909,22 @@ ALTER TABLE ONLY public.sandbox_job_definition_publications
 
 ALTER TABLE ONLY public.sandbox_job_definitions
     ADD CONSTRAINT sandbox_job_definitions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_pull_request_checks sandbox_job_pull_request_checks_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_checks
+    ADD CONSTRAINT sandbox_job_pull_request_checks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.sandbox_job_pull_request_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_runs
+    ADD CONSTRAINT sandbox_job_pull_request_runs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

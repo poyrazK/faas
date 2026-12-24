@@ -5421,6 +5421,157 @@ func (q *Queries) ClaimSandboxJob(ctx context.Context, db DBTX, arg ClaimSandbox
 	return i, err
 }
 
+const claimSandboxJobPullRequestCheck = `-- name: ClaimSandboxJobPullRequestCheck :one
+WITH open_run AS (
+ SELECT id FROM sandbox_job_pull_request_runs WHERE state<>'done'
+ UNION SELECT id FROM sandbox_job_pull_request_runs
+  WHERE state='done' AND updated_at>now()-make_interval(hours=>$1::int)
+ UNION SELECT run_id FROM sandbox_job_pull_request_checks WHERE NOT settled
+), run AS (
+ -- An ended run's record is final, and its job may be pruned before it.
+ SELECT r.id, r.recorded_at, concat_ws('/',r.generation,r.infrastructure_retry,r.state,r.result,r.reason,r.job_id,
+   CASE WHEN r.state<>'done' THEN extract(epoch FROM j.updated_at) END)::text AS version
+ FROM open_run o JOIN sandbox_job_pull_request_runs r ON r.id=o.id
+ LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
+), due AS (
+ SELECT run.id, run.version FROM run LEFT JOIN sandbox_job_pull_request_checks c ON c.run_id=run.id
+ WHERE CASE WHEN c.run_id IS NULL THEN $2::boolean ELSE c.next_at<=now() AND c.seen<>run.version END
+ ORDER BY COALESCE(c.next_at,run.recorded_at), run.id LIMIT 1
+), claimed AS (
+ INSERT INTO sandbox_job_pull_request_checks AS c (run_id,claim,next_at)
+ SELECT due.id, gen_random_uuid(), now()+make_interval(secs=>$3::int) FROM due
+ ON CONFLICT (run_id) DO UPDATE SET claim=excluded.claim, next_at=excluded.next_at WHERE c.next_at<=now()
+ RETURNING c.run_id, c.check_id, c.number, c.completed, c.settled, c.seen, c.delivered, c.attempts, c.claim, c.next_at
+)
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.head_sha, r.state,
+    COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
+    due.version, COALESCE(c.check_id,0)::bigint AS check_id, c.number, c.completed, c.delivered, c.attempts, c.claim::text AS claim
+FROM claimed c JOIN due ON due.id=c.run_id JOIN sandbox_job_pull_request_runs r ON r.id=c.run_id
+`
+
+type ClaimSandboxJobPullRequestCheckParams struct {
+	DiscoverHours int32
+	Start         bool
+	ClaimSeconds  int32
+}
+
+type ClaimSandboxJobPullRequestCheckRow struct {
+	ID             string
+	AccountID      string
+	Name           string
+	Repository     string
+	InstallationID int64
+	HeadSha        string
+	State          string
+	Result         string
+	Reason         string
+	Revision       int32
+	JobID          string
+	Version        string
+	CheckID        int64
+	Number         int32
+	Completed      bool
+	Delivered      string
+	Attempts       int32
+	Claim          string
+}
+
+// Leases the Check of one run that changed since githubd last looked. A run
+// that ended within the discovery window can still get its first Check, and an
+// unsettled Check stays due however old its run is.
+func (q *Queries) ClaimSandboxJobPullRequestCheck(ctx context.Context, db DBTX, arg ClaimSandboxJobPullRequestCheckParams) (ClaimSandboxJobPullRequestCheckRow, error) {
+	row := db.QueryRow(ctx, claimSandboxJobPullRequestCheck, arg.DiscoverHours, arg.Start, arg.ClaimSeconds)
+	var i ClaimSandboxJobPullRequestCheckRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Name,
+		&i.Repository,
+		&i.InstallationID,
+		&i.HeadSha,
+		&i.State,
+		&i.Result,
+		&i.Reason,
+		&i.Revision,
+		&i.JobID,
+		&i.Version,
+		&i.CheckID,
+		&i.Number,
+		&i.Completed,
+		&i.Delivered,
+		&i.Attempts,
+		&i.Claim,
+	)
+	return i, err
+}
+
+const claimSandboxJobPullRequestRun = `-- name: ClaimSandboxJobPullRequestRun :one
+WITH candidate AS (
+ SELECT r.id, r.recheck FROM sandbox_job_pull_request_runs r
+ LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
+ WHERE r.state<>'done' AND r.next_at<=now() AND (r.state='waiting' OR r.recheck OR r.stop_reason<>''
+    OR j.id IS NULL OR j.state IN ('succeeded','failed','cancelled'))
+ ORDER BY r.next_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+)
+UPDATE sandbox_job_pull_request_runs r
+SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>$1::int), recheck=r.recheck AND r.stop_reason<>''
+FROM candidate WHERE r.id=candidate.id
+RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
+    r.pull_number, r.head_sha, r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
+    EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds
+`
+
+type ClaimSandboxJobPullRequestRunRow struct {
+	ID                  string
+	AccountID           string
+	Name                string
+	Repository          string
+	RepositoryID        int64
+	InstallationID      int64
+	PullNumber          int64
+	HeadSha             string
+	State               string
+	Reason              string
+	StopReason          string
+	Recheck             bool
+	Generation          int32
+	InfrastructureRetry int32
+	Attempts            int32
+	JobID               string
+	Claim               string
+	AgeSeconds          int64
+}
+
+// A waiting run is due when its delay ends. A running one is due only when
+// its job ended, it must stop, or its pull request changed.
+// An event that arrives while the run stops is kept for its finish.
+func (q *Queries) ClaimSandboxJobPullRequestRun(ctx context.Context, db DBTX, claimSeconds int32) (ClaimSandboxJobPullRequestRunRow, error) {
+	row := db.QueryRow(ctx, claimSandboxJobPullRequestRun, claimSeconds)
+	var i ClaimSandboxJobPullRequestRunRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Name,
+		&i.Repository,
+		&i.RepositoryID,
+		&i.InstallationID,
+		&i.PullNumber,
+		&i.HeadSha,
+		&i.State,
+		&i.Reason,
+		&i.StopReason,
+		&i.Recheck,
+		&i.Generation,
+		&i.InfrastructureRetry,
+		&i.Attempts,
+		&i.JobID,
+		&i.Claim,
+		&i.AgeSeconds,
+	)
+	return i, err
+}
+
 const claimSandboxToolCall = `-- name: ClaimSandboxToolCall :one
 UPDATE sandbox_tool_calls AS c
 SET lease_token=$1::text, lease_until=now() + make_interval(secs => $2::int)
@@ -6906,6 +7057,18 @@ func (q *Queries) CountSandboxTools(ctx context.Context, db DBTX, accountID stri
 	return column_1, err
 }
 
+const countWaitingSandboxJobPullRequestRuns = `-- name: CountWaitingSandboxJobPullRequestRuns :one
+SELECT count(*)::int AS waiting FROM sandbox_job_pull_request_runs
+WHERE account_id=$1::text::uuid AND state='waiting'
+`
+
+func (q *Queries) CountWaitingSandboxJobPullRequestRuns(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countWaitingSandboxJobPullRequestRuns, accountID)
+	var waiting int32
+	err := row.Scan(&waiting)
+	return waiting, err
+}
+
 const createHumanInput = `-- name: CreateHumanInput :one
 INSERT INTO agent_human_inputs (account_id, app_id, org_id, app_slug, endpoint_id, thread_id, tool_call_id, issued_at,
  issuer_org, issuer_account, issuer_revision, definition, created_at, expires_at)
@@ -7033,6 +7196,60 @@ func (q *Queries) CreateSandboxEgressProxy(ctx context.Context, db DBTX, arg Cre
 		&i.Country,
 	)
 	return i, err
+}
+
+const delaySandboxJobPullRequestCheck = `-- name: DelaySandboxJobPullRequestCheck :execrows
+UPDATE sandbox_job_pull_request_checks
+SET attempts=attempts+1, claim=NULL, next_at=now()+make_interval(secs=>$1::int)
+WHERE run_id=$2::text::uuid AND claim=$3::text::uuid
+`
+
+type DelaySandboxJobPullRequestCheckParams struct {
+	DelaySeconds int32
+	ID           string
+	Claim        string
+}
+
+func (q *Queries) DelaySandboxJobPullRequestCheck(ctx context.Context, db DBTX, arg DelaySandboxJobPullRequestCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, delaySandboxJobPullRequestCheck, arg.DelaySeconds, arg.ID, arg.Claim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const delaySandboxJobPullRequestRun = `-- name: DelaySandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs
+SET next_at=CASE WHEN recheck AND stop_reason='' THEN now() WHEN stop_reason<>'' THEN now()+make_interval(secs=>LEAST(2,$1::int))
+        ELSE now()+make_interval(secs=>$1::int) END,
+    recheck=recheck OR $2::boolean, claim=NULL, reason=COALESCE(NULLIF($3::text,''),reason),
+    attempts=attempts+$4::int, updated_at=now()
+WHERE id=$5::text::uuid AND claim=$6::text::uuid AND state<>'done'
+`
+
+type DelaySandboxJobPullRequestRunParams struct {
+	DelaySeconds int32
+	Recheck      bool
+	Reason       string
+	Attempt      int32
+	ID           string
+	Claim        string
+}
+
+// An event or a stop that arrived after the claim is handled soon.
+func (q *Queries) DelaySandboxJobPullRequestRun(ctx context.Context, db DBTX, arg DelaySandboxJobPullRequestRunParams) (int64, error) {
+	result, err := db.Exec(ctx, delaySandboxJobPullRequestRun,
+		arg.DelaySeconds,
+		arg.Recheck,
+		arg.Reason,
+		arg.Attempt,
+		arg.ID,
+		arg.Claim,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteAgentA2APushConfig = `-- name: DeleteAgentA2APushConfig :execrows
@@ -9738,6 +9955,43 @@ func (q *Queries) FinishSandboxBrowserChallenge(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const finishSandboxJobPullRequestRun = `-- name: FinishSandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs SET
+    state=CASE WHEN recheck AND stop_reason<>'' THEN 'waiting' ELSE 'done' END,
+    result=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE $1::text END,
+    reason=CASE WHEN recheck AND stop_reason<>'' THEN '' ELSE $2::text END,
+    generation=CASE WHEN recheck AND stop_reason<>'' THEN generation+1 ELSE generation END,
+    job_id=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE job_id END,
+    revision=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE revision END,
+    attempts=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE attempts END,
+    infrastructure_retry=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE infrastructure_retry END,
+    recorded_at=CASE WHEN recheck AND stop_reason<>'' THEN now() ELSE recorded_at END,
+    stop_reason='', claim=NULL, next_at=now(), updated_at=now()
+WHERE id=$3::text::uuid AND claim=$4::text::uuid AND state<>'done'
+`
+
+type FinishSandboxJobPullRequestRunParams struct {
+	Result string
+	Reason string
+	ID     string
+	Claim  string
+}
+
+// A stopped run whose pull request changed again starts over: the commit may
+// be the head once more. The worker checks that before it starts anything.
+func (q *Queries) FinishSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg FinishSandboxJobPullRequestRunParams) (int64, error) {
+	result, err := db.Exec(ctx, finishSandboxJobPullRequestRun,
+		arg.Result,
+		arg.Reason,
+		arg.ID,
+		arg.Claim,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishSandboxJobWait = `-- name: FinishSandboxJobWait :one
 WITH removed AS (
  DELETE FROM sandbox_job_waiters
@@ -10946,7 +11200,7 @@ func (q *Queries) GetSandboxJobDefinitionProtection(ctx context.Context, db DBTX
 
 const getSandboxJobPullRequestTrigger = `-- name: GetSandboxJobPullRequestTrigger :one
 SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
-       COALESCE(t.base_branches,'{}')::text[] AS base_branches
+       COALESCE(t.repository_id,0)::bigint AS repository_id, COALESCE(t.base_branches,'{}')::text[] AS base_branches
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -10961,6 +11215,7 @@ type GetSandboxJobPullRequestTriggerParams struct {
 type GetSandboxJobPullRequestTriggerRow struct {
 	Repository     string
 	InstallationID int64
+	RepositoryID   int64
 	BaseBranches   []string
 }
 
@@ -10968,7 +11223,12 @@ type GetSandboxJobPullRequestTriggerRow struct {
 func (q *Queries) GetSandboxJobPullRequestTrigger(ctx context.Context, db DBTX, arg GetSandboxJobPullRequestTriggerParams) (GetSandboxJobPullRequestTriggerRow, error) {
 	row := db.QueryRow(ctx, getSandboxJobPullRequestTrigger, arg.AccountID, arg.Name)
 	var i GetSandboxJobPullRequestTriggerRow
-	err := row.Scan(&i.Repository, &i.InstallationID, &i.BaseBranches)
+	err := row.Scan(
+		&i.Repository,
+		&i.InstallationID,
+		&i.RepositoryID,
+		&i.BaseBranches,
+	)
 	return i, err
 }
 
@@ -20859,6 +21119,39 @@ func (q *Queries) MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, db DBTX,
 	return err
 }
 
+const matchSandboxJobPullRequestTriggers = `-- name: MatchSandboxJobPullRequestTriggers :many
+SELECT name FROM sandbox_job_pull_request_triggers
+WHERE account_id=$1::text::uuid AND repository_id=$2
+  AND (cardinality(base_branches)=0 OR $3::text=ANY(base_branches))
+ORDER BY name
+`
+
+type MatchSandboxJobPullRequestTriggersParams struct {
+	AccountID    string
+	RepositoryID int64
+	BaseBranch   string
+}
+
+func (q *Queries) MatchSandboxJobPullRequestTriggers(ctx context.Context, db DBTX, arg MatchSandboxJobPullRequestTriggersParams) ([]string, error) {
+	rows, err := db.Query(ctx, matchSandboxJobPullRequestTriggers, arg.AccountID, arg.RepositoryID, arg.BaseBranch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const meterSandboxRunningUse = `-- name: MeterSandboxRunningUse :one
 WITH due AS (
   SELECT u.sandbox_id, u.account_id, date_trunc('minute', u.updated_at) AS minute,
@@ -21757,6 +22050,21 @@ func (q *Queries) PruneSandboxJobCache(ctx context.Context, db DBTX, accountID s
 	return err
 }
 
+const pruneSandboxJobPullRequestRuns = `-- name: PruneSandboxJobPullRequestRuns :exec
+DELETE FROM sandbox_job_pull_request_runs WHERE id IN (
+    SELECT r.id FROM sandbox_job_pull_request_runs r
+    WHERE r.state='done' AND r.updated_at<=now()-make_interval(days=>$1::int)
+      AND NOT EXISTS (SELECT 1 FROM sandbox_jobs j WHERE j.id=r.job_id)
+    ORDER BY r.updated_at LIMIT 100
+)
+`
+
+// A record outlives its job, and GitHub's redeliveries when it had no job.
+func (q *Queries) PruneSandboxJobPullRequestRuns(ctx context.Context, db DBTX, keepDays int32) error {
+	_, err := db.Exec(ctx, pruneSandboxJobPullRequestRuns, keepDays)
+	return err
+}
+
 const pruneSandboxJobs = `-- name: PruneSandboxJobs :exec
 DELETE FROM sandbox_jobs WHERE id IN (
     SELECT j.id FROM sandbox_jobs j
@@ -22298,6 +22606,24 @@ func (q *Queries) ReadSandboxPipelineContext(ctx context.Context, db DBTX, arg R
 	return i, err
 }
 
+const recheckSandboxJobPullRequestRuns = `-- name: RecheckSandboxJobPullRequestRuns :exec
+UPDATE sandbox_job_pull_request_runs SET recheck=true, next_at=now(), updated_at=now()
+WHERE account_id=$1::text::uuid AND repository_id=$2
+  AND pull_number=$3 AND state<>'done'
+`
+
+type RecheckSandboxJobPullRequestRunsParams struct {
+	AccountID    string
+	RepositoryID int64
+	PullNumber   int64
+}
+
+// Every event of a pull request makes its live runs read it again.
+func (q *Queries) RecheckSandboxJobPullRequestRuns(ctx context.Context, db DBTX, arg RecheckSandboxJobPullRequestRunsParams) error {
+	_, err := db.Exec(ctx, recheckSandboxJobPullRequestRuns, arg.AccountID, arg.RepositoryID, arg.PullNumber)
+	return err
+}
+
 const reclaimSandboxTCPPublicPorts = `-- name: ReclaimSandboxTCPPublicPorts :execrows
 UPDATE sandbox_ports p SET tcp_public_port=NULL FROM sandbox_sessions sb
  WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL
@@ -22675,6 +23001,50 @@ func (q *Queries) RecordSandboxJobPublication(ctx context.Context, db DBTX, arg 
 		arg.PublishedBy,
 		arg.Protection,
 		arg.Gate,
+	)
+	return err
+}
+
+const recordSandboxJobPullRequestRun = `-- name: RecordSandboxJobPullRequestRun :exec
+INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,pull_number,head_sha,state,result,reason)
+VALUES ($1::text::uuid,$2,$3,$4,$5,
+        $6,$7,CASE WHEN $8::text='' THEN 'waiting' ELSE 'done' END,
+        NULLIF($8::text,''),$9)
+ON CONFLICT (account_id,name,repository_id,pull_number,head_sha) DO UPDATE SET
+    repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
+    stop_reason='', recheck=true, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
+WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY($10::text[])
+`
+
+type RecordSandboxJobPullRequestRunParams struct {
+	AccountID      string
+	Name           string
+	Repository     string
+	RepositoryID   int64
+	InstallationID int64
+	PullNumber     int64
+	HeadSha        string
+	Result         string
+	Reason         string
+	Repeatable     []string
+}
+
+// A redelivered event changes nothing. A commit whose run stopped before it
+// could give a verdict starts over under a new generation, so reopening the
+// pull request or pushing the commit again tests it.
+func (q *Queries) RecordSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg RecordSandboxJobPullRequestRunParams) error {
+	_, err := db.Exec(ctx, recordSandboxJobPullRequestRun,
+		arg.AccountID,
+		arg.Name,
+		arg.Repository,
+		arg.RepositoryID,
+		arg.InstallationID,
+		arg.PullNumber,
+		arg.HeadSha,
+		arg.Result,
+		arg.Reason,
+		arg.Repeatable,
 	)
 	return err
 }
@@ -23655,6 +24025,26 @@ func (q *Queries) RenewSandboxJobLease(ctx context.Context, db DBTX, arg RenewSa
 	return result.RowsAffected(), nil
 }
 
+const renewSandboxJobPullRequestCheck = `-- name: RenewSandboxJobPullRequestCheck :execrows
+UPDATE sandbox_job_pull_request_checks SET number=number+1, check_id=NULL, completed=false, delivered=''
+WHERE run_id=$1::text::uuid AND claim=$2::text::uuid
+`
+
+type RenewSandboxJobPullRequestCheckParams struct {
+	ID    string
+	Claim string
+}
+
+// The next number names a new Check, so a completed one is never reopened. It
+// is stored first: a create whose answer is lost is found again by its number.
+func (q *Queries) RenewSandboxJobPullRequestCheck(ctx context.Context, db DBTX, arg RenewSandboxJobPullRequestCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, renewSandboxJobPullRequestCheck, arg.ID, arg.Claim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewSandboxSessionLease = `-- name: RenewSandboxSessionLease :one
 UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::double precision),
   last_activity_at=greatest(last_activity_at, $2::timestamptz), updated_at=now()
@@ -23737,6 +24127,33 @@ func (q *Queries) RenewSandboxToolCallLease(ctx context.Context, db DBTX, arg Re
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const replaceSandboxJobPullRequestRuns = `-- name: ReplaceSandboxJobPullRequestRuns :one
+WITH other AS (
+ SELECT o.id, o.stop_reason FROM sandbox_job_pull_request_runs r
+ JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
+   AND o.pull_number=r.pull_number AND o.id<>r.id AND o.state<>'done'
+ WHERE r.id=$1::text::uuid AND r.claim=$2::text::uuid
+), stopped AS (
+ UPDATE sandbox_job_pull_request_runs o SET stop_reason='superseded', next_at=now(), updated_at=now()
+ FROM other WHERE o.id=other.id AND other.stop_reason=''
+)
+SELECT count(*)::int AS live FROM other
+`
+
+type ReplaceSandboxJobPullRequestRunsParams struct {
+	ID    string
+	Claim string
+}
+
+// The caller has just seen its own commit at the head of the pull request, so
+// every other live run of this trigger tests an old one. It waits for them.
+func (q *Queries) ReplaceSandboxJobPullRequestRuns(ctx context.Context, db DBTX, arg ReplaceSandboxJobPullRequestRunsParams) (int32, error) {
+	row := db.QueryRow(ctx, replaceSandboxJobPullRequestRuns, arg.ID, arg.Claim)
+	var live int32
+	err := row.Scan(&live)
+	return live, err
 }
 
 const replaceSandboxToolGrant = `-- name: ReplaceSandboxToolGrant :execrows
@@ -24687,6 +25104,27 @@ func (q *Queries) RetrySandboxBrowserChallenge(ctx context.Context, db DBTX, arg
 		arg.MaxAttempts,
 		arg.ID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retrySandboxJobPullRequestRun = `-- name: RetrySandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs
+SET state='waiting', job_id=NULL, revision=NULL, infrastructure_retry=infrastructure_retry+1, claim=NULL,
+    next_at=now()+make_interval(secs=>$1::int), updated_at=now()
+WHERE id=$2::text::uuid AND claim=$3::text::uuid AND state='running'
+`
+
+type RetrySandboxJobPullRequestRunParams struct {
+	DelaySeconds int32
+	ID           string
+	Claim        string
+}
+
+func (q *Queries) RetrySandboxJobPullRequestRun(ctx context.Context, db DBTX, arg RetrySandboxJobPullRequestRunParams) (int64, error) {
+	result, err := db.Exec(ctx, retrySandboxJobPullRequestRun, arg.DelaySeconds, arg.ID, arg.Claim)
 	if err != nil {
 		return 0, err
 	}
@@ -27390,6 +27828,41 @@ func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJo
 	return result.RowsAffected(), nil
 }
 
+const saveSandboxJobPullRequestCheck = `-- name: SaveSandboxJobPullRequestCheck :execrows
+UPDATE sandbox_job_pull_request_checks
+SET seen=$1, check_id=NULLIF($2::bigint,0), completed=$3, delivered=$4,
+    settled=$5, attempts=0, claim=NULL, next_at=now()+make_interval(secs=>$6::int)
+WHERE run_id=$7::text::uuid AND claim=$8::text::uuid
+`
+
+type SaveSandboxJobPullRequestCheckParams struct {
+	Version      string
+	CheckID      int64
+	Completed    bool
+	Delivered    string
+	Settled      bool
+	DelaySeconds int32
+	ID           string
+	Claim        string
+}
+
+func (q *Queries) SaveSandboxJobPullRequestCheck(ctx context.Context, db DBTX, arg SaveSandboxJobPullRequestCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, saveSandboxJobPullRequestCheck,
+		arg.Version,
+		arg.CheckID,
+		arg.Completed,
+		arg.Delivered,
+		arg.Settled,
+		arg.DelaySeconds,
+		arg.ID,
+		arg.Claim,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const saveSandboxToolCall = `-- name: SaveSandboxToolCall :execrows
 UPDATE sandbox_tool_calls
 SET state=$1::text, progress=$2::jsonb,
@@ -28155,6 +28628,32 @@ func (q *Queries) StartSandboxAction(ctx context.Context, db DBTX, arg StartSand
 	return result.RowsAffected(), nil
 }
 
+const startSandboxJobPullRequestRun = `-- name: StartSandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs
+SET state='running', job_id=$1::text::uuid, revision=$2, reason='', claim=NULL, next_at=now(), updated_at=now()
+WHERE id=$3::text::uuid AND claim=$4::text::uuid AND state='waiting'
+`
+
+type StartSandboxJobPullRequestRunParams struct {
+	JobID    string
+	Revision pgtype.Int4
+	ID       string
+	Claim    string
+}
+
+func (q *Queries) StartSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg StartSandboxJobPullRequestRunParams) (int64, error) {
+	result, err := db.Exec(ctx, startSandboxJobPullRequestRun,
+		arg.JobID,
+		arg.Revision,
+		arg.ID,
+		arg.Claim,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const startSandboxPipelineAttempt = `-- name: StartSandboxPipelineAttempt :execrows
 WITH marked AS (
  UPDATE sandbox_pipeline_plans SET last_admitted_on=$2::date
@@ -28239,6 +28738,25 @@ func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSan
 		arg.TtlSeconds,
 		arg.SessionID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const stopSandboxJobPullRequestRun = `-- name: StopSandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs SET stop_reason=$1, claim=NULL, next_at=now(), updated_at=now()
+WHERE id=$2::text::uuid AND claim=$3::text::uuid AND state<>'done'
+`
+
+type StopSandboxJobPullRequestRunParams struct {
+	StopReason string
+	ID         string
+	Claim      string
+}
+
+func (q *Queries) StopSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg StopSandboxJobPullRequestRunParams) (int64, error) {
+	result, err := db.Exec(ctx, stopSandboxJobPullRequestRun, arg.StopReason, arg.ID, arg.Claim)
 	if err != nil {
 		return 0, err
 	}

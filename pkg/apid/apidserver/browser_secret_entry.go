@@ -119,6 +119,12 @@ func (s *server) requestSecretEntry(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, prob)
 		return
 	}
+	if input.Scope == "" {
+		if scope, prob = s.requestedAppScope(r.Context(), app, ""); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
 	_, key, _, _ := middleware.PrincipalFrom(r)
 	response, err := s.mintSecretEntry(r.Context(), acct, actorAccount(r, acct), key, app, scope, input, nil)
 	if err != nil {

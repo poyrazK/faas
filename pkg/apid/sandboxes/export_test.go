@@ -20,6 +20,9 @@ func (s *SandboxJobSecretService) CommandEnv(ctx context.Context, account string
 	return s.commandEnv(ctx, account, input)
 }
 
+// JobCacheDigest exposes jobCacheDigest to sandboxes_test.
+var JobCacheDigest = jobCacheDigest
+
 // SandboxJobSecretNamespace exposes sandboxJobSecretNamespace.
 var SandboxJobSecretNamespace = sandboxJobSecretNamespace
 
