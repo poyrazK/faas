@@ -759,8 +759,11 @@ func (v *JailerVMM) PauseVM(ctx context.Context, l Lease) error {
 // or when a call waits for the guest.
 const reclaimBudget = 2 * time.Second
 
-// reclaimChunkBytes is one write's request; a variable for the metal bench.
-var reclaimChunkBytes int64 = 16 << 20
+// reclaimChunkBytes is one write's request. It is small because the kernel
+// notices the interrupt only between batches of a quarter of the request: with
+// 16 MB a call that arrived mid-reclaim waited up to 2.7 s on the test host,
+// with 4 MB up to 0.9 s. A variable for the metal bench.
+var reclaimChunkBytes int64 = 4 << 20
 
 // procMeminfoPath is replaced in tests.
 var procMeminfoPath = "/proc/meminfo"

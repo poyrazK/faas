@@ -569,8 +569,8 @@ func TestFreezeMetrics(t *testing.T) {
 }
 
 // The fake memory.reclaim is a regular file, so it holds the last chunk
-// requested: file pages (20 MiB) arrive as 16 + 4 MiB, and file plus anon
-// pages (28 MiB) as 16 + 12 MiB.
+// requested: file pages (18 MiB) end with 2 MiB, and file plus anon pages
+// (25 MiB) with 1 MiB.
 func TestReclaimVMMemoryRequestsReclaimablePagesInChunks(t *testing.T) {
 	meminfo := filepath.Join(t.TempDir(), "meminfo")
 	saved := procMeminfoPath
@@ -582,10 +582,10 @@ func TestReclaimVMMemoryRequestsReclaimablePagesInChunks(t *testing.T) {
 		swapFree  string
 		lastChunk int64
 	}{
-		{lease: Lease{Instance: "noswap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "0", lastChunk: 4 << 20},
-		{lease: Lease{Instance: "swap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "1048576", lastChunk: 12 << 20},
-		{lease: Lease{Instance: "swapoff", Plan: api.PlanPro}, swapMax: "0", swapFree: "1048576", lastChunk: 4 << 20},
-		{lease: Lease{Instance: "build", IsBuilder: true}, swapMax: "max", swapFree: "1048576", lastChunk: 12 << 20},
+		{lease: Lease{Instance: "noswap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "0", lastChunk: 2 << 20},
+		{lease: Lease{Instance: "swap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "1048576", lastChunk: 1 << 20},
+		{lease: Lease{Instance: "swapoff", Plan: api.PlanPro}, swapMax: "0", swapFree: "1048576", lastChunk: 2 << 20},
+		{lease: Lease{Instance: "build", IsBuilder: true}, swapMax: "max", swapFree: "1048576", lastChunk: 1 << 20},
 	} {
 		parent := ParentCgroupFor(tc.lease.Plan)
 		if tc.lease.IsBuilder {
@@ -597,7 +597,7 @@ func TestReclaimVMMemoryRequestsReclaimablePagesInChunks(t *testing.T) {
 		}
 		files := map[string]string{
 			"memory.current":      "41943040\n",
-			"memory.stat":         "anon 8388608\nfile 20971520\nkernel 1048576\n",
+			"memory.stat":         "anon 7340032\nfile 18874368\nkernel 1048576\n",
 			"memory.swap.current": "1024\n",
 			"memory.swap.max":     tc.swapMax + "\n",
 			"memory.reclaim":      "",

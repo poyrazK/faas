@@ -21,8 +21,8 @@ package fcvm
 // as reclaim needs.
 
 import (
-	"context"
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +33,10 @@ import (
 	"syscall"
 	"time"
 )
+
+// agedReclaimChunkBytes is one memory.reclaim request on a running VM, which
+// no call waits for.
+const agedReclaimChunkBytes int64 = 16 << 20
 
 // ColdKeep is what a compression leaves resident: the youngest Generations
 // of the multi-gen LRU, or, without its debugfs interface, Percent of the
@@ -352,7 +356,7 @@ func reclaimColdVMMemory(l Lease, keepPercent int, stop func() bool) (VMMemoryRe
 		if remaining <= 0 {
 			break
 		}
-		n := min(reclaimChunkBytes, target-requested)
+		n := min(agedReclaimChunkBytes, target-requested)
 		err := writeMemoryReclaim(context.Background(), filepath.Join(scope, "memory.reclaim"), n, min(remaining, lruGenWriteTimeout))
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
 			// Nothing more the kernel can take, or out of time mid-write.

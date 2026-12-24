@@ -428,7 +428,7 @@ Measured on the test host (`TestMetalSandboxFreezeFinishBench`, 2 GB sessions, F
 
 **Decision.** `Manager.CompressFrozen` runs again on a session whose freeze reports `Unfinished`, every 3 s, up to 8 passes per freeze, until a pass ends for lack of anything to reclaim.
 - **Only on a node that wants the memory:** when `faas-tenant.slice`'s charged memory is at least `SandboxFinishCompressPercent` (50) of the admission ceiling, or the reclaim watermark when one is set. Below it a heavy session stays as its freeze left it, and its next call pays nothing extra. The 120 s squeeze tick looks again, so a node that fills later gets the memory back then, ahead of the 90% stop for new sessions.
-- **A waiting call ends a pass:** a call that waits for the guest (`AwaitFrozen`) stops the reclaim running on it, interrupting the kernel write, in a later pass and in the freeze itself. Before, it waited for up to the whole 2 s.
+- **A waiting call ends a pass:** a call that waits for the guest (`AwaitFrozen`) stops the reclaim running on it, interrupting the kernel write, in a later pass and in the freeze itself. Requests shrink from 16 to 4 MB, since the kernel notices the interrupt only between batches: a call 500 ms into a reclaim then waited 1–924 ms on the test host (n=8), against up to 2.7 s with 16 MB.
 - **After a vmmd restart**, or any stream that takes a session over, a frozen session starts with its passes unspent. This closes amendment 3's known gap.
 
 There is no new switch: it follows `FAAS_SANDBOX_FREEZE_RECLAIM`.
