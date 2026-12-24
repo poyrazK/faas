@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +67,9 @@ func cmdAgentDevLocal(o agentDevOptions) int {
 	run.warnDifferences()
 	if err := run.buildImage(ctx, o.dir); err != nil {
 		return printErr("Could not build the agent's image", err)
+	}
+	if err := run.checkSandbox(ctx); err != nil {
+		return printErr("Codex cannot run commands in a container on this machine", err)
 	}
 	report, err := run.start(ctx)
 	if ctx.Err() != nil {
@@ -166,6 +170,9 @@ func (r *agentLocalRun) stage(o agentDevOptions, prompt string, inputs []byte) e
 			return err
 		}
 	}
+	if err := os.WriteFile(filepath.Join(r.dir, agentLocalSeccompFile), agentLocalSeccomp, 0o600); err != nil {
+		return err
+	}
 	if o.noFiles {
 		return nil
 	}
@@ -242,27 +249,42 @@ func (r *agentLocalRun) buildImage(ctx context.Context, dir string) error {
 	return cmd.Run()
 }
 
+// agentLocalSeccomp lets a container's processes make namespaces and mounts,
+// which Docker's default profile refuses and Codex's sandbox (bubblewrap)
+// needs. It refuses the other calls the default profile keeps from a
+// container without capabilities.
+//
+//go:embed agent_local_seccomp.json
+var agentLocalSeccomp []byte
+
+const agentLocalSeccompFile = "seccomp.json"
+
+// needsNamespaces reports whether the agent may sandbox its own commands:
+// Codex does, and an image of the agent's own may run Codex.
+func (r *agentLocalRun) needsNamespaces() bool {
+	return r.agent.Harness.Preset == "codex" || r.agent.BuildDir() != ""
+}
+
+// checkSandbox tries Codex's own sandbox in the container before the run.
+// Where the machine refuses it, Codex starts but each of its commands fails.
+func (r *agentLocalRun) checkSandbox(ctx context.Context) error {
+	if r.agent.Harness.Preset != "codex" {
+		return nil
+	}
+	args := append(r.containerArgs(), "--entrypoint", "codex", r.image, "sandbox", "--", "true")
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if err == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return fmt.Errorf("its sandbox did not start: %s\nLinux distributions that restrict user namespaces with AppArmor, such as Ubuntu 24.04, refuse it; run without --local",
+		terminalSafe(lines[len(lines)-1]))
+}
+
 // args is the docker run command line. The container has no extra
 // privileges and sees only the run's own copies.
 func (r *agentLocalRun) args(name string) []string {
-	ram := r.agent.RAMMB
-	if preset, ok := agentpresets.Lookup(r.agent.Harness.Preset); ram == 0 && ok {
-		ram = preset.DefaultRAMMB
-	}
-	if ram == 0 {
-		ram = api.AgentImageDefaultRAMMB
-	}
-	args := []string{"run", "--rm", "--init", "--name", name, "--workdir", "/work",
-		"--memory", strconv.Itoa(ram) + "m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--volume", filepath.Join(r.dir, "input") + ":/input", "--volume", filepath.Join(r.dir, "work") + ":/work",
-		"--volume", filepath.Join(r.dir, "home") + ":/home/gregale"}
-	// A run on Gregale has uid 1000. Docker Desktop maps file owners itself;
-	// on Linux the caller's uid is the one that can write the mounted files.
-	user := "1000:1000"
-	if runtime.GOOS == "linux" {
-		user = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
-	}
-	args = append(args, "--user", user)
+	args := append(r.containerArgs(), "--name", name)
 	for _, key := range slices.Sorted(maps.Keys(r.env)) {
 		args = append(args, "--env", key+"="+r.env[key])
 	}
@@ -272,6 +294,31 @@ func (r *agentLocalRun) args(name string) []string {
 	// The command replaces an image's ENTRYPOINT too, as on Gregale.
 	args = append(args, "--entrypoint", r.command[0], r.image)
 	return append(args, r.command[1:]...)
+}
+
+// containerArgs is how the run's containers are confined.
+func (r *agentLocalRun) containerArgs() []string {
+	ram := r.agent.RAMMB
+	if preset, ok := agentpresets.Lookup(r.agent.Harness.Preset); ram == 0 && ok {
+		ram = preset.DefaultRAMMB
+	}
+	if ram == 0 {
+		ram = api.AgentImageDefaultRAMMB
+	}
+	args := []string{"run", "--rm", "--init", "--workdir", "/work",
+		"--memory", strconv.Itoa(ram) + "m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--volume", filepath.Join(r.dir, "input") + ":/input", "--volume", filepath.Join(r.dir, "work") + ":/work",
+		"--volume", filepath.Join(r.dir, "home") + ":/home/gregale"}
+	// A run on Gregale has uid 1000. Docker Desktop maps file owners itself;
+	// on Linux the caller's uid is the one that can write the mounted files.
+	user := "1000:1000"
+	if runtime.GOOS == "linux" {
+		user = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+	}
+	if r.needsNamespaces() {
+		args = append(args, "--security-opt", "seccomp="+filepath.Join(r.dir, agentLocalSeccompFile))
+	}
+	return append(args, "--user", user)
 }
 
 type agentLocalReport struct {
@@ -392,4 +439,5 @@ func (r *agentLocalRun) clean(keep bool) {
 	}
 	_ = os.RemoveAll(filepath.Join(r.dir, "home"))
 	_ = os.RemoveAll(filepath.Join(r.dir, "input"))
+	_ = os.Remove(filepath.Join(r.dir, agentLocalSeccompFile))
 }

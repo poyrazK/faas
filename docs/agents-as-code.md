@@ -62,6 +62,10 @@ The agent works on a copy of your files. Gregale's tools, budgets and
 deliveries are not available in a local run, and the container has network
 access, which a run on Gregale does not.
 
+Codex runs its commands in its own sandbox. Some Linux distributions, such as
+Ubuntu 24.04, do not let a container start it, and the command then stops
+before the run. Leave out `--local` there.
+
 ## Start runs with triggers
 
 | Trigger | Starts a run |

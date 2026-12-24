@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +53,42 @@ func TestAgentLocalRunCommand(t *testing.T) {
 	}
 	if args := r.args("run-1"); !slices.Equal(args[len(args)-3:], []string{"img", "agent.mjs", "--task=Go"}) || !slices.Contains(r.secrets, "OPENAI_BASE_URL") {
 		t.Errorf("command %q, from the environment %q", args, r.secrets)
+	}
+}
+
+// Codex sandboxes its commands in namespaces, which Docker's default profile
+// refuses. The run's own profile allows only those on top, and only for
+// agents that may need them.
+func TestAgentLocalRunSandboxProfile(t *testing.T) {
+	for harness, want := range map[string]bool{
+		"{ preset: codex }":                      true,
+		"{ preset: claude-code }":                false,
+		"{ build: agents/triage, run: [codex] }": true,
+	} {
+		args := (&agentLocalRun{agent: localAgent(t, harness).agent, dir: "/tmp/run", image: "img"}).containerArgs()
+		if got := slices.Contains(args, "seccomp=/tmp/run/seccomp.json"); got != want {
+			t.Errorf("%s: own profile = %v, want %v", harness, got, want)
+		}
+		if !slices.Contains(args, "no-new-privileges") || !slices.Contains(args, "ALL") {
+			t.Errorf("%s: %q", harness, args)
+		}
+	}
+	var profile struct {
+		Syscalls []struct{ Names []string }
+	}
+	if err := json.Unmarshal(agentLocalSeccomp, &profile); err != nil || len(profile.Syscalls) != 1 {
+		t.Fatalf("profile: %v", err)
+	}
+	refused := profile.Syscalls[0].Names
+	for _, call := range []string{"bpf", "init_module", "keyctl", "perf_event_open", "userfaultfd", "io_uring_setup"} {
+		if !slices.Contains(refused, call) {
+			t.Errorf("the profile allows %s", call)
+		}
+	}
+	for _, call := range []string{"clone", "clone3", "unshare", "mount", "pivot_root", "umount2"} {
+		if slices.Contains(refused, call) {
+			t.Errorf("the profile refuses %s, which bubblewrap needs", call)
+		}
 	}
 }
 
