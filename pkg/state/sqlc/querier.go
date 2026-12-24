@@ -8986,7 +8986,8 @@ type Querier interface {
 	ReadPublicHostOrg(ctx context.Context, db DBTX, orgID pgtype.UUID) ([]byte, error)
 	// The product whose customer MCP server a public host serves
 	// (ADR-20261223083954): the app named slug, or the owner of the verified
-	// custom domain host, when its current catalog has an mcp block.
+	// custom domain host, when its current catalog has an mcp block. A domain
+	// bound to one project environment is not the product's own address.
 	ReadPublicHostProductMCP(ctx context.Context, db DBTX, arg ReadPublicHostProductMCPParams) (ReadPublicHostProductMCPRow, error)
 	ReadPublicHostProductionDeployment(ctx context.Context, db DBTX, arg ReadPublicHostProductionDeploymentParams) ([][]byte, error)
 	// A routing miss is not a free hostname while customer intent still reserves

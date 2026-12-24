@@ -1094,7 +1094,8 @@ type ReadPublicHostProductMCPRow struct {
 
 // The product whose customer MCP server a public host serves
 // (ADR-20261223083954): the app named slug, or the owner of the verified
-// custom domain host, when its current catalog has an mcp block.
+// custom domain host, when its current catalog has an mcp block. A domain
+// bound to one project environment is not the product's own address.
 func (q *Queries) ReadPublicHostProductMCP(ctx context.Context, db DBTX, arg ReadPublicHostProductMCPParams) (ReadPublicHostProductMCPRow, error) {
 	row := db.QueryRow(ctx, readPublicHostProductMCP, arg.Slug, arg.Host)
 	var i ReadPublicHostProductMCPRow
