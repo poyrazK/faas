@@ -2,7 +2,7 @@
 
 - **Status:** accepted (owner decision 2026-12-24: the four move to beta
   together once `TestReleaseControls` passes on production; it passed 11 of 11
-  steps that day with the rc.421 CLI, while rc.421 was rolling out)
+  steps that day with rc.421 on every production host)
 - **Date:** 2026-12-24
 - **Amends:** the tier of `release-approvals` (ADR-20261020085706),
   `deploy-freezes` (ADR-20261019071733), `scheduled-releases`
