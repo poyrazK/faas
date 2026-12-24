@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
 
@@ -78,5 +80,29 @@ func TestWebhookRetriesWhenTheSyncRequestFails(t *testing.T) {
 	err := svc.HandleWebhookEvent(context.Background(), "push", []byte(contextPushBody("refs/heads/main", false)))
 	if err == nil || !strings.Contains(err.Error(), "database is down") || IsNoBinding(err) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+type adoptedInstallations struct{ got map[int64][]string }
+
+func (a *adoptedInstallations) AdoptInstallation(_ context.Context, id int64, repositories []string) error {
+	a.got[id] = repositories
+	return nil
+}
+
+// The periodic sync offers each installation's repositories to the packages
+// whose own installation is gone, so they do not wait for the next push.
+func TestInstallationSyncerOffersRepositoriesToAgentContexts(t *testing.T) {
+	store := &syncStoreFake{installs: []state.GitHubInstall{{AccountID: "acct-1", InstallationID: 42}, {AccountID: "acct-2", InstallationID: 43}},
+		bindings: map[int64][]state.GitHubBinding{}, bindingErr: map[int64]error{}, removeErr: map[int64]error{}, recordErr: map[int64]error{}}
+	client := &syncClientFake{byInstall: map[int64][]githubdgrpc.Repo{42: {{ID: 7, FullName: "Acme/shop"}}}, errs: map[int64]error{43: errors.New("gone")}}
+	adopted := &adoptedInstallations{got: map[int64][]string{}}
+	syncer := NewInstallationSyncer(store, client)
+	syncer.AgentContexts = adopted
+	if _, err := syncer.SyncOnce(t.Context()); err == nil {
+		t.Fatal("the unreadable installation was not reported")
+	}
+	if len(adopted.got) != 1 || len(adopted.got[42]) != 1 || adopted.got[42][0] != "Acme/shop" {
+		t.Fatalf("offered %v", adopted.got)
 	}
 }

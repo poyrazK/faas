@@ -19,6 +19,11 @@ type AgentContextSyncs interface {
 	RequestGitSyncs(ctx context.Context, change agentcontexts.GitChange) (int64, error)
 }
 
+// AgentContextInstallations moves packages to an account's new installation.
+type AgentContextInstallations interface {
+	AdoptInstallation(ctx context.Context, installationID int64, repositories []string) error
+}
+
 func (s *Service) syncAgentContextsForPush(ctx context.Context, ev PushEvent) error {
 	branch := refToBranch(ev.Ref)
 	if s.AgentContexts == nil || ev.Deleted || branch == "" {

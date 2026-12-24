@@ -558,6 +558,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if realSvc != nil {
 		syncer := githubd.NewInstallationSyncer(lifecycleAdapter, realSvc)
 		syncer.Metrics = installationSyncMetrics
+		syncer.AgentContexts = agentcontexts.New(pool)
 		go githubd.RunInstallationSyncWorker(ctx, syncer, githubd.DefaultInstallationSyncInterval, log)
 	}
 	webhookSvc.InvalidateInstallationSecrets = secretResolver.Invalidate

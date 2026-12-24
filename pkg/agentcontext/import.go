@@ -71,8 +71,13 @@ var importHidden = map[string][]string{
 	".github": {"instructions", "skills", "copilot-instructions.md"},
 }
 
-// importIgnored are directories of installed or generated files.
-var importIgnored = []string{"node_modules", "vendor", "dist", "build", "target", "venv", "__pycache__", "testdata"}
+// importIgnored are directories of installed or generated files. A docs
+// directory may well hold pages under build/ or target/, so --docs leaves out
+// importInstalled only.
+var (
+	importInstalled = []string{"node_modules", "vendor", "venv", "__pycache__"}
+	importIgnored   = append([]string{"dist", "build", "target", "testdata"}, importInstalled...)
+)
 
 // importAlways are files an agent loads into every conversation when they
 // are at the repository root, and the name each gets under instructions/.
@@ -501,6 +506,10 @@ func (im *importer) docs() error {
 			}
 			if d.IsDir() {
 				if f != p && (strings.HasPrefix(d.Name(), ".") || slices.Contains(im.opts.Skip, f)) {
+					return fs.SkipDir
+				}
+				if f != p && slices.Contains(importInstalled, d.Name()) {
+					im.skip(f, "it holds installed packages")
 					return fs.SkipDir
 				}
 				return nil

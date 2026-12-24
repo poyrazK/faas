@@ -56,12 +56,22 @@ func (s *Store) PutGitSource(ctx context.Context, accountID string, plan api.Pla
 		if int(n) >= limits.AgentContextPackagesMax {
 			return ErrPackagesLimit
 		}
-		if err := s.q.UpsertGitSource(ctx, tx, sqlc.UpsertGitSourceParams{AccountID: acct, Name: name, InstallationID: inst,
-			Repository: req.Repository, Branch: req.Branch, Path: req.Path, Live: req.Live}); err != nil {
+		before, err := s.q.GitSourceBefore(ctx, tx, sqlc.GitSourceBeforeParams{AccountID: acct, Name: name,
+			Repository: req.Repository, Branch: req.Branch, Path: req.Path, Live: req.Live})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err := s.q.DeleteGitSyncs(ctx, tx, sqlc.DeleteGitSyncsParams{AccountID: acct, Name: name}); err != nil {
+		// Declared again as it was, a source keeps what it synced: forgetting
+		// it would push the branch's version again and undo a rollback.
+		reset := before.Moved || before.NowLive
+		if err := s.q.UpsertGitSource(ctx, tx, sqlc.UpsertGitSourceParams{AccountID: acct, Name: name, InstallationID: inst,
+			Repository: req.Repository, Branch: req.Branch, Path: req.Path, Live: req.Live, Reset: reset}); err != nil {
 			return err
+		}
+		if reset {
+			if err := s.q.DeleteGitSyncs(ctx, tx, sqlc.DeleteGitSyncsParams{AccountID: acct, Name: name, PullRequests: before.Moved}); err != nil {
+				return err
+			}
 		}
 		_, err = s.q.RequestGitSync(ctx, tx, sqlc.RequestGitSyncParams{AccountID: acct, Name: name})
 		return err
@@ -129,12 +139,47 @@ func (s *Store) RequestGitSyncs(ctx context.Context, c GitChange) (int64, error)
 	if c.PullRequest == 0 {
 		c.Commit = ""
 	}
-	n, err := s.q.RequestGitSyncs(ctx, s.pool, sqlc.RequestGitSyncsParams{PrNumber: int32(c.PullRequest), CommitSha: c.Commit,
-		InstallationID: c.InstallationID, Repository: c.Repository, Branch: c.Branch})
+	var n int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		if err := s.adopt(ctx, tx, c.InstallationID, []string{c.Repository}); err != nil {
+			return err
+		}
+		n, err = s.q.RequestGitSyncs(ctx, tx, sqlc.RequestGitSyncsParams{PrNumber: int32(c.PullRequest), CommitSha: c.Commit,
+			InstallationID: c.InstallationID, Repository: c.Repository, Branch: c.Branch})
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("request context package syncs: %w", err)
 	}
 	return n, nil
+}
+
+// AdoptInstallation moves an account's packages to an installation that has
+// their repositories, when the one they were connected through is gone, and
+// requests their syncs. Installing the GitHub App again makes a new one.
+func (s *Store) AdoptInstallation(ctx context.Context, installationID int64, repositories []string) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.adopt(ctx, tx, installationID, repositories) })
+	if err != nil {
+		return fmt.Errorf("move context packages to installation %d: %w", installationID, err)
+	}
+	return nil
+}
+
+func (s *Store) adopt(ctx context.Context, tx pgx.Tx, installationID int64, repositories []string) error {
+	names := make([]string, len(repositories))
+	for i, r := range repositories {
+		names[i] = strings.ToLower(r)
+	}
+	moved, err := s.q.AdoptGitSources(ctx, tx, sqlc.AdoptGitSourcesParams{InstallationID: installationID, Repositories: names})
+	if err != nil {
+		return err
+	}
+	for _, m := range moved {
+		if _, err := s.q.RequestGitSync(ctx, tx, sqlc.RequestGitSyncParams{AccountID: m.AccountID, Name: m.Name}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GitSyncWork is one claimed sync request with its source.

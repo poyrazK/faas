@@ -62,6 +62,47 @@ func (q *Queries) ActiveCanaries(ctx context.Context, db DBTX, lim int32) ([]Age
 	return items, nil
 }
 
+const adoptGitSources = `-- name: AdoptGitSources :many
+UPDATE agent_context_git_sources s SET installation_id = i.installation_id, updated_at = now()
+FROM github_installations i
+WHERE i.installation_id = $1 AND i.account_id = s.account_id AND s.installation_id <> i.installation_id
+  AND lower(s.repository) = ANY($2::text[])
+  AND NOT EXISTS (SELECT 1 FROM github_installations o WHERE o.account_id = s.account_id AND o.installation_id = s.installation_id)
+RETURNING s.account_id, s.name
+`
+
+type AdoptGitSourcesParams struct {
+	InstallationID int64
+	Repositories   []string
+}
+
+type AdoptGitSourcesRow struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+// An account that installs the GitHub App again gets a new installation. Its
+// sources whose own installation is gone move to one that has the repository.
+func (q *Queries) AdoptGitSources(ctx context.Context, db DBTX, arg AdoptGitSourcesParams) ([]AdoptGitSourcesRow, error) {
+	rows, err := db.Query(ctx, adoptGitSources, arg.InstallationID, arg.Repositories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AdoptGitSourcesRow{}
+	for rows.Next() {
+		var i AdoptGitSourcesRow
+		if err := rows.Scan(&i.AccountID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const answerNeeds = `-- name: AnswerNeeds :execrows
 UPDATE agent_context_needs
 SET status = 'answered', answer_package = $1, answer_version = $2,
@@ -798,16 +839,18 @@ func (q *Queries) DeleteGitSource(ctx context.Context, db DBTX, arg DeleteGitSou
 }
 
 const deleteGitSyncs = `-- name: DeleteGitSyncs :exec
-DELETE FROM agent_context_git_syncs WHERE account_id = $1 AND name = $2
+DELETE FROM agent_context_git_syncs WHERE account_id = $1 AND name = $2 AND (pr_number = 0 OR $3::boolean)
 `
 
 type DeleteGitSyncsParams struct {
-	AccountID pgtype.UUID
-	Name      string
+	AccountID    pgtype.UUID
+	Name         string
+	PullRequests bool
 }
 
+// The branch's sync, and with pull_requests also theirs.
 func (q *Queries) DeleteGitSyncs(ctx context.Context, db DBTX, arg DeleteGitSyncsParams) error {
-	_, err := db.Exec(ctx, deleteGitSyncs, arg.AccountID, arg.Name)
+	_, err := db.Exec(ctx, deleteGitSyncs, arg.AccountID, arg.Name, arg.PullRequests)
 	return err
 }
 
@@ -1687,6 +1730,42 @@ func (q *Queries) GetVersion(ctx context.Context, db DBTX, arg GetVersionParams)
 		&i.Note,
 		&i.CreatedAt,
 	)
+	return i, err
+}
+
+const gitSourceBefore = `-- name: GitSourceBefore :one
+SELECT (lower(repository) <> lower($1::text) OR branch <> $2::text OR path <> $3::text)::boolean AS moved,
+       ($4::boolean AND NOT live)::boolean AS now_live
+FROM agent_context_git_sources WHERE account_id = $5 AND name = $6 FOR UPDATE
+`
+
+type GitSourceBeforeParams struct {
+	Repository string
+	Branch     string
+	Path       string
+	Live       bool
+	AccountID  pgtype.UUID
+	Name       string
+}
+
+type GitSourceBeforeRow struct {
+	Moved   bool
+	NowLive bool
+}
+
+// What a new declaration of a source changes: the place it reads, and
+// whether versions become live now.
+func (q *Queries) GitSourceBefore(ctx context.Context, db DBTX, arg GitSourceBeforeParams) (GitSourceBeforeRow, error) {
+	row := db.QueryRow(ctx, gitSourceBefore,
+		arg.Repository,
+		arg.Branch,
+		arg.Path,
+		arg.Live,
+		arg.AccountID,
+		arg.Name,
+	)
+	var i GitSourceBeforeRow
+	err := row.Scan(&i.Moved, &i.NowLive)
 	return i, err
 }
 
@@ -3442,7 +3521,7 @@ WHERE v.package_id = $1
                   WHERE su.package_id = $1 AND su.state IN ('pending', 'running') AND v.version IN (su.candidate_version, su.base_version))
   AND NOT EXISTS (SELECT 1 FROM agent_context_bindings b
                   WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
-  AND NOT EXISTS (SELECT 1 FROM agent_context_agent_bindings b
+  AND NOT EXISTS (SELECT 1 FROM agent_context_agent_bindings b JOIN agents a ON a.id = b.agent_id AND a.state = 'active'
                   WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = $1 ORDER BY k.version DESC LIMIT $2)
@@ -4575,7 +4654,11 @@ INSERT INTO agent_context_git_sources AS s (account_id, name, installation_id, r
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (account_id, name) DO UPDATE SET installation_id = excluded.installation_id, repository = excluded.repository,
   branch = excluded.branch, path = excluded.path, live = excluded.live, updated_at = now(),
-  synced_commit = '', synced_kind = '', synced_reads = '{}', synced_version = NULL, synced_at = NULL
+  synced_commit = CASE WHEN $8::boolean THEN '' ELSE s.synced_commit END,
+  synced_kind = CASE WHEN $8::boolean THEN '' ELSE s.synced_kind END,
+  synced_reads = CASE WHEN $8::boolean THEN '{}' ELSE s.synced_reads END,
+  synced_version = CASE WHEN $8::boolean THEN NULL ELSE s.synced_version END,
+  synced_at = CASE WHEN $8::boolean THEN NULL ELSE s.synced_at END
 `
 
 type UpsertGitSourceParams struct {
@@ -4586,9 +4669,10 @@ type UpsertGitSourceParams struct {
 	Branch         string
 	Path           string
 	Live           bool
+	Reset          bool
 }
 
-// A source that moves to another place forgets what it synced.
+// A source forgets what it synced when reset is set.
 func (q *Queries) UpsertGitSource(ctx context.Context, db DBTX, arg UpsertGitSourceParams) error {
 	_, err := db.Exec(ctx, upsertGitSource,
 		arg.AccountID,
@@ -4598,6 +4682,7 @@ func (q *Queries) UpsertGitSource(ctx context.Context, db DBTX, arg UpsertGitSou
 		arg.Branch,
 		arg.Path,
 		arg.Live,
+		arg.Reset,
 	)
 	return err
 }

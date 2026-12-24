@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 )
 
@@ -62,5 +63,25 @@ func TestLookForEndsOnALinkLoop(t *testing.T) {
 	x.lookFor([]string{"loop/x.md"})
 	if x.lookFor([]string{"loop/x.md"}) {
 		t.Fatal("the same path is looked for again")
+	}
+}
+
+// A link out of the package's directory is met again by every level of
+// imports that goes through it.
+func TestReadArchiveWithALinkOutOfTheDirectory(t *testing.T) {
+	for _, target := range []string{"../../docs", "/docs"} {
+		archive := gitArchive(t, map[string]string{
+			"pkg/agent/AGENTS.md": "Rules. @docs/a.md @notes.md",
+			"pkg/agent/notes.md":  "Notes. @docs/b.md",
+			"pkg/agent/docs":      "-> " + target,
+			"docs/a.md":           "A", "docs/b.md": "B",
+		})
+		tree, err := readRepositoryArchive(t.Context(), bytes.NewReader(archive), "shop", "pkg/agent", t.TempDir()+"/tree", 1<<20)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		if len(tree.Bundle.Files) != 2 || !slices.Contains(tree.Reads, "docs") {
+			t.Fatalf("%s: %d files, reads %v", target, len(tree.Bundle.Files), tree.Reads)
+		}
 	}
 }

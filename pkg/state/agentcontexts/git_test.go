@@ -158,6 +158,10 @@ func TestPushGitSync(t *testing.T) {
 	}
 	sync("two", 2)
 	live(1)
+	// Connecting again the same way does not undo the rollback either.
+	put()
+	sync("two", 2)
+	live(1)
 	// A version pushed by hand on top stays the newest one too.
 	if _, err := s.Push(ctx, acct, api.PlanPro, files("by hand"), "", true); err != nil {
 		t.Fatal(err)
@@ -177,6 +181,7 @@ func TestPushGitSync(t *testing.T) {
 			t.Fatalf("after %s the sync stored %d, %v", after, v, err)
 		}
 	}
+	req.Branch = "dev"
 	put()
 	lost(w, "a change of the source")
 	w = claim()
@@ -245,4 +250,106 @@ func TestGitPullRequestSyncsAndSweep(t *testing.T) {
 	if n, err := s.RequestGitSyncs(ctx, pr); err != nil || n != 0 {
 		t.Fatalf("a deleted package still follows its branch: %d, %v", n, err)
 	}
+}
+
+// Turning live on makes the branch's version live though it was synced as a
+// draft, and keeps what is known about pull requests.
+func TestPutGitSourceTurnsLiveOn(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO github_installations (account_id, installation_id) VALUES ('`+acct+`', 7)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "shop", map[string]string{"a.md": "one"}), "", true); err != nil {
+		t.Fatal(err)
+	}
+	req := api.PutAgentContextGitSourceRequest{Repository: "acme/shop", Branch: "main"}
+	for _, live := range []bool{false, true} {
+		req.Live = live
+		if _, err := s.PutGitSource(ctx, acct, api.PlanPro, "shop", req); err != nil {
+			t.Fatal(err)
+		}
+		w, err := s.ClaimGitSync(ctx, "w")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.PushGitSync(ctx, w, bundle(t, "shop", map[string]string{"a.md": "two"}), "n")
+		if err != nil || v != 2 {
+			t.Fatalf("live %t: version %d, %v", live, v, err)
+		}
+		if err := s.FinishGitSync(ctx, w, agentcontexts.GitSyncResult{Commit: commitA, Kind: "package", Version: &v}); err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]int{false: 1, true: 2}[live]
+		if p, err := s.Get(ctx, acct, "shop"); err != nil || *p.LiveVersion != want {
+			t.Fatalf("live %t: live version %d, %v; want %d", live, *p.LiveVersion, err, want)
+		}
+		if live {
+			break
+		}
+		pr := agentcontexts.GitChange{InstallationID: 7, Repository: "acme/shop", Branch: "main", PullRequest: 3, Commit: commitA}
+		if _, err := s.RequestGitSyncs(ctx, pr); err != nil {
+			t.Fatal(err)
+		}
+		if w, err = s.ClaimGitSync(ctx, "w"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishGitSync(ctx, w, agentcontexts.GitSyncResult{Commented: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var commented bool
+	if err := pool.QueryRow(ctx, `SELECT commented FROM agent_context_git_syncs WHERE pr_number = 3`).Scan(&commented); err != nil || !commented {
+		t.Fatalf("the pull request's comment was forgotten: %t, %v", commented, err)
+	}
+}
+
+// Installing the GitHub App again makes a new installation. It takes over the
+// account's sources only when their own is gone and it has the repository.
+func TestNewInstallationTakesOverGitSources(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO github_installations (account_id, installation_id) VALUES ('` + acct + `', 7), ('` + other + `', 9)`)
+	for name, repo := range map[string]string{"shop": "Acme/shop", "docs": "acme/docs"} {
+		if _, err := s.PutGitSource(ctx, acct, api.PlanPro, name, api.PutAgentContextGitSourceRequest{Repository: repo, Branch: "main", InstallationID: 7}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	follows := func(name string, want int64) {
+		t.Helper()
+		if src, err := s.GitSource(ctx, acct, name); err != nil || src.InstallationID != want {
+			t.Fatalf("%s follows through %d, %v; want %d", name, src.InstallationID, err, want)
+		}
+	}
+	push := func(installation int64) int64 {
+		t.Helper()
+		n, err := s.RequestGitSyncs(ctx, agentcontexts.GitChange{InstallationID: installation, Repository: "acme/shop", Branch: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	exec(`INSERT INTO github_installations (account_id, installation_id) VALUES ('` + acct + `', 8)`)
+	if n := push(8); n != 0 {
+		t.Fatalf("a second installation took %d sources of a working one", n)
+	}
+	exec(`DELETE FROM github_installations WHERE installation_id = 7`)
+	if n := push(9); n != 0 {
+		t.Fatalf("another account's installation took %d sources", n)
+	}
+	if n := push(8); n != 1 {
+		t.Fatalf("a push through the new installation matched %d sources", n)
+	}
+	follows("shop", 8)
+	follows("docs", 7)
+	if err := s.AdoptInstallation(ctx, 8, []string{"Acme/Docs"}); err != nil {
+		t.Fatal(err)
+	}
+	follows("docs", 8)
 }

@@ -126,8 +126,8 @@ type extractor struct {
 
 	// An import's first pass takes the files found by their path, each later
 	// one those in want, and the links among their parent directories. links
-	// are the links taken so far and where they lead, fresh those of the last
-	// pass, reads every path looked for.
+	// are the links taken so far and where they lead ("" is out of the tree),
+	// fresh those of the last pass, reads every path looked for.
 	later   bool
 	want    map[string]bool
 	parents map[string]bool
@@ -169,7 +169,9 @@ func (x *extractor) lookFor(paths []string) bool {
 		x.looked[p], x.want[p] = true, true
 		x.reads = append(x.reads, p)
 		for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
-			if target, ok := x.links[dir]; ok {
+			if target, ok := x.links[dir]; ok && target == "" {
+				break // Nothing behind it is in the tree.
+			} else if ok {
 				todo = append(todo, path.Join(target, strings.TrimPrefix(p, dir+"/")))
 			} else {
 				x.parents[dir] = true
@@ -226,14 +228,16 @@ func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
 			return fmt.Errorf("agent context sync: link %s: %w", p, err)
 		}
 		target := path.Join(path.Dir(p), h.Linkname) //nolint:gosec // G305: a name to look for in the archive, never opened.
-		if !path.IsAbs(h.Linkname) && filepath.IsLocal(target) {
-			x.links[p] = target
+		if path.IsAbs(h.Linkname) || !filepath.IsLocal(target) {
+			target = ""
+		} else {
 			x.fresh = append(x.fresh, p)
-			if !x.looked[p] && !agentcontext.ImportCandidate(p) {
-				// A changed link changes what is behind it.
-				x.looked[p] = true
-				x.reads = append(x.reads, p)
-			}
+		}
+		x.links[p] = target
+		if !x.looked[p] && !agentcontext.ImportCandidate(p) {
+			// A changed link changes what is behind it.
+			x.looked[p] = true
+			x.reads = append(x.reads, p)
 		}
 		return nil
 	}

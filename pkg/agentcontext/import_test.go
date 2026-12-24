@@ -91,6 +91,10 @@ func TestImportRepository(t *testing.T) {
 		{name: "docs are knowledge", files: map[string]string{
 			"docs/api.md": "API", "docs/logo.svg": "<svg/>", "docs/.draft/x.md": "no", "NOTES.txt": "n",
 		}, opts: ImportOptions{Docs: []string{"./docs", "NOTES.txt"}}, want: "knowledge/NOTES.txt knowledge/docs/api.md"},
+		{name: "docs leave out installed packages", files: map[string]string{
+			"docs/api.md": "API", "docs/build/linux.md": "L", "docs/node_modules/p/README.md": "no", "docs/site/vendor/x/LICENSE.txt": "no",
+		}, opts: ImportOptions{Docs: []string{"docs"}}, want: "knowledge/docs/api.md knowledge/docs/build/linux.md",
+			skips: []string{"docs/node_modules: it holds installed packages", "docs/site/vendor: it holds installed packages"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -3,6 +3,7 @@ package agentcontexts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -48,6 +49,47 @@ func TestAgentBindings(t *testing.T) {
 	}
 	if err := s.DeleteAgentBinding(ctx, acct, "triage"); !errors.Is(err, agentcontexts.ErrNotFound) {
 		t.Fatalf("the binding outlived its package: %v", err)
+	}
+}
+
+// A version a hosted agent pins is kept until the agent is deleted.
+func TestDeletedAgentReleasesItsVersion(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO agents (id, account_id, name) VALUES ('cccccccc-0000-0000-0000-000000000001', $1, 'triage')`, acct); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	push := func(times int) {
+		t.Helper()
+		for range times {
+			n++
+			if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "reviews", map[string]string{"a.md": fmt.Sprint(n)}), "", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	kept := func() (kept bool) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_context_package_versions WHERE version = 1)`).Scan(&kept); err != nil {
+			t.Fatal(err)
+		}
+		return kept
+	}
+	push(1)
+	if _, err := s.SetAgentBinding(ctx, acct, "triage", "reviews", 1); err != nil {
+		t.Fatal(err)
+	}
+	push(api.AgentContextVersionsMax + 2)
+	if !kept() {
+		t.Fatal("a pinned version was removed")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agents SET state = 'deleted'`); err != nil {
+		t.Fatal(err)
+	}
+	push(1)
+	if kept() {
+		t.Fatal("a deleted agent still keeps its version")
 	}
 }
 

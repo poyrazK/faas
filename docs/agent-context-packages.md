@@ -21,7 +21,8 @@ gregale agent package init --name shop
 It reads `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, Cursor, Claude and Copilot
 rules, and skills folders, and writes a package to `agent-context/`. Your
 own files are not changed and nothing is sent. It prints what it left out
-and why. Add documents with `--docs docs`.
+and why. Add documents with `--docs docs`; it leaves out installed packages
+such as `node_modules`.
 
 A file that `CLAUDE.md` or another root file imports with `@path` comes along,
 whatever its type. Packages hold no hidden files, so `.github/style.md` is kept
@@ -52,7 +53,9 @@ look like they hold a secret are refused.
 
 ## 3. Use it in your agent
 
-Name the package and give each task its own run name. Node:
+Name the package and give each task its own run name. The model calls go
+through the app's [AI integration](ai-gateway.md): set `AI_INTEGRATION_ID` to
+its ID, not its name; `gregale add ai` prints it. Node:
 
 ```sh
 npm install @gregale/sdk-node openai
@@ -64,7 +67,7 @@ import { agentContext, aiGatewayURL } from '@gregale/sdk-node/preview';
 
 const ctx = agentContext('shop@live', { run: `ticket-${ticket.id}` });
 const client = new OpenAI({
-  baseURL: `${aiGatewayURL({ integration: 'openai' })}/v1`,
+  baseURL: `${aiGatewayURL({ integration: process.env.AI_INTEGRATION_ID })}/v1`,
   apiKey: 'unused',
   defaultHeaders: ctx.headers(),
 });
@@ -88,12 +91,14 @@ await ctx.outcome('success');
 Python:
 
 ```python
+import os
+
 from openai import OpenAI
 from gregale.preview import agent_context, ai_gateway_url
 
 ctx = agent_context("shop@live", run=f"ticket-{ticket.id}")
 client = OpenAI(
-    base_url=ai_gateway_url(integration="openai") + "/v1",
+    base_url=ai_gateway_url(integration=os.environ["AI_INTEGRATION_ID"]) + "/v1",
     api_key="unused",
     default_headers=ctx.headers(),
 )
@@ -155,6 +160,9 @@ gregale agent package git connect shop --repo acme/shop --path agent-context
 - `--branch` follows a branch other than `main`. `gregale agent package git
   status shop` shows the last sync, `sync` runs one now and `disconnect`
   stops following. The versions stay.
+- If you remove the Gregale GitHub App or take the repository away from it,
+  the status shows the sync as failed. Install the App again and connect it to
+  your account, and the package follows the branch as before.
 
 You can also skip step 1. Without `--path`, or for a directory with no
 `context.yaml`, Gregale imports the repository's agent instructions as

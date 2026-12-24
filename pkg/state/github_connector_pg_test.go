@@ -129,3 +129,43 @@ func TestPgStoreRenameGitHubAccountAndRepository(t *testing.T) {
 		t.Fatalf("project by the new name = %+v, %v", got, err)
 	}
 }
+
+// A context package that follows a branch says that its installation lost the
+// repository, whichever way it was lost.
+func TestPgStoreLostGitHubAccessFailsContextSyncs(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	acct, err := store.CreateAccount(ctx, "github-context-pg@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installation := time.Now().UnixNano()%1_000_000_000 + 1
+	for name, tc := range map[string]struct {
+		lose func() error
+		want string
+	}{
+		"repository removed": {func() error { return store.RemoveGitHubRepositories(ctx, installation, []string{"acme/shop"}) }, "done failed"},
+		"app uninstalled":    {func() error { return store.RevokeGitHubInstallation(ctx, installation) }, "failed failed"},
+		"account disconnect": {func() error { return store.DisconnectGitHubAccountInstallation(ctx, acct.ID, installation) }, "failed failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := pool.Exec(ctx, `DELETE FROM agent_context_git_sources`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO agent_context_git_sources (account_id, name, installation_id, repository, branch)
+				VALUES ($1, 'docs', $2, 'acme/docs', 'main'), ($1, 'shop', $2, 'Acme/shop', 'main')`, acct.ID, installation); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO agent_context_git_syncs (account_id, name, state, finished_at)
+				VALUES ($1, 'docs', 'done', now()), ($1, 'shop', 'done', now())`, acct.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.lose(); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if err := pool.QueryRow(ctx, `SELECT string_agg(state, ' ' ORDER BY name) FROM agent_context_git_syncs`).Scan(&got); err != nil || got != tc.want {
+				t.Fatalf("syncs are %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

@@ -85,7 +85,7 @@ WHERE v.package_id = @package_id
                   WHERE su.package_id = @package_id AND su.state IN ('pending', 'running') AND v.version IN (su.candidate_version, su.base_version))
   AND NOT EXISTS (SELECT 1 FROM agent_context_bindings b
                   WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
-  AND NOT EXISTS (SELECT 1 FROM agent_context_agent_bindings b
+  AND NOT EXISTS (SELECT 1 FROM agent_context_agent_bindings b JOIN agents a ON a.id = b.agent_id AND a.state = 'active'
                   WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = @package_id ORDER BY k.version DESC LIMIT @keep)
@@ -784,16 +784,28 @@ SELECT sqlc.embed(s), sqlc.embed(y) FROM agent_context_git_sources s
 JOIN agent_context_git_syncs y ON y.account_id = s.account_id AND y.name = s.name AND y.pr_number = 0
 WHERE s.account_id = @account_id AND s.name = @name;
 
+-- name: GitSourceBefore :one
+-- What a new declaration of a source changes: the place it reads, and
+-- whether versions become live now.
+SELECT (lower(repository) <> lower(@repository::text) OR branch <> @branch::text OR path <> @path::text)::boolean AS moved,
+       (@live::boolean AND NOT live)::boolean AS now_live
+FROM agent_context_git_sources WHERE account_id = @account_id AND name = @name FOR UPDATE;
+
 -- name: UpsertGitSource :exec
--- A source that moves to another place forgets what it synced.
+-- A source forgets what it synced when reset is set.
 INSERT INTO agent_context_git_sources AS s (account_id, name, installation_id, repository, branch, path, live)
 VALUES (@account_id, @name, @installation_id, @repository, @branch, @path, @live)
 ON CONFLICT (account_id, name) DO UPDATE SET installation_id = excluded.installation_id, repository = excluded.repository,
   branch = excluded.branch, path = excluded.path, live = excluded.live, updated_at = now(),
-  synced_commit = '', synced_kind = '', synced_reads = '{}', synced_version = NULL, synced_at = NULL;
+  synced_commit = CASE WHEN @reset::boolean THEN '' ELSE s.synced_commit END,
+  synced_kind = CASE WHEN @reset::boolean THEN '' ELSE s.synced_kind END,
+  synced_reads = CASE WHEN @reset::boolean THEN '{}' ELSE s.synced_reads END,
+  synced_version = CASE WHEN @reset::boolean THEN NULL ELSE s.synced_version END,
+  synced_at = CASE WHEN @reset::boolean THEN NULL ELSE s.synced_at END;
 
 -- name: DeleteGitSyncs :exec
-DELETE FROM agent_context_git_syncs WHERE account_id = @account_id AND name = @name;
+-- The branch's sync, and with pull_requests also theirs.
+DELETE FROM agent_context_git_syncs WHERE account_id = @account_id AND name = @name AND (pr_number = 0 OR @pull_requests::boolean);
 
 -- name: DeleteGitSource :execrows
 DELETE FROM agent_context_git_sources WHERE account_id = @account_id AND name = @name;
@@ -804,6 +816,16 @@ INSERT INTO agent_context_git_syncs AS y (account_id, name)
 SELECT s.account_id, s.name FROM agent_context_git_sources s WHERE s.account_id = @account_id AND s.name = @name
 ON CONFLICT (account_id, name, pr_number) DO UPDATE SET seq = y.seq + 1, attempts = 0, run_after = now(),
   state = CASE WHEN y.state = 'running' THEN 'running' ELSE 'pending' END, finished_at = NULL, error_code = '', error = '';
+
+-- name: AdoptGitSources :many
+-- An account that installs the GitHub App again gets a new installation. Its
+-- sources whose own installation is gone move to one that has the repository.
+UPDATE agent_context_git_sources s SET installation_id = i.installation_id, updated_at = now()
+FROM github_installations i
+WHERE i.installation_id = @installation_id AND i.account_id = s.account_id AND s.installation_id <> i.installation_id
+  AND lower(s.repository) = ANY(@repositories::text[])
+  AND NOT EXISTS (SELECT 1 FROM github_installations o WHERE o.account_id = s.account_id AND o.installation_id = s.installation_id)
+RETURNING s.account_id, s.name;
 
 -- name: RequestGitSyncs :execrows
 -- githubd: a push to, or a pull request into, a branch that packages follow.

@@ -7774,6 +7774,9 @@ func (s *PgStore) RevokeGitHubInstallation(ctx context.Context, installationID i
 		 where github_install_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: clear GitHub bindings: %w", err)
 	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, nil); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `delete from github_webhook_secrets where installation_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: delete GitHub webhook secret: %w", err)
 	}
@@ -7822,6 +7825,9 @@ func (s *PgStore) RemoveGitHubRepositories(ctx context.Context, installationID i
 		 where github_install_id = $1
 		   and github_repo_full_name = any($2::text[])`, installationID, repoFullNames); err != nil {
 		return fmt.Errorf("state: clear removed GitHub repositories: %w", err)
+	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, repoFullNames); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("state: commit remove GitHub repositories: %w", err)
