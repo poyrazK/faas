@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -124,6 +125,20 @@ func (s *syncState) pulled(plan wsync.SyncPlan, remote wsync.Index) {
 	}
 }
 
+// dirs records the empty directories a sync made and removed here, named as
+// wsync.ScanResult.Tree names them.
+func (s *syncState) dirs(plan wsync.DirPlan) {
+	if s == nil {
+		return
+	}
+	for _, p := range plan.PullRemove {
+		delete(s.tree, p+"/")
+	}
+	for _, p := range plan.PullMake {
+		s.tree[p+"/"] = wsync.Entry{Path: p + "/", Type: wsync.TypeDir}
+	}
+}
+
 // wrote records merged files written here.
 func (s *syncState) wrote(entries wsync.Index) {
 	if s == nil {
@@ -220,17 +235,9 @@ func (w *watcher) localChanged(ctx context.Context) bool {
 		return true
 	}
 	w.state.hashes.Begin()
-	now, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: w.state.hashes,
+	now, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: w.state.hashes, Dirs: true,
 		Limits: wsync.ScanLimits{MaxEntries: MaxEntries}})
-	if err != nil || len(now.Entries) != len(w.state.tree) {
-		return true
-	}
-	for _, e := range now.Entries {
-		if was, ok := w.state.tree[e.Path]; !ok || was.Version() != e.Version() {
-			return true
-		}
-	}
-	return false
+	return err != nil || !maps.EqualFunc(now.Tree(), w.state.tree, func(a, b wsync.Entry) bool { return a.Version() == b.Version() })
 }
 
 func (w *watcher) view(ctx context.Context) (sessionView, error) {
