@@ -27,7 +27,7 @@ func syncGuest(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	if req.Path == "old" {
 		return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: `unknown op "` + req.Op + `"`}
 	}
-	if req.Path == "strict" && (len(req.Ignore) > 0 || req.Chunked) {
+	if (req.Path == "strict" && (len(req.Ignore) > 0 || req.Chunked)) || (req.Path == "nodirs" && req.Dirs) {
 		// A vmmd or guest-init from before the field refuses the request.
 		return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: "the sandbox request is not valid JSON"}
 	}
@@ -36,7 +36,7 @@ func syncGuest(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 		if req.Path == "broken" {
 			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInternal, Message: "disk error"}
 		}
-		return sandboxproto.ManifestResult{Entries: 1, Bytes: 1}, nil
+		return sandboxproto.ManifestResult{Entries: 1, Bytes: 1, Dirs: req.Dirs}, nil
 	}
 	switch req.Op {
 	case sandboxproto.OpChunksMissing:
@@ -126,6 +126,22 @@ func TestFileManifestRefusals(t *testing.T) {
 	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:manifest", f.token(t, placed()), strings.NewReader(`{"path":"strict","ignore":["*.log"]}`))
 	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != api.CodeSandboxUnsupported {
 		t.Fatalf("a node from before ignore patterns: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// adr: 20261218140941 amendment 12 — a manifest asked for directories says
+// whether it lists them; an image or node from before them still answers.
+func TestFileManifestDirectories(t *testing.T) {
+	for path, want := range map[string]string{
+		"app":    `{"end":{"entries":1,"bytes":1,"dirs":true}}`,
+		"nodirs": `{"end":{"entries":1,"bytes":1}}`,
+	} {
+		f := newFixture(t)
+		rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:manifest", f.token(t, placed()), strings.NewReader(`{"path":"`+path+`","dirs":true}`))
+		lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+		if rec.Code != http.StatusOK || len(lines) != 2 || lines[1] != want {
+			t.Errorf("%s: %d %q", path, rec.Code, lines)
+		}
 	}
 }
 

@@ -87,6 +87,21 @@ func (j *sandboxJourney) workspaceSync(t *testing.T) {
 	if got := j.mustRunIn(t, j.id, j.token, "cat "+remote+"/a.txt"); got != "local two" {
 		t.Errorf("the sandbox's a.txt = %q, want the local version", got)
 	}
+
+	// An empty directory made on each side reaches the other.
+	if err := os.Mkdir(filepath.Join(local, "empty-here"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	j.mustRunIn(t, j.id, j.token, "mkdir "+remote+"/empty-there")
+	if res = sync(); res.exit != 0 {
+		t.Fatalf("sync of empty directories: exit %d: %s", res.exit, j.tg.redact(tail(string(res.stderr), 500)))
+	}
+	if st, err := os.Stat(filepath.Join(local, "empty-there")); err != nil || !st.IsDir() {
+		t.Errorf("the sandbox's empty directory did not arrive: %v", err)
+	}
+	if got := j.mustRunIn(t, j.id, j.token, "test -d "+remote+"/empty-here && echo made"); got != "made" {
+		t.Errorf("the local empty directory did not reach the sandbox: %q", got)
+	}
 }
 
 // workspaceSyncSafety drives what keeps a two-way sync from losing work

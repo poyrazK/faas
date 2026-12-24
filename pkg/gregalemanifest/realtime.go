@@ -147,8 +147,8 @@ func (e RealtimeEndpoint) app(defaultApp string) string {
 }
 
 // AppRequiredForRealtimeTriggers refuses realtime triggers that name no app.
-// Deploys that do not reconcile one app's realtime declarations (Git pushes,
-// project deploys) call it, so such a trigger is never dropped silently.
+// Project deploys apply no triggers from a manifest, so they call it and such
+// a trigger is never dropped silently.
 func (m *Manifest) AppRequiredForRealtimeTriggers() error {
 	if m == nil {
 		return nil
