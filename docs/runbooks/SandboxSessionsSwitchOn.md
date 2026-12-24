@@ -227,6 +227,16 @@ First check, on the node, that its sessions leave from that address:
 sudo ip netns exec faas-agentgw curl -4 -sS https://1.1.1.1/cdn-cgi/trace | grep ^ip=
 ```
 
+A node with tenant IPv6 (manifest `egress.tenant_ipv6`) also gives its
+sessions IPv6, so add its IPv6 address the same way (`--ip <IPv6 address>`,
+once apid runs a release with migration `20261224120926100`). Without that
+row, a session's IPv6 traffic leaves from an address customers cannot find.
+Read the address on the node:
+
+```
+sudo ip netns exec faas-agentgw curl -6 -sS --resolve 'one.one.one.one:443:[2606:4700:4700::1111]' https://one.one.one.one/cdn-cgi/trace | grep ^ip=
+```
+
 Customers copy the published list (`GET /v1/sandbox-egress-addresses`) into
 their allowlists, so treat an address as permanent once it is added. Then
 start a web session with `network.static_egress` set to `shared` and check

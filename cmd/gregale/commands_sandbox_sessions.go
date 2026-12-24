@@ -110,7 +110,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
 	network := fs.String("network", "", "egress: none, registries (default) or web")
 	egressProxy := fs.String("egress-proxy", "", "a web session leaves through this egress proxy")
-	staticEgress := fs.String("static-egress", "", "leave from a published IPv4 address you can allowlist: shared")
+	staticEgress := fs.String("static-egress", "", "leave from a published address you can allowlist: shared")
 	browser := fs.Bool("browser", false, "boot the sandbox browser in the session")
 	record := fs.Bool("record", false, "record the browser session")
 	maxActions := fs.Int("max-actions", 0, "the most browser actions the session runs (default: the plan's)")
