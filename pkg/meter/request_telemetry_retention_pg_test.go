@@ -100,7 +100,7 @@ func TestRequestTelemetryRetentionKeepsARunningCanaryStageOnFree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:" + slug})
+		dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + slug})
 		if err != nil {
 			t.Fatal(err)
 		}
