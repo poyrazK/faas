@@ -454,6 +454,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				realSvc.BranchHeads = githubd.NewHTTPBranchHeads(tokens, deps.httpClient())
 				realSvc.CIPullRequests = githubd.NewHTTPCIPullRequests(tokens, deps.httpClient())
 				realSvc.IssueComments = githubd.NewHTTPIssueComments(tokens, deps.httpClient(), checks.AppID)
+				realSvc.AgentResults = githubd.NewHTTPAgentResults(tokens, deps.httpClient(), checks.AppID)
 				realSvc.CIChanges = githubd.NewHTTPCIChangedFiles(tokens, deps.httpClient())
 				realSvc.PullRequestDiffs = githubd.NewHTTPPullRequestDiffs(tokens, deps.httpClient())
 				realSvc.ProtectedBranches = githubd.NewHTTPProtectedBranches(tokens, deps.httpClient())

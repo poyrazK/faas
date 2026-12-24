@@ -64,6 +64,18 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	return grant, true, nil
 }
 
+// noteAgentRunRefusal keeps whether the run's latest call was refused by its
+// cap, which explains a run that then fails (ADR-20261224190100). A call that
+// fits clears it: an earlier one may only have waited for reservations.
+func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused bool) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END
+		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR $2)`, runID, refused); err != nil {
+		return fmt.Errorf("record agent run refusal: %w", err)
+	}
+	return nil
+}
+
 // ReserveAgentRunSpend serializes the run's calls on its spend row, drops
 // reservations that lapsed, and holds reserve if it fits under budget.
 func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, accountID, leaseID string, budget, reserve int64, expires time.Time) (bool, error) {
@@ -88,15 +100,15 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 			 WHERE run_id = $1::uuid AND expires_at > clock_timestamp()`, runID).Scan(&held); err != nil {
 			return fmt.Errorf("read agent run reservations: %w", err)
 		}
-		if spent >= budget || spent+held+reserve > budget {
-			return nil
+		fits = spent < budget && spent+held+reserve <= budget
+		if err := noteAgentRunRefusal(ctx, tx, runID, !fits); err != nil || !fits {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO agent_run_ai_reservations (lease_id, run_id, reserved_millicents, expires_at)
 			VALUES ($1, $2::uuid, $3, $4)`, leaseID, runID, reserve, expires); err != nil {
 			return fmt.Errorf("reserve agent run spend: %w", err)
 		}
-		fits = true
 		return nil
 	})
 	if err != nil {

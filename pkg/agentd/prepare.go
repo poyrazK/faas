@@ -45,7 +45,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if len(command) == 0 && isPreset {
 		command = preset.Run
 	}
-	presetCommand := isPreset && slices.Equal(command, preset.Run)
+	presetCommand := isPreset && ownCommand(claim, preset)
 	resumed := false
 	if c := claim.Continue; c != nil && c.Session && presetCommand && len(preset.Continue) > 0 && claim.Prompt != nil {
 		// The harness resumes its own conversation, which already holds the
@@ -74,15 +74,10 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
 	}
-	command = wireCapabilities(env, command, preset, presetCommand)
-	command = agentharness.WirePermissions(env, command, preset, presetCommand)
-	command = agentharness.WireModels(env, command, preset, presetCommand)
+	command = wireCommand(claim, env, command, preset, presetCommand)
 	var notes []string
-	if presetCommand && mayHaveRepository(claim) {
-		command = agentharness.StartInRepository(command)
-		if !resumed { // a resumed conversation already holds the note
-			notes = append(notes, agentharness.RepositoryNote)
-		}
+	if presetCommand && mayHaveRepository(claim) && !resumed { // a resumed conversation already holds the note
+		notes = append(notes, agentharness.RepositoryNote)
 	}
 	if presetCommand && claim.GitHub != nil && !resumed {
 		notes = append(notes, agentharness.PullRequestNote)
@@ -94,6 +89,12 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	agentharness.LimitsEnv(env, claim.TimeoutSec, budget)
 	if presetCommand { // a resumed conversation has new limits
 		notes = append(notes, agentharness.LimitsNote(claim.TimeoutSec, budget))
+	}
+	if presetCommand && len(claim.ResultSchema) > 0 {
+		notes = append(notes, agentharness.ResultSchemaNote)
+	}
+	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
+		notes = append(notes, note)
 	}
 	argPrompt := agentharness.PromptArgument(prompt, notes...)
 	args := make([]string, len(command))
@@ -109,10 +110,30 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		TimeoutSec: claim.TimeoutSec, MaxLogBytes: api.AgentRunLogMaxBytes, MaxResultBytes: api.AgentResultMaxBytes[idx],
 		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes,
 	}
+	if len(claim.ResultSchema) > 0 {
+		req.Files = append(req.Files, agentrunproto.File{Path: api.AgentResultSchemaFile, Content: claim.ResultSchema})
+	}
 	if err := req.Validate(); err != nil {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// ownCommand reports whether the version runs the preset's own command.
+func ownCommand(claim agentstore.Claim, preset agentpresets.Preset) bool {
+	return len(claim.Harness.Run) == 0 || slices.Equal(claim.Harness.Run, preset.Run)
+}
+
+// wireCommand gives a harness command its tools, permissions, models and
+// starting directory. A seller's own command is left as written.
+func wireCommand(claim agentstore.Claim, env map[string]string, command []string, preset agentpresets.Preset, presetCommand bool) []string {
+	command = wireCapabilities(env, command, preset, presetCommand)
+	command = agentharness.WirePermissions(env, command, preset, presetCommand)
+	command = agentharness.WireModels(env, command, preset, presetCommand)
+	if presetCommand && mayHaveRepository(claim) {
+		command = agentharness.StartInRepository(command)
+	}
+	return command
 }
 
 // mayHaveRepository reports whether the run's VM can hold /input/repo. A

@@ -249,6 +249,20 @@ service Githubd {
   //   - UNKNOWN when a write may have landed and could not be confirmed.
   rpc UpsertIssueComment(UpsertIssueCommentRequest) returns (UpsertIssueCommentResponse);
 
+  // CreateAgentReview, WriteAgentCheck and OpenAgentPullRequest write an
+  // agent run's result to GitHub (ADR-20261224190100), with the errors of
+  // UpsertIssueComment. Each looks for what an earlier attempt wrote first,
+  // so repeating one after a lost answer adds nothing. Local socket only.
+  //
+  // CreateAgentReview posts one review with inline comments. A comment on a
+  // line that is not in the diff goes in the review's body.
+  rpc CreateAgentReview(CreateAgentReviewRequest) returns (AgentGitHubResultResponse);
+  // WriteAgentCheck keeps one completed check run per marker on a commit.
+  rpc WriteAgentCheck(WriteAgentCheckRequest) returns (AgentGitHubResultResponse);
+  // OpenAgentPullRequest commits the files on a new branch and opens a pull
+  // request. It never writes to an existing branch.
+  rpc OpenAgentPullRequest(OpenAgentPullRequestRequest) returns (AgentGitHubResultResponse);
+
   // PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
   // §9). githubd's delivery worker hands it each pull_request delivery it
   // forwards; apid publishes the event as a gregale.github platform event of
@@ -811,6 +825,69 @@ message UpsertIssueCommentResponse {
   string html_url = 2;
   // created is false when an existing comment was updated.
   bool created = 3;
+}
+
+// AgentGitHubTarget is where an agent run's result goes. commit_sha is the
+// run's commit; when empty, or not one of the pull request's commits, a
+// review or check goes to the pull request's head.
+message AgentGitHubTarget {
+  string account_id = 1;
+  int64 installation_id = 2;
+  string repo_full_name = 3;
+  int64 number = 4;
+  string commit_sha = 5;
+  // marker_key names the written object ([a-z0-9-], at most 100 bytes).
+  string marker_key = 6;
+}
+
+message AgentReviewComment {
+  string path = 1;
+  int32 line = 2;
+  // start_line is 0 for a comment on one line.
+  int32 start_line = 3;
+  // side is RIGHT (the new version of the file) or LEFT.
+  string side = 4;
+  string body = 5;
+}
+
+message CreateAgentReviewRequest {
+  AgentGitHubTarget target = 1;
+  string body = 2;
+  repeated AgentReviewComment comments = 3;
+}
+
+message WriteAgentCheckRequest {
+  AgentGitHubTarget target = 1;
+  string name = 2;
+  // conclusion is success, failure or neutral.
+  string conclusion = 3;
+  string title = 4;
+  string summary = 5;
+}
+
+message AgentFileChange {
+  string path = 1;
+  // mode is 100644, 100755 or 120000, whose content is the link's target.
+  string mode = 2;
+  bytes content = 3;
+  bool deleted = 4;
+}
+
+message OpenAgentPullRequestRequest {
+  // target.commit_sha is the commit the files changed, and is required. With
+  // target.number, the pull request goes to that pull request's branch;
+  // otherwise to the default branch.
+  AgentGitHubTarget target = 1;
+  // branch is the branch to create, under gregale/agent/.
+  string branch = 2;
+  string title = 3;
+  string body = 4;
+  repeated AgentFileChange files = 5;
+}
+
+message AgentGitHubResultResponse {
+  int64 id = 1;
+  string html_url = 2;
 }
 
 message PublishGitHubEventRequest {

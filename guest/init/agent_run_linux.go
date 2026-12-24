@@ -17,6 +17,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/executionworkflow"
 	"golang.org/x/sys/unix"
 )
 
@@ -81,8 +82,10 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			log.Error("agent run: prepare", "err", err)
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
+		var baseline agentrunproto.CheckoutBaseline
 		if req.Checkout != nil {
-			if code, err := stageAgentCheckout(*req.Checkout); err != nil {
+			var code string
+			if baseline, code, err = stageAgentCheckout(*req.Checkout, req.Changes != nil); err != nil {
 				log.Error("agent run: checkout", "err", err)
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: code}, nil
 			}
@@ -92,6 +95,11 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			if err := restoreAgentWorkspace(*req.Restore, dirs); err != nil {
 				log.Error("agent run: restore workspace", "err", err)
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureWorkspace}, nil
+			}
+			if req.Changes != nil {
+				if baseline, err = loadAgentBaseline(agentWorkDir); err != nil {
+					log.Warn("agent run: the continued run kept no checkout baseline", "err", err)
+				}
 			}
 		}
 		imageEnv, err := agentImageEnv(os.DirFS("/"))
@@ -114,22 +122,17 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			case <-done:
 			}
 		}()
-		oomBefore := readOOMKills()
+		turn := agentTurn{log: log, runID: req.RunID, proc: proc, stdout: stdout, stderr: stderr, signals: signals}
 		started := time.Now()
-		stdio, err := newAgentRunStdio(stdout, stderr, agentUID)
-		if err != nil {
-			log.Error("agent run: output pipes", "err", err)
-			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
+		result := turn.run(req.Command, argv, req.TimeoutSec)
+		if req.Repair != nil && result.Status == agentrunproto.StatusSucceeded {
+			repairAgentResult(turn, req, started, &result)
 		}
-		payload := superviseJobCommandWithStdio(JobManifest{Kind: "job", RunID: req.RunID, Command: req.Command,
-			TaskTimeoutSec: req.TimeoutSec}, proc, api.AgentRunStopGraceSec*time.Second, log, stdio, signals)
-		status, failure := agentRunStatus(payload, readOOMKills() > oomBefore)
-		result := agentrunproto.Result{Status: status, ExitCode: payload.ExitCode, Signal: payload.Signal, FailureCode: failure,
-			StartedAtUnixNano: started.UnixNano(), FinishedAtUnixNano: payload.FinishedAtUnixNano}
-		if req.KeepWorkspace != nil && failure != agentrunproto.FailureInfra {
+		result.StartedAtUnixNano = started.UnixNano()
+		if req.KeepWorkspace != nil && result.FailureCode != agentrunproto.FailureInfra {
 			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
 		}
-		if status != agentrunproto.StatusSucceeded {
+		if result.Status != agentrunproto.StatusSucceeded {
 			addPartialOutputs(log, &result, req)
 			return result, nil
 		}
@@ -144,9 +147,71 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			addPartialOutputs(log, &result, req)
 			return result, nil
 		}
+		if req.Changes != nil && baseline != nil {
+			if err := addRepositoryChanges(context.Background(), &outputs, dirs.Repo, baseline, req); err != nil {
+				// The run succeeded; only its pull request needs the changes.
+				log.Warn("agent run: repository changes", "err", err)
+			}
+		}
 		result.Result, result.Files = outputs.result, outputs.files
 		return result, nil
 	}
+}
+
+// agentTurn runs a harness command in the run's environment.
+type agentTurn struct {
+	log            *slog.Logger
+	runID          string
+	proc           jobProcess
+	stdout, stderr io.Writer
+	signals        chan os.Signal
+}
+
+func (t agentTurn) run(command, argv []string, timeoutSec int) agentrunproto.Result {
+	oomBefore := readOOMKills()
+	stdio, err := newAgentRunStdio(t.stdout, t.stderr, agentUID)
+	if err != nil {
+		t.log.Error("agent run: output pipes", "err", err)
+		return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}
+	}
+	proc := t.proc
+	proc.Argv = argv
+	payload := superviseJobCommandWithStdio(JobManifest{Kind: "job", RunID: t.runID, Command: command,
+		TaskTimeoutSec: timeoutSec}, proc, api.AgentRunStopGraceSec*time.Second, t.log, stdio, t.signals)
+	status, failure := agentRunStatus(payload, readOOMKills() > oomBefore)
+	return agentrunproto.Result{Status: status, ExitCode: payload.ExitCode, Signal: payload.Signal, FailureCode: failure,
+		FinishedAtUnixNano: payload.FinishedAtUnixNano}
+}
+
+// repairAgentResult checks result.json against the run's schema and gives
+// the harness one turn to fix it. A run whose result still does not match
+// fails; a turn that was stopped ends the run as that stop would have. agentd
+// checks the result again, so an error here only skips the turn.
+func repairAgentResult(turn agentTurn, req agentrunproto.Request, started time.Time, result *agentrunproto.Result) {
+	schema, err := executionworkflow.CompileResultSchema(req.Repair.Schema)
+	if err != nil {
+		turn.log.Warn("agent run: result schema", "err", err)
+		return
+	}
+	problem, err := agentResultProblem(agentOutputDir, req, schema)
+	if err != nil || problem == "" {
+		return
+	}
+	if left := agentRepairSeconds(req, time.Since(started)); left > 0 {
+		_, _ = fmt.Fprintf(turn.stderr, "gregale: the result was not accepted (%s); asking the agent to fix it\n", problem)
+		argv := req.Repair.Argv(agentRepairPrompt(problem))
+		argv[0] = resolveWorkloadCommandPath("/", argv[0], turn.proc.Env)
+		repaired := turn.run(req.Repair.Command, argv, left)
+		result.FinishedAtUnixNano = repaired.FinishedAtUnixNano
+		if repaired.Status != agentrunproto.StatusSucceeded && repaired.Status != agentrunproto.StatusFailed {
+			result.Status, result.ExitCode, result.Signal = repaired.Status, repaired.ExitCode, repaired.Signal
+			return
+		}
+		if problem, err = agentResultProblem(agentOutputDir, req, schema); err != nil || problem == "" {
+			return
+		}
+	}
+	result.Status, result.FailureCode, result.FailureMessage = agentrunproto.StatusFailed, api.AgentOutcomeResultSchema, boundedFailure(problem)
 }
 
 // addPartialOutputs gives a run that did not succeed what it left in output/,
@@ -231,22 +296,26 @@ const agentReadyStage = "agent-ready"
 // stageAgentCheckout verifies the input drive against the request and
 // unpacks it at /input/repo, owned by the harness's user so it can edit the
 // tree. It returns the failure code to report on error.
-func stageAgentCheckout(c agentrunproto.Checkout) (string, error) {
+func stageAgentCheckout(c agentrunproto.Checkout, keepBaseline bool) (agentrunproto.CheckoutBaseline, string, error) {
 	drive, err := openAgentInputDrive()
 	if err != nil {
-		return agentrunproto.FailureCheckout, err
+		return nil, agentrunproto.FailureCheckout, err
 	}
 	defer func() { _ = drive.Close() }()
 	archive, err := agentrunproto.OpenInputArchive(drive, c)
 	if err != nil {
-		return agentrunproto.FailureCheckout, err
+		return nil, agentrunproto.FailureCheckout, err
 	}
 	dir := filepath.Join(agentInputDir, agentrunproto.CheckoutDir)
-	if err := agentrunproto.ExtractCheckout(archive, dir, c); err != nil {
+	var base agentrunproto.CheckoutBaseline
+	if keepBaseline {
+		base = agentrunproto.CheckoutBaseline{}
+	}
+	if err := agentrunproto.ExtractCheckoutWithBaseline(archive, dir, c, base); err != nil {
 		if errors.Is(err, agentrunproto.ErrCheckoutTooLarge) {
-			return agentrunproto.FailureCheckoutTooLarge, err
+			return nil, agentrunproto.FailureCheckoutTooLarge, err
 		}
-		return agentrunproto.FailureCheckout, err
+		return nil, agentrunproto.FailureCheckout, err
 	}
 	err = filepath.WalkDir(dir, func(p string, _ fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -255,9 +324,14 @@ func stageAgentCheckout(c agentrunproto.Checkout) (string, error) {
 		return os.Lchown(p, agentUID, agentUID)
 	})
 	if err != nil {
-		return agentrunproto.FailureCheckout, fmt.Errorf("chown checkout: %w", err)
+		return nil, agentrunproto.FailureCheckout, fmt.Errorf("chown checkout: %w", err)
 	}
-	return "", nil
+	if keepBaseline {
+		if err := saveAgentBaseline(agentWorkDir, base); err != nil {
+			return nil, agentrunproto.FailureInfra, fmt.Errorf("keep the checkout baseline: %w", err)
+		}
+	}
+	return base, "", nil
 }
 
 // openAgentInputDrive opens the run's input drive.

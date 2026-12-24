@@ -655,7 +655,10 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing, "Delivery target missing",
-			"the agent version declares a github_comment delivery; name the issue or pull request in github")
+			"the agent version declares a GitHub delivery; name the issue or pull request in github")
+	case errors.Is(err, agentstore.ErrDeliveryCheckoutMissing):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing, "Delivery checkout missing",
+			"the agent version opens a pull request with the run's changes; name the repository and commit in checkout")
 	case errors.Is(err, agentstore.ErrBucketNotFound):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found",
 			"a bucket delivery names a bucket the account does not have")

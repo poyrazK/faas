@@ -54,9 +54,13 @@ type DeliveryClaim struct {
 	BucketAppID string
 	Prefix      string
 	Files       []OutputFile
-	Attempt     int
-	Deadline    time.Time
-	LeaseToken  string
+	// AgentName and Commit are the run's agent, and its checkout's commit
+	// when that is of Repository.
+	AgentName  string
+	Commit     string
+	Attempt    int
+	Deadline   time.Time
+	LeaseToken string
 }
 
 // DeliveryOutcome is how one attempt ended.
@@ -130,8 +134,13 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 func deliveryRow(accountID, runID string, ordinal int, d Delivery, plan sqlc.GetAgentRunDeliveryPlanRow, f Finish) sqlc.InsertAgentDeliveryParams {
 	row := sqlc.InsertAgentDeliveryParams{AccountID: accountID, RunID: runID, Ordinal: int16(ordinal), Destination: d.Type,
 		State: api.AgentDeliveryPending, WindowSeconds: api.AgentDeliveryWindowSec}
-	if d.Type == api.AgentDeliveryBucket {
+	switch d.Type {
+	case api.AgentDeliveryBucket:
 		return bucketDeliveryRow(row, d, f)
+	case api.AgentDeliveryGitHubReview, api.AgentDeliveryGitHubCheck:
+		return githubResultRow(row, d, plan, f)
+	case api.AgentDeliveryGitHubPullRequest:
+		return pullRequestRow(row, d, plan, f)
 	}
 	field := d.Field
 	if d.Type == api.AgentDeliveryGitHubComment {
@@ -283,6 +292,7 @@ func (s *Store) ClaimDeliveries(ctx context.Context, token string, ttl time.Dura
 			c := DeliveryClaim{ID: row.ID, AccountID: row.AccountID, RunID: row.RunID, Destination: row.Destination,
 				Key: row.IdempotencyKey, InstallationID: row.InstallationID.Int64, Repository: row.Repository.String,
 				Number: row.Number.Int64, Body: row.Body, BucketID: row.BucketID, BucketAppID: row.BucketAppID, Prefix: row.ObjectPrefix,
+				AgentName: row.AgentName, Commit: row.CommitSha,
 				Attempt: int(row.Attempts), Deadline: row.DeadlineAt.Time, LeaseToken: token}
 			if err := json.Unmarshal(row.Files, &c.Files); err != nil {
 				return fmt.Errorf("decode output files: %w", err)
@@ -319,6 +329,9 @@ func (s *Store) EndDeliveryAttempt(ctx context.Context, c DeliveryClaim, r Deliv
 	case DeliveryDelivered:
 		params.State, params.OutcomeCode, params.OutcomeMessage = api.AgentDeliveryDelivered, pgtype.Text{}, pgtype.Text{}
 		params.ExternalID, params.ExternalUrl = optText(r.ExternalID), optText(r.URL)
+		if r.Code != "delivered" { // there was nothing to write
+			params.OutcomeCode, params.OutcomeMessage = optText(r.Code), optText(truncateMessage(r.Message))
+		}
 	case DeliveryRejected:
 		params.State = api.AgentDeliveryFailed
 	case DeliveryRetry:

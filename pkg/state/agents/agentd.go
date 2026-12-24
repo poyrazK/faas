@@ -76,6 +76,10 @@ type Claim struct {
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
 	Continue      *Continuation
+	// ResultSchema is the JSON Schema the run's result must match, and
+	// Deliveries what a succeeded run delivers (ADR-20261224190100).
+	ResultSchema json.RawMessage
+	Deliveries   []Delivery
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
 }
@@ -359,6 +363,9 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		if err != nil || delivering {
 			return err
 		}
+		if err := s.explainBudgetStop(ctx, tx, runID, &f); err != nil {
+			return err
+		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
 			OutcomeMessage: optText(f.OutcomeMessage), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
 		if err := fenced(n, err, "finish run"); err != nil {
@@ -497,7 +504,13 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested, ResultSchema: row.ResultSchema}
+	if row.RequestedAiBudgetMillicents.Valid {
+		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
+	}
+	if err := json.Unmarshal(row.Deliveries, &c.Deliveries); err != nil {
+		return Claim{}, fmt.Errorf("decode deliveries: %w", err)
+	}
 	if row.GithubRepository.Valid {
 		c.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
 			InstallationID: row.GithubInstallationID.Int64}
