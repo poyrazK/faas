@@ -26,6 +26,8 @@ type sandboxLogOptions struct {
 	follow       bool
 	stdoutOffset int64
 	stderrOffset int64
+	// timedOut is set when the followed command ended at its timeout.
+	timedOut bool
 }
 
 type sandboxLogPage struct {
@@ -147,14 +149,17 @@ func cmdSandboxSessionLogs(args []string) int {
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
-	code, err := readSandboxLogs(ctx, session, positional[1], opts)
+	code, err := readSandboxLogs(ctx, session, positional[1], &opts)
 	if err != nil {
 		return printErr("Could not read sandbox command output", err)
 	}
 	return code
 }
 
-func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, handle string, opts sandboxLogOptions) (int, error) {
+// readSandboxLogs reads a command's output, with follow until it exits.
+// opts' offsets advance with what was written, so a caller can read on
+// after an error.
+func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, handle string, opts *sandboxLogOptions) (int, error) {
 	wait := opts.follow
 	for {
 		out, err := session.readOutput(ctx, handle, opts.stdoutOffset, opts.stderrOffset, wait)
@@ -184,6 +189,7 @@ func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, han
 			return 0, nil
 		}
 		if !out.Running && !hasOutput {
+			opts.timedOut = out.TimedOut
 			exitCode, _ := out.Exited()
 			return sandboxCommandExitCode(exitCode, out.Signal, false), nil
 		}

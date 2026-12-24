@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 )
@@ -156,7 +157,7 @@ func TestOOMKillCount(t *testing.T) {
 }
 
 func TestAgentRunEnv(t *testing.T) {
-	env := agentRunEnv("/home/node", map[string]string{"OPENAI_BASE_URL": "http://relay", "HOME": "/override"})
+	env := agentRunEnv("/home/node", nil, map[string]string{"OPENAI_BASE_URL": "http://relay", "HOME": "/override"})
 	slices.Sort(env)
 	joined := strings.Join(env, "\n")
 	for _, want := range []string{"HOME=/override", "OPENAI_BASE_URL=http://relay", "USER=app", "TMPDIR=/tmp"} {
@@ -174,7 +175,7 @@ func TestAgentRunRelayEndpointMatchesGuestInit(t *testing.T) {
 	if OutboundRelayEndpoint != agentrunproto.OutboundRelayEndpoint {
 		t.Fatalf("guest-init serves %s but agentd points harnesses at %s", OutboundRelayEndpoint, agentrunproto.OutboundRelayEndpoint)
 	}
-	env := strings.Join(agentRunEnv("/home/app", map[string]string{"GREGALE_OUTBOUND_URL": "http://elsewhere"}), "\n")
+	env := strings.Join(agentRunEnv("/home/app", nil, map[string]string{"GREGALE_OUTBOUND_URL": "http://elsewhere"}), "\n")
 	if !strings.Contains(env, "GREGALE_OUTBOUND_URL="+OutboundRelayEndpoint) || strings.Contains(env, "elsewhere") {
 		t.Fatalf("relay URL not platform-owned: %s", env)
 	}
@@ -187,5 +188,26 @@ func TestAgentContextLower(t *testing.T) {
 	// Source comes first, so it wins over a dependency path of the same name.
 	if got := agentContextLower("/run/c", true); got != "/run/c/src:/run/c/deps" {
 		t.Fatalf("with deps: %q", got)
+	}
+}
+
+// adr: 20261223120000 §6 — an agent's own image brings its ENV; HOME, the
+// run's values and the relay URL stay the platform's.
+func TestAgentImageEnv(t *testing.T) {
+	image, err := agentImageEnv(fstest.MapFS{"etc/faas/app.json": {Data: []byte(`{"env":{"PATH":"/opt/bin","HOME":"/root","MODE":"image"}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := strings.Join(agentRunEnv("/home/app", image, map[string]string{"MODE": "run"}), "\n") + "\n"
+	for _, want := range []string{"PATH=/opt/bin\n", "HOME=/home/app\n", "MODE=run\n"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %q:\n%s", want, env)
+		}
+	}
+	if image, err := agentImageEnv(fstest.MapFS{}); err != nil || image != nil {
+		t.Errorf("the preset base: %v, %v", image, err)
+	}
+	if _, err := agentImageEnv(fstest.MapFS{"etc/faas/app.json": {Data: []byte("{")}}); err == nil {
+		t.Error("accepted a damaged manifest")
 	}
 }

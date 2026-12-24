@@ -81,6 +81,12 @@ type AppType string
 const (
 	AppTypeApp      AppType = "app"
 	AppTypeFunction AppType = "function"
+	// AppTypeAgents is an app that only releases hosted agents
+	// (ADR-20261223120000 §9): no VM, no URL, and no rootfs, so invariant
+	// §6.2-3 does not apply to it. It keeps the job execution mode and
+	// workload class, which already refuse requests and skip the boot at
+	// release. SettleAgentsOnlyApp is the only writer.
+	AppTypeAgents AppType = "agents"
 )
 
 // AppStatus is the app's lifecycle (distinct from an instance's State).
@@ -1312,7 +1318,11 @@ type APIConsumerUsageStatement struct {
 	Buckets          []APIConsumerUsageStatementBucket
 	// Fees are the month's base fee and minimum-spend top-up (ADR-1316);
 	// AmountMillicents includes them.
-	Fees        []APIConsumerStatementFee
+	Fees []APIConsumerStatementFee
+	// AgentTasks are completed paid handoffs from the consumer's agents
+	// (ADR-20261218143724 slice 3c): fixed-price USD lines that
+	// AmountMillicents includes.
+	AgentTasks  []APIConsumerStatementAgentTask
 	AsOf        time.Time
 	CreatedAt   time.Time
 	FinalizedAt *time.Time
@@ -1372,8 +1382,31 @@ type APIConsumerUsageStatementInput struct {
 	Priced           bool
 	Buckets          []APIConsumerUsageStatementBucket
 	Fees             []APIConsumerStatementFee
+	AgentTasks       []APIConsumerStatementAgentTask
 	AsOf             time.Time
 }
+
+// AgentTaskCurrency is the currency of agent card prices.
+const AgentTaskCurrency = "USD"
+
+// APIConsumerStatementAgentTask is one completed paid handoff: the card
+// skill's price, snapshotted when the caller offered the work.
+type APIConsumerStatementAgentTask struct {
+	HandoffID        string    `json:"handoff_id"`
+	Skill            string    `json:"skill"`
+	ChargedAt        time.Time `json:"charged_at"`
+	AmountMillicents int64     `json:"amount_millicents"`
+}
+
+// AgentTaskChargeStore lists the paid handoffs charged to a consumer in
+// [start, end), oldest first, without those in billed (handoff IDs); at most
+// MaxStatementAgentTasks, so a later revision bills the rest.
+type AgentTaskChargeStore interface {
+	ListAPIConsumerAgentTaskCharges(ctx context.Context, accountID, appID, consumerID string, start, end time.Time, billed []string) ([]APIConsumerStatementAgentTask, error)
+}
+
+// MaxStatementAgentTasks bounds the paid handoffs on one statement revision.
+const MaxStatementAgentTasks = 10_000
 
 // Statement fee kinds (ADR-1316).
 const (
@@ -2119,6 +2152,11 @@ type ProjectEnvironmentEdgeRule struct {
 // AppManagedKindAuth marks an app created for Gregale Auth
 // (apps.managed_kind, ADR-20261206194000).
 const AppManagedKindAuth = "auth"
+
+// AppManagedKindAgentImage marks the platform-managed app that builds one
+// image of a hosted agent (ADR-20261223120000 §6). It is a template build app
+// too, so it is hidden, never boots, and publishes a full root filesystem.
+const AppManagedKindAgentImage = "agent_image"
 
 func IsDeveloperApp(app App) bool {
 	return app.PreviewOfSlug != "" && app.PreviewPrNumber == 0
@@ -3382,6 +3420,11 @@ type Deployment struct {
 	// credential. apid records it at creation and the column never changes;
 	// nil means not recorded. Written only; secretd reads the column.
 	BuildRegistryScope []string `json:"-"`
+	// AgentVersions maps each agent of the source's gregale.yaml to the
+	// version this deployment pins (ADR-20261223120000 §2). It is set at
+	// creation and never changes; nil carries forward the released pins.
+	// Written only; the agent store reads the column.
+	AgentVersions json.RawMessage `json:"-"`
 	// ReleaseCommand is immutable pre-activation intent captured from the
 	// exact source version (gregale.yaml release.command or Procfile release:).
 	// The orchestrator converts it into the deployment's unique release task;

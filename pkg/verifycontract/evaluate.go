@@ -219,6 +219,17 @@ func canonicalJSON(v any) (any, error) {
 	return out, nil
 }
 
+// ParsePointer splits a JSON pointer (RFC 6901) into its tokens.
+func ParsePointer(pointer string) ([]string, error) { return parsePointer(pointer) }
+
+// ResolvePointer finds the value tokens name in a decoded JSON document.
+func ResolvePointer(document any, tokens []string) (any, bool) {
+	return resolvePointer(document, tokens)
+}
+
+// Mismatch describes an unexpected value without quoting its text.
+func Mismatch(actual any) string { return mismatch(actual) }
+
 func parsePointer(pointer string) ([]string, error) {
 	if pointer == "" {
 		return nil, nil

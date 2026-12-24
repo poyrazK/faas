@@ -98,6 +98,8 @@ type JailerVMM struct {
 	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
 	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
 	sandboxBalloonSqueeze bool
+	// sandboxCores: see WithSandboxCoreScheduling.
+	sandboxCores sandboxCoreGroups
 	// cpuTemplate is the Firecracker CPU template every boot uses
 	// (ADR-20261024225612). Empty boots with the host's CPUID.
 	cpuTemplate string
@@ -1538,8 +1540,13 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 		}
 	}
 	if len(l.SandboxManifest) > 0 {
-		if err := v.stageSandboxManifestForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxManifest)); err != nil {
+		if err := v.stageImageMarkerForOwner(ctx, stagingOwner, l.Instance, sandboxManifestPath, []byte(l.SandboxManifest)); err != nil {
 			return fmt.Errorf("vmm: stage sandbox manifest: %w", err)
+		}
+	}
+	if l.AgentRunManifest != "" {
+		if err := v.stageImageMarkerForOwner(ctx, stagingOwner, l.Instance, agentRunManifestPath, []byte(l.AgentRunManifest)); err != nil {
+			return fmt.Errorf("vmm: stage agent run manifest: %w", err)
 		}
 	}
 	if len(l.SandboxEgressTrustBoot) > 0 {
@@ -1586,7 +1593,8 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 		if err = v.prepareJobExitListener(l); err != nil {
 			return fmt.Errorf("vmm: prepare job-exit listener: %w", err)
 		}
-	} else if !l.IsBuilder && !l.Networkless && cfg.VsockDevice != nil {
+	} else if !l.IsBuilder && !l.Networkless && l.sandboxCLI == nil && cfg.VsockDevice != nil {
+		// A sandbox session sends no startup report, so it gets no channel.
 		if err = v.prepareCharacterizationListener(l); err != nil {
 			return fmt.Errorf("vmm: prepare characterization listener: %w", err)
 		}
@@ -4458,7 +4466,9 @@ func allocatedBytesOrLogical(path string, logical int64) int64 {
 // prepareLocalSnapshotPath gives the unprivileged imaged GC group ownership
 // and write permission on directories created by root-owned vmmd. The snapshot
 // root's group is the deployment-defined shared group (faas in production), so
-// this avoids hard-coding a host GID and remains hermetic in tests.
+// this avoids hard-coding a host GID and remains hermetic in tests. Every
+// directory is chowned here, so none needs setgid, which vmmd's unit refuses
+// (RestrictSUIDSGID).
 func prepareLocalSnapshotPath(storageKey, localPath string) error {
 	parts := strings.Split(storageKey, "/")
 	if len(parts) < 3 || parts[0] != "snap" {
@@ -4479,13 +4489,13 @@ func prepareLocalSnapshotPath(storageKey, localPath string) error {
 	dir := root
 	for _, part := range parts[1 : len(parts)-1] {
 		dir = filepath.Join(dir, part)
-		if err := os.Mkdir(dir, 0o2770); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := os.Mkdir(dir, 0o770); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		if err := os.Chown(dir, -1, int(stat.Gid)); err != nil {
 			return err
 		}
-		if err := os.Chmod(dir, 0o2770); err != nil {
+		if err := os.Chmod(dir, 0o770); err != nil {
 			return err
 		}
 	}
@@ -6101,6 +6111,8 @@ func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...str
 			slog.Default().Warn("vmm: borrowed builder keeps the default OOM priority", "instance", l.Instance, "err", err)
 		}
 	}
+	// Before Wait too: the PID still names this child.
+	leaveCoreGroup := v.isolateSandboxCores(l, cmd.Process.Pid)
 	// Capture before starting Wait: even an immediately exiting child retains
 	// its PID until reaped, so a reused PID cannot enter this checkpoint.
 	v.mu.Lock()
@@ -6145,6 +6157,7 @@ func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...str
 		} else {
 			state, waitErr = cmd.Process.Wait()
 		}
+		leaveCoreGroup()
 		if consoleWriter != nil {
 			// cmd.Wait has drained stdout; after Process.Wait a late write
 			// still arrives, just as its own line.

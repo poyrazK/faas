@@ -142,11 +142,15 @@ func wafReviewQuery(plan api.Plan, appID, ruleID, rawSince string, now time.Time
 // wafReviewEvents reads the newest EdgeWAFReviewMaxEvents detections of
 // each outcome and reports whether any outcome had more.
 func wafReviewEvents(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery) ([]state.EdgeRuleEvent, bool, error) {
+	return wafDetectionsByOutcome(ctx, store.ListEdgeRuleEvents, q)
+}
+
+func wafDetectionsByOutcome(ctx context.Context, list func(context.Context, state.EdgeRuleEventQuery) ([]state.EdgeRuleEvent, error), q state.EdgeRuleEventQuery) ([]state.EdgeRuleEvent, bool, error) {
 	var all []state.EdgeRuleEvent
 	truncated := false
 	for _, outcome := range []string{state.EdgeRuleEventDetected, state.EdgeRuleEventWarned, state.EdgeRuleEventBlocked} {
 		q.Outcome = outcome
-		events, err := store.ListEdgeRuleEvents(ctx, q)
+		events, err := list(ctx, q)
 		if err != nil {
 			return nil, false, fmt.Errorf("edgerules: read %s detections: %w", outcome, err)
 		}

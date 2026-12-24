@@ -50,6 +50,10 @@ const (
 	// FrameCancel is the only frame the host sends after the request: the
 	// guest stops the harness with SIGTERM, then SIGKILL after the grace.
 	FrameCancel uint32 = 6
+	// FrameWorkspace is one chunk of the workspace archive, sent after the
+	// harness's output and before the result, only when the request asks
+	// for it (ADR-20261223080000).
+	FrameWorkspace uint32 = 7
 
 	MaxRunIDBytes = 128
 	// MaxCommandArgBytes fits the rendered prompt, which a preset passes as
@@ -123,12 +127,16 @@ const (
 	FailureCheckoutTooLarge = "checkout_too_large"
 	// FailureContext: the context drives could not be mounted or overlaid.
 	FailureContext = "context"
+	// FailureWorkspace: the workspace the run continues from could not be
+	// restored.
+	FailureWorkspace = "workspace"
 )
 
 var (
 	envName      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	failureCode  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	sha256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	uuidShape    = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 )
 
 // File is one input file, written read-only under /input at Path.
@@ -156,6 +164,11 @@ type Request struct {
 	// Context says the VM carries context drives, which guest-init overlays
 	// at the working directory (ADR-20261027090019 §3). Absent: none.
 	Context *Context `json:"context,omitempty"`
+	// Restore names the workspace archive on the run's input drive, in
+	// place of a checkout (ADR-20261223080000). Absent: a fresh run.
+	Restore *Checkout `json:"restore,omitempty"`
+	// KeepWorkspace asks for the run's workspace once the harness exits.
+	KeepWorkspace *KeepWorkspace `json:"keep_workspace,omitempty"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -205,6 +218,22 @@ func (r Request) Validate() error {
 	}
 	if r.Context != nil && r.Checkout != nil {
 		return fmt.Errorf("%w: a run takes a context or a checkout, not both", ErrInvalidRequest)
+	}
+	if r.Restore != nil {
+		if r.Context != nil || r.Checkout != nil {
+			return fmt.Errorf("%w: a run that continues another takes no context or checkout", ErrInvalidRequest)
+		}
+		if err := r.Restore.Validate(); err != nil {
+			return err
+		}
+	}
+	if r.KeepWorkspace != nil {
+		if r.Context != nil {
+			return fmt.Errorf("%w: a run with a context keeps no workspace", ErrInvalidRequest)
+		}
+		if err := r.KeepWorkspace.Validate(); err != nil {
+			return err
+		}
 	}
 	if r.Checkout != nil {
 		if err := r.Checkout.Validate(); err != nil {
@@ -298,8 +327,14 @@ type Result struct {
 	LogTruncated       bool            `json:"log_truncated,omitempty"`
 	StartedAtUnixNano  int64           `json:"started_at_unix_nano,omitempty"`
 	FinishedAtUnixNano int64           `json:"finished_at_unix_nano,omitempty"`
-	Stdout             []byte          `json:"-"`
-	Stderr             []byte          `json:"-"`
+	// Workspace reports the archive sent before this result, when the
+	// request asked for one.
+	Workspace *Workspace `json:"workspace,omitempty"`
+	Stdout    []byte     `json:"-"`
+	Stderr    []byte     `json:"-"`
+	// SaveWorkspace is set by a guest handler: Serve calls it after the
+	// handler returns, streams the archive it writes, and fills Workspace.
+	SaveWorkspace func(io.Writer) (session bool, err error) `json:"-"`
 }
 
 // Validate checks a result against the request it answers.
@@ -317,6 +352,11 @@ func (r Result) Validate(req Request) error {
 		return fmt.Errorf("%w: result is %d bytes; at most %d", ErrOutputLimitExceeded, len(r.Result), req.MaxResultBytes)
 	case len(r.Files) > req.MaxOutputFiles:
 		return fmt.Errorf("%w: %d output files; at most %d", ErrOutputLimitExceeded, len(r.Files), req.MaxOutputFiles)
+	}
+	if r.Workspace != nil {
+		if err := r.Workspace.validate(req.KeepWorkspace); err != nil {
+			return err
+		}
 	}
 	if len(r.Result) > 0 && !IsJSONObject(r.Result) {
 		return fmt.Errorf("%w: result is not a JSON object", ErrInvalidResult)
@@ -389,7 +429,7 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 		}()
 	}
 	var stdout, stderr bytes.Buffer
-	logged := 0
+	logged, saved := 0, int64(0)
 	for {
 		frameType, payload, err := readFrame(ctx, conn, maxResultFrameBytes)
 		if err != nil {
@@ -407,6 +447,18 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 			buf.Write(payload)
 			if receive != nil {
 				if err := receive(ctx, stream, payload); err != nil {
+					return Result{}, err
+				}
+			}
+		case FrameWorkspace:
+			if req.KeepWorkspace == nil {
+				return Result{}, fmt.Errorf("%w: a workspace the request did not ask for", ErrUnexpectedFrame)
+			}
+			if saved += int64(len(payload)); saved > req.KeepWorkspace.MaxBytes {
+				return Result{}, fmt.Errorf("%w: guest sent more than %d workspace bytes", ErrOutputLimitExceeded, req.KeepWorkspace.MaxBytes)
+			}
+			if receive != nil {
+				if err := receive(ctx, StreamWorkspace, payload); err != nil {
 					return Result{}, err
 				}
 			}
@@ -472,6 +524,11 @@ func Serve(ctx context.Context, conn net.Conn, handler Handler) error {
 		return err
 	}
 	result.LogTruncated = result.LogTruncated || budget.truncated()
+	if req.KeepWorkspace != nil && result.SaveWorkspace != nil {
+		if result.Workspace, err = sendWorkspace(ctx, w, *req.KeepWorkspace, result.SaveWorkspace); err != nil {
+			return err
+		}
+	}
 	if err := result.Validate(req); err != nil {
 		_ = w.writeError(ctx, "invalid_result", "")
 		return err

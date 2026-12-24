@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/releasemetrics"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 const scheduledCacheCaptureBudget = 28 * time.Second
@@ -42,7 +43,7 @@ func (s *server) runScheduledReleaseWorker(ctx context.Context) {
 	if !ok {
 		return
 	}
-	if candidates, ok := store.(scheduledCacheCandidates); ok {
+	if candidates, ok := optional.As[scheduledCacheCandidates](store); ok {
 		go s.runScheduledCacheCandidateWorker(ctx, store, candidates)
 	}
 	if prestages, ok := store.(scheduledCachePrestages); ok {
@@ -217,7 +218,7 @@ func (s *server) runScheduledReleaseAttempt(ctx context.Context, store state.Sch
 }
 
 func (s *server) prepareScheduledCache(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, app state.App, d state.Deployment, now time.Time) error {
-	claims, ok := store.(scheduledCacheClaims)
+	claims, ok := optional.As[scheduledCacheClaims](store)
 	if !ok {
 		return s.endSchedule(ctx, store, sr, app, d, schedule.Blocked(
 			api.CodeScheduledCacheHeld, "Scheduled cache preparation is unavailable."), now)
@@ -235,7 +236,7 @@ func (s *server) prepareScheduledCache(ctx context.Context, store state.Schedule
 	}
 	defer s.releaseScheduledCacheClaim(ctx, claims, sr.ID, claim)
 
-	if stages, ok := store.(scheduledCacheStageReader); ok && sr.CacheCandidateStart != api.ScheduledCacheCandidateFailed {
+	if stages, ok := optional.As[scheduledCacheStageReader](store); ok && sr.CacheCandidateStart != api.ScheduledCacheCandidateFailed {
 		stage, err := stages.ReadScheduledCacheStage(ctx, sr)
 		if err != nil {
 			return err

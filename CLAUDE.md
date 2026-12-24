@@ -217,13 +217,16 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
   `statetest.NewMem(fake)` (or `NewPg`, `NewStore`) where a store is needed. Overriding a method
   for the first time needs a dispatch method in `pkg/state/statetest/dispatch.go`; the
   constructor panics with that instruction if it is missing.
+- A fake that adds a capability `MemStore` lacks (an optional store interface) follows the same
+  rule. Look the capability up with `optional.As[T](store)` (`pkg/state/optional`) instead of
+  `store.(T)`: it also finds the fake behind the wrapper. The fake must implement all of `T`.
 - Test code must not declare its own interface that embeds `state.Store` (named or as a literal
   parameter type): the compiler generates a wrapper for every method of every interface a package
   declares and converts to, ~10 MB per Store-sized interface. In `pkg/state` contract tests, alias
   the shared one (`type fooTestStore = contractTestStore`) and add any new optional store
   interface to `contractTestStore`. `scripts/ci/teststorecheck` (ci-light, `make lint-changed`)
-  fails a change that adds either kind; a fake that must keep an embedding, because it implements
-  an optional interface a statetest wrapper would hide, marks the field
+  fails a change that adds either kind; a fake that must keep an embedding, because code outside
+  apid type-asserts the optional interface it adds, marks the field
   `// teststorecheck:allow <reason>`.
 - No code, production included, may embed `state.Store` in an unnamed interface
   (`s.store.(interface{ state.Store; ... })`): the compiler spells the full method list out in

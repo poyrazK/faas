@@ -1,0 +1,141 @@
+# Keep agents in your repository
+
+Declare hosted agents in `gregale.yaml`, with each prompt in its own file. A
+new version of an agent is reviewed in a pull request, goes live with your
+app's production release, and goes back when you roll the release back.
+
+Agents as code must be enabled for your account.
+
+## Declare an agent
+
+```yaml
+agents:
+  - name: pr-triage
+    harness: { preset: codex }        # or claude-code, opencode
+    prompt: agents/pr-triage.md
+    timeout: 20m
+    models: { openai: main-openai }   # an AI integration of your account, by name
+    budget_usd: "0.50"
+    deliver: [{ type: github_comment, field: comment }]
+    triggers:
+      - github: pull_request
+        repository: acme/shop
+        actions: [opened, synchronize]
+```
+
+The prompt can use the run's input: `{{inputs.KEY}}` or `{{event.KEY}}`. The
+file holds no secrets. Your model key stays in the AI integration.
+
+Check the section and its prompt files, then deploy:
+
+```sh
+gregale agent validate
+gregale deploy
+```
+
+An app owns the agents it declares, so the API refuses to change them. Runs use
+the version of the app's live release. During a canary they stay on the old
+version until the new release has all traffic.
+
+If the repository has only agents, and no app to serve, add
+`agents_only: true`. Nothing is built, and the app has no URL.
+
+## Try an agent before you deploy
+
+```sh
+gregale agent dev pr-triage --input '{"title":"Fix the cart"}'
+```
+
+This starts a temporary run on Gregale with your local prompt, settings and
+files, and shows what the agent does. Files that Git ignores stay on your
+machine. The run costs what any run costs. It makes no deliveries unless you
+add `--deliver`.
+
+To run on your own machine instead, use Docker and your own model key:
+
+```sh
+export OPENAI_API_KEY=...
+gregale agent dev pr-triage --local
+```
+
+The agent works on a copy of your files. Gregale's tools, budgets and
+deliveries are not available in a local run, and the container has network
+access, which a run on Gregale does not.
+
+## Start runs with triggers
+
+| Trigger | Starts a run |
+|---|---|
+| `schedule: "0 6 * * 1"` | on a cron schedule, in `timezone` (UTC by default) |
+| `github: pull_request` | for the `actions` of a `repository`; not for forks, unless `forks: true` |
+| `webhook: crm-events` | for events of one of the app's inbound endpoints |
+
+Only production releases have triggers. A pull request preview gets the new
+version of the agent, but no trigger starts it.
+
+An endpoint that starts an agent no longer delivers its events to the app.
+
+## Test a new version before it goes live
+
+```yaml
+    tests:
+      - name: flags-missing-tests
+        inputs: agents/tests/no-tests.json
+        expect:
+          - { pointer: /verdict, equals: needs_work }
+```
+
+A case passes when the run succeeds and its `result.json` matches every
+check: `equals`, `contains` or `exists`. When a case fails, the release fails
+and the live version stays. Use `advisory: true` to report a failure without
+blocking the release.
+
+A test run makes no deliveries. It can use tools that change something only if
+the case lists them in `allow_tools`. Each case is a real run that you pay for,
+and it runs once per version.
+
+```sh
+gregale agent test pr-triage          # run the cases now, without deploying
+gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
+```
+
+## Run your own image
+
+```yaml
+    harness:
+      build: ./agents/triage          # a folder with a Dockerfile
+      run: [node, agent.mjs, "{prompt}"]
+      models: { openai: OPENAI_BASE_URL }
+```
+
+Gregale builds the folder when its content changes. A release waits for the
+image and fails with `agent_image_failed` if it cannot be built. The agent
+runs as user 1000, reads `/input/prompt.txt` and `/input/event.json`, and
+writes its answer to `/work/output/result.json`.
+
+`models` names the variable your program reads the provider's address from.
+
+An image is removed after 24 hours without use when no recent release needs
+it. If you see `image_unavailable`, or a build failed, deploy again. Retrying
+the old deployment does not build the image.
+
+## Move an existing agent into the repository
+
+```sh
+gregale agent pull pr-triage              # writes gregale.yaml and the prompt file
+gregale agent adopt pr-triage --app shop  # lets the app manage it
+gregale deploy
+```
+
+Runs keep the current version until that deployment is live.
+
+## Limits
+
+| | Hobby | Pro | Scale |
+|---|---|---|---|
+| Agents in one `gregale.yaml` | 5 | 20 | 50 |
+| Images kept per account | 10 | 50 | 200 |
+| Files kept for `agent dev` | 1 GiB | 5 GiB | 10 GiB |
+
+Each agent can have 5 triggers and 10 test cases. A change to any part of the
+agent's section, including a trigger or a test case, makes a new version.
