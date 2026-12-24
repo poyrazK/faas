@@ -68,7 +68,8 @@ to the customer.
 - A run's calls count in the customer's daily rollup but are left out of the
   per-minute rollup that statements bill (Amendment 1). The run's own ledger
   holds their cost.
-- A run cannot create an AI batch (`outbound_agent_run_batch_unsupported`).
+- A customer's run cannot create an AI batch
+  (`outbound_agent_run_batch_unsupported`).
 - When a tenant is suspended, its queued runs are cancelled and a running
   run's next model call is refused.
 
@@ -304,8 +305,10 @@ Slice 1 is useful alone: sellers see what each customer's runs cost.
   older outboundd's `ON CONFLICT` would fail during a release. Leaving a run's
   calls out of `platform_tenant_ai_usage_minutes` gives the same guarantee. The
   key owner will come from the offer revision (slice 3).
-- **Batches are refused.** A batch settles after its run has ended, outside the
-  run's spend cap and cost.
+- **Batches are refused for a customer's run.** A batch counts against its run at
+  its reservation, mostly more than it costs, and its real cost is known only
+  after the run (ADR-20261027090010, 2026-12-24). Runs without a customer may
+  create them.
 - **Suspended customers.** agentd does not start their queued runs and cancels
   them with the outcome `tenant_suspended`. A running run is refused at its next
   model call.

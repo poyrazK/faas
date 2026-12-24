@@ -266,9 +266,11 @@ func TestAgentRunCustomerIsTheRunsTenant(t *testing.T) {
 	}
 }
 
-// adr: 20261222164500 — a batch would settle after the run, outside its cap.
-func TestAgentRunCannotCreateBatches(t *testing.T) {
-	handler, backend, _, ledger := agentRunHandler(t, true)
+// adr: 20261222164500 — a batch counts at its estimate, so a run that is
+// charged to a customer cannot create one.
+func TestCustomerAgentRunCannotCreateBatches(t *testing.T) {
+	handler, backend, authorizer, ledger := agentRunHandler(t, true)
+	authorizer.grant.TenantID = agentRunTenant
 	run := AgentRunIdentity{AccountID: "account-1", RunID: "run-1", LeaseToken: "lease-1", AgentID: "agent-1", AgentVersion: 1}
 	req := httptest.NewRequest(http.MethodPost, Prefix+"granted/v1/batches",
 		bytes.NewReader([]byte(`{"input_file_id":"file-in","endpoint":"/v1/chat/completions","completion_window":"24h"}`))).

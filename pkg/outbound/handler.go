@@ -606,12 +606,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// ADR-1431: a batch creation is admitted at the batch's estimate.
 	var batch *AIBatch
 	if aiPlan != nil && aiPlan.endpoint.batch {
-		if isAgentRun {
-			// A batch settles after its run has ended, outside the run's
-			// spend cap and cost (ADR-20261222164500 §2).
+		if agentRunGrant.TenantID != "" {
+			// A run counts a batch at its reservation, which is mostly more
+			// than it costs; a customer's run is charged and reported by what
+			// it used (ADR-20261222164500 §2).
 			h.Metrics.ObserveRejection(metricIntegrationID, "outbound_agent_run_batch_unsupported")
 			writeProblem(w, http.StatusForbidden, "outbound_agent_run_batch_unsupported",
-				"Agent runs cannot create AI batches: a batch would settle after the run and outside its spend cap", "")
+				"An agent run for a customer cannot create AI batches: their real cost is known only after the run", "")
 			return
 		}
 		if batch, ok = h.planBatch(w, r, integration, aiPlan, aiReq, path, appID, bindingAppID, metricIntegrationID); !ok {
