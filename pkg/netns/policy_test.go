@@ -169,7 +169,7 @@ func TestHostPolicyRenderBridgeNameParam(t *testing.T) {
 	p := DefaultHostPolicy
 	p.BridgeName = "custom-bridge"
 	out := p.Render()
-	if !strings.Contains(out, `iifname "custom-bridge" ip daddr 10.100.0.0/16 accept`) || !strings.Contains(out, `iifname "custom-bridge" drop`) {
+	if !strings.Contains(out, `iifname "custom-bridge" ip daddr 10.100.0.0/16 tcp dport {`) || !strings.Contains(out, `iifname "custom-bridge" drop`) {
 		t.Error("input chain did not pick up the BridgeName substitution")
 	}
 	if !strings.Contains(out, `iifname "custom-bridge" oifname "eth0" accept`) {
@@ -1016,9 +1016,9 @@ func TestHostPolicyStaticEgressRulesMultiple(t *testing.T) {
 }
 
 // A guest reaches the host only where platform services listen: the bridge's
-// proxies and resolvers, the public edge on 80/443, and ICMP. Bridge traffic is dropped
-// before the public and source-CIDR rules, which would otherwise admit it
-// to any listener on the node's own addresses (spec §11,
+// proxies and resolvers, the public edge on 80/443, and ICMP. Bridge traffic
+// is dropped before the public and source-CIDR rules, which would otherwise
+// admit it to any listener on the node's own addresses (spec §11,
 // ADR-20261020123000).
 func TestHostPolicyInputAdmitsGuestsOnlyToBridgeServicesAndEdge(t *testing.T) {
 	p := DefaultHostPolicy
