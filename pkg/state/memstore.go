@@ -1536,7 +1536,7 @@ type MemStore struct {
 	platformTenantHealth     map[string]PlatformTenantHealth
 	platformTenantHealthDays map[memTenantHealthDayKey]memTenantHealthDay
 	// platformTenantRefusals counts refusals by tenant, day, kind and
-	// feature (ADR-20261223120000).
+	// feature (ADR-20261223121500).
 	platformTenantRefusals map[memTenantRefusalKey]PlatformTenantRefusal
 	// platformTenantUpgradeSignals is when each tenant's upgrade signal was
 	// last published.

@@ -45,7 +45,7 @@ func (s *scopedBudgetStore) AdmitTenantRequest(context.Context, string, string) 
 	return s.decision, s.err
 }
 
-// adr: 20261223120000 — a refusal counts when the customer reached what it
+// adr: 20261223121500 — a refusal counts when the customer reached what it
 // bought; an overdue invoice and a check that failed do not.
 func TestTenantRefusalKinds(t *testing.T) {
 	tenantID := uuid.NewString()
@@ -90,7 +90,7 @@ func TestTenantRefusalKinds(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — counts add up between writes, split at the minute (a
+// adr: 20261223121500 — counts add up between writes, split at the minute (a
 // plan may start there) and so at the UTC day, survive a failed write and stay bounded.
 func TestTenantRefusalsFlush(t *testing.T) {
 	store := &fakeRefusalStore{}

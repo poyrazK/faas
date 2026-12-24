@@ -12,7 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// adr: 20261223120000 — the owner sees what a customer was refused and the
+// adr: 20261223121500 — the owner sees what a customer was refused and the
 // smallest plan that would have allowed all of it, ranks customers by it and
 // gets one event; the signal goes away once the customer has what it wanted.
 func TestCustomerUpgradeSignal(t *testing.T) {

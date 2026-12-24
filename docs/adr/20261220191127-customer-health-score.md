@@ -127,7 +127,7 @@ The pass reads each signal from data the store already keeps:
 - **Limits hit:** the UTC days in the last 7 on which an AI customer limit
   (the tenant's own, its plan's or the integration's) refused a call
   (`outbound_ai_customer_limit_events`, event `reached`), plus the UTC days on
-  which its request budget did (ADR-20261223120000 §6).
+  which its request budget did (ADR-20261223121500 §6).
 - **Negative margin:** Customer 360's ranking for the current and last UTC
   month. When either month cannot be read in full (a cost or revenue read
   failed, or the account has more customers than one ranking lists), each

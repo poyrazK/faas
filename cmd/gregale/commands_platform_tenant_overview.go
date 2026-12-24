@@ -202,7 +202,7 @@ func printCustomer360Health(h *api.Customer360HealthScore) {
 }
 
 // printCustomer360Upgrade prints what the customer was refused and the plan
-// that would help (ADR-20261223120000); nothing without refusals.
+// that would help (ADR-20261223121500); nothing without refusals.
 func printCustomer360Upgrade(u *api.CustomerUpgradeSignal) {
 	if u == nil || len(u.Reasons) == 0 {
 		return

@@ -428,7 +428,7 @@ costs and its score can be higher than the one you see. It has no trend.
 
 When a customer asks for more than it bought, Gregale refuses the request and
 counts it. A customer that keeps being refused is an upgrade signal. The
-signals are internal while they are being built (ADR-20261223120000).
+signals are internal while they are being built (ADR-20261223121500).
 
 | Kind | What the customer reached |
 |---|---|

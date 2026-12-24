@@ -20,7 +20,7 @@ func refusal(day int, kind, feature string, n int64) state.PlatformTenantRefusal
 	return row
 }
 
-// adr: 20261223120000 — §3: refused on two days, or 20 times in one.
+// adr: 20261223121500 — §3: refused on two days, or 20 times in one.
 func TestUpgradeSignal(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -59,7 +59,7 @@ func TestUpgradeSignal(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — a reason's days are distinct days, and one limit of
+// adr: 20261223121500 — a reason's days are distinct days, and one limit of
 // the customer's own keeps a plan from being the fix.
 func TestUpgradeSignalReasons(t *testing.T) {
 	plan, own := refusal(22, "ai_tokens", "", 1), refusal(23, "ai_tokens", "", 1)
@@ -76,7 +76,7 @@ func TestUpgradeSignalReasons(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — §5: once per UTC day, and only after a refusal the
+// adr: 20261223121500 — §5: once per UTC day, and only after a refusal the
 // last signal did not count. The refusals here end on the 22nd at 09:00.
 func TestUpgradeSignalDue(t *testing.T) {
 	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
@@ -106,7 +106,7 @@ func TestUpgradeSignalDue(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — §5: signals first, then the most refusals.
+// adr: 20261223121500 — §5: signals first, then the most refusals.
 func TestRankByUpgrade(t *testing.T) {
 	got := customers.Rank(customers.RankInputs{Sort: api.Customer360SortUpgrade,
 		Tenants: []state.PlatformTenant{{ID: "none", Name: "A"}, {ID: "few", Name: "B"}, {ID: "stray", Name: "C"}, {ID: "many", Name: "D"}},

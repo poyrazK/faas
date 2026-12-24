@@ -1090,7 +1090,7 @@ type Handler struct {
 	// tenantFeatures enforces feature routes (ADR-20261221215854); nil
 	// disables them.
 	tenantFeatures *TenantFeatures
-	// tenantRefusals counts refused platform tenants (ADR-20261223120000);
+	// tenantRefusals counts refused platform tenants (ADR-20261223121500);
 	// nil counts nothing.
 	tenantRefusals *TenantRefusals
 	// consumerPlanStore and its policy cache enforce consumer plans (ADR-953).

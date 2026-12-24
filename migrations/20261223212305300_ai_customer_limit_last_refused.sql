@@ -1,6 +1,6 @@
 -- filename: 20261223212305300_ai_customer_limit_last_refused.sql
 -- migration-compat: expand
--- ADR-20261223120000 §2: the once-a-day marker of a reached AI customer limit
+-- ADR-20261223121500 §2: the once-a-day marker of a reached AI customer limit
 -- also records the last refusal and the limit that refused it. An outboundd
 -- without this leaves both null: refused at created_at, limit unknown.
 

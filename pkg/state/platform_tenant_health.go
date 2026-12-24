@@ -50,7 +50,7 @@ type PlatformTenantHealthSignals struct {
 	// one of the tenant's calls.
 	AILimitRefusals map[string]int64
 	// BudgetRefusalDays counts UTC days on which the tenant's request budget
-	// refused a request (ADR-20261223120000 §6).
+	// refused a request (ADR-20261223121500 §6).
 	BudgetRefusalDays map[string]int64
 	TrialsEnding      map[string]PlatformTenantTrialEnding
 }

@@ -94,7 +94,7 @@ func printCustomerRanking(out api.Customer360ListResponse) {
 }
 
 // upgradeCell is a customer's refusals, marked when they are an upgrade
-// signal (ADR-20261223120000).
+// signal (ADR-20261223121500).
 func upgradeCell(u *api.CustomerUpgradeSummary) string {
 	switch {
 	case u == nil:

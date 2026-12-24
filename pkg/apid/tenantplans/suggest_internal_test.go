@@ -7,7 +7,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// adr: 20261223120000 — §4: a plan's AI limit outranks an integration's
+// adr: 20261223121500 — §4: a plan's AI limit outranks an integration's
 // default but not the customer's own, and a plan without one leaves the
 // default.
 func TestSuggestAILimits(t *testing.T) {

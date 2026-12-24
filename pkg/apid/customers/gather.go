@@ -33,7 +33,7 @@ const (
 	// PartHealthScore: the health score (ADR-20261220191127).
 	PartHealthScore = "health_score"
 	// PartUpgradeSignal: refusals and the plan that would help
-	// (ADR-20261223120000).
+	// (ADR-20261223121500).
 	PartUpgradeSignal = "upgrade_signal"
 	// PartAI: AI gateway spend (ADR-20261212122309).
 	PartAI = "ai"

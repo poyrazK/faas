@@ -11,7 +11,7 @@ import (
 
 // SuggestPlan returns the smallest self-serve plan above the tenant's own
 // that would have allowed what it was refused, or nil when none would
-// (ADR-20261223120000 §4): the tenant is on the top plan or a custom one,
+// (ADR-20261223121500 §4): the tenant is on the top plan or a custom one,
 // API monetization is not released, or only its own spend cap refused it.
 func (s *Service) SuggestPlan(ctx context.Context, accountID, tenantID string, reasons []api.CustomerUpgradeReason) (*api.CustomerUpgradePlan, error) {
 	if !s.Host.Released(accountID) {

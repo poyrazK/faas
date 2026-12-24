@@ -12,13 +12,13 @@ import (
 // customerHealthCapability gates the health score (ADR-20261220191127 §5).
 const customerHealthCapability = "customer-health"
 
-// upgradeSignalsCapability gates upgrade signals (ADR-20261223120000 §7).
+// upgradeSignalsCapability gates upgrade signals (ADR-20261223121500 §7).
 const upgradeSignalsCapability = "upgrade-signals"
 
 // runCustomerHealthCheck scores the platform tenants of every account with
 // the customer-health capability on each CustomerHealthCheckInterval
 // (ADR-20261220191127 §2), and publishes the upgrade signals of every account
-// with upgrade-signals (ADR-20261223120000 §5). One replica runs a pass at a
+// with upgrade-signals (ADR-20261223121500 §5). One replica runs a pass at a
 // time, so an event is not published twice.
 func (s *server) runCustomerHealthCheck(ctx context.Context) {
 	t := time.NewTicker(api.CustomerHealthCheckInterval)

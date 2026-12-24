@@ -1,5 +1,5 @@
 -- name: AddPlatformTenantRefusals :exec
--- Adds one gateway's batch to the daily counts (ADR-20261223120000 §2), each
+-- Adds one gateway's batch to the daily counts (ADR-20261223121500 §2), each
 -- row under the limit that refused and the plan the tenant had then. features holds
 -- comma-joined keys. A tenant deleted since it was refused is skipped. Rows
 -- are locked in key order, so two gateways' batches cannot deadlock.
@@ -32,7 +32,7 @@ ORDER BY tenant_id, day, kind, features, plan_from, limit_value;
 
 -- name: CountPlatformTenantBudgetRefusalDays :many
 -- Each tenant's UTC days since since on which its request budget refused a
--- request (ADR-20261223120000 §6).
+-- request (ADR-20261223121500 §6).
 SELECT tenant_id::text AS tenant_id, count(DISTINCT day)::bigint AS days
 FROM platform_tenant_refusal_days
 WHERE account_id = sqlc.arg(account_id) AND day >= sqlc.arg(since)
@@ -45,7 +45,7 @@ DELETE FROM platform_tenant_refusal_days WHERE day < sqlc.arg(before);
 
 -- name: ListPlatformTenantUpgradeRefusals :many
 -- Refusals from since that still say a tenant wants more than it has
--- (ADR-20261223120000 §3): those under its current plan, by a limit that has
+-- (ADR-20261223121500 §3): those under its current plan, by a limit that has
 -- not been raised or removed since, with only the features it still lacks and
 -- a route still needs. AI limits come from outboundd's once-a-day marks and
 -- are resolved as it does: the customer's own, else its plan's, else the

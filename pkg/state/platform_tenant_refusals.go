@@ -10,7 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// Kinds of refusal counted per platform tenant (ADR-20261223120000 §1).
+// Kinds of refusal counted per platform tenant (ADR-20261223121500 §1).
 const (
 	PlatformTenantRefusalFeature        = "feature"
 	PlatformTenantRefusalRequestsMinute = "requests_minute"

@@ -26,7 +26,7 @@ type Customer360Response struct {
 	// (ADR-20261220191127); absent when the capability is off for the owner.
 	HealthScore *Customer360HealthScore `json:"health_score,omitempty"`
 	// UpgradeSignal is what the customer was refused in the last
-	// UpgradeSignalWindowDays (ADR-20261223120000); absent when the
+	// UpgradeSignalWindowDays (ADR-20261223121500); absent when the
 	// capability is off for the owner.
 	UpgradeSignal *CustomerUpgradeSignal `json:"upgrade_signal,omitempty"`
 	// Unavailable names parts that could not be read, so a missing part is
@@ -150,7 +150,7 @@ const (
 	// without a score last (ADR-20261220191127 §4).
 	Customer360SortHealth = "health"
 	// Customer360SortUpgrade ranks upgrade signals first, most refusals
-	// first (ADR-20261223120000 §5).
+	// first (ADR-20261223121500 §5).
 	Customer360SortUpgrade = "upgrade"
 )
 
@@ -189,7 +189,7 @@ type Customer360ListEntry struct {
 	Health *CustomerHealthSummary `json:"health,omitempty"`
 	// UpgradeSignal sums what the customer was refused in the last
 	// UpgradeSignalWindowDays, whatever month is ranked; absent when it was
-	// refused nothing or the capability is off (ADR-20261223120000).
+	// refused nothing or the capability is off (ADR-20261223121500).
 	UpgradeSignal *CustomerUpgradeSummary `json:"upgrade_signal,omitempty"`
 }
 

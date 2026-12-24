@@ -264,7 +264,7 @@ func TestRejectUnknownTemplateBeforeWriting(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — §5: the upgrade starter reads the signal as Gregale
+// adr: 20261223121500 — §5: the upgrade starter reads the signal as Gregale
 // publishes it, with and without a plan that would help.
 func TestCustomerUpgradeStarterReadsSignal(t *testing.T) {
 	bundle, err := storedworkflowtemplates.Load("customer-upgrade-slack")

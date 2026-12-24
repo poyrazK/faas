@@ -68,7 +68,7 @@ func TestCmdPlatformTenantRankingHealth(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — ranking accepts --sort upgrade, and the refusal
+// adr: 20261223121500 — ranking accepts --sort upgrade, and the refusal
 // column appears only when the server returned refusals.
 func TestCmdPlatformTenantRankingUpgrade(t *testing.T) {
 	list := api.Customer360ListResponse{Sort: "upgrade", Customers: []api.Customer360ListEntry{

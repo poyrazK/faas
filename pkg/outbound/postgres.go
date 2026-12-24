@@ -241,7 +241,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		// publishes ai.customer_limit_reached, through the marker's trigger.
 		// Later ones only move last_refused_at, once a minute: plans start on
 		// the minute, so upgrade signals see which plan and limit refused it
-		// (ADR-20261223120000 §2).
+		// (ADR-20261223121500 §2).
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO outbound_ai_customer_limit_events AS marker
 			    (integration_id, platform_tenant_id, usage_date, limit_kind, event, last_refused_at, limit_value)

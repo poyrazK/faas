@@ -13,7 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// UpgradeSignal applies the signal rule (ADR-20261223120000 §3) to one
+// UpgradeSignal applies the signal rule (ADR-20261223121500 §3) to one
 // tenant's refusals in the window. It suggests no plan.
 func UpgradeSignal(rows []state.PlatformTenantRefusal) api.CustomerUpgradeSignal {
 	out := api.CustomerUpgradeSignal{Reasons: []api.CustomerUpgradeReason{}}

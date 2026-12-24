@@ -2,7 +2,7 @@ package api
 
 import "time"
 
-// Upgrade signals (ADR-20261223120000): what a customer was refused because
+// Upgrade signals (ADR-20261223121500): what a customer was refused because
 // it had reached what it bought.
 
 // CustomerEventUpgradeSignal is published on CustomerEventSource.

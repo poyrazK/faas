@@ -1020,8 +1020,11 @@ its own.
   - Slice 5c, user, units and access (2026-12-08).
     - **Shared access.** `FAAS_FORWARD_GROUP` (vmmd, default unset) names
       forwardd's group. vmmd gives that group:
-      - each unit bridge's socket directory, at `2750`; the setgid bit
-        passes the group to the sockets bound there;
+      - each unit bridge's socket directory, at `0750`, and the data
+        socket the bridge binds there (2026-12-23: vmmd chowns the socket.
+        The first version set the directory to `2750`, which
+        `RestrictSUIDSGID=yes` in vmmd's own unit refuses with `EPERM`, so
+        with a forward group set no bridge unit would have started);
       - the bridge registry's instance directories and entries.
 
       It sets `FAAS_BRIDGE_SOCKET_GROUP=1` on the bridge, which makes its

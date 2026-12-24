@@ -26,7 +26,7 @@ func TestPlatformTenantRefusalsPG(t *testing.T) {
 	platformTenantRefusals(t, s, ctx)
 }
 
-// adr: 20261223120000 — batches add up per customer, day, kind and feature,
+// adr: 20261223121500 — batches add up per customer, day, kind and feature,
 // a customer that no longer exists is skipped, and request budgets reach the
 // health score's limit signal as days.
 func platformTenantRefusals(t *testing.T, st state.Store, ctx context.Context) {
@@ -172,7 +172,7 @@ func TestPlatformTenantUpgradeRefusalsPG(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — §3, §5: refusals before the current plan and of a
+// adr: 20261223121500 — §3, §5: refusals before the current plan and of a
 // feature the customer has now do not count, a suspended customer has none,
 // and publishing marks the customer and sends one event.
 func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Context) (featureFixture, time.Time) {

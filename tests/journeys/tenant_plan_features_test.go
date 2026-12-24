@@ -257,7 +257,7 @@ func (j *planFeaturesJourney) selfFeatures(t *testing.T) {
 }
 
 // upgradeSignals reads the owner's view of what the customer was refused
-// (ADR-20261223120000); false while the capability is off or the API
+// (ADR-20261223121500); false while the capability is off or the API
 // predates it.
 func (j *planFeaturesJourney) upgradeSignals(t *testing.T) (map[string]any, bool) {
 	t.Helper()
@@ -277,7 +277,7 @@ func (j *planFeaturesJourney) upgradeSignals(t *testing.T) (map[string]any, bool
 // were refused nothing.
 func (j *planFeaturesJourney) upgradeSignal(t *testing.T) {
 	if _, ok := j.upgradeSignals(t); !ok {
-		t.Skip("upgrade signals are not released to this account (platform flags customer_360, upgrade_signals), or the API predates ADR-20261223120000")
+		t.Skip("upgrade signals are not released to this account (platform flags customer_360, upgrade_signals), or the API predates ADR-20261223121500")
 	}
 	for range 20 {
 		if r := j.call("/exports/all.csv", nil); !isLocked(r) {

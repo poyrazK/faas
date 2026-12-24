@@ -39,7 +39,7 @@ type Host interface {
 	// the account (ADR-20261220191127 §5).
 	HealthEnabled(r *http.Request, acct state.Account) bool
 	// UpgradeSignalsEnabled reports whether upgrade signals are on for the
-	// account (ADR-20261223120000 §7).
+	// account (ADR-20261223121500 §7).
 	UpgradeSignalsEnabled(r *http.Request, acct state.Account) bool
 	// SuggestPlan is the smallest self-serve plan that would have allowed
 	// what the tenant was refused; nil when none would.

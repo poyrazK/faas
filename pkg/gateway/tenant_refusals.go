@@ -17,7 +17,7 @@ type TenantRefusalStore interface {
 }
 
 // TenantRefusals counts the requests this gateway refused because a
-// customer reached what it bought (ADR-20261223120000 §2), per customer,
+// customer reached what it bought (ADR-20261223121500 §2), per customer,
 // minute, kind, missing features and limit: plans start on the minute, so no
 // count spans a plan or limit change. Counting never waits for the store. The counts
 // inform the owner and are not billing: a crash loses up to one interval,

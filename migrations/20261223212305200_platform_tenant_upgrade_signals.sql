@@ -1,6 +1,6 @@
 -- filename: 20261223212305200_platform_tenant_upgrade_signals.sql
 -- migration-compat: expand
--- ADR-20261223120000 §5: when customer.upgrade_signal was last published for
+-- ADR-20261223121500 §5: when customer.upgrade_signal was last published for
 -- each platform tenant, so it publishes at most once per tenant per UTC day
 -- and only after a refusal newer than refused_through, the last one that
 -- signal counted.

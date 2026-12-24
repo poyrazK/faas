@@ -35,7 +35,7 @@ type RankInputs struct {
 	Health   map[string]state.PlatformTenantHealth
 	HealthOn bool
 	// Upgrades is each refused tenant's summary, read when UpgradeOn
-	// (ADR-20261223120000 §5).
+	// (ADR-20261223121500 §5).
 	Upgrades  map[string]api.CustomerUpgradeSummary
 	UpgradeOn bool
 	Sort      string
