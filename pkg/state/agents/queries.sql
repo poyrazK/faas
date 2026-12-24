@@ -3937,6 +3937,53 @@ DELETE FROM sandbox_job_pull_request_runs WHERE id IN (
     ORDER BY r.updated_at LIMIT 100
 );
 
+-- name: ClaimSandboxJobPullRequestCheck :one
+-- Leases the Check of one run that changed since githubd last looked. A run
+-- that ended within the discovery window can still get its first Check, and an
+-- unsettled Check stays due however old its run is.
+WITH open_run AS (
+ SELECT id FROM sandbox_job_pull_request_runs WHERE state<>'done'
+ UNION SELECT id FROM sandbox_job_pull_request_runs
+  WHERE state='done' AND updated_at>now()-make_interval(hours=>sqlc.arg(discover_hours)::int)
+ UNION SELECT run_id FROM sandbox_job_pull_request_checks WHERE NOT settled
+), run AS (
+ -- An ended run's record is final, and its job may be pruned before it.
+ SELECT r.id, r.recorded_at, concat_ws('/',r.generation,r.infrastructure_retry,r.state,r.result,r.reason,r.job_id,
+   CASE WHEN r.state<>'done' THEN extract(epoch FROM j.updated_at) END)::text AS version
+ FROM open_run o JOIN sandbox_job_pull_request_runs r ON r.id=o.id
+ LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
+), due AS (
+ SELECT run.id, run.version FROM run LEFT JOIN sandbox_job_pull_request_checks c ON c.run_id=run.id
+ WHERE CASE WHEN c.run_id IS NULL THEN sqlc.arg(start)::boolean ELSE c.next_at<=now() AND c.seen<>run.version END
+ ORDER BY COALESCE(c.next_at,run.recorded_at), run.id LIMIT 1
+), claimed AS (
+ INSERT INTO sandbox_job_pull_request_checks AS c (run_id,claim,next_at)
+ SELECT due.id, gen_random_uuid(), now()+make_interval(secs=>sqlc.arg(claim_seconds)::int) FROM due
+ ON CONFLICT (run_id) DO UPDATE SET claim=excluded.claim, next_at=excluded.next_at WHERE c.next_at<=now()
+ RETURNING c.*
+)
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.head_sha, r.state,
+    COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
+    due.version, COALESCE(c.check_id,0)::bigint AS check_id, c.number, c.completed, c.delivered, c.attempts, c.claim::text AS claim
+FROM claimed c JOIN due ON due.id=c.run_id JOIN sandbox_job_pull_request_runs r ON r.id=c.run_id;
+
+-- name: RenewSandboxJobPullRequestCheck :execrows
+-- The next number names a new Check, so a completed one is never reopened. It
+-- is stored first: a create whose answer is lost is found again by its number.
+UPDATE sandbox_job_pull_request_checks SET number=number+1, check_id=NULL, completed=false, delivered=''
+WHERE run_id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid;
+
+-- name: SaveSandboxJobPullRequestCheck :execrows
+UPDATE sandbox_job_pull_request_checks
+SET seen=sqlc.arg(version), check_id=NULLIF(sqlc.arg(check_id)::bigint,0), completed=sqlc.arg(completed), delivered=sqlc.arg(delivered),
+    settled=sqlc.arg(settled), attempts=0, claim=NULL, next_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::int)
+WHERE run_id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid;
+
+-- name: DelaySandboxJobPullRequestCheck :execrows
+UPDATE sandbox_job_pull_request_checks
+SET attempts=attempts+1, claim=NULL, next_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::int)
+WHERE run_id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid;
+
 -- name: AddSandboxJobDefinition :exec
 INSERT INTO sandbox_job_definitions (account_id,name,revision,spec,protection_version)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name), sqlc.arg(revision), sqlc.arg(spec),NULLIF(sqlc.arg(protection_version)::text,'')::uuid);

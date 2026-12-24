@@ -1569,6 +1569,19 @@ type SandboxJobDefinitionPublication struct {
 	Gate        []byte
 }
 
+type SandboxJobPullRequestCheck struct {
+	RunID     pgtype.UUID
+	CheckID   pgtype.Int8
+	Number    int32
+	Completed bool
+	Settled   bool
+	Seen      string
+	Delivered string
+	Attempts  int32
+	Claim     pgtype.UUID
+	NextAt    pgtype.Timestamptz
+}
+
 type SandboxJobPullRequestRun struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
