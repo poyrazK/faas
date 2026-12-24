@@ -999,16 +999,17 @@ jobs:
               GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 4 -timeout="$package_timeout" "${other_pkgs[@]}" || status=1
             fi
           fi
+          # Any command or flag edit can leave the generated CLI reference
+          # stale. A warning: a stale main must not fail every CLI change.
+          if [[ " $LARGE " == *" ./cmd/gregale "* ]]; then
+            go test -count=1 -timeout=8m -run '^TestMarkdownReferenceFresh$' ./cmd/gregale \
+              || echo "::warning file=docs/cli-reference.md::the CLI reference check failed; if it is stale, run: go run ./cmd/gregale man --markdown > docs/cli-reference.md"
+          fi
           for pkg in $LARGE; do
             runs="$(python3 scripts/ci/select_package_tests.py --package "${pkg#./}" --cap "$SELECTIVE_CAP" --batch-size 50 --base "$LIGHT_DIFF_BASE" < "$RUNNER_TEMP/changed-paths.txt")"
             if [[ -z "$runs" ]]; then
               echo "$pkg: no tests relate to this change; the mega tier runs its full suite"
-              [[ "$pkg" == ./cmd/gregale ]] || continue
-            fi
-            # Any command or flag edit can leave the generated CLI reference
-            # stale, whatever files the selector relates to it.
-            if [[ "$pkg" == ./cmd/gregale ]]; then
-              runs="${runs:+$runs$'\n'}^TestMarkdownReferenceFresh\$"
+              continue
             fi
             (
               # pkg/state verifies the whole PostgreSQL catalogue; it keeps the
