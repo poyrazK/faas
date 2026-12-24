@@ -50,6 +50,36 @@ func (s *Store) MeterSandboxRunningUse(ctx context.Context, mode api.SandboxRunn
 	return out, nil
 }
 
+// MeterAgentRunUse meters up to batch hosted agent runs' recorded compute
+// under mode (ADR-20261214155209 amendment 3), once per run and into the
+// same meter as sandbox sessions: live writes usage_minutes rows of
+// meter_kind 'sandbox' keyed by the run's id. It shares the sessions' lock,
+// so only one caller meters at a time; another returns zero.
+func (s *Store) MeterAgentRunUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (SandboxRunningMetered, error) {
+	if !mode.Valid() {
+		return SandboxRunningMetered{}, fmt.Errorf("meter agent run use: mode %q", mode)
+	}
+	var out SandboxRunningMetered
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		locked, err := s.q.TryLockSandboxRunningBilling(ctx, tx)
+		if err != nil || !locked {
+			return err
+		}
+		row, err := s.q.MeterAgentRunUse(ctx, tx, sqlc.MeterAgentRunUseParams{
+			Batch: int32(batch), Mode: string(mode), Conversion: api.AgentUsedRAMConversion,
+		})
+		if err != nil {
+			return err
+		}
+		out = SandboxRunningMetered{Sessions: row.Runs, MeteredMBMs: row.MeteredMbMs}
+		return nil
+	})
+	if err != nil {
+		return SandboxRunningMetered{}, fmt.Errorf("meter agent run use: %w", err)
+	}
+	return out, nil
+}
+
 // SandboxRunningMonth is one account's month of sandbox running time: what
 // was billed (usage rows of meter_kind 'sandbox', in MB-seconds), the
 // sessions those rows came from, and what shadow mode recorded.
