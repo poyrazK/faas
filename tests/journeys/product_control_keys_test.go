@@ -130,6 +130,14 @@ func keyUsage(t *testing.T, raw []byte) map[string]productKeyUsage {
 func (k *productKeysRun) customerKeyUsage(t *testing.T) map[string]productKeyUsage {
 	t.Helper()
 	r := fetch(http.MethodGet, k.customerURL("/keys"), k.portalHeaders(true))
+	// The session is checked with the product's Auth app on every call. An
+	// Auth app that has gone idle answers its first call 503 (journeys
+	// 2026-12-24); the portal retries, and so does this read.
+	for attempt := 0; r.status == http.StatusServiceUnavailable && attempt < 5; attempt++ {
+		t.Logf("customer key list = %s; retrying", k.tg.redact(r.String()))
+		time.Sleep(3 * time.Second)
+		r = fetch(http.MethodGet, k.customerURL("/keys"), k.portalHeaders(true))
+	}
 	if r.status != http.StatusOK {
 		t.Fatalf("customer key list = %s", k.tg.redact(r.String()))
 	}
