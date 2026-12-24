@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/productcontrol"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -152,6 +153,9 @@ func (s *Service) CustomerMCPAccess(next httpkit.AccountHandler) http.HandlerFun
 		case bearer && strings.HasPrefix(token, api.ProductCustomerKeyPrefix), !bearer && cookieErr == nil:
 			keyOrSession(w, r)
 		case !bearer:
+			// Nothing to sign in with: the answer only says where to
+			// sign in, so it is not a failed sign-in.
+			middleware.MarkAuthDiscovery(r)
 			customerMCPChallenge(w, r, realm, false)
 		default:
 			s.customerMCPOAuth(w, r, realm, token, next)
