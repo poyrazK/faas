@@ -42,7 +42,7 @@ type Store interface {
 	SandboxCLIAppGrantsEnabled(ctx context.Context) (bool, error)
 	Sandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
-	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec int, expiresAt time.Time) (agentstore.Sandbox, error)
+	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (agentstore.Sandbox, error)
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
@@ -684,9 +684,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 	timed := body.IdleTimeoutS != nil || body.LifetimeS != nil
 	var idle int
 	var expires time.Time
+	var lifetime int
 	if timed {
 		var prob *api.Problem
-		if idle, expires, prob = h.timeouts(acct, sb, body); prob != nil {
+		if idle, lifetime, expires, prob = h.timeouts(acct, sb, body); prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
@@ -701,7 +702,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 			return
 		}
 	}
-	if sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, expires); err != nil {
+	if sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, lifetime, expires); err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.update", err))
 		return
 	}

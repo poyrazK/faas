@@ -12,6 +12,10 @@ runs commands, reads and writes files, serves ports and drives a browser in
 it. A session freezes when it goes quiet and thaws on the next call, and
 frozen time is free.
 
+If your agent only needs to run one piece of code and read the answer, a
+[code run](executions.md#run-or-sandbox) is simpler: there is no session to
+create or close. Code runs need the Hobby, Pro or Scale plan.
+
 ## Get access
 
 1. Every account has sandboxes: `gregale feature list` shows the `agents`
@@ -207,6 +211,9 @@ apply to it.
 | Browser actions per session | — | 200 | 500 | 500 |
 | Saved browser profiles | — | 5 | 50 | 200 |
 | Free sandbox storage (paused sessions) | — | 10 GiB | 50 GiB | 250 GiB |
+
+A session's lifetime counts from when it starts. One that waits to start is
+given up after waiting that long, and ends with the outcome `lifetime`.
 
 A Free session is a plain one: an ephemeral session from a Gregale preset,
 with the package registries as its network. The browser, the desktop, `web`
