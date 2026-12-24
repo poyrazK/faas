@@ -331,7 +331,7 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	a := store.admission
-	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 300, RAMMBMax: 1024}
+	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 300, RAMMBMax: 1024, FanoutMax: 2}
 	if a.Agent != "triage" || a.Version != 2 || a.TenantID == "" || a.DedupeKey != "pr-7" || *a.Prompt != "look" ||
 		string(a.Inputs) != `{"pr":7}` || a.Trigger != "api" || a.Limits != want {
 		t.Fatalf("admission %+v", a)

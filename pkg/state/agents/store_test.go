@@ -280,7 +280,7 @@ func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
 }
 
-var roomy = agents.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}
+var roomy = agents.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096, FanoutMax: 8}
 
 func admit(t *testing.T, s *agents.Store, a agents.Admission) agents.Run {
 	t.Helper()

@@ -147,7 +147,7 @@ func TestFanoutDeliversTheCheapest(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ID != run.ID {
 		t.Errorf("listed %d runs %v", len(list), err)
 	}
-	if totals, err := r.s.RunTotals(ctx, account, run.ID); err != nil || totals.SpentMillicents != 700 {
+	if totals, err := r.s.RunTotals(ctx, account, run.ID); err != nil || totals.ModelSpendMillicents != 700 {
 		t.Errorf("totals %+v %v", totals, err)
 	}
 	if ends := r.advance(); len(ends) != 0 {

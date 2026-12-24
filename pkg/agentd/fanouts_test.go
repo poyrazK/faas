@@ -26,7 +26,7 @@ func TestFanoutRunsToItsWinner(t *testing.T) {
 	prompt := "be brief"
 	run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: account, Agent: "ok", Trigger: "api", Prompt: &prompt,
 		Fanout: &api.AgentFanout{Count: 2, Pick: api.AgentFanoutPickJudge, Judge: &api.AgentFanoutJudge{Instructions: "be strict"}},
-		Limits: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+		Limits: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096, FanoutMax: 8}})
 	if err != nil {
 		t.Fatal(err)
 	}

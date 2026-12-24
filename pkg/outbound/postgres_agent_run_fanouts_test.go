@@ -34,7 +34,7 @@ func TestPostgresAgentRunFanoutBudget(t *testing.T) {
 	}
 	if _, _, err := store.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "triage", Trigger: "api",
 		Fanout: &api.AgentFanout{Count: 2, Pick: "cheapest", AIBudgetMillicents: 1000},
-		Limits: agents.AdmitLimits{RunsPerDay: 10, QueuedMax: 10, TimeoutMaxSec: 3600, RAMMBMax: 4096}}); err != nil {
+		Limits: agents.AdmitLimits{RunsPerDay: 10, QueuedMax: 10, TimeoutMaxSec: 3600, RAMMBMax: 4096, FanoutMax: 8}}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := NewPostgresAgentRuns(pool)
