@@ -3,11 +3,13 @@ package netns
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -167,7 +169,7 @@ func TestHostPolicyRenderBridgeNameParam(t *testing.T) {
 	p := DefaultHostPolicy
 	p.BridgeName = "custom-bridge"
 	out := p.Render()
-	if !strings.Contains(out, `iifname "custom-bridge" ip daddr 10.100.0.0/16 accept`) || !strings.Contains(out, `iifname "custom-bridge" drop`) {
+	if !strings.Contains(out, `iifname "custom-bridge" ip daddr 10.100.0.0/16 tcp dport {`) || !strings.Contains(out, `iifname "custom-bridge" drop`) {
 		t.Error("input chain did not pick up the BridgeName substitution")
 	}
 	if !strings.Contains(out, `iifname "custom-bridge" oifname "eth0" accept`) {
@@ -1013,10 +1015,10 @@ func TestHostPolicyStaticEgressRulesMultiple(t *testing.T) {
 	}
 }
 
-// A guest reaches the host only where platform services listen: the bridge
-// subnet, the public edge on 80/443, and ICMP. Bridge traffic is dropped
-// before the public and source-CIDR rules, which would otherwise admit it
-// to any listener on the node's own addresses (spec §11,
+// A guest reaches the host only where platform services listen: the bridge's
+// proxies and resolvers, the public edge on 80/443, and ICMP. Bridge traffic
+// is dropped before the public and source-CIDR rules, which would otherwise
+// admit it to any listener on the node's own addresses (spec §11,
 // ADR-20261020123000).
 func TestHostPolicyInputAdmitsGuestsOnlyToBridgeServicesAndEdge(t *testing.T) {
 	p := DefaultHostPolicy
@@ -1028,11 +1030,12 @@ func TestHostPolicyInputAdmitsGuestsOnlyToBridgeServicesAndEdge(t *testing.T) {
 		t.Fatalf("input chain not found:\n%s", out)
 	}
 	input := out[start:end]
-	if strings.Contains(input, "iifname \"br-tenants\" accept\n") {
+	if strings.Contains(input, "iifname \"br-tenants\" accept\n") || strings.Contains(input, "ip daddr 10.100.0.0/16 accept\n") {
 		t.Fatalf("input chain still admits every packet from the tenant bridge:\n%s", input)
 	}
 	want := []string{
-		`iifname "br-tenants" ip daddr 10.100.0.0/16 accept`,
+		`iifname "br-tenants" ip daddr 10.100.0.0/16 tcp dport { 53,5354,5356,5357,10080,10081,10082,10083,10084,10085 } accept`,
+		`iifname "br-tenants" ip daddr 10.100.0.0/16 udp dport { 53,5354,5356,5357 } accept`,
 		`iifname "br-tenants" tcp dport { 80,443 } accept`,
 		`iifname "br-tenants" meta l4proto { icmp, ipv6-icmp } accept`,
 		`iifname "br-tenants" drop`,
@@ -1297,5 +1300,57 @@ func TestHostPolicyRenderAcceptsHostNeighborDiscovery(t *testing.T) {
 		if strings.Contains(line, "gpn-abc123") {
 			t.Errorf("private network bridge reaches a host ICMPv6 accept: %s", line)
 		}
+	}
+}
+
+// The host firewall and the VMs' own must agree on the bridge ports: one the
+// host misses breaks that VM's calls, one nothing uses is open for nothing.
+func TestHostPolicyAdmitsEveryBridgePortAGuestUses(t *testing.T) {
+	const bridge = "10.100.0.1"
+	used := map[string]bool{}
+	accept := regexp.MustCompile(`ip daddr ` + regexp.QuoteMeta(bridge) + ` (tcp|udp) dport (\d+) accept`)
+	dnat := regexp.MustCompile(`(tcp|udp) dport \d+ dnat(?: ip)? to ` + regexp.QuoteMeta(bridge) + `:(\d+)`)
+	for name, set := range map[string]func(*Config){
+		"app":           func(*Config) {},
+		"https proxy":   func(c *Config) { c.ServiceProxyHTTPS = true },
+		"dns gated":     func(c *Config) { c.DNSGated = true },
+		"qualification": func(c *Config) { c.QualificationOnly = true },
+		"rehearsal":     func(c *Config) { c.RehearsalRunID = "run" },
+		"branch":        func(c *Config) { c.EnvironmentBranchContained = true },
+		"registries":    func(c *Config) { c.SandboxRegistries = true },
+		"web":           func(c *Config) { c.SandboxWeb = true },
+	} {
+		cfg := NewConfig("vm", "test-ns", "host", "peer", netip.MustParseAddr("10.100.0.20"))
+		set(&cfg)
+		rules := joinCommands(cfg.NftCommands())
+		found := append(accept.FindAllStringSubmatch(rules, -1), dnat.FindAllStringSubmatch(rules, -1)...)
+		if len(found) == 0 {
+			t.Fatalf("%s: found no rule for the bridge address", name)
+		}
+		for _, m := range found {
+			used[m[1]+" "+m[2]] = true
+		}
+	}
+
+	p := DefaultHostPolicy
+	p.ServiceTCP = NewServiceTCPHostPolicy(api.ServiceAddressCIDR(), netip.MustParseAddr(bridge), api.ServiceTCPProxyPort, true)
+	p.DatabaseRoute = NewDatabaseRouteHostPolicy(api.DatabaseRouteAddress(), netip.MustParseAddr(bridge), api.DatabaseRouteProxyPort)
+	out := p.Render()
+	routed := regexp.MustCompile(`dnat ip to `+regexp.QuoteMeta(bridge)+`:(\d+)`).FindAllStringSubmatch(out, -1)
+	if len(routed) != 2 {
+		t.Fatalf("found %d nat rules to a bridge port, want 2:\n%s", len(routed), out)
+	}
+	for _, m := range routed {
+		used["tcp "+m[1]] = true
+	}
+	open := map[string]bool{}
+	for _, m := range regexp.MustCompile(`iifname "br-tenants" (?:ip daddr 10\.100\.0\.0/16 )?(tcp|udp) dport \{ ([\d,]+) \} accept`).FindAllStringSubmatch(out, -1) {
+		for _, port := range strings.Split(m[2], ",") {
+			open[m[1]+" "+port] = true
+		}
+	}
+	delete(open, "tcp 80") // the public edge only
+	if !maps.Equal(open, used) {
+		t.Errorf("the host opens the bridge ports %v, guests use %v", slices.Sorted(maps.Keys(open)), slices.Sorted(maps.Keys(used)))
 	}
 }
