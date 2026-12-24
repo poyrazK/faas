@@ -7065,6 +7065,17 @@
       ]
     },
     {
+      "id": "upgrade-signals",
+      "name": "Upgrade signals",
+      "category": "account",
+      "description": "Show which customers keep reaching what their plan includes, with the plan that would help, rank customers by it, and publish an event.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/upgrade_test.go::TestUpgradeSignal",
+      "parent": "customer-360"
+    },
+    {
       "id": "verification-contracts",
       "name": "Verification contracts",
       "category": "delivery",

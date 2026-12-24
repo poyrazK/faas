@@ -1,4 +1,4 @@
--- filename: 20261224181618100_agent_rollouts.sql
+-- filename: 20261224201550100_agent_rollouts.sql
 -- migration-compat: expand
 
 -- +goose Up
