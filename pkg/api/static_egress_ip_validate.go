@@ -134,6 +134,23 @@ func ValidateStaticEgressIP(ip netip.Addr) error {
 	return nil
 }
 
+// globalUnicastIPv6 is the IPv6 space providers route (RFC 4291 §2.4).
+var globalUnicastIPv6 = netip.MustParsePrefix("2000::/3")
+
+// ValidateStaticEgressInventoryIP is ValidateStaticEgressIP for an operator's
+// inventory row, which may also be a compute node's own public IPv6 address
+// in the published sandbox pool (kind sandbox_pool, ADR-20261220090000 §4).
+// Every other kind stays IPv4.
+func ValidateStaticEgressInventoryIP(ip netip.Addr) error {
+	if !ip.Is6() || ip.Is4In6() {
+		return ValidateStaticEgressIP(ip)
+	}
+	if ip.Zone() != "" || !globalUnicastIPv6.Contains(ip) {
+		return errStaticEgressIP("not a global unicast IPv6 address (2000::/3)")
+	}
+	return nil
+}
+
 // staticEgressIPError is the typed error ValidateStaticEgressIP
 // returns. Callers can match with IsStaticEgressIPError without an
 // errors.As walk; the reason field is also accessible via .Error().

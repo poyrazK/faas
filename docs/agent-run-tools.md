@@ -113,6 +113,12 @@ waiting with `GET /v1/agent-runs/{id}/approvals`. Decide with
 one call with exactly those arguments. A call nobody decides fails after an
 hour (`AgentRunApprovalTimeoutSec`), or sooner at the run's deadline.
 
+`arguments_summary` shows at most the first 2,048 bytes of the arguments.
+`gregale agent run approval list` prints them below its table. When
+`arguments_incomplete` is true, the call sends more than you can see.
+Deny it unless you know what the rest is: content that misled the agent may
+have put its instructions past the cut.
+
 ## Sessions a run opens
 
 A browser, sandbox or desktop session a run opens belongs to that run. Only

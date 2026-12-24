@@ -1,8 +1,10 @@
 package tenantconnections_test
 
 import (
+	"context"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -169,5 +171,32 @@ func TestLapsedGrants(t *testing.T) {
 	f.exec("UPDATE tenant_connection_revocations SET created_at=now()-interval '2 days'")
 	if n, err := f.store.ExpireRevocations(t.Context(), 0); n != 1 || err != nil {
 		t.Errorf("deleted %d, %v", n, err)
+	}
+}
+
+// Switched off, outboundd still ends access at the provider. It takes no new
+// grant and renews none.
+func TestEndingsGoOnWhileSwitchedOff(t *testing.T) {
+	f := newFlow(t)
+	expiring := f.connect()
+	f.exec("INSERT INTO tenant_connection_revocations (connection_id,account_id,oauth_client_id,provider,tokens_sealed) SELECT id,account_id,oauth_client_id,provider,tokens_sealed FROM tenant_connections WHERE id='" + expiring + "'")
+	sent := len(f.sent)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	w := f.worker()
+	go func() { defer close(done); w.RunEndings(ctx) }()
+	for deadline := time.Now().Add(20 * time.Second); f.queued() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("the ended grant was not revoked")
+			break
+		}
+	}
+	cancel()
+	<-done
+	if len(f.sent) != sent+1 || f.sent[sent].Get("token") != "refresh-1" || f.sent[sent].Get("grant_type") != "" {
+		t.Errorf("sent %v", f.sent[sent:])
+	}
+	if c := f.connection(expiring); c.State != store.Active {
+		t.Errorf("connection %+v", c)
 	}
 }
