@@ -125,6 +125,56 @@
     ]
   },
   {
+    "table": "gpu_endpoint_usage",
+    "columns": [
+      "customer_cost_millicents",
+      "customer_rate_millicents",
+      "endpoint_id",
+      "gpu_milliseconds",
+      "hour",
+      "provider_cost_millicents",
+      "provider_rate_millicents"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "gpu_endpoints",
+    "columns": [
+      "account_id",
+      "attempts",
+      "backend_fingerprint",
+      "backend_id",
+      "compute_stopped_at",
+      "created_at",
+      "deleted_at",
+      "desired_generation",
+      "gpu_class",
+      "health_path",
+      "id",
+      "idle_timeout_seconds",
+      "image",
+      "last_error_code",
+      "lease_token",
+      "lease_until",
+      "max_workers",
+      "monthly_spend_cap_millicents",
+      "name",
+      "next_attempt_at",
+      "observed_generation",
+      "port",
+      "provider_resource_id",
+      "provision_started_at",
+      "region",
+      "request_timeout_seconds",
+      "state",
+      "suspended",
+      "suspended_at",
+      "updated_at",
+      "usage_through"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",

@@ -9918,6 +9918,52 @@ type GooseDbVersion struct {
 	Tstamp    pgtype.Timestamp
 }
 
+// ADR-20261224103256: customer containers served on GPUs through a provider-neutral boundary.
+type GpuEndpoint struct {
+	ID                        pgtype.UUID
+	AccountID                 pgtype.UUID
+	Name                      string
+	Region                    string
+	GpuClass                  string
+	Image                     string
+	Port                      int32
+	HealthPath                string
+	MaxWorkers                int32
+	IdleTimeoutSeconds        int32
+	RequestTimeoutSeconds     int32
+	MonthlySpendCapMillicents int64
+	BackendID                 string
+	BackendFingerprint        string
+	ProviderResourceID        string
+	State                     string
+	Suspended                 string
+	SuspendedAt               pgtype.Timestamptz
+	DesiredGeneration         int64
+	ObservedGeneration        int64
+	LastErrorCode             string
+	Attempts                  int32
+	NextAttemptAt             pgtype.Timestamptz
+	LeaseToken                pgtype.UUID
+	LeaseUntil                pgtype.Timestamptz
+	ProvisionStartedAt        pgtype.Timestamptz
+	ComputeStoppedAt          pgtype.Timestamptz
+	UsageThrough              pgtype.Timestamptz
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	DeletedAt                 pgtype.Timestamptz
+}
+
+// ADR-20261224103256: provider-reported GPU time and its cost per endpoint and UTC hour.
+type GpuEndpointUsage struct {
+	EndpointID             pgtype.UUID
+	Hour                   pgtype.Timestamptz
+	GpuMilliseconds        int64
+	ProviderRateMillicents int64
+	CustomerRateMillicents int64
+	ProviderCostMillicents int64
+	CustomerCostMillicents int64
+}
+
 // Decoy credentials that belong to no account (ADR 20261024014500). Presenting one pages: whoever holds it read the place it was planted.
 type Honeytoken struct {
 	ID          pgtype.UUID

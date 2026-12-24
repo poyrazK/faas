@@ -1637,6 +1637,8 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  cp sqlc.yaml schema.sql "$$tmp/"; \
 	  mkdir -p "$$tmp/pkg/agentmcp/mcpdb"; \
 	  cp pkg/agentmcp/mcpdb/queries.sql "$$tmp/pkg/agentmcp/mcpdb/"; \
+	  mkdir -p "$$tmp/pkg/gpuendpoints"; \
+	  cp pkg/gpuendpoints/queries.sql "$$tmp/pkg/gpuendpoints/"; \
 	  mkdir -p "$$tmp/pkg/apid/mailoutbox"; \
 	  cp pkg/apid/mailoutbox/queries.sql pkg/apid/mailoutbox/schema.sql "$$tmp/pkg/apid/mailoutbox/"; \
 	  mkdir -p "$$tmp/pkg/internalmail"; \

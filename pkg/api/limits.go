@@ -1608,6 +1608,10 @@ const ManagedPostgresOverageMarkupPercent = 5
 // overage ceiling.
 const ManagedPostgresOverageMillicentsPerComputeUnitHour = ManagedPostgresNeonScaleMillicentsPerComputeUnitHour * (100 + ManagedPostgresOverageMarkupPercent) / 100
 
+// GPUEndpointMarkupPercent is what Gregale adds to the provider's price per
+// GPU-hour of a GPU endpoint (owner decision 2026-12-24).
+const GPUEndpointMarkupPercent = 5
+
 // ManagedPostgresOverageCloseWindow is how long after a UTC month ends apid
 // keeps delivering that month's overage while late provider usage windows
 // arrive (ADR-20261031110037).
