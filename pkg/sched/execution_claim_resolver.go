@@ -186,7 +186,7 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 		EnvironmentID: claim.EnvironmentID,
 		Profile:       shape.Profile,
 		ID:            claim.ID, AccountID: claim.AccountID, NodeID: r.nodeID,
-		Plan: account.Plan, Runtime: claim.Runtime, NetworkMode: claim.NetworkMode,
+		Plan: account.Plan, Runtime: claim.Runtime, NetworkMode: claim.NetworkMode, NetworkAllow: claim.NetworkAllow,
 		Limits: claim.Limits, DeadlineAt: claim.DeadlineAt,
 		OutboundIntegrationIDs: outboundIntegrationIDs,
 		KernelKey:              artifacts.KernelKey, BaseKey: artifacts.BaseKey, LayerKey: artifacts.LayerKey,
@@ -196,7 +196,8 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 	if len(outboundIntegrationIDs) > 0 && claim.LeaseToken != nil {
 		request.LeaseToken = *claim.LeaseToken
 	}
-	if plan.Mode == RuntimeSnapshotRestore && plan.Snapshot != nil {
+	// Templates have no network device, so an allowlist Run cold boots.
+	if plan.Mode == RuntimeSnapshotRestore && plan.Snapshot != nil && claim.NetworkMode == api.ExecutionNetworkNone {
 		request.Snapshot = SnapshotRef{
 			DeploymentID:      claim.ID,
 			MemBytes:          plan.Snapshot.MemBytes,
@@ -213,8 +214,8 @@ func validateExecutionClaimEnvelope(claim state.ExecutionClaim) error {
 	if strings.TrimSpace(claim.ID) == "" || strings.TrimSpace(claim.AccountID) == "" || !claim.Runtime.Valid() {
 		return fmt.Errorf("%w: identity or runtime is invalid", ErrExecutionClaimInvalid)
 	}
-	if claim.NetworkMode != api.ExecutionNetworkNone {
-		return fmt.Errorf("%w: network mode %q is not allowed", ErrExecutionClaimInvalid, claim.NetworkMode)
+	if err := (api.ExecutionNetworkPolicy{Mode: claim.NetworkMode, Allow: claim.NetworkAllow}).Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrExecutionClaimInvalid, err)
 	}
 	if claim.DeadlineAt.IsZero() {
 		return fmt.Errorf("%w: deadline is required", ErrExecutionClaimInvalid)

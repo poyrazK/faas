@@ -109,6 +109,7 @@ func executionFromSQL(row sqlc.Execution) Execution {
 		Runtime:            api.ExecutionRuntime(row.Runtime),
 		Status:             api.ExecutionStatus(row.Status),
 		NetworkMode:        api.ExecutionNetworkMode(row.NetworkMode),
+		NetworkAllow:       row.NetworkAllow,
 		InputFileBytes:     row.InputFileBytes.Int64,
 		Limits: api.ResolvedExecutionLimits{
 			Class:            executionClassFromSQL(row.ExecutionClass),
@@ -339,6 +340,7 @@ func createExecutionInTx(ctx context.Context, tx pgx.Tx, params CreateExecutionP
 		EnvironmentID:   environmentID,
 		Profile:         string(params.Request.Profile.Normalized()),
 		NetworkMode:     string(params.Request.Network.Mode),
+		NetworkAllow:    append([]string{}, params.Request.Network.Allow...),
 		TimeoutMs:       int32(params.Request.Limits.TimeoutMS),
 		MemoryMb:        int32(params.Request.Limits.MemoryMB),
 		CpuMillicores:   int32(params.Request.Limits.CPUMillicores),
