@@ -152188,6 +152188,10 @@ components:
           type: array
           description: Names of the secrets copied to production.
           items: { type: string }
+        postgres_bindings:
+          type: array
+          description: Environment keys of the managed Postgres bindings that get their own production login on the same database. Data is not copied.
+          items: { type: string }
         replaced_variables:
           type: array
           description: Names of the unused production variables the start replaces or removes.

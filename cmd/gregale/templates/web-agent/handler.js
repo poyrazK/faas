@@ -4,6 +4,7 @@
 //
 // Settings:
 //   AGENT_SECRET        required; signs conversations (at least 32 characters)
+//   AGENT_USER_SECRET   optional; verifies who is signed in to your site (README.md)
 //   ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY
 //                       set by `gregale add ai --app <slug> --provider anthropic`,
 //                       which keeps your real key out of the app. A plain
@@ -17,7 +18,7 @@ const gateway = /\/i\/[^/]+\/?$/.test(process.env.ANTHROPIC_BASE_URL ?? "");
 try {
   if (!process.env.ANTHROPIC_API_KEY) throw new Error("no model key; run `gregale add ai --app <slug> --provider anthropic`");
   const { config, system } = loadAgent();
-  const app = createApp({ client: new Anthropic(), secret: process.env.AGENT_SECRET, config, system, tools, gateway });
+  const app = createApp({ client: new Anthropic(), secret: process.env.AGENT_SECRET, userSecret: process.env.AGENT_USER_SECRET, config, system, tools, gateway });
   const port = process.env.PORT || 8080;
   app.listen(port, () => console.log(`web-agent listening on :${port} (model=${config.model} gateway=${gateway})`));
   process.on("SIGTERM", () => app.close(() => process.exit(0)));
