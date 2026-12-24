@@ -191,8 +191,19 @@ func (s *server) registerProductCustomers(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /v1/product-control/customer/{slug}/mcp-resource", limited(p.CustomerMCPPreflight))
 	mux.HandleFunc("OPTIONS /v1/product-control/customer/{slug}/mcp", limited(p.CustomerMCPPreflight))
 	p.Dispatch = mux
+	// An MCP client's first call carries no credential: the 401 tells it
+	// where to sign in. That is discovery, not a failed sign-in, so it does
+	// not count toward the address's failed-authentication limit; a wrong
+	// key or token still does.
+	// Those calls still read the product before they are answered, so they
+	// have their own, larger limit per address.
+	discovery := middleware.NewLimiter(middleware.AuthLimitConfig{MaxFailures: api.ProductControlMCPDiscoveryPerMinute, Log: s.log})
+	mcpLimited := func(next http.HandlerFunc) http.HandlerFunc {
+		signIn := middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log, Discovery: middleware.AuthDiscoverySkipped}, s.apiAuthLimiter)(next)
+		return p.Gate(middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log, Discovery: middleware.AuthDiscoveryOnly}, discovery)(signIn).ServeHTTP)
+	}
 	for _, method := range []string{"POST", "GET", "DELETE"} {
-		mux.HandleFunc(method+" /v1/product-control/customer/{slug}/mcp", limited(p.CustomerMCPAccess(p.CustomerMCP)))
+		mux.HandleFunc(method+" /v1/product-control/customer/{slug}/mcp", mcpLimited(p.CustomerMCPAccess(p.CustomerMCP)))
 	}
 	mux.HandleFunc("GET /v1/product-control/customer/{slug}/email-preferences", limited(p.Customer("", p.CustomerEmailPreferences)))
 	mux.HandleFunc("PUT /v1/product-control/customer/{slug}/email-preferences", limited(p.Customer("", p.CustomerEmailUpdate)))
