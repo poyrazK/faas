@@ -394,6 +394,33 @@ the directory is synced once.
 The guest needs no hash cache of its own on disk: a pause keeps the
 session's memory, and the cache with it.
 
+### Empty directories (amendment 12, owner 2026-12-24)
+
+A sync now carries empty directories, in the CLI and the three SDKs. Before,
+a program that expects its `tmp/` or `logs/` to exist failed after a sync.
+
+- **Not entries.** A directory has no version, so it never conflicts and is
+  never a held delete. Each side lists the directories that hold no synced
+  file and no synced directory. `PlanDirs` compares them, after the files are
+  planned, with the empty directories both sides last had (`dirs` in the base
+  file). One made on one side is made on the other; one gone from one side is
+  removed from the other; one emptied by a delete stays where a side kept it.
+- **A directory that holds only ignored files** is known to exist and is never
+  made on the other side, nor removed.
+- **Applying.** Directories follow the files: removes, deepest first, then
+  makes. One that is not empty stays, no link is followed, and one whose place
+  a file has taken is skipped. A remove also takes the parents it leaves empty.
+- **Wire.** `files:manifest` takes `dirs: true` and answers lines
+  `{"path","type":"dir"}` (`size: 1` when it holds skipped files) and
+  `dirs: true` in its end line. A push then may carry `mkdir` and `rmdir` ops,
+  tar directory entries without a base. Directories count toward the manifest's
+  entry limit.
+- **Older sides.** The end line is the acknowledgment: without it a client
+  sends no directory op and keeps its base's `dirs`. A node that refuses the
+  field is asked again without it by the gateway, and a gateway that refuses it
+  by the client. For a sandbox directory that does not exist yet, a client with
+  empty directories to send asks `/workspace` whether the session takes them.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
@@ -482,4 +509,4 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 
 ## Not yet
 
-Syncing paths outside `/workspace`, and empty directories.
+Syncing paths outside `/workspace`.
