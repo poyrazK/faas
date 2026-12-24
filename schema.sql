@@ -7,6 +7,7 @@
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -79914,6 +79915,26 @@ CREATE TABLE public.sandbox_job_definitions (
 
 
 --
+-- Name: sandbox_job_pull_request_triggers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_pull_request_triggers (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    repository text NOT NULL,
+    repository_id bigint NOT NULL,
+    installation_id bigint NOT NULL,
+    base_branches text[] DEFAULT '{}'::text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
+    CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_triggers_repository_check CHECK ((repository <> ''::text)),
+    CONSTRAINT sandbox_job_pull_request_triggers_repository_id_check CHECK ((repository_id > 0))
+);
+
+
+--
 -- Name: sandbox_job_secrets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -102702,6 +102723,14 @@ ALTER TABLE ONLY public.sandbox_job_definition_publications
 
 ALTER TABLE ONLY public.sandbox_job_definitions
     ADD CONSTRAINT sandbox_job_definitions_pkey PRIMARY KEY (account_id, name, revision);
+
+
+--
+-- Name: sandbox_job_pull_request_triggers sandbox_job_pull_request_triggers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_triggers
+    ADD CONSTRAINT sandbox_job_pull_request_triggers_pkey PRIMARY KEY (account_id, name);
 
 
 --
@@ -151769,6 +151798,14 @@ ALTER TABLE ONLY public.sandbox_job_definition_publications
 
 ALTER TABLE ONLY public.sandbox_job_definitions
     ADD CONSTRAINT sandbox_job_definitions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_pull_request_triggers sandbox_job_pull_request_triggers_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_triggers
+    ADD CONSTRAINT sandbox_job_pull_request_triggers_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
