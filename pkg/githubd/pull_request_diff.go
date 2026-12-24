@@ -87,9 +87,16 @@ func (c *httpPullRequestDiffs) PullRequestDiff(ctx context.Context, q githubdgrp
 	if err := json.Unmarshal(raw, &pr); err != nil {
 		return githubdgrpc.PullRequestDiff{}, api.ErrSourceRefUnavailable("GitHub returned an unreadable pull request.")
 	}
-	head := q.HeadSHA
-	if head == "" {
-		head = pr.Head.SHA
+	head := pr.Head.SHA
+	if q.HeadSHA != "" && q.HeadSHA != head {
+		// Another commit's diff would be presented as the pull request's.
+		ours, err := c.hasCommit(ctx, token, q)
+		if err != nil {
+			return githubdgrpc.PullRequestDiff{}, err
+		}
+		if ours {
+			head = q.HeadSHA
+		}
 	}
 	if !ci.ValidCommitSHA(pr.Base.SHA) || !ci.ValidCommitSHA(head) {
 		return githubdgrpc.PullRequestDiff{}, api.ErrSourceRefUnavailable("GitHub returned an unreadable pull request.")
@@ -112,6 +119,39 @@ func (c *httpPullRequestDiffs) PullRequestDiff(ctx context.Context, q githubdgrp
 	}
 	out.Diff, out.Truncated = diff, truncated
 	return out, nil
+}
+
+// GitHub lists at most 250 commits of a pull request.
+const (
+	pullRequestCommitsPerPage   = 100
+	pullRequestCommitPages      = 3
+	pullRequestCommitsPageBytes = 4 << 20
+)
+
+// hasCommit reports whether q.HeadSHA is one of the pull request's commits.
+func (c *httpPullRequestDiffs) hasCommit(ctx context.Context, token string, q githubdgrpc.PullRequestDiffQuery) (bool, error) {
+	for page := 1; page <= pullRequestCommitPages; page++ {
+		raw, _, err := c.get(ctx, token, fmt.Sprintf("/repos/%s/pulls/%d/commits?per_page=%d&page=%d",
+			q.Repository, q.Number, pullRequestCommitsPerPage, page), "", pullRequestCommitsPageBytes)
+		if err != nil {
+			return false, err
+		}
+		var commits []struct {
+			SHA string `json:"sha"`
+		}
+		if err := json.Unmarshal(raw, &commits); err != nil {
+			return false, api.ErrSourceRefUnavailable("GitHub returned an unreadable list of the pull request's commits.")
+		}
+		for _, commit := range commits {
+			if commit.SHA == q.HeadSHA {
+				return true, nil
+			}
+		}
+		if len(commits) < pullRequestCommitsPerPage {
+			break
+		}
+	}
+	return false, nil
 }
 
 // errGitHubDiffTooLarge is GitHub refusing to build a diff (HTTP 406).

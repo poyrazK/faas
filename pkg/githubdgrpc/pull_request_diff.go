@@ -11,7 +11,8 @@ import (
 )
 
 // PullRequestDiffQuery names a pull request and the commit to compare with
-// its base branch; an empty HeadSHA is the pull request's current head.
+// its base branch. The pull request's current head is used when HeadSHA is
+// empty or not one of its commits; the answer says which was.
 type PullRequestDiffQuery struct {
 	AccountID      string
 	InstallationID int64

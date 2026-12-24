@@ -19,7 +19,7 @@ import (
 // A run about a pull request gets its text and diff as input files
 // (ADR-20261027090010 amendment 2).
 
-// pullRequestTimeout keeps the read well inside a starting run's lease.
+// pullRequestTimeout bounds how long a run waits for GitHub before it starts.
 const pullRequestTimeout = 8 * time.Second
 
 // PullRequests reads pull requests; githubdgrpc.Client implements it.
@@ -45,6 +45,9 @@ type pullRequestFile struct {
 	// Diff is "complete", "truncated" or "too_large"; the last has no
 	// pull_request.diff.
 	Diff string `json:"diff"`
+	// CheckoutMatches: the run's repository is at HeadSHA, the commit the
+	// diff leads to.
+	CheckoutMatches bool `json:"checkout_matches"`
 }
 
 // addPullRequest gives req the pull request's files. The run goes on without
@@ -71,7 +74,8 @@ func (a *Agentd) addPullRequest(ctx context.Context, claim agentstore.Claim, req
 		return
 	}
 	file := pullRequestFile{Repository: target.Repository, Number: target.Number, Title: pr.Title, Description: pr.Body,
-		BaseRef: pr.BaseRef, BaseSHA: pr.BaseSHA, HeadSHA: pr.HeadSHA, Diff: "complete"}
+		BaseRef: pr.BaseRef, BaseSHA: pr.BaseSHA, HeadSHA: pr.HeadSHA, Diff: "complete",
+		CheckoutMatches: q.HeadSHA != "" && q.HeadSHA == pr.HeadSHA}
 	switch {
 	case pr.TooLarge:
 		file.Diff = "too_large"

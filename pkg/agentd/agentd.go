@@ -394,7 +394,15 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		return
 	}
 	req.PartialOutputs = a.cfg.PartialOutputs
-	a.addPullRequest(ctx, claim, &req)
+	if claim.GitHub != nil && a.pullRequests != nil {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			a.addPullRequest(ctx, claim, &req)
+			return nil
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	inputKey, err := a.wireWorkspace(claim, &req)
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeWorkspaceUnavailable, OutcomeMessage: err.Error()})
@@ -489,16 +497,28 @@ func (a *Agentd) prepareCheckout(ctx context.Context, claim agentstore.Claim) (s
 	if a.checkouts == nil {
 		return "", agentrunproto.Checkout{}, &CheckoutError{Code: outcomeCheckoutFailed, Err: errors.New("this agentd has no checkout source")}
 	}
-	prepCtx, stop := context.WithCancel(ctx)
+	var key string
+	var checkout agentrunproto.Checkout
+	err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
+		key, checkout, err = a.checkouts.Prepare(ctx, claim)
+		return err
+	})
+	return key, checkout, err
+}
+
+// whileLeased runs do while renewing the starting run's lease. A lost lease
+// or a requested cancel ends do's context and is the error returned.
+func (a *Agentd) whileLeased(ctx context.Context, claim agentstore.Claim, do func(context.Context) error) error {
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	held := make(chan error, 1)
-	go func() { held <- a.holdLease(prepCtx, claim, stop) }()
-	key, checkout, err := a.checkouts.Prepare(prepCtx, claim)
+	go func() { held <- a.holdLease(ctx, claim, stop) }()
+	err := do(ctx)
 	stop()
 	if leaseErr := <-held; leaseErr != nil {
-		return "", agentrunproto.Checkout{}, leaseErr
+		return leaseErr
 	}
-	return key, checkout, err
+	return err
 }
 
 // holdLease renews a starting run's lease until ctx ends. It stops the

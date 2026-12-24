@@ -121,6 +121,8 @@ A run about a pull request also gets:
 
 - `/input/pull_request.json`: the title, description, base and head commits, and
   whether the diff is `complete`, `truncated` (over 1 MiB) or `too_large`.
+  `checkout_matches` is false when the run's repository is at another commit
+  than the diff.
 - `/input/pull_request.diff`: what the pull request changes.
 
 The files are missing when GitHub does not answer in time, so a prompt should

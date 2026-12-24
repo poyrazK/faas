@@ -77,15 +77,15 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	command = wireCapabilities(env, command, preset, presetCommand)
 	command = agentharness.WirePermissions(env, command, preset, presetCommand)
 	command = agentharness.WireModels(env, command, preset, presetCommand)
-	argPrompt := prompt
+	var notes []string
 	if presetCommand && mayHaveRepository(claim) {
 		command = agentharness.StartInRepository(command)
 		if !resumed { // a resumed conversation already holds the note
-			argPrompt += "\n\n" + agentharness.RepositoryNote
+			notes = append(notes, agentharness.RepositoryNote)
 		}
 	}
 	if presetCommand && claim.GitHub != nil && !resumed {
-		argPrompt += "\n\n" + agentharness.PullRequestNote
+		notes = append(notes, agentharness.PullRequestNote)
 	}
 	var budget int64
 	if len(claim.Integrations) > 0 {
@@ -93,8 +93,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	agentharness.LimitsEnv(env, claim.TimeoutSec, budget)
 	if presetCommand { // a resumed conversation has new limits
-		argPrompt += "\n\n" + agentharness.LimitsNote(claim.TimeoutSec, budget)
+		notes = append(notes, agentharness.LimitsNote(claim.TimeoutSec, budget))
 	}
+	argPrompt := agentharness.PromptArgument(prompt, notes...)
 	args := make([]string, len(command))
 	for i, arg := range command {
 		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, argPrompt)

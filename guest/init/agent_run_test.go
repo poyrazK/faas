@@ -246,3 +246,25 @@ func TestAgentRunDeadline(t *testing.T) {
 		}
 	}
 }
+
+// One entry that cannot be read costs a stopped run only that entry.
+func TestCollectPartialAgentOutputsSkipsUnreadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	dir := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"a.tmp": 0, "b.md": 0o600} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("kept"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "aa"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := collectAgentOutputs(dir, agentRequest(), true); err != nil || len(out.files) != 1 || out.files[0].Name != "b.md" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if _, err := collectAgentOutputs(dir, agentRequest(), false); err == nil {
+		t.Fatal("a successful run lost an output silently")
+	}
+}

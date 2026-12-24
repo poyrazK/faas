@@ -17,7 +17,7 @@ import (
 )
 
 func TestHTTPPullRequestDiffs(t *testing.T) {
-	base, head, own := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	base, head, own, main := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("d", 40)
 	pull := `{"title":"Fix it","body":null,"base":{"ref":"main","sha":"` + base + `"},"head":{"ref":"fix","sha":"` + head + `"}}`
 	const diff = "+one\n+two\n"
 	for name, tc := range map[string]struct {
@@ -30,6 +30,8 @@ func TestHTTPPullRequestDiffs(t *testing.T) {
 	}{
 		"current head":     {max: 100, want: githubdgrpc.PullRequestDiff{HeadSHA: head, Diff: []byte(diff)}},
 		"the run's commit": {commit: own, max: 100, want: githubdgrpc.PullRequestDiff{HeadSHA: own, Diff: []byte(diff)}},
+		"its head":         {commit: head, max: 100, want: githubdgrpc.PullRequestDiff{HeadSHA: head, Diff: []byte(diff)}},
+		"another commit":   {commit: main, max: 100, want: githubdgrpc.PullRequestDiff{HeadSHA: head, Diff: []byte(diff)}},
 		"whole lines":      {max: 7, want: githubdgrpc.PullRequestDiff{HeadSHA: head, Diff: []byte("+one\n"), Truncated: true}},
 		"exact fit":        {max: int64(len(diff)), want: githubdgrpc.PullRequestDiff{HeadSHA: head, Diff: []byte(diff)}},
 		"too large":        {max: 100, diffStatus: http.StatusNotAcceptable, want: githubdgrpc.PullRequestDiff{HeadSHA: head, TooLarge: true}},
@@ -38,9 +40,9 @@ func TestHTTPPullRequestDiffs(t *testing.T) {
 		"unreadable":       {max: 100, pull: `{}`, code: codes.Unknown},
 	} {
 		t.Run(name, func(t *testing.T) {
-			commit := tc.commit
-			if commit == "" {
-				commit = head
+			commit := head
+			if tc.commit == own {
+				commit = own
 			}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer installation-token" {
@@ -52,6 +54,12 @@ func TestHTTPPullRequestDiffs(t *testing.T) {
 				}
 				switch r.URL.Path {
 				case "/repos/octo/api/pulls/7":
+				case "/repos/octo/api/pulls/7/commits":
+					// The run's commit is on the second page.
+					code, body = 0, "["+strings.Repeat(`{"sha":"x"},`, 99)+`{"sha":"x"}]`
+					if r.URL.Query().Get("page") == "2" {
+						body = `[{"sha":"` + own + `"},{"sha":"` + head + `"}]`
+					}
 				case "/repos/octo/api/compare/" + base + "..." + commit:
 					if r.Header.Get("Accept") != "application/vnd.github.diff" {
 						t.Errorf("Accept %q", r.Header.Values("Accept"))

@@ -35,7 +35,8 @@ func TestAddPullRequest(t *testing.T) {
 		Harness: agentstore.Harness{Preset: "codex"}, Checkout: &agentstore.Checkout{Repository: "Acme/App", Commit: commit},
 		GitHub: &agentstore.GitHubTarget{Repository: "acme/app", Number: 7, InstallationID: 42}}
 	pr := githubdgrpc.PullRequestDiff{Title: "Fix it", Body: "why", BaseRef: "main", BaseSHA: strings.Repeat("b", 40), HeadSHA: commit, Diff: []byte("+x\n")}
-	truncated, tooLarge := pr, pr
+	truncated, tooLarge, moved := pr, pr, pr
+	moved.HeadSHA = strings.Repeat("c", 40)
 	truncated.Truncated = true
 	tooLarge.TooLarge, tooLarge.Diff = true, nil
 	// More than one run's inputs may hold.
@@ -49,6 +50,7 @@ func TestAddPullRequest(t *testing.T) {
 	}{
 		"complete":     {pr: pr, state: "complete", files: 2},
 		"truncated":    {pr: truncated, state: "truncated", files: 2},
+		"other commit": {pr: moved, state: "complete", files: 2},
 		"too large":    {pr: tooLarge, state: "too_large", files: 1},
 		"an issue":     {err: status.Error(codes.NotFound, "no")},
 		"GitHub fails": {err: errors.New("down")},
@@ -76,7 +78,7 @@ func TestAddPullRequest(t *testing.T) {
 			}
 			var file pullRequestFile
 			if err := json.Unmarshal(added[0].Content, &file); err != nil || added[0].Path != "pull_request.json" || file.Diff != tc.state ||
-				file.Title != "Fix it" || file.Description != "why" || file.Number != 7 || file.HeadSHA != commit {
+				file.Title != "Fix it" || file.Description != "why" || file.Number != 7 || file.HeadSHA != tc.pr.HeadSHA || file.CheckoutMatches != (tc.pr.HeadSHA == commit) {
 				t.Fatalf("%s %+v %v", added[0].Path, file, err)
 			}
 			if tc.files == 2 && (added[1].Path != "pull_request.diff" || string(added[1].Content) != "+x\n") {

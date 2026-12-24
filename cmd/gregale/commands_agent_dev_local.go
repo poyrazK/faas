@@ -184,9 +184,10 @@ func (r *agentLocalRun) wire(prompt string, lookup func(string) (string, bool)) 
 	presetCommand := isPreset && slices.Equal(command, preset.Run)
 	command = agentharness.WirePermissions(r.env, command, preset, presetCommand)
 	command = agentharness.WireModels(wiring, command, preset, presetCommand)
+	var notes []string
 	if presetCommand && !r.noFiles {
 		command = agentharness.StartInRepository(command)
-		prompt += "\n\n" + agentharness.RepositoryNote
+		notes = append(notes, agentharness.RepositoryNote)
 	}
 	// The spend cap is Gregale's; a local run spends from your own key.
 	timeout, err := r.timeoutSeconds()
@@ -195,8 +196,9 @@ func (r *agentLocalRun) wire(prompt string, lookup func(string) (string, bool)) 
 	}
 	agentharness.LimitsEnv(r.env, timeout, 0)
 	if presetCommand {
-		prompt += "\n\n" + agentharness.LimitsNote(timeout, 0)
+		notes = append(notes, agentharness.LimitsNote(timeout, 0))
 	}
+	prompt = agentharness.PromptArgument(prompt, notes...)
 	r.command = make([]string, len(command))
 	for i, arg := range command {
 		r.command[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)

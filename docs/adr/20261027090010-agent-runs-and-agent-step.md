@@ -668,7 +668,8 @@ outside the session's directory and is refused.
   off from their models and tools.
 - The prompt argument ends with a note that `output/` means `/work/output`,
   because prompts name it relative to the old directory. `/input/prompt.txt`
-  is unchanged.
+  is unchanged. When a prompt and its note are over the 128 KiB Linux allows
+  one argument, the argument sends the harness to that file instead.
 - A seller's own command or image still starts in `/work`, as written.
 - `gregale agent dev --local` does the same.
 
@@ -693,6 +694,8 @@ could be cut off mid-work, and what it had already written was then dropped.
   (`GetPullRequestDiff`, local socket only) and adds two input files.
   `pull_request.json` has the title, description, base and head;
   `pull_request.diff` is the diff from the merge base to the run's own commit.
+  When that commit is not one of the pull request's, the diff is to its current
+  head and `checkout_matches` is false.
 - The diff is at most `AgentPullRequestDiffMaxBytes`, cut at a line. The
   `diff` field says `complete`, `truncated` or `too_large` (GitHub refused to
   build one; there is no file).
@@ -712,8 +715,8 @@ could be cut off mid-work, and what it had already written was then dropped.
 
 **Decision: partial outputs.**
 - With the request field `partial_outputs`, a run that failed, timed out or was
-  cancelled returns the valid, in-limit part of `output/`. Anything else is
-  skipped. The outputs API marks it `partial: true`.
+  cancelled returns the valid, in-limit part of `output/`. Anything else,
+  including a file that cannot be read, is skipped. The outputs API marks it `partial: true`.
 - State and outcome code do not change. Partial outputs are never delivered,
   sent in a webhook or given to a workflow step, and failing to store them does
   not change how the run ended.

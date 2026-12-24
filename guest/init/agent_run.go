@@ -132,6 +132,9 @@ func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (a
 	total := 0
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if partial {
+				return nil // removed by a process still exiting, or unreadable
+			}
 			return walkErr
 		}
 		if name == "." || entry.IsDir() || !entry.Type().IsRegular() {
@@ -140,6 +143,9 @@ func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (a
 		if name == agentResultName {
 			data, tooBig, err := readBounded(root, name, req.MaxResultBytes)
 			if err != nil {
+				if partial {
+					return nil
+				}
 				return err
 			}
 			if tooBig || !agentrunproto.IsJSONObject(data) {
@@ -161,6 +167,9 @@ func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (a
 		}
 		data, tooBig, err := readBounded(root, name, req.MaxOutputBytes-total)
 		if err != nil {
+			if partial {
+				return nil
+			}
 			return err
 		}
 		if tooBig {
