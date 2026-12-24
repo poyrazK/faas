@@ -98,13 +98,6 @@ func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxLi
 	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
 }
 
-// UpdateSandbox changes a live session's idle timeout or its lifetime, which
-// counts from the session's start and stays within the plan's.
-func (c *Client) UpdateSandbox(ctx context.Context, id string, req UpdateSandboxRequest) (Sandbox, error) {
-	var out Sandbox
-	return out, c.do(ctx, "PATCH", "/v1/sandboxes/"+url.PathEscape(id), req, &out)
-}
-
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {

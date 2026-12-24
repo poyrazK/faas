@@ -3865,3 +3865,13 @@ var HumanControlProblem = humanControlProblem
 // PrintSandboxSession exposes the session get text printer.
 var PrintSandboxSession = printSandboxSession
 var PrintSandboxBrowserPage = printSandboxBrowserPage
+
+// SandboxExtraCredentials exposes sandboxExtraCredentials (ADR-20261224200000).
+func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader) ([]api.SandboxCredential, error) {
+	return sandboxExtraCredentials(npm, models, file, stdin)
+}
+
+// SandboxNameProblem exposes sandboxNameProblem (ADR-20261224200000).
+func SandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
+	return sandboxNameProblem(name, getOrCreate, count, checkpoint)
+}
