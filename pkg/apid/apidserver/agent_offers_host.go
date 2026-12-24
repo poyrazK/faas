@@ -72,8 +72,9 @@ func (h agentOffersHost) PublicOrigin() string { return "https://" + h.s.platfor
 func (h agentOffersHost) ClientIP(r *http.Request) string { return middleware.ClientIP(r) }
 
 // agentPageCall serves the hosted page's calls. Behind the page's session
-// they meet the checks a tenant token's calls meet.
+// they meet the checks a tenant token's calls meet, but their request budget
+// is the session's, not the seller's.
 func (s *server) agentPageCall() http.HandlerFunc {
-	guarded := s.recordCustomerErrors(s.requireAPIRequestBudget(s.capabilityAllowed(s.requireVerificationNotOverdue(s.agentOffers.PageCall))))
+	guarded := s.recordCustomerErrors(s.capabilityAllowed(s.requireVerificationNotOverdue(s.agentOffers.PageCall)))
 	return s.agentOffers.WithPageSession(guarded)
 }

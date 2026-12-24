@@ -537,3 +537,17 @@ with their total, and all of them share one invoice item without a unit price.
 the markup or the compute price: the markup next to a charge would give away
 the seller's cost. The seller's charge list shows each run's AI cost and
 memory.
+
+**After code review (2026-12-24).**
+
+- **Other currencies.** App rate cards can price a customer's requests in
+  another currency than USD, and a card can change after a run was charged. A
+  statement revision in another currency now leaves agent runs out instead of
+  failing. They stay unbilled until that revision is finalized; the next draft
+  of the same month then bills them alone, in USD. A spend cap in the other
+  currency does not count them.
+- **Usage records.** agentd stores usage it could not record earlier together
+  with the run's end, so a failed write does not make memory free.
+- **Page calls** have a budget per session (`AgentCustomerPageCallsPerMinute`)
+  and do not use the seller's API request budget.
+- **Offboarding** a customer deletes its model keys.

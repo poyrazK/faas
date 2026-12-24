@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -253,17 +254,43 @@ type Usage struct {
 	ColdBoot                                                   bool
 }
 
+var errUsageRange = errors.New("agents: usage out of range")
+
 // RecordUsage records a running run's usage while the lease is held. Only
 // the first record of a run is kept; a repeat reads as ErrLeaseLost.
 func (s *Store) RecordUsage(ctx context.Context, runID, token string, u Usage) error {
-	if u.Method < 1 || u.Method > math.MaxInt16 || u.Samples < 0 || u.ExpectedSamples > math.MaxInt32 {
-		return fmt.Errorf("record usage: method %d or %d samples out of range", u.Method, u.ExpectedSamples)
+	n, err := s.insertUsage(ctx, s.pool, runID, token, u)
+	return fenced(n, err, "record usage")
+}
+
+// recordLateUsage stores usage with a run's end. Usage the table refuses is
+// dropped: it must not keep a run from finishing. An earlier record stays.
+func (s *Store) recordLateUsage(ctx context.Context, tx pgx.Tx, runID, token string, u *Usage) error {
+	if u == nil {
+		return nil
 	}
-	n, err := s.q.RecordAgentRunUsage(ctx, s.pool, sqlc.RecordAgentRunUsageParams{Method: int16(u.Method), Samples: int32(u.Samples),
+	err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+		_, err := s.insertUsage(ctx, tx, runID, token, *u)
+		return err
+	})
+	var refused *pgconn.PgError
+	if errors.Is(err, errUsageRange) || errors.As(err, &refused) && refused.Code == "23514" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record usage at finish: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) insertUsage(ctx context.Context, db sqlc.DBTX, runID, token string, u Usage) (int64, error) {
+	if u.Method < 1 || u.Method > math.MaxInt16 || u.Samples < 0 || u.ExpectedSamples > math.MaxInt32 {
+		return 0, fmt.Errorf("%w: method %d, %d samples", errUsageRange, u.Method, u.ExpectedSamples)
+	}
+	return s.q.RecordAgentRunUsage(ctx, db, sqlc.RecordAgentRunUsageParams{Method: int16(u.Method), Samples: int32(u.Samples),
 		ExpectedSamples: int32(u.ExpectedSamples), MeasuredMs: u.MeasuredMillis, PausedMs: u.PausedMillis, PrivateMbMs: u.PrivateMBMillis,
 		UnpausedPrivateMbMs: u.UnpausedPrivateMBMillis, BillableMbMs: u.BillableMBMillis, PeakPrivateMb: u.PeakPrivateMB,
 		ColdBoot: u.ColdBoot, RunID: runID, LeaseToken: token})
-	return fenced(n, err, "record usage")
 }
 
 // Usage returns a run's recorded usage; found is false when none was.
@@ -340,6 +367,9 @@ type Finish struct {
 	DeliveriesOff bool
 	// Workspace is what the run left for a follow-up; nil records nothing.
 	Workspace *SavedWorkspace
+	// Usage is measured usage RecordUsage could not store; nil records
+	// nothing. A sold run is charged for its memory by it.
+	Usage *Usage
 }
 
 // FinishRun records a terminal state and the run's outputs in one
@@ -360,6 +390,9 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 	outputs := sqlc.InsertAgentRunOutputsParams{RunID: runID, AccountID: accountID, Result: result,
 		Files: files, LogTail: f.LogTail, LogTruncated: f.LogTruncated}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.recordLateUsage(ctx, tx, runID, token, f.Usage); err != nil {
+			return err
+		}
 		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
 			return err
 		}

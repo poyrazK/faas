@@ -4,7 +4,6 @@ package billing_test
 // revision, in USD only, and reach the invoice as one item per price.
 
 import (
-	"errors"
 	"math"
 	"testing"
 	"time"
@@ -57,11 +56,25 @@ func TestAgentStatementLines(t *testing.T) {
 	}
 
 	euro := state.PlatformTenantStatementInput{Currency: "EUR"}
-	if err := billing.AddTenantAgentStatementLines(&euro, runs); !errors.Is(err, billing.ErrMixedTenantCurrency) {
-		t.Fatalf("agent runs on a EUR statement: %v", err)
+	for _, delta := range [][]state.PlatformTenantAgentRuns{runs, nil} {
+		if err := billing.AddTenantAgentStatementLines(&euro, delta); err != nil || euro.Currency != "EUR" || len(euro.Lines) != 0 || euro.AmountMillicents != 0 {
+			t.Fatalf("a EUR statement with %d agent lines to bill = %+v, %v", len(delta), euro, err)
+		}
 	}
-	if err := billing.AddTenantAgentStatementLines(&euro, nil); err != nil || euro.Currency != "EUR" {
-		t.Fatalf("no agent runs changed the statement: %+v, %v", euro, err)
+	for _, tt := range []struct {
+		name  string
+		lines []state.PlatformTenantStatementLine
+		fees  []state.APIConsumerStatementFee
+		want  string
+	}{
+		{"agent runs only", in.Lines, nil, ""},
+		{"unpriced usage", append([]state.PlatformTenantStatementLine{{AppID: "app"}}, in.Lines...), nil, ""},
+		{"priced usage", append([]state.PlatformTenantStatementLine{{AppID: "app", Currency: "USD"}}, in.Lines...), nil, "USD"},
+		{"a fee", in.Lines, make([]state.APIConsumerStatementFee, 1), "USD"},
+	} {
+		if got := billing.TenantUsageCurrency("USD", tt.lines, tt.fees); got != tt.want {
+			t.Errorf("%s: usage currency = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 	full := state.PlatformTenantStatementInput{AmountMillicents: math.MaxInt64}
 	if err := billing.AddTenantAgentStatementLines(&full, runs); err == nil {

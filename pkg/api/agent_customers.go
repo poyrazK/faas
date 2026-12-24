@@ -230,3 +230,13 @@ func ErrAgentCustomerLimit(limit string, max, observed int64) *Problem {
 		WithLimit(max, observed).
 		WithDocs(docsBase + "/agents")
 }
+
+// ErrAgentPageRateLimited refuses a call past the budget of one session of
+// the hosted agents page.
+func ErrAgentPageRateLimited(retryAfter string) *Problem {
+	return NewProblem(http.StatusTooManyRequests, CodeAPIRateLimited, "Too many requests",
+		fmt.Sprintf("this page may make %d requests a minute; wait a moment", AgentCustomerPageCallsPerMinute)).
+		WithLimit(AgentCustomerPageCallsPerMinute, AgentCustomerPageCallsPerMinute).
+		WithHeader("Retry-After", retryAfter).
+		WithDocs(docsBase + "/error-codes#api_rate_limited")
+}

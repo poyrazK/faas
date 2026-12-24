@@ -1,0 +1,302 @@
+package sandboxes
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/ci"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// pullRequestRunStore is the durable side of jobs on pull requests
+// (ADR-20261223224611 §3 and §5).
+type pullRequestRunStore interface {
+	SandboxJobPullRequestSource(context.Context, string, string) (api.SandboxJobPullRequestTrigger, int64, error)
+	SandboxJobDefinition(context.Context, string, string, int) (api.SandboxJobDefinition, error)
+	RecordSandboxJobPullRequest(context.Context, string, agentstore.SandboxJobPullRequestEvent) error
+	ClaimSandboxJobPullRequestRun(context.Context) (agentstore.SandboxJobPullRequestRun, error)
+	DelaySandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, time.Duration, string) error
+	StartSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, agentstore.SandboxJob) error
+	StopSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, string) error
+	ReplaceSandboxJobPullRequestRuns(context.Context, agentstore.SandboxJobPullRequestRun) (int, error)
+	RetrySandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, time.Duration) error
+	FinishSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, string, string) error
+}
+
+var _ pullRequestRunStore = (*agentstore.Store)(nil)
+
+const (
+	pullRequestPollDelay = 2 * time.Second
+	// GitHub can answer with the previous head for a moment after a push.
+	pullRequestHeadGrace      = time.Minute
+	pullRequestHeadGraceDelay = 10 * time.Second
+	pullRequestRecheckDelay   = 30 * time.Second
+)
+
+// RecordPullRequest queues runs for a verified pull request event. The caller
+// has checked the account's sandbox jobs capability.
+func (h *Handler) RecordPullRequest(ctx context.Context, acct state.Account, event api.GitHubPullRequestEvent) error {
+	store, ok := h.Jobs.(pullRequestRunStore)
+	// An event from an older githubd has no repository ID to match on.
+	if !ok || !h.JobPullRequests || event.Repository.ID <= 0 {
+		return nil
+	}
+	pr := event.PullRequest
+	return store.RecordSandboxJobPullRequest(ctx, acct.ID, agentstore.SandboxJobPullRequestEvent{
+		Repository: event.Repository.FullName, RepositoryID: event.Repository.ID, InstallationID: event.InstallationID,
+		Number: int64(pr.Number), HeadSHA: pr.Head.SHA, BaseBranch: pr.Base.Ref, Fork: pr.Fork,
+		Start: event.Action != "closed" && pr.State == "open" && !pr.Draft,
+	})
+}
+
+func (h *Handler) runPullRequestJobs(ctx context.Context) {
+	ticker := time.NewTicker(jobStepDelay)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		step, stop := context.WithTimeout(ctx, (api.SandboxJobPullRequestClaimSeconds-5)*time.Second)
+		err := h.ProcessPullRequestRun(step)
+		stop()
+		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxJobPullRequestRunLost) && ctx.Err() == nil && h.Log != nil {
+			h.Log.WarnContext(ctx, "process sandbox job pull request run", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// ProcessPullRequestRun moves one due run forward: it admits, stops, retries or
+// settles the run's job. It keeps settling started jobs while the feature is
+// switched off.
+func (h *Handler) ProcessPullRequestRun(ctx context.Context) error {
+	store, ok := h.Jobs.(pullRequestRunStore)
+	if !ok || h.JobPullRequest == nil {
+		return agentstore.ErrNotFound
+	}
+	run, err := store.ClaimSandboxJobPullRequestRun(ctx)
+	if err != nil {
+		return err
+	}
+	// The key finds a job whose admission committed before the run recorded it.
+	job, err := h.Jobs.SandboxJobByKey(ctx, run.AccountID, run.Key())
+	switch {
+	case err == nil && run.State == agentstore.SandboxJobPullRequestWaiting:
+		return store.StartSandboxJobPullRequestRun(ctx, run, job)
+	case err == nil && job.View().Done():
+		return settlePullRequestRun(ctx, store, run, job)
+	case err == nil:
+		return h.watchPullRequestRun(ctx, store, run, job)
+	case !errors.Is(err, agentstore.ErrNotFound):
+		return err
+	case run.StopReason != "":
+		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestCancelled, run.StopReason)
+	case run.State == agentstore.SandboxJobPullRequestRunning:
+		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestFailure, "job_unavailable")
+	}
+	return h.admitPullRequestRun(ctx, store, run)
+}
+
+func settlePullRequestRun(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun, job agentstore.SandboxJob) error {
+	if run.StopReason != "" {
+		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestCancelled, run.StopReason)
+	}
+	view := job.View()
+	if d := view.Diagnostic; d != nil && d.RetryEligible && run.InfrastructureRetry < api.SandboxJobPullRequestInfrastructureRetries {
+		return store.RetrySandboxJobPullRequestRun(ctx, run, api.SandboxPipelineRetryBaseSeconds*time.Second)
+	}
+	result, reason := pullRequestVerdict(job)
+	return store.FinishSandboxJobPullRequestRun(ctx, run, result, reason)
+}
+
+// pullRequestVerdict applies a pipeline stage's success rule, gates included.
+func pullRequestVerdict(job agentstore.SandboxJob) (string, string) {
+	result := workflowJobResult(job)
+	reason := result.ErrorCode
+	switch {
+	case result.Success():
+		return agentstore.SandboxJobPullRequestSuccess, ""
+	case result.State == api.SandboxJobCancelled:
+		return agentstore.SandboxJobPullRequestCancelled, "job_cancelled"
+	case reason == api.CodeSandboxJobQueueTimeout || reason == api.SandboxJobFailureTimeBudget || reason == api.SandboxJobFailureSessionExpired:
+		return agentstore.SandboxJobPullRequestTimedOut, reason
+	case reason == "" && result.Diagnostic != nil:
+		reason = result.Diagnostic.Category
+	}
+	return agentstore.SandboxJobPullRequestFailure, reason
+}
+
+func (h *Handler) watchPullRequestRun(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun, job agentstore.SandboxJob) error {
+	if run.StopReason != "" {
+		if !job.CancelRequested {
+			if _, err := h.Jobs.CancelSandboxJob(ctx, run.AccountID, job.ID); err != nil {
+				return err
+			}
+		}
+		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
+	}
+	if !run.Recheck {
+		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
+	}
+	pr, err := h.JobPullRequest(ctx, run.AccountID, run.InstallationID, run.Repository, run.Number)
+	if err != nil {
+		// Keep Recheck set. An unreadable pull request never stops a job.
+		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestRecheckDelay, "")
+	}
+	run.Recheck = false
+	switch {
+	case pr.State != "open":
+		return store.StopSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestClosed)
+	case pr.HeadSHA != run.HeadSHA:
+		return store.StopSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestSuperseded)
+	}
+	return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
+}
+
+func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun) error {
+	finish := func(result, reason string) error {
+		return store.FinishSandboxJobPullRequestRun(ctx, run, result, reason)
+	}
+	if !h.JobPullRequests {
+		return finish(agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestDisabled)
+	}
+	if run.Age > api.SandboxJobPullRequestWaitSeconds*time.Second {
+		reason := run.Reason
+		if reason == "" {
+			reason = agentstore.SandboxJobPullRequestNoCapacity
+		}
+		return finish(agentstore.SandboxJobPullRequestFailure, reason)
+	}
+	trigger, repositoryID, err := store.SandboxJobPullRequestSource(ctx, run.AccountID, run.Definition)
+	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxJobTriggerNotFound) || err == nil && repositoryID != run.RepositoryID {
+		return finish(agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved)
+	}
+	if err != nil {
+		return err
+	}
+	pr, err := h.JobPullRequest(ctx, run.AccountID, run.InstallationID, run.Repository, run.Number)
+	if err != nil {
+		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestBackoff(run.Attempts), agentstore.SandboxJobPullRequestGitHubUnavailable)
+	}
+	if result, reason := checkPullRequest(run, trigger, pr); result != "" {
+		if reason == agentstore.SandboxJobPullRequestSuperseded && run.Age < pullRequestHeadGrace {
+			return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestHeadGraceDelay, "")
+		}
+		return finish(result, reason)
+	}
+	// Only the current head gets this far, so it may stop the older runs. It
+	// starts once their sandboxes are gone.
+	live, err := store.ReplaceSandboxJobPullRequestRuns(ctx, run)
+	if err != nil {
+		return err
+	}
+	if live > 0 {
+		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
+	}
+	return h.startPullRequestJob(ctx, store, run)
+}
+
+// checkPullRequest returns the verdict that keeps a pull request from
+// running, or two empty strings.
+func checkPullRequest(run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobPullRequestTrigger, pr ci.PullRequestState) (string, string) {
+	cancelled := agentstore.SandboxJobPullRequestCancelled
+	switch {
+	case pr.BaseRepositoryID != run.RepositoryID || pr.HeadRepositoryID != run.RepositoryID:
+		return agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestFork
+	case pr.State != "open":
+		return cancelled, agentstore.SandboxJobPullRequestClosed
+	case pr.HeadSHA != run.HeadSHA:
+		return cancelled, agentstore.SandboxJobPullRequestSuperseded
+	case pr.Draft:
+		return cancelled, agentstore.SandboxJobPullRequestDraft
+	case !trigger.MatchesBase(pr.BaseBranch):
+		return cancelled, agentstore.SandboxJobPullRequestBaseBranch
+	}
+	return "", ""
+}
+
+func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun) error {
+	fail := func(reason string) error {
+		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestFailure, reason)
+	}
+	acct, err := h.JobAccount(ctx, run.AccountID)
+	if err != nil {
+		return err
+	}
+	if !acct.MayDeploy() {
+		return fail("account_inactive")
+	}
+	def, err := store.SandboxJobDefinition(ctx, run.AccountID, run.Definition, 0)
+	if err != nil {
+		return err
+	}
+	if def.Spec.ValidatePullRequestTrigger() != nil {
+		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestDefinitionSecrets)
+	}
+	source := api.SandboxJobDefinitionRun{SandboxCheckoutRequest: api.SandboxCheckoutRequest{
+		Repository: run.Repository, InstallationID: run.InstallationID, Ref: run.HeadSHA}}
+	req, prob := source.Resolve(def.Spec)
+	if prob != nil {
+		return fail("definition_invalid")
+	}
+	req.Concurrency = pullRequestConcurrency(req.Concurrency, run.Number)
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/sandbox-jobs", nil)
+	if err != nil {
+		return err
+	}
+	job, err := h.admitJob(r, acct, run.Key(), agentstore.SandboxJobInput{
+		CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef, PullRequest: &run.SandboxJobPullRequestLink,
+	})
+	if err == nil {
+		return store.StartSandboxJobPullRequestRun(ctx, run, job)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err() // The next claim finds the job if its admission committed.
+	}
+	reason, retry := pullRequestAdmissionFailure(err)
+	if !retry {
+		return fail(reason)
+	}
+	if h.Log != nil {
+		h.Log.InfoContext(ctx, "sandbox job pull request run waits", "account_id", run.AccountID, "run_id", run.RunID, "reason", reason, "err", err)
+	}
+	return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestBackoff(run.Attempts), reason)
+}
+
+// pullRequestConcurrency separates pull requests in every group but a queue,
+// which protects a shared resource. The space keeps the group apart from any a
+// customer can name.
+func pullRequestConcurrency(c *api.SandboxJobConcurrency, number int64) *api.SandboxJobConcurrency {
+	if c == nil || c.Policy == api.SandboxJobQueueFIFO {
+		return c
+	}
+	scoped := *c
+	scoped.Group += " pull/" + strconv.FormatInt(number, 10)
+	return &scoped
+}
+
+// pullRequestAdmissionFailure names a refused admission and reports whether
+// waiting can help. A request the plan or the definition rules out cannot.
+func pullRequestAdmissionFailure(err error) (string, bool) {
+	var limit *agentstore.LimitError
+	if errors.As(err, &limit) {
+		return limit.Limit, true
+	}
+	if errors.Is(err, agentstore.ErrSandboxJobGroupBusy) {
+		return api.CodeSandboxJobGroupBusy, true
+	}
+	if prob := api.AsProblem(err); prob != nil {
+		return prob.Code, prob.Status >= http.StatusInternalServerError || prob.Status == http.StatusConflict || prob.Status == http.StatusTooManyRequests
+	}
+	return agentstore.SandboxJobPullRequestNoCapacity, true
+}
+
+func pullRequestBackoff(attempts int) time.Duration {
+	return min(5*time.Second<<min(attempts, 4), time.Minute)
+}

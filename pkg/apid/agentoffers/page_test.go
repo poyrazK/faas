@@ -16,8 +16,8 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-func (s fakeStore) PageSession(context.Context, string) (agentstore.PageSession, error) {
-	return agentstore.PageSession{ID: "session", AccountID: "acct", TenantID: "tenant", Scopes: []string{api.ScopePlatformTenantAgentsRead}}, nil
+func (s fakeStore) PageSession(_ context.Context, secret string) (agentstore.PageSession, error) {
+	return agentstore.PageSession{ID: "session-" + secret, AccountID: "acct", TenantID: "tenant", Scopes: []string{api.ScopePlatformTenantAgentsRead}}, nil
 }
 
 func TestPageSessionGuards(t *testing.T) {
@@ -50,5 +50,34 @@ func TestPageSessionGuards(t *testing.T) {
 				t.Fatalf("status = %d %s, want %d", rec.Code, rec.Body, tt.want)
 			}
 		})
+	}
+}
+
+// An open page polls, so each session has its own budget (code review of
+// #9316): one that is used up stops that session only.
+func TestPageSessionBudget(t *testing.T) {
+	s := &agentoffers.Service{Host: &fake{status: state.AccountActive}}
+	served := 0
+	h := s.WithPageSession(func(http.ResponseWriter, *http.Request, state.Account) { served++ })
+	get := func(secret string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, agentoffers.PagePath+"/self/agents", nil)
+		req.Header.Set("Cookie", "__Host-gregale_agents="+secret)
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		return rec
+	}
+	busy, other := strings.Repeat("A", 43), strings.Repeat("B", 42)+"A"
+	var last *httptest.ResponseRecorder
+	for range 2 * api.AgentCustomerPageCallsPerMinute {
+		if last = get(busy); last.Code != http.StatusOK {
+			break
+		}
+	}
+	if last.Code != http.StatusTooManyRequests || served < api.AgentCustomerPageCallsPerMinute || last.Header().Get("Retry-After") == "" ||
+		!strings.Contains(last.Body.String(), api.CodeAPIRateLimited) {
+		t.Fatalf("after %d calls = %d %s", served, last.Code, last.Body)
+	}
+	if rec := get(other); rec.Code != http.StatusOK {
+		t.Fatalf("another session = %d %s", rec.Code, rec.Body)
 	}
 }

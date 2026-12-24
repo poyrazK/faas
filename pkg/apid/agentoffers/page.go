@@ -77,25 +77,26 @@ var pageRoutes = []pageRoute{
 type pages struct {
 	once  sync.Once
 	calls *http.ServeMux
-	opens openLimiter
+	opens pageLimiter
+	turns pageLimiter
 }
 
-// openLimiter limits link opens per client address.
-type openLimiter struct {
-	mu   sync.Mutex
-	byIP map[string]*rate.Limiter
+// pageLimiter limits link opens per client address, and calls per session.
+type pageLimiter struct {
+	mu    sync.Mutex
+	byKey map[string]*rate.Limiter
 }
 
-func (l *openLimiter) allow(ip string) bool {
+func (l *pageLimiter) allow(key string, perMinute int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.byIP == nil || len(l.byIP) >= pageLimiterCap {
-		l.byIP = map[string]*rate.Limiter{}
+	if l.byKey == nil || len(l.byKey) >= pageLimiterCap {
+		l.byKey = map[string]*rate.Limiter{}
 	}
-	limiter, ok := l.byIP[ip]
+	limiter, ok := l.byKey[key]
 	if !ok {
-		limiter = rate.NewLimiter(rate.Limit(float64(api.AgentCustomerPageOpensPerIPPerMinute)/60), api.AgentCustomerPageOpensPerIPPerMinute)
-		l.byIP[ip] = limiter
+		limiter = rate.NewLimiter(rate.Limit(float64(perMinute)/60), perMinute)
+		l.byKey[key] = limiter
 	}
 	return limiter.Allow()
 }
@@ -221,7 +222,7 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.pages.opens.allow(s.Host.ClientIP(r)) {
+	if !s.pages.opens.allow(s.Host.ClientIP(r), api.AgentCustomerPageOpensPerIPPerMinute) {
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many requests", "too many requests from this address; wait a minute").
 			WithHeader("Retry-After", busyRetrySec))
 		return
@@ -315,11 +316,16 @@ func (s *Service) ClosePage(w http.ResponseWriter, r *http.Request) {
 }
 
 // WithPageSession runs next as the session's customer: with a principal
-// like a tenant token's, so what guards a token guards the page.
+// like a tenant token's, so what guards a token guards the page. Each session
+// has its own request budget: an open page must not use up the seller's.
 func (s *Service) WithPageSession(next func(http.ResponseWriter, *http.Request, state.Account)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		session, _, ok := s.pageSession(w, r)
 		if !ok {
+			return
+		}
+		if !s.pages.turns.allow(session.ID, api.AgentCustomerPageCallsPerMinute) {
+			api.WriteProblem(w, api.ErrAgentPageRateLimited(busyRetrySec))
 			return
 		}
 		acct, err := s.Host.AccountByID(r.Context(), session.AccountID)

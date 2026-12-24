@@ -369,6 +369,8 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// lateUsage is usage the store did not take yet; only receive uses it.
+	lateUsage *agentstore.Usage
 }
 
 // drive takes one claimed run from starting to a terminal state, or back to
@@ -632,8 +634,8 @@ func (r *run) receive(ctx context.Context) {
 }
 
 // usage records vmmd's measured memory of the run VM (ADR-20261027090011,
-// not billed yet). A failed write is logged and the run goes on to its
-// outcome.
+// charged for a sold run by ADR-20261222164500). A failed write is tried
+// again with the run's end.
 func (r *run) usage(ctx context.Context, u *scheddpb.AgentRunUsage) {
 	usage := agentstore.Usage{Method: int(u.GetMethod()), Samples: int(u.GetSamples()), ExpectedSamples: int(u.GetExpectedSamples()),
 		MeasuredMillis: u.GetMeasuredMs(), PausedMillis: u.GetPausedMs(), PrivateMBMillis: u.GetPrivateMbMs(),
@@ -642,6 +644,7 @@ func (r *run) usage(ctx context.Context, u *scheddpb.AgentRunUsage) {
 	r.a.metrics.used(usage, r.ramMB)
 	if err := r.a.store.RecordUsage(ctx, r.claim.RunID, r.claim.LeaseToken, usage); err != nil {
 		r.a.log.Warn("agentd: record usage", "run_id", r.claim.RunID, "err", err)
+		r.lateUsage = &usage
 	}
 }
 
@@ -758,6 +761,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
 	r.flushOutput(ctx, true)
+	f.Usage = r.lateUsage
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()

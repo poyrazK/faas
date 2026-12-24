@@ -378,9 +378,28 @@
     let after = 0;
     let waiting = "";
     let drawn = false;
+    let busy = false;
+    let again = false;
 
+    // One load at a time: two at once would draw the same events twice and
+    // each leave a timer. A call during a load makes it load once more.
     async function refresh() {
-      clearTimeout(timer);
+      if (view !== shown) return;
+      again = true;
+      if (busy) return;
+      busy = true;
+      try {
+        while (again && view === shown) {
+          again = false;
+          clearTimeout(timer);
+          await load();
+        }
+      } finally {
+        busy = false;
+      }
+    }
+
+    async function load() {
       const run = await self("GET", runPath(id));
       if (view !== shown) return;
       if (!run.ok) {

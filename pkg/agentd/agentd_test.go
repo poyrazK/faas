@@ -386,12 +386,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	return stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Result{Result: &scheddpb.AgentRunResult{Result: body}}})
 }
 
-func newAgentd(t *testing.T, store *agentstore.Store, fake *fakeSchedd) *agentd.Agentd {
+func newAgentd(t *testing.T, store agentd.Store, fake *fakeSchedd) *agentd.Agentd {
 	t.Helper()
 	return newAgentdWith(t, store, fake, func(*agentd.Config) {})
 }
 
-func newAgentdWith(t *testing.T, store *agentstore.Store, fake *fakeSchedd, tune func(*agentd.Config)) *agentd.Agentd {
+func newAgentdWith(t *testing.T, store agentd.Store, fake *fakeSchedd, tune func(*agentd.Config)) *agentd.Agentd {
 	t.Helper()
 	srv := grpc.NewServer()
 	scheddpb.RegisterScheddServer(srv, fake)
@@ -868,6 +868,33 @@ func TestRunRecordsUsage(t *testing.T) {
 	for measure, gbSeconds := range map[string]float64{"private": 6, "unpaused_private": 3.6, "configured": 2 * 10 * 1032.0 / 1024} {
 		if got := counterValue(t, reg, "agent_run_memory_gb_seconds_total", map[string]string{"measure": measure}); got != gbSeconds {
 			t.Errorf("%s = %v GB-s, want %v", measure, got, gbSeconds)
+		}
+	}
+}
+
+// usageDown is a store whose usage write fails while the run runs.
+type usageDown struct{ *agentstore.Store }
+
+func (usageDown) RecordUsage(context.Context, string, string, agentstore.Usage) error {
+	return errors.New("connection reset")
+}
+
+// A sold run is charged for its memory by its usage record, so a failed write
+// is made up when the run ends (ADR-20261222164500).
+func TestUsageWriteIsMadeUpAtFinish(t *testing.T) {
+	_, store := openStore(t)
+	fake := &fakeSchedd{usage: &scheddpb.AgentRunUsage{Method: 1, Samples: 9, ExpectedSamples: 10, MeasuredMs: 10_000, BillableMbMs: 1_892_352}}
+	a := newAgentd(t, usageDown{store}, fake)
+	for script, state := range map[string]string{"ok": agentstore.StateSucceeded, "drop-measured": agentstore.StateFailed} {
+		id := queueRun(t, store, script)
+		if claimed, err := a.ClaimOnce(context.Background()); err != nil || !claimed {
+			t.Fatalf("%s: claim %v %v", script, claimed, err)
+		}
+		if run := runState(t, store, id); run.State != state {
+			t.Fatalf("%s: state %s, want %s", script, run.State, state)
+		}
+		if got, found, err := store.Usage(context.Background(), account, id); err != nil || !found || got.BillableMBMillis != 1_892_352 {
+			t.Fatalf("%s: usage %+v %v %v", script, got, found, err)
 		}
 	}
 }

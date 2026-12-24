@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -132,5 +134,88 @@ func TestAgentChargesOnStatements(t *testing.T) {
 	waive(late)
 	if back := draft(http.StatusOK, 1, 50_000); back.ID != billed.ID {
 		t.Fatalf("after waiving the late run = %+v, want %s", back, billed.ID)
+	}
+}
+
+// Requests an app card prices in EUR and agent runs priced in USD never block
+// each other: the runs get their own revision, after the EUR one is final
+// (code review of #9316).
+func TestAgentChargesBesideAnotherCurrency(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanPro)
+	e.ConfigureAgentsForTest(t)
+	ctx := t.Context()
+	pool, account := (*e.Pool()), (*e.Acct()).ID
+	store, runs := state.NewPgStore(pool), agents.New(pool)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	do := func(method, path string, body any, out any) {
+		t.Helper()
+		rec := e.Do(t, method, path, body, nil)
+		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+			t.Fatalf("%s %s = %d %s", method, path, rec.Code, rec.Body)
+		}
+		if out != nil {
+			must(json.Unmarshal(rec.Body.Bytes(), out))
+		}
+	}
+	tenant, _, err := store.CreatePlatformTenant(ctx, account, "acme", "Acme", 250)
+	must(err)
+	app, err := store.CreateApp(ctx, state.App{AccountID: account, Slug: "euro", Type: state.AppTypeApp,
+		Status: state.AppActive, MaxConcurrency: 1, PublicAuthMode: api.PlanPro.PublicAuthModeDefault()})
+	must(err)
+	consumer, err := store.CreateAPIConsumer(ctx, account, app.ID, "acme", "Acme")
+	must(err)
+	_, err = store.LinkPlatformTenantConsumer(ctx, account, tenant.ID, consumer.ID)
+	must(err)
+	now := time.Now().UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	_, err = store.CreateAPIConsumerRateCard(ctx, account, app.ID, "EUR", 10, start)
+	must(err)
+	_, err = store.RecordAPIConsumerUsage(ctx, state.APIConsumerUsageEvent{EventID: uuid.NewString(), AccountID: account, AppID: app.ID,
+		ConsumerKey: consumer.ID, PlatformTenantID: tenant.ID, WindowStart: start, RequestCount: 3, BillableUnits: 3})
+	must(err)
+
+	_, _, err = runs.CreateAgent(ctx, account, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
+		PromptTemplate: "go", TimeoutSec: 60}, 5)
+	must(err)
+	_, _, err = runs.PutOffer(ctx, account, "triage", agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingPerRun, PriceMillicents: 50_000}, 5)
+	must(err)
+	run, _, err := runs.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "triage", TenantID: tenant.ID, Trigger: "api",
+		Limits: agents.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+	must(err)
+	_, err = pool.Exec(ctx, `UPDATE agent_runs SET state = 'succeeded', finished_at = $2 WHERE id = $1`, run.ID, start)
+	must(err)
+	if n, err := store.ChargeFinishedAgentRuns(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("charged %d, %v", n, err)
+	}
+
+	base := "/v1/account/platform-tenants/" + tenant.ID
+	spent := func(when string) {
+		t.Helper()
+		limit := int64(1_000_000)
+		var got api.PlatformTenantSpendCapResponse
+		do(http.MethodPut, base+"/spend-cap", api.PutAPIConsumerSpendCapRequest{Currency: "EUR", MonthlyCapMillicents: &limit}, &got)
+		if got.AmountDueMillicents == nil || *got.AmountDueMillicents != 30 {
+			t.Fatalf("%s: EUR spend cap = %+v, want 30 due", when, got)
+		}
+	}
+	spent("before a statement")
+	for _, want := range []struct {
+		currency string
+		amount   int64
+		agent    bool
+	}{{"EUR", 30, false}, {"USD", 50_000, true}} {
+		var got api.PlatformTenantStatementResponse
+		do(http.MethodPost, base+"/usage-statements", api.CreateAPIConsumerUsageStatementRequest{PeriodStart: &start, PeriodEnd: &end}, &got)
+		if got.Currency != want.currency || got.AmountMillicents != want.amount || len(got.Lines) != 1 || (got.Lines[0].AgentID != "") != want.agent {
+			t.Fatalf("statement = %+v, want %+v", got, want)
+		}
+		do(http.MethodPost, base+"/usage-statements/"+got.ID+"/finalize", struct{}{}, nil)
+		spent("after the " + want.currency + " statement")
 	}
 }
