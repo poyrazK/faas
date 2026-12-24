@@ -13,6 +13,9 @@ import (
 
 // networkProbeSource reports, for each target, whether the guest reached it.
 // "open" and "http" mean a connection was made; anything else is its error.
+// A query to an outside resolver is redirected to the platform's own (ADR-373),
+// so leak_outside asks whether it answers a refused name, not whether port 53
+// connects.
 const networkProbeSource = `import net from 'node:net'; import dns from 'node:dns/promises'; import os from 'node:os';
 const tcp = (host, port) => new Promise(done => { const s = net.connect({host, port, timeout: 3000});
   s.on('connect', () => { s.destroy(); done('open'); }); s.on('timeout', () => { s.destroy(); done('timeout'); }); s.on('error', e => done(e.code || 'error')); });
@@ -21,6 +24,8 @@ const name = host => dns.resolve4(host).then(a => 'resolved ' + a.length, e => e
 export default async input => {
   const got = {interfaces: Object.keys(os.networkInterfaces()).filter(n => n !== 'lo').length};
   for (const [key, host] of Object.entries(input.names)) got['name:' + key] = await name(host);
+  const outside = new dns.Resolver({timeout: 3000, tries: 1}); outside.setServers(['8.8.8.8']);
+  got['name:leak_outside'] = await outside.resolve4(input.names.leak).then(a => 'resolved ' + a.length, e => e.code);
   for (const [key, url] of Object.entries(input.web)) got['web:' + key] = await web(url);
   await Promise.all(Object.entries(input.tcp).map(async ([key, [host, port]]) => { got['tcp:' + key] = await tcp(host, port); }));
   return got;
@@ -44,7 +49,7 @@ func TestSourceNetworkAllowlistMetal(t *testing.T) {
 		request.Input = json.RawMessage(`{
 			"names": {"allowed": "example.com", "below": "www.example.com", "refused": "example.org", "leak": "c2VjcmV0.example.net"},
 			"web":   {"allowed_https": "https://example.com/", "allowed_http": "http://example.com/", "refused": "https://example.org/"},
-			"tcp":   {"allowed_ssh": ["example.com", 22], "raw_address": ["1.1.1.1", 443], "raw_dns": ["8.8.8.8", 53], "metadata": ["169.254.169.254", 80], "bridge": ["10.100.0.1", 80], "smtp": ["example.com", 25]}}`)
+			"tcp":   {"allowed_ssh": ["example.com", 22], "raw_address": ["1.1.1.1", 443], "metadata": ["169.254.169.254", 80], "bridge": ["10.100.0.1", 80], "smtp": ["example.com", 25]}}`)
 		if len(allow) > 0 {
 			request.Network = &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkAllowlist, Allow: allow}
 		}
