@@ -361,7 +361,7 @@ func TestMemStoreExecutionAdmissionUsesStoredPlanAndCapsLeaseAtDeadline(t *testi
 	if err != nil {
 		t.Fatalf("create deadline execution: %v", err)
 	}
-	claim, err := store.ClaimExecution(ctx, "schedd", base.Add(10*time.Millisecond), time.Second)
+	claim, err := store.ClaimExecutionForAccount(ctx, hobby.ID, "schedd", base.Add(10*time.Millisecond), time.Second)
 	if err != nil {
 		t.Fatalf("claim deadline execution: %v", err)
 	}

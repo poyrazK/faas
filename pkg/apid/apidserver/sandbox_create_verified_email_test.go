@@ -44,7 +44,7 @@ func TestSandboxStartNeedsVerifiedEmail(t *testing.T) {
 				t.Fatal(err)
 			}
 			srv := apidserver.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", apidserver.NoopNotifier{})
-			installAgentGate(t, srv)
+			installAgentGate(t, srv, "run-extensions")
 			releaseAgentsTo(t, srv, res.Account.ID)
 			h := srv.Handler()
 			for _, path := range routes {

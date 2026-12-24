@@ -25,7 +25,7 @@ func TestExecutionQueueKeepsFreeBehindPaid(t *testing.T) {
 			ctx := context.Background()
 			enqueue := func(plan api.Plan) string {
 				t.Helper()
-				req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimeNode22, Source: "return 1"}
+				req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimeNode22, Source: "return 1", Limits: &api.ExecutionLimitRequest{TimeoutMS: 10_000}}
 				resolved, problem := req.Resolve(plan)
 				if problem != nil {
 					t.Fatal(problem)
@@ -36,7 +36,7 @@ func TestExecutionQueueKeepsFreeBehindPaid(t *testing.T) {
 				}
 				now := time.Now().UTC()
 				if _, err := store.CreateExecution(ctx, state.CreateExecutionParams{AccountID: account.ID, Request: resolved, SourceBytes: len(req.Source),
-					AdmittedAt: now, DeadlineAt: now.Add(time.Minute), SealedPayload: []byte("sealed"), PayloadKID: "test"}); err != nil {
+					AdmittedAt: now, DeadlineAt: now.Add(time.Duration(resolved.Limits.TimeoutMS) * time.Millisecond), SealedPayload: []byte("sealed"), PayloadKID: "test"}); err != nil {
 					t.Fatal(err)
 				}
 				return account.ID
