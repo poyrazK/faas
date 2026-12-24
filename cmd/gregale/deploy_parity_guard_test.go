@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/cmd/gregale/templates"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/deploydiff"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -88,6 +89,31 @@ func TestValidateSingleAppManifestTargets(t *testing.T) {
 	}
 	if err := main.ValidateProjectManifestConfig(write(t, "async_routes:\n  - app: reports\n    name: create-report\n    match_host: reports.example.com\n    match_path: /reports\n")); err != nil {
 		t.Fatalf("project deploy async_routes: %v", err)
+	}
+}
+
+// adr: 20261218143724 — every starter passes the manifest check of its own
+// deploy. The agent starters' realtime triggers name no app, which this check
+// refused.
+func TestStarterManifestsPassTheDeployCheck(t *testing.T) {
+	for _, name := range templates.Names {
+		t.Run(name, func(t *testing.T) {
+			dir, cleanup, err := templates.MaterializeForTest(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanup()
+			m, ok, err := gregalemanifest.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok || len(m.Functions) > 0 {
+				t.Skip("not a single app's manifest")
+			}
+			if err := main.ValidateSingleAppManifestTargets(dir, "real-app"); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
