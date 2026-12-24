@@ -102,7 +102,7 @@ func parseCanaryAudience(raw string) (canary.Audience, error) {
 		case "cohort":
 			out.Cohorts = append(out.Cohorts, value)
 		default:
-			return out, fmt.Errorf("%q must start with customer:, plan: or cohort:", item)
+			return out, fmt.Errorf("%q must be customer:ID, customer:ref:REF, plan:NAME or cohort:KEY", item)
 		}
 	}
 	return out, nil
