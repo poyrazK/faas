@@ -17,12 +17,13 @@ import dataclasses
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import wsync
 from .chunks import ChunkCounts, pull_chunks, push_chunks
 from .connection import Connection
-from .errors import NotFoundException, SandboxException, SyncConflictException
+from .errors import InvalidArgumentException, NotFoundException, SandboxException, SyncConflictException
+from .syncdirs import DirPlan, DirSide, apply_dirs, files_after, plan_dirs, syncable_remote_dir, tree_of
 from .synckeep import MERGE_MAX_BYTES, Bases, HashFile, Keeper, default_state_dir, is_text, mergeable, read_entry, sha256
 from .textmerge import merge_text
 
@@ -45,7 +46,7 @@ class SyncSide:
 @dataclass
 class SyncPlannedOp:
     side: str  # "push" or "pull"
-    op: str  # "put", "delete" or "merge"
+    op: str  # "put", "delete", "merge", or "mkdir" and "rmdir" for an empty directory
     path: str
 
 
@@ -78,32 +79,56 @@ class SyncResult:
     kept_as: Optional[str] = None
 
 
-def _remote_manifest(conn: Connection, rel: str, matcher: wsync.Matcher) -> List[wsync.Entry]:
+def _remote_manifest(conn: Connection, rel: str, matcher: wsync.Matcher, want_dirs: bool) -> Tuple[List[wsync.Entry], Optional[wsync.Dirs]]:
+    """The sandbox directory's files, and its directories that hold nothing
+    synced: None when the session cannot sync those. For a directory that does
+    not exist yet, whether it can is asked only when want_dirs."""
+    ask = {"path": rel, "ignore": matcher.patterns}
     try:
-        res = conn.call("POST", "/files:manifest", json_body={"path": rel, "ignore": matcher.patterns}, accept="application/x-ndjson")
+        try:
+            return _read_manifest(conn, {**ask, "dirs": True}, matcher)
+        except InvalidArgumentException as err:
+            # A gateway from before directory lists refuses the field.
+            if "validation_failed" not in str(err):
+                raise
+            return _read_manifest(conn, ask, matcher)
     except NotFoundException as err:
-        if "sandbox_entry_not_found" in str(err):
-            return []
-        raise
+        if "sandbox_entry_not_found" not in str(err):
+            raise
+    if want_dirs:
+        try:
+            if _read_manifest(conn, {"path": ".", "ignore": ["*"], "dirs": True}, matcher)[1] is not None:
+                return [], {}
+        except (SandboxException, OSError, ValueError):
+            pass
+    return [], None
+
+
+def _read_manifest(conn: Connection, ask: Dict[str, Any], matcher: wsync.Matcher) -> Tuple[List[wsync.Entry], Optional[wsync.Dirs]]:
+    res = conn.call("POST", "/files:manifest", json_body=ask, accept="application/x-ndjson")
     try:
         text = res.read().decode()
     finally:
         res.close()
     entries: List[wsync.Entry] = []
-    ended = False
+    dirs: wsync.Dirs = {}
+    end: Optional[Dict[str, Any]] = None
     for line in text.split("\n"):
         if not line.strip():
             continue
         d = json.loads(line)
         if "end" in d:
-            ended = True
-            continue
-        e = wsync.Entry.from_json(d)
-        if wsync.syncable_remote_entry(e, matcher):
-            entries.append(e)
-    if not ended:
+            end = d["end"]
+        elif d.get("type") == "dir":
+            if syncable_remote_dir(d.get("path"), matcher):
+                dirs[d["path"]] = d.get("size", 0) > 0
+        else:
+            e = wsync.Entry.from_json(d)
+            if wsync.syncable_remote_entry(e, matcher):
+                entries.append(e)
+    if end is None:
         raise ValueError("the sandbox manifest was cut short; sync again")
-    return entries
+    return entries, dirs if end.get("dirs") else None
 
 
 def _is_file(idx: wsync.Index, p: str) -> bool:
@@ -180,13 +205,13 @@ def _merge_conflicts(
     return out
 
 
-def _push(conn: Connection, rel: str, local: str, ops: List[wsync.Op], remote: wsync.Index) -> SyncSide:
+def _push(conn: Connection, rel: str, local: str, ops: List[wsync.Op], dirs: Sequence[Tuple[str, str]], remote: wsync.Index) -> SyncSide:
     counts = push_chunks(conn, rel, local, ops, lambda p: _is_file(remote, p), SYNC_MAX_TRANSFER_BYTES)
     if sum(op.entry.size for op in ops if op.entry is not None and op.chunks is None) > SYNC_MAX_TRANSFER_BYTES:
         raise ValueError(
             f"the changed files are over {SYNC_MAX_TRANSFER_BYTES} bytes; sync a smaller directory or use the gregale CLI, which streams them"
         )
-    got = conn.json("POST", "/files:sync", query={"path": rel}, body=wsync.write_stream(local, ops), content_type="application/gzip")
+    got = conn.json("POST", "/files:sync", query={"path": rel}, body=wsync.write_stream(local, ops, dirs), content_type="application/gzip")
     return SyncSide(int(got.get("written", 0)), int(got.get("deleted", 0)), int(got.get("bytes", 0)), counts if counts.chunks else None)
 
 
@@ -195,9 +220,9 @@ class SyncState:
     """What a watch (syncwatch.py) keeps between its syncs."""
 
     hashes: HashFile
-    #: The local tree as the last sync left it: what it read, with what it
-    #: wrote. An edit saved meanwhile is not in it.
-    tree: wsync.Index = field(default_factory=dict)
+    #: The local tree (tree_of) as the last sync left it: what it read, with
+    #: what it wrote. An edit saved meanwhile is not in it.
+    tree: Dict[str, str] = field(default_factory=dict)
     #: The last scan's, with the nested .gitignore patterns.
     matcher: wsync.Matcher = field(default_factory=lambda: wsync.Matcher([]))
 
@@ -223,13 +248,14 @@ def sync_workspace(
     state_dir = state_dir or default_state_dir()
     hashes = state.hashes if state else HashFile(state_dir, local)
     hashes.begin()
-    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes)
+    local_dirs: wsync.Dirs = {}
+    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes, dirs=local_dirs)
     hashes.save()
-    remote_entries = _remote_manifest(conn, rel, matcher)
+    remote_entries, remote_dirs = _remote_manifest(conn, rel, matcher, bool(local_dirs))
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
-    agreed, git_head = wsync.load_base(state_file, conn.sandbox_id, local, rel)
+    agreed, agreed_dirs, git_head = wsync.load_base(state_file, conn.sandbox_id, local, rel)
     before = wsync.new_index(scanned)
-    tree = dict(before)
+    tree = tree_of(before, local_dirs)
     if state:
         state.tree, state.matcher = tree, matcher
     remote_idx = wsync.new_index(remote_entries)
@@ -244,6 +270,10 @@ def sync_workspace(
     base = {**agreed, **{p: remote_idx[p] for p in merged}}
     local_idx = {**before, **{p: m.entry for p, m in merged.items()}}
     plan = wsync.plan_sync(base, local_idx, remote_idx, direction, on_conflict)
+    dirs = DirPlan(base=agreed_dirs)
+    if remote_dirs is not None:
+        local_after, remote_after = files_after(plan, local_idx, remote_idx)
+        dirs = plan_dirs(agreed_dirs, base, DirSide(local_dirs, local_idx, local_after), DirSide(remote_dirs, remote_idx, remote_after), direction)
     result = SyncResult(
         sandbox_id=conn.sandbox_id,
         local=local,
@@ -254,7 +284,9 @@ def sync_workspace(
         planned=[SyncPlannedOp("pull", op.kind, op.path) for op in plan.pull]
         + [SyncPlannedOp("pull", "put", wsync.conflict_copy(p)) for p in plan.keep_both]
         + [SyncPlannedOp("pull", "merge", p) for p in merged]
-        + [SyncPlannedOp("push", op.kind, op.path) for op in plan.push],
+        + [SyncPlannedOp("push", op.kind, op.path) for op in plan.push]
+        + [SyncPlannedOp("pull", *op) for op in dirs.pull_ops()]
+        + [SyncPlannedOp("push", *op) for op in dirs.push_ops()],
         kept_both=plan.keep_both,
         conflicts=plan.conflicts,
         left_local=plan.left_local,
@@ -274,7 +306,7 @@ def sync_workspace(
         if result.pulled.written + result.pulled.deleted == 0:
             return
         entries = sorted(wsync.next_base(dataclasses.replace(plan, push=[]), b, here, remote_idx).values(), key=lambda e: e.path)
-        wsync.save_base(state_file, conn.sandbox_id, local, rel, entries, git_head)
+        wsync.save_base(state_file, conn.sandbox_id, local, rel, entries, agreed_dirs, git_head)
 
     if plan.pull or plan.keep_both:
         written = [op for op in plan.pull if op.kind == "put"]
@@ -302,11 +334,11 @@ def sync_workspace(
         result.kept_as = keeper.id
         for op in plan.pull:
             if op.entry is not None:
-                tree[op.path] = op.entry
+                tree[op.path] = wsync.version(op.entry)
             else:
                 tree.pop(op.path, None)
         for p in plan.keep_both:
-            tree[wsync.conflict_copy(p)] = remote_idx[p]
+            tree[wsync.conflict_copy(p)] = wsync.version(remote_idx[p])
 
     if merged:
         puts = [wsync.StreamOp(kind="put", path=p, type="file", mode=m.entry.mode, size=len(m.data), hash=m.entry.hash, data=m.data) for p, m in merged.items()]
@@ -328,7 +360,7 @@ def sync_workspace(
             return result
         result.kept_as = keeper.id
         result.pulled.written += applied.written
-        tree.update({p: m.entry for p, m in merged.items()})
+        tree.update({p: wsync.version(m.entry) for p, m in merged.items()})
         # Should the push fail, the next sync merges from these.
         for m in merged.values():
             try:
@@ -336,16 +368,26 @@ def sync_workspace(
             except OSError:
                 pass
 
-    if plan.push:
+    try:
+        apply_dirs(local, dirs.pull_remove, dirs.pull_make)
+    except (OSError, ValueError):
+        save_pulled(base, local_idx)
+        raise
+    for d in dirs.pull_remove:
+        tree.pop(f"{d}/", None)
+    tree.update({f"{d}/": "dir" for d in dirs.pull_make})
+
+    push_dirs = dirs.push_ops()
+    if plan.push or push_dirs:
         try:
             try:
-                result.pushed = _push(conn, rel, local, plan.push, remote_idx)
+                result.pushed = _push(conn, rel, local, plan.push, push_dirs, remote_idx)
             except SandboxException as err:
                 # The sandbox dropped a chunk it had (an edit there, a full
                 # store): send again once.
                 if "sandbox_sync_missing_chunks" not in str(err):
                     raise
-                result.pushed = _push(conn, rel, local, plan.push, remote_idx)
+                result.pushed = _push(conn, rel, local, plan.push, push_dirs, remote_idx)
         except SyncConflictException as err:
             save_pulled(base, local_idx)
             result.conflicts = err.conflicts
@@ -353,7 +395,7 @@ def sync_workspace(
 
     result.applied = True
     nxt = sorted(wsync.next_base(plan, base, local_idx, remote_idx).values(), key=lambda e: e.path)
-    wsync.save_base(state_file, conn.sandbox_id, local, rel, nxt, git_head)
+    wsync.save_base(state_file, conn.sandbox_id, local, rel, nxt, dirs.base, git_head)
     if merges:
         bases.keep(local, nxt)
     return result

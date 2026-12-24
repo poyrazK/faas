@@ -356,6 +356,9 @@ type Request struct {
 	// Ignore are file_manifest's ignore patterns, .gitignore lines relative
 	// to Path (pkg/wsync), at most wsync.MaxPatterns.
 	Ignore []string `json:"ignore,omitempty"`
+	// Dirs asks file_manifest to list the directories that hold nothing
+	// synced (wsync.TypeDir), and says the client can sync them.
+	Dirs bool `json:"dirs,omitempty"`
 	// IncludeUnpackedBytes opts in to the optional archive_create result field.
 	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
@@ -611,6 +614,9 @@ func (r Request) Validate() error {
 	}
 	if err == nil && r.Passive && r.Op != OpFileWatch {
 		err = errors.New("only a files watch is passive")
+	}
+	if err == nil && r.Dirs && r.Op != OpFileManifest {
+		err = errors.New("only a files manifest lists directories")
 	}
 	if err == nil && len(r.Ignore) > 0 && r.Op != OpFileManifest {
 		err = errors.New("only a files manifest takes ignore patterns")
