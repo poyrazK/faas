@@ -89,6 +89,7 @@ func TestRender_AppDetail_RequestAnalyticsLinksToDebugger(t *testing.T) {
 		"CPU/request regression",
 		"Inspect requests",
 		"/dashboard/apps/demo/debug?route=%2Fcheckout&amp;since=24h",
+		"?analytics_by=status_class",
 		"?analytics_by=consumer_id",
 	} {
 		if !strings.Contains(body, want) {
