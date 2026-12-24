@@ -135,10 +135,11 @@ func (s *PgStore) PlanPlatformTenantStatement(ctx context.Context, accountID, te
 	}
 	rows, err := tx.Query(ctx, `with finalized as (
 		-- Revisions from before the coverage column stored one minute per
-		-- line; AI lines (ADR-20261212122309) are never request minutes.
+		-- line; AI lines (ADR-20261212122309) and agent lines
+		-- (ADR-20261222164500) are never request minutes.
 		select case when jsonb_array_length(p.coverage) > 0 then p.coverage
 			else (select coalesce(jsonb_agg(l), '[]'::jsonb) from jsonb_array_elements(p.lines) l
-				where not l ? 'ai_integration_id') end as coverage
+				where not l ? 'ai_integration_id' and not l ? 'agent_id') end as coverage
 		from platform_tenant_statements p
 		where p.account_id = $1::uuid and p.platform_tenant_id = $2::uuid
 		  and p.period_start = $3 and p.period_end = $4 and p.status = 'finalized'
@@ -214,6 +215,9 @@ func (s *PgStore) PlanPlatformTenantStatement(ctx context.Context, accountID, te
 		return PlatformTenantStatementPlan{}, err
 	}
 	if plan.AIUsageDelta, err = planPlatformTenantAIUsage(ctx, tx, accountID, tenantID, start, end); err != nil {
+		return PlatformTenantStatementPlan{}, err
+	}
+	if plan.AgentRunDelta, err = planPlatformTenantAgentRuns(ctx, tx, accountID, tenantID, start, end); err != nil {
 		return PlatformTenantStatementPlan{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -376,12 +380,15 @@ func (s *PgStore) CreatePlatformTenantStatement(ctx context.Context, in Platform
 	if err != nil {
 		return PlatformTenantStatement{}, false, err
 	}
+	if err := linkStatementAgentRuns(ctx, tx, out.ID, in); err != nil {
+		return PlatformTenantStatement{}, false, err
+	}
 	seen := map[string]bool{}
 	for _, line := range in.Lines {
 		key := line.AppID + "\x00" + line.ConsumerID + "\x00" + line.SurfaceID + "\x00" + line.JWTAuthorizationRuleID
-		if line.AIIntegrationID != "" || seen[key] {
-			// AI lines bill only through tenant statements: no handoff
-			// overlap to record (ADR-20261212122309).
+		if line.AIIntegrationID != "" || line.AgentLine() || seen[key] {
+			// AI and agent lines bill only through tenant statements: no
+			// handoff overlap to record (ADR-20261212122309).
 			continue
 		}
 		seen[key] = true
@@ -500,6 +507,9 @@ func (s *PgStore) FinalizePlatformTenantStatement(ctx context.Context, accountID
 		return PlatformTenantStatement{}, false, fmt.Errorf("begin tenant finalize: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockStatementAgentRuns(ctx, tx, accountID, statementID); err != nil {
+		return PlatformTenantStatement{}, false, err
+	}
 	draft, err := scanPlatformTenantStatementHeader(tx.QueryRow(ctx, `select `+platformTenantStatementHeaderCols+`
 		from platform_tenant_statements
 		where id = $1::uuid and account_id = $2::uuid and platform_tenant_id = $3::uuid

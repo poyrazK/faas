@@ -313,6 +313,9 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 			cost: copyInt64Pointer(spec.CustomerDailyAICostLimit)}
 		b.customerState(state, spec, inflight).applyCustomer(&budget, &limits)
 	}
+	if spec.CustomerKey {
+		limits.dropCosts(&budget)
+	}
 	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, limits, reserve); limited {
 		refusal := aiCustomerRefusal(reason, budget, limits)
 		if refusal != nil {
