@@ -25,7 +25,7 @@ func TestReservedAppSlugs(t *testing.T) {
 		"account", "admin", "api", "assets", "billing", "cdn", "console",
 		"dashboard", "docs", "help", "login", "logout", "mail", "ns",
 		"operations", "security", "signup", "static", "status", "support", "www",
-		"s3", "ai", "edge", "get", "identity", "registry", "origin", "app-edge",
+		"s3", "ai", "edge", "get", "identity", "registry", "origin", "app-edge", "market",
 	} {
 		// "ns", "s3" and "ai" are reserved even though they are shorter than
 		// the public slug grammar, so callers can return the specific

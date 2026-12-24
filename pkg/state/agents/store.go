@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/outbound/routepolicy"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
 var (
@@ -328,6 +329,10 @@ type Store struct {
 	payloads agentpayload.Keys
 	pool     *pgxpool.Pool
 	q        *sqlc.Queries
+	// market charges for skills sold on the marketplace.
+	market *marketstore.Store
+	// marketReleased: see WithMarketReleased.
+	marketReleased func(ctx context.Context, accountID string) bool
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
 	// chainHash: see WithA2AChainHash.
@@ -365,8 +370,17 @@ func (s *Store) WithSandboxEphemeralDetach(on bool) *Store {
 	return s
 }
 
+// WithMarketReleased names the accounts that may buy and sell on the
+// marketplace; without it every account may. Startup only.
+func (s *Store) WithMarketReleased(released func(ctx context.Context, accountID string) bool) *Store {
+	s.marketReleased = released
+	return s
+}
+
 // New returns a store over pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, q: sqlc.New()} }
+func New(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool, q: sqlc.New(), market: marketstore.New(pool)}
+}
 
 // CreateAgent creates an agent with its first version.
 func (s *Store) CreateAgent(ctx context.Context, accountID, name, description string, spec VersionSpec, maxAgents int) (Agent, Version, error) {
