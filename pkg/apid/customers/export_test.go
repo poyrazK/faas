@@ -18,3 +18,6 @@ func PickHealthTenants(tenants []state.PlatformTenant, stored map[string]state.P
 	}
 	return ids
 }
+
+// UpgradeDue reports whether a signal publishes at now.
+var UpgradeDue = upgradeDue
