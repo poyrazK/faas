@@ -62,6 +62,11 @@ type Handler struct {
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
 	ConversationsEnabled func(acct state.Account) bool
+	// ConversationTokens holds the browser tokens of conversations (chat.go).
+	ConversationTokens  ConversationTokenStore
+	conversationStreams streamCounter
+	chatStreams         streamCounter
+	chatPace            chatLimiter
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend

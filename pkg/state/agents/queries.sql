@@ -7934,8 +7934,9 @@ UPDATE agent_conversations SET next_seq=next_seq+1, last_message_at=now(),
 RETURNING (next_seq-1)::bigint AS seq;
 
 -- name: InsertAgentConversationMessage :exec
-INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key)
-VALUES (sqlc.arg(conversation_id)::text::uuid, sqlc.arg(seq)::bigint, 'user', sqlc.arg(content)::text, sqlc.narg(dedupe_key)::text);
+INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key, untrusted)
+VALUES (sqlc.arg(conversation_id)::text::uuid, sqlc.arg(seq)::bigint, 'user', sqlc.arg(content)::text, sqlc.narg(dedupe_key)::text,
+  sqlc.arg(untrusted)::boolean);
 
 -- name: FindDedupedAgentConversationMessage :one
 SELECT seq FROM agent_conversation_messages
@@ -7952,6 +7953,34 @@ WITH turn AS (
 )
 INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, truncated, run_id)
 SELECT taken.id, taken.seq, 'assistant', sqlc.arg(content)::text, sqlc.arg(truncated)::boolean, sqlc.arg(run_id)::text::uuid FROM taken;
+
+-- name: InsertAgentConversationToken :one
+INSERT INTO agent_conversation_tokens (conversation_id, token_hash, allowed_origins, messages_left, expires_at)
+VALUES (sqlc.arg(conversation_id)::text::uuid, sqlc.arg(token_hash)::bytea, sqlc.arg(allowed_origins)::text[], sqlc.arg(messages_left)::integer,
+  now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision))
+RETURNING expires_at;
+
+-- name: CountAgentConversationTokens :one
+SELECT count(*)::integer FROM agent_conversation_tokens WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND expires_at > now();
+
+-- name: GetAgentConversationToken :one
+SELECT t.id::text AS id, t.conversation_id::text AS conversation_id, c.account_id::text AS account_id, t.allowed_origins, t.messages_left, t.expires_at
+ FROM agent_conversation_tokens t JOIN agent_conversations c ON c.id=t.conversation_id
+ WHERE t.token_hash=sqlc.arg(token_hash)::bytea AND t.expires_at > now() AND c.deleted_at IS NULL AND c.expires_at > now();
+
+-- name: UseAgentConversationToken :execrows
+UPDATE agent_conversation_tokens SET messages_left=messages_left-1
+ WHERE id=sqlc.arg(token_id)::text::uuid AND conversation_id=sqlc.arg(conversation_id)::text::uuid AND messages_left > 0 AND expires_at > now();
+
+-- name: RevokeAgentConversationTokens :execrows
+DELETE FROM agent_conversation_tokens WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid;
+
+-- name: PruneAgentConversationTokens :exec
+DELETE FROM agent_conversation_tokens WHERE expires_at < now();
+
+-- name: CountRecentAgentConversationMessages :one
+SELECT count(*)::integer FROM agent_conversation_messages
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND untrusted AND created_at > now() - interval '1 minute';
 
 -- name: DeleteAgentConversationDraft :exec
 DELETE FROM agent_conversation_drafts WHERE run_id=sqlc.arg(run_id)::text::uuid;
@@ -7983,7 +8012,7 @@ SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text
 
 -- name: NextAgentConversationMessage :one
 -- The oldest message waiting for its turn.
-SELECT seq, content FROM agent_conversation_messages
+SELECT seq, content, untrusted FROM agent_conversation_messages
  WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
  ORDER BY seq LIMIT 1;
 

@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS agent_conversation_messages (
     role            text NOT NULL CHECK (role IN ('user', 'assistant')),
     content         text NOT NULL CHECK (octet_length(content) <= 65536),
     truncated       boolean NOT NULL DEFAULT false,
+    untrusted       boolean NOT NULL DEFAULT false,
     dedupe_key      text CHECK (char_length(dedupe_key) BETWEEN 1 AND 200),
     run_id          uuid REFERENCES agent_runs (id) ON DELETE CASCADE,
     error_code      text CHECK (error_code ~ '^[a-z][a-z0-9_]{0,63}$'),
@@ -68,6 +69,21 @@ CREATE INDEX IF NOT EXISTS agent_conversation_messages_waiting_idx ON agent_conv
     WHERE role = 'user' AND run_id IS NULL AND error_code IS NULL;
 COMMENT ON TABLE agent_conversation_messages IS
     'ADR-20261224213000: the messages of a conversation and the replies its runs saved.';
+
+-- A browser's access to one conversation. The token itself is never stored.
+CREATE TABLE IF NOT EXISTS agent_conversation_tokens (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id uuid NOT NULL REFERENCES agent_conversations (id) ON DELETE CASCADE,
+    token_hash      bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
+    allowed_origins text[] NOT NULL CHECK (cardinality(allowed_origins) BETWEEN 1 AND 10),
+    messages_left   integer NOT NULL CHECK (messages_left >= 0),
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    expires_at      timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_conversation_tokens_conversation_idx ON agent_conversation_tokens (conversation_id);
+CREATE INDEX IF NOT EXISTS agent_conversation_tokens_expires_idx ON agent_conversation_tokens (expires_at);
+COMMENT ON TABLE agent_conversation_tokens IS
+    'ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.';
 
 -- What the model of a running turn has said so far; the reply replaces it.
 CREATE TABLE IF NOT EXISTS agent_conversation_drafts (
@@ -85,6 +101,7 @@ CREATE INDEX IF NOT EXISTS agent_run_workspaces_conversation_idx ON agent_run_wo
     WHERE conversation_id IS NOT NULL;
 
 -- +goose Down
+DROP TABLE IF EXISTS agent_conversation_tokens;
 DROP INDEX IF EXISTS agent_run_workspaces_conversation_idx;
 ALTER TABLE agent_run_workspaces DROP COLUMN IF EXISTS conversation_id;
 DROP TABLE IF EXISTS agent_conversation_drafts;

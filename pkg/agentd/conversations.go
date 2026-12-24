@@ -27,7 +27,7 @@ type ConversationStore interface {
 	EndedConversations(ctx context.Context) ([]agentstore.EndedConversation, error)
 	ConversationFiles(ctx context.Context, id string) ([]string, error)
 	RemoveConversation(ctx context.Context, c agentstore.EndedConversation) error
-	ExpireOrphanWorkspaces(ctx context.Context) error
+	PruneConversationLeftovers(ctx context.Context) error
 }
 
 // WithConversations starts conversations' waiting turns and removes ended
@@ -161,7 +161,7 @@ func (a *Agentd) PruneConversationsOnce(ctx context.Context) error {
 	if total > 0 {
 		a.log.Info("agentd: removed ended conversations", "count", total)
 	}
-	return errors.Join(firstErr, c.store.ExpireOrphanWorkspaces(ctx))
+	return errors.Join(firstErr, c.store.PruneConversationLeftovers(ctx))
 }
 
 func (c *conversations) remove(ctx context.Context, ended agentstore.EndedConversation) error {

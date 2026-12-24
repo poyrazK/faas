@@ -2236,6 +2236,15 @@ CREATE TABLE agent_conversations (
  expires_at timestamptz NOT NULL,
  deleted_at timestamptz
 );
+CREATE TABLE agent_conversation_tokens (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ conversation_id uuid NOT NULL,
+ token_hash bytea NOT NULL,
+ allowed_origins text[] NOT NULL,
+ messages_left integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL
+);
 CREATE TABLE agent_conversation_drafts (
  run_id uuid PRIMARY KEY,
  call_id uuid NOT NULL,
@@ -2248,6 +2257,7 @@ CREATE TABLE agent_conversation_messages (
  role text NOT NULL,
  content text NOT NULL,
  truncated boolean NOT NULL DEFAULT false,
+ untrusted boolean NOT NULL DEFAULT false,
  dedupe_key text,
  run_id uuid,
  error_code text,

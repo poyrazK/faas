@@ -258,6 +258,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	if conversations, ok := h.Store.(agents.ConversationStore); ok {
 		h.Conversations = conversations
 	}
+	if tokens, ok := h.Store.(agents.ConversationTokenStore); ok {
+		h.ConversationTokens = tokens
+	}
 	h.ConversationsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentConversations, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
@@ -419,6 +422,17 @@ func (s *server) agentConversation(serve func(*agents.Handler, http.ResponseWrit
 			serve(h, w, r, acct)
 		}
 	}
+}
+
+// agentChat serves a browser route of a conversation: its token is the only
+// credential, and failed ones count against the caller's address.
+func (s *server) agentChat(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, agentstore.ConversationToken)) http.Handler {
+	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if h, ok := s.agentHandlers(w); ok {
+				h.Chat(serve)(w, r)
+			}
+		}))
 }
 
 func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct state.Account) {

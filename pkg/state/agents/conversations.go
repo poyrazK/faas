@@ -96,6 +96,9 @@ type NewConversation struct {
 type NewMessage struct {
 	Content   string
 	DedupeKey string
+	// TokenID is the browser token it was sent with. Such a message is
+	// untrusted, and counts against the token.
+	TokenID string
 }
 
 // ConversationLimits are the plan's limits a conversation is checked against.
@@ -253,6 +256,11 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if c.Messages+pending+2 > api.AgentConversationMessagesMax {
 		return 0, false, ErrConversationFull
 	}
+	if m.TokenID != "" {
+		if err := s.useToken(ctx, tx, c.ID, m.TokenID); err != nil {
+			return 0, false, err
+		}
+	}
 	if err := s.q.ExtendConversationWorkspaces(ctx, tx, sqlc.ExtendConversationWorkspacesParams{ConversationID: c.ID,
 		RetentionDays: api.AgentConversationRetentionDays}); err != nil {
 		return 0, false, fmt.Errorf("extend conversation workspaces: %w", err)
@@ -262,17 +270,24 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 		return 0, false, fmt.Errorf("number message: %w", err)
 	}
 	if err := s.q.InsertAgentConversationMessage(ctx, tx, sqlc.InsertAgentConversationMessageParams{ConversationID: c.ID, Seq: seq,
-		Content: m.Content, DedupeKey: optText(m.DedupeKey)}); err != nil {
+		Content: m.Content, DedupeKey: optText(m.DedupeKey), Untrusted: m.TokenID != ""}); err != nil {
 		return 0, false, fmt.Errorf("insert message: %w", err)
 	}
 	if c.RunID != "" || c.Queued > 0 {
 		return seq, false, nil
 	}
-	return seq, false, s.startTurn(ctx, tx, accountID, c, seq, m.Content, limits.Runs)
+	return seq, false, s.startTurn(ctx, tx, accountID, c, turn{seq: seq, content: m.Content, untrusted: m.TokenID != ""}, limits.Runs)
+}
+
+// turn is the message a run answers.
+type turn struct {
+	seq       int64
+	content   string
+	untrusted bool
 }
 
 // startTurn admits the run of a message; the conversation has none running.
-func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Conversation, seq int64, content string, limits AdmitLimits) error {
+func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Conversation, t turn, limits AdmitLimits) error {
 	if !c.AgentActive {
 		return ErrNotFound
 	}
@@ -281,7 +296,7 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		return err
 	}
 	a := Admission{AccountID: accountID, Trigger: "api", TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
-		InputUntrusted: c.Untrusted, Limits: limits}
+		InputUntrusted: c.Untrusted || t.untrusted, Limits: limits}
 	// Every turn starts as tainted as the last one ended, also when it gets
 	// only the transcript (ADR-20261224213000 §7).
 	if c.lastRunID != "" {
@@ -295,7 +310,7 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
-	prompt, err := s.turnPrompt(ctx, tx, c.ID, known, content)
+	prompt, err := s.turnPrompt(ctx, tx, c.ID, known, t.content)
 	if err != nil {
 		return err
 	}
@@ -304,12 +319,12 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
-	n, err := s.q.StartAgentConversationMessage(ctx, tx, sqlc.StartAgentConversationMessageParams{RunID: runID, ConversationID: c.ID, Seq: seq})
+	n, err := s.q.StartAgentConversationMessage(ctx, tx, sqlc.StartAgentConversationMessageParams{RunID: runID, ConversationID: c.ID, Seq: t.seq})
 	if err != nil {
 		return fmt.Errorf("start message: %w", err)
 	}
 	if n != 1 {
-		return fmt.Errorf("agents: message %d of conversation %s has started already", seq, c.ID)
+		return fmt.Errorf("agents: message %d of conversation %s has started already", t.seq, c.ID)
 	}
 	return nil
 }
@@ -614,7 +629,7 @@ func (s *Store) advance(ctx context.Context, accountID, id string) error {
 			if err != nil {
 				return fmt.Errorf("read the next message: %w", err)
 			}
-			err = s.startTurn(ctx, tx, accountID, c, next.Seq, next.Content, limits)
+			err = s.startTurn(ctx, tx, accountID, c, turn{seq: next.Seq, content: next.Content, untrusted: next.Untrusted}, limits)
 			if err == nil || queueFull(err) {
 				return nil
 			}
@@ -727,11 +742,14 @@ func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) err
 	})
 }
 
-// ExpireOrphanWorkspaces expires the workspaces of conversations that no
-// longer exist.
-func (s *Store) ExpireOrphanWorkspaces(ctx context.Context) error {
+// PruneConversationLeftovers expires the workspaces of conversations that no
+// longer exist, and drops expired browser tokens.
+func (s *Store) PruneConversationLeftovers(ctx context.Context) error {
 	if err := s.q.ExpireOrphanConversationWorkspaces(ctx, s.pool); err != nil {
 		return fmt.Errorf("expire orphan workspaces: %w", err)
+	}
+	if err := s.q.PruneAgentConversationTokens(ctx, s.pool); err != nil {
+		return fmt.Errorf("prune conversation tokens: %w", err)
 	}
 	return nil
 }

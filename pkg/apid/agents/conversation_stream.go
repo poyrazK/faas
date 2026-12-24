@@ -19,6 +19,11 @@ import (
 // runs; `draft` is what the agent is writing. A client that reconnects with
 // Last-Event-ID misses no message, and gets the current draft again.
 func (h *Handler) StreamConversation(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h.stream(w, r, acct, conversationFollower{id: r.PathValue("id")}, api.AgentRunEventStreamMaxSec*time.Second)
+}
+
+// stream follows a conversation for at most life.
+func (h *Handler) stream(w http.ResponseWriter, r *http.Request, acct state.Account, f conversationFollower, life time.Duration) {
 	after, prob := eventCursor(r)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -28,22 +33,22 @@ func (h *Handler) StreamConversation(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrCapacity("streams are not available on this host"))
 		return
 	}
-	allowed := api.AgentRunEventStreamsPerAccount[acct.Plan.PlanIndex()]
-	if !h.eventStreams.acquire(acct.ID, allowed) {
-		api.WriteProblem(w, api.ErrAgentRunEventStreams(acct.Plan, allowed))
+	if allowed := api.AgentConversationStreamsPerAccount[acct.Plan.PlanIndex()]; !h.conversationStreams.acquire(acct.ID, allowed) {
+		w.Header().Set("Retry-After", "5")
+		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "AgentConversationStreamsPerAccount", allowed, allowed+1))
 		return
 	}
-	defer h.eventStreams.release(acct.ID)
-	live, err := h.conversationStore().FollowConversation(r.Context(), acct.ID, r.PathValue("id"))
+	defer h.conversationStreams.release(acct.ID)
+	live, err := h.conversationStore().FollowConversation(r.Context(), acct.ID, f.id)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_conversation.stream", err))
 		return
 	}
 	w, ctx, cancel := h.StartStream(w, r)
 	defer cancel()
-	ctx, stop := context.WithTimeout(ctx, api.AgentRunEventStreamMaxSec*time.Second)
+	ctx, stop := context.WithTimeout(ctx, min(life, api.AgentRunEventStreamMaxSec*time.Second))
 	defer stop()
-	f := &conversationFollower{h: h, w: w, account: acct.ID, id: r.PathValue("id"), after: after, sent: time.Now()}
+	f.h, f.w, f.account, f.after, f.sent = h, w, acct.ID, after, time.Now()
 	//nolint:contextcheck // StartStream derives the stream's context from r.
 	if err := f.follow(ctx, live); err != nil && ctx.Err() == nil {
 		h.Log.Warn("agents: follow conversation", "conversation_id", f.id, "err", err)
@@ -55,6 +60,7 @@ type conversationFollower struct {
 	h           *Handler
 	w           http.ResponseWriter
 	account, id string
+	browser     bool // show what a browser token may see
 	after       int64
 	status      *api.AgentConversationStatus
 	callID      string
@@ -102,14 +108,18 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 			break
 		}
 		for _, m := range found {
-			writeRunEvent(f.w, m.Seq, "message", messageJSON(m))
+			if f.browser {
+				writeRunEvent(f.w, m.Seq, "message", chatMessageJSON(m))
+			} else {
+				writeRunEvent(f.w, m.Seq, "message", messageJSON(m))
+			}
 			f.after, changed = m.Seq, true
 		}
 	}
 	status := api.AgentConversationStatus{State: api.AgentConversationIdle, QueuedMessages: live.Queued}
 	if live.Working() {
 		status.State = api.AgentConversationWorking
-		if live.RunID != "" && !(agentstore.Run{State: live.RunState}).Terminal() {
+		if !f.browser && live.RunID != "" && !(agentstore.Run{State: live.RunState}).Terminal() {
 			status.RunID = live.RunID
 		}
 	}
@@ -136,6 +146,9 @@ func (f *conversationFollower) nextDraft(live agentstore.LiveConversation) (api.
 	d := api.AgentConversationDraft{RunID: live.RunID, Text: live.Draft, Reset: true}
 	if more, ok := strings.CutPrefix(live.Draft, f.draft); ok && live.CallID == f.callID {
 		d.Text, d.Reset = more, false
+	}
+	if f.browser {
+		d.RunID = ""
 	}
 	f.callID, f.draft = live.CallID, live.Draft
 	return d, true

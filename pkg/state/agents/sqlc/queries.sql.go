@@ -6628,6 +6628,17 @@ func (q *Queries) CountAgentArtifacts(ctx context.Context, db DBTX, accountID pg
 	return column_1, err
 }
 
+const countAgentConversationTokens = `-- name: CountAgentConversationTokens :one
+SELECT count(*)::integer FROM agent_conversation_tokens WHERE conversation_id=$1::text::uuid AND expires_at > now()
+`
+
+func (q *Queries) CountAgentConversationTokens(ctx context.Context, db DBTX, conversationID string) (int32, error) {
+	row := db.QueryRow(ctx, countAgentConversationTokens, conversationID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countAgentEventWebhooks = `-- name: CountAgentEventWebhooks :one
 SELECT count(*)::integer FROM agent_event_webhooks WHERE endpoint_id = $1 AND expires_at > $2
 `
@@ -7008,6 +7019,18 @@ SELECT count(*)::integer FROM sandbox_sessions WHERE account_id=$1::text::uuid A
 // ADR-20261027090013 §7: queued sessions share AgentRunQueuedPerAccount with queued runs.
 func (q *Queries) CountQueuedSandboxSessions(ctx context.Context, db DBTX, accountID string) (int32, error) {
 	row := db.QueryRow(ctx, countQueuedSandboxSessions, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countRecentAgentConversationMessages = `-- name: CountRecentAgentConversationMessages :one
+SELECT count(*)::integer FROM agent_conversation_messages
+ WHERE conversation_id=$1::text::uuid AND role='user' AND untrusted AND created_at > now() - interval '1 minute'
+`
+
+func (q *Queries) CountRecentAgentConversationMessages(ctx context.Context, db DBTX, conversationID string) (int32, error) {
+	row := db.QueryRow(ctx, countRecentAgentConversationMessages, conversationID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -10638,6 +10661,35 @@ func (q *Queries) GetAgentConversation(ctx context.Context, db DBTX, arg GetAgen
 	return i, err
 }
 
+const getAgentConversationToken = `-- name: GetAgentConversationToken :one
+SELECT t.id::text AS id, t.conversation_id::text AS conversation_id, c.account_id::text AS account_id, t.allowed_origins, t.messages_left, t.expires_at
+ FROM agent_conversation_tokens t JOIN agent_conversations c ON c.id=t.conversation_id
+ WHERE t.token_hash=$1::bytea AND t.expires_at > now() AND c.deleted_at IS NULL AND c.expires_at > now()
+`
+
+type GetAgentConversationTokenRow struct {
+	ID             string
+	ConversationID string
+	AccountID      string
+	AllowedOrigins []string
+	MessagesLeft   int32
+	ExpiresAt      pgtype.Timestamptz
+}
+
+func (q *Queries) GetAgentConversationToken(ctx context.Context, db DBTX, tokenHash []byte) (GetAgentConversationTokenRow, error) {
+	row := db.QueryRow(ctx, getAgentConversationToken, tokenHash)
+	var i GetAgentConversationTokenRow
+	err := row.Scan(
+		&i.ID,
+		&i.ConversationID,
+		&i.AccountID,
+		&i.AllowedOrigins,
+		&i.MessagesLeft,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const getAgentRun = `-- name: GetAgentRun :one
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
@@ -13544,8 +13596,9 @@ func (q *Queries) InsertAgentConversation(ctx context.Context, db DBTX, arg Inse
 }
 
 const insertAgentConversationMessage = `-- name: InsertAgentConversationMessage :exec
-INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key)
-VALUES ($1::text::uuid, $2::bigint, 'user', $3::text, $4::text)
+INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key, untrusted)
+VALUES ($1::text::uuid, $2::bigint, 'user', $3::text, $4::text,
+  $5::boolean)
 `
 
 type InsertAgentConversationMessageParams struct {
@@ -13553,6 +13606,7 @@ type InsertAgentConversationMessageParams struct {
 	Seq            int64
 	Content        string
 	DedupeKey      pgtype.Text
+	Untrusted      bool
 }
 
 func (q *Queries) InsertAgentConversationMessage(ctx context.Context, db DBTX, arg InsertAgentConversationMessageParams) error {
@@ -13561,6 +13615,7 @@ func (q *Queries) InsertAgentConversationMessage(ctx context.Context, db DBTX, a
 		arg.Seq,
 		arg.Content,
 		arg.DedupeKey,
+		arg.Untrusted,
 	)
 	return err
 }
@@ -13590,6 +13645,34 @@ func (q *Queries) InsertAgentConversationReply(ctx context.Context, db DBTX, arg
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertAgentConversationToken = `-- name: InsertAgentConversationToken :one
+INSERT INTO agent_conversation_tokens (conversation_id, token_hash, allowed_origins, messages_left, expires_at)
+VALUES ($1::text::uuid, $2::bytea, $3::text[], $4::integer,
+  now()+make_interval(secs=>$5::double precision))
+RETURNING expires_at
+`
+
+type InsertAgentConversationTokenParams struct {
+	ConversationID string
+	TokenHash      []byte
+	AllowedOrigins []string
+	MessagesLeft   int32
+	TtlSeconds     float64
+}
+
+func (q *Queries) InsertAgentConversationToken(ctx context.Context, db DBTX, arg InsertAgentConversationTokenParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, insertAgentConversationToken,
+		arg.ConversationID,
+		arg.TokenHash,
+		arg.AllowedOrigins,
+		arg.MessagesLeft,
+		arg.TtlSeconds,
+	)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const insertAgentDelivery = `-- name: InsertAgentDelivery :exec
@@ -22068,21 +22151,22 @@ func (q *Queries) MeteredSandboxVolumeManifests(ctx context.Context, db DBTX) ([
 }
 
 const nextAgentConversationMessage = `-- name: NextAgentConversationMessage :one
-SELECT seq, content FROM agent_conversation_messages
+SELECT seq, content, untrusted FROM agent_conversation_messages
  WHERE conversation_id=$1::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
  ORDER BY seq LIMIT 1
 `
 
 type NextAgentConversationMessageRow struct {
-	Seq     int64
-	Content string
+	Seq       int64
+	Content   string
+	Untrusted bool
 }
 
 // The oldest message waiting for its turn.
 func (q *Queries) NextAgentConversationMessage(ctx context.Context, db DBTX, conversationID string) (NextAgentConversationMessageRow, error) {
 	row := db.QueryRow(ctx, nextAgentConversationMessage, conversationID)
 	var i NextAgentConversationMessageRow
-	err := row.Scan(&i.Seq, &i.Content)
+	err := row.Scan(&i.Seq, &i.Content, &i.Untrusted)
 	return i, err
 }
 
@@ -22724,6 +22808,15 @@ func (q *Queries) PromoteSandboxJobDefinition(ctx context.Context, db DBTX, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const pruneAgentConversationTokens = `-- name: PruneAgentConversationTokens :exec
+DELETE FROM agent_conversation_tokens WHERE expires_at < now()
+`
+
+func (q *Queries) PruneAgentConversationTokens(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneAgentConversationTokens)
+	return err
 }
 
 const pruneAgentRunEventContents = `-- name: PruneAgentRunEventContents :execrows
@@ -26091,6 +26184,18 @@ func (q *Queries) RevokeAgentCallbacks(ctx context.Context, db DBTX, arg RevokeA
 	var revoked_at pgtype.Timestamptz
 	err := row.Scan(&revoked_at)
 	return revoked_at, err
+}
+
+const revokeAgentConversationTokens = `-- name: RevokeAgentConversationTokens :execrows
+DELETE FROM agent_conversation_tokens WHERE conversation_id=$1::text::uuid
+`
+
+func (q *Queries) RevokeAgentConversationTokens(ctx context.Context, db DBTX, conversationID string) (int64, error) {
+	result, err := db.Exec(ctx, revokeAgentConversationTokens, conversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const revokeAgentListing = `-- name: RevokeAgentListing :one
@@ -30578,6 +30683,24 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 		&i.TcpPublicPort,
 	)
 	return i, err
+}
+
+const useAgentConversationToken = `-- name: UseAgentConversationToken :execrows
+UPDATE agent_conversation_tokens SET messages_left=messages_left-1
+ WHERE id=$1::text::uuid AND conversation_id=$2::text::uuid AND messages_left > 0 AND expires_at > now()
+`
+
+type UseAgentConversationTokenParams struct {
+	TokenID        string
+	ConversationID string
+}
+
+func (q *Queries) UseAgentConversationToken(ctx context.Context, db DBTX, arg UseAgentConversationTokenParams) (int64, error) {
+	result, err := db.Exec(ctx, useAgentConversationToken, arg.TokenID, arg.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const useAgentDevSource = `-- name: UseAgentDevSource :one

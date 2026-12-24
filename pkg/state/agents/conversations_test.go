@@ -368,7 +368,7 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	if err := c.s.RemoveConversation(c.ctx, ended[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.s.ExpireOrphanWorkspaces(c.ctx); err != nil {
+	if err := c.s.PruneConversationLeftovers(c.ctx); err != nil {
 		t.Fatal(err)
 	}
 	for table, sql := range map[string]string{

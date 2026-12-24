@@ -27067,7 +27067,8 @@
       "role",
       "run_id",
       "seq",
-      "truncated"
+      "truncated",
+      "untrusted"
     ],
     "kind": "operational"
   },
@@ -27078,6 +27079,19 @@
       "content",
       "run_id",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_tokens",
+    "columns": [
+      "allowed_origins",
+      "conversation_id",
+      "created_at",
+      "expires_at",
+      "id",
+      "messages_left",
+      "token_hash"
     ],
     "kind": "operational"
   },

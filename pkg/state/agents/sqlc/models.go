@@ -188,10 +188,21 @@ type AgentConversationMessage struct {
 	Role           string
 	Content        string
 	Truncated      bool
+	Untrusted      bool
 	DedupeKey      pgtype.Text
 	RunID          pgtype.UUID
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentConversationToken struct {
+	ID             pgtype.UUID
+	ConversationID pgtype.UUID
+	TokenHash      []byte
+	AllowedOrigins []string
+	MessagesLeft   int32
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
 }
 
 type AgentDelivery struct {

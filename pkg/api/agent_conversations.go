@@ -115,7 +115,7 @@ type AgentConversationStatus struct {
 // writing. Text goes after the text before it, or replaces it when Reset is
 // set. The reply that is saved later is what counts.
 type AgentConversationDraft struct {
-	RunID string `json:"run_id"`
+	RunID string `json:"run_id,omitempty"`
 	Text  string `json:"text"`
 	Reset bool   `json:"reset,omitempty"`
 }
@@ -125,4 +125,58 @@ type AgentConversationMessageList struct {
 	Items []AgentConversationMessage `json:"items"`
 	// NextAfter continues the listing; absent on the last page.
 	NextAfter int64 `json:"next_after,omitempty"`
+}
+
+// AgentConversationTokenPrefix starts every browser token of a conversation.
+const AgentConversationTokenPrefix = "gcv_"
+
+// CodeAgentConversationTokenSpent: a browser token sent all its messages.
+const CodeAgentConversationTokenSpent = "agent_conversation_token_spent"
+
+// CreateAgentConversationTokenRequest is the body of POST
+// /v1/agent-conversations/{id}/tokens.
+type CreateAgentConversationTokenRequest struct {
+	// AllowedOrigins are the web origins that may use the token.
+	AllowedOrigins []string `json:"allowed_origins"`
+	TTLSeconds     int      `json:"ttl_seconds,omitempty"`
+	// MaxMessages is how many messages the token may send.
+	MaxMessages int `json:"max_messages,omitempty"`
+}
+
+// AgentConversationToken is a new token. It is shown once.
+type AgentConversationToken struct {
+	Token          string    `json:"token"`
+	ConversationID string    `json:"conversation_id"`
+	AllowedOrigins []string  `json:"allowed_origins"`
+	MaxMessages    int       `json:"max_messages"`
+	ExpiresAt      time.Time `json:"expires_at"`
+}
+
+// AgentChat is what a browser token sees of its conversation. It names no
+// run, agent version or repository.
+type AgentChat struct {
+	State          string    `json:"state"`
+	QueuedMessages int       `json:"queued_messages"`
+	MessageCount   int       `json:"message_count"`
+	MessagesLeft   int       `json:"messages_left"`
+	TokenExpiresAt time.Time `json:"token_expires_at"`
+}
+
+// AgentChatMessage is a message as a browser token sees it. ErrorCode says
+// why there is no answer, without details meant for the agent's owner.
+type AgentChatMessage struct {
+	Seq       int64     `json:"seq"`
+	Role      string    `json:"role"`
+	State     string    `json:"state"`
+	Content   string    `json:"content"`
+	Truncated bool      `json:"truncated,omitempty"`
+	ReplyTo   int64     `json:"reply_to,omitempty"`
+	ErrorCode string    `json:"error_code,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// AgentChatMessageList is a page of messages, oldest first.
+type AgentChatMessageList struct {
+	Items     []AgentChatMessage `json:"items"`
+	NextAfter int64              `json:"next_after,omitempty"`
 }
