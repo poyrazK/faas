@@ -120,7 +120,7 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 		if err != nil {
 			return err
 		}
-		if len(found) == 0 {
+		if len(found) == 0 || found[0].Seq > live.LastSeq {
 			break
 		}
 		for _, m := range found {
