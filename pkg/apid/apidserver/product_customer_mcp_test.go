@@ -4,6 +4,7 @@ package apidserver_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -271,33 +272,49 @@ func TestProductControlCustomerMCP(t *testing.T) {
 		t.Fatalf("tools/list without a plan = %d %s %s; want the plan read's problem", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 	}
 
-	// Calls with no credential are discovery: they never use up the
-	// address's failed-sign-in limit. Wrong keys still do.
-	from := func(addr, bearer string) int {
+	// Calls with nothing to sign in with are discovery: they never use up
+	// the address's failed-sign-in limit, with or without an unrelated
+	// cookie or another kind of Authorization. Wrong keys still do.
+	from := func(addr string, header map[string]string) int {
 		r := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(list))
 		r.RemoteAddr = addr
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
-		if bearer != "" {
-			r.Header.Set("Authorization", "Bearer "+bearer)
+		for name, value := range header {
+			r.Header.Set(name, value)
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w.Code
 	}
-	for i := range 30 {
-		if code := from("198.51.100.7:1234", ""); code != http.StatusUnauthorized {
-			t.Fatalf("call %d with no credential = %d; want 401 every time", i+1, code)
+	for i, header := range []map[string]string{nil, {"Cookie": "theme=dark"}, {"Authorization": "Basic dXNlcjpwYXNz"}} {
+		addr := fmt.Sprintf("198.51.100.%d:1234", 7+i)
+		for n := range 30 {
+			if code := from(addr, header); code != http.StatusUnauthorized {
+				t.Fatalf("call %d with %v = %d; want 401 every time", n+1, header, code)
+			}
 		}
-	}
-	if code := from("198.51.100.7:1234", full); code != http.StatusOK {
-		t.Fatalf("a valid key after the discovery calls = %d; want 200", code)
+		if code := from(addr, map[string]string{"Authorization": "Bearer " + full}); code != http.StatusOK {
+			t.Fatalf("a valid key after discovery calls with %v = %d; want 200", header, code)
+		}
 	}
 	limited := false
 	for range 30 {
-		limited = limited || from("198.51.100.8:1234", api.ProductCustomerKeyPrefix+"wrong") == http.StatusTooManyRequests
+		limited = limited || from("198.51.100.20:1234", map[string]string{"Authorization": "Bearer " + api.ProductCustomerKeyPrefix + "wrong"}) == http.StatusTooManyRequests
 	}
 	if !limited {
 		t.Fatal("wrong keys never reached the failed-sign-in limit")
+	}
+	// Discovery has its own, larger limit per address; reaching it does
+	// not stop a caller that then presents a valid key.
+	answered := 0
+	for answered < 2*api.ProductControlMCPDiscoveryPerMinute && from("198.51.100.21:1234", nil) == http.StatusUnauthorized {
+		answered++
+	}
+	if answered != api.ProductControlMCPDiscoveryPerMinute {
+		t.Fatalf("%d discovery calls were answered before the limit; want %d", answered, api.ProductControlMCPDiscoveryPerMinute)
+	}
+	if code := from("198.51.100.21:1234", map[string]string{"Authorization": "Bearer " + full}); code != http.StatusOK {
+		t.Fatalf("a valid key from an address over the discovery limit = %d; want 200", code)
 	}
 }

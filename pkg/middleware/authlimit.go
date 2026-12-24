@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -48,11 +49,39 @@ type AuthLimitConfig struct {
 	// NAT, while retaining the limiter's single IP bucket for invalid calls.
 	// It must emit the complete response and must not call the wrapped handler.
 	OnLimited http.HandlerFunc
-	// Uncounted names requests whose answer never counts toward the
-	// bucket, whatever its status: a request that presented no credential
-	// and is only told how to sign in. An address already over the limit
-	// is still refused. Honoured by AuthLimitWithLimiter.
-	Uncounted func(*http.Request) bool
+	// Discovery says how a sign-in discovery challenge counts: an answer
+	// its handler marked with MarkAuthDiscovery, given to a request that
+	// presented no credential and is only told how to sign in. An address
+	// already over the limit is still refused. Honoured by
+	// AuthLimitWithLimiter.
+	Discovery AuthDiscovery
+}
+
+// AuthDiscovery is how AuthLimitWithLimiter treats discovery challenges.
+type AuthDiscovery int
+
+const (
+	// AuthDiscoveryCounted counts a discovery challenge like any answer.
+	AuthDiscoveryCounted AuthDiscovery = iota
+	// AuthDiscoverySkipped never counts a discovery challenge.
+	AuthDiscoverySkipped
+	// AuthDiscoveryOnly counts discovery challenges and nothing else: a
+	// second, larger bucket for calls AuthDiscoverySkipped lets through.
+	// Over its limit it refuses only requests without a Bearer credential,
+	// so a caller that signs in is not stopped by its address's discovery.
+	AuthDiscoveryOnly
+)
+
+type authDiscoveryKey struct{}
+
+type authDiscoveryMark struct{ set atomic.Bool }
+
+// MarkAuthDiscovery marks the request's answer as a sign-in discovery
+// challenge. It does nothing outside AuthLimitWithLimiter.
+func MarkAuthDiscovery(r *http.Request) {
+	if mark, ok := r.Context().Value(authDiscoveryKey{}).(*authDiscoveryMark); ok {
+		mark.set.Store(true)
+	}
 }
 
 // CountEveryAttempt is the sentinel status for CountStatuses meaning
@@ -338,7 +367,8 @@ func AuthLimitWithLimiter(cfg AuthLimitConfig, lim *Limiter) func(http.Handler) 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := cfg.ClientIPFn(r)
 			key := limiterKey(ip)
-			if lim.inner.isLimited(key, cfg.Now()) {
+			signingIn := cfg.Discovery == AuthDiscoveryOnly && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !signingIn && lim.inner.isLimited(key, cfg.Now()) {
 				if cfg.OnLimited != nil {
 					cfg.OnLimited(w, r)
 					return
@@ -356,11 +386,18 @@ func AuthLimitWithLimiter(cfg AuthLimitConfig, lim *Limiter) func(http.Handler) 
 				)
 				return
 			}
-			// Read before the handler runs: it may replace the request.
-			uncounted := cfg.Uncounted != nil && cfg.Uncounted(r)
+			// Nested limiters share one mark, taken before the handler
+			// runs: it may replace the request.
+			mark, ok := r.Context().Value(authDiscoveryKey{}).(*authDiscoveryMark)
+			if !ok {
+				mark = &authDiscoveryMark{}
+				r = r.WithContext(context.WithValue(r.Context(), authDiscoveryKey{}, mark))
+			}
 			rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rw, r)
-			if countFn(rw.status) && !uncounted {
+			discovery := mark.set.Load()
+			counted := cfg.Discovery == AuthDiscoveryCounted || discovery == (cfg.Discovery == AuthDiscoveryOnly)
+			if countFn(rw.status) && counted {
 				lim.inner.recordFailure(key, cfg.Now())
 			}
 		})
