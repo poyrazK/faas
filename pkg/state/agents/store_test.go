@@ -231,7 +231,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261223213000: a session's OIDC identity.
-		"20261224181130100_sandbox_session_identity.sql"} {
+		"20261224201043100_sandbox_session_identity.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

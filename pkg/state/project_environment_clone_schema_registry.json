@@ -17354,7 +17354,9 @@
       "created_at",
       "event",
       "integration_id",
+      "last_refused_at",
       "limit_kind",
+      "limit_value",
       "percent",
       "platform_tenant_id",
       "usage_date"
@@ -18117,6 +18119,21 @@
     "kind": "operational"
   },
   {
+    "table": "platform_tenant_refusal_days",
+    "columns": [
+      "account_id",
+      "day",
+      "features",
+      "kind",
+      "last_refused_at",
+      "limit_value",
+      "plan_from",
+      "refusals",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "platform_tenant_request_budgets",
     "columns": [
       "account_id",
@@ -18247,6 +18264,16 @@
       "platform_tenant_id",
       "starts_at",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_upgrade_signals",
+    "columns": [
+      "account_id",
+      "published_at",
+      "refused_through",
+      "tenant_id"
     ],
     "kind": "operational"
   },

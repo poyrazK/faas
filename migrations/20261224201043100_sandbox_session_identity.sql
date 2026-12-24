@@ -1,4 +1,4 @@
--- filename: 20261224181130100_sandbox_session_identity.sql
+-- filename: 20261224201043100_sandbox_session_identity.sql
 -- migration-compat: expand
 -- ADR-20261223213000: the name an ephemeral sandbox session's OIDC identity
 -- tokens carry in their subject; NULL for a session that can mint none.

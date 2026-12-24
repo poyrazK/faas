@@ -68332,6 +68332,8 @@ CREATE TABLE public.outbound_ai_customer_limit_events (
     event text NOT NULL,
     percent integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_refused_at timestamp with time zone,
+    limit_value bigint,
     CONSTRAINT outbound_ai_customer_limit_events_event_chk CHECK ((((event = 'threshold'::text) AND ((percent >= 0) AND (percent <= 1000000))) OR ((event = 'reached'::text) AND (percent IS NULL)))),
     CONSTRAINT outbound_ai_customer_limit_events_kind_chk CHECK ((limit_kind = ANY (ARRAY['tokens'::text, 'cost'::text])))
 );
@@ -70389,6 +70391,27 @@ CREATE TABLE public.platform_tenant_reconciliation_receipts (
 
 
 --
+-- Name: platform_tenant_refusal_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_refusal_days (
+    tenant_id uuid NOT NULL,
+    day date NOT NULL,
+    kind text NOT NULL,
+    features text[] DEFAULT '{}'::text[] NOT NULL,
+    plan_from timestamp with time zone DEFAULT '1970-01-01 00:00:00+00'::timestamp with time zone NOT NULL,
+    limit_value bigint DEFAULT 0 NOT NULL,
+    account_id uuid NOT NULL,
+    refusals bigint NOT NULL,
+    last_refused_at timestamp with time zone NOT NULL,
+    CONSTRAINT platform_tenant_refusal_days_features_chk CHECK (((kind = 'feature'::text) = (cardinality(features) > 0))),
+    CONSTRAINT platform_tenant_refusal_days_kind_chk CHECK ((kind = ANY (ARRAY['feature'::text, 'requests_minute'::text, 'requests_day'::text, 'spend_cap'::text]))),
+    CONSTRAINT platform_tenant_refusal_days_limit_chk CHECK ((limit_value >= 0)),
+    CONSTRAINT platform_tenant_refusal_days_refusals_chk CHECK ((refusals > 0))
+);
+
+
+--
 -- Name: platform_tenant_request_budgets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -70597,6 +70620,18 @@ CREATE TABLE public.platform_tenant_trials (
 --
 
 COMMENT ON TABLE public.platform_tenant_trials IS 'A platform tenant''s free trial: its usage in [starts_at, ends_at) is priced at zero (ADR-1322).';
+
+
+--
+-- Name: platform_tenant_upgrade_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_upgrade_signals (
+    tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    published_at timestamp with time zone NOT NULL,
+    refused_through timestamp with time zone NOT NULL
+);
 
 
 --
@@ -98498,6 +98533,14 @@ ALTER TABLE ONLY public.platform_tenant_reconciliation_receipts
 
 
 --
+-- Name: platform_tenant_refusal_days platform_tenant_refusal_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_refusal_days
+    ADD CONSTRAINT platform_tenant_refusal_days_pkey PRIMARY KEY (tenant_id, day, kind, features, plan_from, limit_value);
+
+
+--
 -- Name: platform_tenant_request_budgets platform_tenant_request_budgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98591,6 +98634,14 @@ ALTER TABLE ONLY public.platform_tenant_statements
 
 ALTER TABLE ONLY public.platform_tenant_trials
     ADD CONSTRAINT platform_tenant_trials_pkey PRIMARY KEY (platform_tenant_id);
+
+
+--
+-- Name: platform_tenant_upgrade_signals platform_tenant_upgrade_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_upgrade_signals
+    ADD CONSTRAINT platform_tenant_upgrade_signals_pkey PRIMARY KEY (tenant_id);
 
 
 --
@@ -116511,6 +116562,20 @@ CREATE INDEX platform_tenant_reconciliation_receipts_history_idx ON public.platf
 
 
 --
+-- Name: platform_tenant_refusal_days_account_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_refusal_days_account_day_idx ON public.platform_tenant_refusal_days USING btree (account_id, day);
+
+
+--
+-- Name: platform_tenant_refusal_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_refusal_days_day_idx ON public.platform_tenant_refusal_days USING btree (day);
+
+
+--
 -- Name: platform_tenant_source_route_usage_minutes_read_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -116557,6 +116622,13 @@ CREATE INDEX platform_tenant_statements_period_idx ON public.platform_tenant_sta
 --
 
 CREATE INDEX platform_tenant_trials_account_idx ON public.platform_tenant_trials USING btree (account_id);
+
+
+--
+-- Name: platform_tenant_upgrade_signals_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_upgrade_signals_account_idx ON public.platform_tenant_upgrade_signals USING btree (account_id);
 
 
 --
@@ -146445,6 +146517,22 @@ ALTER TABLE ONLY public.platform_tenant_reconciliation_receipts
 
 
 --
+-- Name: platform_tenant_refusal_days platform_tenant_refusal_days_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_refusal_days
+    ADD CONSTRAINT platform_tenant_refusal_days_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_refusal_days platform_tenant_refusal_days_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_refusal_days
+    ADD CONSTRAINT platform_tenant_refusal_days_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: platform_tenant_request_budgets platform_tenant_request_budgets_account_id_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -146586,6 +146674,22 @@ ALTER TABLE ONLY public.platform_tenant_trials
 
 ALTER TABLE ONLY public.platform_tenant_trials
     ADD CONSTRAINT platform_tenant_trials_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_upgrade_signals platform_tenant_upgrade_signals_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_upgrade_signals
+    ADD CONSTRAINT platform_tenant_upgrade_signals_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_upgrade_signals platform_tenant_upgrade_signals_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_upgrade_signals
+    ADD CONSTRAINT platform_tenant_upgrade_signals_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --
