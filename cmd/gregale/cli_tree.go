@@ -574,7 +574,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent test", "agents test"},
 	{"agent tests", "agents tests"},
 	{"agent replay", "agents replay"},
-	{"agent save-test", "agents save-test"},
+	{"agent capture", "agents capture"},
 	{"agent pull", "agents pull"},
 	{"agent adopt", "agents adopt"},
 	// What a seller's customers connected (ADR-20261027090017).

@@ -26,7 +26,7 @@ func TestResolveDeploymentPolicyNames(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO outbound_integrations
  (id,account_id,name,ai_provider,origin,owner_kind,provider_auth_mode,credential_source,allowed_methods,allowed_path_prefixes,daily_request_limit) VALUES
  ($1,$4,'billing',NULL,'https://mcp.example.com','customer','managed','customer_sealed','{POST}','{/mcp}',10),
- ($2,$4,'search',NULL,'https://api.tavily.com','customer','managed','customer_sealed','{POST}','{/search}',10),
+ ($2,$4,'search-tavily',NULL,'https://api.tavily.com','customer','managed','customer_sealed','{POST}','{/search}',10),
  ($3,$4,'model','openai','https://api.openai.com','customer','managed','customer_sealed','{POST}','{/v1}',10)`, mcp, search, model, account); err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +44,13 @@ func TestResolveDeploymentPolicyNames(t *testing.T) {
 		return d
 	}
 	target := agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}
-	first := named("billing", "search")
+	first := named("billing", "search-tavily")
 	for range 2 { // the same file makes no second version
 		pins, err := s.ResolveDeployment(ctx, target, first, 10)
 		if err != nil || pins["triage"] != 1 {
 			t.Fatalf("pins %v, %v", pins, err)
 		}
-		first = named("billing", "search")
+		first = named("billing", "search-tavily")
 	}
 	version, err := s.Version(ctx, account, "triage", 1)
 	if err != nil {
@@ -60,9 +60,9 @@ func TestResolveDeploymentPolicyNames(t *testing.T) {
 		t.Fatalf("stored policy %+v, web %s", c, version.CapabilityPolicy.Web)
 	}
 	for name, d := range map[string][]agents.DeployedAgent{
-		"gone":  named("gone", "search"),
+		"gone":  named("gone", "search-tavily"),
 		"none":  named("billing", "none"),
-		"model": named("model", "search"), // a model provider's key is not for a connection
+		"model": named("model", "search-tavily"), // a model provider's key is not for a connection
 	} {
 		var ref *agents.ReferenceError
 		if _, err := s.ResolveDeployment(ctx, target, d, 10); !errors.As(err, &ref) || ref.Kind != agents.ReferenceIntegration || ref.Name != name {
@@ -74,7 +74,9 @@ func TestResolveDeploymentPolicyNames(t *testing.T) {
 func TestRunInputUntrusted(t *testing.T) {
 	_, s := deployFixture(t)
 	ctx := context.Background()
-	resolve(t, s, shopApp, "one")
+	if _, _, err := s.CreateAgent(ctx, account, "triage", "", spec(), 5); err != nil {
+		t.Fatal(err)
+	}
 	for _, untrusted := range []bool{false, true} {
 		run := admit(t, s, agents.Admission{InputUntrusted: untrusted})
 		if got, err := s.RunInputUntrusted(ctx, account, run.ID); err != nil || got != untrusted {

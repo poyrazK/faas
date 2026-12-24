@@ -70,6 +70,9 @@ func claimTests(t *testing.T, pool *pgxpool.Pool, s *agents.Store) map[string]ag
 func TestReleaseTests(t *testing.T) {
 	pool, s := deployFixture(t)
 	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO github_installations (account_id, installation_id) VALUES ($1, 7)`, account); err != nil {
+		t.Fatal(err)
+	}
 	resolveTested(t, s, "one")
 	first := deployment(t, pool, `{"triage":1}`, "snapshotting", "complete", 0)
 	if got := queueTests(t, s, first); len(got) != 2 || got["main"].State != api.AgentTestPending || !got["hint"].Advisory {

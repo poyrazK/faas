@@ -128,7 +128,7 @@ func TestAgentReplay(t *testing.T) {
 
 // adr: 20261223120000 §10 — a past run becomes a case of the file, which
 // keeps the rest of itself.
-func TestAgentSaveTest(t *testing.T) {
+func TestAgentCapture(t *testing.T) {
 	f, out := replayFixture(t)
 	run := f.runs["a"]
 	run.Checkout = &api.AgentCheckout{Repository: "acme/shop", Commit: savedCommit}
@@ -137,7 +137,7 @@ func TestAgentSaveTest(t *testing.T) {
 	writeFile(t, dir, "agents/triage.md", "Triage it.\n")
 	writeFile(t, dir, "gregale.yaml", "# ours\nagents:\n  - name: triage # keep\n    harness: { preset: codex }\n    prompt: agents/triage.md\n")
 	save := func(name string, more ...string) int {
-		return cmdAgents(append([]string{"save-test", "triage", "--path", dir, "--run", "a", "--case", name}, more...))
+		return cmdAgents(append([]string{"capture", "triage", "--path", dir, "--run", "a", "--case", name}, more...))
 	}
 	if code := save("one", "--expect", "/verdict=needs_work", "--expect", "/ok=false", "--expect", "/n=0", "--expect", `/s="7"`, "--expect", "/eq=a=b"); code != 0 {
 		t.Fatalf("exit %d: %s", code, out)
@@ -170,7 +170,7 @@ func TestAgentSaveTest(t *testing.T) {
 }
 
 // Nothing is written unless the whole case can be.
-func TestAgentSaveTestRefusals(t *testing.T) {
+func TestAgentCaptureRefusals(t *testing.T) {
 	const manifest = "agents:\n  - name: triage\n    harness: { preset: codex }\n    prompt: agents/triage.md\n"
 	prompt := "its own"
 	for name, tc := range map[string]struct {
@@ -200,7 +200,7 @@ func TestAgentSaveTestRefusals(t *testing.T) {
 			if tc.file {
 				writeFile(t, dir, "agents/tests/triage-one.json", "mine")
 			}
-			args := append([]string{"save-test", "triage", "--path", dir, "--run", "a", "--case", "one", "--expect", "/ok=true"}, tc.args...)
+			args := append([]string{"capture", "triage", "--path", dir, "--run", "a", "--case", "one", "--expect", "/ok=true"}, tc.args...)
 			if code := cmdAgents(args); code == 0 {
 				t.Fatal("the case was saved")
 			}

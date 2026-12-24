@@ -7102,7 +7102,7 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent replay pr-triage", "gregale agent replay pr-triage --last 10", "gregale agent replay pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000"}},
-			{Name: "save-test", Short: "Save a past run as a test case in gregale.yaml", Positionals: []string{"<name>"},
+			{Name: "capture", Short: "Save a past run as a test case in gregale.yaml", Positionals: []string{"<name>"},
 				Notes: []string{
 					"It writes the run's inputs to agents/tests/ and adds the case to the agent. It changes local files only.",
 					"The inputs are real data. Read the file before you commit it.",
@@ -7114,7 +7114,7 @@ var cliCommands = []cliCommand{
 					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
-				Examples: []string{"gregale agent save-test pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
+				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
 			{Name: "pull", Short: "Write agents made through the API into gregale.yaml and prompt files", Positionals: []string{"[name]"},
 				Notes: []string{"It changes local files only. An agent that uses a setting gregale.yaml cannot express is refused."},
 				Flags: []cliFlag{

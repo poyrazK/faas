@@ -175,7 +175,7 @@
         "agents dev",
         "agents pull",
         "agents replay",
-        "agents save-test",
+        "agents capture",
         "agents test",
         "agents tests",
         "agents validate"

@@ -20,9 +20,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-const agentSaveTestUsage = "usage: gregale agent save-test <name> --run RUN_ID --case NAME --expect POINTER=VALUE ... [--path DIR] [--json]"
+const agentCaptureUsage = "usage: gregale agent capture <name> --run RUN_ID --case NAME --expect POINTER=VALUE ... [--path DIR] [--json]"
 
-type agentSaveTestOptions struct {
+type agentCaptureOptions struct {
 	agent, run, name, dir string
 	expect                []string
 }
@@ -35,18 +35,18 @@ type agentSavedTest struct {
 	Files    []string `json:"files"`
 }
 
-// cmdAgentSaveTest turns a past run into a test case of the local
+// cmdAgentCapture turns a past run into a test case of the local
 // gregale.yaml (ADR-20261223120000 §10). It changes local files only.
-func cmdAgentSaveTest(args []string) int {
-	var o agentSaveTestOptions
+func cmdAgentCapture(args []string) int {
+	var o agentCaptureOptions
 	var expect repeatedFlag
-	fs := newFlagSet("agents save-test", flag.ContinueOnError)
+	fs := newFlagSet("agents capture", flag.ContinueOnError)
 	fs.StringVar(&o.run, "run", "", "the run to save")
 	fs.StringVar(&o.name, "case", "", "name of the test case")
 	fs.StringVar(&o.dir, "path", ".", "directory with gregale.yaml")
 	fs.Var(&expect, "expect", "what result.json must hold, as POINTER=VALUE (repeatable)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || fs.Arg(0) == "" || o.run == "" || o.name == "" || len(expect) == 0 {
-		PrintUsage(os.Stderr, agentSaveTestUsage, "agents")
+		PrintUsage(os.Stderr, agentCaptureUsage, "agents")
 		return 1
 	}
 	o.agent, o.expect = fs.Arg(0), expect
@@ -69,7 +69,7 @@ func cmdAgentSaveTest(args []string) int {
 	return 0
 }
 
-func saveAgentTest(ctx context.Context, client *Client, o agentSaveTestOptions) (agentSavedTest, error) {
+func saveAgentTest(ctx context.Context, client *Client, o agentCaptureOptions) (agentSavedTest, error) {
 	saved := agentSavedTest{Agent: o.agent, Case: o.name, RunID: o.run}
 	test := gregalemanifest.AgentTestConfig{Name: o.name, Inputs: path.Join("agents", "tests", o.agent+"-"+o.name+".json")}
 	for _, value := range o.expect {
@@ -84,7 +84,7 @@ func saveAgentTest(ctx context.Context, client *Client, o agentSaveTestOptions) 
 		return saved, err
 	}
 	test.Checkout, saved.Checkout = checkout, checkout
-	edit, exists, err := manifestFileEdit(o.dir, "gregale agent save-test edits gregale.yaml or gregale.yml; this project uses gregale.toml, which cannot declare agents")
+	edit, exists, err := manifestFileEdit(o.dir, "gregale agent capture edits gregale.yaml or gregale.yml; this project uses gregale.toml, which cannot declare agents")
 	if err != nil {
 		return saved, err
 	}
@@ -108,7 +108,7 @@ func saveAgentTest(ctx context.Context, client *Client, o agentSaveTestOptions) 
 
 // testableRun reads what a test case can say about a run, and refuses a run
 // that started from more than that.
-func testableRun(ctx context.Context, client *Client, o agentSaveTestOptions) (inputs []byte, checkout string, err error) {
+func testableRun(ctx context.Context, client *Client, o agentCaptureOptions) (inputs []byte, checkout string, err error) {
 	run, err := client.GetAgentRun(ctx, o.run)
 	if err != nil {
 		return nil, "", err

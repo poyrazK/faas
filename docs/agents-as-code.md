@@ -46,7 +46,7 @@ If the repository has only agents, and no app to serve, add
     tools: { web_search: allow, gregale_browse: allow }
     web_search:
       provider: tavily
-      integration: search-key         # the integration that holds the search key
+      integration: search-tavily      # holds the search key; its name starts so
     connections:
       - name: billing                 # your own MCP server
         integration: billing-mcp
@@ -65,6 +65,8 @@ If the repository has only agents, and no app to serve, add
 
 The agent sees only the connection tools you list. An integration is named, not
 given by ID, and the deploy stops if the account has none or two of that name.
+One for web search must be called `search-<provider>`, or start with
+`search-<provider>-`.
 
 ## Try an agent before you deploy
 
@@ -137,7 +139,7 @@ A case can start from a commit: `checkout: acme/shop@<full commit SHA>`.
 ### Save a run as a test case
 
 ```sh
-gregale agent save-test pr-triage --run <run-id> --case missing-tests \
+gregale agent capture pr-triage --run <run-id> --case missing-tests \
   --expect /verdict=needs_work
 ```
 

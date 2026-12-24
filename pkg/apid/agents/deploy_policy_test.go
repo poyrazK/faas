@@ -22,9 +22,9 @@ const accessYAML = `agents:
     tools: { web_search: allow }
     web_search:
       provider: tavily
-      integration: search-key
+      integration: search-tavily
       max_results: 4
-      fallback: { provider: exa, integration: spare-key }
+      fallback: { provider: exa, integration: search-exa }
     connections:
       - name: tasks
         provider: linear
@@ -68,8 +68,8 @@ func TestResolveDeploymentAccessSettings(t *testing.T) {
 			Fallback *binding `json:"fallback"`
 		} `json:"search"`
 	}
-	if err := json.Unmarshal(p.Web, &web); err != nil || web.Search.binding != (binding{"tavily", "search-key"}) || web.Search.Max != 4 ||
-		web.Search.Fallback == nil || *web.Search.Fallback != (binding{"exa", "spare-key"}) {
+	if err := json.Unmarshal(p.Web, &web); err != nil || web.Search.binding != (binding{"tavily", "search-tavily"}) || web.Search.Max != 4 ||
+		web.Search.Fallback == nil || *web.Search.Fallback != (binding{"exa", "search-exa"}) {
 		t.Errorf("web %s, %v", p.Web, err)
 	}
 	c := p.Connections()
