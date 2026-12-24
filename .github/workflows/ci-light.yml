@@ -84,6 +84,12 @@ jobs:
     # Cold caches and broad API/state changes need room for every selected
     # package; per-package limits remain.
     timeout-minutes: 60
+    env:
+      # `unused` runs single-threaded and takes 54-85% of these packages'
+      # lint time; it reported one finding in the 74 pull request lint
+      # failures sampled on 2026-12-24. The nightly lint shards run it
+      # (ADR-20261029121500, amendment 3).
+      LINT_WITHOUT_UNUSED: "./pkg/state ./pkg/api ./cmd/gregale"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -211,7 +217,9 @@ jobs:
           fi
           for pkg in "${pkgs[@]}"; do
             echo "Checking $pkg"
-            golangci-lint run --timeout=20m "$pkg" || failed+=("$pkg")
+            args=()
+            if [[ " $LINT_WITHOUT_UNUSED " == *" $pkg "* ]]; then args=(--disable unused); fi
+            golangci-lint run --timeout=20m "${args[@]}" "$pkg" || failed+=("$pkg")
           done
           if (( ${#failed[@]} )); then
             echo "::error::lint failed for: ${failed[*]}"
@@ -284,7 +292,10 @@ jobs:
           for shard in 1 2 3; do
             for pkg in $(python3 scripts/ci/affected_packages.py pinned --shard "$shard" --shards 3 < /dev/null); do
               echo "Warming $pkg"
-              golangci-lint run --timeout=20m "$pkg" >/dev/null \
+              # The cached results are per linter set: match the step above.
+              args=()
+              if [[ " $LINT_WITHOUT_UNUSED " == *" $pkg "* ]]; then args=(--disable unused); fi
+              golangci-lint run --timeout=20m "${args[@]}" "$pkg" >/dev/null \
                 || echo "::warning::golangci-lint reports findings in $pkg on main; the mega tier's lint shards fail on them"
             done
           done
