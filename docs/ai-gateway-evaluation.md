@@ -135,10 +135,11 @@ await send('/outcome', 'PUT', {                           // report, once you kn
   complete. Save `event_id` (a UUID) with the result, so that a retry sends the
   same one.
 - A `GET` on the task returns its receipt: status, calls and AI cost.
-- Keep your normal code path as the fallback. A canary answers `409` after a
-  redeploy, a new live prompt version or a changed route, and `404` when it
-  does not exist. Do not resend a call whose result you did not see: it may
-  already have been paid for.
+- Keep your normal code path as the fallback, and use it on both `404` and
+  `409`. After a redeploy, the new instances get `404`: a canary belongs to the
+  deployment it was launched for, so launch a new one. A new live prompt version
+  or a changed route answers `409`. Do not resend a call whose result you did
+  not see: it may already have been paid for.
 
 ### Read the review and decide
 

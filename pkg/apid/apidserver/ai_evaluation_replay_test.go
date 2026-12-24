@@ -18,9 +18,13 @@ import (
 type writeCounter struct {
 	outboundai.RolloutStore
 	launches, decisions int
+	refuse              error
 }
 
 func (c *writeCounter) Launch(_ context.Context, _, _ string, config aitasks.RolloutConfig) (aitasks.Rollout, error) {
+	if c.refuse != nil {
+		return aitasks.Rollout{}, c.refuse
+	}
 	c.launches++
 	return aitasks.Rollout{ID: uuid.NewString(), Config: config}, nil
 }
@@ -41,11 +45,12 @@ func TestAITaskCanaryWritesReplay(t *testing.T) {
 	}
 	store := &writeCounter{}
 	(*e.S()).SetAIRolloutsForTest(store)
+	launch := map[string]any{"task_type": "support", "success_rule": "resolved", "control_route": uuid.NewString(), "candidate_route": uuid.NewString(),
+		"deployment_id": uuid.NewString(), "prompt_id": uuid.NewString(), "prompt_version": 1, "enrollment_minutes": 60,
+		"min_completion_percent": 80, "min_quality_percent": 80, "max_p95_ms": 10000, "deadline_minutes": 60}
 	base := "/v1/apps/" + app.Slug + "/ai-rollouts"
 	for path, body := range map[string]any{
-		base: map[string]any{"task_type": "support", "success_rule": "resolved", "control_route": uuid.NewString(), "candidate_route": uuid.NewString(),
-			"deployment_id": uuid.NewString(), "prompt_id": uuid.NewString(), "prompt_version": 1, "enrollment_minutes": 60,
-			"min_completion_percent": 80, "min_quality_percent": 80, "max_p95_ms": 10000, "deadline_minutes": 60},
+		base: launch,
 		base + "/" + uuid.NewString() + "/decision": map[string]any{"action": "promote", "revision": 7},
 	} {
 		key := map[string]string{"Idempotency-Key": uuid.NewString()}
@@ -57,5 +62,16 @@ func TestAITaskCanaryWritesReplay(t *testing.T) {
 	}
 	if store.launches != 1 || store.decisions != 1 {
 		t.Errorf("%d launches and %d decisions ran, want one each", store.launches, store.decisions)
+	}
+
+	// A refusal is not replayed: once its cause is gone the same key launches.
+	key := map[string]string{"Idempotency-Key": uuid.NewString()}
+	store.refuse = &aitasks.Refusal{Reason: "The app is parked. Wake it first."}
+	if w := e.Do(t, http.MethodPost, base, launch, key); w.Code != http.StatusConflict {
+		t.Fatalf("refused launch = %d %s", w.Code, w.Body)
+	}
+	store.refuse = nil
+	if w := e.Do(t, http.MethodPost, base, launch, key); w.Code != http.StatusCreated || store.launches != 2 {
+		t.Errorf("retry after the cause cleared = %d %s", w.Code, w.Body)
 	}
 }

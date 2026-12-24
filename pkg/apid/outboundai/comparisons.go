@@ -104,6 +104,8 @@ func (s *Service) compare(w http.ResponseWriter, r *http.Request, acct state.Acc
 		fail = comparisonCaptures(r.Context(), store, acct.ID, id, base, &job)
 	}
 	if fail != nil {
+		// A refused run started nothing, and its reason can clear.
+		httpkit.SkipIdempotentReplay(w)
 		fail(w)
 		return
 	}
@@ -118,6 +120,7 @@ func (s *Service) compare(w http.ResponseWriter, r *http.Request, acct state.Acc
 		return
 	}
 	if fail = s.priceComparison(r.Context(), acct.ID, &job); fail != nil {
+		httpkit.SkipIdempotentReplay(w)
 		fail(w)
 		return
 	}
@@ -289,10 +292,12 @@ func quoteComparison(account, id string, job *api.AIComparisonJob) comparisonFai
 func (s *Service) queueQuotedComparison(w http.ResponseWriter, ctx context.Context, store state.AIComparisonStore, account, id string, req api.AIComparisonRequest, job api.AIComparisonJob) {
 	plan := &job.Plan
 	if req.Quote != plan.Quote {
+		httpkit.SkipIdempotentReplay(w)
 		problem(w, http.StatusConflict, api.CodeConflict, "The comparison changed. Review a new estimate.")
 		return
 	}
 	if plan.Baseline.Estimate+plan.Candidate.Estimate+plan.Judge.Estimate > req.Budget {
+		httpkit.SkipIdempotentReplay(w)
 		comparisonBad("The estimate exceeds the test budget.")(w)
 		return
 	}

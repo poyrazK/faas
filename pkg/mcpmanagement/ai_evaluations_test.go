@@ -171,6 +171,12 @@ func TestAIComparisonNamesTheMissingScope(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// The routes read are the person's own; they say nothing about an
+	// organization's app.
+	m.opts.Org = "acme"
+	if _, err := m.planAITaskCanary(t.Context(), planAITaskCanaryArgs{App: "alpha", Op: "launch", Launch: launch, Reason: "x"}); err != nil {
+		t.Errorf("an organization's launch was judged by the person's account: %v", err)
+	}
 }
 
 func TestAITaskCanaryPlans(t *testing.T) {

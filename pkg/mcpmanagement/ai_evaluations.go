@@ -276,7 +276,9 @@ func (m *management) planAITaskCanary(ctx context.Context, a planAITaskCanaryArg
 	var effect string
 	if a.Op == "launch" {
 		review, effect, err = change.launch(a)
-		if err == nil && change.Launch.Comparison != "" {
+		// The check reads the key's own account; an organization's app is
+		// launched under the organization, which only the API can judge.
+		if err == nil && change.Launch.Comparison != "" && m.opts.Org == "" {
 			err = m.aiContentAccess(ctx)
 		}
 	} else {

@@ -40,7 +40,8 @@ account.
    which the OAuth consent does not offer; the tools say so. The account-wide
    tools refuse connections limited to some apps or made for an organization.
    Runs, launches and decisions honor `Idempotency-Key`, so retrying a plan
-   replays its first result. Estimates are not stored for replay.
+   replays its first result. Estimates and refusals are not stored for
+   replay: a refusal started nothing, and its cause can clear.
 6. **CLI**: a canary launch can cite CI evidence (`--ci-run`, `--ci-suite`,
    `--ci-version`, `--ci-file` or `--ci-digest`).
 
