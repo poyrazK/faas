@@ -33,19 +33,28 @@ func (s *Service) customerMCPOn() bool { return s.CustomerMCPEnabled != nil && s
 // session. It answers like a missing route unless the release gate is on
 // and the product's current catalog turns the server on.
 func (s *Service) CustomerMCP(w http.ResponseWriter, r *http.Request, _ state.Account) {
-	realm, err := s.customerRealm(r)
-	if err != nil || !s.customerMCPServed(realm) {
-		writeUnreleased(w)
+	realm, ok := s.customerMCPRealm(w, r)
+	if !ok {
 		return
 	}
 	id, _ := authmw.ProductCustomerFromContext(r.Context())
-	call := &customerMCPCall{s: s, r: r, slug: r.PathValue("slug"), id: id}
+	call := &customerMCPCall{s: s, r: r, slug: r.PathValue("slug"), id: id, realm: realm}
 	if caller, ok := r.Context().Value(mcpOAuthCallerKey{}).(mcpOAuthCaller); ok {
 		call.oauth = &caller
 	}
+	// The tools follow the plan as it is now. When that cannot be read the
+	// request fails with the read's own answer: a list without the start
+	// tools would look like a plan with no features.
+	srv, status, body := call.server()
+	if status != http.StatusOK {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+		return
+	}
 	// apid listens on loopback behind the edge, so the SDK's localhost Host
 	// check does not apply; the caller is authenticated before this runs.
-	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return call.server() },
+	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true}).ServeHTTP(w, r)
 }
 
@@ -56,6 +65,7 @@ type customerMCPCall struct {
 	id   authmw.ProductCustomerIdentity
 	// oauth is the member an OAuth token signed in; nil for a key or session.
 	oauth *mcpOAuthCaller
+	realm customerRealm
 }
 
 // mcpRecorder collects a customer route's answer.
@@ -169,7 +179,9 @@ var mcpNoInputSchema = map[string]any{"type": "object", "additionalProperties": 
 // server builds the caller's tools from their permissions and their
 // workspace's plan as it is now: a start tool for each feature they may
 // start, and the tools to follow a run.
-func (c *customerMCPCall) server() *mcp.Server {
+// server builds the caller's tools. A status other than 200 is the answer
+// of the plan read that failed, with its body.
+func (c *customerMCPCall) server() (*mcp.Server, int, []byte) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "product-" + c.slug, Version: "1"}, nil)
 	permissions := c.id.Access.Permissions
 	srv.AddTool(&mcp.Tool{Name: "get_product", InputSchema: mcpNoInputSchema,
@@ -192,19 +204,19 @@ func (c *customerMCPCall) server() *mcp.Server {
 			})
 	}
 	if !permissions.RunWork {
-		return srv
+		return srv, http.StatusOK, nil
 	}
 	srv.AddTool(&mcp.Tool{Name: "cancel_run", InputSchema: mcpRunIDSchema,
 		Description: "Ask to cancel a run that has not finished. A run that already succeeded stays charged."},
 		c.runTool(http.MethodPost, "/cancel"))
-	view, status, _ := c.portal(c.r.Context())
+	view, status, body := c.portal(c.r.Context())
 	if status != http.StatusOK {
-		return srv
+		return nil, status, body
 	}
 	for _, tool := range productcontrol.MCPFeatureTools(view, c.id.KeyFeatures, time.Now()) {
 		srv.AddTool(&mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, c.startTool(tool.Feature))
 	}
-	return srv
+	return srv, http.StatusOK, nil
 }
 
 func (c *customerMCPCall) runTool(method, suffix string) mcp.ToolHandler {
@@ -224,15 +236,18 @@ func (c *customerMCPCall) runTool(method, suffix string) mcp.ToolHandler {
 // current quote itself; when the terms change between its read and its
 // start it prices the run again, once.
 // startedRun is the run a caller's idempotency key already started for a
-// feature, or "": the customer API's own lookup, which never starts work.
+// feature in its workspace, or "". It is the read the start route itself
+// makes first for a repeated key, and never starts work. The caller holds
+// work:run, which the start tool needs; the customer API's lookup route
+// would also ask for work:read, which a retry of one's own start does not
+// need.
 func (c *customerMCPCall) startedRun(ctx context.Context, feature, key string, retry bool) string {
-	if !retry {
+	if !retry || c.id.TenantID == "" {
 		return ""
 	}
-	lookup, _ := json.Marshal(map[string]string{"feature": feature, "idempotency_key": key})
-	status, body := c.do(ctx, http.MethodPost, "/submissions/lookup", lookup, "")
-	var found api.OperationSubmissionLookupResponse
-	if status != http.StatusOK || json.Unmarshal(body, &found) != nil || found.Receipt == nil {
+	found, err := c.realm.store.LookupProductSubmission(ctx, state.ProductFeatureRequest{AccountID: c.realm.account.ID, AppID: c.realm.app.ID,
+		TenantID: c.id.TenantID, Feature: feature, IdempotencyKey: key})
+	if err != nil || found.Receipt == nil {
 		return ""
 	}
 	return found.Receipt.ID

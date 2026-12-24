@@ -40,6 +40,15 @@ func TestValidateMCPPolicy(t *testing.T) {
 			t.Errorf("mcp.path %q: %v; want valid %v", path, err, valid)
 		}
 	}
+	// The server signs customers in with the catalog's Auth app.
+	spec := mcpView().Catalog.Spec
+	if _, err := Compile(spec); err == nil || !strings.Contains(err.Error(), "auth_app") {
+		t.Errorf("mcp without auth_app compiled: %v", err)
+	}
+	spec.AuthApp = "product-auth"
+	if _, err := Compile(spec); err != nil && strings.Contains(err.Error(), "auth_app") {
+		t.Errorf("mcp with auth_app: %v", err)
+	}
 	if ValidateMCPPolicy(nil) != nil || MCPPath(nil) != "/mcp" || MCPPath(&api.ProductMCPPolicy{}) != "/mcp" || MCPPath(&api.ProductMCPPolicy{Path: "/agents/mcp"}) != "/agents/mcp" {
 		t.Error("an unset path is /mcp")
 	}

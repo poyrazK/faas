@@ -160,7 +160,7 @@ member starts belong to no key.
 
 ### Let your customers' AI agents use the product (MCP)
 
-Add `"mcp": {}` to the catalog and publish it. The product then serves an MCP
+Add `"mcp": {}` to the catalog (it needs `auth_app`) and publish it. The product then serves an MCP
 server on the product app's own address, in front of your app:
 
 ```text

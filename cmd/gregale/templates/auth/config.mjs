@@ -361,7 +361,7 @@ export function runtimeConfig(env, { log = console.error } = {}) {
     // Imported users' first sign-in may be checked against the provider
     // they came from, until a cutoff (legacy.mjs).
     legacy: legacyConfig(env),
-    oauth: env.AUTH_OAUTH_SERVER === '1', oauthOrgResources: oauthOrgResources(env), selfDeletion: env.AUTH_SELF_DELETION === '1', orgClaims: env.AUTH_ORG_CLAIMS === '1', sessions: sessions.policy, anonymousRetentionDays: anonymousRetention === '' ? null : Number(anonymousRetention), productControlTeamEnabled: env.AUTH_PRODUCT_CONTROL_TEAM_ENABLED === '1', productControlEmailEnabled: env.AUTH_PRODUCT_CONTROL_EMAIL_ENABLED === '1', security: securityConfig(env) }
+    oauth: env.AUTH_OAUTH_SERVER === '1', oauthOrgResources: oauthOrgResources(env, { log }), selfDeletion: env.AUTH_SELF_DELETION === '1', orgClaims: env.AUTH_ORG_CLAIMS === '1', sessions: sessions.policy, anonymousRetentionDays: anonymousRetention === '' ? null : Number(anonymousRetention), productControlTeamEnabled: env.AUTH_PRODUCT_CONTROL_TEAM_ENABLED === '1', productControlEmailEnabled: env.AUTH_PRODUCT_CONTROL_EMAIL_ENABLED === '1', security: securityConfig(env) }
   return { ...config, settings: publicSettings(config) }
 }
 
@@ -495,17 +495,18 @@ export function samlEnv(env) {
 // oauthOrgResources reads AUTH_OAUTH_ORG_RESOURCES: the resources (RFC 8707
 // URLs, such as a product's customer MCP address) whose client tokens may
 // list their user's organizations.
-export function oauthOrgResources(env) {
-  const resources = (env.AUTH_OAUTH_ORG_RESOURCES ?? '').split(',').filter(Boolean)
-  if (resources.length > limits.oauthOrgResources) throw new Error('Too many AUTH_OAUTH_ORG_RESOURCES')
+export function oauthOrgResources(env, { log = console.error } = {}) {
   // Each is kept in its normal form (lower-case host, no default port), the
-  // form a client names: a differently written one must not stop the app.
-  return resources.map(value => {
-    let url
-    try { url = new URL(value) } catch { throw new Error('Invalid AUTH_OAUTH_ORG_RESOURCES') }
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || value.includes('?') || value.includes('#')) throw new Error('AUTH_OAUTH_ORG_RESOURCES must hold HTTPS URLs without credentials, a query or a fragment')
-    return url.href
-  })
+  // form a client names. One that cannot be used is left out and logged: a
+  // mistyped address must not stop the app, only its own sign-ins.
+  const resources = []
+  for (const value of (env.AUTH_OAUTH_ORG_RESOURCES ?? '').split(',').filter(Boolean)) {
+    let url = null
+    try { url = new URL(value) } catch {}
+    if (resources.length < limits.oauthOrgResources && url && url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && !value.includes('?') && !value.includes('#')) resources.push(url.href)
+    else log(JSON.stringify({ level: 'error', event: 'oauth_org_resource_ignored', reason: url ? 'not_allowed' : 'invalid_url' }))
+  }
+  return resources
 }
 
 // oauthEnv turns on GoTrue's OAuth 2.1 authorization server. Open (dynamic)

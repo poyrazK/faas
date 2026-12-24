@@ -217,7 +217,7 @@ SELECT a.slug::text AS slug, coalesce(nullif(r.spec->'mcp'->>'path',''),'/mcp'):
 FROM apps a
 JOIN product_control_heads h ON h.app_id=a.id
 JOIN product_control_revisions r ON r.app_id=h.app_id AND r.revision=h.revision
-WHERE a.status<>'deleted' AND jsonb_typeof(r.spec->'mcp')='object'
+WHERE a.status<>'deleted' AND jsonb_typeof(r.spec->'mcp')='object' AND coalesce(r.spec->>'auth_app','')<>''
  AND (a.slug=nullif(sqlc.arg(slug)::text,'')
   OR a.id=(SELECT d.app_id FROM custom_domains d WHERE nullif(sqlc.arg(host)::text,'') IS NOT NULL
    AND d.domain::text=lower(sqlc.arg(host)::text) AND d.verified_at IS NOT NULL AND d.environment_id IS NULL LIMIT 1))

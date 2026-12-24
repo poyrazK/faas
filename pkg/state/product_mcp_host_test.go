@@ -46,6 +46,9 @@ func productMCPRouteContract(t *testing.T, s productMCPHostTestStore, verify fun
 		t.Fatalf("a catalog without mcp: %v", err)
 	}
 	f.spec.MCP = &api.ProductMCPPolicy{}
+	if f.spec.AuthApp == "" {
+		f.spec.AuthApp = "product-auth"
+	}
 	if _, err := s.PutProductCatalog(ctx, f.scope.AccountID, f.scope.AppID, f.spec); err != nil {
 		t.Fatal(err)
 	}

@@ -36,6 +36,23 @@ func (s *Service) customerMCPServed(realm customerRealm) bool {
 	return s.customerMCPOn() && productcontrol.UsesCustomerMCP(realm.catalog.Spec) && s.Dispatch != nil
 }
 
+// customerMCPRealm resolves the product an MCP request names. A product
+// that serves no MCP server answers as a missing route; a failure to find
+// that out answers as a failure, so a client retries instead of taking the
+// server for gone.
+func (s *Service) customerMCPRealm(w http.ResponseWriter, r *http.Request) (customerRealm, bool) {
+	realm, err := s.customerRealm(r)
+	switch {
+	case errors.Is(err, state.ErrNotFound), errors.Is(err, state.ErrProductAccess), err == nil && !s.customerMCPServed(realm):
+		writeUnreleased(w)
+	case err != nil:
+		customerError(w, err)
+	default:
+		return realm, true
+	}
+	return realm, false
+}
+
 // customerMCPAddress is the server's OAuth resource, the address an agent
 // connects to, and where its resource metadata is served. The host is the
 // one the request came to; the path on a product app's domain is the
@@ -80,9 +97,7 @@ func mcpCORS(w http.ResponseWriter) {
 // CustomerMCPPreflight answers a browser's preflight for the server and
 // its resource metadata.
 func (s *Service) CustomerMCPPreflight(w http.ResponseWriter, r *http.Request) {
-	realm, err := s.customerRealm(r)
-	if err != nil || !s.customerMCPServed(realm) {
-		writeUnreleased(w)
+	if _, ok := s.customerMCPRealm(w, r); !ok {
 		return
 	}
 	mcpCORS(w)
@@ -95,9 +110,8 @@ func (s *Service) CustomerMCPPreflight(w http.ResponseWriter, r *http.Request) {
 // CustomerMCPResourceMetadata tells an MCP client which authorization
 // server signs members in (RFC 9728): the product's Application Auth app.
 func (s *Service) CustomerMCPResourceMetadata(w http.ResponseWriter, r *http.Request) {
-	realm, err := s.customerRealm(r)
-	if err != nil || !s.customerMCPServed(realm) {
-		writeUnreleased(w)
+	realm, ok := s.customerMCPRealm(w, r)
+	if !ok {
 		return
 	}
 	resource, _ := customerMCPAddress(r, realm)
@@ -127,9 +141,8 @@ func customerMCPChallenge(w http.ResponseWriter, r *http.Request, realm customer
 func (s *Service) CustomerMCPAccess(next httpkit.AccountHandler) http.HandlerFunc {
 	keyOrSession := s.CustomerOrKey("", next)
 	return func(w http.ResponseWriter, r *http.Request) {
-		realm, err := s.customerRealm(r)
-		if err != nil || !s.customerMCPServed(realm) {
-			writeUnreleased(w)
+		realm, ok := s.customerMCPRealm(w, r)
+		if !ok {
 			return
 		}
 		mcpCORS(w)

@@ -81,9 +81,14 @@ test('reads the resources whose client tokens may list organizations', () => {
   assert.deepEqual(oauthOrgResources({}), [])
   assert.deepEqual(oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: 'https://shop.example.com/mcp,https://api.example.com/v1/x/mcp' }), ['https://shop.example.com/mcp', 'https://api.example.com/v1/x/mcp'])
   assert.deepEqual(oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: 'https://Shop.example.com:443/mcp,https://shop.example.com' }), ['https://shop.example.com/mcp', 'https://shop.example.com/'])
-  for (const value of ['http://shop.example.com/mcp', 'https://shop.example.com/mcp?a=1', 'https://shop.example.com/mcp#a', 'https://u:p@shop.example.com/mcp', 'mcp', Array(limits.oauthOrgResources + 1).fill('https://shop.example.com/mcp').join(',')]) {
-    assert.throws(() => oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: value }), /AUTH_OAUTH_ORG_RESOURCES/, value)
+  // An address that cannot be used is left out and logged; the app starts.
+  const logged = []
+  for (const value of ['http://shop.example.com/mcp', 'https://shop.example.com/mcp?a=1', 'https://shop.example.com/mcp#a', 'https://u:p@shop.example.com/mcp', 'mcp', 'https://shop.example.com:99999/mcp', 'https://1.2.3.999/mcp']) {
+    assert.deepEqual(oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: `${value},https://ok.example.com/mcp` }, { log: line => logged.push(line) }), ['https://ok.example.com/mcp'], value)
   }
+  assert.equal(logged.length, 7)
+  assert.ok(logged.every(line => !line.includes('shop')), 'the address is not logged')
+  assert.equal(oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: Array(limits.oauthOrgResources + 2).fill('https://shop.example.com/mcp').join(',') }, { log() {} }).length, limits.oauthOrgResources)
 })
 
 // fakePool answers the hook's three statements.

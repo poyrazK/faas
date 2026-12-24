@@ -41,7 +41,7 @@ func (m *MemStore) ProductMCPRoute(_ context.Context, slug, host string) (Produc
 			owned = owned || host != "" && domain.AppID == app.ID && domain.EnvironmentID == "" && !domain.VerifiedAt.IsZero() && strings.EqualFold(domain.Domain, host)
 		}
 		catalog, ok := d.revisions[app.ID+"/"+d.heads[app.ID]]
-		if !owned || !ok || app.Status == AppDeleted || !productcontrol.UsesCustomerMCP(catalog.Spec) {
+		if !owned || !ok || app.Status == AppDeleted || !productcontrol.UsesCustomerMCP(catalog.Spec) || catalog.Spec.AuthApp == "" {
 			continue
 		}
 		return ProductMCPRoute{Slug: app.Slug, Path: productcontrol.MCPPath(catalog.Spec.MCP)}, nil

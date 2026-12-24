@@ -720,6 +720,10 @@ func RedirectURL(value string) bool {
 	return false
 }
 
+// oauthResourceHost is a lower-case DNS name whose last label is not a
+// number (so no IP address, which URL parsers read in several forms).
+var oauthResourceHost = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
 // OAuthResource reports whether value is a resource for
 // AUTH_OAUTH_ORG_RESOURCES: an HTTPS URL written the way a client sends it
 // and the Auth app compares it (config.mjs), so with a lower-case ASCII
@@ -729,13 +733,18 @@ func OAuthResource(value string) bool {
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(value, ",?#% \\") || u.String() != value {
 		return false
 	}
-	for _, c := range u.Host {
-		if c > unicode.MaxASCII || c >= 'A' && c <= 'Z' {
+	// A DNS name, and a port a URL can carry: what the Auth app's own URL
+	// parser accepts, which is stricter than url.Parse.
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || n == 443 || strconv.Itoa(n) != port {
 			return false
 		}
 	}
+	if !oauthResourceHost.MatchString(u.Hostname()) {
+		return false
+	}
 	clean := path.Clean(u.Path)
-	return u.Path != "" && (clean == u.Path || clean+"/" == u.Path) && u.Port() != "443" && !strings.HasSuffix(u.Hostname(), ".")
+	return u.Path != "" && (clean == u.Path || clean+"/" == u.Path)
 }
 
 // signupDomains validates a list of sign-up domains and joins it; empty
