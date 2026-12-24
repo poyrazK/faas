@@ -51,12 +51,31 @@ func (j *sandboxJobsJourney) setDefinition(t *testing.T, name string, command ..
 	if res.exit != 0 {
 		t.Fatalf("save definition %s: %s", name, res.problem())
 	}
-	t.Cleanup(func() { j.tg.run(t, time.Minute, "sandbox", "job", "definition", "delete", name) })
+	t.Cleanup(func() { j.deleteDefinition(t, name) })
+}
+
+// deleteDefinition waits for the definition's last job: one an unfinished job
+// uses cannot be deleted. What it leaves behind, a later run sweeps.
+func (j *sandboxJobsJourney) deleteDefinition(t *testing.T, name string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		res := j.tg.run(t, time.Minute, "sandbox", "job", "definition", "delete", name, "--json")
+		code := jobProblemCode(res)
+		if res.exit == 0 || code == "sandbox_job_definition_not_found" {
+			return
+		}
+		if code != "sandbox_job_definition_in_use" || time.Now().After(deadline) {
+			t.Logf("warning: cleanup could not delete definition %s: %s", name, res.problem())
+			return
+		}
+		time.Sleep(5 * time.Second)
+	}
 }
 
 // TestSandboxJobPullRequests runs saved sandbox jobs on a real pull request
 // (ADR-20261223224611) and reads the GitHub Checks they leave: one that
-// passes, one that fails, and a second push that gets a Check of its own. It
+// passes, one that fails, and a second push that gets Checks of its own. It
 // needs the fixture repository and skips where the feature is switched off.
 func TestSandboxJobPullRequests(t *testing.T) {
 	tg := needs(t, tierFull, true)
@@ -78,7 +97,11 @@ func TestSandboxJobPullRequests(t *testing.T) {
 		if res.exit != 0 {
 			t.Fatalf("set the trigger of %s: %s", name, res.problem())
 		}
-		t.Cleanup(func() { tg.run(t, time.Minute, "sandbox", "job", "trigger", "delete", name) })
+		t.Cleanup(func() {
+			if res := tg.run(t, time.Minute, "sandbox", "job", "trigger", "delete", name, "--json"); res.exit != 0 {
+				t.Logf("warning: cleanup could not delete the trigger of %s: %s", name, res.problem())
+			}
+		})
 	}
 
 	branch := "e2ej-job-" + tg.runID
@@ -106,4 +129,5 @@ func TestSandboxJobPullRequests(t *testing.T) {
 	expect(first, fail, "failure")
 	second := ghPutFile(t, repo, branch, "version.txt", "pr-job-2\n", "e2e journeys sandbox jobs again "+tg.runID)
 	expect(second, pass, "success")
+	expect(second, fail, "failure")
 }

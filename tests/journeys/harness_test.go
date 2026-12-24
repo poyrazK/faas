@@ -1272,6 +1272,7 @@ func (tg *target) sweep(hours string) error {
 		}
 	}
 	tg.sweepDatabases(cutoff)
+	tg.sweepJobDefinitions(cutoff)
 	return nil
 }
 
@@ -1314,6 +1315,37 @@ func (tg *target) sweepDatabases(cutoff time.Time) {
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "journeys: swept stale database %s\n", name)
+	}
+}
+
+// sweepJobDefinitions deletes saved sandbox jobs of earlier runs. The trigger
+// goes first: a definition keeps it, and until then every pull request in the
+// fixture repository runs the job. A CLI or plan without the commands has none.
+func (tg *target) sweepJobDefinitions(cutoff time.Time) {
+	docs, err := tg.cliJSON("sandbox", "job", "definition", "list")
+	if err != nil || len(docs) == 0 {
+		return
+	}
+	items, _ := docs[0]["items"].([]any)
+	var saved []map[string]any
+	for _, item := range items {
+		if def, ok := item.(map[string]any); ok {
+			saved = append(saved, map[string]any{"slug": str(def, "name")})
+		}
+	}
+	for _, name := range staleSlugs(saved, cutoff, tg.runID) {
+		for _, kind := range []string{"trigger", "definition"} {
+			rm := exec.Command(tg.cli, "--non-interactive", "sandbox", "job", kind, "delete", name)
+			rm.Env = tg.cliEnv(tg.token)
+			rm.Dir = tg.home
+			// Most definitions have no trigger, so only the second delete
+			// reports a failure.
+			if out, err := rm.CombinedOutput(); err != nil && kind == "definition" {
+				fmt.Fprintf(os.Stderr, "journeys: sweep sandbox job %s: %v: %s\n", name, err, tg.redact(tail(string(out), 300)))
+			} else if err == nil {
+				fmt.Fprintf(os.Stderr, "journeys: swept stale sandbox job %s %s\n", kind, name)
+			}
+		}
 	}
 }
 

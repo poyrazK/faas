@@ -592,7 +592,7 @@ to pass.
 `TestSandboxJobPullRequests` (full tier, ADR-20261223224611) opens a pull
 request in the fixture repository with two saved definitions triggered on it
 and reads their GitHub Checks: one ends `success`, one `failure`, and a second
-push gets its own `success`. It skips while the feature is switched off
+push gets its own two Checks. It skips while the feature is switched off
 (`FAAS_SANDBOX_JOB_PULL_REQUESTS`), so it is not a GA row yet.
 
 `TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
