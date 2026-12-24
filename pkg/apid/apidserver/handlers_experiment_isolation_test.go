@@ -102,6 +102,7 @@ func TestFlagExperimentLayersAndHoldout(t *testing.T) {
 // settings are validated against the metric kind.
 func TestFlagExperimentDesignValidation(t *testing.T) {
 	f := newFlagExperimentTestEnv(t)
+	(*f.e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.Definition{})
 	base := api.FlagExperimentCreateRequest{Key: "k", Flag: "checkout", RuleID: "weighted", Control: "legacy", MetricEvent: "order_completed"}
 	with := func(mut func(*api.FlagExperimentCreateRequest)) api.FlagExperimentCreateRequest {
 		r := base
