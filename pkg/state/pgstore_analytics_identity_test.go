@@ -394,7 +394,7 @@ func TestPg_AnalyticsAnonymousVisitors(t *testing.T) {
 	}
 
 	claim := "00000000-0000-4000-8000-000000000001"
-	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, state.AnalyticsArchivedDay{AccountID: f.acct, EnvironmentID: f.env, Day: day, ObjectKey: "k"}, claim, now, now.Add(-h)); err != nil || !ok {
+	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, state.AnalyticsArchivedDay{AccountID: f.acct, EnvironmentID: f.env, Day: day, ObjectKey: "faas-analytics/" + f.env + "/" + day.Format(time.DateOnly)}, claim, now, now.Add(-h)); err != nil || !ok {
 		t.Fatalf("claim = %v, %v", ok, err)
 	}
 	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, state.AnalyticsArchiveCompletion{EnvironmentID: f.env, Day: day, ClaimID: claim, Parts: 1, Events: 2, Bytes: 1, At: now}); err != nil || !ok {
