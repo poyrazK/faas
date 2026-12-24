@@ -12,7 +12,8 @@ import { NotFoundError, UnsupportedError } from './errors.js';
 import { sseEvents } from './filesystem.js';
 import { SYNC_MAX_ENTRIES, syncWorkspace, type SyncOpts, type SyncResult, type SyncState } from './sync.js';
 import { HashFile, defaultStateDir } from './synckeep.js';
-import { Matcher, rootIgnore, scan, version, workspaceRel } from './wsync.js';
+import { treeOf } from './syncdirs.js';
+import { Matcher, newIndex, rootIgnore, scan, workspaceRel } from './wsync.js';
 
 /** How long a burst of changes gets to settle. */
 const SETTLE_MS = 300;
@@ -114,8 +115,9 @@ export async function watchWorkspace(from: Connection, localDir: string, opts: S
     try {
       const matcher = new Matcher(await rootIgnore(local));
       state.hashes.begin();
-      const { entries } = await scan(local, matcher, { maxEntries: SYNC_MAX_ENTRIES, cache: state.hashes });
-      return entries.length !== state.tree.size || entries.some((e) => version(state.tree.get(e.path)) !== version(e));
+      const { entries, dirs } = await scan(local, matcher, { maxEntries: SYNC_MAX_ENTRIES, cache: state.hashes });
+      const now = treeOf(newIndex(entries), dirs);
+      return now.size !== state.tree.size || [...now].some(([p, v]) => state.tree.get(p) !== v);
     } catch {
       return true; // let the sync report it
     } finally {

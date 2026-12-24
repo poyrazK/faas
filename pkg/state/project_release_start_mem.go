@@ -43,17 +43,38 @@ func (m *MemStore) projectReleaseStartLocked(accountID, projectID string) (Proje
 			if v.AppID != appID {
 				continue
 			}
-			row.secretCount++
+			managed := ""
+			switch {
+			case v.ManagedPostgresBindingID != "":
+				managed = "postgres"
+				row.postgresCount++
+			case v.ManagedObjectStorageCredentialID != "":
+				managed = "object_storage"
+			default:
+				row.secretCount++
+			}
 			if scope, production := releaseStartScope(v.Scope); production {
 				row.secrets = append(row.secrets, releaseStartValue{Scope: scope, Key: v.Key,
-					Digest:  cmp.Or(v.ValueHash, releaseStartDigest(v.Ciphertext)),
-					Managed: v.ManagedPostgresBindingID != "" || v.ManagedObjectStorageCredentialID != ""})
+					Digest: cmp.Or(v.ValueHash, releaseStartDigest(v.Ciphertext)), Managed: managed})
+				if managed == "postgres" {
+					row.postgres = append(row.postgres, memReleaseStartBinding(scope, v))
+				}
 			}
 		}
 		row.connections = m.releaseStartConnectionsLocked(appID)
 		rows = append(rows, row)
 	}
 	return buildProjectReleaseStart(m.activeProjectReleaseSets[releaseKey(projectID, "production")], rows)
+}
+
+// memReleaseStartBinding reads a binding from the secret it delivers:
+// MemStore holds no bindings, so its database is not known here.
+func memReleaseStartBinding(scope string, v AppSecret) releaseStartBinding {
+	b := releaseStartBinding{ID: v.ManagedPostgresBindingID, Scope: scope, Key: v.Key, Database: v.ManagedPostgresDatabaseID, Access: v.ManagedPostgresAccess}
+	if b.Access == "data_api" || b.Access == "auth" {
+		b.Blocked = ReleaseStartBindingAccess
+	}
+	return b
 }
 
 func (m *MemStore) releaseStartConnectionsLocked(appID string) []string {

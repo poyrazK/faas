@@ -22,6 +22,7 @@ from .connection import LIVE, PLACED, Connection
 from .errors import NotFoundException, UnsupportedException
 from .filesystem import _response_socket, _sse_events
 from .sync import SYNC_MAX_ENTRIES, SyncResult, SyncState, sync_workspace
+from .syncdirs import tree_of
 from .synckeep import HashFile, default_state_dir
 
 #: How long a burst of changes gets to settle.
@@ -99,11 +100,11 @@ class SyncWatch:
         try:
             matcher = wsync.Matcher(wsync.root_ignore(self._local))
             self._state.hashes.begin()
-            entries, _ = wsync.scan(self._local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=self._state.hashes)
+            dirs: wsync.Dirs = {}
+            entries, _ = wsync.scan(self._local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=self._state.hashes, dirs=dirs)
         except (OSError, ValueError):
             return True  # let the sync report it
-        tree = self._state.tree
-        return len(entries) != len(tree) or any(wsync.version(tree.get(e.path)) != wsync.version(e) for e in entries)
+        return tree_of(wsync.new_index(entries), dirs) != self._state.tree
 
     def _run(self) -> None:
         try:

@@ -440,8 +440,11 @@ func (s *PostgresStore) ReleaseBinding(ctx context.Context, bindingID, leaseToke
 		return err
 	}
 	command, err := s.catalog.Exec(ctx,
-		`UPDATE managed_postgres_bindings SET state = $1, last_error_code = NULLIF($2, ''),
-			lease_token = NULL, lease_until = NULL, retry_at = $3, updated_at = $4
+		// A failed release start may have marked the binding for deletion while
+		// this lease was held; that stands and is due now.
+		`UPDATE managed_postgres_bindings SET state = CASE WHEN state = 'deleting' THEN state ELSE $1 END,
+			last_error_code = NULLIF($2, ''), lease_token = NULL, lease_until = NULL,
+			retry_at = CASE WHEN state = 'deleting' AND $1 <> 'deleting' THEN $4 ELSE $3 END, updated_at = $4
 		 WHERE id = $5 AND lease_token = $6 AND lease_until > $4`,
 		string(next), errorCode, retryAt, now, id, leaseToken,
 	)
