@@ -39,6 +39,9 @@ const innerEnv = "FAAS_VMMD_SANDBOX_INNER"
 
 var testName = regexp.MustCompile(`^Test\w*$`)
 
+// passedOn matches the environment entries RunTests hands to the inner run.
+var passedOn = regexp.MustCompile(`^(PATH|FAAS_TEST_\w+)=`)
+
 // sandboxKeys are the production unit's [Service] settings that shape vmmd's
 // mount namespace, privileges, syscall filters and filesystem view, and how
 // it stops.
@@ -96,8 +99,8 @@ func Inside() bool { return os.Getenv(innerEnv) == "1" }
 // The binary is copied into a fresh directory under os.TempDir(), which the
 // service may write and which serves as its TMPDIR, so the tests' scratch
 // trees live on the filesystem they use outside the sandbox. PATH and the
-// FAAS_TEST_ settings are passed on, and FAAS_TEST_JAIL_BASE is writable
-// there, so a test that boots a VM can run inside. RunTests skips
+// FAAS_TEST_ settings are passed on, and the directory that holds
+// FAAS_TEST_JAIL_BASE is writable there, so a test that boots a VM can run inside. RunTests skips
 // unless it runs as root under systemd, and inside the sandbox itself.
 func RunTests(t *testing.T, names ...string) string {
 	t.Helper()
@@ -150,8 +153,10 @@ func RunTests(t *testing.T, names ...string) string {
 	}
 
 	writable := []string{dir}
-	if jails := os.Getenv("FAAS_TEST_JAIL_BASE"); jails != "" {
-		writable = append(writable, jails)
+	// Production keeps the jails, the kernel and the bases in one writable
+	// tree, /srv/fc. A harness that moves the jails keeps them the same way.
+	if tree := filepath.Dir(os.Getenv("FAAS_TEST_JAIL_BASE")); filepath.IsAbs(tree) && tree != "/" {
+		writable = append(writable, tree)
 	}
 	props := Properties(unit.Render(), writable)
 	if !slices.Contains(props, "ProtectSystem=strict") || !slices.Contains(props, "RestrictSUIDSGID=yes") {
@@ -165,7 +170,7 @@ func RunTests(t *testing.T, names ...string) string {
 	// What the caller's harness was told: where the test kernel, base and
 	// Firecracker are.
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "FAAS_TEST_") || strings.HasPrefix(kv, "PATH=") {
+		if passedOn.MatchString(kv) {
 			args = append(args, "--setenv="+kv)
 		}
 	}
