@@ -84,12 +84,20 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 			argPrompt += "\n\n" + agentharness.RepositoryNote
 		}
 	}
+	if presetCommand && claim.GitHub != nil && !resumed {
+		argPrompt += "\n\n" + agentharness.PullRequestNote
+	}
+	var budget int64
+	if len(claim.Integrations) > 0 {
+		budget = aiBudget(claim)
+	}
+	agentharness.LimitsEnv(env, claim.TimeoutSec, budget)
+	if presetCommand { // a resumed conversation has new limits
+		argPrompt += "\n\n" + agentharness.LimitsNote(claim.TimeoutSec, budget)
+	}
 	args := make([]string, len(command))
 	for i, arg := range command {
 		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, argPrompt)
-	}
-	if len(env) == 0 {
-		env = nil
 	}
 	req := agentrunproto.Request{
 		Version: agentrunproto.Version, RunID: claim.RunID, Command: args, Env: env,

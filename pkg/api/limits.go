@@ -14274,6 +14274,11 @@ const (
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20
+	// AgentPullRequestDiffMaxBytes bounds the diff a run gets with its pull
+	// request, and AgentPullRequestBodyMaxBytes its description. Together
+	// with a prompt and an event they fit AgentRunInputFilesMaxBytes.
+	AgentPullRequestDiffMaxBytes = 1 << 20
+	AgentPullRequestBodyMaxBytes = 64 << 10
 	// One run's timeline (ADR-20261222121500). AgentRunTimelineEventsMax is
 	// how many events it holds before tool, model and output events are
 	// counted instead of kept; it fits two events for each of Scale's

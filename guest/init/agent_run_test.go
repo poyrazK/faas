@@ -73,7 +73,7 @@ func TestCollectAgentOutputs(t *testing.T) {
 		if err := os.Symlink(secret, filepath.Join(dir, "link")); err != nil {
 			t.Fatal(err)
 		}
-		out, err := collectAgentOutputs(dir, agentRequest())
+		out, err := collectAgentOutputs(dir, agentRequest(), false)
 		if err != nil || out.failureCode != "" {
 			t.Fatalf("%+v %v", out, err)
 		}
@@ -90,7 +90,7 @@ func TestCollectAgentOutputs(t *testing.T) {
 			for n, d := range files {
 				write(t, dir, n, d)
 			}
-			out, err := collectAgentOutputs(dir, agentRequest())
+			out, err := collectAgentOutputs(dir, agentRequest(), false)
 			if err != nil || out.failureCode != agentrunproto.FailureInvalidResult || out.result != nil {
 				t.Fatalf("%+v %v", out, err)
 			}
@@ -105,13 +105,13 @@ func TestCollectAgentOutputs(t *testing.T) {
 			for n, d := range files {
 				write(t, dir, n, d)
 			}
-			out, err := collectAgentOutputs(dir, agentRequest())
+			out, err := collectAgentOutputs(dir, agentRequest(), false)
 			if err != nil || out.failureCode != agentrunproto.FailureOutputLimit || len(out.files) != 0 {
 				t.Fatalf("%+v %v", out, err)
 			}
 		})
 	}
-	if out, err := collectAgentOutputs(filepath.Join(t.TempDir(), "missing"), agentRequest()); err != nil || out.result != nil {
+	if out, err := collectAgentOutputs(filepath.Join(t.TempDir(), "missing"), agentRequest(), false); err != nil || out.result != nil {
 		t.Fatalf("missing output dir: %+v %v", out, err)
 	}
 }
@@ -209,5 +209,38 @@ func TestAgentImageEnv(t *testing.T) {
 	}
 	if _, err := agentImageEnv(fstest.MapFS{"etc/faas/app.json": {Data: []byte("{")}}); err == nil {
 		t.Error("accepted a damaged manifest")
+	}
+}
+
+// adr: 20261027090010 amendment 2 — a run that did not succeed returns what is
+// valid and fits, and never a failure of its own.
+func TestCollectPartialAgentOutputs(t *testing.T) {
+	dir, req := t.TempDir(), agentRequest()
+	for name, body := range map[string]string{"result.json": `{"cut":`, "a.md": "kept", "b.bin": strings.Repeat("x", req.MaxOutputBytes+1), "c.md": "kept"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := collectAgentOutputs(dir, req, true)
+	if err != nil || out.failureCode != "" || out.result != nil || len(out.files) != 2 || out.files[0].Name != "a.md" || out.files[1].Name != "c.md" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "result.json"), []byte(`{"done":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := collectAgentOutputs(dir, req, true); err != nil || string(out.result) != `{"done":1}` {
+		t.Fatalf("%+v, %v", out, err)
+	}
+}
+
+func TestAgentRunDeadline(t *testing.T) {
+	now := time.Unix(1000, 0)
+	if got := agentRunDeadline(nil, map[string]string{api.AgentRunTimeoutEnv: "90"}, now); len(got) != 1 || got[0] != "GREGALE_RUN_DEADLINE=1090" {
+		t.Errorf("%q", got)
+	}
+	for _, v := range []string{"", "0", "x"} {
+		if got := agentRunDeadline(nil, map[string]string{api.AgentRunTimeoutEnv: v}, now); len(got) != 0 {
+			t.Errorf("%q: %q", v, got)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package agentd
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// What a preset's prompt ends with at a 120 s timeout, without and with models
+// on the Pro plan's default budget.
+var (
+	limits120  = "\n\n" + agentharness.LimitsNote(120, 0)
+	limitsPaid = "\n\n" + agentharness.LimitsNote(120, 200_000)
 )
 
 func TestPrepare(t *testing.T) {
@@ -25,7 +33,7 @@ func TestPrepare(t *testing.T) {
 	if machine.RAMMB != codex.DefaultRAMMB || machine.VCPU != api.AgentRunVCPUMax[api.PlanHobby.PlanIndex()] || machine.CPUMillicores != 1000 {
 		t.Fatalf("machine %+v", machine)
 	}
-	if req.Command[len(req.Command)-1] != "Fix #9" || string(req.Files[0].Content) != "Fix #9" || string(req.Files[1].Content) != `{"issue":"#9"}` {
+	if req.Command[len(req.Command)-1] != "Fix #9"+limits120 || string(req.Files[0].Content) != "Fix #9" || string(req.Files[1].Content) != `{"issue":"#9"}` {
 		t.Fatalf("request %+v", req)
 	}
 	if req.MaxResultBytes != api.AgentResultMaxBytes[api.PlanHobby.PlanIndex()] || req.TimeoutSec != 120 {
@@ -44,7 +52,7 @@ func TestPrepare(t *testing.T) {
 	}
 	image := claim
 	image.Harness = agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"agent", "--task={prompt}"}}
-	if machine, req, err := prepare(image); err != nil || req.Env != nil || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
+	if machine, req, err := prepare(image); err != nil || !maps.Equal(req.Env, map[string]string{"GREGALE_RUN_TIMEOUT_SEC": "120"}) || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
 		t.Fatalf("image harness: %+v %+v %v", machine, req, err)
 	}
 	for name, mutate := range map[string]func(*agentstore.Claim){
@@ -150,7 +158,7 @@ func TestPrepareWiresPresetHarnesses(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := strings.Join(req.Command, " ")
-		if req.Command[0] != preset.Run[0] || !slices.Contains(req.Command, "go") {
+		if req.Command[0] != preset.Run[0] || !slices.Contains(req.Command, "go"+limits120) {
 			t.Errorf("%s: command %q lost the binary or the prompt", name, cmd)
 		}
 		switch name {
@@ -167,7 +175,7 @@ func TestPrepareWiresPresetHarnesses(t *testing.T) {
 			}
 		case "opencode":
 			if req.Env["OPENCODE_CONFIG_CONTENT"] != `{"mcp":{"gregale":{"enabled":true,"timeout":3720000,"type":"remote","url":"`+url+`"}}}` ||
-				!slices.Equal(req.Command, []string{"opencode", "run", "go"}) {
+				!slices.Equal(req.Command, []string{"opencode", "run", "go" + limits120}) {
 				t.Errorf("opencode: %q %v", cmd, req.Env)
 			}
 		}
@@ -268,12 +276,12 @@ func TestPrepareContinuesASession(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := strings.Join(req.Command, " ")
-		if !slices.Contains(req.Command, prompt) || strings.Contains(cmd, "You triage") || req.Env["GREGALE_CONTINUED_FROM"] != "run-1" {
+		if !slices.Contains(req.Command, prompt+limitsPaid) || strings.Contains(cmd, "You triage") || req.Env["GREGALE_CONTINUED_FROM"] != "run-1" {
 			t.Errorf("%s: %q %v", preset.Name, cmd, req.Env)
 		}
 		switch preset.Name {
 		case "codex":
-			if !strings.HasSuffix(cmd, "resume --last "+prompt) || !strings.Contains(cmd, "mcp_servers.gregale.url") || !strings.Contains(cmd, `model_provider="gregale"`) {
+			if !strings.HasSuffix(cmd, "resume --last "+prompt+limitsPaid) || !strings.Contains(cmd, "mcp_servers.gregale.url") || !strings.Contains(cmd, `model_provider="gregale"`) {
 				t.Errorf("codex: %q", cmd)
 			}
 		case "claude-code":
@@ -281,12 +289,12 @@ func TestPrepareContinuesASession(t *testing.T) {
 				t.Errorf("claude-code: %q", cmd)
 			}
 		case "opencode":
-			if !strings.HasSuffix(cmd, " sh opencode run --continue "+prompt) {
+			if !strings.HasSuffix(cmd, " sh opencode run --continue "+prompt+limitsPaid) {
 				t.Errorf("opencode: %q", cmd)
 			}
 		}
 		claim.Continue.Session = false
-		if _, req, err := prepare(claim); err != nil || !slices.Contains(req.Command, "You triage. "+prompt+"\n\n"+agentharness.RepositoryNote) || slices.Contains(req.Command, "--continue") || slices.Contains(req.Command, "resume") {
+		if _, req, err := prepare(claim); err != nil || !slices.Contains(req.Command, "You triage. "+prompt+"\n\n"+agentharness.RepositoryNote+limitsPaid) || slices.Contains(req.Command, "--continue") || slices.Contains(req.Command, "resume") {
 			t.Errorf("%s without a session: %q %v", preset.Name, req.Command, err)
 		}
 		claim.Continue.Session, claim.Harness.Run = true, []string{preset.Run[0], "mine", "{prompt}"}
@@ -308,7 +316,7 @@ func TestPrepareStartsPresetsInTheRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		if req.Command[0] != "sh" || !strings.Contains(req.Command[2], "cd /input/repo") || req.Command[4] != preset.Run[0] ||
-			!slices.Contains(req.Command, "Write output/result.json\n\n"+agentharness.RepositoryNote) {
+			!slices.Contains(req.Command, "Write output/result.json\n\n"+agentharness.RepositoryNote+limits120) {
 			t.Errorf("%s: %q", preset.Name, req.Command)
 		}
 		if string(req.Files[0].Content) != "Write output/result.json" {
@@ -324,8 +332,36 @@ func TestPrepareStartsPresetsInTheRepository(t *testing.T) {
 		prompt := "go on"
 		resumed := claim
 		resumed.Checkout, resumed.Prompt, resumed.Continue = nil, &prompt, &agentstore.Continuation{FromRunID: "run-0", Session: true}
-		if _, req, err := prepare(resumed); err != nil || req.Command[0] != "sh" || !slices.Contains(req.Command, prompt) {
+		if _, req, err := prepare(resumed); err != nil || req.Command[0] != "sh" || !slices.Contains(req.Command, prompt+limits120) {
 			t.Errorf("%s resumed: %q %v", preset.Name, req.Command, err)
 		}
+	}
+}
+
+// adr: 20261027090010 amendment 2 — a preset is told its limits and where its
+// pull request is; a seller's command gets the limits in its environment only.
+func TestPrepareTellsLimitsAndPullRequest(t *testing.T) {
+	preset, _ := agentpresets.Lookup("codex")
+	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 600, Template: "go", AIBudgetMillicents: 150_000,
+		Harness:      agentstore.Harness{Preset: "codex", Run: preset.Run, Models: preset.Models},
+		Integrations: map[string]string{api.AgentModelOpenAI: "integration"}, GitHub: &agentstore.GitHubTarget{Repository: "acme/app", Number: 7}}
+	_, req, err := prepare(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Env[api.AgentRunTimeoutEnv] != "600" || req.Env[api.AgentRunBudgetEnv] != "1.50" ||
+		!slices.Contains(req.Command, "go\n\n"+agentharness.PullRequestNote+"\n\n"+agentharness.LimitsNote(600, 150_000)) {
+		t.Fatalf("%q %v", req.Command, req.Env)
+	}
+	own := claim
+	own.Harness.Run = []string{"codex", "{prompt}"}
+	if _, req, err := prepare(own); err != nil || req.Env[api.AgentRunTimeoutEnv] != "600" || !slices.Equal(req.Command, []string{"codex", "go"}) {
+		t.Fatalf("seller's command %q %v %v", req.Command, req.Env, err)
+	}
+	prompt := "go on"
+	resumed := claim
+	resumed.Prompt, resumed.Continue = &prompt, &agentstore.Continuation{FromRunID: "run-0", Session: true}
+	if _, req, err := prepare(resumed); err != nil || !slices.Contains(req.Command, "go on\n\n"+agentharness.LimitsNote(600, 150_000)) {
+		t.Fatalf("resumed %q %v", req.Command, err)
 	}
 }
