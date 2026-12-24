@@ -359,6 +359,16 @@ func (a *apidProxy) proxyToApid(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 	}
+	// apid sets its own policy on every response. The edge's copy stays for
+	// what the edge itself answers; sent beside apid's, a browser would
+	// enforce both, which blocks inline scripts (two nonces) and a page
+	// whose form leads to another site, such as /oauth/connect.
+	pxy.ModifyResponse = func(resp *http.Response) error {
+		if resp.Header.Get("Content-Security-Policy") != "" {
+			w.Header().Del("Content-Security-Policy")
+		}
+		return nil
+	}
 	// On upstream dial failure (apid not running yet) emit a clean
 	// 503 problem instead of the stdlib's bare "EOF".
 	pxy.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, err error) {
