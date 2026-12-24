@@ -12,6 +12,10 @@ runs commands, reads and writes files, serves ports and drives a browser in
 it. A session freezes when it goes quiet and thaws on the next call, and
 frozen time is free.
 
+If your agent only needs to run one piece of code and read the answer, a
+[code run](executions.md#run-or-sandbox) is simpler: there is no session to
+create or close. Code runs need the Hobby, Pro or Scale plan.
+
 ## Get access
 
 1. Every account has sandboxes: `gregale feature list` shows the `agents`

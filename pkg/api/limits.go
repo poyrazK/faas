@@ -24119,7 +24119,10 @@ const MaxObjectKeyScopeBytes = 512
 
 // Execution template capture is platform work, bounded independently of caller payloads.
 const (
-	ExecutionTemplateCaptureTimeout     = 90 * time.Second
+	ExecutionTemplateCaptureTimeout = 90 * time.Second
+	// ExecutionTemplateWarmTimeout bounds how long a capture waits for a data
+	// guest's imports (about 2 s of CPU) before capturing it without them.
+	ExecutionTemplateWarmTimeout        = 30 * time.Second
 	ExecutionTemplateVMStateMaxBytes    = 16 << 20
 	ExecutionTemplateBackingMaxBytes    = 64 << 10
 	ExecutionTemplateCaptureConcurrency = 1
