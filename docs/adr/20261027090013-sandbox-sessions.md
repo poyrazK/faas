@@ -83,6 +83,7 @@ Gregale already has every piece except a long-lived, multi-command session:
 - **Kind:** every session carries `kind: ephemeral | persistent`. `persistent` (volumes, memory pause, multi-day lifetimes) is refused with a clear error until its own ADR (ADR-20261027090014 §5).
 - **Lifetime:**
   - A session ends at `close`, at `SandboxMaxLifetimeSec`, or after `SandboxIdleExpirySec` with no calls.
+  - *Amendment 2026-12-24: the lifetime counts from the start.* It counted from creation, so on prod (2026-12-23) a Free session queued behind a full 30-minute one started and ended 27 seconds later. apid now stores the admitted lifetime (`sandbox_sessions.lifetime_sec`), and agentd's claim moves `expires_at` to the claim plus that lifetime. Until the claim, `expires_at` is how long the session may wait in the queue: one still queued then ends `expired` with outcome `lifetime`, as before. A session requeued from `starting` is re-based again, never past twice its lifetime after its creation. A lifetime change (`PATCH`) moves the end by the difference. Rows without the column's value (older sessions, forks and sessions from a checkpoint) keep the end they were admitted with.
   - Its workspace is discarded when it ends, unless it was persisted (§3).
   - Snapshots stay a cache (ADR-005): a session that fails to restore cold-boots the same image.
 
