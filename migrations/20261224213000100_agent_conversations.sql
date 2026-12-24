@@ -1,16 +1,18 @@
 -- filename: 20261224213000100_agent_conversations.sql
 -- migration-compat: expand
+-- +goose NO TRANSACTION
 
 -- +goose Up
--- The new column locks agent_run_workspaces briefly; it is nullable, so
--- adding it does not rewrite the table.
-SET LOCAL lock_timeout = '5s';
+-- Each statement commits on its own, so no two of the tables that the foreign
+-- keys reference stay locked while the next table is awaited.
+SET lock_timeout = '5s';
+SET statement_timeout = 0;
 
 -- ADR-20261224213000: a conversation is a series of agent runs, one per
 -- message. The agent version is fixed when it starts.
 CREATE TABLE IF NOT EXISTS agent_conversations (
     id                       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    account_id               uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    account_id               uuid NOT NULL, -- goes with its agent
     agent_id                 uuid NOT NULL,
     agent_version            integer NOT NULL,
     tenant_id                uuid,
@@ -97,13 +99,26 @@ COMMENT ON TABLE agent_conversation_drafts IS
 
 -- No foreign key, as for the run: the row names an object to delete.
 ALTER TABLE agent_run_workspaces ADD COLUMN IF NOT EXISTS conversation_id uuid;
-CREATE INDEX IF NOT EXISTS agent_run_workspaces_conversation_idx ON agent_run_workspaces (conversation_id)
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('agent_run_workspaces_conversation_idx') AND NOT indisvalid) THEN
+        DROP INDEX agent_run_workspaces_conversation_idx;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+CREATE INDEX CONCURRENTLY IF NOT EXISTS agent_run_workspaces_conversation_idx ON agent_run_workspaces (conversation_id)
     WHERE conversation_id IS NOT NULL;
+RESET statement_timeout;
+RESET lock_timeout;
 
 -- +goose Down
+SET lock_timeout = '5s';
 DROP TABLE IF EXISTS agent_conversation_tokens;
-DROP INDEX IF EXISTS agent_run_workspaces_conversation_idx;
+DROP INDEX CONCURRENTLY IF EXISTS agent_run_workspaces_conversation_idx;
 ALTER TABLE agent_run_workspaces DROP COLUMN IF EXISTS conversation_id;
 DROP TABLE IF EXISTS agent_conversation_drafts;
 DROP TABLE IF EXISTS agent_conversation_messages;
 DROP TABLE IF EXISTS agent_conversations;
+RESET lock_timeout;
