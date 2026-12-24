@@ -28,8 +28,10 @@ gate's remaining items. Beta does not.
    steps it lacked: a replay reaches a subscriber deployed after the event and
    does not run twice, a registered schema refuses bad publishes, and a
    dead-lettered delivery completes when it is replayed.
-3. **Their pages are published:** `events`, `events-operations`,
-   `broker-triggers` and `dead-letters`. The broker trigger capability now
+3. **Their pages are published:** `events`, `broker-triggers` and
+   `dead-letters`. `events-operations` stays unpublished because it documents
+   recoveries and capacity controls. Operator material in `events` moved to
+   `docs/ops/events-operator-notes.md`. The broker trigger capability now
    links to its own page.
 4. **An operator checks the stored flags after the release.** A stored
    production flag row wins over the tier's default. For each of `events`,

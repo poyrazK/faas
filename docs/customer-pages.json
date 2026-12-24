@@ -298,7 +298,7 @@
     {"path": "account-webhooks-preview-events", "source": "docs/account-webhooks-preview-events.md", "unpublished": "preview capability (Run API completion, sandbox events); published when they reach beta"},
     {"path": "webhook-receiver-verification", "source": "docs/webhook-receiver-verification.md"},
     {"path": "events", "source": "docs/events.md"},
-    {"path": "events-operations", "source": "docs/events-operations.md"},
+    {"path": "events-operations", "source": "docs/events-operations.md", "unpublished": "preview capabilities (event recoveries, delivery controls); published when they reach beta"},
     {"path": "flags", "source": "docs/flags.md"},
     {"path": "flags-reference", "source": "docs/flags-reference.md"},
     {"path": "exclusive-operations", "source": "docs/managed-exclusive-operations.md", "unpublished": "internal capability; not a customer feature"},

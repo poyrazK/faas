@@ -129,16 +129,24 @@ func TestEventDelivery(t *testing.T) {
 		if got := recipientOf(eventReceipt(t, tg, earlyID), slug); got != nil {
 			t.Fatalf("an event published before the subscriber already has it as a recipient: %s", compact(got))
 		}
-		item := backfillItem(t, tg, slug, subscriptionID, earlyID, earlyAcceptedAt, func(item map[string]any) bool {
-			return str(item, "execution.state") == "completed"
+		backfillItem(t, tg, slug, subscriptionID, earlyID, earlyAcceptedAt, func(item map[string]any) bool {
+			return str(item, "state") == "enqueued"
 		})
-		if str(item, "state") != "enqueued" {
-			t.Errorf("replayed item state %q, want enqueued: %s", str(item, "state"), compact(item))
+		// Items report routing; the receipt reports the handler.
+		recipient := waitRecipient(t, tg, earlyID, slug, 5*time.Minute, func(r map[string]any) bool {
+			return str(r, "execution.state") == "completed"
+		})
+		if str(recipient, "origin") != "backfill" {
+			t.Errorf("replayed recipient origin %q, want backfill: %s", str(recipient, "origin"), compact(recipient))
 		}
+		invocationID := str(recipient, "execution.invocation_id")
 		// The same range again does not run the handler a second time.
 		backfillItem(t, tg, slug, subscriptionID, earlyID, earlyAcceptedAt, func(item map[string]any) bool {
 			return str(item, "state") == "skipped_existing"
 		})
+		if again := recipientOf(eventReceipt(t, tg, earlyID), slug); str(again, "execution.invocation_id") != invocationID {
+			t.Errorf("the second backfill changed the delivery: want invocation %s, got %s", invocationID, compact(again))
+		}
 	})
 	s.check("schema_validates_publishes", func(t *testing.T) {
 		requireCapabilities(t, tg, "event-schemas")
@@ -252,23 +260,20 @@ func eventReceipt(t *testing.T, tg *target, id string) map[string]any {
 
 // backfillItem replays the second of events accepted from acceptedAt on to a
 // subscription and waits until the job's item for the event satisfies done.
-func backfillItem(t *testing.T, tg *target, slug, subscriptionID, id string, acceptedAt time.Time, done func(map[string]any) bool) map[string]any {
+func backfillItem(t *testing.T, tg *target, slug, subscriptionID, id string, acceptedAt time.Time, done func(map[string]any) bool) {
 	t.Helper()
 	job := object(t, tg.ok(t, time.Minute, "event", "backfill", "create", slug, "--subscription-id", subscriptionID,
 		"--from", acceptedAt.Format(time.RFC3339Nano), "--until", acceptedAt.Add(time.Second).Format(time.RFC3339Nano), "--yes").stdout)
 	jobID := str(job, "id")
-	var found map[string]any
 	eventually(t, "event "+id+" in backfill "+jobID, 5*time.Minute, 3*time.Second, func() (bool, string) {
 		page := object(t, tg.ok(t, time.Minute, "event", "backfill", "items", jobID, "--limit", "100").stdout)
 		for _, item := range items(page, "items") {
 			if str(item, "event_id") == id {
-				found = item
 				return done(item), "item: " + compact(item)
 			}
 		}
 		return false, "items: " + compact(page)
 	})
-	return found
 }
 
 // waitRecipient waits until the receipt's recipient for slug satisfies done.
