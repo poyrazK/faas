@@ -1086,7 +1086,8 @@ func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecut
 	return executionResponseFromResult(wireReq.ExecutionID, result), nil
 }
 
-// RestoreExecution creates one fresh networkless execution VM. The request is
+// RestoreExecution creates one fresh execution VM, networkless unless the
+// request names hosts it may reach (ADR-20261224160000). The request is
 // payload-free; source and input are delivered only by ExecuteExecution after
 // this handler returns successfully.
 func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecutionRequest) (*vmmdpb.RestoreExecutionResponse, error) {
@@ -1122,6 +1123,7 @@ func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecut
 		LeaseUid:        int32(inst.Lease.UID),
 		Method:          wakeMethodFrom(inst.Method),
 		RequestedMethod: wakeMethodFrom(fcvm.PlanWake(wakeReq.Snapshot, s.fcVer)),
+		EgressApplied:   len(wakeReq.EgressAllow) > 0 && inst.Net.SandboxWeb,
 	}, nil
 }
 

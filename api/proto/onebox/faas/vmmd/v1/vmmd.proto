@@ -88,7 +88,7 @@ service Vmmd {
   // guest.
   rpc ExecuteExecutionBrokerStream(stream ExecuteExecutionBrokerRequest) returns (stream ExecuteExecutionBrokerEvent);
 
-  // RestoreExecution creates a fresh, networkless disposable execution VM.
+  // RestoreExecution creates a fresh disposable execution VM.
   // The envelope contains only immutable machine/artifact metadata; caller
   // source and input cross the boundary later through ExecuteExecution.
   rpc RestoreExecution(RestoreExecutionRequest) returns (RestoreExecutionResponse);
@@ -3320,16 +3320,23 @@ message RestoreExecutionRequest {
   // are never included in the guest manifest or execution payload.
   string lease_token = 12;
   repeated string outbound_integration_ids = 13;
+  // egress_allow holds the domain names an allowlist Run may reach
+  // (ADR-20261224160000); empty boots the guest without a network. A request
+  // with names carries no snapshot.
+  repeated string egress_allow = 14;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
-// namespace and veth details are deliberately absent: execution guests have
-// no tenant network to publish and are addressed only through vsock.
+// namespace and veth details are deliberately absent: execution guests
+// publish no address and are reached only through vsock.
 message RestoreExecutionResponse {
   string instance = 1;
   int32 lease_uid = 2;
   WakeMethod method = 3;
   WakeMethod requested_method = 4;
+  // egress_applied says the guest booted with egress_allow in force. A vmmd
+  // from before the field leaves it false, and schedd then destroys the VM.
+  bool egress_applied = 5;
 }
 
 // ReconcilePrivateNetworkFabricRequest carries the account-scoped identity

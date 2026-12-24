@@ -226,6 +226,10 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
 			api.CodeValidation, "Invalid execution restore request", "lease fence requires outbound integration IDs")
 	}
+	egressAllow, err := executionEgressAllowFromProto(req)
+	if err != nil {
+		return fcvm.ExecutionWakeRequest{}, err
+	}
 	var snapshot *fcvm.Snapshot
 	if ref := req.GetSnapshot(); ref != nil {
 		if !ref.GetNetworkless() {
@@ -246,7 +250,26 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		VcpuCount: int(req.GetVcpuCount()), MemSizeMiB: int(req.GetMemSizeMib()),
 		CPUMillicores: int(req.GetCpuMillicores()),
 		LeaseToken:    leaseToken, OutboundIntegrationIDs: integrationIDs,
+		EgressAllow: egressAllow,
 	}, nil
+}
+
+// executionEgressAllowFromProto is an allowlist Run's domain names, or nil for
+// a Run without a network (ADR-20261224160000).
+func executionEgressAllowFromProto(req *vmmdpb.RestoreExecutionRequest) ([]string, error) {
+	if len(req.GetEgressAllow()) == 0 {
+		return nil, nil
+	}
+	if req.GetSnapshot() != nil {
+		return nil, api.NewProblem(int(codes.InvalidArgument),
+			api.CodeValidation, "Invalid execution restore request", "an allowlist execution cannot restore a networkless snapshot")
+	}
+	allow, err := api.NormalizeExecutionNetworkAllow(req.GetEgressAllow())
+	if err != nil {
+		return nil, api.NewProblem(int(codes.InvalidArgument),
+			api.CodeValidation, "Invalid execution restore request", "egress_allow is invalid")
+	}
+	return allow, nil
 }
 
 // executionRequestFromProto lifts the post-restore execution envelope and

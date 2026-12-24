@@ -709,7 +709,8 @@ func awaitSandboxListener(ctx context.Context, dialer SandboxDialer, instance st
 }
 
 // networkless reports whether a wake boots without a tenant network: every
-// execution-only VM except a sandbox session in registries or web mode.
+// execution-only VM except a sandbox session in registries or web mode and a
+// Run with an allowlist.
 func (r WakeRequest) networkless() bool { return r.ExecutionOnly && r.sandboxNetwork == "" }
 
 // applySandboxRegistriesEgress is a registries-mode sandbox's egress
