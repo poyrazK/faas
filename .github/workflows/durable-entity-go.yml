@@ -32,7 +32,8 @@ jobs:
       GOMAXPROCS: '2'
       GOFLAGS: '-p=2'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # No cache holds race builds: 20 minutes on 2026-12-24.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
@@ -40,15 +41,16 @@ jobs:
           go-version: '1.26.12'
           cache: false
       # Read-only: setup-go saves here pushed ci-light's caches out of the 10 GB
-      # repository budget (ADR-20261029121500, amendment 3).
+      # repository budget (ADR-20261029121500, amendment 3). This family is saved
+      # on ubuntu-latest, as here: another image's C compiler misses the cache.
       - name: restore main's Go cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-light-test-1-${{ runner.os }}-restore-only
-          restore-keys: go-light-test-1-${{ runner.os }}-
+          key: go-light-boot-${{ runner.os }}-restore-only
+          restore-keys: go-light-boot-${{ runner.os }}-
       - name: Verify generated durable entity protocol contracts
         run: |
           python3 scripts/gen-durable-entity-contract.py

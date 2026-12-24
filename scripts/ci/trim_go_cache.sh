@@ -12,6 +12,10 @@
 # minutes. golangci-lint needs a longer one: a package whose issues are cached
 # is not analysed, so its dependencies' facts look unused, yet the next change
 # to that package needs them.
+#
+# Files up to 64 KB stay: they are a small part of the size, and some matter
+# although a cached `go build` does not read them (`go vet` recompiles a
+# package whose source-file list is gone).
 set -euo pipefail
 
 : "${JOB_STARTED_AT:?epoch seconds at job start}"
@@ -20,7 +24,7 @@ trim() { # DIR MINUTES
   [[ -d "$dir" ]] || return 0
   before="$(du -sk "$dir" | cut -f1)"
   # Entries live in two-hex-digit directories; README and trim.txt stay.
-  find "$dir" -mindepth 2 -type f -mmin +"$minutes" -delete
+  find "$dir" -mindepth 2 -type f -size +128 -mmin +"$minutes" -delete
   echo "$dir: $((before / 1024)) MB -> $(($(du -sk "$dir" | cut -f1) / 1024)) MB"
 }
 
