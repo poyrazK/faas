@@ -294,7 +294,7 @@ func checkRoomForIntegration(ctx context.Context, client *api.Client, others []a
 	if err != nil {
 		return fmt.Errorf("look up the account's plan: %w", err)
 	}
-	limits, ok := api.OutboundAIAgentAllowanceForPlan(acct.Plan)
+	limits, ok := api.OutboundAIAgentAllowanceForPlan(api.Plan(acct.Plan))
 	if !ok || len(others) < limits.OutboundAIAgentIntegrationsMax {
 		return nil
 	}
