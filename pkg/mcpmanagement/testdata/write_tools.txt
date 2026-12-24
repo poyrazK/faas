@@ -94,6 +94,7 @@ gregale_put_sandbox_job_definition_protection
 gregale_put_sandbox_job_pull_request_trigger
 gregale_recheck_production_release
 gregale_remove_sandbox_file
+gregale_report_docs_problem
 gregale_request_preview
 gregale_request_secret
 gregale_rerun_sandbox_job
@@ -146,6 +147,7 @@ gregale_test_notification_channel
 gregale_test_tool
 gregale_track_first_git_production
 gregale_track_preview_fix
+gregale_undo_sandbox_sync
 gregale_undo_sandbox_workspace_edits
 gregale_update_data
 gregale_update_sandbox
