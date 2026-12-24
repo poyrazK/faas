@@ -1107,7 +1107,7 @@ CROSS JOIN LATERAL (SELECT sb.id,sb.account_id,sb.created_at FROM sandbox_sessio
    AND (
      (sb.template_build_id IS NULL AND d.status='live') OR
      (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
- AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
+ AND ((sb.forked_from IS NULL AND sb.fork_local_refused_at IS NULL) OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
@@ -1137,7 +1137,7 @@ SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions
    AND (
      (sb.template_build_id IS NULL AND d.status='live') OR
      (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
- AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
+ AND ((sb.forked_from IS NULL AND sb.fork_local_refused_at IS NULL) OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
@@ -4573,7 +4573,9 @@ UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
 -- name: ListSandboxCheckpoints :many
 -- An account's checkpoints, newest first; ref narrows to one by id or name.
 -- tool_version_id '' lists the account's own, a version's id that
--- version's (ADR-20261218142233 §4).
+-- version's (ADR-20261218142233 §4). startable: ready, or captured but not
+-- uploaded yet, when the capture's node alone can start a session from it;
+-- one with a volume waits for the volume's upload.
 SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   coalesce(k.outcome_code, '')::text AS outcome_code, coalesce(k.outcome_message, '')::text AS outcome_message,
   k.source_session_id::text AS source_session_id, coalesce(k.capture_id::text, '')::text AS capture_id, k.labels,
@@ -4581,7 +4583,9 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
   coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
   coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
-  coalesce(src.requires_app_read, false)::boolean AS requires_app_read
+  coalesce(src.requires_app_read, false)::boolean AS requires_app_read,
+  (k.state='ready' OR (k.state='saving' AND k.volume_gb IS NULL AND c.id IS NOT NULL AND c.volume_backup_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes v WHERE v.checkpoint_id=k.id)))::boolean AS startable
  FROM sandbox_checkpoints k
  LEFT JOIN sandbox_sessions src ON src.id=k.source_session_id
  LEFT JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
@@ -4602,8 +4606,11 @@ RETURNING k.id::text AS id;
 
 -- name: GetUsableSandboxCheckpoint :one
 -- The capture sessions from a checkpoint restore, locked against a delete
--- until they are inserted.
-SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capture_id, k.source_session_id::text AS source_session_id
+-- until they are inserted. startable is ListSandboxCheckpoints'.
+SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capture_id, k.source_session_id::text AS source_session_id,
+  (k.state='ready' OR (k.state='saving' AND k.volume_gb IS NULL
+    AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.id=k.capture_id AND c.state='live' AND c.volume_backup_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes v WHERE v.checkpoint_id=k.id)))::boolean AS startable
  FROM sandbox_checkpoints k
  WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.deleted_at IS NULL
    AND (k.name=sqlc.arg(ref)::text OR k.id::text=sqlc.arg(ref)::text)
@@ -7217,7 +7224,7 @@ UPDATE sandbox_tool_versions
 SET state=sqlc.arg(new_state)::text, step=sqlc.arg(new_step)::text, progress=sqlc.arg(new_progress)::jsonb,
   error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
   ready_at=CASE WHEN sqlc.arg(new_state)::text='ready' THEN coalesce(ready_at, now()) ELSE ready_at END,
-  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::int),
+  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::float8),
   lease_token=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_token END,
   lease_until=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END, updated_at=now()
 WHERE id=sqlc.arg(version_id)::text::uuid AND lease_token=sqlc.arg(token)::text AND lease_until > now();
