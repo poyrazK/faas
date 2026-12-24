@@ -175,6 +175,22 @@ Content is deleted after 7 days, even when the timeline stays longer. Each side
 of an event is shortened to 32 KiB, and one run keeps 4 MiB. Past a limit the
 events continue without content, and `content_dropped` counts them.
 
+## When a run's machine is lost
+
+If the machine under a run fails, Gregale starts the run again from the beginning,
+once, on another machine when there is one. The run keeps its ID, `attempt` becomes 2,
+and its timeline shows a second `queued` event with the `reason`. It gets its full
+timeout again. Both attempts share its model spend cap and its tool call budget.
+
+This happens only if the run cannot have changed anything outside its machine. A
+run that has clicked in a browser, run a sandbox command, called a connection's tool
+that you have not marked read-only, or made a model call with a remote MCP server
+fails with `transport_failed` or `lease_lost` instead, and you decide whether to start
+it again.
+
+A run that ends by itself, times out or runs out of memory is not started again.
+To pick it up from its files, continue it.
+
 ## Continue a run
 
 A run starts from nothing and its machine is destroyed when it ends. Set

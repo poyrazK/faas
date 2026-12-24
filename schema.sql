@@ -32550,9 +32550,11 @@ BEGIN
     END IF;
     IF NEW.state IS DISTINCT FROM OLD.state AND NEW.state <> 'queued'
        AND NOT (NEW.state = 'starting' AND EXISTS (SELECT 1 FROM agent_run_events e
-                 WHERE e.run_id = NEW.id AND e.type = 'state' AND e.data ->> 'state' = 'starting')) THEN
+                 WHERE e.run_id = NEW.id AND e.type = 'state' AND e.data ->> 'state' = 'starting'
+                   AND coalesce((e.data ->> 'attempt')::integer, 1) = NEW.attempt)) THEN
         PERFORM append_agent_run_event(NEW.id, NEW.account_id, 'state', jsonb_strip_nulls(jsonb_build_object(
-            'state', NEW.state, 'outcome_code', NEW.outcome_code, 'exit_code', NEW.exit_code)), NULL);
+            'state', NEW.state, 'outcome_code', NEW.outcome_code, 'exit_code', NEW.exit_code,
+            'attempt', CASE WHEN NEW.state = 'starting' AND NEW.attempt > 1 THEN NEW.attempt END)), NULL);
     END IF;
     IF NEW.finished_at IS NOT NULL AND OLD.finished_at IS NULL THEN
         UPDATE agent_run_timelines SET finished_at = NEW.finished_at WHERE run_id = NEW.id;
@@ -42908,7 +42910,10 @@ CREATE TABLE public.agent_run_capability_summaries (
     last_call_at timestamp with time zone DEFAULT now() NOT NULL,
     tainted_at timestamp with time zone,
     taint_source text,
+    safe_tool_calls integer DEFAULT 0 NOT NULL,
+    acted_at timestamp with time zone,
     CONSTRAINT agent_run_capability_summaries_refused_calls_check CHECK ((refused_calls >= 0)),
+    CONSTRAINT agent_run_capability_summaries_safe_tool_calls_check CHECK ((safe_tool_calls >= 0)),
     CONSTRAINT agent_run_capability_summaries_tool_calls_check CHECK ((tool_calls >= 0))
 );
 
@@ -42925,6 +42930,20 @@ COMMENT ON TABLE public.agent_run_capability_summaries IS 'ADR-20261027090016 am
 --
 
 COMMENT ON COLUMN public.agent_run_capability_summaries.taint_source IS 'ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.';
+
+
+--
+-- Name: COLUMN agent_run_capability_summaries.safe_tool_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_capability_summaries.safe_tool_calls IS 'ADR-20261224110000: the tool_calls that could only read, or never ran.';
+
+
+--
+-- Name: COLUMN agent_run_capability_summaries.acted_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_capability_summaries.acted_at IS 'ADR-20261224110000: when a model call of the run first could have acted at the provider.';
 
 
 --

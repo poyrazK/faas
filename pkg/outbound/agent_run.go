@@ -1,8 +1,11 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,6 +37,80 @@ type AgentRunSpendLedger interface {
 	SettleAgentRunSpend(ctx context.Context, runID, leaseID string, cost int64) error
 	// ReleaseAgentRunSpend drops a reservation that never settled.
 	ReleaseAgentRunSpend(ctx context.Context, leaseID string) error
+	// MarkAgentRunActed records a call that can act at the provider. live is
+	// false when the run no longer runs under the identity's lease.
+	MarkAgentRunActed(ctx context.Context, run AgentRunIdentity) (live bool, err error)
+}
+
+// noteAgentRunAction marks the run before a model call that can act outside
+// it leaves the gateway, and refuses the call when it cannot.
+func (h *Handler) noteAgentRunAction(ctx context.Context, w http.ResponseWriter, run AgentRunIdentity, acts bool) bool {
+	if !acts {
+		return true
+	}
+	live, err := h.AgentRunSpend.MarkAgentRunActed(ctx, run)
+	if err != nil {
+		writeProblem(w, http.StatusServiceUnavailable, "outbound_agent_run_authorization_unavailable", "Agent run outbound authorization is unavailable", "1")
+		return false
+	}
+	if !live {
+		writeProblem(w, http.StatusForbidden, "outbound_agent_run_not_authorized", "This agent run is not authorized for the outbound integration", "")
+		return false
+	}
+	return true
+}
+
+// modelCallActs reports whether a run's provider call may do more than
+// answer (ADR-20261224110000): the provider can call an MCP server itself,
+// run a stored prompt with tools of its own, or change what the account
+// keeps there. A body the gateway did not read may do any of these.
+func modelCallActs(r *http.Request, plan *aiCallPlan, ai *aiRequest, deferred bool) bool {
+	if deferred { // a batch or a realtime session: its tools are not in this request
+		return true
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return false
+	}
+	if plan == nil || plan.unmetered {
+		return true
+	}
+	if ai == nil {
+		return plan.hasBody
+	}
+	return bodyActs(ai.body)
+}
+
+func bodyActs(body []byte) bool {
+	var call map[string]json.RawMessage
+	if json.Unmarshal(body, &call) != nil {
+		return true
+	}
+	for _, key := range []string{"mcp_servers", "mcpServers"} {
+		if raw, ok := call[key]; ok && string(raw) != "null" && string(raw) != "[]" {
+			return true
+		}
+	}
+	// OpenAI's stored prompt is an object; a completion's prompt is text.
+	if bytes.HasPrefix(call["prompt"], []byte("{")) {
+		return true
+	}
+	raw, ok := call["tools"]
+	if !ok || string(raw) == "null" {
+		return false
+	}
+	var tools []struct {
+		Type       string          `json:"type"`
+		MCPServers json.RawMessage `json:"mcpServers"`
+	}
+	if json.Unmarshal(raw, &tools) != nil {
+		return true
+	}
+	for _, tool := range tools {
+		if strings.HasPrefix(tool.Type, "mcp") || len(tool.MCPServers) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // authorizeAgentRun checks the run's lease and grant for this integration,

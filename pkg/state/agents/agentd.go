@@ -41,7 +41,9 @@ type Claim struct {
 	RAMMB        int
 	TimeoutSec   int
 	Attempt      int
-	Harness      Harness
+	// LostNodeID is where the run's last attempt was lost; "" for a first one.
+	LostNodeID string
+	Harness    Harness
 	// ImageKey is the storage key of the image Gregale built for the version
 	// (ADR-20261223120000 §6); "" for a preset, or when it is not stored.
 	ImageKey string
@@ -157,8 +159,8 @@ func (s *Store) claimable(ctx context.Context, tx pgx.Tx, accountID string, maxL
 }
 
 // MarkRunning records the placement and the run's model spend cap, and moves
-// the run to running: from here a lost lease fails the run instead of
-// queueing it again. The AI gateway enforces the cap (ADR-20261027090010 §7).
+// the run to running: from here a lost lease fails or restarts the run
+// (RestartRun) instead of only queueing it again. The AI gateway enforces the cap (ADR-20261027090010 §7).
 func (s *Store) MarkRunning(ctx context.Context, runID, token, nodeID, instanceID string, aiBudgetMillicents int64) error {
 	return s.MarkRunningCredited(ctx, runID, token, nodeID, instanceID, aiBudgetMillicents, 0)
 }
@@ -418,29 +420,98 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	return nil
 }
 
-// ExpireLeases queues expired starting runs again and fails expired
-// running ones, which may have reached a VM and are never replayed.
-func (s *Store) ExpireLeases(ctx context.Context) (requeued, failed int64, err error) {
-	if requeued, err = s.q.RequeueExpiredStartingAgentRuns(ctx, s.pool); err != nil {
-		return 0, 0, fmt.Errorf("requeue expired runs: %w", err)
+// Reasons a run's attempt was lost (ADR-20261224110000).
+const (
+	LostTransport = "transport_failed"
+	LostLease     = "lease_lost"
+)
+
+// Expired is what ExpireLeases did.
+type Expired struct {
+	Requeued  int64 // starting runs, which reached no VM
+	Restarted int64 // running runs, queued as their next attempt
+	Failed    int64
+}
+
+// ExpireLeases queues expired starting runs again. An expired running run
+// restarts if it has not acted outside its VM and has an attempt left of
+// maxAttempts, and fails otherwise. maxAttempts 1 restarts none.
+func (s *Store) ExpireLeases(ctx context.Context, maxAttempts int) (Expired, error) {
+	requeued, err := s.q.RequeueExpiredStartingAgentRuns(ctx, s.pool)
+	if err != nil {
+		return Expired{}, fmt.Errorf("requeue expired runs: %w", err)
 	}
+	out := Expired{Requeued: requeued}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := s.q.FailExpiredRunningAgentRuns(ctx, tx)
+		rows, err := s.q.LockExpiredRunningAgentRuns(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("fail expired runs: %w", err)
+			return fmt.Errorf("lock expired runs: %w", err)
 		}
 		for _, row := range rows {
+			restarted, err := s.restart(ctx, tx, row.AccountID, row.ID, LostLease, maxAttempts)
+			if err != nil {
+				return err
+			}
+			if restarted {
+				out.Restarted++
+				continue
+			}
+			if _, err := s.q.FailExpiredAgentRun(ctx, tx, row.ID); err != nil {
+				return fmt.Errorf("fail expired run: %w", err)
+			}
 			if err := s.notifyFinished(ctx, tx, row.AccountID, row.ID); err != nil {
 				return err
 			}
+			out.Failed++
 		}
-		failed = int64(len(rows))
 		return nil
 	})
 	if err != nil {
-		return requeued, 0, err
+		return Expired{Requeued: requeued}, err
 	}
-	return requeued, failed, nil
+	return out, nil
+}
+
+// RestartRun queues a running run whose machine was lost as its next
+// attempt, fenced on the lease. It reports false, and changes nothing, for a
+// run that must fail instead: it may have acted outside its VM, was
+// cancelled, or has used its maxAttempts.
+func (s *Store) RestartRun(ctx context.Context, runID, token, reason string, maxAttempts int) (restarted bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		accountID, err := s.q.LockLeasedAgentRun(ctx, tx, sqlc.LockLeasedAgentRunParams{RunID: runID, LeaseToken: token})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("lock lost run: %w", err)
+		}
+		restarted, err = s.restart(ctx, tx, accountID, runID, reason, maxAttempts)
+		return err
+	})
+	return restarted && err == nil, err
+}
+
+// restart moves a locked running run to its next attempt when it may, and
+// clears what the lost attempt left open.
+func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason string, maxAttempts int) (bool, error) {
+	attempt, err := s.q.RestartAgentRun(ctx, tx, sqlc.RestartAgentRunParams{RunID: runID, MaxAttempts: int32(maxAttempts)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("restart run: %w", err)
+	}
+	if err := s.q.ReleaseAgentRunApprovals(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("release the lost attempt's approvals: %w", err)
+	}
+	if err := s.q.DropAgentRunUsage(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("drop the lost attempt's usage: %w", err)
+	}
+	if err := s.q.AppendAgentRunRestartEvent(ctx, tx, sqlc.AppendAgentRunRestartEventParams{RunID: runID, AccountID: accountID,
+		Attempt: attempt, Reason: reason}); err != nil {
+		return false, fmt.Errorf("record the restart: %w", err)
+	}
+	return true, nil
 }
 
 // Outputs is a finished run's stored outputs and its deliveries.
@@ -490,7 +561,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	}
 	c := Claim{RunID: row.ID, AccountID: row.AccountID, Plan: row.Plan, AgentID: row.AgentID, AgentName: row.AgentName,
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, RAMMB: int(row.RamMb.Int32),
-		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), Template: row.PromptTemplate, LeaseToken: token,
+		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), LostNodeID: row.LostNodeID, Template: row.PromptTemplate, LeaseToken: token,
 		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},

@@ -14271,6 +14271,10 @@ const (
 	// ADR-382). The input files are the rendered prompt, the event and
 	// earlier steps' small files; a checkout comes on the input drive.
 	AgentRunInputFilesMax = 64
+	// AgentRunAttemptsMax is how many times one run may start on a machine:
+	// a run whose machine is lost before it acts outside its VM starts once
+	// more (ADR-20261224110000).
+	AgentRunAttemptsMax = 2
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20

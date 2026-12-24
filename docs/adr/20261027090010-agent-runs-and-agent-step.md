@@ -2,6 +2,7 @@
 
 - **Status:** proposed
 - **Date:** 2026-10-17
+- **Amended by ADR-20261224110000** (proposed), §4 and §5: a lost `running` run that has not acted outside its VM starts again as its next attempt.
 - **Amended by ADR-20261027090019** (proposed), §3: a run that names a context gets its repository and dependencies from read-only context drives, not a per-run checkout.
 - **Amended by ADR-20261027090016** (proposed), §7: model calls join one per-run capability policy, budget and audit with tools, web and data.
 - **Amended by ADR-20261027090015** (proposed), §1 (preset snapshots are captured after a warm-up run, and their shared pages count once per node).
@@ -189,7 +190,7 @@ New tables, all accessed through sqlc, with a CHECK on every state column:
 **States.**
 - The run moves through `queued → starting → running → delivering`, then ends in one of `succeeded`, `failed`, `timed_out`, `out_of_memory` or `cancelled`. Terminal states are immutable.
 - `starting` is the pre-dispatch state: an expired `starting` lease may requeue.
-- `running` is the at-most-once fence: an expired `running` lease becomes `failed` and is never replayed as the same run. A rerun is a new attempt with a new generation (§5).
+- `running` is the at-most-once fence: an expired `running` lease becomes `failed` and is never replayed as the same run. A rerun is a new attempt with a new generation (§5). ADR-20261224110000 reruns a lost run that has not acted outside its VM.
 
 **Admission and claiming.**
 - apid admits a run by serializing on the account (a per-account transaction advisory lock, so other writers of the account row never wait), then checking plan and tenant limits and the dedupe key, all in one transaction. A dedupe key already present returns the existing run. Dedupe keys are scoped to the agent and the tenant.

@@ -77,6 +77,21 @@ func acts(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) b
 	return !slices.Contains(reads, a.Action)
 }
 
+// ReadsOnly reports that the call cannot act outside the run and the
+// sessions it opened, so a run that made only such calls can start again
+// from the beginning (ADR-20261224110000). A tool this package does not know
+// acts, and so does one the policy names sensitive.
+func ReadsOnly(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
+	if _, _, ok := policy.ConnectionTool(tool); ok {
+		return !Sensitive(policy, tool)
+	}
+	switch tool {
+	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, NameBrowse, NameBrowser, NameDesktop, NameSandbox:
+		return !acts(policy, tool, raw)
+	}
+	return false
+}
+
 // CallMode is the mode one call runs under: the policy's for the tool, or
 // for a tainted run's acting call the stricter of that and taint_mode.
 // tainted reports that taint, not the tool's own mode, decided it.

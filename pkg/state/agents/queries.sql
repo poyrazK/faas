@@ -426,6 +426,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
+  (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
   v.capability_policy, v.record_content, v.keep_workspace, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
@@ -445,7 +446,8 @@ UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout
 RETURNING r.inputs;
 
 -- name: MarkAgentRunRunning :execrows
--- The at-most-once fence (ADR-20261027090010 §4): from here a lost lease fails the run.
+-- The at-most-once fence (ADR-20261027090010 §4): from here a lost lease fails
+-- the run, or restarts one that has not acted outside (ADR-20261224110000).
 UPDATE agent_runs SET state='running', running_at=now(), node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   ai_budget_millicents=sqlc.arg(ai_budget_millicents)::bigint,
   deadline_credit_max_sec=sqlc.arg(deadline_credit_max_sec)::integer, updated_at=now()
@@ -461,6 +463,7 @@ SELECT p.created_at,
   JOIN agent_runs r ON r.id = p.run_id
   LEFT JOIN agent_run_approval_decisions d ON d.approval_id = p.id
  WHERE p.run_id = sqlc.arg(run_id)::text::uuid AND r.lease_token = sqlc.arg(lease_token)::text
+   AND p.created_at >= r.running_at -- not those of an attempt that was lost
  ORDER BY p.created_at
  LIMIT sqlc.arg(max_rows)::integer;
 
@@ -526,12 +529,48 @@ INSERT INTO agent_run_outputs (run_id, account_id, result, files, log_tail, log_
 UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, started_at=NULL, updated_at=now()
  WHERE state='starting' AND lease_expires_at < now();
 
--- name: FailExpiredRunningAgentRuns :many
-UPDATE agent_runs SET state='failed', outcome_code='lease_lost',
-  outcome_message='agentd lost the lease while the run was running; a running run is never replayed',
-  finished_at=now(), lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+-- name: LockExpiredRunningAgentRuns :many
+SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
  WHERE state IN ('running','delivering') AND lease_expires_at < now()
- RETURNING id::text AS id, account_id::text AS account_id;
+ ORDER BY id FOR UPDATE SKIP LOCKED;
+
+-- name: FailExpiredAgentRun :execrows
+-- The caller holds the row's lock.
+UPDATE agent_runs SET state='failed', outcome_code='lease_lost',
+  outcome_message='Gregale lost contact with the run while it was running',
+  finished_at=now(), lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid;
+
+-- name: LockLeasedAgentRun :one
+SELECT account_id::text AS account_id FROM agent_runs
+ WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='running' FOR UPDATE;
+
+-- name: RestartAgentRun :one
+-- ADR-20261224110000: a run whose machine was lost starts again as its next
+-- attempt, unless it may have acted outside its VM. The caller locked the row
+-- in an earlier statement, so this one sees every call counted before the
+-- lock, and outboundd refuses to count any after it. node_id stays: the next
+-- attempt avoids that node.
+UPDATE agent_runs r SET state='queued', attempt=r.attempt+1, lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL,
+  started_at=NULL, running_at=NULL, instance_id=NULL, boot_ms=NULL, deadline_credit_max_sec=0, updated_at=now()
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.state='running' AND r.attempt < sqlc.arg(max_attempts)::integer
+   AND r.cancel_requested_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM agent_run_capability_summaries s
+     WHERE s.run_id=r.id AND (s.tool_calls > s.safe_tool_calls OR s.acted_at IS NOT NULL))
+RETURNING r.attempt;
+
+-- name: AppendAgentRunRestartEvent :exec
+SELECT append_agent_run_event(sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, 'state',
+  jsonb_build_object('state', 'queued', 'attempt', sqlc.arg(attempt)::integer, 'reason', sqlc.arg(reason)::text), NULL);
+
+-- name: ReleaseAgentRunApprovals :exec
+-- Closes the approvals a lost attempt still waited for.
+UPDATE agent_run_approvals p SET released_at=now()
+ WHERE p.run_id=sqlc.arg(run_id)::text::uuid AND p.released_at IS NULL;
+
+-- name: DropAgentRunUsage :exec
+-- The lost attempt's memory is Gregale's loss; the next attempt records its own.
+DELETE FROM agent_run_usage WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: GetAgentRunOutputs :one
 SELECT result, files, log_tail, log_truncated FROM agent_run_outputs
@@ -2356,7 +2395,8 @@ SELECT EXISTS (
 -- records the request, and closed_at is written once its agentd has torn
 -- the VM down, so counting it would refuse the run's next open meanwhile.
 SELECT count(*)::integer FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
- WHERE l.run_id=sqlc.arg(run_id)::text::uuid AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL;
+  JOIN agent_runs r ON r.id=l.run_id
+ WHERE l.run_id=sqlc.arg(run_id)::text::uuid AND (r.running_at IS NULL OR l.created_at >= r.running_at) AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL;
 
 -- name: InsertRunSandboxSession :execrows
 -- Links a session to the run that opened it while the run is still running
@@ -2398,7 +2438,8 @@ SELECT a.id::text AS id, a.kind, a.args, a.state, a.exit_code, a.output, sb.stat
 
 -- name: CloseQueuedSandboxSessionsOfEndedRuns :execrows
 -- ADR-20261027090016 amendment 4: a session a run opened through the
--- gateway ends with the run. A queued one has no VM, so it closes here.
+-- gateway ends with the run, or with the run's attempt when that was lost
+-- (ADR-20261224110000). A queued one has no VM, so it closes here.
 -- The pass starts from the live sessions (sandbox_sessions_live_idx) and
 -- looks each one's link up by its key, so it costs what is live, not every
 -- link a run ever wrote: the links are kept with their sessions.
@@ -2406,9 +2447,9 @@ UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
   outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
  WHERE sb.state='queued' AND (
    EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
-            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR c.created_at < r.running_at))
    OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
-            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)));
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR l.created_at < r.running_at)));
 
 -- name: RequestSandboxSessionsCloseOfEndedRuns :many
 -- A claimed session is its agentd's: this asks for the close, with the
@@ -2420,9 +2461,9 @@ UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_
   close_reason_message='the agent run that opened this session ended', updated_at=now()
  WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting','ready','frozen') AND (
    EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
-            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR c.created_at < r.running_at))
    OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
-            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)))
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR l.created_at < r.running_at)))
 RETURNING sb.id::text AS id;
 
 -- name: ListUndeliveredSandboxTaskCalls :many
@@ -7577,13 +7618,15 @@ SELECT c.from_run_id::text AS from_run_id, coalesce(w.storage_key, '')::text AS 
 
 -- name: ReserveAgentRunWorkspace :execrows
 -- Names a workspace's object before it is written, so an upload cut short
--- is still found and deleted. Fenced by the run's lease.
+-- is still found and deleted. Fenced by the run's lease. A lost attempt may
+-- have reserved the same object already.
 INSERT INTO agent_run_workspaces (run_id, account_id, status, storage_key, expires_at)
 SELECT r.id, r.account_id, 'saving', sqlc.arg(storage_key)::text, now() + make_interval(days=>sqlc.arg(retention_days)::integer)
   FROM agent_runs r
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
-ON CONFLICT (run_id) DO NOTHING;
+ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at
+ WHERE agent_run_workspaces.status='saving' AND agent_run_workspaces.storage_key=excluded.storage_key;
 
 -- name: KeepAgentRunWorkspace :execrows
 -- Session files alone are not a conversation: a harness that failed to start

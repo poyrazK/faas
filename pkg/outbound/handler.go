@@ -727,6 +727,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Settlement, deferred later, runs first and turns the reservation
 		// into spend; this frees it when nothing settled.
 		defer h.releaseAgentRunSpend(context.WithoutCancel(ctx), decision.LeaseID, metricIntegrationID)
+		if !h.noteAgentRunAction(ctx, w, agentRun, modelCallActs(r, aiPlan, aiReq, batch != nil || realtime != realtimeNone)) {
+			return
+		}
 	}
 	if batch != nil {
 		// The batch's reservation is stored before the provider sees the

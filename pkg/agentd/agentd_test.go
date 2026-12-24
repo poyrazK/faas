@@ -101,7 +101,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
+		"20261224094400100_agent_run_restarts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -626,6 +627,72 @@ func TestSweepAndRunLoop(t *testing.T) {
 	stop()
 	if err := <-loop; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+// adr: 20261224110000 — with restarts on, a run whose stream or lease is lost
+// runs again as attempt 2, on another node if there is one, and the second
+// loss ends it. One that acted outside its VM fails at once.
+func TestLostRunsRestart(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	fake := &fakeSchedd{}
+	reg := prometheus.NewRegistry()
+	metrics, err := agentd.NewMetrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.RestartLostRuns = true }).WithMetrics(metrics)
+	claim := func() {
+		t.Helper()
+		if claimed, err := a.ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %v %v", claimed, err)
+		}
+	}
+	dropped := queueRun(t, store, "drop")
+	claim()
+	if fake.start.GetAttempt() != 1 || fake.start.GetAvoidNodeId() != "" {
+		t.Fatalf("first start %+v", fake.start)
+	}
+	if run := runState(t, store, dropped); run.State != agentstore.StateQueued || run.Attempt != 2 {
+		t.Fatalf("dropped run %+v", run)
+	}
+	claim()
+	if fake.start.GetAttempt() != 2 || fake.start.GetAvoidNodeId() != "agents-1" {
+		t.Fatalf("second start %+v", fake.start)
+	}
+	if run := runState(t, store, dropped); run.State != agentstore.StateFailed || run.OutcomeCode != agentstore.LostTransport {
+		t.Fatalf("run dropped twice %+v", run)
+	}
+
+	fake.running = func(runID string) {
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_capability_summaries (run_id, account_id, tool_calls) VALUES ($1, $2, 1)`, runID, account); err != nil {
+			t.Error(err)
+		}
+	}
+	acted := queueRun(t, store, "drop-measured")
+	claim()
+	if run := runState(t, store, acted); run.State != agentstore.StateFailed || run.Attempt != 1 {
+		t.Fatalf("a run that acted %+v", run)
+	}
+	fake.running = nil
+
+	expired := queueRun(t, store, "ok")
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state='running', started_at=now(), running_at=now(),
+		lease_token='gone', lease_expires_at=now()-interval '1 second' WHERE id=$1`, expired); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	claim()
+	if run := runState(t, store, expired); run.State != agentstore.StateSucceeded || run.Attempt != 2 {
+		t.Fatalf("expired run %+v", run)
+	}
+	for _, reason := range []string{agentstore.LostTransport, agentstore.LostLease} {
+		if got := counterValue(t, reg, "agent_run_restarts_total", map[string]string{"reason": reason}); got != 1 {
+			t.Errorf("restarts by %s = %v, want 1", reason, got)
+		}
 	}
 }
 

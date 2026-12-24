@@ -3460,6 +3460,28 @@ func (q *Queries) AppendAgentRunOutputEvent(ctx context.Context, db DBTX, arg Ap
 	return result.RowsAffected(), nil
 }
 
+const appendAgentRunRestartEvent = `-- name: AppendAgentRunRestartEvent :exec
+SELECT append_agent_run_event($1::text::uuid, $2::text::uuid, 'state',
+  jsonb_build_object('state', 'queued', 'attempt', $3::integer, 'reason', $4::text), NULL)
+`
+
+type AppendAgentRunRestartEventParams struct {
+	RunID     string
+	AccountID string
+	Attempt   int32
+	Reason    string
+}
+
+func (q *Queries) AppendAgentRunRestartEvent(ctx context.Context, db DBTX, arg AppendAgentRunRestartEventParams) error {
+	_, err := db.Exec(ctx, appendAgentRunRestartEvent,
+		arg.RunID,
+		arg.AccountID,
+		arg.Attempt,
+		arg.Reason,
+	)
+	return err
+}
+
 const approveAgentA2ARemoteFirst = `-- name: ApproveAgentA2ARemoteFirst :exec
 UPDATE agent_a2a_remotes SET first_approved_at = coalesce(first_approved_at, $2::timestamptz) WHERE id = $1
 `
@@ -5942,13 +5964,14 @@ UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
   outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
  WHERE sb.state='queued' AND (
    EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
-            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR c.created_at < r.running_at))
    OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
-            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)))
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR l.created_at < r.running_at)))
 `
 
 // ADR-20261027090016 amendment 4: a session a run opened through the
-// gateway ends with the run. A queued one has no VM, so it closes here.
+// gateway ends with the run, or with the run's attempt when that was lost
+// (ADR-20261224110000). A queued one has no VM, so it closes here.
 // The pass starts from the live sessions (sandbox_sessions_live_idx) and
 // looks each one's link up by its key, so it costs what is live, not every
 // link a run ever wrote: the links are kept with their sessions.
@@ -6590,7 +6613,8 @@ func (q *Queries) CountOpenListingHandoffs(ctx context.Context, db DBTX, arg Cou
 
 const countOpenRunSandboxSessions = `-- name: CountOpenRunSandboxSessions :one
 SELECT count(*)::integer FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
- WHERE l.run_id=$1::text::uuid AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+  JOIN agent_runs r ON r.id=l.run_id
+ WHERE l.run_id=$1::text::uuid AND (r.running_at IS NULL OR l.created_at >= r.running_at) AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL
 `
 
 // The sessions a run holds open through the gateway's tools, against
@@ -7656,6 +7680,16 @@ func (q *Queries) DropAgentRunIssueSource(ctx context.Context, db DBTX, arg Drop
 	return inputs, err
 }
 
+const dropAgentRunUsage = `-- name: DropAgentRunUsage :exec
+DELETE FROM agent_run_usage WHERE run_id=$1::text::uuid
+`
+
+// The lost attempt's memory is Gregale's loss; the next attempt records its own.
+func (q *Queries) DropAgentRunUsage(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, dropAgentRunUsage, runID)
+	return err
+}
+
 const dueAgentLockAccounts = `-- name: DueAgentLockAccounts :many
 SELECT l.account_id FROM agent_resource_locks l
  WHERE (l.state='held' AND l.expires_at <= now())
@@ -8501,6 +8535,22 @@ func (q *Queries) FailActingSandboxDesktopRun(ctx context.Context, db DBTX, arg 
 	return session_id, err
 }
 
+const failExpiredAgentRun = `-- name: FailExpiredAgentRun :execrows
+UPDATE agent_runs SET state='failed', outcome_code='lease_lost',
+  outcome_message='Gregale lost contact with the run while it was running',
+  finished_at=now(), lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+ WHERE id=$1::text::uuid
+`
+
+// The caller holds the row's lock.
+func (q *Queries) FailExpiredAgentRun(ctx context.Context, db DBTX, runID string) (int64, error) {
+	result, err := db.Exec(ctx, failExpiredAgentRun, runID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const failExpiredLiveSandboxSessions = `-- name: FailExpiredLiveSandboxSessions :execrows
 UPDATE sandbox_sessions SET state='failed', outcome_code='lease_lost',
   outcome_message='agentd lost the session; its VM ended with it', lease_token=NULL, lease_expires_at=NULL, closed_at=now(), updated_at=now()
@@ -8527,39 +8577,6 @@ func (q *Queries) FailExpiredLiveSandboxSessions(ctx context.Context, db DBTX, a
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const failExpiredRunningAgentRuns = `-- name: FailExpiredRunningAgentRuns :many
-UPDATE agent_runs SET state='failed', outcome_code='lease_lost',
-  outcome_message='agentd lost the lease while the run was running; a running run is never replayed',
-  finished_at=now(), lease_token=NULL, lease_expires_at=NULL, updated_at=now()
- WHERE state IN ('running','delivering') AND lease_expires_at < now()
- RETURNING id::text AS id, account_id::text AS account_id
-`
-
-type FailExpiredRunningAgentRunsRow struct {
-	ID        string
-	AccountID string
-}
-
-func (q *Queries) FailExpiredRunningAgentRuns(ctx context.Context, db DBTX) ([]FailExpiredRunningAgentRunsRow, error) {
-	rows, err := db.Query(ctx, failExpiredRunningAgentRuns)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []FailExpiredRunningAgentRunsRow{}
-	for rows.Next() {
-		var i FailExpiredRunningAgentRunsRow
-		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const failImageUnavailableSandboxSessions = `-- name: FailImageUnavailableSandboxSessions :execrows
@@ -10084,6 +10101,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
+  (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
   v.capability_policy, v.record_content, v.keep_workspace, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
@@ -10120,6 +10138,7 @@ type GetAgentRunClaimRow struct {
 	SourceBytes            pgtype.Int8
 	QueuedAt               pgtype.Timestamptz
 	PauseDuringModelCalls  bool
+	LostNodeID             string
 	CapabilityPolicy       []byte
 	RecordContent          bool
 	KeepWorkspace          bool
@@ -10157,6 +10176,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.SourceBytes,
 		&i.QueuedAt,
 		&i.PauseDuringModelCalls,
+		&i.LostNodeID,
 		&i.CapabilityPolicy,
 		&i.RecordContent,
 		&i.KeepWorkspace,
@@ -16003,6 +16023,7 @@ SELECT p.created_at,
   JOIN agent_runs r ON r.id = p.run_id
   LEFT JOIN agent_run_approval_decisions d ON d.approval_id = p.id
  WHERE p.run_id = $1::text::uuid AND r.lease_token = $2::text
+   AND p.created_at >= r.running_at -- not those of an attempt that was lost
  ORDER BY p.created_at
  LIMIT $3::integer
 `
@@ -19693,6 +19714,37 @@ func (q *Queries) LockDeliveringAgentRun(ctx context.Context, db DBTX, runID str
 	return i, err
 }
 
+const lockExpiredRunningAgentRuns = `-- name: LockExpiredRunningAgentRuns :many
+SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
+ WHERE state IN ('running','delivering') AND lease_expires_at < now()
+ ORDER BY id FOR UPDATE SKIP LOCKED
+`
+
+type LockExpiredRunningAgentRunsRow struct {
+	ID        string
+	AccountID string
+}
+
+func (q *Queries) LockExpiredRunningAgentRuns(ctx context.Context, db DBTX) ([]LockExpiredRunningAgentRunsRow, error) {
+	rows, err := db.Query(ctx, lockExpiredRunningAgentRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockExpiredRunningAgentRunsRow{}
+	for rows.Next() {
+		var i LockExpiredRunningAgentRunsRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockHumanInputAccount = `-- name: LockHumanInputAccount :exec
 SELECT pg_advisory_xact_lock(hashtextextended('agent-human-inputs:' || $1::text, 0))
 `
@@ -19700,6 +19752,23 @@ SELECT pg_advisory_xact_lock(hashtextextended('agent-human-inputs:' || $1::text,
 func (q *Queries) LockHumanInputAccount(ctx context.Context, db DBTX, accountID string) error {
 	_, err := db.Exec(ctx, lockHumanInputAccount, accountID)
 	return err
+}
+
+const lockLeasedAgentRun = `-- name: LockLeasedAgentRun :one
+SELECT account_id::text AS account_id FROM agent_runs
+ WHERE id=$1::text::uuid AND lease_token=$2::text AND state='running' FOR UPDATE
+`
+
+type LockLeasedAgentRunParams struct {
+	RunID      string
+	LeaseToken string
+}
+
+func (q *Queries) LockLeasedAgentRun(ctx context.Context, db DBTX, arg LockLeasedAgentRunParams) (string, error) {
+	row := db.QueryRow(ctx, lockLeasedAgentRun, arg.RunID, arg.LeaseToken)
+	var account_id string
+	err := row.Scan(&account_id)
+	return account_id, err
 }
 
 const lockLiveSandboxSession = `-- name: LockLiveSandboxSession :one
@@ -20235,7 +20304,8 @@ type MarkAgentRunRunningParams struct {
 	LeaseToken           string
 }
 
-// The at-most-once fence (ADR-20261027090010 §4): from here a lost lease fails the run.
+// The at-most-once fence (ADR-20261027090010 §4): from here a lost lease fails
+// the run, or restarts one that has not acted outside (ADR-20261224110000).
 func (q *Queries) MarkAgentRunRunning(ctx context.Context, db DBTX, arg MarkAgentRunRunningParams) (int64, error) {
 	result, err := db.Exec(ctx, markAgentRunRunning,
 		arg.NodeID,
@@ -23406,6 +23476,17 @@ func (q *Queries) ReleaseAgentMissionWork(ctx context.Context, db DBTX, id pgtyp
 	return err
 }
 
+const releaseAgentRunApprovals = `-- name: ReleaseAgentRunApprovals :exec
+UPDATE agent_run_approvals p SET released_at=now()
+ WHERE p.run_id=$1::text::uuid AND p.released_at IS NULL
+`
+
+// Closes the approvals a lost attempt still waited for.
+func (q *Queries) ReleaseAgentRunApprovals(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, releaseAgentRunApprovals, runID)
+	return err
+}
+
 const releaseEndedSandboxNamedVolumeWriters = `-- name: ReleaseEndedSandboxNamedVolumeWriters :many
 UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
   FROM sandbox_sessions s
@@ -24063,9 +24144,9 @@ UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_
   close_reason_message='the agent run that opened this session ended', updated_at=now()
  WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting','ready','frozen') AND (
    EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
-            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR c.created_at < r.running_at))
    OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
-            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)))
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL OR l.created_at < r.running_at)))
 RETURNING sb.id::text AS id
 `
 
@@ -24268,7 +24349,8 @@ SELECT r.id, r.account_id, 'saving', $1::text, now() + make_interval(days=>$2::i
   FROM agent_runs r
  WHERE r.id=$3::text::uuid AND r.account_id=$4::text::uuid
  AND r.lease_token=$5::text AND r.state='running'
-ON CONFLICT (run_id) DO NOTHING
+ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at
+ WHERE agent_run_workspaces.status='saving' AND agent_run_workspaces.storage_key=excluded.storage_key
 `
 
 type ReserveAgentRunWorkspaceParams struct {
@@ -24280,7 +24362,8 @@ type ReserveAgentRunWorkspaceParams struct {
 }
 
 // Names a workspace's object before it is written, so an upload cut short
-// is still found and deleted. Fenced by the run's lease.
+// is still found and deleted. Fenced by the run's lease. A lost attempt may
+// have reserved the same object already.
 func (q *Queries) ReserveAgentRunWorkspace(ctx context.Context, db DBTX, arg ReserveAgentRunWorkspaceParams) (int64, error) {
 	result, err := db.Exec(ctx, reserveAgentRunWorkspace,
 		arg.StorageKey,
@@ -24398,6 +24481,33 @@ func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSan
 	var i ResolveSandboxCLIRow
 	err := row.Scan(&i.AppID, &i.Slug, &i.AppStatus)
 	return i, err
+}
+
+const restartAgentRun = `-- name: RestartAgentRun :one
+UPDATE agent_runs r SET state='queued', attempt=r.attempt+1, lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL,
+  started_at=NULL, running_at=NULL, instance_id=NULL, boot_ms=NULL, deadline_credit_max_sec=0, updated_at=now()
+ WHERE r.id=$1::text::uuid AND r.state='running' AND r.attempt < $2::integer
+   AND r.cancel_requested_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM agent_run_capability_summaries s
+     WHERE s.run_id=r.id AND (s.tool_calls > s.safe_tool_calls OR s.acted_at IS NOT NULL))
+RETURNING r.attempt
+`
+
+type RestartAgentRunParams struct {
+	RunID       string
+	MaxAttempts int32
+}
+
+// ADR-20261224110000: a run whose machine was lost starts again as its next
+// attempt, unless it may have acted outside its VM. The caller locked the row
+// in an earlier statement, so this one sees every call counted before the
+// lock, and outboundd refuses to count any after it. node_id stays: the next
+// attempt avoids that node.
+func (q *Queries) RestartAgentRun(ctx context.Context, db DBTX, arg RestartAgentRunParams) (int32, error) {
+	row := db.QueryRow(ctx, restartAgentRun, arg.RunID, arg.MaxAttempts)
+	var attempt int32
+	err := row.Scan(&attempt)
+	return attempt, err
 }
 
 const resumeSandboxDesktopRun = `-- name: ResumeSandboxDesktopRun :execrows
