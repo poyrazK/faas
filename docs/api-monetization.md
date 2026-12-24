@@ -990,7 +990,8 @@ and a Stripe account.
    ```
 
 2. **Connect Stripe and let it charge cards.** Without `--collection charge`,
-   invoices stay drafts in Stripe and nobody is charged. Check the
+   invoices stay drafts in Stripe and nobody is charged; opening sign-up in
+   the next step warns you about that and a missing schedule. Check the
    [key's permissions](#stripe-key-permissions) first.
 
    ```bash
