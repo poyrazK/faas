@@ -671,6 +671,22 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-missions/{id}/cancel":                     true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"POST /v1/agent-missions/{id}/budget":                     true, // ADR-20261218143724 slice 1c, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/posts":                       true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"PUT /v1/market/publisher":                                true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/publisher":                                true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/listings":                                 true, // ADR-20261224104108, internal capability service-marketplace
+	"PUT /v1/market/listings/{name}":                          true, // ADR-20261224104108, internal capability service-marketplace
+	"DELETE /v1/market/listings/{name}":                       true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/earnings":                                 true, // ADR-20261224104108, internal capability service-marketplace
+	"POST /v1/market/calls/{id}/refund":                       true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/services/{publisher}/{name}":              true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/services":                                 true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/listings/{name}/calls":                    true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/balance":                                  true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/orgs/{slug}/market-subscriptions/{id}/calls":     true, // ADR-20261224104108, internal capability service-marketplace
+	"POST /v1/orgs/{slug}/market-subscriptions":               true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/orgs/{slug}/market-subscriptions":                true, // ADR-20261224104108, internal capability service-marketplace
+	"PATCH /v1/orgs/{slug}/market-subscriptions/{id}":         true, // ADR-20261224104108, internal capability service-marketplace
+	"DELETE /v1/orgs/{slug}/market-subscriptions/{id}":        true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/agent-listings":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"GET /v1/agent-listings":                                  true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"POST /v1/agent-listings/{id}/revoke":                     true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
@@ -854,6 +870,8 @@ var routeExclude = map[string]bool{
 	"POST /v1/admin/ops/accounts/{id}/revert-email":                 true, // operator-only account recovery (ADR-20261110100000)
 	"POST /v1/admin/ops/accounts/{id}/make-org-owner":               true, // operator-only org recovery (ADR-20261114170352)
 	"POST /v1/admin/ops/accounts/{id}/object-storage-ceiling":       true, // operator-only support grant (ADR-20261101214152)
+	"POST /v1/admin/ops/accounts/{id}/market-credit":                true, // operator-only marketplace test money (ADR-20261224104108)
+	"POST /v1/admin/ops/market/{publisher}/{name}/{action}":         true, // operator-only marketplace suspension (ADR-20261224104108)
 	"POST /v1/admin/ops/accounts/{id}/complimentary":                true, // operator-only complimentary plan (ADR-20261111140000)
 	"POST /v1/admin/ops/nodes/{name}/drain":                         true, // operator-only node lifecycle control
 	"POST /v1/admin/ops/nodes/{name}/force-drain":                   true, // operator-only destructive node lifecycle control
@@ -1463,6 +1481,7 @@ var dtoExclude = map[string]bool{
 	// every other Obs* DTO stays admin-only and is excluded here.
 	"ObsAccountMutationResponse":      true,
 	"ObsObjectStorageCeilingResponse": true, // operator-only support grant view (ADR-20261101214152)
+	"ObsMarketCreditResponse":         true, // operator-only marketplace test money (ADR-20261224104108)
 	"ObsComplimentaryResponse":        true, // operator-only complimentary plan view (ADR-20261111140000)
 	"ObsAppDetail":                    true,
 	"ObsAppDetailResponse":            true,

@@ -2408,7 +2408,7 @@ See [How scaling to zero works](cold-wake.md#opting-out-keep-n-instances-warm-pr
 
 ### `method_not_allowed`
 
-HTTP 405 Method Not Allowed · MCP instance probe failed; Method not allowed; Routes read failed
+HTTP 405 Method Not Allowed · Method not allowed; MCP instance probe failed; Routes read failed
 
 ### `mfa_disable_cooldown`
 
