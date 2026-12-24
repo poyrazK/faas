@@ -6448,6 +6448,109 @@ Revoke a sandbox job credential, including for queued jobs
 
 `gregale sandbox job secret revoke <project/environment/key>`
 
+#### sandbox job definition
+
+Save job definitions and run them by name
+
+`gregale sandbox job definition <list|get|set|run|delete>`
+
+##### sandbox job definition list
+
+List saved definitions and their active revisions
+
+`gregale sandbox job definition list`
+
+##### sandbox job definition get
+
+Show a saved definition
+
+`gregale sandbox job definition get <name> [--revision <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--revision <N>` | saved revision (default the active one) |  |
+
+##### sandbox job definition set
+
+Save a job file as a definition&#39;s next revision
+
+`gregale sandbox job definition set <name> --file <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | version 1 JSON job definition without a source | required |
+
+Examples:
+
+```sh
+gregale sandbox job definition set ci --file sandbox-job.json
+```
+
+##### sandbox job definition run
+
+Start a saved definition and follow the job
+
+`gregale sandbox job definition run <name> [--repo <OWNER/REPO>] [--ref <REF>] [--install-id <ID>] [--snapshot <ID>] [--revision <N>] [--check] [--detach] [--key <KEY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <OWNER/REPO>` | connected GitHub repository |  |
+| `--ref <REF>` | branch, tag or commit |  |
+| `--install-id <ID>` | GitHub App installation to use |  |
+| `--snapshot <ID>` | use an existing workspace snapshot |  |
+| `--revision <N>` | saved revision (default the active one) |  |
+| `--check` | validate the job without starting it |  |
+| `--detach` | return the job ID immediately |  |
+| `--key <KEY>` | reuse this key when retrying the same submission |  |
+
+Examples:
+
+```sh
+gregale sandbox job definition run ci --repo acme/api --ref main
+```
+
+##### sandbox job definition delete
+
+Delete a definition and all its revisions
+
+`gregale sandbox job definition delete <name>`
+
+#### sandbox job trigger
+
+Run a saved definition on pull requests
+
+`gregale sandbox job trigger <get|set|delete>`
+
+##### sandbox job trigger get
+
+Show a definition&#39;s pull request trigger
+
+`gregale sandbox job trigger get <definition>`
+
+##### sandbox job trigger set
+
+Run a definition on a repository&#39;s pull requests
+
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--install-id <ID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <OWNER/REPO>` | connected GitHub repository | required |
+| `--base <BRANCH>` | run only for pull requests into this branch (default every branch) |  |
+| `--install-id <ID>` | GitHub App installation to use |  |
+
+Examples:
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --base main
+```
+
+##### sandbox job trigger delete
+
+Stop running a definition on pull requests
+
+`gregale sandbox job trigger delete <definition>`
+
 #### sandbox job report
 
 Summarize JUnit results from a saved job artifact
