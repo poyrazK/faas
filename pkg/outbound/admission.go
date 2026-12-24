@@ -476,7 +476,10 @@ type AdmissionSpec struct {
 	// replay. The handler has already checked that the integration is the
 	// account's own customer AI integration, so it needs no BindingAppID;
 	// the integration's limits still apply (ADR 20261114180740).
-	GatewayOwn                     bool
+	GatewayOwn bool
+	// CustomerKey admits a call on the customer's own provider key: the
+	// integration's cost caps do not apply (ADR-20261222164500 slice 3).
+	CustomerKey                    bool
 	CircuitBreakerFailureThreshold int
 	CircuitBreakerOpenSeconds      int
 	RetryBudgetPerMinute           int
