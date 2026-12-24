@@ -87,11 +87,15 @@ func visibleCliCommandsWith(auth, realtimePreview, monetization, mcpGateway bool
 	fullClone := fullEnvironmentCloneCLI()
 	branches := environmentBranchCLI()
 	search := searchCLI()
-	if !search && auth && monetization && realtimePreview && fullClone && branches && mcpGateway {
+	gpu := gpuCLIEnabled()
+	if gpu && !search && auth && monetization && realtimePreview && fullClone && branches && mcpGateway {
 		return cliCommands
 	}
 	visible := make([]cliCommand, 0, len(cliCommands))
 	for _, command := range cliCommands {
+		if command.Name == "gpu" && !gpu {
+			continue
+		}
 		if !auth {
 			if command.Unreleased {
 				continue

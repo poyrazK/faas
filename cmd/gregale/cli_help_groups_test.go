@@ -20,6 +20,7 @@ func enableEveryCLIFeature(t *testing.T) {
 	t.Setenv("FAAS_FULL_ENVIRONMENT_CLONES_ENABLED", "1")
 	t.Setenv("FAAS_ENVIRONMENT_BRANCHES_ENABLED", "1")
 	t.Setenv("FAAS_MCP_GATEWAY_PREVIEW_ENABLED", "1")
+	t.Setenv("FAAS_GPU_ENDPOINTS_PREVIEW", "1")
 }
 
 // cliTreeUnplacedCommands are customer commands the command tree does not
