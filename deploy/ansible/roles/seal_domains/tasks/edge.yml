@@ -279,6 +279,8 @@
       - --domain
       - edge
       - --recipient-only
+      - --writes
+      - "{{ faas_seal_domain_edge_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json

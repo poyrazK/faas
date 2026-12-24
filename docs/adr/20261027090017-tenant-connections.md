@@ -209,6 +209,7 @@ Those of §7, and:
 | `TenantConnectionRenewWaitSec` | 25, how long a refused run waits for a renewed grant |
 | `TenantConnectionRenewQuietSec` | 60, the age below which a refused grant is not renewed |
 | `TenantConnectionRevocationKeepSec` | 86400, how long revoking at the provider is tried |
+| `TenantConnectionPageMissesPerMinute` | 60 links per address that match no sign-in, and as many provider answers |
 | `TenantConnectionReturnWaitSec` | 8, how long the browser waits for the exchange |
 | `TenantConnectionCallTimeoutSec` | 60, connecting included |
 | `TenantConnectionListTimeoutSec` | 10 for reading the servers' tool lists |
@@ -218,7 +219,7 @@ Those of §7, and:
 
 ### Slices
 
-The release is one; the pull requests are not. Everything stays behind the internal `agents` capability and `FAAS_OUTBOUND_AGENT_CONNECTIONS`, off by default.
+The release is one; the pull requests are not. Everything stays behind the internal `agents` capability and `FAAS_OUTBOUND_AGENT_CONNECTIONS`, off by default. `faas_agent_connections` in `group_vars/control_plane/agent_runs.yml` sets it on outboundd and apid together.
 
 1. **Own MCP servers** (built 2026-12-22, switched off). The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
 2. **OAuth clients and sign-in** (built 2026-12-22, switched off; not yet tried against Linear). Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
@@ -231,6 +232,19 @@ The release is one; the pull requests are not. Everything stays behind the inter
 - A tool is known by its name. If a server changes what a tool does, its mode stays. Approvals show the actual arguments.
 - Approval controls what is sent, not what the provider then does with it.
 - An allowed read-only tool can still carry data out in its arguments.
+- A server's tool descriptions and schemas reach the model before any call and do not taint the run. A server the seller did not mark `trusted` could put instructions there; tools that act still wait for approval by default.
+- GitHub grants an OAuth App every scope the customer approved for it before, so a connection can hold more than it asked for. The policy still limits which tools are offered.
+- One browser holds one sign-in at a time. Starting a second ends the first, which then has to be started again.
+
+### Security review (2026-12-23)
+
+After the slices merged, before any release. Links, state, cookie, tenant isolation, sealing, revocation during an exchange and credential echoes held up. Changed:
+
+- **An approval says when it does not show everything.** The summary is cut at 2,048 bytes, so a misled agent could put the harmful part past the cut. `arguments_incomplete` is set on the approval and its webhook, and the CLI warns. The CLI also prints a pending call's arguments in full below its table, which cuts them at 60 characters.
+- **The three browser pages are limited per address.** Only a well-formed link or answer that matches no sign-in counts; anything else is refused without a database read. The provider's answers have their own limit, so reloaded or hostile links cannot stop a customer who is coming back.
+- **The customer's name is cleaned on the connect page.** Tenant names may hold characters that hide or reorder text.
+- **gatewayd-internal no longer adds its Content-Security-Policy beside apid's.** Browsers enforce both, and the edge's forbids a form that leads to a provider. Production's public edge reaches apid directly and was not affected.
+- **Turning the switch off no longer stops connections from ending.** outboundd keeps revoking at the providers and deleting expired tokens, and `GET` and `DELETE /v1/tenant-connections` keep working. New sign-ins, renewals and use in runs stop.
 
 ### Open questions
 
