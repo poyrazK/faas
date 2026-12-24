@@ -7,6 +7,7 @@
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -43444,6 +43445,23 @@ CREATE TABLE public.ai_model_credit_entries (
 
 
 --
+-- Name: ai_model_early_refunds; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_model_early_refunds (
+    provider text NOT NULL,
+    refund_ref text NOT NULL,
+    order_ref text NOT NULL,
+    refunded_cents bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_model_early_refunds_order_ref_check CHECK ((order_ref <> ''::text)),
+    CONSTRAINT ai_model_early_refunds_provider_check CHECK ((provider <> ''::text)),
+    CONSTRAINT ai_model_early_refunds_refund_ref_check CHECK ((refund_ref <> ''::text)),
+    CONSTRAINT ai_model_early_refunds_refunded_cents_check CHECK ((refunded_cents > 0))
+);
+
+
+--
 -- Name: ai_model_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -86188,6 +86206,14 @@ ALTER TABLE ONLY public.ai_model_credit_entries
 
 
 --
+-- Name: ai_model_early_refunds ai_model_early_refunds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_early_refunds
+    ADD CONSTRAINT ai_model_early_refunds_pkey PRIMARY KEY (provider, refund_ref);
+
+
+--
 -- Name: ai_model_settings ai_model_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106026,6 +106052,20 @@ CREATE INDEX ai_model_credit_entries_account_idx ON public.ai_model_credit_entri
 --
 
 CREATE UNIQUE INDEX ai_model_credit_entries_ref_idx ON public.ai_model_credit_entries USING btree (provider, kind, provider_ref) WHERE (provider_ref IS NOT NULL);
+
+
+--
+-- Name: ai_model_early_refunds_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ai_model_early_refunds_created_idx ON public.ai_model_early_refunds USING btree (created_at);
+
+
+--
+-- Name: ai_model_early_refunds_order_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ai_model_early_refunds_order_idx ON public.ai_model_early_refunds USING btree (provider, order_ref);
 
 
 --

@@ -142,3 +142,47 @@ func TestSupplierKeyIsResealed(t *testing.T) {
 		t.Fatal("the old ciphertext is still stored")
 	}
 }
+
+// Providers do not deliver events in order.
+func TestRefundBeforePurchase(t *testing.T) {
+	s, account := openStore(t, api.PlanPro)
+	ctx := context.Background()
+	for range 2 {
+		if known, err := s.Refund(ctx, "polar", "order-1", "r1", 600); err != nil || known {
+			t.Fatalf("early refund: %t %v", known, err)
+		}
+	}
+	for range 2 {
+		if err := s.Purchase(ctx, account, "polar", "order-1", 1_000_000, 1200); err != nil {
+			t.Fatal(err)
+		}
+		if got := credit(t, s, account); got != 500_000 {
+			t.Fatalf("credit = %d, want the refunded half gone", got)
+		}
+	}
+	if known, err := s.Refund(ctx, "polar", "order-1", "r1", 600); err != nil || !known || credit(t, s, account) != 500_000 {
+		t.Fatalf("redelivered refund: %t %v", known, err)
+	}
+}
+
+func TestGrantReportsARepeat(t *testing.T) {
+	s, account := openStore(t, api.PlanPro)
+	_, other := openStore(t, api.PlanPro)
+	ctx := context.Background()
+	for _, want := range []bool{true, false} {
+		if added, err := s.Grant(ctx, account, "g1", 1000, "pilot"); err != nil || added != want {
+			t.Fatalf("grant = %t %v, want %t", added, err, want)
+		}
+	}
+	for _, reuse := range []struct {
+		account string
+		amount  int64
+	}{{account, 2000}, {other, 1000}} {
+		if _, err := s.Grant(ctx, reuse.account, "g1", reuse.amount, "pilot"); !errors.Is(err, aimodels.ErrConflict) {
+			t.Fatalf("key reused for %+v = %v", reuse, err)
+		}
+	}
+	if got := credit(t, s, account); got != 1000 {
+		t.Fatalf("credit = %d", got)
+	}
+}

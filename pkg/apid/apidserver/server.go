@@ -6025,7 +6025,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/admin/ai-models/suppliers/{supplier}", s.authLimited(s.requireAdminCredentialMutation(s.gregaleModels.PutSupplier)))
 	mux.HandleFunc("PUT /v1/admin/ai-models/models", s.authLimited(s.requireAdminMutation(s.gregaleModels.PutModel)))
 	mux.HandleFunc("PUT /v1/admin/ai-models/allowances", s.authLimited(s.requireAdminMutation(s.gregaleModels.PutAllowances)))
-	mux.HandleFunc("POST /v1/admin/accounts/{id}/ai-model-credit", s.authLimited(s.requireAdminMutation(s.gregaleModels.GrantCredit)))
+	mux.HandleFunc("POST /v1/admin/accounts/{id}/ai-model-credit", s.authLimited(s.requireAdminRecoveryMutation(s.gregaleModels.GrantCredit)))
 	// ADR-361 account abuse hold: an operator places or releases it after
 	// reviewing egress abuse. schedd places egress_fanout holds itself.
 	mux.HandleFunc("POST /v1/admin/accounts/{id}/abuse-hold",

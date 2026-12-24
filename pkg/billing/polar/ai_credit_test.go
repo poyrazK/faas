@@ -103,6 +103,10 @@ func TestVerifyWebhookMarksAICreditOrders(t *testing.T) {
 			if err != nil || ev.Type != tc.wantType || ev.AICreditPackCents != tc.pack || ev.PlanID != "" && tc.pack > 0 {
 				t.Fatalf("event = %+v, %v", ev, err)
 			}
+			// The mark keeps the invoice out of referral first payments.
+			if marked := ev.Invoice.Details.AICreditPack; marked != (tc.name != "plan order") {
+				t.Fatalf("invoice marked as a credit pack = %t", marked)
+			}
 			if tc.pack > 0 && ev.AICreditAccountID != "account-1" {
 				t.Fatalf("account = %q", ev.AICreditAccountID)
 			}

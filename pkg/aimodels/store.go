@@ -26,6 +26,26 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// RepayDebtSQL moves this month's unused allowance ($2 is the plan) into the
+// negative credit of account $1. Without it a debt would be taken off every
+// month's allowance and never end. An account without debt writes nothing.
+const RepayDebtSQL = `
+	UPDATE ai_model_wallets wallet
+	   SET allowance_month = month.start,
+	       allowance_used_millicents = this.used + LEAST(this.allowance - this.used, -wallet.credit_millicents),
+	       credit_millicents = wallet.credit_millicents + LEAST(this.allowance - this.used, -wallet.credit_millicents),
+	       updated_at = now()
+	  FROM (SELECT locked.account_id,
+	               CASE WHEN locked.allowance_month = (date_trunc('month', now() AT TIME ZONE 'UTC'))::date
+	                    THEN locked.allowance_used_millicents ELSE 0 END AS used,
+	               CASE $2::text WHEN 'hobby' THEN settings.hobby_allowance_millicents
+	                             WHEN 'pro' THEN settings.pro_allowance_millicents
+	                             WHEN 'scale' THEN settings.scale_allowance_millicents ELSE 0 END AS allowance
+	          FROM (SELECT * FROM ai_model_wallets WHERE account_id = $1 AND credit_millicents < 0 FOR UPDATE) locked
+	          CROSS JOIN ai_model_settings settings) this
+	  CROSS JOIN (SELECT (date_trunc('month', now() AT TIME ZONE 'UTC'))::date AS start) month
+	 WHERE wallet.account_id = this.account_id AND this.allowance > this.used`
+
 func storeError(operation string, err error) error {
 	if err == nil {
 		return nil
@@ -174,6 +194,13 @@ func (s *Store) SetAllowances(ctx context.Context, a Allowances) error {
 func (s *Store) Balance(ctx context.Context, accountID string) (Balance, error) {
 	var b Balance
 	var now time.Time
+	var plan string
+	if err := s.pool.QueryRow(ctx, `SELECT plan FROM accounts WHERE id = $1`, accountID).Scan(&plan); err != nil {
+		return b, storeError("read AI model balance", err)
+	}
+	if _, err := s.pool.Exec(ctx, RepayDebtSQL, accountID, plan); err != nil {
+		return b, storeError("read AI model balance", err)
+	}
 	err := s.pool.QueryRow(ctx, `
 		SELECT now(), COALESCE(wallet.credit_millicents, 0),
 		       CASE account.plan WHEN 'hobby' THEN settings.hobby_allowance_millicents
@@ -209,20 +236,79 @@ func (s *Store) Entries(ctx context.Context, accountID string, limit int) ([]Ent
 	return out, storeError("list AI model credit", err)
 }
 
-// Grant adds operator credit. requestID makes a retried grant count once.
-func (s *Store) Grant(ctx context.Context, accountID, requestID string, amount int64, note string) error {
+// Grant adds operator credit. requestID makes a retried grant count once: it
+// returns false when that request already granted this credit, and ErrConflict
+// when it made another grant.
+func (s *Store) Grant(ctx context.Context, accountID, requestID string, amount int64, note string) (bool, error) {
 	if amount < 1 || amount > api.AIModelCreditGrantMaxMillicents || requestID == "" || len(requestID) > 128 || len(note) > 500 {
-		return ErrInvalid
+		return false, ErrInvalid
 	}
-	return s.apply(ctx, entryWrite{account: accountID, kind: EntryGrant, amount: amount, provider: "operator", ref: requestID, note: note})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, storeError("grant AI model credit", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	added, err := applyEntry(ctx, tx, entryWrite{account: accountID, kind: EntryGrant, amount: amount, provider: "operator", ref: requestID, note: note})
+	if err != nil {
+		return false, err
+	}
+	if !added {
+		var same bool
+		if err := tx.QueryRow(ctx, `
+			SELECT account_id = $2 AND amount_millicents = $3 FROM ai_model_credit_entries
+			 WHERE provider = 'operator' AND kind = 'grant' AND provider_ref = $1`, requestID, accountID, amount).Scan(&same); err != nil {
+			return false, storeError("grant AI model credit", err)
+		}
+		if !same {
+			return false, fmt.Errorf("grant AI model credit: %w", ErrConflict)
+		}
+	}
+	return added, storeError("grant AI model credit", tx.Commit(ctx))
 }
 
-// Purchase credits a paid pack once per provider order.
+// Purchase credits a paid pack once per provider order, less any refund that
+// arrived before it.
 func (s *Store) Purchase(ctx context.Context, accountID, provider, orderID string, amount, paidCents int64) error {
 	if amount < 1 || provider == "" || orderID == "" || paidCents < 0 {
 		return ErrInvalid
 	}
-	return s.apply(ctx, entryWrite{account: accountID, kind: EntryPurchase, amount: amount, provider: provider, ref: orderID, order: orderID, paid: &paidCents})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return storeError("buy AI model credit", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockOrder(ctx, tx, provider, orderID); err != nil {
+		return err
+	}
+	if _, err := applyEntry(ctx, tx, entryWrite{account: accountID, kind: EntryPurchase, amount: amount, provider: provider, ref: orderID, order: orderID, paid: &paidCents}); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `
+		DELETE FROM ai_model_early_refunds WHERE provider = $1 AND order_ref = $2 RETURNING refund_ref, refunded_cents`, provider, orderID)
+	if err != nil {
+		return storeError("buy AI model credit", err)
+	}
+	type early struct {
+		Ref   string
+		Cents int64
+	}
+	refunds, err := pgx.CollectRows(rows, pgx.RowToStructByPos[early])
+	if err != nil {
+		return storeError("buy AI model credit", err)
+	}
+	for _, refund := range refunds {
+		if _, err := refundOrder(ctx, tx, provider, orderID, refund.Ref, refund.Cents); err != nil {
+			return err
+		}
+	}
+	return storeError("buy AI model credit", tx.Commit(ctx))
+}
+
+// lockOrder makes one order's purchase and refunds take turns, so neither
+// misses the other.
+func lockOrder(ctx context.Context, tx pgx.Tx, provider, orderID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gregale:ai-credit-order:' || $1::text || ':' || $2::text, 0))`, provider, orderID)
+	return storeError("lock AI model credit order", err)
 }
 
 type entryWrite struct {
@@ -233,41 +319,31 @@ type entryWrite struct {
 	note                 string
 }
 
-func (s *Store) apply(ctx context.Context, entry entryWrite) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return storeError("change AI model credit", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := applyEntry(ctx, tx, entry); err != nil {
-		return err
-	}
-	return storeError("change AI model credit", tx.Commit(ctx))
-}
-
 // applyEntry writes the ledger row and moves the wallet. A reference already
-// in the ledger changes nothing.
-func applyEntry(ctx context.Context, tx pgx.Tx, entry entryWrite) error {
+// in the ledger changes nothing and returns false.
+func applyEntry(ctx context.Context, tx pgx.Tx, entry entryWrite) (bool, error) {
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO ai_model_credit_entries (id, account_id, kind, amount_millicents, provider, provider_ref, order_ref, paid_cents, note)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9)
 		ON CONFLICT (provider, kind, provider_ref) WHERE provider_ref IS NOT NULL DO NOTHING`,
 		uuid.New(), entry.account, entry.kind, entry.amount, entry.provider, entry.ref, entry.order, entry.paid, entry.note)
 	if err != nil {
-		return storeError("record AI model credit", err)
+		return false, storeError("record AI model credit", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return nil
+		return false, nil
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO ai_model_wallets AS wallet (account_id, credit_millicents) VALUES ($1, $2)
 		ON CONFLICT (account_id) DO UPDATE
 		   SET credit_millicents = wallet.credit_millicents + EXCLUDED.credit_millicents, updated_at = now()`, entry.account, entry.amount)
-	return storeError("change AI model credit", err)
+	return err == nil, storeError("change AI model credit", err)
 }
 
 // Refund takes back the refunded share of a pack, never more than the pack in
-// total. It returns false when the order bought no pack.
+// total. Providers do not deliver events in order, and a refund does not say
+// what its order bought: with no purchase recorded it returns false and keeps
+// the refund for Purchase to apply.
 func (s *Store) Refund(ctx context.Context, provider, orderID, refundID string, refundedCents int64) (bool, error) {
 	if provider == "" || orderID == "" || refundID == "" || refundedCents < 1 {
 		return false, ErrInvalid
@@ -277,9 +353,38 @@ func (s *Store) Refund(ctx context.Context, provider, orderID, refundID string, 
 		return false, storeError("refund AI model credit", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockOrder(ctx, tx, provider, orderID); err != nil {
+		return false, err
+	}
+	known, err := refundOrder(ctx, tx, provider, orderID, refundID, refundedCents)
+	if err != nil {
+		return false, err
+	}
+	if !known {
+		if err := keepEarlyRefund(ctx, tx, provider, orderID, refundID, refundedCents); err != nil {
+			return false, err
+		}
+	}
+	return known, storeError("refund AI model credit", tx.Commit(ctx))
+}
+
+// keepEarlyRefund stores a refund whose order bought no pack so far. Most are
+// refunds of other orders, so rows are dropped after 90 days, long after a
+// provider stops redelivering.
+func keepEarlyRefund(ctx context.Context, tx pgx.Tx, provider, orderID, refundID string, refundedCents int64) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM ai_model_early_refunds WHERE created_at < now() - interval '90 days'`); err != nil {
+		return storeError("refund AI model credit", err)
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO ai_model_early_refunds (provider, refund_ref, order_ref, refunded_cents) VALUES ($1, $2, $3, $4)
+		ON CONFLICT DO NOTHING`, provider, refundID, orderID, refundedCents)
+	return storeError("refund AI model credit", err)
+}
+
+func refundOrder(ctx context.Context, tx pgx.Tx, provider, orderID, refundID string, refundedCents int64) (bool, error) {
 	var account string
 	var bought, paid int64
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT account_id::text, amount_millicents, COALESCE(paid_cents, 0) FROM ai_model_credit_entries
 		 WHERE provider = $1 AND kind = 'purchase' AND provider_ref = $2 FOR UPDATE`, provider, orderID).Scan(&account, &bought, &paid)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -296,11 +401,11 @@ func (s *Store) Refund(ctx context.Context, provider, orderID, refundID string, 
 	}
 	amount := min(refundShare(bought, paid, refundedCents), bought-returned)
 	if amount > 0 {
-		if err := applyEntry(ctx, tx, entryWrite{account: account, kind: EntryRefund, amount: -amount, provider: provider, ref: refundID, order: orderID}); err != nil {
+		if _, err := applyEntry(ctx, tx, entryWrite{account: account, kind: EntryRefund, amount: -amount, provider: provider, ref: refundID, order: orderID}); err != nil {
 			return false, err
 		}
 	}
-	return true, storeError("refund AI model credit", tx.Commit(ctx))
+	return true, nil
 }
 
 // refundShare is the credit a refund returns, rounded up. paid includes tax,

@@ -30,7 +30,7 @@ type Store interface {
 	Balance(ctx context.Context, accountID string) (aimodels.Balance, error)
 	Entries(ctx context.Context, accountID string, limit int) ([]aimodels.Entry, error)
 	Connect(ctx context.Context, accountID string, maxIntegrations int) (string, error)
-	Grant(ctx context.Context, accountID, requestID string, amount int64, note string) error
+	Grant(ctx context.Context, accountID, requestID string, amount int64, note string) (bool, error)
 	Purchase(ctx context.Context, accountID, provider, orderID string, amount, paidCents int64) error
 	Refund(ctx context.Context, provider, orderID, refundID string, refundedCents int64) (bool, error)
 }
@@ -269,7 +269,8 @@ func (s *Service) PutAllowances(w http.ResponseWriter, r *http.Request, acct sta
 }
 
 // GrantCredit is POST /v1/admin/accounts/{id}/ai-model-credit. The
-// Idempotency-Key also keys the ledger row, so a retry never grants twice.
+// Idempotency-Key keys the ledger row, so a retry never grants twice and
+// says so; the route skips the generic response replay, which could not.
 func (s *Service) GrantCredit(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !s.operator(w) {
 		return
@@ -292,17 +293,20 @@ func (s *Service) GrantCredit(w http.ResponseWriter, r *http.Request, acct state
 		writeStoreError(w, err)
 		return
 	}
-	if err := s.Store.Grant(r.Context(), target, r.Header.Get("Idempotency-Key"), req.AmountMillicents, note); err != nil {
+	added, err := s.Store.Grant(r.Context(), target, r.Header.Get("Idempotency-Key"), req.AmountMillicents, note)
+	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	s.Host.Audit(r.Context(), "ai_model.credit_granted", &target, map[string]any{"actor": acct.ID, "amount_millicents": req.AmountMillicents, "note": note})
+	if added {
+		s.Host.Audit(r.Context(), "ai_model.credit_granted", &target, map[string]any{"actor": acct.ID, "amount_millicents": req.AmountMillicents, "note": note})
+	}
 	balance, err := s.Store.Balance(r.Context(), target)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, balance)
+	httpkit.WriteJSON(w, http.StatusOK, api.AIModelCreditGrant{AIModelBalance: balance, AlreadyGranted: !added})
 }
 
 // ApplyBillingEvent moves credit for a verified provider event. done reports

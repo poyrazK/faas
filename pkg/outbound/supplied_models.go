@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -39,14 +40,19 @@ type SuppliedModel struct {
 func (i Integration) GregaleSupplied() bool { return i.CredentialSource == CredentialSourceGregale }
 
 // SupplierCredentialResolver opens a supplier's key; only outboundd holds the
-// identity that can.
+// identity that can. origin is where the caller will send the key: a supplier
+// that has moved since the call was resolved returns an error, so a key never
+// reaches another host.
 type SupplierCredentialResolver interface {
-	SupplierAuthorization(ctx context.Context, supplierID string) (string, error)
+	SupplierAuthorization(ctx context.Context, supplierID string, origin *url.URL) (string, error)
 }
 
 const (
 	codeSuppliedUnavailable = "gregale_models_unavailable"
 	codeSuppliedCredit      = "gregale_model_credit_exhausted"
+	codeSuppliedCreditHeld  = "gregale_model_credit_held"
+	titleSuppliedCreditHeld = "Calls in flight hold the rest of the allowance and credit for models supplied by Gregale; retry shortly"
+	codeSuppliedNotFound    = "gregale_model_not_found"
 	titleSuppliedCredit     = "The monthly allowance and credit for models supplied by Gregale are used up; add credit to continue"
 	codeSupplierPaused      = "gregale_model_paused"
 	titleSupplierPaused     = "This Gregale model is paused; try again later or use another model"
@@ -138,7 +144,7 @@ func selectSuppliedModel(r *http.Request, integration Integration, path string, 
 	}
 	model, ok := integration.SuppliedModels[jsonString(fields["model"])]
 	if !ok || model.Kind != kind {
-		return integration, &aiCallRejection{http.StatusNotFound, "gregale_model_not_found",
+		return integration, &aiCallRejection{http.StatusNotFound, codeSuppliedNotFound,
 			"No Gregale model of that name serves this endpoint; GET /v1/models lists them"}
 	}
 	if kind == aimodels.KindChat {
@@ -150,9 +156,27 @@ func selectSuppliedModel(r *http.Request, integration Integration, path string, 
 			return integration, suppliedRequestInvalid("The request body could not be read")
 		}
 		ai.body = body
+		if _, named := fields[model.OutputField]; !named {
+			model.MaxOutputTokens = model.outputRoom(int64(len(body)))
+		}
+	} else if containsJSONObject(fields["input"]) {
+		return integration, suppliedRequestInvalid("input must be text or tokens")
 	}
 	integration.Supplied, integration.Origin = &model, model.Origin
 	return integration, nil
+}
+
+// suppliedMinOutputRoom is the output limit left to a call whose input seems
+// to fill the context window: the estimate is rough, and the supplier refuses
+// a call that really does not fit.
+const suppliedMinOutputRoom = 256
+
+// outputRoom is the output limit for a call that names none: the model's
+// limit, less what the input leaves no room for in the context window. The
+// input estimate gets a quarter more, since text varies per token.
+func (m SuppliedModel) outputRoom(bodyBytes int64) int64 {
+	input := (bodyBytes + api.OutboundAIReserveBytesPerToken - 1) / api.OutboundAIReserveBytesPerToken
+	return min(m.MaxOutputTokens, max(m.ContextTokens-input-input/4, suppliedMinOutputRoom))
 }
 
 func truncateField(name string) string {
@@ -194,49 +218,29 @@ func uniqueJSONObject(body []byte) (map[string]json.RawMessage, bool) {
 	return fields, true
 }
 
-// normalizeSuppliedChat allows text and function tools only, and moves the
-// caller's output limit to the field the supplier honors.
+// normalizeSuppliedChat rebuilds the nested objects from the fields a supplier
+// may receive, and moves the caller's output limit to the field the supplier
+// honors.
 func normalizeSuppliedChat(fields map[string]json.RawMessage, model SuppliedModel) *aiCallRejection {
-	var messages []struct {
-		Content json.RawMessage `json:"content"`
-	}
-	if json.Unmarshal(fields["messages"], &messages) != nil || len(messages) == 0 {
-		return suppliedRequestInvalid("messages must be a list of chat messages")
-	}
-	for _, message := range messages {
-		if content := bytes.TrimSpace(message.Content); len(content) == 0 || content[0] != '[' {
+	for name, clean := range suppliedChatObjects {
+		raw, ok := fields[name]
+		if !ok || jsonNull(raw) {
 			continue
 		}
-		var parts []struct {
-			Type string `json:"type"`
+		cleaned, rejection := clean(raw)
+		if rejection != nil {
+			return rejection
 		}
-		if json.Unmarshal(message.Content, &parts) != nil {
-			return suppliedRequestInvalid("A message's content parts could not be read")
-		}
-		for _, part := range parts {
-			if part.Type != "text" && part.Type != "refusal" {
-				return suppliedRequestInvalid("Gregale models take text content only")
-			}
-		}
+		fields[name] = cleaned
 	}
-	if raw, ok := fields["tools"]; ok {
-		var tools []struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(raw, &tools) != nil {
-			return suppliedRequestInvalid("tools must be a list of function tools")
-		}
-		for _, tool := range tools {
-			if tool.Type != "function" {
-				return suppliedRequestInvalid("Gregale models support function tools only")
-			}
-		}
+	if jsonNull(fields["messages"]) {
+		return suppliedRequestInvalid("messages must be a list of chat messages")
 	}
 	limit := int64(0)
 	for _, name := range []string{"max_completion_tokens", "max_tokens"} {
 		raw, ok := fields[name]
 		delete(fields, name)
-		if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if !ok || jsonNull(raw) {
 			continue
 		}
 		var value int64
@@ -245,7 +249,7 @@ func normalizeSuppliedChat(fields map[string]json.RawMessage, model SuppliedMode
 		}
 		limit = value
 	}
-	if raw, ok := fields["n"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	if raw, ok := fields["n"]; ok && !jsonNull(raw) {
 		var n int64
 		if json.Unmarshal(raw, &n) != nil || n < 1 || n > aiChoicesMax {
 			return suppliedRequestInvalid(fmt.Sprintf("n must be a whole number from 1 to %d", aiChoicesMax))
@@ -282,7 +286,7 @@ func (h *Handler) prepareSuppliedCall(ctx context.Context, w http.ResponseWriter
 	if !ok {
 		return unavailable()
 	}
-	authorization, err := resolver.SupplierAuthorization(ctx, model.SupplierID)
+	authorization, err := resolver.SupplierAuthorization(ctx, model.SupplierID, integration.Origin)
 	if err != nil || !ValidManagedAuthorization(authorization) {
 		if h.Log != nil {
 			h.Log.Warn("outbound: supplier credential unavailable", "supplier_id", model.SupplierID, "err", err)
@@ -330,6 +334,16 @@ func hideSupplier(resp *http.Response) {
 	resp.Header.Set("Content-Type", "application/json")
 }
 
+// suppliedCacheTTL is how long the supplier lets its answer be cached, read
+// before hideSupplier drops the headers that say so.
+func suppliedCacheTTL(resp *http.Response, ttlSeconds int, now time.Time) int {
+	remaining, _, ok := outboundResponseFreshness(resp, time.Duration(ttlSeconds)*time.Second, now)
+	if !ok {
+		return 0
+	}
+	return int(remaining / time.Second)
+}
+
 // suppliedUsage records usage under the public model name.
 func suppliedUsage(integration Integration, usage AIUsage) AIUsage {
 	if integration.Supplied != nil {
@@ -340,16 +354,20 @@ func suppliedUsage(integration Integration, usage AIUsage) AIUsage {
 
 // SupplierAuthorization reads and opens the key on every call, so a rotated
 // or disabled supplier takes effect at once.
-func (r *PostgresSealedCredentialResolver) SupplierAuthorization(ctx context.Context, supplierID string) (string, error) {
+func (r *PostgresSealedCredentialResolver) SupplierAuthorization(ctx context.Context, supplierID string, origin *url.URL) (string, error) {
 	id, err := uuid.Parse(supplierID)
 	if err != nil {
 		return "", errors.New("supplier ID is invalid")
 	}
 	var sealed []byte
+	var current string
 	if err := r.pool.QueryRow(ctx, `
-		SELECT authorization_sealed FROM ai_model_suppliers
-		 WHERE id = $1 AND enabled AND authorization_sealed IS NOT NULL`, id).Scan(&sealed); err != nil {
+		SELECT authorization_sealed, origin FROM ai_model_suppliers
+		 WHERE id = $1 AND enabled AND authorization_sealed IS NOT NULL`, id).Scan(&sealed, &current); err != nil {
 		return "", fmt.Errorf("supplier credential unavailable: %w", err)
+	}
+	if parsed, err := url.Parse(current); err != nil || origin == nil || parsed.String() != origin.String() {
+		return "", errors.New("supplier origin changed since the call was resolved")
 	}
 	namespace, plaintext, err := secretbox.OpenBytesMulti(r.identities, sealed)
 	if err != nil {
@@ -409,7 +427,11 @@ type suppliedState struct {
 // queueSuppliedState reads the wallet after the integration's state row is
 // locked. A settlement holds that row until it commits its charge, so a call
 // is never missing from both the wallet and the live leases.
-func queueSuppliedState(batch *pgx.Batch, integrationID, supplierID uuid.UUID, plan string) {
+//
+// Debt is repaid first, whether or not the call is admitted: an account whose
+// debt exceeds its allowance is refused every call, so no charge would do it.
+func queueSuppliedState(batch *pgx.Batch, integrationID, supplierID, accountID uuid.UUID, plan string) {
+	batch.Queue(aimodels.RepayDebtSQL, accountID, plan)
 	batch.Queue(`
 		SELECT EXISTS (SELECT 1 FROM ai_model_suppliers supplier
 		                WHERE supplier.id = $2 AND supplier.enabled
@@ -427,6 +449,9 @@ func queueSuppliedState(batch *pgx.Batch, integrationID, supplierID uuid.UUID, p
 }
 
 func scanSuppliedState(results pgx.BatchResults, state *suppliedState) error {
+	if _, err := results.Exec(); err != nil {
+		return err
+	}
 	return results.QueryRow().Scan(&state.open, &state.available)
 }
 

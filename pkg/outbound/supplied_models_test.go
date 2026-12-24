@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -49,6 +50,19 @@ func TestSelectSuppliedModelAllowsOnlyReviewedRequests(t *testing.T) {
 		{"trailing data", "POST", "/v1/chat/completions", `{` + chat + `}{}`, 400},
 		{"image", "POST", "/v1/chat/completions", `{"model":"open-chat","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}}]}]}`, 400},
 		{"built-in tool", "POST", "/v1/chat/completions", `{` + chat + `,"tools":[{"type":"web_search"}]}`, 400},
+		{"capital Type hides a built-in tool", "POST", "/v1/chat/completions", `{` + chat + `,"tools":[{"type":"web_search","Type":"function","function":{"name":"f"}}]}`, 400},
+		{"repeated tool type", "POST", "/v1/chat/completions", `{` + chat + `,"tools":[{"type":"web_search","type":"function","function":{"name":"f"}}]}`, 400},
+		{"extra tool field", "POST", "/v1/chat/completions", `{` + chat + `,"tools":[{"type":"function","function":{"name":"f"},"web_search":{}}]}`, 400},
+		{"built-in tool choice", "POST", "/v1/chat/completions", `{` + chat + `,"tool_choice":{"type":"web_search"}}`, 400},
+		{"capital Type hides an image", "POST", "/v1/chat/completions", `{"model":"open-chat","messages":[{"role":"user","content":[{"type":"image_url","Type":"text","image_url":{"url":"x"}}]}]}`, 400},
+		{"capital Content hides an image", "POST", "/v1/chat/completions", `{"model":"open-chat","messages":[{"role":"user","content":[{"type":"image_url"}],"Content":"hi"}]}`, 400},
+		{"content object", "POST", "/v1/chat/completions", `{"model":"open-chat","messages":[{"role":"user","content":{"type":"image_url"}}]}`, 400},
+		{"repeated message field", "POST", "/v1/chat/completions", `{"model":"open-chat","messages":[{"role":"user","content":"a","content":"b"}]}`, 400},
+		{"stored audio", "POST", "/v1/chat/completions", `{"model":"open-chat","messages":[{"role":"assistant","audio":{"id":"a"}}]}`, 400},
+		{"unknown stream option", "POST", "/v1/chat/completions", `{` + chat + `,"stream_options":{"include_usage":true,"x":1}}`, 400},
+		{"tool conversation", "POST", "/v1/chat/completions", `{"model":"open-chat","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":null,"audio":null,"annotations":[],"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c","content":"ok"}],"tool_choice":{"type":"function","function":{"name":"f"}},"response_format":{"type":"json_schema","json_schema":{"name":"s","schema":{"type":"object"}}}}`, 0},
+		{"embedding tokens", "POST", "/v1/embeddings", `{"model":"open-embed","input":[[1,2],[3]]}`, 0},
+		{"embedding object", "POST", "/v1/embeddings", `{"model":"open-embed","input":[{"image":"x"}]}`, 400},
 		{"output above the model", "POST", "/v1/chat/completions", `{` + chat + `,"max_tokens":1001}`, 400},
 		{"limits disagree", "POST", "/v1/chat/completions", `{` + chat + `,"max_tokens":10,"max_completion_tokens":20}`, 400},
 		{"negative n", "POST", "/v1/chat/completions", `{` + chat + `,"n":-1}`, 400},
@@ -73,6 +87,65 @@ func TestSelectSuppliedModelAllowsOnlyReviewedRequests(t *testing.T) {
 	r := httptest.NewRequest("POST", "http://x/v1/chat/completions", nil)
 	if _, refused := selectSuppliedModel(r, suppliedTestIntegration(), r.URL.Path, nil); refused == nil || refused.status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("unbuffered body = %+v", refused)
+	}
+}
+
+// A call that names no output limit gets one its input leaves room for.
+func TestSuppliedOutputRoom(t *testing.T) {
+	model := SuppliedModel{ContextTokens: 8000, MaxOutputTokens: 4000}
+	for bytes, want := range map[int64]int64{40: 4000, 16_000: 3000, 200_000: suppliedMinOutputRoom} {
+		if got := model.outputRoom(bytes); got != want {
+			t.Errorf("%d bytes = %d, want %d", bytes, got, want)
+		}
+	}
+	small := SuppliedModel{ContextTokens: 8000, MaxOutputTokens: 100}
+	if got := small.outputRoom(200_000); got != 100 {
+		t.Errorf("small model = %d", got)
+	}
+	long, _ := json.Marshal(strings.Repeat("a", 30_000))
+	for body, want := range map[string]int64{
+		`{"model":"open-chat","messages":[{"role":"user","content":` + string(long) + `}]}`:                  256,
+		`{"model":"open-chat","messages":[{"role":"user","content":` + string(long) + `}],"max_tokens":900}`: 1000,
+	} {
+		r := httptest.NewRequest("POST", "http://x/v1/chat/completions", nil)
+		got, refused := selectSuppliedModel(r, suppliedTestIntegration(), r.URL.Path, &aiRequest{body: []byte(body)})
+		if refused != nil || got.Supplied.MaxOutputTokens != want {
+			t.Fatalf("limit = %+v, %+v, want %d", got.Supplied, refused, want)
+		}
+	}
+}
+
+func TestRouteFallsBackWhenGregaleCannotServe(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		rejection string
+		falls     bool
+	}{
+		{402, ReasonSuppliedCredit, true},
+		{404, codeSuppliedNotFound, true},
+		{403, codeSuppliedUnavailable, true},
+		{429, ReasonSuppliedCredit + ReasonHeldSuffix, true},
+		{400, "gregale_model_request_unsupported", false},
+		{404, "", false},
+		{403, "", false},
+	} {
+		w := newRouteAttemptWriter(httptest.NewRecorder(), "t", true)
+		w.Header().Set("X-Gregale-Outbound-Rejection", tc.rejection)
+		w.WriteHeader(tc.status)
+		if w.discarded != tc.falls {
+			t.Errorf("%d %s: fell back = %t", tc.status, tc.rejection, w.discarded)
+		}
+	}
+}
+
+func TestHeldSuppliedCreditIsRetryable(t *testing.T) {
+	credit := int64(100)
+	limits := aiBudgetLimits{suppliedCredit: &credit}
+	reason, retry, _ := aiBudgetExhausted(time.Now().UTC(), aiBudgetState{inflightCost: 60}, limits, aiReservation{cost: 60})
+	w := httptest.NewRecorder()
+	writeAdmissionRefusal(w, reason, retryAfterSeconds(retry))
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" || w.Header().Get(ShouldRetryHeader) == "false" || !strings.Contains(w.Body.String(), codeSuppliedCreditHeld) {
+		t.Fatalf("held credit = %d %v %s", w.Code, w.Header(), w.Body)
 	}
 }
 
@@ -103,7 +176,7 @@ func TestHideSupplier(t *testing.T) {
 
 type suppliedCredential struct{ changingCredential }
 
-func (*suppliedCredential) SupplierAuthorization(context.Context, string) (string, error) {
+func (*suppliedCredential) SupplierAuthorization(context.Context, string, *url.URL) (string, error) {
 	return "Bearer supplier-secret", nil
 }
 
@@ -113,8 +186,9 @@ type suppliedFixture struct {
 	handler *Handler
 	mu      sync.Mutex
 	// bodies are what the supplier received; status is what it answers.
-	bodies []map[string]any
-	status int
+	bodies     []map[string]any
+	status     int
+	retryAfter string
 }
 
 // newSuppliedFixture connects a Pro account to one supplied model at USD 1
@@ -131,10 +205,13 @@ func newSuppliedFixture(t *testing.T) *suppliedFixture {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		f.bodies = append(f.bodies, body)
-		status := f.status
+		status, retryAfter := f.status, f.retryAfter
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("OpenAI-Organization", "gregale-account")
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
 		w.WriteHeader(status)
 		_, _ = fmt.Fprint(w, `{"id":"1","object":"chat.completion","model":"vendor/chat","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}}`)
 	}, state.OutboundAIPolicy{})
@@ -169,6 +246,18 @@ func (f *suppliedFixture) must(err error) {
 	}
 }
 
+func (f *suppliedFixture) grant(ref string, amount int64) {
+	f.t.Helper()
+	_, err := f.models.Grant(context.Background(), f.account.ID, ref, amount, "test")
+	f.must(err)
+}
+
+func (f *suppliedFixture) exec(sql string, args ...any) {
+	f.t.Helper()
+	_, err := f.pool.Exec(context.Background(), sql, args...)
+	f.must(err)
+}
+
 func (f *suppliedFixture) flag(on bool) {
 	f.handler.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{
 		platformflags.AIGateway: {Enabled: true, Default: true}, platformflags.GregaleModels: {Enabled: on, Default: on}})
@@ -192,8 +281,8 @@ func TestSuppliedModelSpendsAllowanceThenCredit(t *testing.T) {
 		t.Fatalf("no money = %d %s", refused.Code, refused.Body)
 	}
 	f.must(f.models.SetAllowances(ctx, aimodels.Allowances{ProMillicents: 300}))
-	f.must(f.models.Grant(ctx, f.account.ID, "g1", 1000, "test"))
-	f.must(f.models.Grant(ctx, f.account.ID, "g1", 1000, "test")) // a retry counts once
+	f.grant("g1", 1000)
+	f.grant("g1", 1000) // a retry counts once
 	for call, want := range []struct{ used, credit int64 }{{200, 1000}, {300, 900}, {300, 700}} {
 		got := f.call(ctx, f.handler, suppliedCall)
 		if got.Code != http.StatusOK || got.Header().Get("OpenAI-Organization") != "" {
@@ -224,7 +313,7 @@ func TestSuppliedModelSpendsAllowanceThenCredit(t *testing.T) {
 func TestSuppliedModelConcurrentCallsNeverOverspend(t *testing.T) {
 	f := newSuppliedFixture(t)
 	ctx := context.Background()
-	f.must(f.models.Grant(ctx, f.account.ID, "g1", 500, "test"))
+	f.grant("g1", 500)
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Add(1)
@@ -243,7 +332,7 @@ func TestSuppliedModelConcurrentCallsNeverOverspend(t *testing.T) {
 func TestSuppliedModelRefusals(t *testing.T) {
 	f := newSuppliedFixture(t)
 	ctx := context.Background()
-	f.must(f.models.Grant(ctx, f.account.ID, "g1", 100_000, "test"))
+	f.grant("g1", 100_000)
 	f.mu.Lock()
 	f.status = http.StatusUnauthorized
 	f.mu.Unlock()
@@ -268,5 +357,96 @@ func TestSuppliedModelRefusals(t *testing.T) {
 	}
 	if err := f.store.DeleteOutboundIntegration(ctx, f.account.ID, f.offer.ID); err == nil {
 		t.Fatal("the Gregale integration was deleted; calls in flight would go uncharged")
+	}
+}
+
+func TestSuppliedModelCacheHidesTheSupplier(t *testing.T) {
+	f := newSuppliedFixture(t)
+	f.grant("g1", 100_000)
+	f.exec(`UPDATE outbound_integrations SET response_cache_ttl_seconds = 60 WHERE id = $1`, f.offer.ID)
+	for range 2 {
+		got := f.call(context.Background(), f.handler, `{"model":"open-chat","temperature":0,"messages":[{"role":"user","content":"hi"}]}`)
+		if got.Code != http.StatusOK || got.Header().Get("OpenAI-Organization") != "" {
+			t.Fatalf("call = %d %v", got.Code, got.Header())
+		}
+	}
+	if len(f.bodies) != 1 {
+		t.Fatalf("supplier calls = %d, want the second answered from the cache", len(f.bodies))
+	}
+	resp := &http.Response{StatusCode: 200, Header: http.Header{"Cache-Control": {"no-store"}}}
+	if ttl := suppliedCacheTTL(resp, 60, time.Now()); ttl != 0 {
+		t.Fatalf("no-store answer cached for %d s", ttl)
+	}
+}
+
+// Each model can have another supplier, so one supplier's cooldown or
+// failures must not stop the integration.
+func TestSuppliedModelFailureStaysWithItsCall(t *testing.T) {
+	f := newSuppliedFixture(t)
+	ctx := context.Background()
+	f.grant("g1", 1_000_000)
+	f.exec(`UPDATE outbound_integrations SET max_retries = 0, circuit_breaker_failure_threshold = 1, circuit_breaker_open_seconds = 60 WHERE id = $1`, f.offer.ID)
+	for _, failure := range []struct {
+		status     int
+		retryAfter string
+	}{{http.StatusTooManyRequests, "60"}, {http.StatusInternalServerError, ""}} {
+		f.mu.Lock()
+		f.status, f.retryAfter = failure.status, failure.retryAfter
+		f.mu.Unlock()
+		if got := f.call(ctx, f.handler, suppliedCall); got.Code != failure.status {
+			t.Fatalf("failing supplier = %d %s", got.Code, got.Body)
+		}
+		f.mu.Lock()
+		f.status, f.retryAfter = http.StatusOK, ""
+		f.mu.Unlock()
+		if got := f.call(ctx, f.handler, suppliedCall); got.Code != http.StatusOK {
+			t.Fatalf("after %d = %d %s", failure.status, got.Code, got.Body)
+		}
+	}
+}
+
+// Debt is paid from the allowance once, not in every later month.
+func TestSuppliedModelDebtIsRepaidOnce(t *testing.T) {
+	f := newSuppliedFixture(t)
+	ctx := context.Background()
+	f.must(f.models.SetAllowances(ctx, aimodels.Allowances{ProMillicents: 1000}))
+	nextMonth := func() {
+		f.exec(`UPDATE ai_model_wallets SET allowance_month = allowance_month - interval '1 month' WHERE account_id = $1`, f.account.ID)
+	}
+	f.exec(`UPDATE ai_model_wallets SET credit_millicents = -1500 WHERE account_id = $1`, f.account.ID)
+	// The debt is larger than one allowance: refused, but it shrinks.
+	if got := f.call(ctx, f.handler, suppliedCall); got.Code != http.StatusPaymentRequired {
+		t.Fatalf("in debt = %d %s", got.Code, got.Body)
+	}
+	if b := f.balance(); b.CreditMillicents != -500 || b.AllowanceUsedMillicents != 1000 || b.AvailableMillicents != 0 {
+		t.Fatalf("first month = %+v", b)
+	}
+	nextMonth()
+	if got := f.call(ctx, f.handler, suppliedCall); got.Code != http.StatusOK {
+		t.Fatalf("second month = %d %s", got.Code, got.Body)
+	}
+	if b := f.balance(); b.CreditMillicents != 0 || b.AllowanceUsedMillicents != 700 || b.AvailableMillicents != 300 {
+		t.Fatalf("second month = %+v", b)
+	}
+	nextMonth()
+	if b := f.balance(); b.AvailableMillicents != 1000 {
+		t.Fatalf("third month = %+v", b)
+	}
+}
+
+// The key must never go to a host other than the one it is stored for.
+func TestSupplierKeyStaysWithItsOrigin(t *testing.T) {
+	f := newSuppliedFixture(t)
+	var id string
+	f.must(f.pool.QueryRow(context.Background(), `SELECT id::text FROM ai_model_suppliers`).Scan(&id))
+	old, _ := url.Parse(f.upstream.URL)
+	f.exec(`UPDATE ai_model_suppliers SET origin = 'https://moved.test'`)
+	resolver := &PostgresSealedCredentialResolver{pool: f.pool}
+	if _, err := resolver.SupplierAuthorization(context.Background(), id, old); err == nil || !strings.Contains(err.Error(), "origin changed") {
+		t.Fatalf("moved supplier = %v", err)
+	}
+	moved, _ := url.Parse("https://moved.test")
+	if _, err := resolver.SupplierAuthorization(context.Background(), id, moved); err == nil || strings.Contains(err.Error(), "origin changed") {
+		t.Fatalf("current origin = %v, want it to reach the unsealing", err)
 	}
 }

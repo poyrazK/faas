@@ -48,10 +48,17 @@ what cannot reach stored or shared data:
 - exact method and path, no query string;
 - an allowlist of request fields; any other field is refused by name. This
   excludes `store`, `service_tier`, web search and other paid tools;
-- text content and function tools only;
+- text content and function tools only. Messages, content parts, tools, tool
+  calls, `tool_choice`, `response_format` and `stream_options` are checked the
+  same way at every level: exact field names, no repeats, and written again
+  from what was checked, so a supplier cannot read them differently;
 - `Content-Type` and `Accept` request headers only;
 - a short allowlist of response headers. Supplier errors other than 400 and
-  422 are replaced, since they can name Gregale's supplier account.
+  422 are replaced, since they can name Gregale's supplier account. This
+  happens before an answer is cached.
+
+The key is read for each call, and only if the supplier still has the origin
+the call is going to. A supplier moved in between answers 503 for that call.
 
 Agent runs, stateless Runs and workflows require a customer key and stay
 refused. Gregale-supplied models are never offered to Claude Code runs
@@ -66,9 +73,21 @@ concurrent calls cannot spend the same money. Settlement charges the call in
 the transaction that records its usage, allowance first. A price is always the
 model row's, whatever model name the supplier reports.
 
-Unused allowance does not carry over. Credit does not expire. A refund or
-chargeback can make credit negative; the debt then uses up allowance too. On
-Free, credit is kept but calls are refused.
+Unused allowance does not carry over. Credit does not expire. On Free, credit
+is kept but calls are refused.
+
+A refund or chargeback can make credit negative. Unused allowance then repays
+the debt: the next call or balance check moves it, and it counts as used that
+month. A debt is therefore repaid once, not taken off every month's allowance.
+
+A call the balance cannot pay for answers `402
+gregale_model_credit_exhausted`. When only calls in flight hold the money, it
+answers `429 gregale_model_credit_held` with a short `Retry-After`. A call that
+names no output limit gets the model's, or less when its input leaves less room
+in the context window, and reserves the same amount.
+
+An AI route falls back to its next target when Gregale's model is out of
+credit, turned off or not on sale: the next target may use the customer's key.
 
 Allowances are operator settings, changed without a release, and start at 0.
 
@@ -78,15 +97,25 @@ Allowances are operator settings, changed without a release, and start at 0.
   calls, so calls in flight can pass it; it is a brake, not a hard cap.
 - A supplier cannot be enabled without a recorded reference to its written
   resale approval. Anthropic's and OpenAI's terms restrict resale.
+- An integration's cooldown and circuit breaker are not used for these calls.
+  One integration serves models of several suppliers, and one failing supplier
+  must not stop the others. Rate limits, retries and the daily limit still
+  bound the load on a supplier.
 - Everything is behind the `gregale_models` platform flag, off by default.
 
 ### 6. Buying credit
 
 Credit packs are one-time Polar products. The order's product decides the
 credit, not the amount paid, which includes tax. The provider's order ID makes
-the grant idempotent. Refunds take back a proportional amount. Operators can
-also grant credit by hand. Every change is a row in
-`ai_model_credit_entries`.
+the grant idempotent. Refunds take back a proportional amount. A refund can
+arrive before its purchase, so a refund of an unknown order is kept for 90 days
+in `ai_model_early_refunds` and applied when the purchase arrives. Operators
+can also grant credit by hand; a repeated grant adds nothing and says so. Every
+change is a row in `ai_model_credit_entries`.
+
+A pack is not a subscription. Its invoice is marked, and referrals count it
+neither as the first payment that earns a commission nor as an earlier payment
+that rules one out.
 
 ## Consequences
 

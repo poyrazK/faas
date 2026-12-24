@@ -22,7 +22,8 @@ const (
 )
 
 // connectGregaleModels returns the plan's integration for supplied models.
-// They speak the OpenAI format, so the app gets the OpenAI SDK settings.
+// They speak the OpenAI format, so an app with no OpenAI settings of its own
+// gets them.
 func (p addAIPlan) connectGregaleModels(ctx context.Context, client *api.Client) (addAIPlan, error) {
 	if p.integrationID != "" || p.origin != "" || p.keyExplicit || p.name != "" {
 		return p, errors.New("--provider gregale needs no key, origin, name or integration")
@@ -31,7 +32,7 @@ func (p addAIPlan) connectGregaleModels(ctx context.Context, client *api.Client)
 	if err != nil {
 		return p, fmt.Errorf("connect Gregale models: %w", err)
 	}
-	p.integrationID, p.provider = connection.IntegrationID, api.OutboundAIProviderOpenAI
+	p.integrationID = connection.IntegrationID
 	return p, nil
 }
 

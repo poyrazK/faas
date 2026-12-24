@@ -18,6 +18,7 @@ type fakeStore struct {
 	supplier  *aimodels.SupplierUpdate
 	purchases map[string]int64
 	refunds   []string
+	grants    int
 	err       error
 }
 
@@ -41,6 +42,15 @@ func (f *fakeStore) Purchase(_ context.Context, account, _, order string, amount
 func (f *fakeStore) Refund(_ context.Context, _, order, refund string, _ int64) (bool, error) {
 	f.refunds = append(f.refunds, order+"/"+refund)
 	return true, f.err
+}
+
+func (*fakeStore) Balance(context.Context, string) (aimodels.Balance, error) {
+	return aimodels.Balance{CreditMillicents: 1000}, nil
+}
+
+func (f *fakeStore) Grant(context.Context, string, string, int64, string) (bool, error) {
+	f.grants++
+	return f.grants == 1, f.err
 }
 
 type fakeHost struct{ audits []string }
@@ -147,5 +157,24 @@ func TestApplyBillingEvent(t *testing.T) {
 				t.Fatalf("purchases = %v", store.purchases)
 			}
 		})
+	}
+}
+
+func TestRepeatedGrantIsReportedAndAuditedOnce(t *testing.T) {
+	host := &fakeHost{}
+	s := &Service{Store: &fakeStore{}, Host: host}
+	for _, want := range []string{`"already_granted":false`, `"already_granted":true`} {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount_millicents":1000,"note":"pilot"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Idempotency-Key", "g1")
+		r.SetPathValue("id", "7b0fb2c4-7b0e-4d8e-9a53-0a5a5b9e3a11")
+		w := httptest.NewRecorder()
+		s.GrantCredit(w, r, state.Account{ID: "operator"})
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("grant = %d %s, want %s", w.Code, w.Body, want)
+		}
+	}
+	if len(host.audits) != 1 {
+		t.Fatalf("audits = %v", host.audits)
 	}
 }

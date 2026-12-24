@@ -226,12 +226,16 @@ func cmdAIModelsGrant(args []string) int {
 	// Re-running the same command is a retry; a second equal grant needs
 	// another note.
 	key := stableOperatorKey("ctl-ai-credit-", id, strconv.FormatInt(req.AmountMillicents, 10), text)
-	var balance api.AIModelBalance
+	var balance api.AIModelCreditGrant
 	if code := operatorAPIRequest(label, http.MethodPost, "/v1/admin/accounts/"+url.PathEscape(id)+"/ai-model-credit", req, &balance, key, false); code != 0 {
 		return code
 	}
 	if jsonEnabled() {
 		return emitOperatorJSON(balance)
+	}
+	if balance.AlreadyGranted {
+		_, _ = fmt.Fprintf(osStdout, "account_id=%s granted=0 credit=%s\nThis grant was already made; nothing was added. For another equal grant, change --note\n", id, usdFromMillicents(balance.CreditMillicents))
+		return 0
 	}
 	_, _ = fmt.Fprintf(osStdout, "account_id=%s granted=%s credit=%s\n", id, usdFromMillicents(req.AmountMillicents), usdFromMillicents(balance.CreditMillicents))
 	return 0

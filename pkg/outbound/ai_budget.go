@@ -186,8 +186,9 @@ func aiBudgetFit(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, r
 		case check.used+check.held+check.call > *check.limit:
 			// Calls in flight hold the rest; it frees as they settle. A
 			// customer's limit is not reached by held calls, so its refusal
-			// names them (code review of #8792) and publishes no event.
-			if check.reason == ReasonCustomerDailyTokenLimit || check.reason == ReasonCustomerDailyCostLimit {
+			// names them (code review of #8792) and publishes no event. Held
+			// credit is not used up, which would answer 402 without a retry.
+			if check.reason == ReasonSuppliedCredit || check.reason == ReasonCustomerDailyTokenLimit || check.reason == ReasonCustomerDailyCostLimit {
 				return check.reason + ReasonHeldSuffix, aiBudgetHeldRetry, nil, true
 			}
 			return check.reason, aiBudgetHeldRetry, nil, true

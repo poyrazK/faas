@@ -26,8 +26,11 @@ type addAIResult struct {
 	// not stored because the integration was reused and no key flag asked.
 	KeyKept bool `json:"key_kept,omitempty"`
 	// BaseURLKept reports the app's existing GREGALE_AI_BASE_URL left as is.
-	BaseURLKept bool              `json:"base_url_kept,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
+	BaseURLKept bool `json:"base_url_kept,omitempty"`
+	// OpenAIKept reports the app's existing OPENAI_ settings left as is when
+	// Gregale's own models were added beside them.
+	OpenAIKept bool              `json:"openai_settings_kept,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
 }
 
 // addAIProvider is how `gregale add ai` sets up one provider: its origin,
@@ -176,6 +179,10 @@ func (p addAIPlan) run(client *api.Client, defaultKeyEnv string) int {
 	}
 	if result.BaseURLKept {
 		_, _ = fmt.Fprintf(osStdout, "Kept the app's GREGALE_AI_BASE_URL, which may name another integration; this one is at %s\n",
+			addAIProviderBaseURLKey(result.Provider))
+	}
+	if result.OpenAIKept {
+		_, _ = fmt.Fprintf(osStdout, "Kept the app's OPENAI_ settings; for Gregale models use $%s/v1 as the OpenAI base URL\n",
 			addAIProviderBaseURLKey(result.Provider))
 	}
 	for _, key := range sortedKeys(result.Env) {
@@ -328,6 +335,17 @@ func (p addAIPlan) apply(ctx context.Context, client *api.Client) (addAIResult, 
 			delete(result.Env, "GREGALE_AI_BASE_URL")
 			result.BaseURLKept = true
 		}
+		if p.provider == addAIGregaleProvider {
+			keep, err := addAIHasOpenAISettings(ctx, client, p)
+			if err != nil {
+				return result, err
+			}
+			if keep {
+				delete(result.Env, "OPENAI_BASE_URL")
+				delete(result.Env, "OPENAI_API_KEY")
+				result.OpenAIKept = true
+			}
+		}
 		for _, key := range sortedKeys(result.Env) {
 			if err := client.SetSecretWithScope(ctx, p.app, key, result.Env[key], p.scope); err != nil {
 				return result, fmt.Errorf("set %s: %w", key, err)
@@ -357,8 +375,40 @@ func addAIKeepsBaseURL(ctx context.Context, client *api.Client, p addAIPlan, int
 		return false, fmt.Errorf("list %s integrations: %w", p.app, err)
 	}
 	return slices.ContainsFunc(bindings.Items, func(b api.OutboundAppBinding) bool {
-		return b.Integration.ID != integrationID && b.Integration.AIProvider != "" && b.Integration.AIProvider != p.provider
+		return b.Integration.ID != integrationID && b.Integration.AIProvider != "" && addAIOfferProvider(b.Integration) != p.provider
 	}), nil
+}
+
+// addAIOfferProvider is the --provider an integration came from. Gregale's
+// models use the OpenAI format but are not the customer's OpenAI account.
+func addAIOfferProvider(offer api.OutboundIntegrationOffer) string {
+	if offer.CredentialSource == addAIGregaleProvider {
+		return addAIGregaleProvider
+	}
+	return offer.AIProvider
+}
+
+// addAIHasOpenAISettings reports an app that already has OPENAI_ settings:
+// its own key, or those of an OpenAI integration. Pointing them at Gregale's
+// models would break its OpenAI calls. The default scope counts too, since
+// production inherits it.
+func addAIHasOpenAISettings(ctx context.Context, client *api.Client, p addAIPlan) (bool, error) {
+	scopes := []string{p.scope}
+	if p.scope != "" && p.scope != "default" {
+		scopes = append(scopes, "default")
+	}
+	for _, scope := range scopes {
+		existing, err := client.ListSecretsWithScope(ctx, p.app, scope)
+		if err != nil {
+			return false, fmt.Errorf("list %s settings: %w", p.app, err)
+		}
+		if slices.ContainsFunc(existing.Secrets, func(s api.AppSecretResponse) bool {
+			return s.Key == "OPENAI_BASE_URL" || s.Key == "OPENAI_API_KEY"
+		}) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // addAIPlaceholderKey stands in for the provider key in the app: the
@@ -371,7 +421,7 @@ func addAIEnv(provider, integrationID string) map[string]string {
 	base := api.OutboundRelayURL + "/i/" + integrationID
 	env := map[string]string{"GREGALE_AI_BASE_URL": base, addAIProviderBaseURLKey(provider): base}
 	switch provider {
-	case api.OutboundAIProviderOpenAI:
+	case api.OutboundAIProviderOpenAI, addAIGregaleProvider:
 		env["OPENAI_BASE_URL"], env["OPENAI_API_KEY"] = base+"/v1", addAIPlaceholderKey
 	case api.OutboundAIProviderAnthropic:
 		env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_API_KEY"] = base, addAIPlaceholderKey

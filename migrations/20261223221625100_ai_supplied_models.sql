@@ -79,6 +79,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS ai_model_credit_entries_ref_idx
 CREATE INDEX IF NOT EXISTS ai_model_credit_entries_account_idx
     ON ai_model_credit_entries (account_id, created_at DESC, id);
 
+-- Refunds that arrived before their order's purchase, or whose order bought no
+-- pack. Purchase applies and deletes them; the rest expire.
+CREATE TABLE IF NOT EXISTS ai_model_early_refunds (
+    provider text NOT NULL CHECK (provider <> ''),
+    refund_ref text NOT NULL CHECK (refund_ref <> ''),
+    order_ref text NOT NULL CHECK (order_ref <> ''),
+    refunded_cents bigint NOT NULL CHECK (refunded_cents > 0),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (provider, refund_ref)
+);
+CREATE INDEX IF NOT EXISTS ai_model_early_refunds_order_idx ON ai_model_early_refunds (provider, order_ref);
+CREATE INDEX IF NOT EXISTS ai_model_early_refunds_created_idx ON ai_model_early_refunds (created_at);
+
 CREATE TABLE IF NOT EXISTS ai_model_supplier_days (
     supplier_id uuid NOT NULL REFERENCES ai_model_suppliers(id) ON DELETE CASCADE,
     usage_date date NOT NULL,
@@ -102,5 +115,5 @@ SET LOCAL lock_timeout = '5s';
 DELETE FROM outbound_integrations WHERE credential_source = 'gregale';
 ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_customer_integration_policy_v2_chk;
 ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_integrations_credential_source_v2_chk;
-DROP TABLE IF EXISTS ai_model_supplier_days, ai_model_credit_entries, ai_model_wallets, ai_model_settings,
+DROP TABLE IF EXISTS ai_model_early_refunds, ai_model_supplier_days, ai_model_credit_entries, ai_model_wallets, ai_model_settings,
     ai_supplied_models, ai_model_suppliers;

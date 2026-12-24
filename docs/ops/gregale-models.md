@@ -60,6 +60,9 @@ gregale ai credit
 gregale ai credit buy --amount 10
 ```
 
+An app that already has `OPENAI_` settings keeps them; it reaches Gregale models
+at `$GREGALE_AI_GREGALE_BASE_URL/v1`.
+
 ## Stop it
 
 - One model or supplier: run its command again without `--enabled`. The next
@@ -68,15 +71,18 @@ gregale ai credit buy --amount 10
 
 ## Money
 
-- Calls spend the month's allowance, then credit. A call whose worst case does
-  not fit is refused with `402 gregale_model_credit_exhausted`.
+- Calls spend the month's allowance, then credit. With nothing left a call is
+  refused with `402 gregale_model_credit_exhausted`; one whose worst case does
+  not fit what is left, with `429 outbound_ai_reservation_exceeds_budget`; one
+  that must wait for calls in flight, with `429 gregale_model_credit_held`.
 - `--daily-limit` counts finished calls across all accounts, so calls already
   running can pass it.
 - `gregalectl ai-models list` shows what each supplier cost today. Compare it
   with the supplier's invoice; a price rise there costs Gregale until the model
   is updated.
 - A Polar refund takes back the same share of the credit. Credit already spent
-  becomes a negative balance.
-- `gregalectl ai-models grant` adds credit by hand.
+  becomes a negative balance, which unused allowance repays.
+- `gregalectl ai-models grant` adds credit by hand. The same account, amount and
+  note count once, and the command says when nothing was added.
 - An audit event `ai_model.credit_purchase_unmatched` is a paid pack whose
   account no longer exists: refund the order.

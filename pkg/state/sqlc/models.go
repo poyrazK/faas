@@ -2020,6 +2020,14 @@ type AiModelCreditEntry struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type AiModelEarlyRefund struct {
+	Provider      string
+	RefundRef     string
+	OrderRef      string
+	RefundedCents int64
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AiModelSetting struct {
 	Singleton                bool
 	HobbyAllowanceMillicents int64

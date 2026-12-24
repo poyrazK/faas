@@ -16,6 +16,7 @@ import (
 func TestGregaleModelsCommands(t *testing.T) {
 	var calls []string
 	var packs []int64
+	var secrets []api.AppSecretResponse
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		if r.Method != http.MethodGet {
@@ -29,7 +30,7 @@ func TestGregaleModelsCommands(t *testing.T) {
 		case "PUT /v1/apps/shop/outbound-bindings/int-g":
 			_ = json.NewEncoder(w).Encode(api.OutboundAppBinding{})
 		case "GET /v1/apps/shop/secrets":
-			_ = json.NewEncoder(w).Encode(api.AppSecretListResponse{})
+			_ = json.NewEncoder(w).Encode(api.AppSecretListResponse{Secrets: secrets})
 		case "GET /v1/outbound/gregale-models":
 			_ = json.NewEncoder(w).Encode(api.GregaleAIModelList{Items: []api.GregaleAIModel{{Name: "open-chat", Kind: "chat", InputMillicentsPerMTok: 60_000}}})
 		case "GET /v1/outbound/gregale-models/credit":
@@ -55,6 +56,10 @@ func TestGregaleModelsCommands(t *testing.T) {
 	}
 	if code, out := run("add", "ai", "--app", "shop", "--provider", "gregale"); code != 0 || !strings.Contains(out, "OPENAI_BASE_URL") {
 		t.Fatalf("add ai = %d %s", code, out)
+	}
+	secrets = []api.AppSecretResponse{{Key: "OPENAI_API_KEY"}}
+	if code, out := run("add", "ai", "--app", "shop", "--provider", "gregale"); code != 0 || strings.Contains(out, "Set OPENAI_") || !strings.Contains(out, "Set GREGALE_AI_GREGALE_BASE_URL=") || !strings.Contains(out, "Kept the app's OPENAI_ settings") {
+		t.Fatalf("add ai beside OpenAI = %d %s", code, out)
 	}
 	if calls[0] != "POST /v1/outbound/gregale-models/connection" || slices.Contains(calls, "POST /v1/outbound/integrations") || slices.ContainsFunc(calls, func(c string) bool { return strings.HasSuffix(c, "/credential") }) {
 		t.Fatalf("calls = %v", calls)

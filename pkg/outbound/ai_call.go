@@ -109,7 +109,11 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 	plan.outputCappable = plan.endpoint.generation && plan.endpoint.media == aiMediaNone && ai != nil &&
 		plan.facts.ceilingKnown && plan.facts.outputCeiling == 0
 	if guarded && plan.guard.MaxOutputTokens != nil && plan.endpoint.generation {
-		if rejection := applyOutputCeiling(plan, ai, *plan.guard.MaxOutputTokens); rejection != nil {
+		ceiling := *plan.guard.MaxOutputTokens
+		if integration.Supplied != nil {
+			ceiling = min(ceiling, integration.Supplied.MaxOutputTokens)
+		}
+		if rejection := applyOutputCeiling(plan, ai, ceiling); rejection != nil {
 			return nil, rejection
 		}
 	}

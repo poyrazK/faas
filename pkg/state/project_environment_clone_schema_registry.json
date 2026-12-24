@@ -30651,6 +30651,17 @@
     "kind": "platform_configuration"
   },
   {
+    "table": "ai_model_early_refunds",
+    "columns": [
+      "created_at",
+      "order_ref",
+      "provider",
+      "refund_ref",
+      "refunded_cents"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "ai_model_supplier_days",
     "columns": [
       "cost_millicents",

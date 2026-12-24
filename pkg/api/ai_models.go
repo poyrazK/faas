@@ -91,6 +91,13 @@ type AIModelBalance struct {
 	AllowanceResetsAt       time.Time `json:"allowance_resets_at"`
 }
 
+// AIModelCreditGrant is the balance after a grant. AlreadyGranted reports a
+// repeat of an earlier request, which added nothing.
+type AIModelCreditGrant struct {
+	AIModelBalance
+	AlreadyGranted bool `json:"already_granted"`
+}
+
 // AIModelCreditEntry is one change of an account's credit.
 type AIModelCreditEntry struct {
 	ID               string    `json:"id"`
@@ -210,7 +217,7 @@ func (c *Client) PutAIModelAllowances(ctx context.Context, allowances AIModelAll
 }
 
 // GrantAIModelCredit adds credit to an account (operator).
-func (c *Client) GrantAIModelCredit(ctx context.Context, accountID string, req GrantAIModelCreditRequest) (AIModelBalance, error) {
-	var out AIModelBalance
+func (c *Client) GrantAIModelCredit(ctx context.Context, accountID string, req GrantAIModelCreditRequest) (AIModelCreditGrant, error) {
+	var out AIModelCreditGrant
 	return out, c.do(ctx, "POST", "/v1/admin/accounts/"+url.PathEscape(accountID)+"/ai-model-credit", req, &out)
 }

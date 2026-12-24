@@ -441,6 +441,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if integration.GregaleSupplied() {
 		if !h.suppliedModelsOn(integration) {
 			h.Metrics.ObserveRejection(metricIntegrationID, codeSuppliedUnavailable)
+			w.Header().Set("X-Gregale-Outbound-Rejection", codeSuppliedUnavailable)
 			writeProblem(w, http.StatusForbidden, codeSuppliedUnavailable, "Models supplied by Gregale are not available to this account", "")
 			return
 		}
@@ -558,6 +559,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var refused *aiCallRejection
 		if integration, refused = selectSuppliedModel(r, integration, path, aiReq); refused != nil {
 			h.Metrics.ObserveRejection(metricIntegrationID, refused.code)
+			w.Header().Set("X-Gregale-Outbound-Rejection", refused.code)
 			writeProblem(w, refused.status, refused.code, refused.title, "")
 			return
 		}
@@ -702,6 +704,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if call, ok := r.Context().Value(rolloutKey{}).(*rolloutCall); ok {
 		call.admitted++
+	}
+	if integration.Supplied != nil {
+		// Cooldown and breaker state belong to the integration, whose models
+		// can have different suppliers: one failing must not stop the others.
+		decision.CircuitBreakerFailureThreshold = 0
 	}
 	h.Metrics.ObserveAdmission(metricIntegrationID, "granted")
 	h.Metrics.IncInFlight(metricIntegrationID)
@@ -933,7 +940,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !cacheHit {
 		cooldown, ok := h.Backend.(ProviderCooldownBackend)
-		if !ok {
+		if integration.Supplied != nil {
+			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "skipped")
+		} else if !ok {
 			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "unavailable")
 		} else {
 			// ADR-1120: admission read the cooldown under this policy
@@ -1030,7 +1039,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			trial.sent = true
 		}
 		resp, attempts, err = h.doWithRetries(dependencyCtx, client, upstreamReq, integration.ID, metricIntegrationID,
-			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil)
+			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil, integration.Supplied == nil)
 		if breaker != nil {
 			outcome := outboundCircuitOutcome(resp, err)
 			if outcome != CircuitOutcomeNeutral {
@@ -1043,8 +1052,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			cancel()
 		}
+		cacheTTL := integration.ResponseCacheTTLSeconds
+		if err == nil && integration.Supplied != nil {
+			// Before the cache stores it, so a cached answer is clean too.
+			cacheTTL = suppliedCacheTTL(resp, cacheTTL, time.Now())
+			hideSupplier(resp)
+		}
 		if err == nil && cacheEligible {
-			h.responseCache.storeResponse(cacheKey, resp, integration.ResponseCacheTTLSeconds, time.Now(), h.MaxResponseHeaderBytes, h.MaxResponseHeaders, h.MaxResponseBytes)
+			h.responseCache.storeResponse(cacheKey, resp, cacheTTL, time.Now(), h.MaxResponseHeaderBytes, h.MaxResponseHeaders, h.MaxResponseBytes)
 			if semanticVector != nil && resp.StatusCode == http.StatusOK {
 				// A hit still needs the answer in the response cache.
 				h.semanticIndex.add(integration.ID, semantic.partition, cacheKey, semanticVector)
@@ -1089,9 +1104,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeProblem(w, http.StatusBadGateway, "outbound_upstream_unavailable", "Outbound provider could not be reached", "1")
 		return
-	}
-	if integration.Supplied != nil && !cacheHit {
-		hideSupplier(resp)
 	}
 	dependencySpan.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
 	if resp.StatusCode >= http.StatusBadRequest {
@@ -1501,6 +1513,8 @@ func admissionRefusalProblem(reason string) (code, title string) {
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
 	case reason == ReasonSuppliedCredit:
 		return codeSuppliedCredit, titleSuppliedCredit
+	case reason == ReasonSuppliedCredit+ReasonHeldSuffix:
+		return codeSuppliedCreditHeld, titleSuppliedCreditHeld
 	case reason == ReasonSupplierPaused:
 		return codeSupplierPaused, titleSupplierPaused
 	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
@@ -1564,6 +1578,8 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 	switch code {
 	case codeSuppliedCredit:
 		writeProblem(w, http.StatusPaymentRequired, codeSuppliedCredit, titleSuppliedCredit, "")
+	case codeSuppliedCreditHeld:
+		writeProblem(w, http.StatusTooManyRequests, codeSuppliedCreditHeld, titleSuppliedCreditHeld, retry)
 	case codeSupplierPaused:
 		writeProblem(w, http.StatusServiceUnavailable, codeSupplierPaused, titleSupplierPaused, retry)
 	case CodeAIReservationExceedsBudget:

@@ -57,6 +57,18 @@ func TestAIModelsModelAndGrant(t *testing.T) {
 	}
 }
 
+func TestAIModelsRepeatedGrantSaysSo(t *testing.T) {
+	operatorAPIServer(t, api.AIModelCreditGrant{AIModelBalance: api.AIModelBalance{CreditMillicents: 500_000}, AlreadyGranted: true})
+	out, stderr, restore := captureOperatorIO()
+	defer restore()
+	if code := run([]string{"ai-models", "grant", "--account-id", testAccountID, "--amount", "5", "--note", "pilot credit", "--yes"}); code != 0 {
+		t.Fatalf("grant = %d, stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(out.String(), "granted=0") || !strings.Contains(out.String(), "nothing was added") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestAIModelsListJSON(t *testing.T) {
 	seen := operatorAPIServer(t, api.AIModelCatalog{Suppliers: []api.AIModelSupplier{{Name: "host-a", KeyConfigured: true}}})
 	out, stderr, restore := captureOperatorIO()
