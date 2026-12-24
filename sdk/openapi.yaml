@@ -6619,6 +6619,33 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/docs/feedback:
+    post:
+      tags: [account]
+      operationId: submitDocsFeedback
+      summary: Report a problem with a docs page.
+      description: |
+        Tells Gregale that a page of the customer docs is wrong, unclear or
+        incomplete. Do not send secrets, personal data or private code. An
+        account can send 20 reports in 24 hours; reports are kept 180 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocsFeedbackRequest'}
+      responses:
+        '201':
+          description: The report was stored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocsFeedbackReceipt'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429':
+          description: 'code: docs_feedback_limit — the account sent its 20 reports for the last 24 hours; or the general request rate limit.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/executions/capabilities:
     get:
       tags: [runs]
@@ -56773,6 +56800,24 @@ components:
       properties:
         reason: {type: string, enum: [cpu_sustained, egress_fanout, egress_flood, operator]}
         held_at: {type: string, format: date-time}
+    DocsFeedbackRequest:
+      description: "One report about a customer docs page."
+      type: object
+      additionalProperties: false
+      required: [page, feedback]
+      properties:
+        page: {type: string, minLength: 1, maxLength: 200, description: "Docs page slug, such as rollouts."}
+        section: {type: string, maxLength: 200, description: "The heading or its anchor, when one section is wrong."}
+        feedback: {type: string, minLength: 1, maxLength: 2000, description: "What is wrong and what the page should say."}
+    DocsFeedbackReceipt:
+      description: "Confirms a stored docs report."
+      type: object
+      required: [id, page, received_at]
+      properties:
+        id: {type: string, format: uuid}
+        page: {type: string}
+        section: {type: string}
+        received_at: {type: string, format: date-time}
     AccountLimits:
       description: "Plan-driven quota, resource caps, and trigger capabilities returned by GET /v1/account."
       type: object

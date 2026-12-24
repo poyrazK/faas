@@ -598,6 +598,87 @@ test('background commands take stdin and its end', async () => {
   await assert.rejects(sbx.commands.sendStdin(42, 'x'), NotFoundError);
 });
 
+// A poll reads whatever the command has written, so it can end inside a character.
+test('background output keeps characters that two polls cut, and says when some was dropped', async () => {
+  const { opts } = setup();
+  const text = Buffer.from('é🎉\n');
+  const polls = [text.subarray(0, 1), text.subarray(1, 4), text.subarray(4), Buffer.alloc(0)];
+  let offset = 0;
+  const cut = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    if ((init.method ?? 'GET') !== 'GET' || !/\/exec\/c1$/.test(new URL(String(input)).pathname)) return opts.fetch(input, init);
+    const chunk = polls.shift()!;
+    offset += chunk.length;
+    const body = { handle: 'c1', running: polls.length > 1, exit_code: 0, stdout: chunk.toString('base64'), stderr: chunk.toString('base64'), stdout_offset: offset, stderr_offset: offset };
+    return new Response(JSON.stringify(polls.length === 0 ? { ...body, skipped_output: true } : body), { status: 200 });
+  };
+  const sbx = await Sandbox.create({ ...opts, fetch: cut });
+  const seen: string[] = [];
+  const cmd = await sbx.commands.run('worker', { background: true, onStdout: (d) => void seen.push(d) });
+  assert.equal(cmd.truncated, false);
+  assert.deepEqual(await cmd.wait(), { exitCode: 0, stdout: 'é🎉\n', stderr: 'é🎉\n', truncated: true });
+  assert.deepEqual(seen, ['é', '🎉\n']);
+  assert.equal(cmd.truncated, true);
+});
+
+test('dropped polls are asked again, a refusal is not, and lost stdout is told apart from lost stderr', async () => {
+  const { opts } = setup();
+  let steps: (Error | number | object)[] = [];
+  let asked = 0;
+  const flaky = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    if ((init.method ?? 'GET') !== 'GET' || !/\/exec\/c\d+$/.test(new URL(String(input)).pathname)) return opts.fetch(input, init);
+    asked++;
+    const step = steps.shift() ?? {};
+    if (step instanceof Error) throw step;
+    if (typeof step === 'number') return new Response(JSON.stringify({ code: 'x', detail: 'no' }), { status: step });
+    return new Response(JSON.stringify({ handle: 'c1', running: steps.length > 0, exit_code: 0, stdout_offset: 3, stderr_offset: 0, ...step }), { status: 200 });
+  };
+  const sbx = await Sandbox.create({ ...opts, fetch: flaky });
+  const run = () => sbx.commands.run('worker', { background: true });
+  steps = [new TypeError('fetch failed'), { stdout: Buffer.from('abc').toString('base64') }, 502, {}];
+  assert.equal((await (await run()).wait()).stdout, 'abc');
+  asked = 0;
+  steps = [409];
+  await assert.rejects((await run()).wait(), /no/);
+  assert.equal(asked, 1);
+  for (const [stream, want] of [['stdout', true], ['stderr', false]] as const) {
+    const lost = { stdout_offset: 0, skipped_output: true, [stream]: 'dGFpbA==', [`${stream}_offset`]: 10 };
+    steps = [lost, { ...lost, stdout: null, stderr: null }];
+    const cmd = await run();
+    await cmd.wait();
+    assert.deepEqual([cmd.truncated, cmd.stdoutTruncated], [true, want]);
+  }
+});
+
+test('a background start whose answer was lost is repeated with its key; a foreground command is not', async () => {
+  const { opts } = setup();
+  const bodies: { idempotency_key?: string }[] = [];
+  const lossy = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const res = await opts.fetch(input, init);
+    if (init.method === 'POST' && new URL(String(input)).pathname.endsWith('/exec')) {
+      bodies.push(JSON.parse(String(init.body)));
+      if (bodies.length !== 2) throw new TypeError('fetch failed');
+    }
+    return res;
+  };
+  const sbx = await Sandbox.create({ ...opts, fetch: lossy });
+  await sbx.commands.run('worker', { background: true });
+  assert.ok(bodies[0]!.idempotency_key);
+  assert.deepEqual(bodies[0], bodies[1]);
+  await assert.rejects(sbx.commands.run('once'), /fetch failed/);
+  assert.equal(bodies.length, 3);
+  assert.equal(bodies[2]!.idempotency_key, undefined);
+});
+
+test('an image, domain rules and an argument list pass through', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create({ ...opts, image: 'ghcr.io/acme/task:1', allow: ['pypi.org'], deny: ['evil.test'] });
+  assert.deepEqual(fake.created, { image: 'ghcr.io/acme/task:1', network: { mode: 'web', allow: ['pypi.org'], deny: ['evil.test'] } });
+  await sbx.commands.run(['printenv', 'PATH']);
+  assert.deepEqual(fake.execs.at(-1)!.cmd, ['printenv', 'PATH']);
+  await assert.rejects(Sandbox.create('mine', { ...opts, image: 'x' }), InvalidArgumentError);
+  await assert.rejects(Sandbox.create({ ...opts, network: 'none', allow: ['pypi.org'] }), InvalidArgumentError);
+});
+
 // adr: 20261122132055 §3 — a background command may ask for SIGUSR2 in forks.
 test('background commands may ask to reseed in forks', async () => {
   const { fake, opts } = setup();

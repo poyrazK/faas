@@ -2,6 +2,8 @@
 
 Answers the OpenAI Responses and Anthropic Messages APIs with a fixed reply
 and prints one line per request: which of the conversation's marks it held.
+With a third argument, a shell command, it first asks the harness to run that
+command with its own shell tool.
 """
 import json
 import sys
@@ -9,6 +11,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKS = ("FIRSTWORD", "MODELREPLY", "SECONDWORD")
 LOG = open(sys.argv[2], "a", encoding="utf-8")
+COMMAND = sys.argv[3] if len(sys.argv) > 3 else ""
+
+
+def conversation(raw):
+    """The request's items: Responses input, or Messages content blocks."""
+    body = json.loads(raw or "{}")
+    for item in body.get("input") or body.get("messages") or []:
+        if isinstance(item, dict):
+            yield item
+            if isinstance(item.get("content"), list):
+                yield from (c for c in item["content"] if isinstance(c, dict))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,9 +54,18 @@ class Handler(BaseHTTPRequestHandler):
         LOG.write("REQUEST " + self.path.split("?")[0] + " " + ",".join(m for m in MARKS if m in raw) + "\n")
         LOG.flush()
         text = "MODELREPLY done"
+        # Side requests, such as a title for the conversation, offer no shell.
+        done = [item for item in conversation(raw) if item.get("type") in ("tool_result", "custom_tool_call_output")]
+        for item in done if COMMAND else []:
+            LOG.write("TOOL " + json.dumps(item)[:1000] + "\n")
+            LOG.flush()
+        ask = COMMAND and not done
         if "responses" in self.path:
             item = {"type": "message", "role": "assistant", "id": "m1", "status": "completed",
                     "content": [{"type": "output_text", "text": text, "annotations": []}]}
+            if ask and "exec_command" in raw:
+                script = f"text(JSON.stringify(await tools.exec_command({json.dumps({'cmd': COMMAND})})))"
+                item = {"type": "custom_tool_call", "id": "ctc_1", "call_id": "c1", "name": "exec", "namespace": "functions", "input": script}
             usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
                      "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}
             self.sse([{"type": "response.created", "response": {"id": "r1"}},
@@ -58,11 +80,17 @@ class Handler(BaseHTTPRequestHandler):
             if not body.get("stream"):
                 self.json({**message, "content": [{"type": "text", "text": text}], "stop_reason": "end_turn"})
                 return
+            block, delta, stop = {"type": "text", "text": ""}, {"type": "text_delta", "text": text}, "end_turn"
+            shell = next((t["name"] for t in body.get("tools", []) if t.get("name") in ("Bash", "bash")), None)
+            if ask and shell:
+                block = {"type": "tool_use", "id": "toolu_1", "name": shell, "input": {}}
+                delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": COMMAND, "description": "check the repository"})}
+                stop = "tool_use"
             self.sse([{"type": "message_start", "message": message},
-                      {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-                      {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+                      {"type": "content_block_start", "index": 0, "content_block": block},
+                      {"type": "content_block_delta", "index": 0, "delta": delta},
                       {"type": "content_block_stop", "index": 0},
-                      {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 1}},
+                      {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 1}},
                       {"type": "message_stop"}])
         else:
             self.json({})
