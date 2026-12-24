@@ -124,6 +124,11 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 			break
 		}
 		for _, m := range found {
+			if m.Seq > live.LastSeq {
+				// Saved after live was read: sent with the next state, or
+				// the draft it replaces would come after it.
+				break
+			}
 			if f.browser {
 				writeRunEvent(f.w, m.Seq, "message", chatMessageJSON(m))
 			} else {
