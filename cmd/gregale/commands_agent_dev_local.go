@@ -188,6 +188,15 @@ func (r *agentLocalRun) wire(prompt string, lookup func(string) (string, bool)) 
 		command = agentharness.StartInRepository(command)
 		prompt += "\n\n" + agentharness.RepositoryNote
 	}
+	// The spend cap is Gregale's; a local run spends from your own key.
+	timeout, err := r.timeoutSeconds()
+	if err != nil {
+		return err
+	}
+	agentharness.LimitsEnv(r.env, timeout, 0)
+	if presetCommand {
+		prompt += "\n\n" + agentharness.LimitsNote(timeout, 0)
+	}
 	r.command = make([]string, len(command))
 	for i, arg := range command {
 		r.command[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
@@ -480,16 +489,24 @@ type agentLocalReport struct {
 	Files     []string `json:"files,omitempty"`
 }
 
-func (r *agentLocalRun) start(ctx context.Context) (agentLocalReport, error) {
+func (r *agentLocalRun) timeoutSeconds() (int, error) {
 	timeout, err := r.agent.TimeoutSeconds()
+	if err == nil && timeout == 0 {
+		timeout = api.AgentRunTimeoutDefaultSec
+	}
+	return timeout, err
+}
+
+func (r *agentLocalRun) start(ctx context.Context) (agentLocalReport, error) {
+	timeout, err := r.timeoutSeconds()
 	if err != nil {
 		return agentLocalReport{}, err
 	}
-	if timeout == 0 {
-		timeout = api.AgentRunTimeoutDefaultSec
-	}
 	limited, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
+	if deadline, ok := limited.Deadline(); ok {
+		r.env[api.AgentRunDeadlineEnv] = strconv.FormatInt(deadline.Unix(), 10)
+	}
 	name := agentLocalContainerName()
 	cmd := dockerRun(limited, name, r.args(name))
 	// The harness's output is the run's log; standard output stays free for
