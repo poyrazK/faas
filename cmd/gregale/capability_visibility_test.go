@@ -22,6 +22,7 @@ import (
 var ungatedCommands = map[string]string{
 	"add":          "provisions resources; each verb is owned by its resource's capability",
 	"menu":         "guided entry point",
+	"web-agents":   "creates an ordinary app and names the plan it needs",
 	"export":       "verifies saved list exports offline; any account's own files",
 	"start":        "first-deploy guide",
 	"capabilities": "reports what is released",
@@ -164,31 +165,30 @@ func TestLoggedOutHelpShowsTierDefaults(t *testing.T) {
 	t.Setenv("FAAS_TOKEN", "")
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
 
-	// Core realtime is beta (ADR-20261123074615), so the preview command
-	// here is data-api.
-	// data-api is also a starter template name, so completion is checked
-	// by the command's own block, not the bare word.
-	const dataAPIBlock = `if [ "$cmd" = "data-api" ]`
+	// Core realtime (ADR-20261123074615) and the Data API
+	// (ADR-20261209125254) are beta, so the preview command here is dlq.
+	// Completion is checked by the command's own block, not the bare word.
+	const dlqBlock = `if [ "$cmd" = "dlq" ]`
 	_, help, _ := runCLI(t, "help", "--all")
-	if !listsCommand(help, "cron") || !listsCommand(help, "realtime") || listsCommand(help, "data-api") {
-		t.Fatalf("logged-out help must list GA cron and beta realtime and hide preview data-api:\n%s", help)
+	if !listsCommand(help, "cron") || !listsCommand(help, "realtime") || listsCommand(help, "dlq") {
+		t.Fatalf("logged-out help must list GA cron and beta realtime and hide preview dlq:\n%s", help)
 	}
-	if code, _, stderr := runCLI(t, "data-api", "--help"); code == 0 || !strings.Contains(stderr, `unknown command "data-api"`) {
-		t.Fatalf("data-api --help = %d %q, want unknown command", code, stderr)
+	if code, _, stderr := runCLI(t, "dlq", "--help"); code == 0 || !strings.Contains(stderr, `unknown command "dlq"`) {
+		t.Fatalf("dlq --help = %d %q, want unknown command", code, stderr)
 	}
-	if _, script, _ := runCLI(t, "completion", "bash"); strings.Contains(script, dataAPIBlock) {
-		t.Fatal("bash completion offers the hidden data-api command")
+	if _, script, _ := runCLI(t, "completion", "bash"); strings.Contains(script, dlqBlock) {
+		t.Fatal("bash completion offers the hidden dlq command")
 	}
 	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
-	if _, script, _ := runCLI(t, "completion", "bash"); !strings.Contains(script, dataAPIBlock) {
-		t.Fatal("bash completion must offer data-api once every capability is released")
+	if _, script, _ := runCLI(t, "completion", "bash"); !strings.Contains(script, dlqBlock) {
+		t.Fatal("bash completion must offer dlq once every capability is released")
 	}
 	clearCapabilityReleaseAll(t)
 	// The public reference documents GA and beta commands only (CLI audit
 	// 2026-11-04), whatever the account or the release-all switch shows.
 	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
-	if _, reference, _ := runCLI(t, "man", "--markdown"); strings.Contains(reference, "\n## data-api\n") || !strings.Contains(reference, "\n## cron\n") || !strings.Contains(reference, "\n## realtime\n") {
-		t.Fatal("the generated reference must document GA cron and beta realtime and leave out preview data-api")
+	if _, reference, _ := runCLI(t, "man", "--markdown"); strings.Contains(reference, "\n## dlq\n") || !strings.Contains(reference, "\n## cron\n") || !strings.Contains(reference, "\n## realtime\n") {
+		t.Fatal("the generated reference must document GA cron and beta realtime and leave out preview dlq")
 	}
 }
 
