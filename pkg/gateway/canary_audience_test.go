@@ -48,7 +48,7 @@ func TestCanaryAudienceSelection(t *testing.T) {
 		{name: "a customer on another plan", customer: "other", plan: "basic", audience: canary.Audience{Plans: []string{"pro"}}, weights: weights, wantReason: "weighted", wantLookups: 1},
 		{name: "an unreadable plan", customer: "other", audience: canary.Audience{Plans: []string{"pro"}}, weights: weights, wantReason: "weighted", wantLookups: 1},
 		{name: "a customer in the cohort", customer: "other", cohorts: "beta,vip", audience: canary.Audience{Cohorts: []string{"vip"}}, weights: weights, wantReason: "audience", wantLookups: 1},
-		{name: "a customer in no cohort", customer: "other", cohorts: "none", audience: canary.Audience{Cohorts: []string{"none"}}, weights: weights, wantReason: "weighted", wantLookups: 1},
+		{name: "a customer in no cohort", customer: "other", cohorts: "-", audience: canary.Audience{Cohorts: []string{"vip"}}, weights: weights, wantReason: "weighted", wantLookups: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, fixture, _ := newTestHandler(t)

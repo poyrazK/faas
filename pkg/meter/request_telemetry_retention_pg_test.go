@@ -84,6 +84,9 @@ VALUES ($1, $2, $3, 'GET /', 'GET', 200, 5, `
 func TestRequestTelemetryRetentionKeepsARunningCanaryStageOnFree(t *testing.T) {
 	ctx := t.Context()
 	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
 	if _, err := EnsureRequestTelemetryPartitions(ctx, telemetryRetentionPG{pool}); err != nil {
 		t.Fatal(err)
 	}

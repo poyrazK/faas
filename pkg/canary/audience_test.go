@@ -24,7 +24,7 @@ func TestProgressionOnce_CustomerStage(t *testing.T) {
 	observe := func(candidate, stable HealthWindow) CircuitBreakerObservation {
 		return CircuitBreakerObservation{Candidate: candidate, Stable: stable,
 			StableDeploymentID: decisionStableID, HasStable: true,
-			OOMSignalAvailable: true, LivenessSignalAvailable: true, DependencySignalAvailable: true}
+			OOMSignalAvailable: true, LivenessSignalAvailable: true, CPURequestSignalAvailable: true, DependencySignalAvailable: true}
 	}
 	busy := HealthWindow{Requests: 500}
 	for _, tc := range []struct {
