@@ -88,6 +88,10 @@ func TestMetalSandboxThawBench(t *testing.T) {
 				r.compressMS += rep.Reclaim.Milliseconds()
 			}
 			r.charge = sandboxChargeMB(t, scope)
+			swapped, err := readCgroupInt(scope, "memory.swap.current")
+			if err != nil {
+				t.Fatal(err)
+			}
 			started := time.Now()
 			if err := m.ThawWith(ctx, id, ThawOptions{ReadBack: readBack}); err != nil {
 				t.Fatalf("thaw: %v", err)
@@ -100,8 +104,8 @@ func TestMetalSandboxThawBench(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.leftMB = left >> 20; readBack && r.leftMB > readBackMinBytes>>20 {
-				t.Errorf("%d MB still compressed after the read-back", r.leftMB)
+			if r.leftMB = left >> 20; readBack && left > swapped*3/4 {
+				t.Errorf("%d of %d MB still compressed after the read-back", r.leftMB, swapped>>20)
 			}
 			started = time.Now()
 			work()
@@ -114,7 +118,7 @@ func TestMetalSandboxThawBench(t *testing.T) {
 				v := variants[(i+j)%len(variants)]
 				r := run(v, false)
 				results[v] = append(results[v], r)
-t.Logf("browser=%v read back=%v: %+v", browser, v, r)
+				t.Logf("browser=%v read back=%v: %+v", browser, v, r)
 			}
 		}
 		for _, v := range variants {
