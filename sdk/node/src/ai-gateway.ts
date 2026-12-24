@@ -1,4 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
+import { AGENT_CONTEXT_HEADER, AGENT_CONTEXT_RUN_HEADER, isValidAgentContext, isValidContextRun } from './agent-context.js';
 import { AI_CUSTOMER_HEADER, currentGregaleCustomer } from './release-context.js';
 
 export { AI_CUSTOMER_HEADER };
@@ -70,7 +71,7 @@ export function aiGatewayURL(target: AIGatewayTarget, options: AIGatewayURLOptio
   return `${base.replace(/\/+$/, '')}/${target.integration ? 'i' : 'r'}/${encodeURIComponent(id)}`;
 }
 
-/** The end user, conversation, tags and trace of one AI call. */
+/** The end user, conversation, tags, trace and context of one AI call. */
 export interface AIGatewayCaller {
   user?: string;
   session?: string;
@@ -84,6 +85,10 @@ export interface AIGatewayCaller {
    * being handled.
    */
   customer?: string;
+  /** The context package whose pinned files the gateway adds: `<name>@live` or `<name>@<version>`. */
+  context?: string;
+  /** The context run the call belongs to, such as a task ID. */
+  contextRun?: string;
 }
 
 /** Headers naming a call's end user, conversation, tags and trace. Throws on a value the gateway would reject. */
@@ -103,6 +108,14 @@ export function aiGatewayHeaders(caller: AIGatewayCaller): Record<string, string
   if (caller.trace !== undefined) {
     if (!AI_ID_PATTERN.test(caller.trace)) throw new AIGatewayError(`${AI_TRACE_HEADER} must be 1 to 64 letters, digits or . _ : @ + = / | -`);
     headers[AI_TRACE_HEADER] = caller.trace;
+  }
+  if (caller.context !== undefined) {
+    if (!isValidAgentContext(caller.context)) throw new AIGatewayError(`${AGENT_CONTEXT_HEADER} must be <name>, <name>@live or <name>@<version>`);
+    headers[AGENT_CONTEXT_HEADER] = caller.context;
+  }
+  if (caller.contextRun !== undefined) {
+    if (!isValidContextRun(caller.contextRun)) throw new AIGatewayError(`${AGENT_CONTEXT_RUN_HEADER} must be 1 to 128 letters, digits or . _ : @ + = | -`);
+    headers[AGENT_CONTEXT_RUN_HEADER] = caller.contextRun;
   }
   if (caller.tags !== undefined) {
     const entries = Object.entries(caller.tags);
