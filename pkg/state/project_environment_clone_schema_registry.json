@@ -21341,6 +21341,22 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_job_pull_request_checks",
+    "columns": [
+      "attempts",
+      "check_id",
+      "claim",
+      "completed",
+      "delivered",
+      "next_at",
+      "number",
+      "run_id",
+      "seen",
+      "settled"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_job_pull_request_runs",
     "columns": [
       "account_id",
