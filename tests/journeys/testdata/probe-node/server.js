@@ -548,6 +548,13 @@ const server = http.createServer((req, res) => {
         return json(res, 503, { ok: false, version });
       }
       return json(res, 200, { ok: true });
+    case "/gate-check":
+      // A "gatefail" release misses this route and nothing else, so only a
+      // release gate can tell it from a good one (TestReleaseControls).
+      if (version.startsWith("gatefail")) {
+        return json(res, 404, { error: "not found", version });
+      }
+      return json(res, 200, { ok: true, version });
     case "/env": {
       const key = url.searchParams.get("key") || "";
       if (!/^E2E_[A-Z0-9_]{1,40}$/.test(key)) {
