@@ -1,5 +1,5 @@
 -- Offline projection of the migration-owned docs_feedback table
--- (migrations/20261223222251100_docs_feedback.sql).
+-- (migrations/20261224092219100_docs_feedback.sql).
 CREATE TABLE docs_feedback (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
