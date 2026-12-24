@@ -6771,10 +6771,12 @@ var cliCommands = []cliCommand{
 			{Name: "on-conflict", Short: "what a path changed on both sides does: fail (default), local, remote or keep-both", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
 			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
 			{Name: "keep", Short: "leave the session this command starts running", Bool: true},
+			{Name: "sync-only", Short: "run no program, not even the one gregale.yaml names", Bool: true},
 		},
 		HelpNotes: []string{
 			"Starts a session, syncs the directory both ways while either side changes, and runs the program after -- with its output live. When the program exits, or on Ctrl-C, it syncs once more and closes the session it started. If that last sync fails or meets a conflict the session is left running and the command says how to go on.",
 			"Ignored files (node_modules/, .venv/, .gitignore and .gregaleignore patterns) are not synced, so install dependencies in the sandbox: they are gone when the session closes, unless you pass --keep.",
+			"The dev.sandbox block of the directory's gregale.yaml sets defaults: command, ports, to, preset, template, ram_mb, network and docker. A flag, or a program after --, wins over it.",
 		},
 		Examples: []string{"gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'", "gregale sandbox dev . -- npm test", "gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"},
 	},
