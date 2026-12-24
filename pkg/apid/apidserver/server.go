@@ -54,6 +54,7 @@ import (
 	pipelineapi "github.com/onebox-faas/faas/pkg/apid/datapipelines"
 	repairapi "github.com/onebox-faas/faas/pkg/apid/datarepair"
 	"github.com/onebox-faas/faas/pkg/apid/docsassets"
+	"github.com/onebox-faas/faas/pkg/apid/docsfeedback"
 	"github.com/onebox-faas/faas/pkg/apid/domainverify"
 	"github.com/onebox-faas/faas/pkg/apid/durable"
 	"github.com/onebox-faas/faas/pkg/apid/edgerules"
@@ -6093,6 +6094,12 @@ func (s *server) handler() http.Handler {
 		s.authLimited(s.requireOperatorSessionRead(s.getAccountRisk)))
 	mux.HandleFunc("GET /v1/admin/held-links",
 		s.authLimited(s.requireOperatorSessionRead(s.listHeldLinks)))
+	// ADR-20261223190000: reports about docs pages, from the MCP tool
+	// gregale_report_docs_problem. Customer text: operator session only.
+	mux.HandleFunc("POST /v1/docs/feedback",
+		s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.docsFeedback(docsfeedback.HTTP.Submit)))))
+	mux.HandleFunc("GET /v1/admin/docs-feedback",
+		s.authLimited(s.requireOperatorSessionRead(s.docsFeedback(docsfeedback.HTTP.List))))
 	// Existing apps an app name blocklist matches, for review only; names
 	// tenants' apps, so operator session only.
 	mux.HandleFunc("GET /v1/admin/app-names/report",

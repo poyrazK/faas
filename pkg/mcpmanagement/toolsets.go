@@ -176,6 +176,7 @@ var toolsetOf = map[string]string{
 	"gregale_get_health":                        ToolsetCore,
 	"gregale_search_docs":                       ToolsetCore,
 	"gregale_get_docs_page":                     ToolsetCore,
+	reportDocsProblemTool:                       ToolsetCore,
 	"gregale_list_error_groups":                 ToolsetCore,
 	"gregale_get_request_evidence":              ToolsetCore,
 	"gregale_plan_local_deploy":                 ToolsetCore,

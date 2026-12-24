@@ -4,6 +4,7 @@ package apidserver_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -240,5 +241,80 @@ func TestProductControlCustomerMCP(t *testing.T) {
 	}
 	if text, _ = call(full, "get_product", map[string]any{}); !strings.Contains(text, `"remaining_starts":9`) {
 		t.Fatalf("get_product after one start = %s", text)
+	}
+
+	// A retry is answered with its run even when the caller now offers
+	// less than the next start costs: nothing more is charged for it.
+	var first, retried struct {
+		RunID   string `json:"run_id"`
+		Retried bool   `json:"retried"`
+	}
+	text, failed = call(full, "start_report", map[string]any{"input": map[string]any{"count": 3}, "max_price_millicents": 2000, "idempotency_key": "agent-report-1"})
+	if err := json.Unmarshal([]byte(text), &first); failed || err != nil || first.RunID == "" {
+		t.Fatalf("report start = %q (error %v, %v)", text, failed, err)
+	}
+	text, failed = call(full, "start_report", map[string]any{"input": map[string]any{"count": 3}, "max_price_millicents": 0, "idempotency_key": "agent-report-1"})
+	if err := json.Unmarshal([]byte(text), &retried); failed || err != nil || retried.RunID != first.RunID || !retried.Retried {
+		t.Fatalf("retry offering 0 = %q (error %v, %v); want run %s again", text, failed, err, first.RunID)
+	}
+	if text, _ = call(full, "get_product", map[string]any{}); !strings.Contains(text, `"feature":"report"`) || strings.Count(text, `"remaining_starts":9`) != 2 {
+		t.Fatalf("get_product after the retry = %s; want one report start used", text)
+	}
+
+	// A key whose workspace has no plan gets the plan read's own refusal,
+	// not a tool list that looks like a plan with no features.
+	other, _, err := store.CreatePlatformTenant(ctx, account.ID, "mcp-no-plan", "No plan", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noPlan, _ := newKey(func(k *api.ProductCustomerKey) { k.TenantID = other.ID })
+	if w := post(noPlan, list); w.Code/100 == 2 || !strings.Contains(w.Header().Get("Content-Type"), "application/problem+json") || !strings.Contains(w.Body.String(), `"code"`) {
+		t.Fatalf("tools/list without a plan = %d %s %s; want the plan read's problem", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+
+	// Calls with nothing to sign in with are discovery: they never use up
+	// the address's failed-sign-in limit, with or without an unrelated
+	// cookie or another kind of Authorization. Wrong keys still do.
+	from := func(addr string, header map[string]string) int {
+		r := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(list))
+		r.RemoteAddr = addr
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		for name, value := range header {
+			r.Header.Set(name, value)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	for i, header := range []map[string]string{nil, {"Cookie": "theme=dark"}, {"Authorization": "Basic dXNlcjpwYXNz"}} {
+		addr := fmt.Sprintf("198.51.100.%d:1234", 7+i)
+		for n := range 30 {
+			if code := from(addr, header); code != http.StatusUnauthorized {
+				t.Fatalf("call %d with %v = %d; want 401 every time", n+1, header, code)
+			}
+		}
+		if code := from(addr, map[string]string{"Authorization": "Bearer " + full}); code != http.StatusOK {
+			t.Fatalf("a valid key after discovery calls with %v = %d; want 200", header, code)
+		}
+	}
+	limited := false
+	for range 30 {
+		limited = limited || from("198.51.100.20:1234", map[string]string{"Authorization": "Bearer " + api.ProductCustomerKeyPrefix + "wrong"}) == http.StatusTooManyRequests
+	}
+	if !limited {
+		t.Fatal("wrong keys never reached the failed-sign-in limit")
+	}
+	// Discovery has its own, larger limit per address; reaching it does
+	// not stop a caller that then presents a valid key.
+	answered := 0
+	for answered < 2*api.ProductControlMCPDiscoveryPerMinute && from("198.51.100.21:1234", nil) == http.StatusUnauthorized {
+		answered++
+	}
+	if answered != api.ProductControlMCPDiscoveryPerMinute {
+		t.Fatalf("%d discovery calls were answered before the limit; want %d", answered, api.ProductControlMCPDiscoveryPerMinute)
+	}
+	if code := from("198.51.100.21:1234", map[string]string{"Authorization": "Bearer " + full}); code != http.StatusOK {
+		t.Fatalf("a valid key from an address over the discovery limit = %d; want 200", code)
 	}
 }

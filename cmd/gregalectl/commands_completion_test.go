@@ -55,6 +55,7 @@ func TestCompletion_ManifestDrift(t *testing.T) {
 		"dispatchFlags":            "flags",             // ADR-1700 platform flags
 		"dispatchWAFEmergency":     "waf-emergency",     // ADR-20261202210153 WAF emergency rules
 		"dispatchStaticEgress":     "static-egress-ips", // ADR-20261128090000 static egress address inventory
+		"dispatchDocsFeedback":     "docs-feedback",     // ADR-20261223190000 docs page reports
 		"dispatchAudit":            "audit",             // exact operator trace correlation
 		"dispatchBuilds":           "builds",            // P2c of operator-obs mega-PR (Commit 5c)
 		"dispatchJobs":             "jobs",              // cross-account job-run incident controls
