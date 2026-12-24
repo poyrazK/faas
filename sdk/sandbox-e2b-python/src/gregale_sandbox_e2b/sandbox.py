@@ -1106,6 +1106,11 @@ class Sandbox:
         return volume_module.delete_resource(opts, f"/v1/sandbox-checkpoints/{quote(name, safe='')}", f"checkpoint {name}")
 
     def create_snapshot(self) -> "SnapshotInfo":
+        """Saves the files in /workspace; Sandbox.create(snapshot_id=...) starts from them.
+
+        Unlike E2B's call it keeps no memory, processes or files outside
+        /workspace: create_checkpoint keeps those.
+        """
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
 

@@ -57,6 +57,9 @@ create or close. Code runs need the Hobby, Pro or Scale plan.
 | Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
 
+For the Claude Agent SDK, Vercel AI SDK, Pydantic AI, CrewAI or Google ADK, see
+[Use a sandbox from your agent framework](sandbox-agent-frameworks.md).
+
 Each package's README has a full example. Every client reads
 `GREGALE_API_KEY`.
 
