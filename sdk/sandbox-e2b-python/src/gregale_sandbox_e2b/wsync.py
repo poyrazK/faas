@@ -23,8 +23,9 @@ import sys
 import tarfile
 import uuid
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Protocol, Set, Tuple, Union
 
 STAGING_PREFIX = ".gregale-sync-"
 DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store"]
@@ -488,11 +489,48 @@ def syncable_remote_entry(e: "Entry", matcher: "Matcher") -> bool:
     return not matcher.ignored(e.path, False)
 
 
-def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) -> Tuple[List[Entry], int]:
+class HashCache(Protocol):
+    """Hashes of files whose stat has not changed, so a rescan reads only what did."""
+
+    def get(self, rel: str, st: os.stat_result) -> Optional[str]: ...
+
+    def put(self, rel: str, st: os.stat_result, digest: str) -> None: ...
+
+
+#: Files hashed at once.
+_HASH_WORKERS = 8
+
+
+def _hash_pending(pending: List[Tuple[Entry, str, os.stat_result]], cache: Optional[HashCache]) -> List[Entry]:
+    """Fills each entry's hash, from the cache when its stat is unchanged; a
+    file removed since the walk is dropped."""
+    read = []
+    for e, full, st in pending:
+        e.hash = (cache.get(e.path, st) if cache else None) or ""
+        if not e.hash:
+            read.append((e, full, st))
+
+    def digest(full: str) -> str:
+        try:
+            return _hash_file(full)
+        except FileNotFoundError:
+            return ""
+
+    if read:
+        with ThreadPoolExecutor(_HASH_WORKERS) as pool:
+            for (e, _, st), h in zip(read, pool.map(digest, [full for _, full, _ in read])):
+                e.hash = h
+                if h and cache:
+                    cache.put(e.path, st, h)
+    return [e for e, _, _ in pending if e.hash]
+
+
+def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, cache: Optional[HashCache] = None) -> Tuple[List[Entry], int]:
     """The manifest of root: every file and link the matcher keeps, links not
     followed, sorted by path. Each directory's .gitignore joins the matcher as
     the walk reaches it (the root's own come from root_ignore)."""
     entries: List[Entry] = []
+    pending: List[Tuple[Entry, str, os.stat_result]] = []
     total = 0
 
     def walk(rel: str) -> None:
@@ -520,7 +558,7 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) 
                     matcher.add(parse_ignore_file(r, data))
                 walk(r)
                 continue
-            if max_entries and len(entries) >= max_entries:
+            if max_entries and len(entries) + len(pending) >= max_entries:
                 raise ValueError(f"the tree is over the sync limits: more than {max_entries} files")
             if it.is_symlink():
                 entries.append(Entry(path=r, type="symlink", hash=hash_link(os.readlink(it.path))))
@@ -532,9 +570,10 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) 
                 total += st.st_size
                 if max_bytes and total > max_bytes:
                     raise ValueError(f"the tree is over the sync limits: more than {max_bytes} bytes")
-                entries.append(Entry(path=r, type="file", mode=stat.S_IMODE(st.st_mode) & 0o777, size=st.st_size, hash=_hash_file(it.path)))
+                pending.append((Entry(path=r, type="file", mode=stat.S_IMODE(st.st_mode) & 0o777, size=st.st_size, hash=""), it.path, st))
 
     walk("")
+    entries += _hash_pending(pending, cache)
     entries.sort(key=lambda e: e.path)
     return entries, total
 
@@ -732,6 +771,8 @@ class StreamOp:
     base: Optional[str] = None
     force: bool = False
     data: bytes = b""
+    #: A local file holding the contents, in place of data.
+    source: str = ""
     #: A file sent as its chunk list; data is empty until its chunks are here.
     chunks: Optional[List[ChunkRef]] = None
 
@@ -834,15 +875,16 @@ def read_stream(data: bytes, max_bytes: int = sys.maxsize >> 8) -> List[StreamOp
 # ---- The local side of a pull -----------------------------------------------
 
 
-def _current_version(full: str) -> str:
+def _current_entry(full: str, rel: str) -> Union[Entry, str, None]:
+    """What a path holds now: nothing, "dir" (or a special file), or a file or link."""
     try:
         st = os.lstat(full)
     except (FileNotFoundError, NotADirectoryError):
-        return ABSENT
+        return None
     if stat.S_ISLNK(st.st_mode):
-        return version(Entry(path="", type="symlink", hash=hash_link(os.readlink(full))))
+        return Entry(path=rel, type="symlink", hash=hash_link(os.readlink(full)))
     if stat.S_ISREG(st.st_mode):
-        return version(Entry(path="", type="file", mode=st.st_mode & 0o777, hash=_hash_file(full)))
+        return Entry(path=rel, type="file", mode=st.st_mode & 0o777, size=st.st_size, hash=_hash_file(full))
     return "dir"
 
 
@@ -926,6 +968,14 @@ def _link_climbs_through_link(root: str, rel: str, target: str, links: Set[str],
 
 
 @dataclass
+class Replaced:
+    """A local file or link a pull replaces or deletes, and the version it leaves there."""
+
+    entry: Entry
+    now: str
+
+
+@dataclass
 class ApplyResult:
     applied: bool = False
     written: int = 0
@@ -952,6 +1002,10 @@ def apply_pull(
     expect: Dict[str, str],
     rename: Dict[str, str],
     deletes: Optional[List[Op]] = None,
+    *,
+    preserve: Optional[Callable[[List[Replaced]], None]] = None,
+    force: bool = False,
+    own_links: bool = False,
 ) -> ApplyResult:
     """Applies a fetched stream and the plan's pulled deletes to root
     together, the way the sandbox applies a push: everything staged first,
@@ -959,7 +1013,10 @@ def apply_pull(
     delete's base), then the deletes, then one rename per file. Doing both at
     once lets a file replace a directory the deletes empty, and a directory
     replace a file they remove. want are the versions the plan expects from
-    the sandbox; anything else means it changed."""
+    the sandbox; anything else means it changed. preserve sees every file
+    about to be replaced or deleted once nothing else can stop the pull. An
+    undo puts back this machine's own files: force skips the destination
+    checks, and own_links allows links that leave the directory."""
     want = dict(want)
     deletes = deletes or []
     deleted = {op.path for op in deletes}
@@ -977,19 +1034,22 @@ def apply_pull(
             dest = rename.get(op.path, op.path)
             tmp = os.path.join(staging, str(i))
             if op.type == "symlink":
-                if not _link_stays_inside(dest, op.target):
+                if not own_links and not _link_stays_inside(dest, op.target):
                     raise ValueError(f"{dest}: the link points outside the synced directory")
                 os.symlink(op.target, tmp)
             else:
-                if hashlib.sha256(op.data).hexdigest() != op.hash:
+                if (_hash_file(op.source) if op.source else hashlib.sha256(op.data).hexdigest()) != op.hash:
                     raise ValueError(f"{op.path} did not arrive as sent; run the sync again")
                 # Only the executable bit is synced; the rest of the sandbox's mode stays there.
                 mode = 0o755 if (op.mode or 0) & 0o111 else 0o644
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(op.data)
+                if op.source:
+                    shutil.copyfile(op.source, tmp)
+                else:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(op.data)
                 os.chmod(tmp, mode)
-                res.bytes += len(op.data)
+                res.bytes += op.size if op.source else len(op.data)
             staged.append((dest, tmp, op))
         if want:
             raise ValueError("the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again")
@@ -1015,17 +1075,25 @@ def apply_pull(
                 p = posixpath.dirname(p)
         links = {dest for dest, _, op in staged if op.type == "symlink"}
         for dest, _, op in staged:
-            if op.type == "symlink" and _link_climbs_through_link(root, dest, op.target, links, deleted):
+            if not own_links and op.type == "symlink" and _link_climbs_through_link(root, dest, op.target, links, deleted):
                 raise ValueError(f"{dest}: the link climbs out of another link, which a sync does not take")
+        replaced: List[Replaced] = []
         for d in deletes:
             _refuse_linked_parents(root, d.path, deleted)
-            cur = _current_version(os.path.join(root, *d.path.split("/")))
+            held = _current_entry(os.path.join(root, *d.path.split("/")), d.path)
+            cur = held if isinstance(held, str) else version(held)
+            if isinstance(held, Entry):
+                replaced.append(Replaced(held, ABSENT))
             if cur != d.base:
                 res.conflicts.append(Conflict(d.path, "directory" if cur == "dir" else cur, ABSENT, d.base))
         emptied: List[str] = []
         for dest, _, op in staged:
             _refuse_linked_parents(root, dest, deleted)
-            cur = _current_version(os.path.join(root, *dest.split("/")))
+            held = _current_entry(os.path.join(root, *dest.split("/")), dest)
+            cur = held if isinstance(held, str) else version(held)
+            now = stream_op_version(op)
+            if isinstance(held, Entry) and cur != now:
+                replaced.append(Replaced(held, now))
             if cur == "dir":
                 # A directory replaced by a file: it counts as absent when the
                 # pull deletes everything in it, which leaves it empty and pruned.
@@ -1034,10 +1102,12 @@ def apply_pull(
                 emptied.append(dest)
                 cur = ABSENT
             exp = expect.get(dest, ABSENT)
-            if cur != exp:
-                res.conflicts.append(Conflict(dest, cur, stream_op_version(op), exp))
+            if not force and cur != exp:
+                res.conflicts.append(Conflict(dest, cur, now, exp))
         if res.conflicts:
             return res
+        if preserve:
+            preserve(replaced)
         for d in deletes:
             full = os.path.join(root, *d.path.split("/"))
             try:
