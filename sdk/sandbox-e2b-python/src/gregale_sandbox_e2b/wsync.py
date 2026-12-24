@@ -25,7 +25,7 @@ import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Optional, Protocol, Set, Tuple, Union
+from typing import Callable, Dict, Iterable, List, Optional, Protocol, Sequence, Set, Tuple, Union
 
 STAGING_PREFIX = ".gregale-sync-"
 DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store"]
@@ -94,6 +94,11 @@ class Op:
     entry: Optional[Entry] = None
     #: When set, a put file is sent as its chunk list (chunks.py).
     chunks: Optional[List[ChunkRef]] = None
+
+
+#: A side's directories that hold nothing synced: True for one that holds what
+#: the sync skips.
+Dirs = Dict[str, bool]
 
 
 @dataclass
@@ -525,10 +530,15 @@ def _hash_pending(pending: List[Tuple[Entry, str, os.stat_result]], cache: Optio
     return [e for e, _, _ in pending if e.hash]
 
 
-def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, cache: Optional[HashCache] = None) -> Tuple[List[Entry], int]:
+def scan(
+    root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, cache: Optional[HashCache] = None, dirs: Optional[Dirs] = None
+) -> Tuple[List[Entry], int]:
     """The manifest of root: every file and link the matcher keeps, links not
     followed, sorted by path. Each directory's .gitignore joins the matcher as
-    the walk reaches it (the root's own come from root_ignore)."""
+    the walk reaches it (the root's own come from root_ignore). dirs, when
+    given, is filled with the directories that hold nothing synced; they count
+    toward max_entries."""
+    empty: Dirs = {} if dirs is None else dirs
     entries: List[Entry] = []
     pending: List[Tuple[Entry, str, os.stat_result]] = []
     total = 0
@@ -548,8 +558,15 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, 
             # A name with a line break could never be fetched, and one that is
             # not UTF-8 names a different path on the other side: both skip them.
             if matcher.ignored_entry(r, is_dir) or "\n" in it.name or "\r" in it.name or _not_utf8(it.name):
+                if rel in empty:
+                    empty[rel] = True
                 continue
+            if max_entries and (dirs is not None or not is_dir) and len(entries) + len(pending) + len(empty) >= max_entries:
+                raise ValueError(f"the tree is over the sync limits: more than {max_entries} files")
             if is_dir:
+                if dirs is not None:
+                    empty.pop(rel, None)
+                    empty[r] = False
                 try:
                     data = _read_text(os.path.join(it.path, ".gitignore"))
                 except OSError:
@@ -558,19 +575,21 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, 
                     matcher.add(parse_ignore_file(r, data))
                 walk(r)
                 continue
-            if max_entries and len(entries) + len(pending) >= max_entries:
-                raise ValueError(f"the tree is over the sync limits: more than {max_entries} files")
             if it.is_symlink():
+                empty.pop(rel, None)
                 entries.append(Entry(path=r, type="symlink", hash=hash_link(os.readlink(it.path))))
             elif it.is_file(follow_symlinks=False):
                 try:
                     st = os.lstat(it.path)
                 except FileNotFoundError:
                     continue  # removed while walking
+                empty.pop(rel, None)
                 total += st.st_size
                 if max_bytes and total > max_bytes:
                     raise ValueError(f"the tree is over the sync limits: more than {max_bytes} bytes")
                 pending.append((Entry(path=r, type="file", mode=stat.S_IMODE(st.st_mode) & 0o777, size=st.st_size, hash=""), it.path, st))
+            elif rel in empty:
+                empty[rel] = True  # a special file, which is skipped
 
     walk("")
     entries += _hash_pending(pending, cache)
@@ -716,10 +735,11 @@ _PAX_SIZE = "GREGALE.sync.size"
 CHUNK_MAX = 256 << 10
 
 
-def write_stream(root: str, ops: List[Op]) -> bytes:
+def write_stream(root: str, ops: List[Op], dirs: Sequence[Tuple[str, str]] = ()) -> bytes:
     """The push's ops as an apply stream, reading put files and links under
     root. Each op carries its base, so the sandbox refuses a change over a
-    newer one."""
+    newer one. dirs are the empty directories to make and remove, as (op,
+    path), which follow and carry no base."""
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT, encoding="utf-8") as tw:
         for op in ops:
@@ -754,6 +774,10 @@ def write_stream(root: str, ops: List[Op]) -> bytes:
             records[_PAX_HASH] = e.hash
             ti.type, ti.mode, ti.size, ti.pax_headers = tarfile.REGTYPE, (e.mode or 0o644) & 0o777, len(data), records
             tw.addfile(ti, io.BytesIO(data))
+        for kind, p in dirs:
+            ti = tarfile.TarInfo(p)
+            ti.type, ti.mode, ti.pax_headers = tarfile.DIRTYPE, 0o755, {_PAX_OP: kind}
+            tw.addfile(ti)
     return gzip.compress(raw.getvalue(), compresslevel=1, mtime=0)
 
 
@@ -888,7 +912,7 @@ def _current_entry(full: str, rel: str) -> Union[Entry, str, None]:
     return "dir"
 
 
-def _refuse_linked_parents(root: str, rel: str, deleted: Optional[Set[str]] = None) -> None:
+def refuse_linked_parents(root: str, rel: str, deleted: Optional[Set[str]] = None) -> None:
     """Refuses a path whose parent directories include a link: a write must
     not leave root. A link or file the pull deletes ends the check, as a
     missing component does: it is gone before any put commits."""
@@ -1079,7 +1103,7 @@ def apply_pull(
                 raise ValueError(f"{dest}: the link climbs out of another link, which a sync does not take")
         replaced: List[Replaced] = []
         for d in deletes:
-            _refuse_linked_parents(root, d.path, deleted)
+            refuse_linked_parents(root, d.path, deleted)
             held = _current_entry(os.path.join(root, *d.path.split("/")), d.path)
             cur = held if isinstance(held, str) else version(held)
             if isinstance(held, Entry):
@@ -1088,7 +1112,7 @@ def apply_pull(
                 res.conflicts.append(Conflict(d.path, "directory" if cur == "dir" else cur, ABSENT, d.base))
         emptied: List[str] = []
         for dest, _, op in staged:
-            _refuse_linked_parents(root, dest, deleted)
+            refuse_linked_parents(root, dest, deleted)
             held = _current_entry(os.path.join(root, *dest.split("/")), dest)
             cur = held if isinstance(held, str) else version(held)
             now = stream_op_version(op)
@@ -1164,21 +1188,23 @@ def base_path(state_dir: str, sandbox_id: str, local: str, rel: str) -> str:
     return os.path.join(state_dir, s[:32] + ".json")
 
 
-def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Tuple[Index, Optional[str]]:
+def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Tuple[Index, List[str], Optional[str]]:
     try:
         with open(file, "rb") as f:
             b = json.loads(f.read())
         if b.get("version") != 1 or b.get("sandbox_id") != sandbox_id or b.get("local") != local or b.get("remote") != rel:
-            return {}, None
-        return new_index(Entry.from_json(e) for e in b.get("entries") or []), b.get("git_head") or None
+            return {}, [], None
+        return new_index(Entry.from_json(e) for e in b.get("entries") or []), list(b.get("dirs") or []), b.get("git_head") or None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}, None
+        return {}, [], None
 
 
-def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], git_head: Optional[str]) -> None:
+def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], dirs: List[str], git_head: Optional[str]) -> None:
     d = os.path.dirname(file)
     os.makedirs(d, mode=0o700, exist_ok=True)
     body: Dict[str, object] = {"version": 1, "sandbox_id": sandbox_id, "local": local, "remote": rel, "entries": [e.to_json() for e in entries]}
+    if dirs:
+        body["dirs"] = dirs
     if git_head:
         body["git_head"] = git_head
     tmp = os.path.join(d, f".sync-{uuid.uuid4()}")

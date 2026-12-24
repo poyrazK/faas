@@ -33,6 +33,10 @@ export type Index = Map<string, Entry>;
 export type Conflict = { path: string; local: string; remote: string; base: string };
 /** chunks, when set, sends a put file as its chunk list (chunks.ts). */
 export type Op = { kind: 'put' | 'delete'; path: string; entry?: Entry; base: string; chunks?: { hash: string; size: number }[] };
+/** An empty directory to make or remove (syncdirs.ts); it follows a stream's other ops. */
+export type DirOp = { kind: 'mkdir' | 'rmdir'; path: string };
+/** A side's directories that hold nothing synced: true for one that holds what the sync skips. */
+export type Dirs = Map<string, boolean>;
 export type SyncPlan = {
   push: Op[];
   pull: Op[];
@@ -425,10 +429,12 @@ async function hashFile(file: string): Promise<string> {
 /**
  * The manifest of root: every file and link the matcher keeps, links not
  * followed, sorted by path. Each directory's .gitignore joins the matcher
- * as the walk reaches it (the root's own come from rootIgnore).
+ * as the walk reaches it (the root's own come from rootIgnore). dirs are the
+ * directories that hold nothing synced; they count toward maxEntries.
  */
-export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number }> {
+export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs }> {
   const entries: Entry[] = [];
+  const dirs: Dirs = new Map();
   let bytes = 0;
   const pending: { e: Entry; full: string; st: BigIntStats }[] = [];
   const walk = async (rel: string): Promise<void> => {
@@ -446,9 +452,15 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       const isDir = d.isDirectory();
       // A name with a line break could never be fetched, and one that is not UTF-8 (read here as
       // U+FFFD) names a different path on the other side: both sides skip them.
-      if (matcher.ignoredEntry(r, isDir) || /[\n\r\ufffd]/.test(d.name)) continue;
+      if (matcher.ignoredEntry(r, isDir) || /[\n\r\ufffd]/.test(d.name)) {
+        if (dirs.has(rel)) dirs.set(rel, true);
+        continue;
+      }
+      if (limits.maxEntries && entries.length + pending.length + dirs.size >= limits.maxEntries) throw new Error(`the tree is over the sync limits: more than ${limits.maxEntries} files`);
       const full = path.join(dir, d.name);
       if (isDir) {
+        dirs.delete(rel);
+        dirs.set(r, false);
         let data: string | undefined;
         try {
           data = await fsp.readFile(path.join(full, '.gitignore'), 'utf8');
@@ -459,8 +471,8 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
         await walk(r);
         continue;
       }
-      if (limits.maxEntries && entries.length + pending.length >= limits.maxEntries) throw new Error(`the tree is over the sync limits: more than ${limits.maxEntries} files`);
       if (d.isSymbolicLink()) {
+        dirs.delete(rel);
         entries.push({ path: r, type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
       } else if (d.isFile()) {
         let st;
@@ -470,12 +482,15 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
           if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed while walking
           throw err;
         }
+        dirs.delete(rel);
         const size = Number(st.size);
         bytes += size;
         if (limits.maxBytes && bytes > limits.maxBytes) throw new Error(`the tree is over the sync limits: more than ${limits.maxBytes} bytes`);
         const e: Entry = { path: r, type: 'file', mode: Number(st.mode) & 0o777, hash: '' };
         if (size > 0) e.size = size;
         pending.push({ e, full, st });
+      } else if (dirs.has(rel)) {
+        dirs.set(rel, true); // a special file, which is skipped
       }
     }
   };
@@ -500,7 +515,7 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
   await Promise.all(Array.from({ length: HASH_WORKERS }, worker));
   for (const f of pending) if (f.e.hash) entries.push(f.e);
   entries.sort((a, b) => compareBytes(a.path, b.path));
-  return { entries, bytes };
+  return { entries, bytes, dirs };
 }
 
 /**
@@ -682,7 +697,7 @@ function fit(s: string, max: number): string {
 }
 
 /** One tar entry with its PAX records. */
-function tarEntry(name: string, type: '0' | '2', mode: number, data: Buffer, records: [string, string][], linkname = ''): Buffer[] {
+function tarEntry(name: string, type: '0' | '2' | '5', mode: number, data: Buffer, records: [string, string][], linkname = ''): Buffer[] {
   const recs: [string, string][] = [...records];
   if (Buffer.byteLength(name) > 100) recs.push(['path', name]);
   if (Buffer.byteLength(linkname) > 100) recs.push(['linkpath', linkname]);
@@ -702,9 +717,13 @@ function tarEntry(name: string, type: '0' | '2', mode: number, data: Buffer, rec
  * The push's ops as an apply stream, reading put files and links under root.
  * Each op carries its base, so the sandbox refuses a change over a newer one.
  */
-export async function writeStream(root: string, ops: Op[]): Promise<Buffer> {
+export async function writeStream(root: string, ops: (Op | DirOp)[]): Promise<Buffer> {
   const parts: Buffer[] = [];
   for (const op of ops) {
+    if (!('base' in op)) {
+      parts.push(...tarEntry(op.path, '5', 0o755, Buffer.alloc(0), [[PAX_OP, op.kind]]));
+      continue;
+    }
     const records: [string, string][] = [
       [PAX_OP, op.kind],
       [PAX_BASE, op.base],
@@ -922,7 +941,7 @@ async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | 
  * leave root. A link or file the pull deletes ends the check, as a missing
  * component does: it is gone before any put commits.
  */
-async function refuseLinkedParents(root: string, rel: string, deleted: Set<string> = new Set()): Promise<void> {
+export async function refuseLinkedParents(root: string, rel: string, deleted: Set<string> = new Set()): Promise<void> {
   const parts = rel.split('/').slice(0, -1);
   let at = root;
   for (const [i, part] of parts.entries()) {
@@ -1183,7 +1202,7 @@ export function userCacheDir(): string {
   }
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; git_head?: string };
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1191,13 +1210,13 @@ export function basePath(stateDir: string, sandboxId: string, local: string, rel
   return path.join(stateDir, sum.slice(0, 32) + '.json');
 }
 
-export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<{ base: Index; gitHead?: string }> {
+export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<{ base: Index; dirs: string[]; gitHead?: string }> {
   try {
     const b = JSON.parse(await fsp.readFile(file, 'utf8')) as BaseFile;
-    if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return { base: new Map() };
-    return { base: newIndex(b.entries ?? []), gitHead: b.git_head };
+    if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return { base: new Map(), dirs: [] };
+    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head };
   } catch {
-    return { base: new Map() };
+    return { base: new Map(), dirs: [] };
   }
 }
 
@@ -1206,6 +1225,7 @@ export async function saveBase(file: string, b: Omit<BaseFile, 'version'>): Prom
   const tmp = path.join(path.dirname(file), `.sync-${randomUUID()}`);
   const body: BaseFile = { version: 1, ...b };
   if (!body.git_head) delete body.git_head;
+  if (!body.dirs?.length) delete body.dirs;
   await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });
   await fsp.rename(tmp, file);
 }
