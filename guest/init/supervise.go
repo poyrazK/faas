@@ -226,6 +226,9 @@ type commandWait struct {
 // forever. That made Stop sit out its whole grace period and kept the VM of a
 // crashed app up.
 func (s *Supervisor) waitCmd(cmd *exec.Cmd) error {
+	if s == nil {
+		return cmd.Wait() // run without a supervisor: nobody else waits
+	}
 	s.waitMu.Lock()
 	if s.wait == nil || s.wait.cmd != cmd {
 		s.wait = &commandWait{cmd: cmd}
