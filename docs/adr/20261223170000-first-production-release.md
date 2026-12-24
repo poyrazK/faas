@@ -90,7 +90,9 @@ Option 3, as `gregale environment release-sets start <project>`:
 - A database, bucket or secret group bound in `default` gets a new binding to
   the same resource in `production`. Data is never copied. For Postgres that
   is a new login with the same access, made before the copies start and
-  deleted if the start fails. A `production` binding that already matches is
+  deleted if the start fails, unless another start published meanwhile. If
+  making the logins runs out of time, the ones made stay and the next start
+  continues with them. A `production` binding that already matches is
   used and kept; one that points elsewhere stops the plan. The old login stays
   with the old deployment and counts toward the plan's binding limit until
   slice 3 removes it.

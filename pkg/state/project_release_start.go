@@ -87,10 +87,12 @@ type ProjectReleaseStartPostgres struct {
 	Blocked string
 }
 
-// ProjectReleaseStartCopy lists the values a start inserted, so a failed start
-// removes those and nothing else.
+// ProjectReleaseStartCopy lists what a start added, so a failed start removes
+// that and nothing else.
 type ProjectReleaseStartCopy struct {
 	Variables, Secrets []ProjectReleaseStartKey
+	// Bindings are the managed Postgres bindings it created.
+	Bindings []string
 }
 
 type ProjectReleaseStartKey struct{ AppID, Key string }
@@ -108,7 +110,9 @@ type ProjectReleaseStartStore interface {
 	// Postgres bindings. It retires the default deployments the members
 	// replace, as any production cutover does.
 	PublishFirstProjectRelease(ctx context.Context, accountID, projectID, hash string, ttlSeconds int, members []ProjectReleaseMember) (ProjectReleaseSet, error)
-	// DiscardProjectReleaseStartValues removes copied values. It is
+	// DiscardProjectReleaseStartValues removes copied values and marks the
+	// created Postgres bindings for deletion (PgStore; MemStore holds no
+	// bindings). It is
 	// ErrConflict once the project has an active production release.
 	DiscardProjectReleaseStartValues(ctx context.Context, accountID, projectID string, copied ProjectReleaseStartCopy) error
 }
@@ -496,6 +500,15 @@ func (s *PgStore) DiscardProjectReleaseStartValues(ctx context.Context, accountI
 		apps, keys := splitReleaseStartKeys(copied.Variables)
 		if err := q.DeleteCopiedProjectReleaseStartVariables(ctx, tx, sqlc.DeleteCopiedProjectReleaseStartVariablesParams{AppIds: apps, Keys: keys}); err != nil {
 			return mapErr(err)
+		}
+		if len(copied.Bindings) > 0 {
+			ids := make([]pgtype.UUID, len(copied.Bindings))
+			for i, id := range copied.Bindings {
+				ids[i] = mustPgUUID(id)
+			}
+			if err := q.MarkProjectReleaseStartBindingsDeleting(ctx, tx, sqlc.MarkProjectReleaseStartBindingsDeletingParams{Ids: ids, AccountID: mustPgUUID(accountID)}); err != nil {
+				return mapErr(err)
+			}
 		}
 		apps, keys = splitReleaseStartKeys(copied.Secrets)
 		return mapErr(q.DeleteCopiedProjectReleaseStartSecrets(ctx, tx, sqlc.DeleteCopiedProjectReleaseStartSecretsParams{AppIds: apps, Keys: keys}))

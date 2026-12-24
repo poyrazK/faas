@@ -21,12 +21,17 @@ import (
 )
 
 const (
-	// readyTimeout bounds making the database bindings and copies and the wait
-	// for the copies to answer; a cold boot is a few seconds. The whole start
-	// must answer within api.ProjectReleaseStartTimeout.
-	readyTimeout   = 75 * time.Second
-	cleanupTimeout = 15 * time.Second
-	checkParallel  = 8
+	// The whole start must answer within api.ProjectReleaseStartTimeout.
+	// bindTimeout bounds making the database logins, one after another on each
+	// database. readyTimeout bounds making the copies and the wait for them to
+	// answer; a cold boot is a few seconds.
+	bindTimeout    = 35 * time.Second
+	readyTimeout   = 60 * time.Second
+	cleanupTimeout = 10 * time.Second
+	// unbindTimeout bounds the wait for logins to be revoked. Those not done
+	// by then are already marked and are revoked in the background.
+	unbindTimeout = 8 * time.Second
+	checkParallel = 8
 )
 
 // Store is what a start reads and writes besides the start's own store.
@@ -107,7 +112,7 @@ func (s Service) Preview(ctx context.Context, project state.Project, limits api.
 		view := api.ProjectReleaseStartApp{App: item.Slug, DeploymentID: item.SourceDeploymentID, Checked: checkable(app),
 			Variables: append([]string{}, item.Variables...), Secrets: append([]string{}, item.Secrets...)}
 		for _, b := range item.Postgres {
-			if b.SourceID != "" {
+			if b.SourceID != "" && b.ProductionID == "" {
 				view.PostgresBindings = append(view.PostgresBindings, b.EnvironmentKey)
 			}
 		}
@@ -211,7 +216,8 @@ func postgresBlockers(app state.ProjectReleaseStartApp, limits api.Limits, add f
 			add("connection_not_supported", app.Slug, "the database binding %s is a %s login, which a release start cannot move yet", b.EnvironmentKey, b.Access)
 		}
 	}
-	if len(app.Postgres) > 0 && app.PostgresBindingCount > limits.PostgresBindingsPerAppMax {
+	missing := slices.ContainsFunc(app.Postgres, func(b state.ProjectReleaseStartPostgres) bool { return b.ProductionID == "" })
+	if missing && app.PostgresBindingCount > limits.PostgresBindingsPerAppMax {
 		add("database_binding_limit", app.Slug, "the start needs room for %d database bindings and the plan allows %d per app", app.PostgresBindingCount, limits.PostgresBindingsPerAppMax)
 	}
 }
@@ -237,10 +243,10 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 		return state.ProjectReleaseSet{}, s.unavailable("copy production values", err)
 	}
 	var members []state.ProjectReleaseMember
-	prepareCtx, cancel := context.WithTimeout(ctx, readyTimeout)
-	defer cancel()
-	bound, problem := s.bind(prepareCtx, preview)
+	bound, problem := s.bind(ctx, preview)
 	if problem == nil {
+		prepareCtx, cancel := context.WithTimeout(ctx, readyTimeout)
+		defer cancel()
 		members, problem = s.prepare(prepareCtx, preview)
 	}
 	if problem == nil {
@@ -267,8 +273,12 @@ type boundDatabase struct {
 
 // bind gives every app its production database bindings and returns the ones
 // it created. Bindings of one database are made one after another, because a
-// provider runs one operation on a database at a time.
+// provider runs one operation on a database at a time. When time runs out it
+// returns none, so the ones made stay: the next start continues with them, and
+// a project with many bindings gets there.
 func (s Service) bind(ctx context.Context, preview Preview) ([]boundDatabase, *api.Problem) {
+	ctx, cancel := context.WithTimeout(ctx, bindTimeout)
+	defer cancel()
 	type request struct {
 		app    state.App
 		source string
@@ -312,12 +322,17 @@ func (s Service) bind(ctx context.Context, preview Preview) ([]boundDatabase, *a
 		})
 	}
 	wg.Wait()
+	if first != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, api.ErrCapacity(fmt.Sprintf("the production database logins need more time; production still serves as before. %d were created and are kept; plan and start again to continue", len(bound)))
+	}
 	return bound, first
 }
 
-// unbind deletes the bindings a failed start created. One whose delete the
-// provider has not finished stays "deleting" and is retried in the background.
+// unbind revokes the bindings a failed start created. They are already marked
+// for deletion, so one that is not finished here is retried in the background.
 func (s Service) unbind(ctx context.Context, bound []boundDatabase) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unbindTimeout)
+	defer cancel()
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, checkParallel)
 	for _, b := range bound {
@@ -356,10 +371,17 @@ func (s Service) settle(ctx context.Context, project state.Project, copied state
 			s.Steps.Warn("project release start could not retire a copy", "deployment_id", member.DeploymentID, "err", err)
 		}
 	}
-	if err := s.Starts.DiscardProjectReleaseStartValues(ctx, project.AccountID, project.ID, copied); err != nil && !errors.Is(err, state.ErrConflict) {
-		s.Steps.Warn("project release start could not remove copied values", "project_id", project.ID, "err", err)
+	for _, b := range bound {
+		copied.Bindings = append(copied.Bindings, b.id)
 	}
-	s.unbind(ctx, bound)
+	switch err := s.Starts.DiscardProjectReleaseStartValues(ctx, project.AccountID, project.ID, copied); {
+	case err == nil:
+		s.unbind(ctx, bound)
+	case errors.Is(err, state.ErrConflict):
+		// Another start won: its release uses these values and bindings.
+	default:
+		s.Steps.Warn("project release start could not remove copied values and bindings", "project_id", project.ID, "err", err)
+	}
 	return state.ProjectReleaseSet{}, problem
 }
 

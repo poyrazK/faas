@@ -55,6 +55,13 @@ func TestPgProjectReleaseStartPostgresBindings(t *testing.T) {
 	}
 
 	source := bind(databases[0], "default", "read_write")
+	timeouts := `INSERT INTO native_postgres_binding_timeouts(binding_id,statement_timeout_ms,lock_timeout_ms,idle_in_transaction_session_timeout_ms,revision)
+		VALUES($1,$2,0,0,1) ON CONFLICT(binding_id) DO UPDATE SET statement_timeout_ms=excluded.statement_timeout_ms`
+	exec(timeouts, source, 30000)
+	if _, got := one(); got.Blocked != state.ReleaseStartBindingTimeouts {
+		t.Fatalf("binding with timeouts = %+v", got)
+	}
+	exec(timeouts, source, 0) // turned off again
 	plan, got := one()
 	if got != (state.ProjectReleaseStartPostgres{SourceID: source, DatabaseID: databases[0], EnvironmentKey: "DATABASE_URL", Access: "read_write"}) || plan.Apps[0].PostgresBindingCount != 2 {
 		t.Fatalf("planned binding = %+v, count %d", got, plan.Apps[0].PostgresBindingCount)
@@ -98,7 +105,53 @@ func TestPgProjectReleaseStartPostgresBindings(t *testing.T) {
 	if _, got := one(); got.ProductionID != production || got.Blocked != "" {
 		t.Fatalf("paired binding = %+v", got)
 	}
+
+	// The new login does not touch the snapshots of the serving deployment.
+	snapshot, err := f.store.CreateSnapshot(ctx, state.Snapshot{DeploymentID: f.source.ID, FCVersion: "1.10.0", StorageKey: "snap/release-start", MemBytes: 1, DiskBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := func() (stale bool) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT stale FROM snapshots WHERE id=$1`, snapshot.ID).Scan(&stale); err != nil {
+			t.Fatal(err)
+		}
+		return stale
+	}
+	// The copy is live by now; a real start makes the login before it.
+	exec(`UPDATE deployments SET status='superseded' WHERE id=$1`, candidate.ID)
+	if err := f.store.PutManagedPostgresSecret(ctx, state.AppSecret{AccountID: f.acct.ID, AppID: f.app.ID, Scope: "production", Key: "DATABASE_URL", Ciphertext: []byte("sealed"), Kid: "kid",
+		ManagedPostgresBindingID: production, ManagedCredentialRef: "ref-" + production, ManagedCredentialGeneration: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if stale() {
+		t.Fatal("a production login made the default snapshot stale")
+	}
+	if err := f.store.DeleteManagedPostgresSecret(ctx, "ref-"+production); err != nil || stale() {
+		t.Fatalf("deleting a production login: %v, default snapshot stale %v", err, stale())
+	}
+	exec(`UPDATE deployments SET status='live' WHERE id=$1`, candidate.ID)
+
+	// A failed start marks its bindings for deletion; one that lost to another
+	// start leaves the bindings that release uses.
+	bindingState := func() (got string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT state FROM managed_postgres_bindings WHERE id=$1`, production).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	discard := func() error {
+		return f.starts.DiscardProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, state.ProjectReleaseStartCopy{Bindings: []string{production}})
+	}
+	if err := discard(); err != nil || bindingState() != "deleting" {
+		t.Fatalf("discard = %v, binding %s", err, bindingState())
+	}
+	exec(`UPDATE managed_postgres_bindings SET state='ready' WHERE id=$1`, production)
 	if err := publish(); err != nil {
 		t.Fatalf("publish: %v", err)
+	}
+	if err := discard(); !errors.Is(err, state.ErrConflict) || bindingState() != "ready" {
+		t.Fatalf("discard after a release = %v, binding %s", err, bindingState())
 	}
 }

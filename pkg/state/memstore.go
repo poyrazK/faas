@@ -24228,7 +24228,7 @@ func (m *MemStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecre
 	secret.UpdatedAt = now
 	m.secrets[k] = m.withValueChangedAt(k, secret)
 	if configChanged {
-		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, now)
+		m.markManagedPostgresBindingChangedLocked(secret.AppID, secret.Scope, now)
 	}
 	return nil
 }
@@ -24245,11 +24245,31 @@ func (m *MemStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRe
 	for key, secret := range m.secrets {
 		if secret.ManagedCredentialRef == credentialRef {
 			m.deleteRuntimeAppSecretLocked(key)
-			m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, time.Now().UTC())
+			m.markManagedPostgresBindingChangedLocked(secret.AppID, secret.Scope, time.Now().UTC())
 			return nil
 		}
 	}
 	return nil
+}
+
+// markManagedPostgresBindingChangedLocked mirrors
+// stampManagedBindingRuntimeConfigChange.
+func (m *MemStore) markManagedPostgresBindingChangedLocked(appID, scope string, changedAt time.Time) {
+	live := scope == "" || scope == DefaultEnvScope
+	for _, d := range m.deployments {
+		live = live || d.AppID == appID && d.Scope == scope && d.Status == DeployLive && d.DeletedAt == nil
+	}
+	if live {
+		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(appID, changedAt)
+		return
+	}
+	if _, ok := m.runtimeConfigChangedAt[appID]; !ok {
+		if m.runtimeConfigChangedAt == nil {
+			m.runtimeConfigChangedAt = map[string]time.Time{}
+		}
+		m.runtimeConfigChangedAt[appID] = changedAt
+	}
+	m.markEnvironmentRuntimeChangedAndSnapshotsLocked(appID, scope, changedAt)
 }
 
 // markAppRuntimeConfigChangedAndSnapshotsStaleLocked mirrors the transaction

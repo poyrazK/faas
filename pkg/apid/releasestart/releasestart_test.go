@@ -1,8 +1,12 @@
 package releasestart
 
 import (
+	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -42,6 +46,11 @@ func TestBlockers(t *testing.T) {
 		{name: "database rotating", start: database(state.ReleaseStartBindingNotReady, 2), want: []string{"database_binding_not_ready"}},
 		{name: "other production database", start: database(state.ReleaseStartBindingDiffers, 2), want: []string{"production_binding_differs"}},
 		{name: "no room for a database login", start: database("", 3), want: []string{"database_binding_limit"}},
+		{name: "no new login over the limit", start: func() state.ProjectReleaseStart {
+			start := database("", 3)
+			start.Apps[0].Postgres[0].ProductionID = "p"
+			return start
+		}()},
 		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
 		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},
 		{name: "no room for copies", start: ready(func(a *state.ProjectReleaseStartApp) { a.VariableCount, a.SecretCount = 3, 3 }), want: []string{"variable_limit", "secret_limit"}},
@@ -90,4 +99,106 @@ func TestPlanHashCoversWhatThePlanShows(t *testing.T) {
 			t.Errorf("a change of %s keeps the plan hash", name)
 		}
 	}
+}
+
+// startStore is a project whose apps have only database bindings.
+type startStore struct {
+	start      state.ProjectReleaseStart
+	discardErr error
+	discarded  []string
+}
+
+func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state.ProjectReleaseStart, error) {
+	return s.start, nil
+}
+
+func (s *startStore) CopyProjectReleaseStartValues(context.Context, string, string, state.ProjectReleaseStart, bool) (state.ProjectReleaseStartCopy, error) {
+	return state.ProjectReleaseStartCopy{}, nil
+}
+
+func (s *startStore) PublishFirstProjectRelease(context.Context, string, string, string, int, []state.ProjectReleaseMember) (state.ProjectReleaseSet, error) {
+	return state.ProjectReleaseSet{}, state.ErrConflict
+}
+
+func (s *startStore) DiscardProjectReleaseStartValues(_ context.Context, _, _ string, copied state.ProjectReleaseStartCopy) error {
+	s.discarded = copied.Bindings
+	return s.discardErr
+}
+
+func (s *startStore) ActiveProjectReleaseSet(context.Context, string, string, string) (state.ProjectReleaseSet, error) {
+	return state.ProjectReleaseSet{}, state.ErrNotFound
+}
+
+func (s *startStore) AppByID(_ context.Context, id string) (state.App, error) {
+	return state.App{ID: id, Slug: id}, nil
+}
+
+func (s *startStore) DeploymentByID(_ context.Context, id string) (state.Deployment, error) {
+	return state.Deployment{ID: id}, nil
+}
+
+func (s *startStore) MarkDeploymentSuperseded(context.Context, string) error { return nil }
+
+func bindingStart(ctx context.Context, t *testing.T, store *startStore, bind func(context.Context, string) (string, *api.Problem)) (preview Preview, unbound []string, problem *api.Problem) {
+	t.Helper()
+	service := Service{Store: store, Starts: store, Active: store, Steps: Steps{
+		Admit:         func(context.Context, state.App) *api.Problem { return nil },
+		NeedsApproval: func(context.Context, state.App) (bool, error) { return false, nil },
+		Bind:          func(ctx context.Context, _ state.App, source string) (string, *api.Problem) { return bind(ctx, source) },
+		Unbind: func(_ context.Context, _ state.App, id string) error {
+			unbound = append(unbound, id)
+			return nil
+		},
+		Copy: func(context.Context, state.Deployment) (state.Deployment, error) {
+			return state.Deployment{}, errors.New("no copy")
+		},
+		Warn: func(string, ...any) {},
+	}}
+	preview, err := service.Preview(ctx, state.Project{}, api.Limits{PostgresBindingsPerAppMax: 10}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, problem = service.Apply(ctx, state.Project{}, preview)
+	return preview, unbound, problem
+}
+
+func TestFailedStartBindings(t *testing.T) {
+	start := state.ProjectReleaseStart{Apps: []state.ProjectReleaseStartApp{{AppID: "a", Slug: "api", Postgres: []state.ProjectReleaseStartPostgres{
+		{SourceID: "one", DatabaseID: "db", EnvironmentKey: "ONE"}, {SourceID: "two", DatabaseID: "db", EnvironmentKey: "TWO"},
+		{SourceID: "kept", DatabaseID: "db", EnvironmentKey: "KEPT", ProductionID: "kept-production"}}}}}
+	quick := func(_ context.Context, source string) (string, *api.Problem) { return "new-" + source, nil }
+
+	t.Run("revoked", func(t *testing.T) {
+		store := &startStore{start: start}
+		preview, unbound, problem := bindingStart(t.Context(), t, store, quick)
+		if got := preview.Plan.Apps[0].PostgresBindings; !slices.Equal(got, []string{"ONE", "TWO"}) {
+			t.Fatalf("planned logins = %v, want only the new ones", got)
+		}
+		slices.Sort(unbound)
+		want := []string{"new-one", "new-two"}
+		if problem == nil || !slices.Equal(store.discarded, want) || !slices.Equal(unbound, want) {
+			t.Fatalf("problem %v, marked %v, revoked %v", problem, store.discarded, unbound)
+		}
+	})
+	t.Run("another start won", func(t *testing.T) {
+		_, unbound, problem := bindingStart(t.Context(), t, &startStore{start: start, discardErr: state.ErrConflict}, quick)
+		if problem == nil || len(unbound) != 0 {
+			t.Fatalf("problem %v, revoked %v from the active release", problem, unbound)
+		}
+	})
+	t.Run("out of time", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := &startStore{start: start}
+			_, unbound, problem := bindingStart(t.Context(), t, store, func(ctx context.Context, source string) (string, *api.Problem) {
+				if source == "one" {
+					return "new-one", nil
+				}
+				<-ctx.Done()
+				return "", api.ErrCapacity("slow provider")
+			})
+			if problem == nil || !strings.Contains(problem.Detail, "1 were created and are kept") || len(store.discarded)+len(unbound) != 0 {
+				t.Fatalf("problem %+v, marked %v, revoked %v", problem, store.discarded, unbound)
+			}
+		})
+	})
 }
