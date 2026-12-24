@@ -103,12 +103,13 @@ func TestMetalRollingMaintenanceKeepsAcknowledgedWrites(t *testing.T) {
 		}
 	}()
 	defer func() { stopWrites(); <-writesDone }()
+	var state string
 	waitFor := func(done func() bool) {
 		t.Helper()
 		for !done() {
 			select {
 			case <-ctx.Done():
-				t.Fatal("timed out waiting for rolling maintenance")
+				t.Fatalf("timed out waiting for rolling maintenance: %s, %d writes acknowledged", state, acknowledged.Load())
 			case <-time.After(200 * time.Millisecond):
 			}
 		}
@@ -122,7 +123,11 @@ func TestMetalRollingMaintenanceKeepsAcknowledgedWrites(t *testing.T) {
 	}
 	waitFor(func() bool {
 		s.resumeRollingRefreshes(ctx, store)
-		_, outcome, reason := rollingFixtureOutcome(t, store, vm)
+		phase, outcome, reason := rollingFixtureOutcome(t, store, vm)
+		if now := fmt.Sprintf("phase %s, outcome %q, reason %q", phase, outcome, reason); now != state {
+			state = now
+			t.Log(state)
+		}
 		if outcome != "" && outcome != "succeeded" {
 			t.Fatalf("rolling maintenance finished %s: %s", outcome, reason)
 		}

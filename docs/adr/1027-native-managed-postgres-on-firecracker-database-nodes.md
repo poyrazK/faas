@@ -2599,3 +2599,11 @@ keeps the reason, how the process ended, an out-of-memory kill, and the last
 256 KiB of the console under `<volume_root>/failures/`, five per database, for
 root only and until the database is deleted: PostgreSQL logs rejected
 statements, so this is customer data and never enters vmmd's own log.
+
+**Rolling maintenance could leave the new primary without a standby.** The
+primary reports a restarted standby synchronous a moment before schedd has
+finished attaching it. Maintenance handed off in that moment, the old attach
+then failed, and while it cleaned up the new primary's attach was refused as
+busy, with nothing logged. The standby sweep would have tried again later; the
+VM test, which runs none, waited for 15 minutes. Maintenance now waits until the
+attach has ended.
