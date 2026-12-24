@@ -139,15 +139,21 @@ func marketRequest(t *testing.T, gw *httptest.Server, method, host, path string)
 	return r
 }
 
-func send(t *testing.T, r *http.Request) (*http.Response, string, error) {
+// marketAnswer is a response whose body send has read and closed.
+type marketAnswer struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func send(t *testing.T, r *http.Request) (marketAnswer, string, error) {
 	t.Helper()
 	resp, err := http.DefaultClient.Do(r)
 	if err != nil {
-		return nil, "", err
+		return marketAnswer{}, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
-	return resp, string(body), err
+	return marketAnswer{StatusCode: resp.StatusCode, Header: resp.Header}, string(body), err
 }
 
 var marketCallKeyRow = RequireAuthnKey{ID: "k", Scopes: []string{api.ScopeMarketCall}, OrgID: "org-1"}
