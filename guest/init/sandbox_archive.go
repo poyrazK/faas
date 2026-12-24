@@ -100,26 +100,17 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 	if req.Area == "" && rel == "." {
 		exclude = s.workspaceArchiveExclude
 	}
-	walkErr := fs.WalkDir(root.FS(), rel, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if name == rel {
-			return nil
-		}
+	walkErr := readArchiveEntries(root, rel, func(name string, entry fs.DirEntry) (skip, skipDir bool) {
 		if archiveExcludes(exclude, name) {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
+			return true, entry.IsDir()
 		}
-		if entry.IsDir() && req.Area == "" && wsync.IsSyncState(name) {
-			// A workspace sync's staging directory or chunk store: transient
-			// state, not workspace content (ADR-20261218140941).
-			return fs.SkipDir
-		}
-		size, archived, err := s.archiveEntry(root, tw, rel, name, entry)
-		if archived {
+		// A workspace sync's staging directory or chunk store: transient
+		// state, not workspace content (ADR-20261218140941).
+		sync := entry.IsDir() && req.Area == "" && wsync.IsSyncState(name)
+		return sync, sync
+	}, func(e *archiveEntry) error {
+		size, err := e.write(root, tw)
+		if err == nil {
 			entries++
 			unpackedBytes += size
 		}
@@ -136,48 +127,6 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 		result.UnpackedBytes = &unpackedBytes
 	}
 	return result, nil
-}
-
-// archiveEntry writes one entry, named relative to the archived directory.
-func (s *sandboxServer) archiveEntry(root *os.Root, tw *tar.Writer, base, name string, entry fs.DirEntry) (int64, bool, error) {
-	info, err := entry.Info()
-	if err != nil {
-		return 0, false, err
-	}
-	link := ""
-	switch {
-	case info.Mode()&fs.ModeSymlink != 0:
-		if link, err = root.Readlink(name); err != nil {
-			return 0, false, err
-		}
-	case !info.IsDir() && !info.Mode().IsRegular():
-		return 0, false, nil
-	}
-	hdr, err := tar.FileInfoHeader(info, link)
-	if err != nil {
-		return 0, false, err
-	}
-	hdr.Name = strings.TrimPrefix(strings.TrimPrefix(name, base), "/")
-	if base == "." {
-		hdr.Name = name
-	}
-	if info.IsDir() {
-		hdr.Name += "/"
-	}
-	hdr.Uname, hdr.Gname, hdr.Uid, hdr.Gid = "", "", 0, 0
-	if err := tw.WriteHeader(hdr); err != nil {
-		return 0, false, err
-	}
-	if !info.Mode().IsRegular() {
-		return 0, true, nil
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return 0, false, err
-	}
-	defer func() { _ = f.Close() }()
-	size, err := io.CopyN(tw, f, hdr.Size)
-	return size, true, err
 }
 
 // cappedWriter fails once more than max bytes pass through it.
