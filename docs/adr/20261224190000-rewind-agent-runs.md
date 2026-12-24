@@ -35,19 +35,16 @@ has exited.
    the harness's cgroup, copies what changed, thaws and forwards. Nothing waits
    for the host, and no harness needs a hook. The copy goes to a directory only
    root can read.
-4. **Only changes are copied.** guest-init keeps each file's inode, size, mtime
-   and ctime. A checkpoint is the files that differ and the names that are gone.
-   The full copy they build on is made before the harness starts, not while it
-   is frozen. Once the changes since then outweigh it, guest-init builds a new
-   full copy from the copies it already holds, with the harness running. A
-   restore reads one full copy and a bounded set of changes, which must fit the
-   input drive together (256 MiB).
+4. **Only changes are copied.** guest-init keeps each file's inode, size, mode,
+   mtime and ctime. Checkpoint 0 is the whole workspace, made before the harness
+   starts; each later one is the files that differ and the names that are gone.
+   All are workspace archives. Going back to step N restores the archives of 0 to
+   N, one after another on the input drive, so together they must fit it
+   (256 MiB). A guest that does not know several archives refuses the request.
 5. **Upload happens in the background**, over the run's connection as a new
    frame, and through vmmd, schedd and agentd to the artifact store as the
    workspace does. A checkpoint counts once it is stored; a run whose node dies
-   keeps those that were. Hosts still open no archive. agentd lays the full copy
-   and its changes one after another on the input drive, and the guest applies
-   them in order.
+   keeps those that were. Hosts still open no archive.
 6. **The timeline names the steps.** guest-init sends the step number in a
    header that outboundd removes, and records as `step` in the `model_call`
    event. The run lists the steps that can be rewound to. The number comes from the guest, so
@@ -66,9 +63,9 @@ has exited.
 
 | Limit (proposed, `pkg/api/limits.go`) | Free / Hobby / Pro / Scale |
 |---|---|
-| `AgentRunCheckpointsMaxBytes`, compressed, per run | 0 / 128 / 256 / 512 MiB |
-| `AgentRunCheckpointsMax`, per run | 0 / 200 / 500 / 500 |
-| `AgentRunCheckpointFreezeMaxMillis` | 2,000; past it the step has no checkpoint |
+| `AgentRunCheckpointsMaxBytes`, compressed, per run | 0 / 128 / 256 / 256 MiB |
+| `AgentRunCheckpointsMax`, per run | 500 |
+| `AgentRunCheckpointFreezeMaxMillis` | 2,000; past it the run takes no more checkpoints |
 
 ## Checked on metal
 
@@ -117,8 +114,8 @@ parallel model calls, and a real model.
 ## Open questions
 
 - A harness that runs subagents makes model calls in parallel, and "the last
-  session" may then be a subagent's. Until a test covers it, a run rewinds only
-  to steps taken while no other model call was open.
+  session" may then be a subagent's. A call made while another is open is counted
+  as a step but gets no checkpoint; what it changed is in the next one.
 - Changing an earlier prompt instead of adding a message means editing each
   harness's session format. Not planned.
 
@@ -132,4 +129,6 @@ parallel model calls, and a real model.
   the VM, so holding it needs a round trip per step.
 - **Replaying the recorded timeline.** It does not restore files, and content is
   recorded only on opt-in, redacted.
+- **New full copies along the way**, to keep restores short. The input drive bounds
+  a run's checkpoints already, and small archives restore quickly.
 - **Keeping only the last N steps.** The wrong turn is often early.

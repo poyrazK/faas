@@ -43,6 +43,9 @@ func agentRunExchangeTimeout(req agentrunproto.Request) time.Duration {
 	if req.KeepWorkspace != nil {
 		d += api.AgentRunWorkspaceSaveSec * time.Second
 	}
+	if req.Checkpoints != nil { // the first one, and sending the last ones
+		d += 2 * api.AgentRunWorkspaceSaveSec * time.Second
+	}
 	return d
 }
 

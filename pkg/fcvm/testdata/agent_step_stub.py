@@ -2,90 +2,23 @@
 
 Answers the OpenAI Responses and Anthropic Messages APIs like a model that
 takes STEPS steps, each writing one file with the harness's own tool, and
-then finishes. Before it answers a step it stops the harness, copies the
-directories named on the command line into a checkpoint, and lets the harness
-go on: what a rewind to that step would start from.
+then finishes. A conversation that holds SECONDWORD, the rewind's new
+instruction, is finished at once. Each request logs the marks and the tool
+results it held.
 
-A conversation that holds SECONDWORD, the rewind's new instruction, is
-finished at once. Each request prints the marks and tool results it held.
-
-usage: agent_step_stub.py PORT LOG [CHECKPOINT_DIR NAME=DIR...]
+usage: agent_step_stub.py PORT LOG STEPS
 """
 import json
-import os
-import shutil
-import signal
 import sys
-import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-STEPS = 3
+LOG, STEPS = open(sys.argv[2], "a", encoding="utf-8"), int(sys.argv[3])
 MARKS = ("FIRSTWORD", "SECONDWORD")
-LOG = open(sys.argv[2], "a", encoding="utf-8")
-CHECKPOINTS = sys.argv[3] if len(sys.argv) > 3 else ""
-DIRS = [arg.split("=", 1) for arg in sys.argv[4:]]
-LOCK = threading.Lock()
 
 
 def log(line):
     LOG.write(line + "\n")
     LOG.flush()
-
-
-def state(pid):
-    try:
-        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
-            return f.read().rsplit(")", 1)[1].split()[0]
-    except OSError:
-        return ""
-
-
-def others():
-    """Every process of this user but this server and the script that began it."""
-    keep = {os.getpid(), os.getppid()}
-    for name in os.listdir("/proc"):
-        try:
-            if name.isdigit() and int(name) not in keep and os.stat(f"/proc/{name}").st_uid == os.getuid():
-                yield int(name)
-        except OSError:
-            pass
-
-
-def freeze():
-    """Stops the harness and everything it started, also what starts meanwhile."""
-    stopped = set()
-    while True:
-        running = [p for p in others() if state(p) not in ("T", "Z", "")]
-        if not running:
-            return stopped
-        for pid in running:
-            try:
-                os.kill(pid, signal.SIGSTOP)
-                stopped.add(pid)
-            except OSError:
-                pass
-        time.sleep(0.0005)
-
-
-def checkpoint(step):
-    target = os.path.join(CHECKPOINTS, str(step))
-    if not CHECKPOINTS or os.path.exists(target):
-        return
-    begun = time.monotonic()
-    stopped = freeze()
-    frozen = time.monotonic()
-    try:
-        for name, source in DIRS:
-            if os.path.isdir(source):
-                shutil.copytree(source, os.path.join(target, name), symlinks=True)
-    finally:
-        for pid in stopped:
-            try:
-                os.kill(pid, signal.SIGCONT)
-            except OSError:
-                pass
-    log(f"CHECKPOINT {step} stopped {len(stopped)} in {(frozen - begun) * 1000:.1f} ms, copied in {(time.monotonic() - frozen) * 1000:.1f} ms")
 
 
 def tool_results(body):
@@ -109,7 +42,7 @@ def tools(body):
 
 def tool_call(body, step):
     """The harness's own way to write /work/step<N>."""
-    path, text = f"{os.getcwd()}/step{step}", f"step {step}\n"
+    path, text = f"/work/step{step}", f"step {step}\n"
     names = {t.get("name") for t in tools(body)}
     shell = f"echo step {step} > {path}"
     for name, args in (("Write", {"file_path": path, "content": text}), ("write", {"filePath": path, "content": text}),
@@ -160,11 +93,8 @@ class Handler(BaseHTTPRequestHandler):
             log(f"REQUEST {','.join([m for m in MARKS if m in raw] + [call for call, _ in results])}")
             if results:
                 log(f"RESULT {results[-1][0]} {json.dumps(results[-1][1])[:400]}")
-            if "SECONDWORD" not in raw:
-                with LOCK:
-                    checkpoint(step)
-                if step <= STEPS:
-                    call = tool_call(body, step)
+            if "SECONDWORD" not in raw and step <= STEPS:
+                call = tool_call(body, step)
         if "responses" in self.path:
             self.answer_responses(step, call)
         else:

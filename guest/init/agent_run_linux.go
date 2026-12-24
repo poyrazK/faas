@@ -67,7 +67,7 @@ func runAgentGuest(log *slog.Logger) error {
 // supervisor (timeout, SIGTERM then SIGKILL, the whole process group), and
 // collects the outputs of a successful run.
 func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
-	return func(_ context.Context, req agentrunproto.Request, stdout, stderr io.Writer, cancelled <-chan struct{}) (agentrunproto.Result, error) {
+	return func(ctx context.Context, req agentrunproto.Request, stdout, stderr io.Writer, cancelled <-chan struct{}) (agentrunproto.Result, error) {
 		if req.Context != nil {
 			// Before prepareAgentRun, which creates the output directory
 			// inside the working directory the overlay becomes.
@@ -104,6 +104,10 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
 		proc := jobProcess{Argv: argv, Env: env, Dir: agentWorkDir,
 			Credential: &syscall.Credential{Uid: agentUID, Gid: agentUID, Groups: []uint32{}}}
+		finishCheckpoints := func() string { return "" }
+		if req.Checkpoints != nil {
+			finishCheckpoints = beginAgentCheckpoints(ctx, log, req, dirs, &proc)
+		}
 		signals := make(chan os.Signal, 1)
 		done := make(chan struct{})
 		defer close(done)
@@ -118,6 +122,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		started := time.Now()
 		stdio, err := newAgentRunStdio(stdout, stderr, agentUID)
 		if err != nil {
+			finishCheckpoints()
 			log.Error("agent run: output pipes", "err", err)
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
@@ -125,7 +130,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			TaskTimeoutSec: req.TimeoutSec}, proc, api.AgentRunStopGraceSec*time.Second, log, stdio, signals)
 		status, failure := agentRunStatus(payload, readOOMKills() > oomBefore)
 		result := agentrunproto.Result{Status: status, ExitCode: payload.ExitCode, Signal: payload.Signal, FailureCode: failure,
-			StartedAtUnixNano: started.UnixNano(), FinishedAtUnixNano: payload.FinishedAtUnixNano}
+			StartedAtUnixNano: started.UnixNano(), FinishedAtUnixNano: payload.FinishedAtUnixNano, CheckpointsStopped: finishCheckpoints()}
 		if req.KeepWorkspace != nil && failure != agentrunproto.FailureInfra {
 			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
 		}
@@ -299,6 +304,21 @@ func saveAgentWorkspace(log *slog.Logger, k agentrunproto.KeepWorkspace, dirs ag
 		}
 		return session, err
 	}
+}
+
+// beginAgentCheckpoints takes the run's first checkpoint and has the rest
+// taken before each model call. It returns what ends them, once the harness
+// has exited.
+func beginAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs, proc *jobProcess) (finish func() string) {
+	cgroup, err := agentHarnessCgroup()
+	if err != nil {
+		log.Warn("agent run: no checkpoints", "err", err)
+		return func() string { return agentrunproto.CheckpointsFailed }
+	}
+	proc.Cgroup = cgroup
+	checkpoints := startAgentCheckpoints(ctx, log, req, dirs, agentCheckpointSpool, cgroupFreezer(cgroup))
+	relayModelCalls.Store(newModelCallRelay(dialOutboundRelayHost, checkpoints.beforeModelCall, log))
+	return func() string { return checkpoints.finish(api.AgentRunWorkspaceSaveSec * time.Second) }
 }
 
 // readOOMKills is the guest kernel's oom_kill counter (Linux 4.13+); zero

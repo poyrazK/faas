@@ -1,26 +1,28 @@
 //go:build metal
 
-// adr: 20261224190000 — a run can be rewound: what a harness left at any of
-// its model calls is enough for a new VM to go on from there.
+// adr: 20261224190000 — a run can be rewound: what guest-init kept before any
+// of its model calls is enough for a new VM to go on from there.
 package fcvm
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	_ "embed"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -28,15 +30,22 @@ import (
 //go:embed testdata/agent_step_stub.py
 var agentStepStub []byte
 
-// rewindCheckpoints is where the stand-in model server leaves checkpoints,
-// under the harness's home so the run's workspace archive carries them out.
-const rewindCheckpoints = ".checkpoints"
+// rewindSteps is how many files each harness writes, one per model call.
+const rewindSteps = 8
 
-// TestMetalAgentRunRewind lets each preset harness take three steps against a
-// stand-in model server that stops it at every model call and copies its files
-// and session. New VMs then go on from the second and the third call with a
+// rewindRunner runs harnesses whose relay ends at a stand-in model server on
+// the host, where outboundd would be.
+type rewindRunner struct {
+	workspaceRunner
+	stub string // path of the server's script
+	port int    // the current server's
+}
+
+// TestMetalAgentRunRewind has each preset harness take rewindSteps steps with
+// checkpoints on. New VMs then go on from several of its model calls with a
 // new prompt. Each must find the files and the conversation as they were at
 // that call, and nothing of what the first run did after it.
+// FAAS_TEST_REWIND_ALL=1 goes back to every call.
 func TestMetalAgentRunRewind(t *testing.T) {
 	kernel, base := os.Getenv("FAAS_TEST_KERNEL"), os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
 	if kernel == "" || base == "" {
@@ -47,142 +56,239 @@ func TestMetalAgentRunRewind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := workspaceRunner{base: base, layer: agentRunLayer(t),
-		m: NewManager(wire.ExecRunner{}, newMetalVMM(t, 120*time.Second).WithStorage(store), Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)}
-	t.Run("cost", func(t *testing.T) {
-		req := workspaceRequest(120, nil, "sh", "-c", checkpointCost)
-		req.KeepWorkspace = nil
-		got := r.run(t, "agent-rw-cost", req, "", nil, nil)
-		if got.Status != agentrunproto.StatusSucceeded {
-			t.Fatalf("%+v", got.Result)
-		}
-		t.Logf("20,000 files: %s", got.Stdout)
-	})
+	vmm := newMetalVMM(t, 120*time.Second).WithStorage(store)
+	r := &rewindRunner{stub: filepath.Join(t.TempDir(), "model.py"), workspaceRunner: workspaceRunner{base: base, layer: agentRunLayer(t),
+		m: NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)}}
+	if err := os.WriteFile(r.stub, agentStepStub, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := vmm.RegisterGuestVsockStreamHandler(VsockOutboundRelayHostPort, r.relay); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("cost", func(t *testing.T) { rewindCost(t, r) })
+	t.Run("limit", func(t *testing.T) { rewindLimit(t, r) })
 	for _, name := range agentpresets.Names() {
 		t.Run(name, func(t *testing.T) { presetRewinds(t, r, name) })
 	}
 }
 
-// checkpointCost times what a checkpoint does while the harness is stopped, on
-// a dependency tree of 20,000 files: find what changed since the last one, and
-// copy that. Python's walk is an upper bound for guest-init's.
-const checkpointCost = `python3 -c '
-import os, shutil, time
+func (r *rewindRunner) relay(_ string, guest net.Conn) (string, error) {
+	host, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(r.port)))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = host.Close() }()
+	go func() {
+		_, _ = io.Copy(host, guest)
+		_ = host.(*net.TCPConn).CloseWrite()
+	}()
+	_, err = io.Copy(guest, host)
+	return "", err
+}
+
+// serve starts a model server and returns what reads its log.
+func (r *rewindRunner) serve(t *testing.T) (requests func() []string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.port = ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	log := filepath.Join(t.TempDir(), "requests")
+	cmd := exec.Command("python3", "-I", r.stub, strconv.Itoa(r.port), log, strconv.Itoa(rewindSteps))
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	for i := 0; ; i++ {
+		conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(r.port)))
+		if err == nil {
+			_ = conn.Close()
+			break
+		}
+		if i == 100 {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return func() []string {
+		raw, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(string(raw)), "\n")
+	}
+}
+
+// askForCheckpoints adds Pro's checkpoints to req.
+func askForCheckpoints(req *agentrunproto.Request, sessionResultKey string) {
+	req.Checkpoints = &agentrunproto.Checkpoints{SessionResultKey: sessionResultKey, MaxBytes: agentrunproto.InputDriveBytes - agentrunproto.InputHeaderBytes, MaxSteps: api.AgentRunCheckpointsMax}
+}
+
+// at is the run as it was at a step: every checkpoint up to it, in order.
+func (k kept) at(t *testing.T, step int) (_ kept, layers int) {
+	t.Helper()
+	i := slices.IndexFunc(k.steps, func(c checkpoint) bool { return c.Step == step })
+	if i < 0 {
+		t.Fatalf("the run left no checkpoint %d", step)
+	}
+	var archive []byte
+	for _, c := range k.steps[:i+1] {
+		archive = append(archive, c.archive...)
+	}
+	return kept{archive: archive}, i + 1
+}
+
+func presetRewinds(t *testing.T, r *rewindRunner, name string) {
+	preset, _ := agentpresets.Lookup(name)
+	run := func(t *testing.T, id string, command []string, prompt string, from *kept, layers int) (kept, []string) {
+		requests := r.serve(t)
+		args, env := presetCommand(preset, command, prompt, agentrunproto.OutboundRelayEndpoint+"/i/stub")
+		req := workspaceRequest(180, preset.SessionPaths, append([]string{"sh", "-c", `"$@" </dev/null; rc=$?; ls -v /work; exit $rc`, "sh"}, args...)...)
+		req.Env = env
+		askForCheckpoints(&req, preset.SessionResultKey)
+		input := ""
+		if from != nil {
+			input = from.continueFrom(t, &req)
+			req.Restore.Layers = layers
+		}
+		out := r.run(t, id, req, input, nil, nil)
+		out.requireKept(t, agentrunproto.StatusSucceeded)
+		if out.CheckpointsStopped != "" {
+			t.Fatalf("checkpoints stopped: %s", out.CheckpointsStopped)
+		}
+		return out, slices.DeleteFunc(requests(), func(l string) bool { return !strings.HasPrefix(l, "REQUEST ") })
+	}
+	first, requests := run(t, "agent-rw-"+name, preset.Run, "FIRSTWORD", nil, 0)
+	if want := conversations("FIRSTWORD", 0, rewindSteps); !slices.Equal(requests, want) {
+		t.Fatalf("requests %q, want %q\nstdout %s\nstderr %s", requests, want, first.Stdout, first.Stderr)
+	}
+	requireSteps(t, first, rewindSteps)
+	// A harness may make calls of its own beside its steps, such as one for a
+	// title, so the call that carried n results is found from the end.
+	calls := first.steps[len(first.steps)-1].Step
+	sizes := make([]string, len(first.steps))
+	for i, c := range first.steps {
+		sizes[i] = fmt.Sprintf("%d:%d", c.Step, len(c.archive))
+	}
+	t.Logf("%s: %d calls, %s, step:bytes %s", name, calls, first.took, strings.Join(sizes, " "))
+
+	results := []int{1, rewindSteps / 2, rewindSteps - 1}
+	if os.Getenv("FAAS_TEST_REWIND_ALL") == "1" {
+		results = results[:0]
+		for n := 1; n < rewindSteps; n++ {
+			results = append(results, n)
+		}
+	}
+	for _, n := range results {
+		t.Run(fmt.Sprintf("after %d results", n), func(t *testing.T) {
+			at, layers := first.at(t, calls-rewindSteps+n)
+			next, requests := run(t, fmt.Sprintf("agent-rw-%s-%d", name, n), preset.Continue, "SECONDWORD", &at, layers)
+			if want := conversations("FIRSTWORD,SECONDWORD", n, n); !slices.Equal(requests, want) {
+				t.Fatalf("requests %q, want %q\nstdout %s\nstderr %s", requests, want, next.Stdout, next.Stderr)
+			}
+			requireSteps(t, next, n)
+			t.Logf("%s: from %d KiB in %d archives, %s", name, len(at.archive)>>10, layers, next.took)
+		})
+	}
+}
+
+// conversations is the server's log of one request for each count of tool
+// results between from and to.
+func conversations(marks string, from, to int) (lines []string) {
+	for n := from; n <= to; n++ {
+		line := "REQUEST " + marks
+		for i := 1; i <= n; i++ {
+			line += fmt.Sprintf(",call%d", i)
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// requireSteps fails unless /work held exactly the files of steps 1 to n.
+func requireSteps(t *testing.T, k kept, n int) {
+	t.Helper()
+	var got []string
+	for _, line := range strings.Fields(string(k.Stdout)) {
+		if strings.HasPrefix(line, "step") {
+			got = append(got, line)
+		}
+	}
+	var want []string
+	for i := 1; i <= n; i++ {
+		want = append(want, fmt.Sprintf("step%d", i))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("files %q, want %q\nstdout %s\nstderr %s", got, want, k.Stdout, k.Stderr)
+	}
+}
+
+// rewindCost times model calls from inside the VM, with and without
+// checkpoints, on a tree of 20,000 files of which each step changes ten.
+func rewindCost(t *testing.T, r *rewindRunner) {
+	const script = `import http.client, os, time
 root = "/work/node_modules"
 for d in range(200):
     os.makedirs(f"{root}/p{d}")
     for f in range(100):
         open(f"{root}/p{d}/{f}.js", "w").write("module.exports = %d\n" % f * 40)
-def scan():
-    seen = {}
-    for base, _, files in os.walk("/work"):
-        for name in files:
-            s = os.lstat(os.path.join(base, name))
-            seen[os.path.join(base, name)] = (s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
-    return seen
-begun = time.monotonic(); shutil.copytree("/work", "/tmp/full"); full = time.monotonic() - begun
-before, times = scan(), []
+def call():
+    c = http.client.HTTPConnection("127.0.0.1", 2774)
+    begun = time.monotonic()
+    c.request("POST", "/i/stub/v1/messages", "{}", {"Content-Type": "application/json"})
+    c.getresponse().read()
+    return time.monotonic() - begun
+first, times = call(), []
 for step in range(20):
     for f in range(10):
         open(f"{root}/p{step}/{f}.js", "a").write("// edit\n")
-    begun = time.monotonic()
-    after = scan()
-    changed = [p for p, s in after.items() if before.get(p) != s]
-    os.makedirs(f"/tmp/delta/{step}")
-    for i, p in enumerate(changed):
-        shutil.copy2(p, f"/tmp/delta/{step}/{i}")
-    times.append(time.monotonic() - begun)
-    assert len(changed) == 10, changed
-    before = after
+    times.append(call())
 times.sort()
-print(f"full copy {full * 1000:.0f} ms; changes only: median {times[10] * 1000:.0f} ms, worst {times[-1] * 1000:.0f} ms")
-'`
-
-func presetRewinds(t *testing.T, r workspaceRunner, name string) {
-	preset, _ := agentpresets.Lookup(name)
-	args := []string{"work=/work"}
-	for _, p := range preset.SessionPaths {
-		args = append(args, fmt.Sprintf(`"home/%s=$HOME/%s"`, p, p))
+print(f"first call {first * 1000:.1f} ms, then median {times[10] * 1000:.1f} ms, worst {times[-1] * 1000:.1f} ms")
+`
+	for _, on := range []bool{false, true} {
+		r.serve(t)
+		req := workspaceRequest(120, []string{".session"}, "python3", "-c", script)
+		if on {
+			askForCheckpoints(&req, "")
+		}
+		got := r.run(t, fmt.Sprintf("agent-rw-cost-%t", on), req, "", nil, nil)
+		if got.Status != agentrunproto.StatusSucceeded || got.CheckpointsStopped != "" || (on && len(got.steps) != 22) {
+			t.Fatalf("checkpoints %t: %d taken, %+v", on, len(got.steps), got.Result)
+		}
+		t.Logf("checkpoints %t: %s", on, bytes.TrimSpace(got.Stdout))
 	}
-	req := presetRequest(preset, preset.Run, "FIRSTWORD", agentStepStub, `"$HOME/`+rewindCheckpoints+`" `+strings.Join(args, " "), "ls /work")
-	req.KeepWorkspace.HomePaths = []string{rewindCheckpoints}
-	first := r.run(t, "agent-rw-"+name, req, "", nil, nil)
+}
+
+// rewindLimit checks that a run past its checkpoints' cap goes on, says so,
+// and can still go back to the steps it kept.
+func rewindLimit(t *testing.T, r *rewindRunner) {
+	r.serve(t)
+	call := `node -e 'fetch("` + agentrunproto.OutboundRelayEndpoint + `/i/stub/v1/messages",{method:"POST",body:"{}"}).then(()=>0)'; `
+	req := workspaceRequest(120, []string{".session"}, "sh", "-ec",
+		`echo 1 > /work/n; `+call+`echo 2 > /work/n; head -c 3000000 /dev/urandom > /work/big; `+call+`echo 3 > /work/n; `+call+`echo end`)
+	askForCheckpoints(&req, "")
+	req.Checkpoints.MaxBytes = 1 << 20
+	first := r.run(t, "agent-rw-limit", req, "", nil, nil)
 	first.requireKept(t, agentrunproto.StatusSucceeded)
-	requireLines(t, first, "REQUEST FIRSTWORD", "REQUEST FIRSTWORD,call1", "REQUEST FIRSTWORD,call1,call2", "REQUEST FIRSTWORD,call1,call2,call3",
-		"step1", "step2", "step3")
-	for _, line := range strings.Split(string(first.Stdout), "\n") {
-		if strings.HasPrefix(line, "CHECKPOINT") {
-			t.Logf("%s: %s", name, line)
-		}
+	if first.CheckpointsStopped != agentrunproto.CheckpointsTooLarge || len(first.steps) != 2 {
+		t.Fatalf("%d checkpoints, stopped %q\nstderr %s", len(first.steps), first.CheckpointsStopped, first.Stderr)
+	}
+	at, layers := first.at(t, 1)
+	req = workspaceRequest(60, nil, "sh", "-ec", "cat /work/n; ls /work")
+	input := at.continueFrom(t, &req)
+	req.Restore.Layers = layers
+	if next := r.run(t, "agent-rw-limit-next", req, input, nil, nil); string(next.Stdout) != "1\nn\noutput\n" {
+		t.Fatalf("restored %q, %+v", next.Stdout, next.Result)
 	}
 
-	for step, want := range map[int][]string{
-		2: {"REQUEST FIRSTWORD,SECONDWORD,call1", "step1"},
-		3: {"REQUEST FIRSTWORD,SECONDWORD,call1,call2", "step1", "step2"},
-	} {
-		at := kept{archive: checkpointArchive(t, first.archive, step)}
-		req := presetRequest(preset, preset.Continue, "SECONDWORD", agentStepStub, "", "ls /work")
-		next := r.run(t, fmt.Sprintf("agent-rw-%s-%d", name, step), req, at.continueFrom(t, &req), nil, nil)
-		next.requireKept(t, agentrunproto.StatusSucceeded)
-		requireLines(t, next, want...)
-		t.Logf("%s: rewound to call %d from %d KiB in %s", name, step, len(at.archive)>>10, next.took)
+	// An archive count the drive does not hold starts nothing.
+	input = at.continueFrom(t, &req)
+	req.Restore.Layers = layers + 1
+	if wrong := r.run(t, "agent-rw-limit-wrong", req, input, nil, nil); wrong.FailureCode != agentrunproto.FailureWorkspace {
+		t.Fatalf("a missing archive: %+v", wrong.Result)
 	}
-}
-
-// requireLines fails unless the run printed exactly want among the lines that
-// report a model request or a step's file.
-func requireLines(t *testing.T, k kept, want ...string) {
-	t.Helper()
-	var got []string
-	for _, line := range strings.Split(string(k.Stdout), "\n") {
-		if strings.HasPrefix(line, "REQUEST") || (strings.HasPrefix(line, "step") && !strings.Contains(line, " ")) {
-			got = append(got, line)
-		}
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("got %q, want %q\nstdout %s\nstderr %s", got, want, k.Stdout, k.Stderr)
-	}
-}
-
-// checkpointArchive is the workspace archive of one checkpoint in a run's
-// archive.
-func checkpointArchive(t *testing.T, archive []byte, step int) []byte {
-	t.Helper()
-	in, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	gz := gzip.NewWriter(&out)
-	tr, tw := tar.NewReader(in), tar.NewWriter(gz)
-	prefix := filepath.Join(agentrunproto.WorkspaceHome, rewindCheckpoints, fmt.Sprint(step)) + "/"
-	entries := 0
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		name, ok := strings.CutPrefix(hdr.Name, prefix)
-		if !ok || !strings.Contains(strings.TrimSuffix(name, "/"), "/") {
-			continue // another checkpoint, or a top-level directory
-		}
-		hdr.Name = name
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.Copy(tw, tr); err != nil {
-			t.Fatal(err)
-		}
-		entries++
-	}
-	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
-		t.Fatal(err)
-	}
-	if entries == 0 {
-		t.Fatalf("the run left no checkpoint %d", step)
-	}
-	return out.Bytes()
 }

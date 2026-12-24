@@ -14372,6 +14372,14 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// AgentRunCheckpointsMax caps a run's checkpoints, one per model call,
+	// and AgentRunCheckpointFreezeMaxMillis how long one may stop the
+	// harness; past it the run takes no more (ADR-20261224190000).
+	// AgentRunCheckpointSessionMaxMillis is how long a model call waits for
+	// the harness to write its session; past it that call has none.
+	AgentRunCheckpointsMax             = 500
+	AgentRunCheckpointFreezeMaxMillis  = 2000
+	AgentRunCheckpointSessionMaxMillis = 1000
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10

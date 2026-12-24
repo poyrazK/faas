@@ -2,6 +2,7 @@ package agentrunproto
 
 import (
 	"archive/tar"
+	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -10,9 +11,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -269,30 +272,56 @@ func (d *deadlineReader) Read(p []byte) (int, error) {
 // it creates to uid. It replaces the working directory and the checkout: what
 // the image ships there and the earlier run deleted stays deleted. Writes stay
 // inside each directory (os.Root); entry count and unpacked bytes are bounded
-// by c. It stops at deadline.
+// by c. It stops at deadline. With c.Layers the archive is that many, each
+// applied over the ones before it (ADR-20261224190000).
 func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, deadline time.Time) error {
-	gz, err := gzip.NewReader(&deadlineReader{archive, deadline})
+	in := bufio.NewReader(&deadlineReader{archive, deadline})
+	gz, err := gzip.NewReader(in)
 	if err != nil {
 		return fmt.Errorf("agentrunproto: workspace is not gzip: %w", err)
 	}
+	defer func() { _ = gz.Close() }()
 	for _, dir := range []string{dirs.Work, dirs.Repo} {
 		if err := emptyDir(dir); err != nil {
 			return fmt.Errorf("agentrunproto: empty %s: %w", dir, err)
 		}
 	}
-	defer func() { _ = gz.Close() }()
-	x := &workspaceReader{tr: tar.NewReader(gz), dirs: dirs, uid: uid, roots: map[string]*os.Root{}, limits: c}
+	x := &workspaceReader{dirs: dirs, uid: uid, roots: map[string]*os.Root{}, limits: c, made: map[string]madeDir{}}
 	defer x.close()
+	layers := 0
+	for ; err == nil; err = gz.Reset(in) {
+		gz.Multistream(false)
+		if layers++; layers > max(c.Layers, 1) {
+			break
+		}
+		if err := x.layer(gz); err != nil {
+			return err
+		}
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("agentrunproto: read workspace: %w", err)
+	}
+	if layers != max(c.Layers, 1) {
+		return fmt.Errorf("%w: the drive does not hold %d archives", ErrInputDrive, max(c.Layers, 1))
+	}
+	return x.finish()
+}
+
+// layer applies one archive. The limits hold for each: a later one replaces
+// what earlier ones left.
+func (x *workspaceReader) layer(archive io.Reader) error {
+	x.tr, x.bytes = tar.NewReader(archive), 0
 	for entries := 1; ; entries++ {
 		hdr, err := x.tr.Next()
 		if errors.Is(err, io.EOF) {
-			return x.finish()
+			_, err := io.Copy(io.Discard, archive) // up to the next archive
+			return err
 		}
 		if err != nil {
 			return fmt.Errorf("agentrunproto: read workspace: %w", err)
 		}
-		if entries > c.MaxEntries {
-			return fmt.Errorf("%w: more than %d entries", ErrWorkspaceTooLarge, c.MaxEntries)
+		if entries > x.limits.MaxEntries {
+			return fmt.Errorf("%w: more than %d entries", ErrWorkspaceTooLarge, x.limits.MaxEntries)
 		}
 		if err := x.entry(hdr); err != nil {
 			return fmt.Errorf("agentrunproto: restore workspace: %w", err)
@@ -334,9 +363,9 @@ type workspaceReader struct {
 	roots  map[string]*os.Root
 	limits Checkout
 	bytes  int64
-	// made are the directories to finish last: writing into one changes its
-	// time, and its mode may forbid writes.
-	made []madeDir
+	// made are the directories to finish last, by archive path: writing into
+	// one changes its time, and its mode may forbid writes.
+	made map[string]madeDir
 }
 
 type madeDir struct {
@@ -385,12 +414,15 @@ func (x *workspaceReader) entry(hdr *tar.Header) error {
 	if err != nil {
 		return err
 	}
+	if hdr.PAXRecords[removedRecord] != "" {
+		return x.removeEntry(root, top, name)
+	}
 	if err := x.mkdirAll(root, path.Dir(name)); err != nil {
 		return err
 	}
 	switch hdr.Typeflag {
 	case tar.TypeDir:
-		x.made = append(x.made, madeDir{root, name, hdr})
+		x.made[path.Join(top, name)] = madeDir{root, name, hdr}
 		return x.mkdirAll(root, name)
 	case tar.TypeSymlink:
 		if err := root.RemoveAll(name); err != nil { // the image may ship one
@@ -451,8 +483,9 @@ func (x *workspaceReader) mkdirAll(root *os.Root, name string) error {
 
 // finish sets the directories' modes and times, deepest first.
 func (x *workspaceReader) finish() error {
-	for i := len(x.made) - 1; i >= 0; i-- {
-		d := x.made[i]
+	names := slices.Sorted(maps.Keys(x.made))
+	for _, name := range slices.Backward(names) {
+		d := x.made[name]
 		if err := x.meta(d.root, d.name, d.hdr); err != nil {
 			return fmt.Errorf("agentrunproto: restore workspace directory %s: %w", d.name, err)
 		}

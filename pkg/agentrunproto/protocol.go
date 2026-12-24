@@ -54,6 +54,11 @@ const (
 	// harness's output and before the result, only when the request asks
 	// for it (ADR-20261223080000).
 	FrameWorkspace uint32 = 7
+	// FrameCheckpoint announces a checkpoint and FrameCheckpointData is one
+	// chunk of its archive, sent while the harness runs, only when the
+	// request asks for them (ADR-20261224190000).
+	FrameCheckpoint     uint32 = 8
+	FrameCheckpointData uint32 = 9
 
 	MaxRunIDBytes = 128
 	// MaxCommandArgBytes fits the rendered prompt, which a preset passes as
@@ -169,6 +174,11 @@ type Request struct {
 	Restore *Checkout `json:"restore,omitempty"`
 	// KeepWorkspace asks for the run's workspace once the harness exits.
 	KeepWorkspace *KeepWorkspace `json:"keep_workspace,omitempty"`
+	// Checkpoints asks for the workspace before each model call as well.
+	Checkpoints *Checkpoints `json:"checkpoints,omitempty"`
+	// SendCheckpoint is set by Serve when Checkpoints is: a guest handler
+	// calls it for one checkpoint at a time, before it returns.
+	SendCheckpoint func(ctx context.Context, cp Checkpoint, archive io.Reader) error `json:"-"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -235,9 +245,17 @@ func (r Request) Validate() error {
 			return err
 		}
 	}
+	if r.Checkpoints != nil {
+		if err := r.Checkpoints.validate(r.KeepWorkspace); err != nil {
+			return err
+		}
+	}
 	if r.Checkout != nil {
 		if err := r.Checkout.Validate(); err != nil {
 			return err
+		}
+		if r.Checkout.Layers != 0 {
+			return fmt.Errorf("%w: a checkout is one archive", ErrInvalidRequest)
 		}
 		for _, f := range r.Files {
 			if f.Path == CheckoutDir || strings.HasPrefix(f.Path, CheckoutDir+"/") {
@@ -330,8 +348,10 @@ type Result struct {
 	// Workspace reports the archive sent before this result, when the
 	// request asked for one.
 	Workspace *Workspace `json:"workspace,omitempty"`
-	Stdout    []byte     `json:"-"`
-	Stderr    []byte     `json:"-"`
+	// CheckpointsStopped is why the run took no further checkpoints.
+	CheckpointsStopped string `json:"checkpoints_stopped,omitempty"`
+	Stdout             []byte `json:"-"`
+	Stderr             []byte `json:"-"`
 	// SaveWorkspace is set by a guest handler: Serve calls it after the
 	// handler returns, streams the archive it writes, and fills Workspace.
 	SaveWorkspace func(io.Writer) (session bool, err error) `json:"-"`
@@ -357,6 +377,9 @@ func (r Result) Validate(req Request) error {
 		if err := r.Workspace.validate(req.KeepWorkspace); err != nil {
 			return err
 		}
+	}
+	if r.CheckpointsStopped != "" && (req.Checkpoints == nil || !failureCode.MatchString(r.CheckpointsStopped)) {
+		return fmt.Errorf("%w: checkpoints_stopped %q", ErrInvalidResult, safeText(r.CheckpointsStopped))
 	}
 	if len(r.Result) > 0 && !IsJSONObject(r.Result) {
 		return fmt.Errorf("%w: result is not a JSON object", ErrInvalidResult)
@@ -430,6 +453,7 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 	}
 	var stdout, stderr bytes.Buffer
 	logged, saved := 0, int64(0)
+	checkpoints := checkpointReceiver{asked: req.Checkpoints}
 	for {
 		frameType, payload, err := readFrame(ctx, conn, maxResultFrameBytes)
 		if err != nil {
@@ -459,6 +483,19 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 			}
 			if receive != nil {
 				if err := receive(ctx, StreamWorkspace, payload); err != nil {
+					return Result{}, err
+				}
+			}
+		case FrameCheckpoint, FrameCheckpointData:
+			stream, check := StreamCheckpoint, checkpoints.announce
+			if frameType == FrameCheckpointData {
+				stream, check = StreamCheckpointData, checkpoints.data
+			}
+			if err := check(payload); err != nil {
+				return Result{}, err
+			}
+			if receive != nil {
+				if err := receive(ctx, stream, payload); err != nil {
 					return Result{}, err
 				}
 			}
@@ -512,6 +549,9 @@ func Serve(ctx context.Context, conn net.Conn, handler Handler) error {
 	if err := req.Validate(); err != nil {
 		_ = w.writeError(ctx, "invalid_request", "")
 		return err
+	}
+	if req.Checkpoints != nil {
+		req.SendCheckpoint = checkpointSender(w)
 	}
 	cancelled := make(chan struct{})
 	go watchCancel(ctx, conn, cancelled)
