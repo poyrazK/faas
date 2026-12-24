@@ -83,31 +83,33 @@ func TestWarnSandboxExpiringIsFencedAndOncePerEnd(t *testing.T) {
 	if err := s.MarkSandboxReady(ctx, sb.ID, "tok-a", "node-a", "sandbox-vm"); err != nil {
 		t.Fatal(err)
 	}
-	version := func() (at *time.Time, xmin string) {
+	// The fixture has no event bus; count what the trigger publishes.
+	if _, err := pool.Exec(ctx, `CREATE TABLE published (kind text, data jsonb);
+		CREATE FUNCTION publish_sandbox_event(uuid, text, jsonb) RETURNS void LANGUAGE sql AS $$ INSERT INTO published VALUES ($2, $3) $$`); err != nil {
+		t.Fatal(err)
+	}
+	warned := func() (at *time.Time, published int) {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT expiring_at, xmin::text FROM sandbox_sessions WHERE id=$1`, sb.ID).Scan(&at, &xmin); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT expiring_at, (SELECT count(*) FROM published WHERE kind='sandbox.expiring' AND data->>'reason'='lifetime')
+			FROM sandbox_sessions WHERE id=$1`, sb.ID).Scan(&at, &published); err != nil {
 			t.Fatal(err)
 		}
-		return at, xmin
+		return at, published
 	}
 	end := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
 	if err := s.WarnSandboxExpiring(ctx, sb.ID, "tok-other", "lifetime", end); err != nil {
 		t.Fatal(err)
 	}
-	if at, _ := version(); at != nil {
-		t.Fatalf("another token warned: %v", at)
+	if at, n := warned(); at != nil || n != 0 {
+		t.Fatalf("another token warned: %v, %d events", at, n)
 	}
 	if err := s.WarnSandboxExpiring(ctx, sb.ID, "tok-a", "lifetime", end); err != nil {
 		t.Fatal(err)
 	}
-	at, before := version()
-	if at == nil || !at.Equal(end) {
-		t.Fatalf("expiring_at = %v, want %v", at, end)
-	}
 	if err := s.WarnSandboxExpiring(ctx, sb.ID, "tok-a", "lifetime", end); err != nil {
 		t.Fatal(err)
 	}
-	if _, after := version(); after != before {
-		t.Fatal("the same end was recorded twice")
+	if at, n := warned(); at == nil || !at.Equal(end) || n != 1 {
+		t.Fatalf("expiring_at = %v with %d events, want %v once", at, n, end)
 	}
 }

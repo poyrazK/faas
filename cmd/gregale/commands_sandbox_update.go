@@ -20,10 +20,6 @@ import (
 
 const sandboxSessionUpdateUsage = "usage: gregale sandbox session update <id> [--lifetime DURATION] [--idle-timeout DURATION]"
 
-// sandboxCredentialsFileMaxBytes bounds --credentials-file by what a create
-// request takes.
-const sandboxCredentialsFileMaxBytes = api.SandboxCreateRequestMaxBytes
-
 func cmdSandboxSessionUpdate(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("sandbox session update", flag.ContinueOnError)
@@ -106,12 +102,13 @@ func readSandboxCredentialsFile(file string, stdin io.Reader) ([]api.SandboxCred
 		defer func() { _ = f.Close() }()
 		in = f
 	}
-	raw, err := io.ReadAll(io.LimitReader(in, int64(sandboxCredentialsFileMaxBytes)+1))
+	limit := api.SandboxCreateRequestMaxBytes // what a create request takes
+	raw, err := io.ReadAll(io.LimitReader(in, int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("--credentials-file: %w", err)
 	}
-	if len(raw) > sandboxCredentialsFileMaxBytes {
-		return nil, fmt.Errorf("--credentials-file takes at most %d bytes", sandboxCredentialsFileMaxBytes)
+	if len(raw) > limit {
+		return nil, fmt.Errorf("--credentials-file takes at most %d bytes", limit)
 	}
 	var creds []api.SandboxCredential
 	dec := json.NewDecoder(bytes.NewReader(raw))

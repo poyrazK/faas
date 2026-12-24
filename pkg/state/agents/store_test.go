@@ -229,7 +229,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223120000: agents released with an app.
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
-		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql"} {
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
+		// ADR-20261224200000: session names and the expiry warning.
+		"20261224193957534_sandbox_names_and_expiring.sql", "20261224200208109_sandbox_names_open_index.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
