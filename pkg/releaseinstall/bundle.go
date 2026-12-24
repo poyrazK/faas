@@ -318,6 +318,24 @@ func Verify(root string, m Manifest) error {
 	return verifyUnexpectedBinFiles(bin, m)
 }
 
+// MatchesBinary reports whether the bytes at path are m's signed copy of the
+// platform binary name. path may be /proc/<pid>/exe: opening it reads the file
+// a process runs even after that file was replaced on disk.
+func (m Manifest) MatchesBinary(name, path string) (bool, error) {
+	want, ok := m.DaemonHashes[name]
+	if !ok {
+		want, ok = m.ToolHashes[name]
+	}
+	if !ok {
+		return false, nil
+	}
+	got, err := hashFile(path)
+	if err != nil {
+		return false, err
+	}
+	return "sha256:"+got == want, nil
+}
+
 // verifyCanonicalFiles checks every daemon, support executable, and runtime
 // asset recorded in the releaseinstall manifest. It deliberately does not
 // walk for unexpected files because controller-managed deployments carry a
