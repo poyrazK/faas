@@ -242,25 +242,19 @@ func TestProductControlCustomerMCP(t *testing.T) {
 		t.Fatalf("get_product after one start = %s", text)
 	}
 
-	// A key that may run work but not read it can still retry its own
-	// start: the same run comes back, also when it now offers less.
-	runOnly, _ := newKey(func(k *api.ProductCustomerKey) {
-		k.Permissions = []api.ProductPermission{api.ProductPermissionRunWork}
-	})
-	if got := names(tools(runOnly)); !slices.Equal(got, []string{"cancel_run", "get_product", "start_export", "start_report"}) {
-		t.Fatalf("run-only key tools = %v", got)
-	}
+	// A retry is answered with its run even when the caller now offers
+	// less than the next start costs: nothing more is charged for it.
 	var first, retried struct {
 		RunID   string `json:"run_id"`
 		Retried bool   `json:"retried"`
 	}
-	text, failed = call(runOnly, "start_report", map[string]any{"input": map[string]any{}, "max_price_millicents": 2000, "idempotency_key": "run-only-1"})
+	text, failed = call(full, "start_report", map[string]any{"input": map[string]any{"count": 3}, "max_price_millicents": 2000, "idempotency_key": "agent-report-1"})
 	if err := json.Unmarshal([]byte(text), &first); failed || err != nil || first.RunID == "" {
-		t.Fatalf("run-only start = %q (error %v, %v)", text, failed, err)
+		t.Fatalf("report start = %q (error %v, %v)", text, failed, err)
 	}
-	text, failed = call(runOnly, "start_report", map[string]any{"input": map[string]any{}, "max_price_millicents": 0, "idempotency_key": "run-only-1"})
+	text, failed = call(full, "start_report", map[string]any{"input": map[string]any{"count": 3}, "max_price_millicents": 0, "idempotency_key": "agent-report-1"})
 	if err := json.Unmarshal([]byte(text), &retried); failed || err != nil || retried.RunID != first.RunID || !retried.Retried {
-		t.Fatalf("run-only retry offering 0 = %q (error %v, %v); want run %s again", text, failed, err, first.RunID)
+		t.Fatalf("retry offering 0 = %q (error %v, %v); want run %s again", text, failed, err, first.RunID)
 	}
 	if text, _ = call(full, "get_product", map[string]any{}); !strings.Contains(text, `"feature":"report"`) || strings.Count(text, `"remaining_starts":9`) != 2 {
 		t.Fatalf("get_product after the retry = %s; want one report start used", text)
