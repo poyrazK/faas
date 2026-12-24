@@ -79,8 +79,22 @@ func render(w http.ResponseWriter, status int, p page, formTo string) {
 	_ = pageTemplate.Execute(w, p)
 }
 
-func ended(w http.ResponseWriter) {
-	render(w, http.StatusGone, page{Title: "This link is no longer valid",
+// ended answers a link or an answer that matches no sign-in.
+func ended(w http.ResponseWriter) { invalid(w, http.StatusGone) }
+
+// malformed answers what cannot be a link or an answer. The customer reads
+// the same; the status keeps it apart from a guess, which is counted.
+func malformed(w http.ResponseWriter) { invalid(w, http.StatusBadRequest) }
+
+// TooMany answers an address that sent too many links that are not valid.
+func TooMany(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Retry-After", "60")
+	render(w, http.StatusTooManyRequests, page{Title: "Too many attempts",
+		Message: "Too many links that are not valid came from your network. Wait a minute, then reload this page."}, "")
+}
+
+func invalid(w http.ResponseWriter, status int) {
+	render(w, status, page{Title: "This link is no longer valid",
 		Message: "It was already used, it expired, or it was opened in another browser. Go back to the site you came from and connect again."}, "")
 }
 
@@ -108,7 +122,7 @@ func (h *Handler) ConnectPage(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, link string) (store.SignIn, tenantoauth.Provider, bool) {
 	if !validSecret(link) {
-		ended(w)
+		malformed(w)
 		return store.SignIn{}, tenantoauth.Provider{}, false
 	}
 	in, err := h.Store.OpenSignIn(r.Context(), link)
@@ -161,7 +175,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	cookie, err := r.Cookie(h.cookieName())
 	if err != nil || !validSecret(cookie.Value) || !validSecret(q.Get("state")) {
-		ended(w)
+		malformed(w)
 		return
 	}
 	var back store.Returned

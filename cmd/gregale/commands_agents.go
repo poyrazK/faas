@@ -102,8 +102,15 @@ func printAgentRunApprovals(items []api.AgentRunApproval) {
 			terminalSafe(terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth)))
 	}
 	_ = tw.Flush()
+	// Whoever approves has to see what the table's column cut or cleaned.
 	for _, a := range items {
-		if a.ArgumentsIncomplete && a.State == api.AgentRunApprovalPending {
+		if a.State != api.AgentRunApprovalPending {
+			continue
+		}
+		if terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth) != a.ArgumentsSummary {
+			_, _ = fmt.Fprintf(osStdout, "\nArguments of %s:\n  %s\n", terminalSafe(a.ID), terminalSafe(a.ArgumentsSummary))
+		}
+		if a.ArgumentsIncomplete {
 			_, _ = fmt.Fprintf(osStdout, "\nWarning: %s sends more than its arguments show: they are too long or hold bytes that cannot be shown. Deny it unless you know what the rest is.\n", terminalSafe(a.ID))
 		}
 	}

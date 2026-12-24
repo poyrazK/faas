@@ -209,6 +209,7 @@ Those of §7, and:
 | `TenantConnectionRenewWaitSec` | 25, how long a refused run waits for a renewed grant |
 | `TenantConnectionRenewQuietSec` | 60, the age below which a refused grant is not renewed |
 | `TenantConnectionRevocationKeepSec` | 86400, how long revoking at the provider is tried |
+| `TenantConnectionPageMissesPerMinute` | 60 links per address that match no sign-in, and as many provider answers |
 | `TenantConnectionReturnWaitSec` | 8, how long the browser waits for the exchange |
 | `TenantConnectionCallTimeoutSec` | 60, connecting included |
 | `TenantConnectionListTimeoutSec` | 10 for reading the servers' tool lists |
@@ -239,10 +240,11 @@ The release is one; the pull requests are not. Everything stays behind the inter
 
 After the slices merged, before any release. Links, state, cookie, tenant isolation, sealing, revocation during an exchange and credential echoes held up. Changed:
 
-- **An approval says when it does not show everything.** The summary is cut at 2,048 bytes, so a misled agent could put the harmful part past the cut. `arguments_incomplete` is set on the approval and its webhook, and the CLI warns.
-- **The three browser pages are limited per address**, on links and sign-ins that are not valid.
+- **An approval says when it does not show everything.** The summary is cut at 2,048 bytes, so a misled agent could put the harmful part past the cut. `arguments_incomplete` is set on the approval and its webhook, and the CLI warns. The CLI also prints a pending call's arguments in full below its table, which cuts them at 60 characters.
+- **The three browser pages are limited per address.** Only a well-formed link or answer that matches no sign-in counts; anything else is refused without a database read. The provider's answers have their own limit, so reloaded or hostile links cannot stop a customer who is coming back.
 - **The customer's name is cleaned on the connect page.** Tenant names may hold characters that hide or reorder text.
 - **gatewayd-internal no longer adds its Content-Security-Policy beside apid's.** Browsers enforce both, and the edge's forbids a form that leads to a provider. Production's public edge reaches apid directly and was not affected.
+- **Turning the switch off no longer stops connections from ending.** outboundd keeps revoking at the providers and deleting expired tokens, and `GET` and `DELETE /v1/tenant-connections` keep working. New sign-ins, renewals and use in runs stop.
 
 ### Open questions
 
