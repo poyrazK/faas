@@ -1417,6 +1417,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_TEST_BUILDER_BASE_REF", Owners: []string{"shared"}, Source: EnvSourceDevOnly, Note: "must never be set on a production host"},
 	{Name: "FAAS_TEST_DEPLOY_BASE_REF", Owners: []string{"imaged", "shared"}, Source: EnvSourceDevOnly, Note: "must never be set on a production host"},
 	{Name: "FAAS_TEST_EXECUTION_TEMPLATE_BARRIER_ROOT", Owners: []string{"vmmd", "shared"}, Source: EnvSourceDevOnly, Note: "test-only root-owned template fault barrier; forbidden on production daemons"},
+	{Name: "FAAS_TEST_JAIL_BASE", Owners: []string{"shared"}, Source: EnvSourceDevOnly, Note: "test-harness only; the metal tests' jail directory, on a host whose /srv/fc/jail they must not use; pkg/vmmdsandbox.RunTests makes its parent writable inside faas-vmmd.service's sandbox; must never be set on a production host"},
 	{Name: "FAAS_TEST_KERNEL", Owners: []string{"shared"}, Source: EnvSourceDevOnly, Note: "must never be set on a production host"},
 	{Name: "FAAS_TEST_RUN_FIXTURE_ROOT", Owners: []string{"vmmd", "shared"}, Source: EnvSourceDevOnly, Note: "root-owned qualification fixture boundary; forbidden on production daemons"},
 	{Name: "FAAS_TEST_UPSTREAM_BASE_REGISTRY", Owners: []string{"imaged", "shared"}, Source: EnvSourceDevOnly, Note: "metal acceptance serves the upstream base catalog from its own registry (ADR-20261205152258); refused on a named node"},
