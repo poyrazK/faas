@@ -79,6 +79,14 @@ func (s *server) configRevisionRequestedScope(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, prob)
 		return state.App{}, "", nil, false
 	}
+	// Naming no scope means production's values, which an app in a production
+	// release reads from the production scope.
+	if r.URL.Query().Get(scopeQueryParam) == "" {
+		if scope, prob = s.requestedAppScope(r.Context(), app, ""); prob != nil {
+			api.WriteProblem(w, prob)
+			return state.App{}, "", nil, false
+		}
+	}
 	store, ok := s.store.(state.ConfigRevisionStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("config history is unavailable"))

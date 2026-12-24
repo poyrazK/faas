@@ -1,4 +1,4 @@
--- filename: 20261224125438100_agent_context_git_sync.sql
+-- filename: 20261224145448100_agent_context_git_sync.sql
 -- migration-compat: expand
 -- ADR-20261218233807 amendment 10: a context package that follows a branch.
 -- apid writes the source. githubd requests a sync on a push (pr_number 0) or

@@ -1,4 +1,4 @@
--- filename: 20261224125438200_agent_context_agent_bindings.sql
+-- filename: 20261224145448200_agent_context_agent_bindings.sql
 -- migration-compat: expand
 -- ADR-20261218233807 amendment 10: the context package a hosted agent's
 -- model calls get (version 0 is live), as agent_context_bindings does for an
