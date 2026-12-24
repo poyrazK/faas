@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -163,7 +164,7 @@ func (s *server) listFeatureFlagEvidence(w http.ResponseWriter, r *http.Request,
 			p.AppIds = append(p.AppIds, stringToPgUUID(app.ID))
 		}
 	}
-	store, ok := s.store.(state.FeatureFlagEvidenceStore)
+	store, ok := optional.As[state.FeatureFlagEvidenceStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrInternal("request evidence requires Postgres"))
 		return
@@ -267,7 +268,7 @@ func (s *server) listFeatureFlagOutcomes(w http.ResponseWriter, r *http.Request,
 			params.AppIds = append(params.AppIds, stringToPgUUID(app.ID))
 		}
 	}
-	store, ok := s.store.(state.FeatureFlagEvidenceStore)
+	store, ok := optional.As[state.FeatureFlagEvidenceStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrInternal("request evidence requires Postgres"))
 		return

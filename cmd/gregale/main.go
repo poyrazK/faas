@@ -718,6 +718,8 @@ func run(args []string) (status int) {
 		return cmdSandboxEgressPolicy(args[1:])
 	case "sandbox-egress-addresses":
 		return cmdSandboxEgressAddresses(args[1:])
+	case "sandbox-dev":
+		return cmdSandboxDev(args[1:])
 	case "sandbox-sdk":
 		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":

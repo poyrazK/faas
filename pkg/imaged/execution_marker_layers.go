@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/rootfs"
@@ -36,11 +35,8 @@ var executionMarkerRuntimes = []api.ExecutionRuntime{
 }
 
 // EnsureExecutionMarkerLayers publishes layers/run-<runtime>.ext4 for every
-// code-run runtime that lacks one, and layers/run-python-data-v1.ext4 on a
-// node that stages that profile's base (PythonDataBaseRefEnv). An existing layer is never replaced: a
-// captured execution template restores with this exact drive attached, and
-// fresh mkfs bytes (new filesystem UUID) under a restored mount would corrupt
-// the guest's view. It returns the keys it published.
+// code-run runtime that lacks one and returns the keys it published. A
+// dependency profile's layer comes with its base (StageExecutionProfiles).
 func (h *Handler) EnsureExecutionMarkerLayers(ctx context.Context, envLookup func(string) string) ([]string, error) {
 	if envLookup == nil || envLookup(ExecutionMarkerLayersEnv) != "1" {
 		return nil, nil
@@ -49,30 +45,37 @@ func (h *Handler) EnsureExecutionMarkerLayers(ctx context.Context, envLookup fun
 	if err != nil {
 		return nil, err
 	}
-	type markerLayer struct{ name, marker string }
-	layers := make([]markerLayer, 0, len(executionMarkerRuntimes)+1)
-	for _, rt := range executionMarkerRuntimes {
-		layers = append(layers, markerLayer{string(rt), executionMarker})
-	}
-	if strings.TrimSpace(envLookup(PythonDataBaseRefEnv)) != "" {
-		layers = append(layers, markerLayer{string(api.ExecutionProfilePythonDataV1), pythonDataExecutionMarker})
-	}
 	var published []string
-	for _, layer := range layers {
-		key := storagekey.ExecutionMarkerLayer(layer.name)
-		exists, err := storageObjectExists(ctx, backend, key)
+	for _, rt := range executionMarkerRuntimes {
+		key, err := h.ensureExecutionMarkerLayer(ctx, backend, string(rt), executionMarker)
 		if err != nil {
-			return published, fmt.Errorf("imaged: check execution marker layer %s: %w", key, err)
+			return published, err
 		}
-		if exists {
-			continue
+		if key != "" {
+			published = append(published, key)
 		}
-		if err := h.publishExecutionMarkerLayer(ctx, backend, key, layer.marker); err != nil {
-			return published, fmt.Errorf("imaged: publish execution marker layer %s: %w", key, err)
-		}
-		published = append(published, key)
 	}
 	return published, nil
+}
+
+// ensureExecutionMarkerLayer publishes layers/run-<name>.ext4 when it is
+// missing and returns its key, or "" when it was already there. An existing
+// layer is never replaced: a captured execution template restores with this
+// exact drive attached, and fresh mkfs bytes (new filesystem UUID) under a
+// restored mount would corrupt the guest's view.
+func (h *Handler) ensureExecutionMarkerLayer(ctx context.Context, backend storage.StorageBackend, name, marker string) (string, error) {
+	key := storagekey.ExecutionMarkerLayer(name)
+	exists, err := storageObjectExists(ctx, backend, key)
+	if err != nil {
+		return "", fmt.Errorf("imaged: check execution marker layer %s: %w", key, err)
+	}
+	if exists {
+		return "", nil
+	}
+	if err := h.publishExecutionMarkerLayer(ctx, backend, key, marker); err != nil {
+		return "", fmt.Errorf("imaged: publish execution marker layer %s: %w", key, err)
+	}
+	return key, nil
 }
 
 func (h *Handler) publishExecutionMarkerLayer(ctx context.Context, backend storage.StorageBackend, key, marker string) error {

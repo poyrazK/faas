@@ -23,6 +23,10 @@ Web Watch or a signed webhook to a conversation thread. To run a check
 at a fixed interval, [schedule recurring wake-ups](agent-schedules.md). Use
 [agent handoffs](agent-handoffs.md) to pass a task to another hosted
 agent and receive the result on the original thread.
+To run several agents toward one goal with shared limits, a timeline and
+one cancel for all of it, [start a mission](agent-missions.md).
+To let agents find each other and hand work to a declared skill,
+[publish an agent card](agent-directory.md).
 To look up data on another service, [connect a hosted agent to a
 read-only MCP server](agent-mcp-connections.md).
 For writes, [connect OAuth and review each MCP action](agent-mcp-actions.md).

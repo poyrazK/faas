@@ -402,8 +402,9 @@ if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-rec
     "$FAAS_RUN_LIFECYCLE_GO" test -json -race -ldflags=-w -count=1 -timeout=3m -run '^TestExecutionTemplateGCProtectsCatalogAndReclaimsOnlyOldOrphans$' ./pkg/imaged >"$output/template-retention-checks.jsonl" 2>"$output/template-retention-checks.stderr"
     # vmmd opens the native snapshot tree under faas-vmmd.service's sandbox,
     # where RestrictSUIDSGID answers openat2 with ENOSYS (rc.411); rerun those
-    # opens inside a transient service carrying the unit's sandbox.
-    "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=12m -run '^Test(WalkUnderVMMDUnit|ExclusiveStorageUnderVMMDUnit|NativeSnapshotPublicationUnderVMMDUnit)$' ./pkg/openat2 ./pkg/storage ./pkg/fcvm >"$output/template-unit-sandbox-checks.jsonl" 2>"$output/template-unit-sandbox-checks.stderr"
+    # opens inside a transient service carrying the unit's sandbox. The same
+    # setting refuses a setgid mode, which vmmd's bridge sharing must not need.
+    "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=12m -run '^Test(WalkUnderVMMDUnit|ExclusiveStorageUnderVMMDUnit|NativeSnapshotPublicationUnderVMMDUnit|ForwardGroupSharingUnderVMMDUnit)$' ./pkg/openat2 ./pkg/storage ./pkg/fcvm ./pkg/vmmdgrpc >"$output/template-unit-sandbox-checks.jsonl" 2>"$output/template-unit-sandbox-checks.stderr"
     if [[ $cohort == native-recovery ]]; then
       "$FAAS_RUN_LIFECYCLE_GO" test -json -race -ldflags=-w -count=1 -timeout=3m ./pkg/jailsetup >"$output/template-device-checks.jsonl" 2>"$output/template-device-checks.stderr"
     fi

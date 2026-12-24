@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -54,6 +55,13 @@ func (f *eventFixture) deliverHandoff(t *testing.T, want int) {
 	if n, err := f.h.DeliverHandoffs(t.Context()); err != nil || n != want {
 		t.Fatalf("deliveries %d, want %d: %v", n, want, err)
 	}
+}
+
+// deliverAll makes one pass of the shared deliveries and of the calls to
+// servers outside Gregale, which run in their own workers.
+func deliverAll(ctx context.Context, h *agents.Handler) (int, error) {
+	n, err := h.DeliverHandoffs(ctx)
+	return n, errors.Join(err, h.DeliverA2AOutside(ctx))
 }
 
 func handoffID(t *testing.T, body, want string) string {
@@ -265,6 +273,11 @@ func TestHandoffBoundariesAndClaimRace(t *testing.T) {
 	f.deliverHandoff(t, 1)
 	owner := agentstore.EventOwner{AccountID: callbackAccount, EndpointID: receivingEndpoint, ThreadID: "handoff-" + id}
 	ctx := context.Background()
+	f.sql(t, "UPDATE agent_handoffs SET next_attempt_at=$2 WHERE id=$1", id, f.now)
+	claimed, err := f.store.ClaimHandoffs(ctx, f.now, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %d %v", len(claimed), err)
+	}
 	start := make(chan struct{})
 	results := make(chan error, 8)
 	for i := range 8 {
@@ -287,7 +300,7 @@ func TestHandoffBoundariesAndClaimRace(t *testing.T) {
 	if winners != 1 {
 		t.Fatalf("%d owners", winners)
 	}
-	if err := f.store.MarkHandoffDelivered(ctx, id, "pending"); err != nil {
+	if err := f.store.MarkHandoffDelivered(ctx, claimed[0]); err != nil {
 		t.Fatal(err)
 	}
 	f.deliverHandoff(t, 1)

@@ -837,6 +837,14 @@ test-metal: ## Integration tests tagged //go:build metal — needs KVM + root (R
 	  if [ -n "$${RUN_REGEX:-}" ]; then set -- -run "$$RUN_REGEX"; else set --; fi; \
 	  FAAS_TEST_VMMD_BINARY="$$helper_dir/vmmd" $(GO) test -tags "$${FAAS_METAL_TEST_TAGS:-metal}" -race -count=1 $(RUN_ARGS) "$$@" $(PKGS)
 
+.PHONY: sandbox-isolation-binaries
+sandbox-isolation-binaries: ## Build what scripts/test-sandbox-isolation.sh needs from this checkout into BIN=<dir>
+	@test -n "$(BIN)" || (echo "BIN=<dir> is required" >&2; exit 2)
+	@mkdir -p "$(BIN)"
+	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -tags grpcnotrace -o "$(BIN)/guest-init" ./guest/init
+	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -tags metal,grpcnotrace -o "$(BIN)/vmmd" ./cmd/vmmd
+	$(GO) test -c -tags metal -o "$(BIN)/fcvm.metal.test" ./pkg/fcvm
+
 .PHONY: test-function-background-native
 test-function-background-native: ## Strict Node execution lifetime/capture/thaw gate on the isolated native KVM host (ADR-20261018030610)
 	@test "$$(id -u)" = 0 || (echo "requires root on the isolated native KVM acceptance host" >&2; exit 1)
