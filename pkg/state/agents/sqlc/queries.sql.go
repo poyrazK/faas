@@ -10368,7 +10368,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy, v.record_content, v.keep_workspace, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, v.keep_workspace, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key
@@ -10404,6 +10404,9 @@ type GetAgentRunClaimRow struct {
 	SourceBytes            pgtype.Int8
 	QueuedAt               pgtype.Timestamptz
 	PauseDuringModelCalls  bool
+	GithubRepository       pgtype.Text
+	GithubNumber           pgtype.Int8
+	GithubInstallationID   pgtype.Int8
 	CapabilityPolicy       []byte
 	RecordContent          bool
 	KeepWorkspace          bool
@@ -10441,6 +10444,9 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.SourceBytes,
 		&i.QueuedAt,
 		&i.PauseDuringModelCalls,
+		&i.GithubRepository,
+		&i.GithubNumber,
+		&i.GithubInstallationID,
 		&i.CapabilityPolicy,
 		&i.RecordContent,
 		&i.KeepWorkspace,
@@ -12063,7 +12069,10 @@ func (q *Queries) GetTenantStatus(ctx context.Context, db DBTX, arg GetTenantSta
 }
 
 const getUsableSandboxCheckpoint = `-- name: GetUsableSandboxCheckpoint :one
-SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capture_id, k.source_session_id::text AS source_session_id
+SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capture_id, k.source_session_id::text AS source_session_id,
+  (k.state='ready' OR (k.state='saving' AND k.volume_gb IS NULL
+    AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.id=k.capture_id AND c.state='live' AND c.volume_backup_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes v WHERE v.checkpoint_id=k.id)))::boolean AS startable
  FROM sandbox_checkpoints k
  WHERE k.account_id=$1::text::uuid AND k.deleted_at IS NULL
    AND (k.name=$2::text OR k.id::text=$2::text)
@@ -12082,10 +12091,11 @@ type GetUsableSandboxCheckpointRow struct {
 	State           string
 	CaptureID       string
 	SourceSessionID string
+	Startable       bool
 }
 
 // The capture sessions from a checkpoint restore, locked against a delete
-// until they are inserted.
+// until they are inserted. startable is ListSandboxCheckpoints'.
 func (q *Queries) GetUsableSandboxCheckpoint(ctx context.Context, db DBTX, arg GetUsableSandboxCheckpointParams) (GetUsableSandboxCheckpointRow, error) {
 	row := db.QueryRow(ctx, getUsableSandboxCheckpoint, arg.AccountID, arg.Ref, arg.ToolVersionID)
 	var i GetUsableSandboxCheckpointRow
@@ -12094,6 +12104,7 @@ func (q *Queries) GetUsableSandboxCheckpoint(ctx context.Context, db DBTX, arg G
 		&i.State,
 		&i.CaptureID,
 		&i.SourceSessionID,
+		&i.Startable,
 	)
 	return i, err
 }
@@ -16736,7 +16747,7 @@ CROSS JOIN LATERAL (SELECT sb.id,sb.account_id,sb.created_at FROM sandbox_sessio
    AND (
      (sb.template_build_id IS NULL AND d.status='live') OR
      (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
- AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
+ AND ((sb.forked_from IS NULL AND sb.fork_local_refused_at IS NULL) OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
@@ -17603,7 +17614,9 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
   coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
   coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
-  coalesce(src.requires_app_read, false)::boolean AS requires_app_read
+  coalesce(src.requires_app_read, false)::boolean AS requires_app_read,
+  (k.state='ready' OR (k.state='saving' AND k.volume_gb IS NULL AND c.id IS NOT NULL AND c.volume_backup_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes v WHERE v.checkpoint_id=k.id)))::boolean AS startable
  FROM sandbox_checkpoints k
  LEFT JOIN sandbox_sessions src ON src.id=k.source_session_id
  LEFT JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
@@ -17645,11 +17658,14 @@ type ListSandboxCheckpointsRow struct {
 	CaptureBytes    int64
 	VolumeBytes     int64
 	RequiresAppRead bool
+	Startable       bool
 }
 
 // An account's checkpoints, newest first; ref narrows to one by id or name.
 // tool_version_id ” lists the account's own, a version's id that
-// version's (ADR-20261218142233 §4).
+// version's (ADR-20261218142233 §4). startable: ready, or captured but not
+// uploaded yet, when the capture's node alone can start a session from it;
+// one with a volume waits for the volume's upload.
 func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListSandboxCheckpointsParams) ([]ListSandboxCheckpointsRow, error) {
 	rows, err := db.Query(ctx, listSandboxCheckpoints,
 		arg.AccountID,
@@ -17688,6 +17704,7 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 			&i.CaptureBytes,
 			&i.VolumeBytes,
 			&i.RequiresAppRead,
+			&i.Startable,
 		); err != nil {
 			return nil, err
 		}
@@ -22461,7 +22478,7 @@ SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions
    AND (
      (sb.template_build_id IS NULL AND d.status='live') OR
      (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
- AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
+ AND ((sb.forked_from IS NULL AND sb.fork_local_refused_at IS NULL) OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
@@ -27921,7 +27938,7 @@ UPDATE sandbox_tool_versions
 SET state=$1::text, step=$2::text, progress=$3::jsonb,
   error_code=NULLIF($4::text, ''), error_message=NULLIF($5::text, ''),
   ready_at=CASE WHEN $1::text='ready' THEN coalesce(ready_at, now()) ELSE ready_at END,
-  next_at=now() + make_interval(secs => $6::int),
+  next_at=now() + make_interval(secs => $6::float8),
   lease_token=CASE WHEN $7::boolean THEN NULL ELSE lease_token END,
   lease_until=CASE WHEN $7::boolean THEN NULL ELSE lease_until END, updated_at=now()
 WHERE id=$8::text::uuid AND lease_token=$9::text AND lease_until > now()
@@ -27933,7 +27950,7 @@ type SaveSandboxToolVersionParams struct {
 	NewProgress  []byte
 	ErrorCode    string
 	ErrorMessage string
-	DelaySeconds int32
+	DelaySeconds float64
 	Release      bool
 	VersionID    string
 	Token        string

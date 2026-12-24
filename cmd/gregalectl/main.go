@@ -268,6 +268,9 @@ func run(args []string) int {
 		// ADR-1700 platform flags: per-account release gates, written
 		// through the hot runtime-configuration path with a version check.
 		return cmdFlagsDispatch(args[1:])
+	case dispatchDocsFeedback:
+		// ADR-20261223190000: reports about customer docs pages, read-only.
+		return cmdDocsFeedback(args[1:])
 	case dispatchAudit:
 		// Exact, indexed trace correlation through the read-only operator API.
 		return cmdAuditDispatch(args[1:])
