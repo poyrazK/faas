@@ -181,7 +181,7 @@ func (h *Handler) applyEdgeRuleAsync(w http.ResponseWriter, r *http.Request, app
 		Method:           r.Method,
 		Path:             r.URL.RequestURI(),
 		Payload:          payload,
-		Headers:          asyncRouteHeaders(r.Header),
+		Headers:          marketJobHeaders(r, asyncRouteHeaders(r.Header)),
 		IdempotencyKey:   r.Header.Get("Idempotency-Key"),
 		MaxPending:       limits.MaxQueueDepth,
 		MaxBacklogBytes:  limits.MaxQueueBacklogBytesPerAccount,
@@ -232,6 +232,12 @@ func (h *Handler) applyEdgeRuleAsync(w http.ResponseWriter, r *http.Request, app
 	if err != nil || accepted.ID == "" {
 		api.WriteProblem(w, api.ErrCapacity("enqueue async route"))
 		h.observeAsyncRule(rule, "failed", "error")
+		return true
+	}
+
+	if call := marketCallFrom(r.Context()); call != nil {
+		h.acceptMarketJob(w, r, call, accepted.ID, deadlineAt)
+		h.observeAsyncRule(rule, "match", "success")
 		return true
 	}
 
