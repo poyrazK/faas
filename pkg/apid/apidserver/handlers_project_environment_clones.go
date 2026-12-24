@@ -226,6 +226,8 @@ func fullProjectEnvironmentCloneAdmissionProblem(projectSlug, source string, ope
 		return problem
 	case errors.Is(err, state.ErrProjectEnvironmentCloneAdmissionClosed):
 		return fullProjectEnvironmentCloneUnavailable()
+	case errors.Is(err, state.ErrProjectEnvironmentLimit):
+		return api.ErrProjectEnvironmentLimit()
 	case errors.Is(err, state.ErrObjectCapacity):
 		return cloneObjectCapacityProblem(err)
 	case errors.Is(err, state.ErrObjectUsageStale):
@@ -304,18 +306,13 @@ func (s *server) fullProjectEnvironmentCloneProblem(r *http.Request, acct state.
 	return problem
 }
 
-// Admission stays closed until the worker can prove complete coverage and a
-// coordinated data checkpoint. Never call the legacy live-copy path for full.
+// fullProjectEnvironmentCloneUnavailable answers while admission is closed.
+// It never falls back to a plain clone, which copies live data without one
+// data point across databases and buckets.
 func fullProjectEnvironmentCloneUnavailable() *api.Problem {
 	problem := api.NewProblem(http.StatusConflict, api.CodeFullEnvironmentCloneUnavailable, "Full environment clone unavailable",
-		"complete resource coverage and coordinated database/object-storage capture are not yet available")
-	problem.Errors = []api.FieldError{
-		{Field: "resource_coverage", Expected: "every effective resource has an isolated copy strategy", Got: "incomplete"},
-		{Field: "data_checkpoint", Expected: "coordinated PostgreSQL and version-pinned object-storage capture", Got: "unavailable"},
-		{Field: "managed_bindings", Expected: "verified fresh target resources and credentials", Got: "unavailable"},
-		{Field: "application_policies", Expected: "isolated effective policies for every rule kind", Got: "shared"},
-	}
-	return problem
+		"full clones are not open for this account right now")
+	return problem.WithHint("Create the environment without the full option (CLI: gregale env create NAME --from SOURCE). It copies configuration, secrets and managed databases, but not schedules, event subscriptions, consumers, alert rules or stored workflows.")
 }
 
 func (s *server) getProjectEnvironmentCloneOperation(w http.ResponseWriter, r *http.Request, acct state.Account) {

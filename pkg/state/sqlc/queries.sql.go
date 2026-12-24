@@ -12890,6 +12890,21 @@ func (q *Queries) CountReadinessSubscriptions(ctx context.Context, db DBTX, arg 
 	return count, err
 }
 
+const countStandingProjectEnvironments = `-- name: CountStandingProjectEnvironments :one
+SELECT count(*)::bigint FROM project_environments e
+WHERE e.project_id = $1::uuid
+  AND NOT EXISTS (SELECT 1 FROM project_environment_branches b WHERE b.environment_id = e.id)
+`
+
+// A project's environments without its branches, which have their own plan
+// limit (ProjectEnvironmentsMax).
+func (q *Queries) CountStandingProjectEnvironments(ctx context.Context, db DBTX, projectID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countStandingProjectEnvironments, projectID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countStoredWorkflowRevisions = `-- name: CountStoredWorkflowRevisions :one
 SELECT count(*) FROM stored_workflow_revisions
 WHERE app_id=$1 AND name=$2
@@ -98391,6 +98406,49 @@ func (q *Queries) ReadProjectEnvironmentCloneInventoryPresent(ctx context.Contex
 		return nil, err
 	}
 	return items, nil
+}
+
+const readProjectEnvironmentCloneLeftBehind = `-- name: ReadProjectEnvironmentCloneLeftBehind :one
+SELECT EXISTS (SELECT 1 FROM crons c WHERE c.app_id = ANY($1::uuid[])
+           AND c.deployment_scope = $2::text)::boolean AS crons,
+       EXISTS (SELECT 1 FROM event_subscriptions s WHERE s.app_id = ANY($1::uuid[])
+           AND s.deployment_scope = $2::text)::boolean AS event_subscriptions,
+       EXISTS (SELECT 1 FROM api_consumers c WHERE c.app_id = ANY($1::uuid[])
+           AND c.environment_id IS NOT DISTINCT FROM $3::uuid
+           AND c.status = 'active' AND c.revoked_at IS NULL AND c.platform_tenant_id IS NULL)::boolean AS consumers,
+       EXISTS (SELECT 1 FROM alert_rules r WHERE r.app_id = ANY($1::uuid[])
+           AND r.environment_id IS NOT DISTINCT FROM $3::uuid)::boolean AS alert_rules,
+       EXISTS (SELECT 1 FROM stored_workflows w WHERE w.app_id = ANY($1::uuid[])
+           AND w.environment_id IS NOT DISTINCT FROM $3::uuid)::boolean AS stored_workflows
+`
+
+type ReadProjectEnvironmentCloneLeftBehindParams struct {
+	AppIds        []pgtype.UUID
+	Scope         string
+	EnvironmentID pgtype.UUID
+}
+
+type ReadProjectEnvironmentCloneLeftBehindRow struct {
+	Crons              bool
+	EventSubscriptions bool
+	Consumers          bool
+	AlertRules         bool
+	StoredWorkflows    bool
+}
+
+// What the source environment holds that a plain clone does not copy. An
+// environment_id of NULL is production.
+func (q *Queries) ReadProjectEnvironmentCloneLeftBehind(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneLeftBehindParams) (ReadProjectEnvironmentCloneLeftBehindRow, error) {
+	row := db.QueryRow(ctx, readProjectEnvironmentCloneLeftBehind, arg.AppIds, arg.Scope, arg.EnvironmentID)
+	var i ReadProjectEnvironmentCloneLeftBehindRow
+	err := row.Scan(
+		&i.Crons,
+		&i.EventSubscriptions,
+		&i.Consumers,
+		&i.AlertRules,
+		&i.StoredWorkflows,
+	)
+	return i, err
 }
 
 const readProjectEnvironmentCloneLegacySettings = `-- name: ReadProjectEnvironmentCloneLegacySettings :one

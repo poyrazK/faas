@@ -10928,6 +10928,7 @@ var cliCommands = []cliCommand{
 					{Name: "release-secrets-file", Short: "complete production secret snapshots by workload (requires --sync-config --verify --yes)", Value: "PATH"},
 					{Name: "release-secrets-request-id", Short: "replay the printed encrypted staging request", Value: "ID"},
 					{Name: "override-freeze", Short: "promote into production during a deploy freeze; the reason is audited", Value: "REASON"},
+					{Name: "skip-release-command", Short: "promote although the target does not run the services' release commands"},
 					{Name: "yes", Short: "confirm the promotion"},
 					{Name: "idempotency-key", Short: "stable key for retrying this promotion", Value: "KEY"},
 					{Name: "wait", Short: "wait for the promotion to reach a terminal status"},
