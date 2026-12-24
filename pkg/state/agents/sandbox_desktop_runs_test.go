@@ -206,6 +206,11 @@ func TestSandboxBrowserRunStorage(t *testing.T) {
 	if err != nil || len(acting) != 1 {
 		t.Fatalf("to act = %+v, %v", acting, err)
 	}
+	// The turn's only call is request_help, so the run parks with no result:
+	// the column takes an empty array, not null.
+	if ok, err := s.SaveSandboxDesktopRunResults(ctx, acting[0], nil, false); err != nil || !ok {
+		t.Fatalf("save no results = %v, %v", ok, err)
+	}
 	if ok, err := s.WaitSandboxDesktopRun(ctx, acting[0], api.SandboxHelpReasonPayment); err != nil || !ok {
 		t.Fatalf("wait for a payment = %v, %v", ok, err)
 	}

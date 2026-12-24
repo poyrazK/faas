@@ -483,6 +483,11 @@ func (s *Store) SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string
 // reports false when the run is no longer acting or waiting at that step.
 func (s *Store) SaveSandboxDesktopRunResults(ctx context.Context, r ActingSandboxDesktopRun, results []SandboxDesktopRunResult,
 	done bool) (bool, error) {
+	if results == nil {
+		// A turn that opens with request_help parks with no result yet; nil
+		// would encode as null, which the column refuses.
+		results = []SandboxDesktopRunResult{}
+	}
 	raw, err := json.Marshal(results)
 	if err != nil {
 		return false, fmt.Errorf("encode sandbox desktop run results: %w", err)
