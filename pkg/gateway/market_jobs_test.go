@@ -81,7 +81,7 @@ func TestMarketStatus(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			gw, _, _ := marketServer(t, RequireAuthnKey{Scopes: marketCallKeyRow.Scopes, OrgID: tc.org}, func(http.ResponseWriter, *http.Request) {})
-			resp, body, err := send(t, marketRequest(t, gw, tc.method, "market.apps.dom", tc.path))
+			resp, body, err := send(t, marketRequest(t, gw, tc.method, "market.apps.dom", tc.path)) //nolint:bodyclose // send reads and closes the body.
 			if err != nil || resp.StatusCode != tc.status {
 				t.Fatalf("got %v %s, %v", resp, body, err)
 			}

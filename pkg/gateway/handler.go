@@ -6425,7 +6425,7 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.serveMarket(w, r) {
+	if h.serveMarket(w, r) { //nolint:contextcheck // a charge is stored even after the buyer disconnects.
 		return
 	}
 	// Outermost: a gRPC caller gets the platform's errors as gRPC statuses;

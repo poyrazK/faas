@@ -155,7 +155,7 @@ var marketCallKeyRow = RequireAuthnKey{ID: "k", Scopes: []string{api.ScopeMarket
 func TestMarketCallServesThePublishersRoute(t *testing.T) {
 	var got *http.Request
 	gw, store, b := marketServer(t, marketCallKeyRow, func(w http.ResponseWriter, r *http.Request) {
-		got = r.Clone(context.Background())
+		got = r.Clone(r.Context())
 		w.Header().Set("Set-Cookie", "session=1")
 		w.Header().Set("Cache-Control", "public, max-age=600")
 		_, _ = w.Write([]byte("short"))

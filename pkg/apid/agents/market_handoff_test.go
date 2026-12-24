@@ -3,6 +3,7 @@ package agents_test
 // ADR-20261224104108 slice 5, against migrated Postgres: a skill sold on the
 // marketplace. The handoff is the paid call.
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 
@@ -142,12 +144,13 @@ func TestMarketHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	balance(marketstore.Balance{Balance: 9 * reviewPrice})
-	refused("ended", "No such handoff", review)
+	refused("after-end", "No such handoff", review)
 }
 
 // A mission's budget counts what its handoffs reserve and pay here.
 func TestMarketHandoffMissionBudget(t *testing.T) {
 	f, org := newCrossAccountFixture(t)
+	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
 	ctx := t.Context()
 	s := marketstore.New(f.pool)
 	if _, err := s.Subscribe(ctx, sellReview(t, f, s), callbackAccount, org, "", 10*reviewPrice); err != nil {

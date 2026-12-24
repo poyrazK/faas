@@ -244,7 +244,8 @@ func (w *marketMCPWriter) checkEvent(event []byte) ([]byte, error) {
 func (w *marketMCPWriter) checkMessage(message []byte) ([]byte, error) {
 	m := w.call.mcp
 	var envelope map[string]json.RawMessage
-	if json.Unmarshal(message, &envelope) != nil || envelope["method"] != nil || !sameJSON(envelope["id"], m.id) {
+	isJSON := json.Unmarshal(message, &envelope) == nil
+	if !isJSON || envelope["method"] != nil || !sameJSON(envelope["id"], m.id) {
 		return message, nil
 	}
 	if !m.paid() {

@@ -54,7 +54,7 @@ func TestMarketMCPChargesForResults(t *testing.T) {
 				_, _ = w.Write([]byte(tc.answer))
 			})
 			store.mcp = true
-			resp, body, err := send(t, mcpRequestTo(t, gw, callSummarize))
+			resp, body, err := send(t, mcpRequestTo(t, gw, callSummarize)) //nolint:bodyclose // send reads and closes the body.
 			if err != nil || resp.StatusCode != tc.status {
 				t.Fatalf("got %v, %v", resp, err)
 			}
@@ -95,7 +95,7 @@ func TestMarketMCPFreeAndRefusedRequests(t *testing.T) {
 				_, _ = w.Write([]byte(tools))
 			})
 			store.mcp = true
-			_, body, err := send(t, mcpRequestTo(t, gw, tc.request))
+			_, body, err := send(t, mcpRequestTo(t, gw, tc.request)) //nolint:bodyclose // send reads and closes the body.
 			if err != nil || !strings.Contains(body, tc.contains) || tc.missing != "" && strings.Contains(body, tc.missing) {
 				t.Fatalf("got %s, %v", body, err)
 			}

@@ -30613,6 +30613,7 @@
   {
     "table": "market_subscriptions",
     "columns": [
+      "allowance_id",
       "buyer_account_id",
       "buyer_org_id",
       "created_at",
