@@ -75,7 +75,7 @@ func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWrite
 	var reserve int64
 	if plan != nil {
 		reserve = plan.reserve.cost
-		if _, priced := aiPriceFor(integration, plan.reserve.estimate.priceModel()); plan.endpoint.billable() && !priced {
+		if !agentRunCallPriced(integration, plan) {
 			h.Metrics.ObserveRejection(metricIntegrationID, ReasonAgentRunUnpriced)
 			writeProblem(w, http.StatusForbidden, "outbound_agent_run_unpriced",
 				"The gateway cannot price this model, so the agent run's spend cap cannot bound it; add a price to the integration", "")
@@ -95,6 +95,15 @@ func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWrite
 		return false
 	}
 	return true
+}
+
+// agentRunCallPriced reports a call whose whole cost the gateway can count,
+// or one that costs nothing.
+func agentRunCallPriced(integration Integration, plan *aiCallPlan) bool {
+	if plan.endpoint.batch {
+		return !plan.batchUnpriced
+	}
+	return !plan.endpoint.billable() || aiModelPriced(integration, plan.reserve.estimate)
 }
 
 // settleAgentRunSpend records a finished call's cost against its run. A

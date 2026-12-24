@@ -1796,14 +1796,14 @@
       "name": "Deploy freezes",
       "category": "delivery",
       "description": "Block deploys during freezes and outside release windows.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#deploy-freezes",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseFreezeRefusesProductionReleasesUntilOverriddenOrLifted",
       "routes": [
         "/dashboard/apps/{}/freeze-status",
@@ -5757,14 +5757,13 @@
       "name": "Release approvals",
       "category": "delivery",
       "description": "Require named approvers before a release proceeds.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#release-approvals",
       "acceptance_test": "pkg/alerts/release_approvals_test.go::TestEvaluator_DeliversReleaseApprovalEvents",
       "routes": [
         "/dashboard/apps/{}/release-approval-policy",
@@ -5803,14 +5802,13 @@
       "name": "Release gates",
       "category": "delivery",
       "description": "Hold a rollout until SLO, error and metric gates pass.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/releases#release-gates",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseGatesRoundTripAndValidate",
       "routes": [
         "/dashboard/apps/{}/release-gates",
@@ -6432,14 +6430,14 @@
       "name": "Scheduled releases",
       "category": "delivery",
       "description": "Schedule a release to start at a chosen time.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#scheduled-releases",
       "acceptance_test": "cmd/gregale/commands_scheduled_releases_test.go::TestScheduledReleaseLines",
       "routes": [
         "/v1/deployments/{}/schedule",

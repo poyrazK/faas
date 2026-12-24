@@ -1138,6 +1138,21 @@ CREATE TABLE sandbox_job_pull_request_runs (
 );
 CREATE INDEX sandbox_job_pull_request_runs_due_idx ON sandbox_job_pull_request_runs (next_at, id) WHERE state <> 'done';
 CREATE INDEX sandbox_job_pull_request_runs_done_idx ON sandbox_job_pull_request_runs (updated_at) WHERE state = 'done';
+-- githubd's delivery of a run's GitHub Check.
+CREATE TABLE sandbox_job_pull_request_checks (
+    run_id uuid PRIMARY KEY REFERENCES sandbox_job_pull_request_runs(id) ON DELETE CASCADE,
+    check_id bigint CHECK (check_id > 0),
+    number integer NOT NULL DEFAULT 1 CHECK (number > 0),
+    completed boolean NOT NULL DEFAULT false,
+    settled boolean NOT NULL DEFAULT false,
+    seen text NOT NULL DEFAULT '',
+    delivered text NOT NULL DEFAULT '',
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    claim uuid,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (NOT completed OR check_id IS NOT NULL)
+);
+CREATE INDEX sandbox_job_pull_request_checks_open_idx ON sandbox_job_pull_request_checks (run_id) WHERE NOT settled;
 
 CREATE TABLE sandbox_job_definition_protections (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -2105,7 +2120,7 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
--- ADR-20261222164500 slice 2 (migration 20261224131912200).
+-- ADR-20261222164500 slice 2 (migration 20261224172811200).
 ALTER TABLE agent_runs ADD COLUMN offer_revision integer;
 ALTER TABLE agent_runs ADD COLUMN customer_started boolean NOT NULL DEFAULT false;
 CREATE TABLE agent_offers (
@@ -2166,7 +2181,7 @@ CREATE TABLE platform_tenant_plan_agents (
  max_concurrent integer,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
--- ADR-20261222164500 slice 4 (migration 20261224131912600).
+-- ADR-20261222164500 slice 4 (migration 20261224172811600).
 CREATE TABLE agent_customer_settings (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -2349,7 +2364,7 @@ CREATE TABLE agent_images (
  PRIMARY KEY (account_id, digest)
 );
 
--- migrations/20261224131912800_agent_page_sessions.sql
+-- migrations/20261224172811800_agent_page_sessions.sql
 CREATE TABLE agent_page_sessions (
  id uuid NOT NULL,
  account_id uuid NOT NULL,

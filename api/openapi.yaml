@@ -45178,6 +45178,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReleaseFreeze' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -45201,6 +45202,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReleaseFreeze' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -45392,6 +45394,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReleaseGate' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -45416,6 +45419,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReleaseGate' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -45523,7 +45527,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SetReleaseApprovalPolicyRequest' }
-            example: {"required_approvals": 2, "after_stage": 1, "timeout_minutes": 1440, "approvers": "admin"}
+            example: {"required_approvals": 2, "after_stage": 1, "timeout_minutes": 1440, "approvers": "admin", "notify_channels": ["releases"]}
       responses:
         '200':
           description: "The saved production approval requirements for this app."
@@ -47711,6 +47715,7 @@ paths:
               schema: { $ref: '#/components/schemas/ScheduledRelease' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -47726,6 +47731,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ScheduledRelease' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -164173,7 +164179,7 @@ components:
     SetReleaseApprovalPolicyRequest:
       description: "Sets an app's approval policy. Omitted fields take the defaults: stage 1, a 24-hour timeout, owner or admin approvers, no self-approval."
       type: object
-      required: [required_approvals]
+      required: [required_approvals, notify_channels]
       properties:
         required_approvals: { type: integer, minimum: 1, maximum: 5 }
         after_stage: { type: integer, minimum: 1, maximum: 10, description: "Default 1." }
@@ -164181,7 +164187,7 @@ components:
         approvers: { type: string, enum: [admin, developer], description: "Default admin." }
         allow_self_approval: { type: boolean, description: "Default false; always true for an app outside an organization." }
         require_passing_sandbox_suite: { type: boolean, description: Opt in to the sandbox suite requirement. Omit to keep the current setting. }
-        notify_channels: { type: array, maxItems: 5, uniqueItems: true, items: { type: string }, description: "Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page." }
+        notify_channels: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, items: { type: string }, description: "Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page." }
     DecideReleaseApprovalRequest:
       description: "One person's decision on a release. A rejection needs a comment."
       type: object

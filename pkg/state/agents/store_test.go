@@ -223,6 +223,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223224611: saved jobs on pull requests.
 		"20261224090133100_sandbox_job_pull_request_triggers.sql",
 		"20261224132350032_sandbox_job_pull_request_runs.sql",
+		"20261224143726254_sandbox_job_pull_request_checks.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -283,8 +284,8 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 	"20261223191826010_agent_missions.sql",
-	"20261224131912200_agent_offers.sql", "20261224131912300_platform_tenant_model_keys.sql", "20261224131912600_agent_customer_starts.sql",
-	"20261224131912800_agent_page_sessions.sql"}
+	"20261224172811200_agent_offers.sql", "20261224172811300_platform_tenant_model_keys.sql", "20261224172811600_agent_customer_starts.sql",
+	"20261224172811800_agent_page_sessions.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

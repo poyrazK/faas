@@ -407,7 +407,12 @@ func (r cliResult) problemCode() string {
 	var p struct {
 		Code string `json:"code"`
 	}
-	if json.Unmarshal(bytes.TrimSpace(r.stderr), &p) != nil {
+	stderr := bytes.TrimSpace(r.stderr)
+	if json.Unmarshal(stderr, &p) == nil {
+		return p.Code
+	}
+	// A deploy prints progress lines before its problem document.
+	if json.Unmarshal(stderr[bytes.LastIndexByte(stderr, '\n')+1:], &p) != nil {
 		return ""
 	}
 	return p.Code
