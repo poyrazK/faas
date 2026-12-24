@@ -23982,6 +23982,9 @@ SELECT r.receipt FROM alert_rollback_actions r JOIN apps a ON a.id=r.app_id
 -- name: ListPendingAlertRollbacks :many
 SELECT receipt FROM alert_rollback_actions WHERE status IN ('pending','blocked') ORDER BY updated_at,fire_id LIMIT sqlc.arg(batch_size);
 
+-- name: ListUnfinishedAlertRollbacks :many
+SELECT receipt FROM alert_rollback_actions WHERE status IN ('failed','blocked') AND updated_at>=sqlc.arg(since)::timestamptz ORDER BY updated_at DESC,fire_id LIMIT sqlc.arg(batch_size);
+
 -- name: SaveAlertRollback :exec
 UPDATE alert_rollback_actions SET status=sqlc.arg(status),receipt=sqlc.arg(receipt),updated_at=clock_timestamp() WHERE fire_id=sqlc.arg(fire_id);
 
