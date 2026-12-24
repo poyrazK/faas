@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/canary"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // rollbackOn5xxTelemetry is the per-deployment request summary the meterd
@@ -37,7 +38,7 @@ func rollbackOn5xxBreached(requests, serverErrors int64) bool {
 // not stop the others.
 func (s *server) rollbackOn5xxSweep(ctx context.Context, now time.Time) error {
 	store, ok := s.store.(state.RollbackOn5xxStore)
-	telemetry, hasTelemetry := s.store.(rollbackOn5xxTelemetry)
+	telemetry, hasTelemetry := optional.As[rollbackOn5xxTelemetry](s.store)
 	if !ok || !hasTelemetry {
 		return nil
 	}

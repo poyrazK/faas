@@ -227,7 +227,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
-		"20261223230047100_sandbox_browser_type_secret.sql", "20261223230047200_sandbox_browser_type_secret_validate.sql"} {
+		"20261224102155100_sandbox_browser_type_secret.sql", "20261224102155200_sandbox_browser_type_secret_validate.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
