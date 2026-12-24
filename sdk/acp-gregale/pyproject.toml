@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acp-gregale"
+version = "0.1.0b1"
+description = "Run Agent Client Protocol (ACP) agents in Gregale sandbox sessions (ADR-20261027090013 §12). Not published until sandbox sessions launch."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["agent-client-protocol>=1.1.0,<2.0.0", "gregale-sandbox-e2b==0.1.0b1"]
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

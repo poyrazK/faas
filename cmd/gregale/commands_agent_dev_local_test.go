@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
@@ -40,14 +41,23 @@ func TestAgentLocalRunCommand(t *testing.T) {
 	}
 	args := r.args("run-1")
 	line := strings.Join(args, " ")
-	for _, want := range []string{`model_providers.gregale.base_url="https://api.openai.com/v1"`, "--entrypoint codex img", "--env OPENAI_API_KEY ",
+	for _, want := range []string{`model_providers.gregale.base_url="https://api.openai.com/v1"`, "--entrypoint sh img -c ", "--env OPENAI_API_KEY ",
 		"--cap-drop ALL", "--memory 1024m", "/tmp/run/work:/work"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("command lacks %q:\n%s", want, line)
 		}
 	}
-	if strings.Contains(line, "sk-secret") || args[len(args)-1] != "Triage it" {
+	if strings.Contains(line, "sk-secret") || args[len(args)-1] != "Triage it\n\n"+agentharness.RepositoryNote {
 		t.Errorf("command %q", args)
+	}
+
+	r = localAgent(t, "{ preset: codex }")
+	r.noFiles = true
+	if err := r.wire("Triage it", lookupIn(map[string]string{"OPENAI_API_KEY": "sk-secret"})); err != nil {
+		t.Fatal(err)
+	}
+	if args := r.args("run-1"); !strings.Contains(strings.Join(args, " "), "--entrypoint codex img") || args[len(args)-1] != "Triage it" {
+		t.Errorf("without files: %q", args)
 	}
 
 	r = localAgent(t, "{ build: agents/triage, run: [node, agent.mjs, \"--task={prompt}\"], models: { openai: OPENAI_BASE_URL } }")

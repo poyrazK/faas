@@ -39,10 +39,11 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		command = preset.Run
 	}
 	presetCommand := isPreset && slices.Equal(command, preset.Run)
+	resumed := false
 	if c := claim.Continue; c != nil && c.Session && presetCommand && len(preset.Continue) > 0 && claim.Prompt != nil {
 		// The harness resumes its own conversation, which already holds the
 		// template: it only needs the new prompt (ADR-20261223080000).
-		command, prompt = preset.Continue, *claim.Prompt
+		command, prompt, resumed = preset.Continue, *claim.Prompt, true
 	}
 	if len(command) == 0 {
 		return Machine{}, agentrunproto.Request{}, errors.New("the agent version has no command")
@@ -67,10 +68,19 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		env[continuedFromEnv] = claim.Continue.FromRunID
 	}
 	command = wireCapabilities(env, command, preset, presetCommand)
+	command = agentharness.WirePermissions(env, command, preset, presetCommand)
 	command = agentharness.WireModels(env, command, preset, presetCommand)
+	var notes []string
+	if presetCommand && mayHaveRepository(claim) {
+		command = agentharness.StartInRepository(command)
+		if !resumed { // a resumed conversation already holds the note
+			notes = append(notes, agentharness.RepositoryNote)
+		}
+	}
+	argPrompt := agentharness.PromptArgument(prompt, notes...)
 	args := make([]string, len(command))
 	for i, arg := range command {
-		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
+		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, argPrompt)
 	}
 	if len(env) == 0 {
 		env = nil
@@ -88,6 +98,12 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// mayHaveRepository reports whether the run's VM can hold /input/repo. A
+// continued run gets it back with the workspace, which only the guest reads.
+func mayHaveRepository(claim agentstore.Claim) bool {
+	return claim.Checkout != nil || claim.Source != nil || claim.Continue != nil
 }
 
 // modelProviders is how each provider's SDK reaches the gateway: the path
