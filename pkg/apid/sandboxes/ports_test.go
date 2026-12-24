@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -247,8 +248,8 @@ func TestCreateExposesPorts(t *testing.T) {
 		t.Fatalf("create = %d", code)
 	}
 	got := f.store.admitted.Ports
-	if len(got) != 2 || got[0] != (agentstore.SandboxPort{Port: 3000, Visibility: api.SandboxPortPrivate}) ||
-		got[1] != (agentstore.SandboxPort{Port: 8080, Visibility: api.SandboxPortPublic}) {
+	if want := []agentstore.SandboxPort{{Port: 3000, Visibility: api.SandboxPortPrivate},
+		{Port: 8080, Visibility: api.SandboxPortPublic}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("admitted ports %+v", got)
 	}
 	var list api.SandboxPortList
