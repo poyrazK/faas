@@ -422,16 +422,17 @@ every restored Run still spent about 1.7 s of CPU importing NumPy and pandas.
    `numpy.random.default_rng` read the kernel pool, which the resume hook
    already reseeds.
 3. Warming is an optimisation. A cold boot does not wait for it to report
-   ready. A guest whose import fails starts a fresh interpreter for the Run,
-   and a guest that never reports `execution-warm` (a base staged by an older
+   ready. A guest whose import fails reports `execution-import-failed` first
+   and starts a fresh interpreter for the Run; vmmd logs it. A guest that never reports `execution-warm` (a base staged by an older
    release) is captured after 30 s without it.
 4. CPU spent before the Run arrived is not reported as the Run's.
 5. A warm interpreter leaves without tearing its libraries down. In a restored
    guest each page of them is read back from the template when first touched,
    and teardown touches all of them: 0.6 s of a 0.8 s Run. It still waits for
-   the program's threads, runs its exit handlers and flushes its output. It
-   does not run `__del__` on objects that are alive at the end, which Python
-   does not promise either. A program that raises or calls `sys.exit` exits as
+   the program's threads, runs its exit handlers, finalizes what the program's
+   own module holds, writes out regular files that anything else still holds
+   and flushes its output. It does not run `__del__` on other objects that are
+   alive at the end, which Python does not promise either. A program that raises or calls `sys.exit` exits as
    usual.
 
 On the AWS test host a small Run restored from a template now takes 0.21 s

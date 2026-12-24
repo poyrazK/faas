@@ -63,7 +63,8 @@ With Ansible, turn it on in two converges:
 
 A data template is captured with NumPy and pandas already imported (ADR-171
 amendment 12). vmmd logs `execution template captured without its profile
-imported` when the guest did not report that within 30 s; Runs still work, but
+imported` when the import failed or did not finish within 30 s (`err` says
+which); Runs still work, but
 each one imports the libraries itself.
 
 No release moves this digest. The nightly CVE monitor scans it as

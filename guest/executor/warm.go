@@ -33,9 +33,14 @@ import (
 // Two costs would remain in a restored guest, where each page of the libraries
 // is read back from the template when first touched: a garbage collection and
 // the interpreter's teardown both visit every imported object. The imports are
-// therefore frozen out of collections, and warmPythonExit does what a finished
-// program is owed (its threads, its exit handlers, its output) and then leaves
-// without the teardown. A program that raises or calls sys.exit exits as usual.
+// therefore frozen out of collections, and warmPythonExit tears down only what
+// the Run made. In order: its threads and exit handlers; its module, whose
+// objects are finalized as the interpreter would (an open file is written out,
+// a ZipFile gets its directory); regular files something else still holds, such
+// as an imported helper module; and the standard streams, the original ones
+// too when the program replaced them. Pipes in that third step are left alone:
+// a daemon thread may hold their lock for good. A program that raises or calls
+// sys.exit exits as usual.
 const (
 	warmPythonPrelude = warmPythonQuiet + warmPythonImports + warmPythonReceive
 
@@ -55,7 +60,8 @@ import numpy, pandas
 del _package, _expected
 `
 	warmPythonReceive = `
-import atexit as _atexit, gc as _gc, threading as _threading
+import atexit as _atexit, gc as _gc, stat as _stat, threading as _threading, _io
+_std = (sys.stdout, sys.stderr, sys.stdout.buffer, sys.stderr.buffer)
 _gc.collect()
 _gc.freeze()
 sys.stdout.flush()
@@ -84,8 +90,21 @@ del _chunks, _chunk, _run, _null, _out, _err
 	warmPythonExit = `
 _threading._shutdown()
 _atexit._run_exitfuncs()
+del spec, module, handler, value, _kind
+_gc.collect()
+for _file in _gc.get_objects():
+    if issubclass(type(_file), _io._IOBase):
+        try:
+            if _stat.S_ISREG(os.fstat(_file.fileno()).st_mode): _file.flush()
+        except Exception: pass
 for _stream in (sys.stdout, sys.stderr):
-    if _stream is not None and not _stream.closed: _stream.flush()
+    if _stream is not None and not getattr(_stream, "closed", False): _stream.flush()
+for _stream in _std:
+    try: _stream.flush()
+    except Exception: pass
+if "ctypes" in sys.modules:
+    try: sys.modules["ctypes"].CDLL(None).fflush(None)
+    except Exception: pass
 _leave(0)
 `
 )
@@ -131,23 +150,27 @@ func (w *lateWriter) Write(p []byte) (int, error) {
 }
 
 // Warm starts the profile's interpreter ahead of the Run and returns a channel
-// that closes when its imports have finished or failed, or nil when the
-// profile has nothing to import. It must be called before the guest accepts a
+// that reports once whether its imports succeeded, or nil when the profile has
+// nothing to import. It must be called before the guest accepts a
 // Run. A failure only costs the head start: the Run then starts its own
 // interpreter, which reports the same problem to its caller.
-func (e *Executor) Warm() <-chan struct{} {
+func (e *Executor) Warm() <-chan bool {
 	if e == nil || e.build == nil || e.profile.Normalized() != api.ExecutionProfilePythonDataV1 {
 		return nil
 	}
+	imported := make(chan bool, 1)
 	w, err := e.startWarm()
 	if err != nil {
 		slog.Warn("execution interpreter not started ahead of its run", "profile", e.profile, "err", err)
-		done := make(chan struct{})
-		close(done)
-		return done
+		imported <- false
+		return imported
 	}
 	e.warm = w
-	return w.settled
+	go func() {
+		<-w.settled
+		imported <- w.ready
+	}()
+	return imported
 }
 
 func (e *Executor) startWarm() (*warmInterpreter, error) {

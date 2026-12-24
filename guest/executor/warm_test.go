@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/executionproto"
 )
 
 // fakeWarmImports replaces the profile check and imports, so the hand-over is
@@ -150,6 +152,114 @@ def main(input, context):
 	}
 }
 
+// What a program leaves open, or does to its standard streams, ends the same
+// way in a warm interpreter as in one of the Run's own.
+func TestWarmInterpreterExitMatchesAnOrdinaryOne(t *testing.T) {
+	const path = `os.path.join(context["output_dir"], "out")`
+	for name, tc := range map[string]struct{ source, artifact, stdout string }{
+		"file held by the module": {source: `import os
+def main(input, context):
+    global f
+    f = open(` + path + `, "w")
+    f.write("data")
+`, artifact: "data"},
+		"file in a cycle": {source: `import os
+class Holder: pass
+def main(input, context):
+    h = Holder()
+    h.me, h.f = h, open(` + path + `, "wb")
+    h.f.write(b"data")
+`, artifact: "data"},
+		"file held by the returned value's class": {source: `import os
+def main(input, context):
+    class Result(dict): f = open(` + path + `, "w")
+    Result.f.write("data")
+    return Result()
+`, artifact: "data"},
+		"file held by an imported module": {source: `import json, os
+def main(input, context):
+    json.kept = open(` + path + `, "w")
+    json.kept.write("data")
+`, artifact: "data"},
+		"finalizer that uses a global": {source: `import os
+class Late:
+    def __del__(self):
+        with open(target, "w") as f: f.write("data")
+def main(input, context):
+    global late, target
+    late, target = Late(), ` + path + `
+`, artifact: "data"},
+		"daemon thread stuck on a pipe": {source: `import os, threading, time
+def main(input, context):
+    _, w = os.pipe()
+    pipe = open(w, "wb")
+    threading.Thread(target=lambda: pipe.write(b"x" * 1000000), daemon=True).start()
+    time.sleep(0.3)
+    with open(` + path + `, "w") as f: f.write("data")
+`, artifact: "data"},
+		"stdout wrapped without closed": {source: `import sys
+class Tee:
+    def __init__(self, to): self.to = to
+    def write(self, s): return self.to.write(s)
+    def flush(self): self.to.flush()
+def main(input, context):
+    sys.stdout = Tee(sys.stdout)
+    print("shown")
+`, stdout: "shown\n"},
+		"stdout redirected after a print": {source: `import io, sys
+def main(input, context):
+    print("shown")
+    sys.stdout = io.StringIO()
+    print("hidden")
+`, stdout: "shown\n"},
+		"stdout detached": {source: `import sys
+def main(input, context):
+    out = sys.stdout.detach()
+    sys.stdout = None
+    out.write(b"shown")
+`, stdout: "shown"},
+		"stdout written by C": {source: `import ctypes
+def main(input, context): ctypes.CDLL(None).printf(b"shown")
+`, stdout: "shown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, warm := range []bool{false, true} {
+				e := warmTestExecutor(t, fakeWarmImports)
+				if warm && !<-e.Warm() {
+					t.Fatal("the interpreter did not become ready")
+				}
+				req := dataProfileRequest()
+				req.TimeoutMS = 10_000
+				req.Source = tc.source
+				if tc.artifact != "" {
+					req.OutputFiles = []string{"out"}
+				}
+				server, conn := net.Pipe()
+				served := make(chan error, 1)
+				go func() { served <- executionproto.Serve(t.Context(), server, e.Handle) }()
+				client, err := executionproto.NewClient(conn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := client.Execute(t.Context(), req)
+				if err == nil {
+					err = <-served
+				}
+				_ = conn.Close()
+				if err != nil || result.Status != api.ExecutionStatusSucceeded {
+					t.Fatalf("warm = %t: result = %+v, %v", warm, result, err)
+				}
+				if string(result.Stdout) != tc.stdout {
+					t.Fatalf("warm = %t: stdout = %q, want %q", warm, string(result.Stdout), tc.stdout)
+				}
+				if tc.artifact != "" && (len(result.Artifacts) != 1 || string(result.Artifacts[0].Content) != tc.artifact) {
+					t.Fatalf("warm = %t: artifacts = %+v, want %q", warm, result.Artifacts, tc.artifact)
+				}
+			}
+		})
+	}
+}
+
 // A program that raises still fails after a warm start.
 func TestWarmInterpreterReportsAFailedProgram(t *testing.T) {
 	e := warmTestExecutor(t, fakeWarmImports)
@@ -166,7 +276,9 @@ func TestWarmInterpreterReportsAFailedProgram(t *testing.T) {
 // A Run that finds the imports failed starts its own interpreter.
 func TestFailedWarmInterpreterFallsBack(t *testing.T) {
 	e := warmTestExecutor(t, "raise SystemExit(3)\n")
-	<-e.Warm()
+	if <-e.Warm() {
+		t.Fatal("a failed import was reported as done")
+	}
 	req := dataProfileRequest()
 	req.TimeoutMS = 20_000
 	req.Source = "def main(input, context): return 'ran'"

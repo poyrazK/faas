@@ -122,10 +122,13 @@ func runExecutionGuest(log *slog.Logger) error {
 	guestStage("execution-ready")
 	// ADR-171 amendment 12: a data guest imports NumPy and pandas now rather
 	// than inside its Run. A Run that arrives first waits for the import; a
-	// template capture waits for this stage.
-	if settled := runExecutor.Warm(); settled != nil {
+	// template capture waits for the last stage, which also follows a failed
+	// import, so the failure is reported before it.
+	if imported := runExecutor.Warm(); imported != nil {
 		go func() {
-			<-settled
+			if !<-imported {
+				guestStage("execution-import-failed")
+			}
 			guestStage("execution-warm")
 		}()
 	}
