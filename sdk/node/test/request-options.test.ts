@@ -270,7 +270,7 @@ test('binary bodies, no-argument services, defaulted parameters and public/previ
     client.apps.getApp({ slug: 'typed', timeoutMs: 100 });
     void client.flags.getProjectFlags;
     // @ts-expect-error preview namespaces remain outside the default factory
-    client.queues;
+    client.upstreams;
     createPreviewClient('https://preview.test').runs.getExecution({ id: 'run' }, options);
   }
 });

@@ -187,10 +187,11 @@ export class QueuesService {
     });
   }
   /**
-   * Enqueue a row on the per-app FIFO queue.
-   * Cap-checked against the plan's MaxQueueDepth (Hobby 5, Pro 25,
-   * Scale 100). The drain re-checks at dispatch tick. API keys require
-   * `queues:send`, `deploy:write`, or `admin`.
+   * Send a message to one of the app's queues.
+   * Refused with 429 when the app's pending messages are at the plan's
+   * limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+   * pending bytes are. API keys require `queues:send`, `deploy:write`,
+   * or `admin`.
    *
    * @returns QueueSendResponse The enqueued row.
    * @throws ApiError

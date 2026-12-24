@@ -9,10 +9,10 @@ import * as previewEntry from '../src/preview.js';
 test('the default entry leaves preview services and helpers out', () => {
   const pub = publicEntry as Record<string, unknown>;
   const preview = previewEntry as Record<string, unknown>;
-  for (const name of ['AppsService', 'CronsService', 'QueuesService', 'FaaSClient', 'verifyWebhook', 'ErrNotFound']) {
+  for (const name of ['AppsService', 'CronsService', 'QueuesService', 'RealtimeService', 'StorageService', 'McpService', 'FaaSClient', 'verifyWebhook', 'ErrNotFound']) {
     assert.ok(pub[name], `${name} must stay in the default entry`);
   }
-  for (const name of ['RealtimeService', 'StorageService', 'McpService', 'createRealtimeClient', 'createLiveJob', 'createLiveJobBridge', 'realtimeLiveJobSource', 'defineJobPipeline', 'createJobPipelineClient', 'jobPipelineLiveSnapshot', 'GregaleOperations', 'insertCommitEvent']) {
+  for (const name of ['createRealtimeClient', 'createLiveJob', 'createLiveJobBridge', 'realtimeLiveJobSource', 'defineJobPipeline', 'createJobPipelineClient', 'jobPipelineLiveSnapshot', 'GregaleOperations', 'insertCommitEvent']) {
     assert.equal(pub[name], undefined, `${name} is a preview export`);
     assert.ok(preview[name], `${name} must be in the preview entry`);
   }

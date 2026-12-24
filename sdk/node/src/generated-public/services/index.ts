@@ -38,6 +38,7 @@ export { OutboundService } from './OutboundService.js';
 export { PlatformTenantsService } from './PlatformTenantsService.js';
 export { PreviewsService } from './PreviewsService.js';
 export { ProjectsService } from './ProjectsService.js';
+export { QueuesService } from './QueuesService.js';
 export { RealtimeService } from './RealtimeService.js';
 export { RegistryService } from './RegistryService.js';
 export { RunsService } from './RunsService.js';
