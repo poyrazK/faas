@@ -82,3 +82,7 @@ channels:
 ## Amendment (2026-12-24): a realtime trigger may leave out its app
 
 A `kind: realtime` trigger with no `app` belongs to the app being deployed, as a declared endpoint with no `app` already does. The agent starters and guides were written that way, but manifest validation refused them with `app is required`, so `gregale deploy --template agent-stateless-node` failed. A manifest with several `functions:` must still name the function, and every other trigger kind still needs `app`.
+
+A source deployment (GitHub or source ref) still creates no endpoints or consumer groups. It now binds a realtime trigger to the declared endpoint's group once `gregale deploy` has created them, and refuses the deployment with that instruction when the endpoint is missing. It used to store a trigger with no consumer group, which delivered nothing.
+
+A project deploy applies no triggers from a manifest, so it refuses a realtime trigger that names no app instead of dropping it.

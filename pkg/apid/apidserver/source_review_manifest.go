@@ -13,7 +13,7 @@ func loadReviewedSourceManifest(path string, app state.App, plan api.Plan, revie
 	if reviewed {
 		return nil, nil
 	}
-	return loadGitSourceManifest(path, app, plan, allowed)
+	return loadSourceRefManifest(path, app, plan, allowed)
 }
 
 // Retain declarations from the exact serving baseline, rather than installing
