@@ -208,7 +208,18 @@ func newIssueMetalRig(t *testing.T, baseEnv string) *issueMetalRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeImageReadinessFixtureFile(t, base, "/sbin/init", string(body), "0100755", true)
+	// debugfs corrupts the directory when it removes a file through a link,
+	// and /sbin is one on a merged-usr base.
+	target := "/sbin/init"
+	if out, err := exec.Command("debugfs", "-R", "stat /sbin", base).CombinedOutput(); err != nil {
+		t.Fatalf("inspect %s: %v\n%s", base, err, out)
+	} else if strings.Contains(string(out), "Type: symlink") {
+		target = "/usr/bin/init"
+	}
+	writeImageReadinessFixtureFile(t, base, target, string(body), "0100755", true)
+	if err := os.MkdirAll(filepath.Join(dir, "storage", "snap"), 0o2770); err != nil {
+		t.Fatal(err)
+	}
 	store, err := storage.NewLocalStorageBackend(filepath.Join(dir, "storage"))
 	if err != nil {
 		t.Fatal(err)
