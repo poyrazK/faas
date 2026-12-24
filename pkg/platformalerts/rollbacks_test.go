@@ -76,6 +76,10 @@ func TestWorker_FailedRollbackEmailsOnce(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("ClaimAlertFire = %v %v", won, err)
 	}
+	receipt, err := store.ReadAlertRollback(ctx, fire)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mail := &rollbackMailer{}
 	w := &Worker{Store: store, Mail: mail}
 	for range 2 {
@@ -89,7 +93,7 @@ func TestWorker_FailedRollbackEmailsOnce(t *testing.T) {
 	if len(mail.bodies) != 1 {
 		t.Fatalf("emails = %q, want one", mail.bodies)
 	}
-	for _, want := range []string{"The release is still live", "no longer available to roll back to", canary.ID, "gregale alert actions --app shop --fire " + fire, "gregale rollback shop"} {
+	for _, want := range []string{"The release is still live", "no longer available to roll back to", canary.ID, "gregale alert actions --app shop --fire " + receipt.ID, "gregale rollback shop"} {
 		if !strings.Contains(mail.bodies[0], want) {
 			t.Errorf("email lacks %q:\n%s", want, mail.bodies[0])
 		}
