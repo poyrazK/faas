@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -35,3 +36,8 @@ var ToolCallOverdue = toolCallOverdue
 
 // AppendRunOutput exposes appendRunOutput to sandboxes_test.
 var AppendRunOutput = appendRunOutput
+
+// ToolRunDelay exposes toolRunDelay to sandboxes_test.
+func (h *Handler) ToolRunDelay(run *agentstore.SandboxToolRun, slow time.Duration) time.Duration {
+	return h.toolRunDelay(run, slow)
+}

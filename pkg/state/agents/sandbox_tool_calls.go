@@ -240,7 +240,7 @@ func (s *Store) SaveSandboxToolCall(ctx context.Context, c SandboxToolCall, dela
 	}
 	params := sqlc.SaveSandboxToolCallParams{NewState: c.State, NewProgress: progress,
 		Output: nullJSON(c.Output), Files: nullJSON(c.Files), ExitCode: exit, StderrTail: c.StderrTail, ErrorCode: c.ErrorCode, ErrorMessage: toolErrorMessage(c.ErrorMessage),
-		DelaySeconds: int32(delay / time.Second), Release: release, CallID: c.ID, Token: c.Lease} //nolint:gosec // G115: seconds.
+		DelaySeconds: delay.Seconds(), Release: release, CallID: c.ID, Token: c.Lease}
 	if c.State != api.SandboxToolCallSucceeded {
 		return s.saveSandboxToolCall(ctx, s.pool, params)
 	}
