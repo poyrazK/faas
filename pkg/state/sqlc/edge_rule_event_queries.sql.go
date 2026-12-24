@@ -146,3 +146,87 @@ func (q *Queries) ListEdgeRuleEvents(ctx context.Context, db DBTX, arg ListEdgeR
 	}
 	return items, nil
 }
+
+const listEdgeRuleEventsForRules = `-- name: ListEdgeRuleEventsForRules :many
+SELECT id, rule_id::text AS rule_id, app_id::text AS app_id, occurred_at, outcome, request_id, method, host, path,
+       coalesce(host(client_ip), '')::text AS client_ip, country, user_agent, waf_rule_ids, waf_categories, waf_score,
+       waf_match_locations
+FROM edge_rule_events
+WHERE rule_id = ANY($1::text[]::uuid[])
+  AND occurred_at >= $2::timestamptz
+  AND ($3::text IS NULL OR outcome = $3::text)
+ORDER BY occurred_at DESC, id DESC
+LIMIT $4::int
+`
+
+type ListEdgeRuleEventsForRulesParams struct {
+	RuleIds  []string
+	Since    pgtype.Timestamptz
+	Outcome  pgtype.Text
+	RowLimit int32
+}
+
+type ListEdgeRuleEventsForRulesRow struct {
+	ID                int64
+	RuleID            string
+	AppID             string
+	OccurredAt        pgtype.Timestamptz
+	Outcome           string
+	RequestID         string
+	Method            string
+	Host              string
+	Path              string
+	ClientIp          string
+	Country           string
+	UserAgent         string
+	WafRuleIds        []int32
+	WafCategories     []string
+	WafScore          int32
+	WafMatchLocations []string
+}
+
+// The rules' newest events whichever app served the request: a rule with a
+// host pattern also applies to the account's other apps, and a preview
+// applies its production app's rules (ADR-20261020105000 amendment 4). Reads
+// edge_rule_events_rule_time_idx.
+func (q *Queries) ListEdgeRuleEventsForRules(ctx context.Context, db DBTX, arg ListEdgeRuleEventsForRulesParams) ([]ListEdgeRuleEventsForRulesRow, error) {
+	rows, err := db.Query(ctx, listEdgeRuleEventsForRules,
+		arg.RuleIds,
+		arg.Since,
+		arg.Outcome,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEdgeRuleEventsForRulesRow{}
+	for rows.Next() {
+		var i ListEdgeRuleEventsForRulesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuleID,
+			&i.AppID,
+			&i.OccurredAt,
+			&i.Outcome,
+			&i.RequestID,
+			&i.Method,
+			&i.Host,
+			&i.Path,
+			&i.ClientIp,
+			&i.Country,
+			&i.UserAgent,
+			&i.WafRuleIds,
+			&i.WafCategories,
+			&i.WafScore,
+			&i.WafMatchLocations,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

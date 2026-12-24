@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { type Connection } from './connection.js';
 import { NotFoundError, SyncConflictError } from './errors.js';
 import {
+  type BulkDelete,
   type Conflict,
   type ConflictPolicy,
   type Direction,
@@ -20,6 +21,7 @@ import {
   applyPull,
   basePath,
   compareBytes,
+  bulkDeletes,
   conflictCopy,
   loadBase,
   newIndex,
@@ -49,6 +51,11 @@ export type SyncOpts = {
   direction?: Direction;
   /** A path changed on both sides: fail (default: nothing changes), local, remote or keep-both. */
   onConflict?: ConflictPolicy;
+  /**
+   * Make deletes a sync otherwise stops at: more than 50 files on one side,
+   * or over a quarter of the synced files.
+   */
+  allowDeletes?: boolean;
   /** Report what would change without changing anything. */
   dryRun?: boolean;
   /** Where the record of the last sync is kept; the CLI's directory by default. */
@@ -66,7 +73,7 @@ export type SyncResult = {
   direction: Direction;
   dryRun: boolean;
   /**
-   * False when conflicts stopped the sync. Nothing changed, except that a
+   * False when conflicts or held deletes stopped the sync. Nothing changed, except that a
    * conflict met by the push comes after the pull: `pulled` counts what it
    * changed locally, and those changes are kept.
    */
@@ -79,6 +86,8 @@ export type SyncResult = {
   conflicts: Conflict[];
   leftLocal: string[];
   leftRemote: string[];
+  /** Deletes over the limit: without allowDeletes they stop the sync before it changes anything. */
+  heldDeletes: BulkDelete[];
 };
 
 type ManifestLine = Partial<Entry> & { end?: { entries: number; bytes: number } };
@@ -144,8 +153,9 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     conflicts: plan.conflicts,
     leftLocal: plan.leftLocal,
     leftRemote: plan.leftRemote,
+    heldDeletes: opts.allowDeletes ? [] : bulkDeletes(plan, base),
   };
-  if (plan.conflicts.length > 0 || opts.dryRun) return result;
+  if (plan.conflicts.length > 0 || result.heldDeletes.length > 0 || opts.dryRun) return result;
 
   if (plan.pull.length > 0 || plan.keepBoth.length > 0) {
     const puts = plan.pull.filter((op) => op.kind === 'put');

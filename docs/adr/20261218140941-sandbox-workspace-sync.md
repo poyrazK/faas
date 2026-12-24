@@ -204,6 +204,23 @@ is no longer the one the last sync left, the sandbox has commits of its own:
 its history is kept, the files still sync, and the report says so. The base
 file records that HEAD (`git_head`). `.git` itself is never synced.
 
+### Bulk deletes (amendment 1, owner 2026-12-23)
+
+An emptied, unmounted or `rm -rf`ed directory looks like a request to delete
+the other side's files. A sync therefore stops before changing anything when
+one side would lose more than 50 files, or at least 10 that are over 25% of
+the files both sides last agreed on (`wsync.BulkDeletes`). A delete whose
+contents the same sync writes elsewhere on that side is a move and does not
+count. `--allow-deletes` (MCP `allow_deletes`, SDK `allowDeletes` /
+`allow_deletes` / `AllowDeletes`) makes the deletes. The CLI's JSON error is
+`sandbox_sync_bulk_delete`; a dry run and the SDKs report `held_deletes`.
+
+`--watch` does not stop: it holds that side's deletes, with any put that
+needs one of them gone first, and syncs the rest. The base keeps the held
+paths, so every later sync plans them again, and a one-time sync with
+`--allow-deletes` makes them. What local commits delete from a sandbox that
+fetched origin in the same sync is not held: it lost nothing of its own.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

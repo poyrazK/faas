@@ -76,6 +76,7 @@ test('every plan and next base matches pkg/wsync', () => {
     };
     assert.deepEqual(got, p.plan, `plan ${i} (${p.direction}/${p.policy})`);
     assert.deepEqual(entriesOf(w.nextBase(plan, base, local, remote)).map(clean), p.next_base.map(clean), `next base ${i}`);
+    assert.deepEqual(w.bulkDeletes(plan, base), p.bulk_deletes ?? [], `bulk deletes ${i}`);
   }
 });
 
@@ -285,6 +286,27 @@ test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it'
     assert.equal(saved.sandbox_id, ID);
     assert.equal(saved.remote, '.');
     assert.equal(files[0], path.basename(w.basePath(state, ID, local, '.')));
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync stops before deleting many files unless allowed', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    for (let i = 0; i < 20; i++) await put(local, `src/f${i}`, String(i));
+    const sb = await Sandbox.connect(ID, fakeSandbox(remote).opts);
+    assert.equal((await sb.sync(local, { stateDir: state })).applied, true);
+    await fsp.rm(path.join(remote, 'src'), { recursive: true });
+    let r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, false);
+    assert.deepEqual([r.heldDeletes.length, r.heldDeletes[0]!.side, r.heldDeletes[0]!.lost], [1, 'pull', 20]);
+    assert.equal(await read(local, 'src/f0'), '0');
+    r = await sb.sync(local, { stateDir: state, allowDeletes: true });
+    assert.deepEqual([r.applied, r.pulled.deleted, r.heldDeletes], [true, 20, []]);
+    await assert.rejects(read(local, 'src/f0'));
   } finally {
     for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
   }
