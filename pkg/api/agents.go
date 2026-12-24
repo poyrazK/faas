@@ -247,6 +247,15 @@ const (
 	AgentCapabilityMCPURLEnv = "GREGALE_CAPABILITY_MCP_URL"
 )
 
+// What a run knows about its own limits (ADR-20261027090010 amendment 2): how
+// long it may take, the Unix time it is stopped at, and what its model calls
+// may cost.
+const (
+	AgentRunTimeoutEnv  = "GREGALE_RUN_TIMEOUT_SEC"
+	AgentRunDeadlineEnv = "GREGALE_RUN_DEADLINE"
+	AgentRunBudgetEnv   = "GREGALE_RUN_BUDGET_USD"
+)
+
 // AgentCapabilityBrowse is the capability gateway's gregale_browse tool
 // (ADR-20261027090016 amendment 4): the agent tool catalog's browse, which
 // apid admits as a browser sandbox task for the run.
@@ -600,6 +609,9 @@ type AgentOutputFile struct {
 
 // AgentRunOutputs is a finished run's stored outputs.
 type AgentRunOutputs struct {
+	// Partial marks what a run that did not succeed left behind: it may be
+	// incomplete, and it is never delivered.
+	Partial      bool               `json:"partial,omitempty"`
 	Result       json.RawMessage    `json:"result,omitempty"`
 	Files        []AgentOutputFile  `json:"files"`
 	LogTail      string             `json:"log_tail"`

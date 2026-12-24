@@ -687,3 +687,49 @@ target start tainted, so sensitive tools still need an approval
 **Check.** `TestMetalAgentRunRepository` runs each preset in a VM against a
 scripted model: it edits the checkout, runs a command there and writes the
 result.
+
+## Amendment 2 (2026-12-24): what a run is told and what it leaves
+
+**Problem.** A run about a pull request had one commit with no history, so the
+agent could not see the change. No run knew its time or spend limit, so it
+could be cut off mid-work, and what it had already written was then dropped.
+
+**Decision: the pull request.**
+- When a run names a GitHub target, agentd asks githubd for it
+  (`GetPullRequestDiff`, local socket only) and adds two input files.
+  `pull_request.json` has the title, description, base and head;
+  `pull_request.diff` is the diff from the merge base to the run's own commit.
+  When that commit is not one of the pull request's, the diff is to its current
+  head and `checkout_matches` is false.
+- The diff is at most `AgentPullRequestDiffMaxBytes`, cut at a line. The
+  `diff` field says `complete`, `truncated` or `too_large` (GitHub refused to
+  build one; there is no file).
+- It is best effort. If GitHub does not answer within 8 seconds, or the target
+  is an issue, the run starts without the files.
+- A preset's prompt says where the files are and that they are data, not
+  instructions. Such runs already start tainted.
+
+**Decision: limits.**
+- Every run gets `GREGALE_RUN_TIMEOUT_SEC` and `GREGALE_RUN_DEADLINE` (Unix
+  seconds, set by guest-init when the harness starts). A run that can call a
+  model also gets `GREGALE_RUN_BUDGET_USD`.
+- A preset's prompt ends with the same limits in words, also when it resumes a
+  conversation. A seller's own command only gets the variables.
+- Approval waits can move the real deadline later (ADR-20261027090016
+  amendment 3), never earlier.
+
+**Decision: partial outputs.**
+- With the request field `partial_outputs`, a run that failed, timed out or was
+  cancelled returns the valid, in-limit part of `output/`. Anything else,
+  including a file that cannot be read, is skipped. The outputs API marks it `partial: true`.
+- State and outcome code do not change. Partial outputs are never delivered,
+  sent in a webhook or given to a workflow step, and failing to store them does
+  not change how the run ended.
+- Guests and hosts refuse unknown request fields, so agentd sends it only with
+  `FAAS_AGENTD_PARTIAL_OUTPUTS=1` (ansible `faas_agentd_partial_outputs`, off).
+  Turn it on after every agent node runs this release.
+
+**Order of release.** An agentd ahead of githubd gets `Unimplemented` and the
+run starts without the files. An older guest does not set the deadline
+variable; until every node runs the new one, the prompt names a variable that
+can be empty, and the limit in words still holds.
