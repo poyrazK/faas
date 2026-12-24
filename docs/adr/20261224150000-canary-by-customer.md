@@ -35,7 +35,7 @@ hostnames, tenant JWTs) and already caches their plan and cohorts for flags.
    the serving release** during the customer stage. Afterwards they follow the
    percentages.
 4. **When the customer stage ends.** The set time has passed (default 1 hour,
-   5 minutes to 7 days) **and** the audience has sent at least 20 real
+   5 minutes to 24 hours) **and** the audience has sent at least 20 real
    requests. Synthetic probes never count. Without enough requests the release
    waits 24 hours past the set time and is then aborted. A regression, a
    failed release gate, an OOM kill or a crash loop aborts at any time.
@@ -64,6 +64,12 @@ hostnames, tenant JWTs) and already caches their plan and cohorts for flags.
   meterd cannot skip them.
 - **Deadline.** The stuck-rollout guard aborts any stage after 30 minutes. For
   a customer stage it waits for the set time plus 24 hours.
+- **Evidence on Free.** Free request telemetry is normally deleted within the
+  hour, which would erase a customer stage's requests before it has 20. Rows
+  of a canary's current stage are kept until the stage ends.
+- **Emergency recovery.** Automatic aborts for an expired worker lease or a
+  crash loop looked for a candidate above 0% traffic; they now also cover a
+  release in its customer stage.
 - **Approvals** count the customer stage as stage 1.
 
 ## Limits
