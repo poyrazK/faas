@@ -4466,7 +4466,9 @@ func allocatedBytesOrLogical(path string, logical int64) int64 {
 // prepareLocalSnapshotPath gives the unprivileged imaged GC group ownership
 // and write permission on directories created by root-owned vmmd. The snapshot
 // root's group is the deployment-defined shared group (faas in production), so
-// this avoids hard-coding a host GID and remains hermetic in tests.
+// this avoids hard-coding a host GID and remains hermetic in tests. Every
+// directory is chowned here, so none needs setgid, which vmmd's unit refuses
+// (RestrictSUIDSGID).
 func prepareLocalSnapshotPath(storageKey, localPath string) error {
 	parts := strings.Split(storageKey, "/")
 	if len(parts) < 3 || parts[0] != "snap" {
@@ -4487,13 +4489,13 @@ func prepareLocalSnapshotPath(storageKey, localPath string) error {
 	dir := root
 	for _, part := range parts[1 : len(parts)-1] {
 		dir = filepath.Join(dir, part)
-		if err := os.Mkdir(dir, 0o2770); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := os.Mkdir(dir, 0o770); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		if err := os.Chown(dir, -1, int(stat.Gid)); err != nil {
 			return err
 		}
-		if err := os.Chmod(dir, 0o2770); err != nil {
+		if err := os.Chmod(dir, 0o770); err != nil {
 			return err
 		}
 	}

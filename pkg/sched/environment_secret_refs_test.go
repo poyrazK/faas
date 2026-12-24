@@ -120,6 +120,44 @@ func TestEnvironmentSecretReferencesWakeAndMigrationCarryMappingProof(t *testing
 	}
 }
 
+// What a wake records must be what the freshness check expects. A build-only
+// secret is never delivered, also when an environment reference names it or
+// puts it in place of an ordinary secret (ADR-20261209114649).
+func TestBuildOnlySecretWakeReceiptIsFresh(t *testing.T) {
+	for name, key := range map[string]string{"no reference": "", "reference under a new key": "REGISTRY_TOKEN", "reference under an ordinary secret's key": "LEGACY"} {
+		t.Run(name, func(t *testing.T) {
+			store, account, app, dep := scopedSecretRuntimeFixture(t)
+			if err := store.UpsertAppSecretWithClassInScope(t.Context(), account.ID, app.ID, "production", "NPM_TOKEN", "age1key", "aa", state.SecretClassBuild, []byte("sealed")); err != nil {
+				t.Fatal(err)
+			}
+			if key != "" {
+				if err := store.PutAppEnvironmentSecretReference(t.Context(), account.ID, app.ID, "production", key, "secret:NPM_TOKEN"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			engine := &Engine{store: store, log: testLog()}
+			for _, grants := range []map[string]string{nil, {"DATABASE_URL": "secret:DATABASE_B"}} {
+				loaded, err := engine.loadSealedEnvDeliveryFor(t.Context(), account.ID, app.ID, dep.Scope, grants)
+				if err != nil {
+					t.Fatal(err)
+				}
+				versions := map[string]int64{}
+				for _, candidate := range loaded.Candidates {
+					versions[candidate.Scope+"/"+candidate.Key] = candidate.Version
+				}
+				if _, delivered := versions["production/NPM_TOKEN"]; delivered {
+					t.Fatal("wake delivered a build-only secret")
+				}
+				inputs := state.RuntimeConfigInputs{Scope: dep.Scope, Boundary: time.Now().Add(time.Minute), Variables: map[string]string{},
+					SecretVersions: versions, SecretRefs: loaded.References, AllSecrets: loaded.AllSecrets}
+				if fresh, err := store.RuntimeConfigInputsFresh(t.Context(), app.ID, inputs); err != nil || !fresh {
+					t.Fatalf("all secrets %v: fresh = %v, %v for %+v", loaded.AllSecrets, fresh, err, loaded.References)
+				}
+			}
+		})
+	}
+}
+
 func TestEnvironmentSecretReferencesPrimeCapturesMappingProof(t *testing.T) {
 	store, _, app, dep := scopedSecretRuntimeFixture(t)
 	vmm := &fakeVMM{}
