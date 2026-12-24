@@ -234,7 +234,7 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 		"-c", `model_providers.gregale.env_key="OPENAI_API_KEY"`,
 		"-c", `model_providers.gregale.wire_api="responses"`,
 		"-c", "model_providers.gregale.supports_websockets=false",
-		"-c", `sandbox_workspace_write.writable_roots=["/input/repo","/work"]`}, "exec", "--skip-git-repo-check", "-s", "workspace-write", "go")
+		"-c", `sandbox_workspace_write.writable_roots=["/input/repo","/work"]`}, "exec", "--skip-git-repo-check", "-s", "workspace-write", "go"+limitsPaid)
 	if !slices.Equal(req.Command, want) || req.Env["OPENAI_API_KEY"] != relayPlaceholderKey {
 		t.Errorf("command %q env %v", req.Command, req.Env)
 	}
@@ -242,13 +242,13 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 	tools := claim
 	tools.CapabilityPolicy = &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow}}}
 	if _, req, err := prepare(tools); err != nil || !strings.Contains(strings.Join(req.Command, " "), `model_provider="gregale"`) ||
-		!strings.Contains(strings.Join(req.Command, " "), "mcp_servers.gregale.url=") || req.Command[len(req.Command)-1] != "go" {
+		!strings.Contains(strings.Join(req.Command, " "), "mcp_servers.gregale.url=") || req.Command[len(req.Command)-1] != "go"+limitsPaid {
 		t.Errorf("codex with tools: %q %v", req.Command, err)
 	}
 	none := claim
 	none.Integrations = nil
 	if _, req, err := prepare(none); err != nil || !slices.Equal(req.Command, []string{"codex", "-c", `sandbox_workspace_write.writable_roots=["/input/repo","/work"]`,
-		"exec", "--skip-git-repo-check", "-s", "workspace-write", "go"}) {
+		"exec", "--skip-git-repo-check", "-s", "workspace-write", "go" + limits120}) {
 		t.Errorf("codex without an integration: %q %v", req.Command, err)
 	}
 	own := claim
