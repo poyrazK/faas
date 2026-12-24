@@ -369,8 +369,8 @@ rather than 6.4 s. A few still go into a file each, a pack less than half in
 use is replaced, and a damaged one is as good as missing. An older CLI
 ignores packs and makes its own copies again.
 
-The CLI also reads the session while it reads the local tree. With both, that
-first sync took 8.6 s, and one with nothing to do about 3 s.
+With the pack that first sync took 8.6 s (one run each). The CLI also reads the
+session while it reads the local tree, which is not in that number.
 
 ### Watch in the SDKs (amendment 11, owner 2026-12-24)
 
