@@ -168,7 +168,7 @@ func TestConversationTurns(t *testing.T) {
 	if third.Continue == nil || third.Continue.FromRunID != first.RunID {
 		t.Fatalf("third turn continues %+v", third.Continue)
 	}
-	if p := *third.Prompt; strings.Contains(p, "one") || !strings.Contains(p, `{"content":"two","role":"user"}`) || !strings.HasSuffix(p, "\nthree") {
+	if p := *third.Prompt; strings.Contains(p, `"one"`) || !strings.Contains(p, `{"content":"two","role":"user"}`) || !strings.HasSuffix(p, "\nthree") {
 		t.Fatalf("third prompt %q", p)
 	}
 	c.end(third, agents.StateSucceeded, "THREE", true)
@@ -279,7 +279,7 @@ func TestConversationRefusals(t *testing.T) {
 
 	// A waiting message whose agent is gone fails, and so do those behind it.
 	claim := c.claim()
-	c.exec(`UPDATE agents SET state='deleted'`)
+	c.exec(`UPDATE agents SET state='deleted', deleted_at=now()`)
 	c.end(claim, agents.StateSucceeded, "ONE", false)
 	if got := c.get(conv.ID); got.Queued != 0 || got.RunID != "" {
 		t.Fatalf("still waiting for a deleted agent: %+v", got)
@@ -287,7 +287,7 @@ func TestConversationRefusals(t *testing.T) {
 	if n := c.count(`SELECT count(*) FROM agent_conversation_messages WHERE error_code='agent_not_found'`); n != api.AgentConversationQueuedMax {
 		t.Errorf("%d messages failed", n)
 	}
-	c.exec(`UPDATE agents SET state='active'`)
+	c.exec(`UPDATE agents SET state='active', deleted_at=NULL`)
 
 	c.exec(`UPDATE agent_conversations SET next_seq=$1`, api.AgentConversationMessagesMax)
 	if _, _, err := send(agents.NewMessage{Content: "x"}, c.limits); !errors.Is(err, agents.ErrConversationFull) {
@@ -332,13 +332,13 @@ func TestConversationTaintIsSticky(t *testing.T) {
 
 func TestConversationHistoryIsBounded(t *testing.T) {
 	c := openConversations(t)
-	conv := c.start("oldest")
+	conv := c.start("dropped")
 	c.end(c.claim(), agents.StateSucceeded, strings.Repeat("a", api.AgentConversationHistoryMaxBytes), false)
 	c.send(conv.ID, "newer")
 	c.end(c.claim(), agents.StateSucceeded, "NEWER", false)
 	c.send(conv.ID, strings.Repeat("m", api.AgentConversationMessageMaxBytes))
 	p := *c.claim().Prompt
-	if len(p) > api.AgentRunPromptMaxBytes || !strings.Contains(p, `"NEWER"`) || !strings.Contains(p, `"newer"`) || strings.Contains(p, "oldest") {
+	if len(p) > api.AgentRunPromptMaxBytes || !strings.Contains(p, `"NEWER"`) || !strings.Contains(p, `"newer"`) || strings.Contains(p, "dropped") {
 		t.Fatalf("prompt of %d bytes: %.200q", len(p), p)
 	}
 }
