@@ -24803,6 +24803,10 @@ const (
 	// MarketReservationTTL is how long a call may hold its reservation. A
 	// call that runs longer is free.
 	MarketReservationTTL = 2 * time.Hour
+	// MarketJobTTL is how long a call holds its reservation for a background
+	// job without a deadline, and MarketJobGrace how long past a deadline.
+	MarketJobTTL   = 24 * time.Hour
+	MarketJobGrace = time.Hour
 	// MarketStoreTimeout bounds one marketplace read or write on the request
 	// path, and MarketPaidRouteRefresh is how often a gateway reloads the
 	// routes that answer only marketplace calls.

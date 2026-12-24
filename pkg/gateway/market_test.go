@@ -25,6 +25,7 @@ type fakeMarket struct {
 	reserveErr, settleErr error
 	reserved              []string
 	settled               []marketstore.Result
+	jobs                  map[string]string // invocation to call
 	orgs                  []string
 }
 
@@ -67,6 +68,26 @@ func (f *fakeMarket) Settle(ctx context.Context, _ string, res marketstore.Resul
 	}
 	f.settled = append(f.settled, res)
 	return marketstore.Receipt{}, f.settleErr
+}
+
+func (f *fakeMarket) AttachJob(_ context.Context, callID, invocationID string, _ time.Time) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if owner, ok := f.jobs[invocationID]; ok {
+		return owner, nil
+	}
+	if f.jobs == nil {
+		f.jobs = map[string]string{}
+	}
+	f.jobs[invocationID] = callID
+	return callID, nil
+}
+
+func (f *fakeMarket) Call(_ context.Context, orgID, callID string, _ time.Time) (marketstore.Call, error) {
+	if orgID != "org-1" {
+		return marketstore.Call{}, marketstore.ErrNotFound
+	}
+	return marketstore.Call{ID: callID, Outcome: "succeeded", ChargedMillicents: 2000, Result: []byte(`{"summary":"ok"}`)}, nil
 }
 
 func (f *fakeMarket) PaidRoutes(context.Context) ([]marketstore.PaidRoute, error) {

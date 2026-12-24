@@ -229,3 +229,29 @@ SELECT l.app_id::text AS app_id, (r.content->>'method')::text AS method, (r.cont
  FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
  WHERE l.kind='route' AND l.state IN ('published','suspended') AND l.app_id IS NOT NULL
  AND r.content->>'allow_direct' IS DISTINCT FROM 'true';
+
+-- name: InsertCallJob :execrows
+INSERT INTO market_call_jobs (call_id,invocation_id) VALUES (sqlc.arg(call_id)::text::uuid,sqlc.arg(invocation_id)::text::uuid)
+ON CONFLICT (invocation_id) DO NOTHING;
+
+-- name: CallOfJob :one
+SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
+
+-- name: ExtendCall :execrows
+UPDATE market_calls SET expires_at=sqlc.arg(expires_at)::timestamptz WHERE id=sqlc.arg(id)::text::uuid AND state='reserved';
+
+-- name: SetJobMeters :execrows
+UPDATE market_call_jobs SET meters=sqlc.arg(meters)::jsonb WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
+
+-- name: FinishedJobs :many
+SELECT c.id::text AS id, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
+ FROM market_calls c JOIN market_call_jobs j ON j.call_id=c.id JOIN invocations i ON i.id=j.invocation_id
+ LEFT JOIN market_price_revisions p ON p.listing_id=c.listing_id AND p.revision=c.price_revision
+ WHERE c.state='reserved' AND i.state NOT IN ('pending','dispatching')
+ AND (sqlc.arg(call_id)::text='' OR c.id::text=sqlc.arg(call_id)::text) ORDER BY c.expires_at LIMIT sqlc.arg(max_calls);
+
+-- name: BuyerCall :one
+SELECT c.id::text AS id, c.state, c.outcome, c.units, c.charged_millicents, c.created_at, c.settled_at, i.result
+ FROM market_calls c JOIN market_subscriptions s ON s.id=c.subscription_id
+ LEFT JOIN market_call_jobs j ON j.call_id=c.id LEFT JOIN invocations i ON i.id=j.invocation_id
+ WHERE c.id=sqlc.arg(id)::text::uuid AND s.buyer_org_id=sqlc.arg(org_id)::text::uuid;

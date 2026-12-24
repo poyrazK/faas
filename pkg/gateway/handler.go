@@ -7801,14 +7801,6 @@ haveApp:
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
-	if asyncRule != nil && marketAdmits(r, app) {
-		// Its job would run unpaid: the buyer cannot read the status yet
-		// (ADR-20261224104108 §8).
-		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Service not callable",
-			"this service's route runs as a background job, which marketplace calls do not support yet"))
-		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
-		return
-	}
 	if h.applyEdgeRuleAsync(w, r, app, asyncRule) {
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return

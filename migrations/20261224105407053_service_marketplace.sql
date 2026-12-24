@@ -120,6 +120,16 @@ CREATE INDEX IF NOT EXISTS market_calls_open_idx ON market_calls (expires_at) WH
 CREATE INDEX IF NOT EXISTS market_calls_subscription_idx ON market_calls (subscription_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS market_calls_listing_idx ON market_calls (listing_id, created_at DESC);
 
+-- The background job behind a call to an async route. The job's final state
+-- settles the call. A job's row is deleted before its call's, so this one
+-- names it without a foreign key. meters is what the app reported.
+CREATE TABLE IF NOT EXISTS market_call_jobs (
+    call_id        uuid PRIMARY KEY REFERENCES market_calls(id) ON DELETE CASCADE,
+    invocation_id  uuid NOT NULL UNIQUE,
+    meters         jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(meters) = 'object' AND octet_length(meters::text) <= 4096),
+    created_at     timestamptz NOT NULL DEFAULT now()
+);
+
 -- One row per movement of money. The row sums to zero across the buyer's
 -- balance, the publisher's earnings, Gregale's fee and issued credit.
 CREATE TABLE IF NOT EXISTS market_ledger_entries (
@@ -166,6 +176,7 @@ CREATE TRIGGER market_ledger_append_only BEFORE UPDATE OR DELETE ON market_ledge
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 DROP TABLE IF EXISTS market_ledger_entries;
+DROP TABLE IF EXISTS market_call_jobs;
 DROP TABLE IF EXISTS market_calls;
 DROP TABLE IF EXISTS market_balances;
 DROP TABLE IF EXISTS market_subscription_months;

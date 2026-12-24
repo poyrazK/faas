@@ -502,6 +502,8 @@ func dnsTokenLookupFromEnv(provider string) string {
 // wake-only path left cron traffic invisible to the runner and the
 // meter (spec §4.4, M7).
 type synthAdapter struct {
+	// marketJobs records marketplace calls' usage; nil records none.
+	marketJobs         marketJobReporter
 	backend            gateway.Backend
 	store              state.Store
 	log                *slog.Logger
@@ -1159,6 +1161,10 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// copies in the persisted headers are x-faas-* and never cross.
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
+	if inv.Source == state.InvocationAsyncInvoke {
+		//nolint:contextcheck // gateway.WithMarketJob inherits req.Context.
+		req = gateway.WithMarketJob(req)
+	}
 	recordAnswer, watchExecution := a.store.(state.ReleaseEventExecutionAnswerStore)
 	var answeredBy func() string
 	if watchExecution && inv.Source == state.InvocationAsyncInvoke && inv.Attempts > 0 &&
@@ -1188,6 +1194,9 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		rec.Code = http.StatusOK
 	}
 	endInvocationSpan(span, rec.Code, nil)
+	if publish && rec.Code < http.StatusMultipleChoices {
+		a.reportMarketJob(ctx, req, inv.ID)
+	}
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, version, started, rec.Code)
@@ -1237,6 +1246,23 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		inv.State = state.InvocationDispatching
 	}
 	return inv, rec.Code, append([]byte(nil), body...), nil
+}
+
+// marketJobReporter records what an app reported for a marketplace call.
+type marketJobReporter interface {
+	ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error
+}
+
+// reportMarketJob stores the units of a marketplace call before its job is
+// marked complete. Without them a call priced per unit is free.
+func (a *synthAdapter) reportMarketJob(ctx context.Context, req *http.Request, invocationID string) {
+	meters, ok := gateway.MarketJobMeters(req)
+	if !ok || len(meters) == 0 || a.marketJobs == nil {
+		return
+	}
+	if err := a.marketJobs.ReportJob(ctx, invocationID, meters); err != nil {
+		a.log.Error("gateway: marketplace job usage not recorded", "err", err, "invocation_id", invocationID)
+	}
 }
 
 // serveSyntheticForward translates the HTTP abort signal at the buffered
@@ -2174,6 +2200,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	deps.invocationObserver = &invocationRequestObserver{}
 	deps.tenantFeatures = gateway.NewTenantFeatures(tenantFeatureStore{store: pgStore}, log)
 	synth = &synthAdapter{
+		marketJobs:      marketstore.New(pool),
 		tenantFeatures:  deps.invocationTenantFeatures,
 		backend:         backend,
 		store:           pgStore,

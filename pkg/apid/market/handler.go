@@ -404,6 +404,10 @@ func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request, acct state
 // Sweep releases reservations whose call never settled. Replicas may run it
 // at the same time.
 func (h *Handler) Sweep(ctx context.Context) {
+	// Before the release, so a job that has just ended is charged.
+	if _, err := h.Store.SettleJobs(ctx, h.now(), api.MarketSweepBatch); err != nil {
+		h.Log.Warn("settle marketplace jobs", "err", err)
+	}
 	n, err := h.Store.ReleaseExpired(ctx, h.now(), api.MarketSweepBatch)
 	if err != nil {
 		h.Log.Warn("release lost marketplace calls", "err", err)

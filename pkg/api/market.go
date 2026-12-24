@@ -154,6 +154,27 @@ type MarketSubscriptionList struct {
 	Items []MarketSubscription `json:"items"`
 }
 
+// MarketCall is a call as its buyer sees it, at
+// https://market.<apps domain>/calls/<id>.
+type MarketCall struct {
+	ID string `json:"id"`
+	// State is running, succeeded, failed or refunded. Only a succeeded
+	// call costs anything.
+	State             string     `json:"state"`
+	Units             int64      `json:"units,omitempty"`
+	ChargedMillicents int64      `json:"charged_millicents"`
+	CreatedAt         time.Time  `json:"created_at"`
+	SettledAt         *time.Time `json:"settled_at,omitempty"`
+	// Result is a background job's answer, while Gregale keeps it.
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// MarketCallAccepted answers a call that runs as a background job.
+type MarketCallAccepted struct {
+	ID        string `json:"id"`
+	StatusURL string `json:"status_url"`
+}
+
 // MarketBalance is an account's prepaid test money.
 type MarketBalance struct {
 	BalanceMillicents   int64 `json:"balance_millicents"`

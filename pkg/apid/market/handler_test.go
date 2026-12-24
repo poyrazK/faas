@@ -41,6 +41,7 @@ func newHandler(t *testing.T) *apidmarket.Handler {
 	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
 	for _, q := range []string{`CREATE TABLE accounts (id uuid PRIMARY KEY);
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE invocations (id uuid PRIMARY KEY, state text NOT NULL, result jsonb, completed_at timestamptz);
 		CREATE TABLE orgs (id uuid PRIMARY KEY);`, up,
 		`INSERT INTO accounts VALUES ('` + seller + `'),('` + buyer + `'); INSERT INTO orgs VALUES ('` + org + `');
 		INSERT INTO apps (id,account_id,slug) VALUES (gen_random_uuid(),'` + seller + `','docs');`} {

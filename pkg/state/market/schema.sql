@@ -3,6 +3,7 @@
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);
 CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid);
+CREATE TABLE invocations (id uuid PRIMARY KEY, state text NOT NULL, result jsonb, completed_at timestamptz);
 CREATE TABLE IF NOT EXISTS market_publishers (
     account_id   uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     handle       text NOT NULL UNIQUE CHECK (handle ~ '^[a-z][a-z0-9-]{1,38}$'),
@@ -116,6 +117,16 @@ CREATE TABLE IF NOT EXISTS market_calls (
 CREATE INDEX IF NOT EXISTS market_calls_open_idx ON market_calls (expires_at) WHERE state = 'reserved';
 CREATE INDEX IF NOT EXISTS market_calls_subscription_idx ON market_calls (subscription_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS market_calls_listing_idx ON market_calls (listing_id, created_at DESC);
+
+-- The background job behind a call to an async route. The job's final state
+-- settles the call. A job's row is deleted before its call's, so this one
+-- names it without a foreign key. meters is what the app reported.
+CREATE TABLE IF NOT EXISTS market_call_jobs (
+    call_id        uuid PRIMARY KEY REFERENCES market_calls(id) ON DELETE CASCADE,
+    invocation_id  uuid NOT NULL UNIQUE,
+    meters         jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(meters) = 'object' AND octet_length(meters::text) <= 4096),
+    created_at     timestamptz NOT NULL DEFAULT now()
+);
 
 -- One row per movement of money. The row sums to zero across the buyer's
 -- balance, the publisher's earnings, Gregale's fee and issued credit.

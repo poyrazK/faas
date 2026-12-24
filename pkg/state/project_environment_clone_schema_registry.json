@@ -30646,6 +30646,16 @@
     "kind": "operational"
   },
   {
+    "table": "market_call_jobs",
+    "columns": [
+      "call_id",
+      "created_at",
+      "invocation_id",
+      "meters"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "market_calls",
     "columns": [
       "buyer_account_id",

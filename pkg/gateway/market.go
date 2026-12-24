@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +38,8 @@ type MarketStore interface {
 	Terms(ctx context.Context, orgID, listingID string, now time.Time) (marketstore.Terms, error)
 	Reserve(ctx context.Context, callID string, t marketstore.Terms, tool string, now time.Time, ttl time.Duration) error
 	Settle(ctx context.Context, callID string, res marketstore.Result, now time.Time) (marketstore.Receipt, error)
+	AttachJob(ctx context.Context, callID, invocationID string, expires time.Time) (string, error)
+	Call(ctx context.Context, orgID, callID string, now time.Time) (marketstore.Call, error)
 	PaidRoutes(ctx context.Context) ([]marketstore.PaidRoute, error)
 }
 
@@ -111,6 +114,10 @@ func (h *Handler) serveMarket(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if strings.HasPrefix(r.URL.Path, marketCallsPath) {
+		h.serveMarketStatus(w, r)
+		return true
+	}
 	call, problem := h.openMarketCall(r)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -204,16 +211,23 @@ func (h *Handler) marketTerms(ctx context.Context, accountID, orgID, handle, nam
 	if listing.Kind != marketKindRoute || !h.marketAllowed(listing.AccountID) {
 		return fail(marketstore.ErrNotFound)
 	}
-	if orgID == "" {
-		if orgID, err = h.market.store.PersonalOrg(ctx, accountID); err != nil {
-			return fail(err)
-		}
+	if orgID, err = h.marketOrg(ctx, accountID, orgID); err != nil {
+		return fail(err)
 	}
 	terms, err := h.market.store.Terms(ctx, orgID, listing.ID, time.Now())
 	if err != nil {
 		return fail(err)
 	}
 	return listing, terms, nil
+}
+
+// marketOrg is the organization a key acts for: a personal key's is its
+// owner's personal one.
+func (h *Handler) marketOrg(ctx context.Context, accountID, keyOrgID string) (string, error) {
+	if keyOrgID != "" {
+		return keyOrgID, nil
+	}
+	return h.market.store.PersonalOrg(ctx, accountID)
 }
 
 func marketNotFound() *api.Problem {
@@ -293,6 +307,11 @@ func (c *marketCall) request(r *http.Request, appsSuffix string) *http.Request {
 			out.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
 		}
 	}
+	// The app and its idempotency rules see all buyers' keys together: two
+	// buyers with the same key must not get each other's answers.
+	if key := out.Header.Get("Idempotency-Key"); key != "" {
+		out.Header.Set("Idempotency-Key", hex.EncodeToString(marketDigest("market-idempotency:", c.subscriptionID, ":", key)))
+	}
 	buyer := marketBuyerAddress(c.subscriptionID).String()
 	out.Header.Set("X-Forwarded-For", buyer)
 	out.RemoteAddr = "[" + buyer + "]:0"
@@ -304,11 +323,15 @@ func (c *marketCall) request(r *http.Request, appsSuffix string) *http.Request {
 // address that is stable for one subscription, so the app's per-address
 // limits count each buyer on its own.
 func marketBuyerAddress(subscriptionID string) netip.Addr {
-	sum := sha256.Sum256([]byte("market-buyer:" + subscriptionID))
 	var ip [16]byte
-	copy(ip[:], sum[:])
+	copy(ip[:], marketDigest("market-buyer:", subscriptionID))
 	ip[0] = 0xfd
 	return netip.AddrFrom16(ip)
+}
+
+func marketDigest(parts ...string) []byte {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "")))
+	return sum[:]
 }
 
 // marketHeadersKey marks a request whose marketplace headers the gateway
@@ -343,7 +366,9 @@ type marketCall struct {
 	declared, written int64 // declared is -1 when net/http frames the end
 	returned          bool
 	settled           bool
-	settleErr         error
+	// pending is set when a background job will settle the call.
+	pending   bool
+	settleErr error
 }
 
 func (c *marketCall) Header() http.Header { return c.w.Header() }
@@ -417,7 +442,7 @@ func (c *marketCall) withheld() bool { return c.settleErr != nil && c.succeeding
 func (c *marketCall) succeeding() bool { return c.status >= 200 && c.status < 300 }
 
 func (c *marketCall) settle(completing bool) {
-	if c.settled {
+	if c.settled || c.pending {
 		return
 	}
 	c.settled = true
@@ -441,7 +466,7 @@ func (c *marketCall) settle(completing bool) {
 
 func (c *marketCall) outcome(completing bool) market.Outcome {
 	switch {
-	case c.status == 0:
+	case c.status == 0, c.repeated():
 		return market.Platform
 	case !c.succeeding():
 		if c.answered() {
@@ -457,6 +482,10 @@ func (c *marketCall) outcome(completing bool) market.Outcome {
 	}
 	return market.Succeeded
 }
+
+// repeated reports a call that only named an earlier one: the gateway
+// answers 202 itself, and the earlier call pays for the job.
+func (c *marketCall) repeated() bool { return c.status == http.StatusAccepted && !c.answered() }
 
 // answered reports whether the app itself sent the response.
 func (c *marketCall) answered() bool {

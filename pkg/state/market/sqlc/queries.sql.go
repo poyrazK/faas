@@ -96,6 +96,56 @@ func (q *Queries) BalanceDrift(ctx context.Context, db DBTX, maxRows int32) ([]B
 	return items, nil
 }
 
+const buyerCall = `-- name: BuyerCall :one
+SELECT c.id::text AS id, c.state, c.outcome, c.units, c.charged_millicents, c.created_at, c.settled_at, i.result
+ FROM market_calls c JOIN market_subscriptions s ON s.id=c.subscription_id
+ LEFT JOIN market_call_jobs j ON j.call_id=c.id LEFT JOIN invocations i ON i.id=j.invocation_id
+ WHERE c.id=$1::text::uuid AND s.buyer_org_id=$2::text::uuid
+`
+
+type BuyerCallParams struct {
+	ID    string
+	OrgID string
+}
+
+type BuyerCallRow struct {
+	ID                string
+	State             string
+	Outcome           string
+	Units             int64
+	ChargedMillicents int64
+	CreatedAt         pgtype.Timestamptz
+	SettledAt         pgtype.Timestamptz
+	Result            []byte
+}
+
+func (q *Queries) BuyerCall(ctx context.Context, db DBTX, arg BuyerCallParams) (BuyerCallRow, error) {
+	row := db.QueryRow(ctx, buyerCall, arg.ID, arg.OrgID)
+	var i BuyerCallRow
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.Outcome,
+		&i.Units,
+		&i.ChargedMillicents,
+		&i.CreatedAt,
+		&i.SettledAt,
+		&i.Result,
+	)
+	return i, err
+}
+
+const callOfJob = `-- name: CallOfJob :one
+SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=$1::text::uuid
+`
+
+func (q *Queries) CallOfJob(ctx context.Context, db DBTX, invocationID string) (string, error) {
+	row := db.QueryRow(ctx, callOfJob, invocationID)
+	var call_id string
+	err := row.Scan(&call_id)
+	return call_id, err
+}
+
 const countListings = `-- name: CountListings :one
 SELECT count(*)::integer FROM market_listings WHERE account_id=$1::text::uuid
 `
@@ -232,6 +282,68 @@ func (q *Queries) ExpiredCalls(ctx context.Context, db DBTX, arg ExpiredCallsPar
 	return items, nil
 }
 
+const extendCall = `-- name: ExtendCall :execrows
+UPDATE market_calls SET expires_at=$1::timestamptz WHERE id=$2::text::uuid AND state='reserved'
+`
+
+type ExtendCallParams struct {
+	ExpiresAt pgtype.Timestamptz
+	ID        string
+}
+
+func (q *Queries) ExtendCall(ctx context.Context, db DBTX, arg ExtendCallParams) (int64, error) {
+	result, err := db.Exec(ctx, extendCall, arg.ExpiresAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishedJobs = `-- name: FinishedJobs :many
+SELECT c.id::text AS id, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
+ FROM market_calls c JOIN market_call_jobs j ON j.call_id=c.id JOIN invocations i ON i.id=j.invocation_id
+ LEFT JOIN market_price_revisions p ON p.listing_id=c.listing_id AND p.revision=c.price_revision
+ WHERE c.state='reserved' AND i.state NOT IN ('pending','dispatching')
+ AND ($1::text='' OR c.id::text=$1::text) ORDER BY c.expires_at LIMIT $2
+`
+
+type FinishedJobsParams struct {
+	CallID   string
+	MaxCalls int32
+}
+
+type FinishedJobsRow struct {
+	ID     string
+	State  string
+	Meters []byte
+	Unit   string
+}
+
+func (q *Queries) FinishedJobs(ctx context.Context, db DBTX, arg FinishedJobsParams) ([]FinishedJobsRow, error) {
+	rows, err := db.Query(ctx, finishedJobs, arg.CallID, arg.MaxCalls)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FinishedJobsRow{}
+	for rows.Next() {
+		var i FinishedJobsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.Meters,
+			&i.Unit,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertCall = `-- name: InsertCall :execrows
 INSERT INTO market_calls (id,subscription_id,listing_id,buyer_account_id,publisher_account_id,listing_revision,price_revision,fee_basis_points,
  tool,month,reserved_millicents,created_at,expires_at)
@@ -273,6 +385,24 @@ func (q *Queries) InsertCall(ctx context.Context, db DBTX, arg InsertCallParams)
 		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertCallJob = `-- name: InsertCallJob :execrows
+INSERT INTO market_call_jobs (call_id,invocation_id) VALUES ($1::text::uuid,$2::text::uuid)
+ON CONFLICT (invocation_id) DO NOTHING
+`
+
+type InsertCallJobParams struct {
+	CallID       string
+	InvocationID string
+}
+
+func (q *Queries) InsertCallJob(ctx context.Context, db DBTX, arg InsertCallJobParams) (int64, error) {
+	result, err := db.Exec(ctx, insertCallJob, arg.CallID, arg.InvocationID)
 	if err != nil {
 		return 0, err
 	}
@@ -909,6 +1039,23 @@ type ReserveMonthParams struct {
 // One statement decides, so parallel calls cannot pass the limit together.
 func (q *Queries) ReserveMonth(ctx context.Context, db DBTX, arg ReserveMonthParams) (int64, error) {
 	result, err := db.Exec(ctx, reserveMonth, arg.Month, arg.Amount, arg.SubscriptionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setJobMeters = `-- name: SetJobMeters :execrows
+UPDATE market_call_jobs SET meters=$1::jsonb WHERE invocation_id=$2::text::uuid
+`
+
+type SetJobMetersParams struct {
+	Meters       []byte
+	InvocationID string
+}
+
+func (q *Queries) SetJobMeters(ctx context.Context, db DBTX, arg SetJobMetersParams) (int64, error) {
+	result, err := db.Exec(ctx, setJobMeters, arg.Meters, arg.InvocationID)
 	if err != nil {
 		return 0, err
 	}

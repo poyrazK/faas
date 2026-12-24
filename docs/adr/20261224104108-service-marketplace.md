@@ -111,7 +111,9 @@ too. The gateway strips both from any request that did not come through the
 market host. The buyer's account, organization and email are not sent.
 
 Of the buyer's own headers only a fixed list passes: content type, encoding,
-length and language, the `Accept` headers and `Idempotency-Key`. In place of
+length and language, the `Accept` headers and `Idempotency-Key`. The key is
+replaced by a digest that is different for each subscription, so two buyers
+that send the same key never get each other's answers. In place of
 the buyer's address the app sees a private IPv6 address that is stable for one
 subscription, so per-address limits count each buyer on its own. An app that
 allows only listed addresses or countries therefore refuses market calls.
@@ -258,7 +260,13 @@ market one instead: `GET https://market.<apps domain>/calls/{call-id}`. Only
 the buying organization can read it. The reservation stays open until the job
 ends, and the job's final state decides the charge.
 
-Until slice 4 ships, a market call to such a route is refused and free.
+The gateway settles a finished job when the buyer reads the status, and a
+sweep in apid settles the rest every minute. The reservation lasts until the
+job's deadline plus one hour. The status shows the job's result only once it is
+paid for, and only while Gregale keeps the job.
+
+If a gateway dies after it accepts a job and before it ties the job to the
+call, the job runs unpaid and the buyer gets an error.
 
 Async routes take JSON bodies only. A large document is passed as a signed URL
 to the buyer's own storage. File upload is not in this version.

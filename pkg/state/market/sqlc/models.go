@@ -19,6 +19,13 @@ type App struct {
 	Status    string
 }
 
+type Invocation struct {
+	ID          pgtype.UUID
+	State       string
+	Result      []byte
+	CompletedAt pgtype.Timestamptz
+}
+
 type MarketBalance struct {
 	AccountID          pgtype.UUID
 	BalanceMillicents  int64
@@ -46,6 +53,13 @@ type MarketCall struct {
 	CreatedAt          pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
 	SettledAt          pgtype.Timestamptz
+}
+
+type MarketCallJob struct {
+	CallID       pgtype.UUID
+	InvocationID pgtype.UUID
+	Meters       []byte
+	CreatedAt    pgtype.Timestamptz
 }
 
 type MarketLedgerEntry struct {

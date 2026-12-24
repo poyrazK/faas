@@ -64209,6 +64209,19 @@ CREATE TABLE public.market_balances (
 
 
 --
+-- Name: market_call_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_call_jobs (
+    call_id uuid NOT NULL,
+    invocation_id uuid NOT NULL,
+    meters jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_call_jobs_meters_check CHECK (((jsonb_typeof(meters) = 'object'::text) AND (octet_length((meters)::text) <= 4096)))
+);
+
+
+--
 -- Name: market_calls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -95878,6 +95891,22 @@ ALTER TABLE ONLY public.managed_valkey_caches
 
 ALTER TABLE ONLY public.market_balances
     ADD CONSTRAINT market_balances_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: market_call_jobs market_call_jobs_invocation_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_call_jobs
+    ADD CONSTRAINT market_call_jobs_invocation_id_key UNIQUE (invocation_id);
+
+
+--
+-- Name: market_call_jobs market_call_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_call_jobs
+    ADD CONSTRAINT market_call_jobs_pkey PRIMARY KEY (call_id);
 
 
 --
@@ -143796,6 +143825,14 @@ ALTER TABLE ONLY public.managed_valkey_caches
 
 ALTER TABLE ONLY public.market_balances
     ADD CONSTRAINT market_balances_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_call_jobs market_call_jobs_call_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_call_jobs
+    ADD CONSTRAINT market_call_jobs_call_id_fkey FOREIGN KEY (call_id) REFERENCES public.market_calls(id) ON DELETE CASCADE;
 
 
 --
