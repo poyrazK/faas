@@ -130,6 +130,9 @@ func TestMetalSandboxThawBench(t *testing.T) {
 			work()
 			r.totalMS = time.Since(started).Milliseconds()
 			<-read
+			if v.workers > 0 && r.readMB == 0 {
+				t.Fatal("read back nothing from a compressed guest")
+			}
 			// The next round starts with nothing left in this compressor's pool.
 			if _, err := readBackSwapped(ctx, pid, 4); err != nil {
 				t.Fatalf("read back: %v", err)
