@@ -83,6 +83,11 @@ type productKeysRun struct {
 	// empty when the month turned during the start.
 	deployed         bool
 	runID, runPeriod string
+	// editCatalog changes the starter catalog before it is published, and
+	// refusedCatalog sees a refused publish first (to skip on a gate that
+	// is off); both are nil for the key journey itself.
+	editCatalog    func(spec map[string]any)
+	refusedCatalog func(t *testing.T, res cliResult)
 }
 
 // productKeyUsage is a listed key's month (ADR-20261216185411 amendment 2).
@@ -228,9 +233,15 @@ func (k *productKeysRun) publishCatalog(t *testing.T) {
 	}
 	spec["auth_app"] = k.auth.app
 	delete(spec, "access")
+	if k.editCatalog != nil {
+		k.editCatalog(spec)
+	}
 	raw, _ = json.Marshal(spec)
 	writeFile(t, filepath.Dir(file), "product.json", string(raw))
 	res := tg.run(t, time.Minute, "product", "apply", "--app", k.slug, "--file", file, "--json")
+	if res.exit != 0 && k.refusedCatalog != nil {
+		k.refusedCatalog(t, res)
+	}
 	if res.exit != 0 && strings.Contains(res.problem(), "not_found") && os.Getenv("GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL") != "1" {
 		t.Skipf("Product Control is not released to this account (turn on the product_control platform flag): %s", tg.redact(res.problem()))
 	}

@@ -86,5 +86,9 @@ export type AppEffectiveLimits = {
    * When the platform may pause the VM: the declared value or the default for the app's type. Apps on a private network are never paused.
    */
   pause?: 'between_requests' | 'when_idle' | 'never';
+  /**
+   * Whether unhandled framework errors become Gregale Issues without code. Absent means the setting was never chosen, which is off.
+   */
+  issue_capture?: 'auto' | 'off';
 };
 

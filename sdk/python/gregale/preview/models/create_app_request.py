@@ -24,6 +24,10 @@ from ..models.create_app_request_execution_mode import (
     CreateAppRequestExecutionMode,
     check_create_app_request_execution_mode,
 )
+from ..models.create_app_request_issue_capture import (
+    CreateAppRequestIssueCapture,
+    check_create_app_request_issue_capture,
+)
 from ..models.create_app_request_managed_kind import CreateAppRequestManagedKind, check_create_app_request_managed_kind
 from ..models.create_app_request_pause import CreateAppRequestPause, check_create_app_request_pause
 from ..models.create_app_request_release_policy import (
@@ -144,6 +148,11 @@ class CreateAppRequest:
     idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default:
     between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept
     only never."""
+    issue_capture: CreateAppRequestIssueCapture | Unset = UNSET
+    """Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework
+    errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the
+    route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or
+    user data. Needs a plan with Issues. Omitted, the platform decides; an app that never chose reports off."""
     startup_deadline_s: int | Unset = UNSET
     """Upper bound on time-to-ready in seconds. 0 uses the plan default."""
     stop_grace_period_s: int | Unset = UNSET
@@ -344,6 +353,10 @@ class CreateAppRequest:
         if not isinstance(self.pause, Unset):
             pause = self.pause
 
+        issue_capture: str | Unset = UNSET
+        if not isinstance(self.issue_capture, Unset):
+            issue_capture = self.issue_capture
+
         startup_deadline_s = self.startup_deadline_s
 
         stop_grace_period_s = self.stop_grace_period_s
@@ -504,6 +517,8 @@ class CreateAppRequest:
             field_dict["warmup"] = warmup
         if pause is not UNSET:
             field_dict["pause"] = pause
+        if issue_capture is not UNSET:
+            field_dict["issue_capture"] = issue_capture
         if startup_deadline_s is not UNSET:
             field_dict["startup_deadline_s"] = startup_deadline_s
         if stop_grace_period_s is not UNSET:
@@ -742,6 +757,13 @@ class CreateAppRequest:
         else:
             pause = check_create_app_request_pause(_pause)
 
+        _issue_capture = d.pop("issue_capture", UNSET)
+        issue_capture: CreateAppRequestIssueCapture | Unset
+        if isinstance(_issue_capture, Unset):
+            issue_capture = UNSET
+        else:
+            issue_capture = check_create_app_request_issue_capture(_issue_capture)
+
         startup_deadline_s = d.pop("startup_deadline_s", UNSET)
 
         stop_grace_period_s = d.pop("stop_grace_period_s", UNSET)
@@ -900,6 +922,7 @@ class CreateAppRequest:
             before_checkpoint=before_checkpoint,
             warmup=warmup,
             pause=pause,
+            issue_capture=issue_capture,
             startup_deadline_s=startup_deadline_s,
             stop_grace_period_s=stop_grace_period_s,
             stop_signal=stop_signal,
