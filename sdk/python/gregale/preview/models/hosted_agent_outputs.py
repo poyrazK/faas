@@ -23,6 +23,9 @@ class HostedAgentOutputs:
     log_tail: str
     log_truncated: bool
     files: list[HostedAgentOutputsFilesItem]
+    partial: bool | Unset = UNSET
+    """True when the run did not succeed: the result and files are what it left behind and may be incomplete. They
+    are never delivered."""
     result: Any | Unset = UNSET
     deliveries: list[HostedAgentOutputsDeliveriesItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -36,6 +39,8 @@ class HostedAgentOutputs:
         for files_item_data in self.files:
             files_item = files_item_data.to_dict()
             files.append(files_item)
+
+        partial = self.partial
 
         result = self.result
 
@@ -55,6 +60,8 @@ class HostedAgentOutputs:
                 "files": files,
             }
         )
+        if partial is not UNSET:
+            field_dict["partial"] = partial
         if result is not UNSET:
             field_dict["result"] = result
         if deliveries is not UNSET:
@@ -79,6 +86,8 @@ class HostedAgentOutputs:
 
             files.append(files_item)
 
+        partial = d.pop("partial", UNSET)
+
         result = d.pop("result", UNSET)
 
         _deliveries = d.pop("deliveries", UNSET)
@@ -94,6 +103,7 @@ class HostedAgentOutputs:
             log_tail=log_tail,
             log_truncated=log_truncated,
             files=files,
+            partial=partial,
             result=result,
             deliveries=deliveries,
         )
