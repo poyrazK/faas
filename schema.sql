@@ -131901,14 +131901,6 @@ ALTER TABLE ONLY public.agent_conversation_tokens
 
 
 --
--- Name: agent_conversations agent_conversations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.agent_conversations
-    ADD CONSTRAINT agent_conversations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
-
-
---
 -- Name: agent_conversations agent_conversations_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
