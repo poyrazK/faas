@@ -163143,6 +163143,7 @@ components:
       type: object
       required: [files, log_tail, log_truncated]
       properties:
+        partial: { type: boolean, description: "True when the run did not succeed: the result and files are what it left behind and may be incomplete. They are never delivered." }
         result: {}
         log_tail: { type: string }
         log_truncated: { type: boolean }
