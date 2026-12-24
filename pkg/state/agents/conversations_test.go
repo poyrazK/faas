@@ -391,3 +391,79 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		t.Errorf("expired %+v %v", ended, err)
 	}
 }
+
+func TestConversationTokens(t *testing.T) {
+	c := openConversations(t)
+	conv, other := c.start(""), c.start("")
+	hash := func(b byte) []byte { return []byte(strings.Repeat(string(b), 32)) }
+	create := func(id string, h byte, messages int) error {
+		_, err := c.s.CreateConversationToken(c.ctx, c.account, id, agents.NewConversationToken{Hash: hash(h),
+			Origins: []string{"https://app.example.com"}, Messages: messages, TTL: time.Hour})
+		return err
+	}
+	if err := create(conv.ID, 'a', 2); err != nil {
+		t.Fatal(err)
+	}
+	token, err := c.s.ConversationTokenByHash(c.ctx, hash('a'))
+	if err != nil || token.AccountID != c.account || token.ConversationID != conv.ID || token.MessagesLeft != 2 || len(token.Origins) != 1 {
+		t.Fatalf("token %+v %v", token, err)
+	}
+	send := func(id, content, key string) error {
+		_, _, err := c.s.SendMessage(c.ctx, c.account, id, agents.NewMessage{Content: content, DedupeKey: key, TokenID: token.ID}, c.limits)
+		return err
+	}
+	// A token is for its own conversation, a resend is free, and what a
+	// visitor wrote taints the run.
+	if err := send(other.ID, "x", ""); !errors.Is(err, agents.ErrTokenSpent) || c.get(other.ID).Messages != 0 {
+		t.Fatalf("sent to another conversation: %v", err)
+	}
+	for range 2 {
+		if err := send(conv.ID, "one", "k"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tainted, err := c.s.RunTainted(c.ctx, c.account, c.get(conv.ID).RunID); err != nil || !tainted {
+		t.Errorf("a visitor's message is trusted: %v", err)
+	}
+	if err := send(conv.ID, "two", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(conv.ID, "three", ""); !errors.Is(err, agents.ErrTokenSpent) || c.get(conv.ID).Messages != 2 {
+		t.Fatalf("a spent token sent: %v", err)
+	}
+	// The pace is the conversation's, whichever token sends.
+	c.exec(`UPDATE agent_conversation_tokens SET messages_left=100`)
+	c.exec(`INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, untrusted, error_code)
+		SELECT $1, 1000+n, 'user', 'x', true, 'cancelled' FROM generate_series(1, $2::int) n`, conv.ID, api.AgentConversationBrowserPerMinute)
+	var limit *agents.LimitError
+	if err := send(conv.ID, "four", ""); !errors.As(err, &limit) || limit.Limit != "AgentConversationBrowserPerMinute" {
+		t.Errorf("too fast: %v", err)
+	}
+	if err := c.s.RevokeConversationTokens(c.ctx, c.account, conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.s.ConversationTokenByHash(c.ctx, hash('a')); !errors.Is(err, agents.ErrTokenInvalid) {
+		t.Errorf("a revoked token works: %v", err)
+	}
+	if err := create(uuid.NewString(), 'b', 1); !errors.Is(err, agents.ErrConversationNotFound) {
+		t.Errorf("a token for no conversation: %v", err)
+	}
+	for i := range api.AgentConversationTokensMax {
+		if err := create(other.ID, byte('c'+i), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := create(other.ID, 'b', 1); !errors.As(err, &limit) || limit.Limit != "AgentConversationTokensMax" {
+		t.Errorf("too many tokens: %v", err)
+	}
+	c.exec(`UPDATE agent_conversation_tokens SET expires_at=now() - interval '1 second' WHERE token_hash=$1`, hash('c'))
+	if _, err := c.s.ConversationTokenByHash(c.ctx, hash('c')); !errors.Is(err, agents.ErrTokenInvalid) {
+		t.Errorf("an expired token works: %v", err)
+	}
+	if err := c.s.DeleteConversation(c.ctx, c.account, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.s.ConversationTokenByHash(c.ctx, hash('d')); !errors.Is(err, agents.ErrTokenInvalid) {
+		t.Errorf("the token of a deleted conversation works: %v", err)
+	}
+}

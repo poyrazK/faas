@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -55,17 +56,24 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 }
 
+// accessCheckEvery is how soon an open stream notices that its token was
+// revoked.
+const accessCheckEvery = 5 * time.Second
+
 // conversationFollower is one open stream and what it has sent.
 type conversationFollower struct {
 	h           *Handler
 	w           http.ResponseWriter
 	account, id string
 	browser     bool // show what a browser token may see
-	after       int64
-	status      *api.AgentConversationStatus
-	callID      string
-	draft       string
-	sent        time.Time
+	// alive says whether the caller may go on; nil means always.
+	alive   func(context.Context) error
+	checked time.Time
+	after   int64
+	status  *api.AgentConversationStatus
+	callID  string
+	draft   string
+	sent    time.Time
 }
 
 // follow sends live and every later change until ctx ends or the
@@ -74,6 +82,14 @@ func (f *conversationFollower) follow(ctx context.Context, live agentstore.LiveC
 	for {
 		if err := f.send(ctx, live); err != nil {
 			return err
+		}
+		if f.alive != nil && time.Since(f.checked) >= accessCheckEvery {
+			if err := f.alive(ctx); errors.Is(err, agentstore.ErrTokenInvalid) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			f.checked = time.Now()
 		}
 		if time.Since(f.sent) >= eventHeartbeat {
 			_, _ = fmt.Fprint(f.w, ": heartbeat\n\n")

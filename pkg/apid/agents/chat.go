@@ -294,7 +294,7 @@ func (h *Handler) ChatSend(w http.ResponseWriter, r *http.Request, acct state.Ac
 }
 
 // ChatStream handles GET /v1/agent-chat/stream. A stream does not outlive
-// its token.
+// its token, revoked or expired.
 func (h *Handler) ChatStream(w http.ResponseWriter, r *http.Request, acct state.Account, t agentstore.ConversationToken) {
 	if !h.chatStreams.acquire(t.ID, api.AgentConversationTokenStreams) {
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Too many streams",
@@ -302,7 +302,11 @@ func (h *Handler) ChatStream(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	defer h.chatStreams.release(t.ID)
-	h.stream(w, r, acct, conversationFollower{id: t.ConversationID, browser: true}, time.Until(t.ExpiresAt))
+	hash := tokenHash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	h.stream(w, r, acct, conversationFollower{id: t.ConversationID, browser: true, checked: time.Now(), alive: func(ctx context.Context) error {
+		_, err := h.ConversationTokens.ConversationTokenByHash(ctx, hash)
+		return err
+	}}, time.Until(t.ExpiresAt))
 }
 
 // chatProblem maps an error for a page's visitor: limits and refusals of the
