@@ -174,6 +174,9 @@ type VersionSpec struct {
 	// Tests run before a deployment that pins the version is released
 	// (ADR-20261223120000 §5). Only a deploy sets them.
 	Tests []api.AgentTest `json:",omitempty"`
+	// Rollout has the version take only a share of the runs at first
+	// (ADR-20261223120000 §11). Only a deploy sets it.
+	Rollout *api.AgentRolloutSettings `json:",omitempty"`
 	// RecordContent keeps what the version's runs read and wrote, redacted
 	// (ADR-20261222121500 amendment 1).
 	RecordContent bool
@@ -468,6 +471,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var rollout []byte
+	if spec.Rollout != nil {
+		if rollout, err = json.Marshal(spec.Rollout); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode rollout: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -479,7 +488,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, Rollout: rollout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)

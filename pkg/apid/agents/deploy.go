@@ -108,6 +108,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	if spec.Tests, err = a.AgentTests(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
+	if spec.Rollout, err = a.RolloutSettings(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	for i, d := range a.Deliver {
 		spec.Deliveries[i].Bucket = d.Bucket
 	}

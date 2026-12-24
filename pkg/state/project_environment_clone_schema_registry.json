@@ -25993,6 +25993,7 @@
       "prompt_template",
       "ram_mb",
       "record_content",
+      "rollout",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -26655,6 +26656,30 @@
       "next_check_at",
       "run_id",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_rollouts",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "evidence",
+      "finished_at",
+      "from_version",
+      "id",
+      "max_spend_increase",
+      "next_check_at",
+      "notice_at",
+      "notice_attempts",
+      "reason",
+      "runs_admitted",
+      "runs_new",
+      "runs_wanted",
+      "share_percent",
+      "started_at",
+      "state",
+      "to_version"
     ],
     "kind": "operational"
   },

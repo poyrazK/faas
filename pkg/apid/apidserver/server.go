@@ -4564,6 +4564,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agents/{agent}/dev-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgentDevRun)))))
 	mux.HandleFunc("PUT /v1/agents/{agent}/dev-sources/{sha256}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.uploadAgentDevSource))))
 	mux.HandleFunc("POST /v1/agents/{agent}/adoption", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.adoptAgent))))
+	mux.HandleFunc("GET /v1/agents/{agent}/rollout", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRollout))))
+	mux.HandleFunc("POST /v1/agents/{agent}/rollout", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.changeAgentRollout))))
 	mux.HandleFunc("GET /v1/agent-tests/{deployment}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.listDeploymentAgentTests))))
 	mux.HandleFunc("GET /v1/agent-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRuns))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRun))))

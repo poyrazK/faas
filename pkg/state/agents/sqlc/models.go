@@ -720,6 +720,27 @@ type AgentResourceLock struct {
 	NextAttemptAt  pgtype.Timestamptz
 }
 
+type AgentRollout struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	AgentID          pgtype.UUID
+	FromVersion      pgtype.Int4
+	ToVersion        int32
+	State            string
+	Reason           pgtype.Text
+	SharePercent     pgtype.Int4
+	RunsWanted       pgtype.Int4
+	MaxSpendIncrease pgtype.Int4
+	RunsAdmitted     int64
+	RunsNew          int64
+	Evidence         []byte
+	NextCheckAt      pgtype.Timestamptz
+	StartedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	NoticeAt         pgtype.Timestamptz
+	NoticeAttempts   int32
+}
+
 type AgentRun struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -985,6 +1006,7 @@ type AgentVersion struct {
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
+	Rollout               []byte
 }
 
 type AgentWebhookReceipt struct {

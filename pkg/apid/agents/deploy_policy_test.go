@@ -18,6 +18,7 @@ const accessYAML = `agents:
     prompt: agents/triage.md
     record_content: true
     keep_workspace: true
+    rollout: { share: 20, runs: 10, max_spend_increase: 50 }
     taint_mode: deny
     tools: { web_search: allow }
     web_search:
@@ -56,6 +57,9 @@ func TestResolveDeploymentAccessSettings(t *testing.T) {
 	p := got.CapabilityPolicy
 	if !got.RecordContent || !got.KeepWorkspace || p.TaintMode != "deny" {
 		t.Errorf("settings %+v, policy %+v", got, p)
+	}
+	if got.Rollout == nil || *got.Rollout != (api.AgentRolloutSettings{Share: 20, Runs: 10, MaxSpendIncrease: 50}) {
+		t.Errorf("rollout %+v", got.Rollout)
 	}
 	type binding struct {
 		Provider string `json:"provider"`

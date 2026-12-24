@@ -121,6 +121,30 @@ func startMissionBudgetNotifications(ctx context.Context, notices agentapprovaln
 	go n.Run(ctx)
 }
 
+// startAgentRolloutNotifications emails the account when a new version of an
+// agent went back by itself (ADR-20261223120000 §11). Without a mail
+// transport the notices wait.
+func startAgentRolloutNotifications(ctx context.Context, notices agentapprovalnotify.RolloutNotices, store any, m mail.Sender, reg prometheus.Registerer, log *slog.Logger) {
+	accounts, ok := store.(agentapprovalnotify.Accounts)
+	if !ok || m == nil {
+		log.Info("meterd: agent rollout notifications off", "store", ok, "mail", m != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_agent_rollout_notifications_total",
+		Help: "Emails about agent versions that went back, by outcome: sent, skipped (no verified email) or failed (tried again a few times). ADR-20261223120000.",
+	}, []string{"outcome"})
+	for _, o := range []string{agentapprovalnotify.OutcomeSent, agentapprovalnotify.OutcomeSkipped, agentapprovalnotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &agentapprovalnotify.RolloutNotifier{Notices: notices, Accounts: accounts, Mail: meterdChannelMailer{m}, Log: log,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
+	go n.Run(ctx)
+}
+
 // startAgentPauseNotifications emails the person who connected an agent
 // when its failure breaker paused it (ADR-20261213183141 §4). Without a mail
 // transport the rows wait.

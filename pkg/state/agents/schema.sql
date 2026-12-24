@@ -132,7 +132,8 @@ CREATE TABLE agent_versions (
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
- PRIMARY KEY (agent_id, version)
+ PRIMARY KEY (agent_id, version),
+ rollout jsonb
 );
 CREATE TABLE agent_runs (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2248,4 +2249,24 @@ CREATE TABLE agent_images (
  created_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, digest)
+);
+CREATE TABLE agent_rollouts (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ from_version integer,
+ to_version integer NOT NULL,
+ state text NOT NULL,
+ reason text,
+ share_percent integer,
+ runs_wanted integer,
+ max_spend_increase integer,
+ runs_admitted bigint NOT NULL DEFAULT 0,
+ runs_new bigint NOT NULL DEFAULT 0,
+ evidence jsonb,
+ next_check_at timestamptz NOT NULL DEFAULT now(),
+ started_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ notice_at timestamptz,
+ notice_attempts integer NOT NULL DEFAULT 0
 );

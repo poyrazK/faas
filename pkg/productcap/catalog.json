@@ -168,7 +168,8 @@
         "/v1/agent-tests",
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
-        "/v1/agents/{}/dev-sources"
+        "/v1/agents/{}/dev-sources",
+        "/v1/agents/{}/rollout"
       ],
       "cli": [
         "agents adopt",
@@ -176,6 +177,9 @@
         "agents pull",
         "agents replay",
         "agents capture",
+        "agents rollout get",
+        "agents rollout promote",
+        "agents rollout rollback",
         "agents test",
         "agents tests",
         "agents validate"

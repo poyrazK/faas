@@ -7117,6 +7117,17 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
+			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
+				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent rollout get pr-triage"}},
+				{Name: "promote", Short: "Give the new version all runs now, also after it went back", Positionals: []string{"<name>"},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent rollout promote pr-triage"}},
+				{Name: "rollback", Short: "Give the old version all runs; the app's release stays live", Positionals: []string{"<name>"},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent rollout rollback pr-triage"}},
+			}},
 			{Name: "pull", Short: "Write agents made through the API into gregale.yaml and prompt files", Positionals: []string{"[name]"},
 				Notes: []string{"It changes local files only. An agent that uses a setting gregale.yaml cannot express is refused."},
 				Flags: []cliFlag{

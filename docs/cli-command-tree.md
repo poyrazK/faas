@@ -236,6 +236,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents remotes revoke` | `gregale agent remote revoke` |
 | `gregale agents remotes update` | `gregale agent remote update` |
 | `gregale agents replay` | `gregale agent replay` |
+| `gregale agents rollout get` | `gregale agent rollout get` |
+| `gregale agents rollout promote` | `gregale agent rollout promote` |
+| `gregale agents rollout rollback` | `gregale agent rollout rollback` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |

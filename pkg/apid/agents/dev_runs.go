@@ -115,7 +115,7 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 			prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
 			return agentstore.DeployedAgent{}, prob
 		}
-		declared.Spec.Triggers = nil
+		declared.Spec.Triggers, declared.Spec.Rollout = nil, nil
 		if body.Test != nil {
 			if body.Deliver {
 				return agentstore.DeployedAgent{}, api.ErrValidation("a test run makes no deliveries")

@@ -54,6 +54,8 @@ type AgentConfig struct {
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
 	Tests []AgentTestConfig `yaml:"tests,omitempty"`
+	// Rollout gives a new version a share of the runs first (§11).
+	Rollout *AgentRolloutConfig `yaml:"rollout,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -187,6 +189,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 		return err
 	}
 	if err := a.validateAccess(); err != nil {
+		return err
+	}
+	if _, err := a.RolloutSettings(); err != nil {
 		return err
 	}
 	if err := a.validateModels(); err != nil {

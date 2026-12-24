@@ -287,6 +287,7 @@ func (s *Store) deletable(ctx context.Context, tx pgx.Tx, accountID string, agen
 // defaultVersion is the version a run that names none gets. The released
 // version is read from the app's deployments, never stored, so releasing or
 // rolling back the app is all it takes to change it (ADR-20261223120000 §2).
+// While that version rolls out, only its share of the runs gets it (§11).
 func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID, deploymentID string) (int, error) {
 	if agent.AppID == "" {
 		return agent.LatestVersion, nil
@@ -301,7 +302,7 @@ func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, agent Agent, acco
 	if deploymentID != "" {
 		version, err := s.q.DeploymentAgentVersion(ctx, tx, sqlc.DeploymentAgentVersionParams{DeploymentID: deploymentID, AppID: agent.AppID, Name: agent.Name})
 		if err == nil && version > 0 {
-			return int(version), nil
+			return s.deploymentVersion(ctx, tx, agent, accountID, int(version))
 		}
 		if err == nil {
 			return s.adoptedVersion(ctx, tx, agent, deploymentID)
@@ -315,10 +316,26 @@ func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, agent Agent, acco
 	if err != nil {
 		return 0, fmt.Errorf("read released version: %w", err)
 	}
-	if version == 0 {
-		return s.adoptedVersion(ctx, tx, agent, "")
+	next := int(version)
+	if next == 0 {
+		if next, err = s.adoptedVersion(ctx, tx, agent, ""); err != nil {
+			return 0, err
+		}
 	}
-	return int(version), nil
+	return s.rolloutVersion(ctx, tx, accountID, agent.ID, next)
+}
+
+// deploymentVersion is the version a run started by one deployment gets: the
+// one it pins, unless that is the released one and still rolls out (§11).
+func (s *Store) deploymentVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID string, pinned int) (int, error) {
+	released, err := s.q.ReleasedAgentVersion(ctx, tx, sqlc.ReleasedAgentVersionParams{AppID: agent.AppID, Name: agent.Name})
+	if err != nil {
+		return 0, fmt.Errorf("read released version: %w", err)
+	}
+	if int(released) != pinned {
+		return pinned, nil
+	}
+	return s.rolloutVersion(ctx, tx, accountID, agent.ID, pinned)
 }
 
 // adoptedVersion is the version an adopted agent runs until its app releases

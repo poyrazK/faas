@@ -167,6 +167,38 @@ tools that change something only if you add `--allow-tool <tool>`. Web pages,
 databases and connections answer with what they hold now, not at the time of
 the past run. Dev runs and runs that continued another cannot be replayed.
 
+## Roll out a new version gradually
+
+```yaml
+    rollout:
+      share: 20                 # percent of runs the new version takes
+      runs: 10                  # finished runs before it takes all, 5 to 100
+      max_spend_increase: 50    # optional: percent more model spend per run
+```
+
+Without `rollout`, a new version takes all runs when the app's release has all
+traffic. With it, the version takes its share first, starting with the next
+run, and the version before it takes the rest.
+
+The agent goes back to the old version when at least two runs of the new one
+failed, and a larger part of them than of the old version's last 50. With
+`max_spend_increase`, it also goes back when a run of the new version costs
+that much more on average, once both versions have 5 finished runs. You get an
+email. The app's release stays live.
+
+```sh
+gregale agent rollout get pr-triage        # compare both versions
+gregale agent rollout promote pr-triage    # all runs to the new version now
+gregale agent rollout rollback pr-triage   # all runs to the old version
+```
+
+- A version that went back stays back until you change the agent, or promote it.
+- Rolling back the app gives the old version all runs at once.
+- Triggers and their inputs are those of the new release from the start.
+- A run that names a version gets that version.
+- An agent's first version, and a version that took all runs before, take all
+  runs at once.
+
 ## Run your own image
 
 ```yaml
