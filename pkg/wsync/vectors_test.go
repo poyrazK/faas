@@ -210,6 +210,7 @@ type vectors struct {
 	Fetch         vectorFetch        `json:"fetch"`
 	Chunks        vectorChunks       `json:"chunks"`
 	Merges        []vectorMerge      `json:"merges"`
+	Dirs          []vectorDirs       `json:"dirs"`
 }
 
 func buildVectors(t *testing.T) vectors {
@@ -387,6 +388,7 @@ func buildVectors(t *testing.T) vectors {
 
 	// Chunk cutting.
 	v.Merges = mergeVectors()
+	v.Dirs = dirVectors()
 	v.Chunks = vectorChunks{Seeds: 32768, Zeros: 600 << 10}
 	data := chunkVectorData(v.Chunks.Seeds, v.Chunks.Zeros)
 	sum := sha256.Sum256(data)
@@ -530,18 +532,104 @@ func TestVectorsPushStreamsFromSDKs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var s vectorFetch
-		if err := json.Unmarshal(data, &s); err != nil {
+		var f struct {
+			vectorFetch
+			// Dirs is a stream of directory ops, which the SDKs write
+			// and never read.
+			Dirs vectorFetch `json:"dirs"`
+		}
+		if err := json.Unmarshal(data, &f); err != nil {
 			t.Fatalf("%s: %v", p, err)
 		}
-		raw, err := base64.StdEncoding.DecodeString(s.Stream)
-		if err != nil {
-			t.Fatalf("%s: %v", p, err)
-		}
-		got, _ := json.Marshal(readVectorStream(t, raw))
-		want, _ := json.Marshal(s.Ops)
-		if len(s.Ops) == 0 || !bytes.Equal(got, want) {
-			t.Errorf("%s reads as\n%s\nwant\n%s", p, got, want)
+		for _, s := range []vectorFetch{f.vectorFetch, f.Dirs} {
+			raw, err := base64.StdEncoding.DecodeString(s.Stream)
+			if err != nil {
+				t.Fatalf("%s: %v", p, err)
+			}
+			got, _ := json.Marshal(readVectorStream(t, raw))
+			want, _ := json.Marshal(s.Ops)
+			if len(s.Ops) == 0 || !bytes.Equal(got, want) {
+				t.Errorf("%s reads as\n%s\nwant\n%s", p, got, want)
+			}
 		}
 	}
+}
+
+// vectorDirSide is a DirSide with its files as paths.
+type vectorDirSide struct {
+	Dirs  Dirs     `json:"dirs"`
+	Files []string `json:"files"`
+	After []string `json:"after"`
+}
+
+type vectorDirs struct {
+	Name      string        `json:"name"`
+	Base      []string      `json:"base"`
+	BaseFiles []string      `json:"base_files"`
+	Local     vectorDirSide `json:"local"`
+	Remote    vectorDirSide `json:"remote"`
+	Direction string        `json:"direction"`
+	Plan      struct {
+		PushMake   []string `json:"push_make"`
+		PushRemove []string `json:"push_remove"`
+		PullMake   []string `json:"pull_make"`
+		PullRemove []string `json:"pull_remove"`
+		Base       []string `json:"base"`
+	} `json:"plan"`
+}
+
+func filesNamed(paths []string) Index {
+	idx := Index{}
+	for _, p := range paths {
+		idx[p] = Entry{Path: p, Type: TypeFile, Hash: HashLink(p)}
+	}
+	return idx
+}
+
+// dirVectors plans directories for each case; TestPlanDirs says what a few
+// of them must be, and the SDKs replay them all.
+func dirVectors() []vectorDirs {
+	side := func(dirs Dirs, files ...string) vectorDirSide {
+		return vectorDirSide{Dirs: dirs, Files: files, After: files}
+	}
+	empty := func(paths ...string) Dirs {
+		d := Dirs{}
+		for _, p := range paths {
+			d[p] = false
+		}
+		return d
+	}
+	after := func(s vectorDirSide, files ...string) vectorDirSide {
+		s.After = files
+		return s
+	}
+	cases := []vectorDirs{
+		{Name: "made here", Local: side(empty("a/b")), Remote: side(empty())},
+		{Name: "made there", Local: side(empty()), Remote: side(empty("a/b"))},
+		{Name: "removed here", Base: []string{"a/b"}, Local: side(empty()), Remote: side(empty("a/b"))},
+		{Name: "removed here, parent stays", Base: []string{"a/b"}, Local: side(empty("a")), Remote: side(empty("a/b"))},
+		{Name: "removed there", Base: []string{"a"}, Local: side(empty("a")), Remote: side(empty())},
+		{Name: "the last file deleted here", BaseFiles: []string{"a/f"}, Local: side(empty("a")), Remote: after(side(empty(), "a/f"))},
+		{Name: "directory deleted here with its files, ignored ones left there", BaseFiles: []string{"a/f"}, Local: side(empty()), Remote: side(Dirs{"a": true})},
+		{Name: "holds ignored files here", Local: side(Dirs{"logs": true}), Remote: side(empty())},
+		{Name: "removed there, holds ignored files here", Base: []string{"logs"}, Local: side(Dirs{"logs": true}), Remote: side(empty())},
+		{Name: "a file arrives in it", Base: []string{"a"}, Local: side(empty("a")), Remote: side(empty(), "a/f")},
+		{Name: "a file is in its place", Local: side(empty("a/b")), Remote: side(empty(), "a")},
+		{Name: "removed here, a new file there", Base: []string{"a"}, Local: after(side(empty()), "a/f"), Remote: side(empty(), "a/f")},
+		{Name: "push only", Base: []string{"gone"}, Local: side(empty("gone", "new")), Remote: side(empty("theirs")), Direction: DirectionPush},
+		{Name: "pull only", Base: []string{"gone"}, Local: side(empty("mine")), Remote: side(empty("gone", "theirs")), Direction: DirectionPull},
+	}
+	for i := range cases {
+		c := &cases[i]
+		if c.Direction == "" {
+			c.Direction = DirectionBoth
+		}
+		plan := PlanDirs(c.Base, filesNamed(c.BaseFiles), c.Local.side(), c.Remote.side(), c.Direction)
+		c.Plan.PushMake, c.Plan.PushRemove, c.Plan.PullMake, c.Plan.PullRemove, c.Plan.Base = plan.PushMake, plan.PushRemove, plan.PullMake, plan.PullRemove, plan.Base
+	}
+	return cases
+}
+
+func (s vectorDirSide) side() DirSide {
+	return DirSide{Dirs: s.Dirs, Files: filesNamed(s.Files), After: filesNamed(s.After)}
 }

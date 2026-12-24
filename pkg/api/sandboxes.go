@@ -1327,6 +1327,10 @@ type HydrateSandboxWorkspaceResponse struct {
 type SandboxManifestRequest struct {
 	Path   string   `json:"path,omitempty"`
 	Ignore []string `json:"ignore,omitempty"`
+	// Dirs also lists the directories that hold nothing synced (amendment
+	// 12), as lines of type "dir": size 1 marks one that holds only what the
+	// patterns skip. A session too old to list them leaves End.Dirs unset.
+	Dirs bool `json:"dirs,omitempty"`
 }
 
 // SandboxManifestLine is one line of a files:manifest answer
@@ -1345,6 +1349,9 @@ type SandboxManifestLine struct {
 type SandboxManifestEnd struct {
 	Entries int   `json:"entries"`
 	Bytes   int64 `json:"bytes"`
+	// Dirs says directories are listed, and that files:sync takes "mkdir"
+	// and "rmdir" ops.
+	Dirs bool `json:"dirs,omitempty"`
 }
 
 // SandboxSyncResult answers POST /v1/sandboxes/{id}/files:sync.
