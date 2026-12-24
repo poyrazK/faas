@@ -113,6 +113,12 @@ steps with a new prompt.
   up to `AgentRunCheckpointSessionMaxMillis` (1 s). Past that the call gets no
   checkpoint, and its changes are in the next one.
 
+`TestMetalAgentRunRewindsThroughStorage` (2026-12-24, same host) takes the whole
+path: agentd, schedd, vmmd and storage, with a stand-in for Claude Code that makes
+four model calls. Going back to steps 2 and 3, to step 3 again, and to a step of a
+rewound run each gave exactly that step's files and session, about 3 to 4 s after
+the run was asked for.
+
 Not covered: parallel model calls, and a real model.
 
 ## Consequences
