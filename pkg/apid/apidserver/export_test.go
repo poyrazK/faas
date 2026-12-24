@@ -3210,6 +3210,11 @@ func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
 	return validateSandboxRunningBillingLiveDate(value)
 }
 
+// SandboxSpendCapReachedForTest runs the sandbox spend cap gate.
+func (s *server) SandboxSpendCapReachedForTest(ctx context.Context, acct state.Account) *api.Problem {
+	return s.sandboxSpendCapReached(ctx, acct)
+}
+
 // SetSandboxBillingForTest swaps the sandbox billing store.
 func (s *server) SetSandboxBillingForTest(st sandboxBillingStore) { s.sandboxBilling = st }
 

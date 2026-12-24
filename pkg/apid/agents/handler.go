@@ -606,10 +606,13 @@ func (h *Handler) runWorkspaceProblem(acct state.Account, asked bool) *api.Probl
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var integration *agentstore.IntegrationError
+	var spendCap *agentstore.SpendCapError
 	if p := deployProblem(err); p != nil {
 		return p
 	}
 	switch {
+	case errors.As(err, &spendCap):
+		return api.ErrSandboxSpendCapReached(spendCap.ObservedCents, spendCap.CapCents)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrSearchIntegration):
