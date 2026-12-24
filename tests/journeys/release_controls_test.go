@@ -84,16 +84,24 @@ func TestReleaseControls(t *testing.T) {
 	})
 
 	s.step("gate_aborts_canary", func(t *testing.T) {
-		skipHidden(t, hidden, "synthetic-checks")
-		check := str(object(t, tg.ok(t, time.Minute, "alert", "check", "create", "--app", slug, "--name", "gate-check",
-			"--path", "/gate-check", "--expect-status", "200", "--every-minutes", "5").stdout), "id")
-		// The gate goes first: a check that a gate probes cannot be deleted.
-		defer tg.run(t, time.Minute, "alert", "check", "delete", "--app", slug, "--yes", check)
-		tg.ok(t, time.Minute, "release", "gate", "create", "--app", slug, "--name", "gate-check",
-			"--check", "gate-check", "--min-samples", "2")
-		defer tg.run(t, time.Minute, "release-gates", "rm", "gate-check", "--app", slug, "--yes")
-		// Stages longer than the gate needs for its probes, one a minute.
-		id := releaseID(t, releaseNoWait(t, tg, slug, "gatefail", "--canary-preset", "slow"))
+		tg.ok(t, time.Minute, "release", "gate", "create", "--app", slug, "--name", "no-new-errors",
+			"--new-errors", "--min-events", "3")
+		defer tg.run(t, time.Minute, "release-gates", "rm", "no-new-errors", "--app", slug, "--yes")
+		// Half the traffic, for longer than the gate needs: the canary must
+		// not complete before the gateway has recorded its errors.
+		id := releaseID(t, releaseNoWait(t, tg, slug, "gatefail", "--canary-preset", "custom", "--canary-stages", "50@10m,100@0s"))
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(500 * time.Millisecond):
+					get(base + "/gate-check")
+				}
+			}
+		}()
 		dep := waitRelease(t, tg, id, "the gate aborts the canary", deployLimit+15*time.Minute, func(dep map[string]any) bool {
 			return str(dep, "rollout_state") == "aborted" || str(dep, "rollout_state") == "complete"
 		})

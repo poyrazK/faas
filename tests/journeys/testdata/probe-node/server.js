@@ -549,10 +549,10 @@ const server = http.createServer((req, res) => {
       }
       return json(res, 200, { ok: true });
     case "/gate-check":
-      // A "gatefail" release misses this route and nothing else, so only a
+      // A "gatefail" release refuses this route and nothing else, so only a
       // release gate can tell it from a good one (TestReleaseControls).
       if (version.startsWith("gatefail")) {
-        return json(res, 404, { error: "not found", version });
+        return json(res, 422, { error: "refused", version });
       }
       return json(res, 200, { ok: true, version });
     case "/env": {

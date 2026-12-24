@@ -5732,7 +5732,6 @@
       "description": "Require named approvers before a release proceeds.",
       "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
@@ -5778,7 +5777,6 @@
       "description": "Hold a rollout until SLO, error and metric gates pass.",
       "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
