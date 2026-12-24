@@ -3256,3 +3256,6 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
+
+// LocalSpansWriterTarget exposes localSpansWriterTarget.
+var LocalSpansWriterTarget = localSpansWriterTarget

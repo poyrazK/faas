@@ -757,6 +757,29 @@ rng-addon-check: ## Verify the committed reseed.node is the reproducible build o
 	  { echo "rng-addon-check: committed reseed.node is not the build of reseed.c; run make rng-addon"; exit 1; }
 	@echo "rng-addon-check: OK"
 
+# The single-file Node tracing bundle guest-init preloads when the app's base
+# image has no /opt/gregale/tracing (ADR-958 amendment 2026-12-24). npm ci uses
+# the runner images' lockfile, so both ship the same OpenTelemetry versions.
+TRACING_BUNDLE := guest/init/tracingbundle/node-tracing.cjs.gz
+define build_tracing_bundle
+	tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && \
+	  cp guest/tracing/node/package.json guest/tracing/node/package-lock.json guest/tracing/node.cjs "$$tmp/" && \
+	  (cd "$$tmp" && npm ci --ignore-scripts --no-audit --no-fund --silent && \
+	    npx --no-install esbuild node.cjs --bundle --minify --platform=node --target=node18 \
+	      --define:GREGALE_TRACING_BUNDLED=true --log-level=warning --outfile=bundle.cjs) && \
+	  python3 -c 'import gzip,sys; sys.stdout.buffer.write(gzip.compress(open(sys.argv[1],"rb").read(), 9, mtime=0))' "$$tmp/bundle.cjs"
+endef
+
+.PHONY: tracing-bundle tracing-bundle-check
+tracing-bundle: ## Rebuild guest-init's Node tracing bundle from guest/tracing (ADR-958; needs npm)
+	@mkdir -p $(dir $(TRACING_BUNDLE)); $(build_tracing_bundle) > $(TRACING_BUNDLE).tmp && mv $(TRACING_BUNDLE).tmp $(TRACING_BUNDLE)
+
+tracing-bundle-check: ## Verify the committed Node tracing bundle is the build of guest/tracing (ADR-958; compares uncompressed bytes)
+	@out=$$(mktemp) && ($(build_tracing_bundle)) > "$$out" && \
+	  if [ "$$(gunzip -c < "$$out" | shasum -a 256)" != "$$(gunzip -c < $(TRACING_BUNDLE) | shasum -a 256)" ]; then \
+	    echo "tracing-bundle-check: $(TRACING_BUNDLE) is not the build of guest/tracing; run make tracing-bundle"; rm -f "$$out"; exit 1; fi; \
+	  rm -f "$$out"; echo "tracing-bundle-check: OK"
+
 .PHONY: migration-new
 migration-new: ## Create timestamped migration: make migration-new NAME=add_job_priority
 	@test -n "$(NAME)" || (echo "NAME is required, e.g. make migration-new NAME=add_job_priority"; exit 1)
