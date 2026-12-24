@@ -150,8 +150,16 @@ The Check is named `Gregale / <definition>`, so it can be a required check.
   text and no output values**, because Checks on a public repository are
   public.
 - apid owns the run record. githubd is the only writer to GitHub, and keeps
-  the Check ID, lease and last delivered version in its own delivery table.
-- A draft, or a base branch the trigger doesn't match, gets no Check.
+  the Check ID, lease and last delivered version in its own delivery table,
+  `sandbox_job_pull_request_checks`.
+- A draft, or a base branch the trigger doesn't match, gets no Check. If the
+  pull request changes that way while its Check is already open, the Check ends
+  as `cancelled`.
+- A completed Check is never reopened. A commit that runs again, for example
+  after the pull request is reopened, gets a new Check with the same name.
+- A Check is updated at most every 5 seconds, and only when its text changes.
+- While GitHub is down, githubd retries for about a day. When GitHub refuses
+  the Check, it stops after 10 attempts, until the run changes.
 
 ### 8. Limits
 
@@ -164,8 +172,8 @@ it. Finished records are kept as long as their job, and at least 7 days.
 
 `FAAS_SANDBOX_JOB_PULL_REQUESTS=1` on apid allows triggers and runs, and on
 githubd allows Checks. It defaults to off, on top of the `agents` capability.
-Turning it off stops new runs; running jobs finish and their Checks are still
-delivered.
+Turning it off stops new runs; running jobs finish and their open Checks still
+get a result.
 
 It also needs `FAAS_GITHUBD_AUTOMATION_EVENTS=1`. That switch does more than
 this feature: it publishes `gregale.github` events to every account with
