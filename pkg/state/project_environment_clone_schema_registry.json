@@ -27951,6 +27951,7 @@
       "app_id",
       "bucket_start",
       "id",
+      "late",
       "state"
     ],
     "kind": "operational"
@@ -27958,6 +27959,7 @@
   {
     "table": "request_analytics_coverage_watermarks",
     "columns": [
+      "clean_started_at",
       "node_name",
       "previous_source_at",
       "registered_at",
@@ -27969,6 +27971,7 @@
   {
     "table": "request_analytics_coverage_intervals",
     "columns": [
+      "clean_start",
       "covered_since",
       "covered_until",
       "node_name",
