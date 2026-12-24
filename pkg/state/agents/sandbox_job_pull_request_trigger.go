@@ -18,18 +18,25 @@ var (
 // account does not have and ErrSandboxJobTriggerNotFound for one without a
 // trigger.
 func (s *Store) SandboxJobPullRequestTrigger(ctx context.Context, account, name string) (api.SandboxJobPullRequestTrigger, error) {
+	trigger, _, err := s.SandboxJobPullRequestSource(ctx, account, name)
+	return trigger, err
+}
+
+// SandboxJobPullRequestSource also returns GitHub's ID of the trigger's
+// repository.
+func (s *Store) SandboxJobPullRequestSource(ctx context.Context, account, name string) (api.SandboxJobPullRequestTrigger, int64, error) {
 	var out api.SandboxJobPullRequestTrigger
 	row, err := s.q.GetSandboxJobPullRequestTrigger(ctx, s.pool, sqlc.GetSandboxJobPullRequestTriggerParams{AccountID: account, Name: name})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, ErrNotFound
+		return out, 0, ErrNotFound
 	}
 	if err != nil {
-		return out, err
+		return out, 0, err
 	}
 	if row.Repository == "" {
-		return out, ErrSandboxJobTriggerNotFound
+		return out, 0, ErrSandboxJobTriggerNotFound
 	}
-	return api.SandboxJobPullRequestTrigger{Repository: row.Repository, InstallationID: row.InstallationID, BaseBranches: row.BaseBranches}, nil
+	return api.SandboxJobPullRequestTrigger{Repository: row.Repository, InstallationID: row.InstallationID, BaseBranches: row.BaseBranches}, row.RepositoryID, nil
 }
 
 // PutSandboxJobPullRequestTrigger replaces the definition's trigger. limit
