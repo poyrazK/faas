@@ -22754,8 +22754,12 @@ SELECT sb.account_id, sb.id, 'browser', $1::text, 'browser_help', $2::text
   FROM sandbox_sessions sb
  WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND (c.kind='browser_help' OR (c.kind='captcha' AND $2::text='captcha'))
-                      AND c.created_at > now() - make_interval(secs => $5::integer))
+                    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM sandbox_desktop_runs r
+                                         WHERE r.session_id=sb.id AND r.state='acting') AS acting) run
+                    WHERE c.sandbox_id=sb.id
+                      AND ((c.kind='browser_help' AND NOT run.acting) OR (c.kind='captcha' AND $2::text='captcha'))
+                      AND c.created_at > now() - make_interval(secs => CASE WHEN run.acting
+                            THEN $5::integer ELSE $6::integer END))
 `
 
 type RecordSandboxBrowserHelpParams struct {
@@ -22763,18 +22767,23 @@ type RecordSandboxBrowserHelpParams struct {
 	Reason      string
 	SandboxID   string
 	LeaseToken  string
+	RunAlertSec int32
 	IntervalSec int32
 }
 
 // agentd asks a person to help a browser session's agent (ADR-20261202083459
 // amendment 1), under the session's lease and at most once per interval per
-// session. A CAPTCHA alert already asked for reason captcha.
+// session. A CAPTCHA alert already asked for reason captcha. A hosted run
+// (ADR-20261223230500 §3) asks each time: it waits for a hand-back, so a
+// new request follows one a person answered; only the alert of the CAPTCHA
+// it asks about, seconds old, already did.
 func (q *Queries) RecordSandboxBrowserHelp(ctx context.Context, db DBTX, arg RecordSandboxBrowserHelpParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxBrowserHelp,
 		arg.PageOrigin,
 		arg.Reason,
 		arg.SandboxID,
 		arg.LeaseToken,
+		arg.RunAlertSec,
 		arg.IntervalSec,
 	)
 	if err != nil {

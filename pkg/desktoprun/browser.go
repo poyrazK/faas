@@ -22,7 +22,8 @@ const ToolScreenshot = "screenshot"
 const browserPromptBase = `You operate a web browser in a sandbox through the tools you are given, to reach the goal the user gives you.
 
 - Each tool answers with the page after it: its URL and title, its visible controls with refs, its tabs and its text. Start with snapshot, or with navigate when the goal names a site.
-- A ref is good only until the next call. Use the refs of the latest page.
+- Call one tool at a time. A ref is good only until the next call: use the refs of the latest page.
+- A page's confirm or prompt dialog is cancelled unless you say otherwise. When the page reports one was dismissed and the goal needs it, click the control again with dialog accept. Accepting a dialog counts as the step it confirms.
 - Take a screenshot only when the text does not tell you enough, such as for a chart, a map or an image.
 - When you meet a sign-in, a verification code or a CAPTCHA, call request_help with the reason instead of guessing. A person will take over the browser's live view; you get the page back when they hand it over.
 - Never type a password, a code or card details. At a payment, call request_help with payment.
@@ -71,7 +72,11 @@ var browserTools = []browserTool{
 	{ToolScreenshot, "Read the page and see its viewport as an image.", map[string]any{}},
 	{"navigate", "Load a URL in the active tab.", map[string]any{"url": stringField("An http or https URL")}},
 	{"back", "Go back one page.", map[string]any{}},
-	{"click", "Click a control.", map[string]any{"ref": refField}},
+	{"click", "Click a control. dialog answers a confirm or prompt dialog the click opens.", map[string]any{"ref": refField,
+		"dialog":      enumField([]string{dialogNone, dialogAccept, dialogDismiss}),
+		"dialog_text": stringField("The answer to a prompt dialog, with accept; empty otherwise")}},
+	{"answer_dialog", "Answer the dialog the page says is open.", map[string]any{"accept": map[string]any{"type": "boolean"},
+		"text": stringField("The answer to a prompt dialog, with accept; empty otherwise")}},
 	{"hover", "Move the mouse over a control, to open a menu or a tooltip.", map[string]any{"ref": refField}},
 	{"type", "Replace a field's value with text.", map[string]any{"ref": refField, "text": stringField("What to enter"),
 		"submit": map[string]any{"type": "boolean", "description": "Press Enter after the text"}}},
@@ -91,6 +96,13 @@ var browserTools = []browserTool{
 		"confirmation. The run pauses until they hand the browser back; you then get the page.",
 		map[string]any{"reason": enumField(api.SandboxBrowserHelpReasons)}},
 }
+
+// What click does with a dialog it opens.
+const (
+	dialogNone    = "none"
+	dialogAccept  = "accept"
+	dialogDismiss = "dismiss"
+)
 
 // browserWaitMaxSec keeps a wait inside its action's timeout.
 const browserWaitMaxSec = 20
@@ -125,6 +137,22 @@ type BrowserCall struct {
 	Tab        int
 	MaxChars   int
 	Screenshot bool
+	// Dialog answers a JavaScript dialog the action opens or finds open.
+	Dialog *api.SandboxBrowserDialogAnswer
+}
+
+// BrowserRefTool reports whether a text view tool acts on a ref. Every
+// action numbers the page's controls again, so a ref is good only for a
+// turn's first call.
+func BrowserRefTool(name string) bool {
+	return slices.ContainsFunc(browserTools, func(t browserTool) bool { return t.name == name && t.properties["ref"] != nil })
+}
+
+func dialogAnswer(accept bool, text string) *api.SandboxBrowserDialogAnswer {
+	if !accept {
+		text = ""
+	}
+	return &api.SandboxBrowserDialogAnswer{Accept: accept, Text: text}
 }
 
 // BrowserAction reads a text view tool call. refusal says why the call
@@ -134,17 +162,20 @@ func BrowserAction(name string, raw json.RawMessage) (BrowserCall, string) {
 		return BrowserCall{}, "no tool named " + name
 	}
 	var in struct {
-		URL       string   `json:"url"`
-		Ref       int      `json:"ref"`
-		Text      string   `json:"text"`
-		Submit    bool     `json:"submit"`
-		Values    []string `json:"values"`
-		Checked   *bool    `json:"checked"`
-		Key       string   `json:"key"`
-		Direction string   `json:"direction"`
-		Seconds   int      `json:"seconds"`
-		Tab       int      `json:"tab"`
-		MaxChars  int      `json:"max_chars"`
+		URL        string   `json:"url"`
+		Ref        int      `json:"ref"`
+		Text       string   `json:"text"`
+		Submit     bool     `json:"submit"`
+		Values     []string `json:"values"`
+		Checked    *bool    `json:"checked"`
+		Key        string   `json:"key"`
+		Direction  string   `json:"direction"`
+		Seconds    int      `json:"seconds"`
+		Tab        int      `json:"tab"`
+		MaxChars   int      `json:"max_chars"`
+		Dialog     string   `json:"dialog"`
+		DialogText string   `json:"dialog_text"`
+		Accept     bool     `json:"accept"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &in) != nil {
 		return BrowserCall{}, name + "'s input is not what the tool takes"
@@ -152,6 +183,12 @@ func BrowserAction(name string, raw json.RawMessage) (BrowserCall, string) {
 	call := BrowserCall{Kind: name, URL: in.URL, Ref: in.Ref, Text: in.Text, Submit: in.Submit, Values: in.Values, Checked: in.Checked,
 		Key: in.Key, Direction: in.Direction, Tab: in.Tab}
 	switch name {
+	case "click":
+		if in.Dialog == dialogAccept || in.Dialog == dialogDismiss {
+			call.Dialog = dialogAnswer(in.Dialog == dialogAccept, in.DialogText)
+		}
+	case "answer_dialog":
+		call.Kind, call.Text, call.Dialog = "snapshot", "", dialogAnswer(in.Accept, in.Text)
 	case "snapshot":
 		call.MaxChars = min(max(in.MaxChars, 0), api.SandboxBrowseMaxChars)
 	case ToolScreenshot:
@@ -218,7 +255,7 @@ func BrowserPage(output []byte) string {
 		line("The page shows a CAPTCHA; call request_help with captcha.")
 	}
 	if len(p.DialogOpen) > 0 && string(p.DialogOpen) != "null" {
-		line("A dialog is open: %s", p.DialogOpen)
+		line("A dialog is open; answer it with answer_dialog: %s", p.DialogOpen)
 	}
 	if p.Withheld {
 		line("No screenshot: card details on the page could not be covered.")

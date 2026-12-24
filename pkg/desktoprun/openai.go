@@ -444,6 +444,10 @@ func OpenAIRequest(in Input) ([]byte, error) {
 		"include":           []string{"reasoning.encrypted_content"},
 		"max_output_tokens": api.SandboxDesktopRunMaxOutputTokens,
 	}
+	if in.View == api.SandboxBrowserRunViewText {
+		// A ref is good only until the next call.
+		body["parallel_tool_calls"] = false
+	}
 	return json.Marshal(body)
 }
 

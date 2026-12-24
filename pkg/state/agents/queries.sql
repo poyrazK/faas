@@ -3031,14 +3031,21 @@ SELECT sb.account_id, sb.id, sqlc.arg(provider)::text, sqlc.arg(page_origin)::te
 -- name: RecordSandboxBrowserHelp :execrows
 -- agentd asks a person to help a browser session's agent (ADR-20261202083459
 -- amendment 1), under the session's lease and at most once per interval per
--- session. A CAPTCHA alert already asked for reason captcha.
+-- session. A CAPTCHA alert already asked for reason captcha. A hosted run
+-- (ADR-20261223230500 §3) asks each time: it waits for a hand-back, so a
+-- new request follows one a person answered; only the alert of the CAPTCHA
+-- it asks about, seconds old, already did.
 INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
 SELECT sb.account_id, sb.id, 'browser', sqlc.arg(page_origin)::text, 'browser_help', sqlc.arg(reason)::text
   FROM sandbox_sessions sb
  WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND (c.kind='browser_help' OR (c.kind='captcha' AND sqlc.arg(reason)::text='captcha'))
-                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+                    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM sandbox_desktop_runs r
+                                         WHERE r.session_id=sb.id AND r.state='acting') AS acting) run
+                    WHERE c.sandbox_id=sb.id
+                      AND ((c.kind='browser_help' AND NOT run.acting) OR (c.kind='captcha' AND sqlc.arg(reason)::text='captcha'))
+                      AND c.created_at > now() - make_interval(secs => CASE WHEN run.acting
+                            THEN sqlc.arg(run_alert_sec)::integer ELSE sqlc.arg(interval_sec)::integer END));
 
 -- name: RecordSandboxDesktopHelp :execrows
 -- agentd asks a person to help a desktop session's agent (ADR-20261124075005

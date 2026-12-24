@@ -35,7 +35,10 @@ func TestBrowserTextRequest(t *testing.T) {
 		if !strings.Contains(prompt, "web browser") || !strings.Contains(prompt, "request_help with confirmation") || strings.Contains(prompt, "find the price") {
 			t.Errorf("%s prompt = %s", name, prompt)
 		}
-		if len(req.Tools) != 17 {
+		if one := map[string]string{"anthropic": `"disable_parallel_tool_use":true`, "openai": `"parallel_tool_calls":false`}[name]; !strings.Contains(string(body), one) {
+			t.Errorf("%s may call several tools a turn: no %s", name, one)
+		}
+		if len(req.Tools) != 18 {
 			t.Fatalf("%s has %d tools", name, len(req.Tools))
 		}
 		for _, tool := range req.Tools {
@@ -86,6 +89,16 @@ func TestBrowserAction(t *testing.T) {
 			return c.Kind == "wait" && c.WaitFor == "ms" && c.WaitMS == 20_000
 		}},
 		{name: "snapshot", input: `{"max_chars":9999999}`, check: func(c desktoprun.BrowserCall) bool { return c.MaxChars == api.SandboxBrowseMaxChars }},
+		{name: "click", input: `{"ref":3,"dialog":"none","dialog_text":""}`, check: func(c desktoprun.BrowserCall) bool { return c.Ref == 3 && c.Dialog == nil }},
+		{name: "click", input: `{"ref":3,"dialog":"accept","dialog_text":"yes"}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Dialog != nil && c.Dialog.Accept && c.Dialog.Text == "yes"
+		}},
+		{name: "click", input: `{"ref":3,"dialog":"dismiss","dialog_text":"yes"}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Dialog != nil && !c.Dialog.Accept && c.Dialog.Text == ""
+		}},
+		{name: "answer_dialog", input: `{"accept":true,"text":"7"}`, check: func(c desktoprun.BrowserCall) bool {
+			return c.Kind == "snapshot" && c.Text == "" && c.Dialog != nil && c.Dialog.Accept && c.Dialog.Text == "7"
+		}},
 		{name: "evaluate", input: `{}`, refusal: "no tool named"},
 		{name: "request_help", input: `{"reason":"captcha"}`, refusal: "no tool named"},
 		{name: "click", input: `{"ref":"three"}`, refusal: "not what the tool takes"},

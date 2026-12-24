@@ -110,7 +110,7 @@ func runsActiveMax(acct state.Account, sb agentstore.Sandbox) (string, int) {
 
 // runSessionRefusal refuses a session that takes no runs: one that is
 // neither a desktop nor a browser, one whose kind is switched off, or one
-// an agent thread drives.
+// an agent thread or an agent run drives.
 func (h *Handler) runSessionRefusal(ctx context.Context, store RunStore, acct state.Account, sb agentstore.Sandbox) *api.Problem {
 	switch {
 	case sb.DesktopResolution == "" && !sb.Browser:
@@ -123,6 +123,10 @@ func (h *Handler) runSessionRefusal(ctx context.Context, store RunStore, acct st
 	}
 	th, err := store.BrowserSessionThread(ctx, acct.ID, sb.ID)
 	switch {
+	case err == nil && th.RunOpened:
+		// ADR-20261027090016 amendment 4: only the run acts on its session.
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent session",
+			"an agent run opened this session through the capability gateway; only that run acts on it")
 	case err == nil && th.EndpointID != "":
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent session",
 			"an agent thread opened this session with gregale_desktop or gregale_browser; only that thread acts on it")
@@ -305,8 +309,11 @@ func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktop
 		out.Error = &api.SandboxDesktopRunError{Code: run.ErrorCode, Detail: run.ErrorDetail}
 	}
 	if run.State == api.SandboxDesktopRunWaitingForPerson && run.HelpAskedAt != nil {
-		out.Help = &api.SandboxDesktopRunHelp{Reason: run.HelpReason, AskedAt: *run.HelpAskedAt,
-			Watch: "gregale sandbox session watch " + run.SessionID}
+		watch := "gregale sandbox session watch " + run.SessionID
+		if run.View != "" { // Only a browser's run has a view.
+			watch = "gregale sandbox browser watch " + run.SessionID + " --control"
+		}
+		out.Help = &api.SandboxDesktopRunHelp{Reason: run.HelpReason, AskedAt: *run.HelpAskedAt, Watch: watch}
 	}
 	for _, st := range steps {
 		step := api.SandboxDesktopRunStep{N: st.N, Note: st.Note, AIRequestID: st.AIRequestID, Actions: []api.SandboxDesktopRunAction{}}

@@ -294,6 +294,10 @@ func desktopRunError(u desktoprun.ToolUse, text string) agentstore.SandboxDeskto
 func (s *Sandboxes) runDesktopRunTool(ctx context.Context, work *desktopRunWork, i int, u desktoprun.ToolUse) (agentstore.SandboxDesktopRunResult, string) {
 	key := "run:" + work.run.ID + ":" + strconv.Itoa(work.run.Steps) + ":" + strconv.Itoa(i)
 	switch {
+	case work.browser && i > 0 && desktoprun.BrowserRefTool(u.Name):
+		// The turn's earlier call numbered the controls again: this ref may
+		// now name another one.
+		return desktopRunError(u, "not run: the page was read again since this ref; use a ref of the latest page"), ""
 	case work.browser && u.Name != desktoprun.ToolRequestHelp:
 		return s.runBrowserRunTool(ctx, work, key, u), ""
 	case u.Toolset == desktoprun.ToolsetName && u.Name == "wait":
@@ -615,6 +619,10 @@ func desktopRunAction(member string, raw json.RawMessage, w, h int) (kind string
 	return "", args, nil, member + " is not available on this desktop"
 }
 
+// browserHumanControl is gregale-browser act's exit code while a person has
+// control in the live view (ACT_HUMAN_CONTROL).
+const browserHumanControl = 75
+
 // runDesktopRunHelp sends a request_help call's help request; park is its
 // reason once the request went out.
 func (s *Sandboxes) runDesktopRunHelp(ctx context.Context, work *desktopRunWork, key string, u desktoprun.ToolUse) (agentstore.SandboxDesktopRunResult, string) {
@@ -644,6 +652,10 @@ func (s *Sandboxes) runDesktopRunHelp(ctx context.Context, work *desktopRunWork,
 	res, _, problem := s.desktopRunActionResult(ctx, work, key, kind, agentstore.SandboxActionArgs{Text: in.Reason})
 	if problem != "" {
 		return agentstore.SandboxDesktopRunResult{}, ""
+	}
+	if work.browser && res.ExitCode != nil && *res.ExitCode == browserHumanControl {
+		// A person already has control: the run waits for their hand-back.
+		return agentstore.SandboxDesktopRunResult{}, in.Reason
 	}
 	if res.ExitCode == nil || *res.ExitCode != 0 {
 		return desktopRunError(u, desktopRunActionError(res)), ""

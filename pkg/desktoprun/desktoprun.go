@@ -249,6 +249,10 @@ func Request(in Input) ([]byte, error) {
 		"cache_control": map[string]string{"type": "ephemeral"},
 		"messages":      messages,
 	}
+	if in.View == api.SandboxBrowserRunViewText {
+		// A ref is good only until the next call.
+		body["tool_choice"] = map[string]any{"type": "auto", "disable_parallel_tool_use": true}
+	}
 	return json.Marshal(body)
 }
 

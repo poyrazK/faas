@@ -18,6 +18,7 @@ import (
 type browserRunStore struct {
 	outputs  map[string]string
 	failing  map[string]bool
+	codes    map[string]int
 	kinds    []string
 	args     []agentstore.SandboxActionArgs
 	results  []agentstore.SandboxDesktopRunResult
@@ -63,6 +64,9 @@ func (f *browserRunStore) SandboxActionResult(_ context.Context, _, _ string, se
 	if f.failing[kind] {
 		code = 1
 	}
+	if c, ok := f.codes[kind]; ok {
+		code = c
+	}
 	return agentstore.SandboxActionResult{Kind: kind, State: agentstore.SandboxActionDone, ExitCode: &code, Output: []byte(f.outputs[kind])}, nil
 }
 
@@ -83,13 +87,28 @@ func acting(content string) agentstore.ActingSandboxDesktopRun {
 func TestBrowserRunActs(t *testing.T) {
 	store := &browserRunStore{outputs: map[string]string{"navigate": `{"url":"https://example.com/","title":"Shop","text":"Price $5"}`,
 		"click": "ref 9 is not on the page"}, failing: map[string]bool{"click": true}}
-	workBrowserRun(store, acting(`[{"type":"tool_use","id":"t1","name":"navigate","input":{"url":"https://example.com/"}},
-		{"type":"tool_use","id":"t2","name":"click","input":{"ref":9}},{"type":"tool_use","id":"t3","name":"back","input":{}}]`))
-	if !slices.Equal(store.kinds, []string{"navigate", "click"}) || !store.done || len(store.results) != 3 {
+	workBrowserRun(store, acting(`[{"type":"tool_use","id":"t1","name":"navigate","input":{"url":"https://example.com/"}}]`))
+	if r := store.results; !slices.Equal(store.kinds, []string{"navigate"}) || !store.done || r[0].IsError || !strings.Contains(r[0].Text, "Price $5") {
 		t.Fatalf("ran %q, results %+v", store.kinds, store.results)
 	}
-	if r := store.results; r[0].IsError || !strings.Contains(r[0].Text, "Price $5") || !r[1].IsError || !strings.Contains(r[1].Text, "ref 9") || !r[2].IsError {
-		t.Fatalf("results = %+v", store.results)
+	workBrowserRun(store, acting(`[{"type":"tool_use","id":"t2","name":"click","input":{"ref":9}},{"type":"tool_use","id":"t3","name":"back","input":{}}]`))
+	if r := store.results; !slices.Equal(store.kinds, []string{"navigate", "click"}) || len(r) != 2 || !r[0].IsError ||
+		!strings.Contains(r[0].Text, "ref 9") || !r[1].IsError {
+		t.Fatalf("after a failed click ran %q, results %+v", store.kinds, store.results)
+	}
+
+	// The first call numbers the page's controls again, so a later ref may
+	// name another control: it is refused, not clicked.
+	stale := &browserRunStore{outputs: store.outputs}
+	workBrowserRun(stale, acting(`[{"type":"tool_use","id":"t1","name":"navigate","input":{"url":"https://example.com/"}},
+		{"type":"tool_use","id":"t2","name":"click","input":{"ref":7}}]`))
+	if r := stale.results; !slices.Equal(stale.kinds, []string{"navigate"}) || len(r) != 2 || !r[1].IsError || !strings.Contains(r[1].Text, "latest page") {
+		t.Fatalf("a stale ref ran %q: %+v", stale.kinds, stale.results)
+	}
+	dialog := &browserRunStore{outputs: map[string]string{"click": `{"url":"https://example.com/"}`}}
+	workBrowserRun(dialog, acting(`[{"type":"tool_use","id":"t1","name":"click","input":{"ref":1,"dialog":"accept","dialog_text":""}}]`))
+	if len(dialog.args) != 1 || dialog.args[0].Dialog == nil || !dialog.args[0].Dialog.Accept || dialog.results[0].IsError {
+		t.Fatalf("a click that accepts its dialog ran %+v: %+v", dialog.args, dialog.results)
 	}
 
 	private := &browserRunStore{}
@@ -109,6 +128,14 @@ func TestBrowserRunAsksAPerson(t *testing.T) {
 	if !slices.Equal(store.kinds, []string{api.SandboxBrowserActionHelpStatus, api.SandboxBrowserActionRequestHelp}) ||
 		store.args[0].Text != api.SandboxBrowserHelpArm || store.args[1].Text != "payment" || store.waiting != "payment" || store.done {
 		t.Fatalf("asked with %q %+v, waiting %q", store.kinds, store.args, store.waiting)
+	}
+
+	// A person who already has control is waited for, not asked again.
+	held := &browserRunStore{outputs: map[string]string{api.SandboxBrowserActionHelpStatus: `{"pending":true,"controlled":true}`},
+		codes: map[string]int{api.SandboxBrowserActionRequestHelp: 75}}
+	workBrowserRun(held, acting(ask))
+	if held.waiting != "payment" || held.done {
+		t.Fatalf("a person in control: waiting %q, %+v", held.waiting, held.results)
 	}
 
 	old := &browserRunStore{failing: map[string]bool{api.SandboxBrowserActionHelpStatus: true}}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
@@ -97,10 +98,14 @@ func TestCreateBrowserRun(t *testing.T) {
 		"a view on a desktop": {id: "sbx-desk", extra: `,"view":"text"`, code: api.CodeValidation},
 		"a plain session":     {id: "sbx-plain", code: api.CodeSandboxNotBrowser},
 		"an agent's browser":  {id: "sbx-agent", code: api.CodeSandboxAgentBrowser},
-		"browser runs off":    {id: "sbx-web", code: api.CodeSandboxDesktopRunUnavailable, off: func() { f.h.BrowserRuns = false }},
-		"desktop runs off":    {id: "sbx-desk", code: api.CodeSandboxDesktopRunUnavailable, off: func() { f.h.DesktopRuns = false }},
+		"an agent run's browser": {id: "sbx-web", code: api.CodeSandboxAgentBrowser, off: func() {
+			f.store.threads["sbx-web"] = agentstore.SandboxThread{RunOpened: true}
+		}},
+		"browser runs off": {id: "sbx-web", code: api.CodeSandboxDesktopRunUnavailable, off: func() { f.h.BrowserRuns = false }},
+		"desktop runs off": {id: "sbx-desk", code: api.CodeSandboxDesktopRunUnavailable, off: func() { f.h.DesktopRuns = false }},
 	} {
 		f.h.BrowserRuns, f.h.DesktopRuns = true, true
+		delete(f.store.threads, "sbx-web")
 		if tc.off != nil {
 			tc.off()
 		}
@@ -110,6 +115,18 @@ func TestCreateBrowserRun(t *testing.T) {
 	}
 	if len(store.created) != 3 {
 		t.Fatalf("a refused run was recorded: %d", len(store.created))
+	}
+}
+
+// A waiting run names the command that opens its own kind's live view.
+func TestRunHelpNamesTheLiveView(t *testing.T) {
+	asked := time.Now()
+	for view, want := range map[string]string{"": "gregale sandbox session watch sbx-1", "text": "gregale sandbox browser watch sbx-1 --control"} {
+		run := sandboxes.RunView(agentstore.SandboxDesktopRun{SessionID: "sbx-1", State: api.SandboxDesktopRunWaitingForPerson, View: view,
+			HelpReason: "sign_in", HelpAskedAt: &asked}, nil)
+		if run.Help == nil || run.Help.Watch != want {
+			t.Errorf("view %q help = %+v, want %q", view, run.Help, want)
+		}
 	}
 }
 

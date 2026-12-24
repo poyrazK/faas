@@ -21,7 +21,7 @@ func (s *Sandboxes) runBrowserRunTool(ctx context.Context, work *desktopRunWork,
 	}
 	args := agentstore.SandboxActionArgs{URL: c.URL, Ref: c.Ref, Text: c.Text, Submit: c.Submit, Values: c.Values, Key: c.Key,
 		Direction: c.Direction, WaitFor: c.WaitFor, WaitMS: c.WaitMS, Tab: c.Tab, MaxChars: c.MaxChars, Screenshot: c.Screenshot}
-	args.Checked = c.Checked
+	args.Checked, args.Dialog = c.Checked, c.Dialog
 	claim := work.as.ss.claim
 	timeoutSec := 0
 	if plan := api.Plan(claim.Plan); plan.Valid() {

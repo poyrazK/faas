@@ -701,7 +701,9 @@ route, table and outboundd worker (section 7). Before turning them on:
 Then, in two converges (`group_vars/control_plane/sandbox_sessions.yml`):
 
 1. `faas_sandbox_browser_run_workers: true`; agentd gets
-   `FAAS_AGENTD_SANDBOX_BROWSER_RUNS=1`.
+   `FAAS_AGENTD_SANDBOX_BROWSER_RUNS=1`, and outboundd's worker
+   (`FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`) is on with
+   `faas_sandbox_desktop_run_workers`, also when desktops are off.
 2. `faas_sandbox_browser_runs: true`; apid gets `FAAS_SANDBOX_BROWSER_RUNS=1`.
 
 Verify: a run on a browser session whose goal reads a page ends `succeeded`;

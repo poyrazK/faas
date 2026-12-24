@@ -45,7 +45,9 @@ a desktop run handles this one.
 - **`text`.** The model gets Gregale's own function tools: `navigate`,
   `click`, `type`, `select`, `check`, `hover`, `press`, `scroll`, `back`,
   `wait_for_text`, `wait`, `tab_open`, `tab_switch`, `tab_close`, `snapshot`,
-  `screenshot` and `request_help`. Each page tool answers the page after it:
+  `screenshot`, `answer_dialog` and `request_help`. `click` says what to do
+  with a confirm or prompt dialog it opens, which the session otherwise
+  dismisses. Each page tool answers the page after it:
   URL, title, controls with refs, tabs and text. Any tool-calling model of an
   Anthropic or OpenAI integration works. Every tool's fields are all required,
   as OpenAI's strict function tools need.
@@ -55,8 +57,10 @@ a desktop run handles this one.
   position in the browser guest (slice 2). Until then it is refused with
   `sandbox_unsupported`.
 
-A ref is good until the next action, so after a failed call the turn's later
-calls are not run, as on a desktop.
+A ref is good until the next action: each one numbers the page's controls
+again. The request asks both providers for one tool call a turn, and agentd
+refuses a call that uses a ref when it is not the turn's first. After a failed
+call the turn's later calls are not run, as on a desktop.
 
 ### 3. Signing in, and risky steps
 
@@ -65,7 +69,10 @@ calls are not run, as on a desktop.
 - At a sign-in, a code, a CAPTCHA or card details the model calls
   `request_help`; the run goes to `waiting_for_person` and the account holder
   is notified as ADR-20261202083459 amendment 1 does. Its reasons add
-  `payment`.
+  `payment`. A run waits for each request to be answered, so every request
+  notifies; only one about a CAPTCHA whose own alert went out in the last
+  `SandboxBrowserRunCaptchaAlertSec` does not. When the person already has
+  control, the run waits for their hand-back.
 - With `confirm: ask` the prompt tells the model to call `request_help` with
   `confirmation` before it orders, pays, sends, publishes or deletes. With
   `confirm: never` it may go ahead when the goal calls for it. This is
