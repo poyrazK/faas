@@ -207,6 +207,31 @@ func TestFailoverPromotesARunningSynchronizedStandby(t *testing.T) {
 	}
 }
 
+// An attach still in flight when its primary dies fails after the failover.
+// Giving it up must not stop the standby: it is the primary by then.
+func TestAFailedAttachLeavesAPromotedStandbyRunning(t *testing.T) {
+	s, store, vmm := newStandbyScheduler(t, "db-a", "db-b")
+	ctx := context.Background()
+	vm := wakeReplicated(t, s)
+	lost := Node{ID: "db-a", TargetURL: "unix:///db-a", AdmissionCeilingMB: 4096, VolumeCapacityBytes: 100 << 30, Lifecycle: NodeUnavailable}
+	seedNodes(t, store, lost)
+	if n, err := s.SettleLostNodes(ctx); err != nil || n != 1 {
+		t.Fatalf("settle = %d, %v", n, err)
+	}
+	promoted, err := s.node(ctx, "db-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stops := strings.Count(vmm.nodeCalls(), "stop@db-b")
+	s.abandonStandby(ctx, vm.DatabaseID, lost, promoted)
+	if calls := vmm.nodeCalls(); strings.Count(calls, "stop@db-b") != stops {
+		t.Fatalf("calls %s; the failed attach stopped the new primary", calls)
+	}
+	if got, _ := store.Get(ctx, vm.DatabaseID); got.NodeID != "db-b" || got.State != StateRunning {
+		t.Fatalf("after the failed attach: %+v; want running on db-b", got)
+	}
+}
+
 func TestFailoverWhileParkedPromotesOnTheNextBoot(t *testing.T) {
 	s, store, _ := newStandbyScheduler(t, "db-a", "db-b")
 	ctx := context.Background()

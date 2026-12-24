@@ -2499,7 +2499,7 @@ test logs the guest's console.
 
 A database node was installed with `database_node.yml` on a clean machine,
 served databases to clients through pgproxyd, and took releases with
-`database_node_release.yml`. It found five defects.
+`database_node_release.yml`. The defects it found:
 
 **Installing.** A node without disk encryption could not be installed: the
 `firecracker` role needs the `faas` group before any role created it. vmmd did
@@ -2523,6 +2523,12 @@ kept retrying:
   crash) as running and answered probes with a control error, which schedd
   rightly ignores. That hit always-on databases as well. An exited VM is now
   not running, and the next boot, resize or delete releases what it left.
+
+**A failed attach stopped the new primary.** When a primary died while its
+standby was attaching, the failover promoted the standby, and the attach then
+failed and stopped "the standby", by then the primary: at once, or about 20 s
+later when its call to the dead node timed out. An attach that gives up now
+leaves a promoted standby alone.
 
 **apid's address for schedd.** schedd serves one address. With database nodes
 that is TCP, so the documented default socket does not exist there.

@@ -244,6 +244,11 @@ func (s *Scheduler) abandonStandby(ctx context.Context, id string, primary, stan
 	if err != nil {
 		return
 	}
+	if cur.NodeID == standby.ID {
+		// The attach failed because its primary died, and the standby has
+		// taken over since: its VM is the database's primary now.
+		return
+	}
 	if cur.NodeID == primary.ID && isActive(cur.State) {
 		if err := s.store.MarkStandbySynced(ctx, id, false); err != nil {
 			s.log.Warn("dbsched: unsync an abandoned standby", "database_id", id, "err", err)
