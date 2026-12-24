@@ -618,7 +618,8 @@ for one function of a [multi-function project](functions.md):
 ```yaml
 triggers:
   - kind: realtime
-    app: notify                   # the app slug, or a function name
+    app: notify                   # the app slug or a function name; leave it out
+                                  # for the one app a deploy without functions: has
     slug: orders
     config:
       endpoint: chat              # an endpoint declared under realtime.endpoints,
