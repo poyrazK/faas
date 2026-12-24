@@ -306,6 +306,26 @@ is not after the merge stays a conflict. `--merge=false` turns it off, and
   file here, and the next sync merges it again to the same text.
 - The MCP tool runs the CLI, so it merges too. The SDKs do not.
 
+### Resolving conflicts (amendment 9, owner 2026-12-24)
+
+A stopped sync named the paths but not what disagreed, so an agent had to read
+both versions itself, or pick a side and lose the other's edit.
+
+- `sync --show-conflicts` answers, for each path both sides changed, the places
+  where the versions disagree: the lines here, in the sandbox and, when the
+  agreed version is kept, there too (diff3). It changes nothing. Text is at
+  most 64 KiB in all; deleted, linked, binary and large files are listed
+  without.
+- `sync --resolved VERSION=PATH` says the local file takes that sandbox version
+  into account. The sync treats the version as the agreed one, so the local
+  file is an edit of it and is pushed. If the sandbox holds a newer version the
+  path is a conflict again: a resolution never overwrites what its author did
+  not see.
+- The MCP sync tool answers conflicts with that text and takes `resolved`.
+  `gregale_undo_sandbox_sync` runs `sandbox session undo` (amendment 3).
+- No API change: the text goes between the sandbox and the caller's CLI, and
+  does not enter the conflict problem.
+
 ### Local hash cache (amendment 6, owner 2026-12-24)
 
 The CLI keeps the hashes of a local directory's files under

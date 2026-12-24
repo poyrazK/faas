@@ -115,6 +115,9 @@ type RealService struct {
 	// IssueComments writes agent deliveries' marker comments (ADR-20261027090010 §8).
 	IssueComments IssueCommentClient
 	CIChanges     CIChangedFilesClient
+	// PullRequestDiffs reads pull requests for agent runs; nil answers
+	// Unimplemented.
+	PullRequestDiffs PullRequestDiffClient
 	// ProtectedBranches observes policy evidence without approving revisions.
 	ProtectedBranches ProtectedBranchClient
 	ReviewedMerges    ReviewedMergeClient
