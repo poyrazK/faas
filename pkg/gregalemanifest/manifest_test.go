@@ -729,6 +729,25 @@ func TestValidate_MissingApp(t *testing.T) {
 	}
 }
 
+// A realtime trigger with no app belongs to the app being deployed, as a
+// realtime endpoint does. With several functions it must name one.
+func TestValidateRealtimeTriggerWithoutApp(t *testing.T) {
+	trigger := Trigger{Kind: TriggerKindRealtime, Slug: "agent-inbox",
+		Config: map[string]any{"endpoint": "agent", "channel": "agent-inbox", "group": "slices"}}
+	m := &Manifest{Triggers: []Trigger{trigger}, Realtime: &RealtimeConfig{Endpoints: []RealtimeEndpoint{{Slug: "agent", Auth: RealtimeAuthNone}}}}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("validate = %v", err)
+	}
+	if !trigger.Targets("any-app") || (Trigger{Kind: TriggerKindRealtime, App: "other"}).Targets("any-app") || (Trigger{Kind: TriggerKindCron}).Targets("any-app") {
+		t.Fatal("only a realtime trigger may leave out its app")
+	}
+	m.Functions = []FunctionSpec{{Name: "a", Handler: "a.handler", Runtime: "node22"}, {Name: "b", Handler: "b.handler", Runtime: "node22"}}
+	m.Realtime.Endpoints[0].App = "a"
+	if err := m.Validate(); err == nil {
+		t.Fatal("a trigger without an app passed in a manifest with several functions")
+	}
+}
+
 func TestValidate_DuplicateTriple(t *testing.T) {
 	m := &Manifest{Triggers: []Trigger{
 		{Kind: TriggerKindCron, App: "x", Schedule: "0 3 * * *", Path: "/y"},

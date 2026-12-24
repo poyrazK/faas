@@ -157,6 +157,21 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, allo
 	return m, nil
 }
 
+// loadGitSourceManifest is loadSourceRefManifest for deploys no CLI follows.
+// `gregale deploy` creates an app's realtime endpoints and triggers itself,
+// before it uploads; nothing does on a Git push or a project apply. A realtime
+// trigger without an app is refused there instead of being dropped.
+func loadGitSourceManifest(sourcePath string, app state.App, plan api.Plan, allowed manifestAgents) (*gregalemanifest.Manifest, *api.Problem) {
+	m, problem := loadSourceRefManifest(sourcePath, app, plan, allowed)
+	if problem != nil {
+		return nil, problem
+	}
+	if err := m.AppRequiredForRealtimeTriggers(); err != nil {
+		return nil, manifestValidationProblem(err)
+	}
+	return m, nil
+}
+
 // applyManifestWorkloads carries manifest companions and primary-workload
 // startup gates into the deployment request shared by source deploy paths.
 // The bool reports whether the caller must rebuild its deployment row after
@@ -568,6 +583,8 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		}
 	}
 	for _, declaration := range m.Triggers {
+		// A realtime trigger may name no app; `gregale deploy` already
+		// created it with its endpoint (loadGitSourceManifest).
 		if declaration.App != app.Slug {
 			continue
 		}

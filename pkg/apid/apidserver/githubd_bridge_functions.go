@@ -20,7 +20,7 @@ func bridgeSourceManifest(sourcePath string, app state.App, plan api.Plan, allow
 		return functionsrepo.Function{}, nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", err.Error())
 	}
 	if !ok {
-		manifest, problem := loadSourceRefManifest(sourcePath, app, plan, allowed)
+		manifest, problem := loadGitSourceManifest(sourcePath, app, plan, allowed)
 		return functionsrepo.Function{}, manifest, problem
 	}
 	if problem := validateManifestAgainstPlan(function.Manifest, plan, allowed); problem != nil {
