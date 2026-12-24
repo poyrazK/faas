@@ -10,8 +10,12 @@ SET LOCAL lock_timeout = '5s';
 -- before each model call as well, so a run can go back to one. Off by
 -- default.
 ALTER TABLE agent_versions ADD COLUMN IF NOT EXISTS checkpoints boolean NOT NULL DEFAULT false;
-ALTER TABLE agent_run_continuations ADD COLUMN IF NOT EXISTS from_step integer CHECK (from_step >= 0);
-ALTER TABLE agent_run_workspaces ADD COLUMN IF NOT EXISTS checkpoints_stopped text CHECK (char_length(checkpoints_stopped) BETWEEN 1 AND 64);
+ALTER TABLE agent_run_continuations ADD COLUMN IF NOT EXISTS from_step integer;
+ALTER TABLE agent_run_workspaces ADD COLUMN IF NOT EXISTS checkpoints_stopped text;
+-- Checked for new rows from here; the next migration validates the old ones.
+ALTER TABLE agent_run_continuations ADD CONSTRAINT agent_run_continuations_from_step_check CHECK (from_step >= 0) NOT VALID;
+ALTER TABLE agent_run_workspaces ADD CONSTRAINT agent_run_workspaces_checkpoints_stopped_check
+    CHECK (char_length(checkpoints_stopped) BETWEEN 1 AND 64) NOT VALID;
 COMMENT ON COLUMN agent_run_continuations.from_step IS
     'ADR-20261224190000: the checkpoint the run starts from; NULL starts from the end of from_run_id.';
 COMMENT ON COLUMN agent_run_workspaces.checkpoints_stopped IS
