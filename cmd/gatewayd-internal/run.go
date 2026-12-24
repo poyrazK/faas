@@ -5282,8 +5282,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				// and the replacement process cannot start until this one exits.
 				deps.drain.BeginShutdown()
 			}
+			var sessions sync.WaitGroup
+			for _, drainSessions := range sessionDrains {
+				//nolint:contextcheck // as for shutdownListeners below.
+				sessions.Go(func() { _ = drainSessions(shutdownCtx) })
+			}
 			//nolint:contextcheck // shutdown ctx must outlive the cancelled caller ctx (net/http contract).
 			shutdownListeners(shutdownCtx, servers, serviceDiscoveryServers, deps.synth)
+			sessions.Wait()
 			if wakeAheadPersisted != nil {
 				select {
 				case <-wakeAheadPersisted:

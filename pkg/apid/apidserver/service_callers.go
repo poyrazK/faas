@@ -77,6 +77,15 @@ func sandboxCallersForUpdate(raw *[]string) ([]string, *api.Problem) {
 	return api.NormalizeSandboxCallerEnvironments(*raw)
 }
 
+// sandboxCallersForPatch is sandboxCallersForUpdate for a PATCH, which may
+// select an environment. The list is the whole app's, so it refuses one there.
+func sandboxCallersForPatch(raw *[]string, environment string) ([]string, *api.Problem) {
+	if raw != nil && environment != "" {
+		return nil, api.ErrValidation("sandbox_caller_environments is one list for the whole app and names the environments itself; send it without ?environment=")
+	}
+	return sandboxCallersForUpdate(raw)
+}
+
 // sandboxCallersView shows the default scope as production.
 func sandboxCallersView(scopes []string) []string {
 	out := make([]string, 0, len(scopes))

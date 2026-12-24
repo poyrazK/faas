@@ -24368,8 +24368,11 @@ const (
 // every plan: the apps one session names, the environments one app opens to
 // sessions, the sessions of one group that have not ended, and the open
 // private connections of one session, into one session from the sessions of a
-// node, of one account's sessions on a node and of a node. A session opens at most SandboxPrivateDialsPerSecond of them,
-// after a burst.
+// node, of one account's sessions on a node and of a node. A session opens at
+// most SandboxPrivateDialsPerSecond of them, and sends apps at most
+// SandboxPrivateRequestsPerSecond, each after a burst. A gateway checks access
+// in the database for SandboxPrivateLookupsPerNode calls at once, so sessions
+// cannot take its connection pool from public traffic.
 const (
 	SandboxPrivateAppsMax           = 20
 	SandboxCallerEnvironmentsMax    = 20
@@ -24380,6 +24383,9 @@ const (
 	SandboxPrivateConnsPerNode      = 4096
 	SandboxPrivateDialsPerSecond    = 50
 	SandboxPrivateDialBurst         = 200
+	SandboxPrivateRequestsPerSecond = 100
+	SandboxPrivateRequestBurst      = 200
+	SandboxPrivateLookupsPerNode    = 3
 	SandboxPrivateConnectTimeoutSec = 10
 )
 

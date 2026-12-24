@@ -52,6 +52,8 @@ const sandboxPrivateBootRelativePath = "etc/faas/sandbox-private.json"
 type privateAccess struct {
 	mu    sync.Mutex
 	names *privateNames
+	// bootErr is why privateAtBoot failed; private_start answers it.
+	bootErr error
 }
 
 // privateStart answers private_start: it turns private access on, or
@@ -60,6 +62,9 @@ func (s *sandboxServer) privateStart(req sandboxproto.Request) (any, error) {
 	p := &s.private
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.bootErr != nil {
+		return nil, p.bootErr
+	}
 	if p.names != nil {
 		p.names.set(req.PrivateDomains)
 		return struct{}{}, nil
@@ -75,8 +80,25 @@ func (s *sandboxServer) privateStart(req sandboxproto.Request) (any, error) {
 
 // privateAtBoot starts private access from sandbox-private.json before a cold
 // boot's commands, and removes the file: a later boot of this disk may belong
-// to a session without it.
-func (s *sandboxServer) privateAtBoot(root string) error {
+// to a session without it. It reports whether the commands may run: a failure
+// is kept for the host's private_start, which ends the session with it.
+func (s *sandboxServer) privateAtBoot(root string) bool {
+	err := s.privateFromFile(root)
+	if err == nil {
+		return true
+	}
+	s.log.Warn("sandbox: private access at boot; the template's commands do not run", "err", err)
+	var ge *sandboxproto.GuestError
+	if !errors.As(err, &ge) {
+		err = sandboxError(sandboxproto.CodeStartFailed, "%v", err)
+	}
+	s.private.mu.Lock()
+	s.private.bootErr = err
+	s.private.mu.Unlock()
+	return false
+}
+
+func (s *sandboxServer) privateFromFile(root string) error {
 	path := filepath.Join(root, sandboxPrivateBootRelativePath)
 	data, err := os.ReadFile(path) //nolint:forbidigo // the platform-staged file
 	if errors.Is(err, os.ErrNotExist) {

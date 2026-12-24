@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
@@ -40,6 +41,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		},
 		Peer:    (&sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}).ServeConn,
 		PeerUID: connPeerUID,
+		Grace:   drain.DrainGrace,
 		Log:     log,
 	}
 	ln, err := listenSandboxCalls(sandboxprivate.DefaultSocket)

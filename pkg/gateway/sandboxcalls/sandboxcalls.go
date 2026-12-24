@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,12 +64,21 @@ type Server struct {
 	// PeerUID reads the connecting process's uid; AllowedUID is vmmd's.
 	PeerUID    func(net.Conn) (int, error)
 	AllowedUID int
-	Log        *slog.Logger
+	// Grace is how long open HTTP requests may go on after Serve's ctx ends.
+	Grace time.Duration
+	Log   *slog.Logger
+
+	requests requestRate
+	lookups  lookupSlots
 }
 
-// Serve accepts connections until ln closes, then waits for the open ones.
-// ctx's end closes the listener and every connection.
+// Serve accepts connections until ln closes, then waits for open HTTP
+// requests and peer connections; an HTTP connection between requests closes at
+// once. ctx's end also closes the listener and every peer connection, and
+// leaves open requests Grace to finish.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	httpCtx, endHTTP := context.WithCancel(context.WithoutCancel(ctx))
+	defer endHTTP()
 	conns := make(chan net.Conn)
 	srv := &http.Server{Handler: http.HandlerFunc(s.serveApp), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout,
 		MaxHeaderBytes: int(api.DefaultMaxHeaderBytes),
@@ -84,9 +95,14 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	accepted := make(chan struct{}) // closed once no connection can follow
 	var serving sync.WaitGroup
 	serving.Go(func() { _ = srv.Serve(&chanListener{conns: conns, done: accepted}) })
-	stop := context.AfterFunc(ctx, func() { _, _ = ln.Close(), srv.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		_ = ln.Close()
+		time.AfterFunc(s.Grace, endHTTP)
+	})
 	defer stop()
-	var sessions sync.WaitGroup
+	// opening are connections whose header is being read; peers are open peer
+	// connections.
+	var opening, peers sync.WaitGroup
 	var acceptErr error
 	for {
 		conn, err := ln.Accept()
@@ -96,50 +112,49 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			break
 		}
-		sessions.Go(func() { s.serveConn(ctx, conn, conns) })
+		opening.Go(func() {
+			h, peer, ok := s.open(conn)
+			switch {
+			case !ok:
+				_ = conn.Close()
+			case peer != "":
+				peers.Go(func() {
+					defer func() { _ = conn.Close() }()
+					s.servePeer(ctx, conn, h, peer)
+				})
+			default:
+				conns <- &appConn{Conn: conn, header: h} // srv accepts until accepted closes.
+			}
+		})
 	}
-	sessions.Wait()
+	opening.Wait()
 	close(accepted)
 	serving.Wait()
-	_ = srv.Shutdown(ctx)
+	if err := srv.Shutdown(httpCtx); err != nil {
+		_ = srv.Close()
+	}
+	peers.Wait()
 	return acceptErr
 }
 
-// serveConn reads who is calling and hands the connection on. A refusal
-// closes it: the guest sees a reset.
-func (s *Server) serveConn(ctx context.Context, conn net.Conn, app chan<- net.Conn) {
-	keep := false
-	defer func() {
-		if !keep {
-			_ = conn.Close()
-		}
-	}()
+// open reads who is calling and what they dialled: a peer's name, or "" for an
+// app. Not ok refuses the connection; closed, the guest sees a reset.
+func (s *Server) open(conn net.Conn) (h sandboxprivate.Header, peer string, ok bool) {
 	if uid, err := s.PeerUID(conn); err != nil || uid != s.AllowedUID {
 		s.Log.Warn("sandbox private socket: refused a peer", "uid", uid, "err", err)
-		return
+		return h, "", false
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(headerTimeout))
 	h, err := sandboxprivate.ReadHeader(conn)
 	if err != nil {
-		return
+		return h, "", false
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	name, err := sandboxproto.ParsePrivateName(h.Name)
 	if err != nil {
-		return
+		return h, "", false
 	}
-	if name.Peer != "" {
-		s.servePeer(ctx, conn, h, name.Peer)
-		return
-	}
-	if !slices.Contains(api.SandboxPrivateAppPorts, h.Port) {
-		return
-	}
-	select {
-	case app <- &appConn{Conn: conn, header: h}:
-		keep = true
-	case <-ctx.Done():
-	}
+	return h, name.Peer, name.Peer != "" || slices.Contains(api.SandboxPrivateAppPorts, h.Port)
 }
 
 func dialOf(h sandboxprivate.Header, name sandboxproto.PrivateName) agentstore.SandboxPrivateDial {
@@ -149,7 +164,7 @@ func dialOf(h sandboxprivate.Header, name sandboxproto.PrivateName) agentstore.S
 
 func (s *Server) servePeer(ctx context.Context, conn net.Conn, h sandboxprivate.Header, peer string) {
 	lookup, cancel := context.WithTimeout(ctx, lookupTimeout)
-	target, err := s.Resolve(lookup, dialOf(h, sandboxproto.PrivateName{Peer: peer}))
+	target, err := s.resolvePeer(lookup, dialOf(h, sandboxproto.PrivateName{Peer: peer}))
 	cancel()
 	if err != nil {
 		if !errors.Is(err, agentstore.ErrNotFound) {
@@ -171,6 +186,15 @@ func (s *Server) servePeer(ctx context.Context, conn net.Conn, h sandboxprivate.
 	}
 }
 
+func (s *Server) resolvePeer(ctx context.Context, d agentstore.SandboxPrivateDial) (agentstore.SandboxPrivateTarget, error) {
+	release, err := s.lookups.take(ctx)
+	if err != nil {
+		return agentstore.SandboxPrivateTarget{}, err
+	}
+	defer release()
+	return s.Resolve(ctx, d)
+}
+
 // serveApp answers one HTTP request of a connection to an app.
 func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 	h, ok := r.Context().Value(headerKey{}).(sandboxprivate.Header)
@@ -183,20 +207,41 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "the calling sandbox is unknown")
 		return
 	}
+	if wait, ok := s.requests.allow(h.SandboxID, time.Now()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+		refuse(w, http.StatusTooManyRequests, fmt.Sprintf("a sandbox may send its apps %d requests a second", api.SandboxPrivateRequestsPerSecond))
+		return
+	}
+	call, ok := s.admitApp(w, r, h, name)
+	if !ok {
+		return
+	}
+	stripCallerHeaders(r.Header)
+	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID}, call)
+}
+
+// admitApp checks both sides' access for one request, or answers the refusal.
+func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxprivate.Header, name sandboxproto.PrivateName) (AppCall, bool) {
 	lookup, cancel := context.WithTimeout(r.Context(), lookupTimeout)
 	defer cancel()
+	release, err := s.lookups.take(lookup)
+	if err != nil {
+		refuse(w, http.StatusServiceUnavailable, "sandbox access could not be checked; retry shortly")
+		return AppCall{}, false
+	}
+	defer release()
 	target, err := s.Resolve(lookup, dialOf(h, name))
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
 		refuse(w, http.StatusForbidden, "the calling sandbox is not running")
-		return
+		return AppCall{}, false
 	case err != nil:
 		s.Log.Warn("sandbox private call: resolve app", "sandbox_id", h.SandboxID, "err", err)
 		refuse(w, http.StatusServiceUnavailable, "sandbox access could not be checked; retry shortly")
-		return
+		return AppCall{}, false
 	case target.AppID == "":
 		refuse(w, http.StatusForbidden, "this sandbox was not given access to "+h.Name)
-		return
+		return AppCall{}, false
 	}
 	call, err := s.App(lookup, target.AppID, h.AccountID, name.Environment, h.SandboxID)
 	var problem *api.Problem
@@ -204,20 +249,19 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrAppRefuses):
 		environment := api.SandboxPrivateEnvironmentName(name.Environment)
 		refuse(w, http.StatusForbidden, fmt.Sprintf("%s does not accept sandbox calls in %s; add it to the app's sandbox_caller_environments", name.App, environment))
-		return
+		return AppCall{}, false
 	case errors.Is(err, ErrAppUnavailable):
 		refuse(w, http.StatusServiceUnavailable, h.Name+" has no deployment that can take calls")
-		return
+		return AppCall{}, false
 	case errors.As(err, &problem):
 		api.WriteProblem(w, problem)
-		return
+		return AppCall{}, false
 	case err != nil:
 		s.Log.Warn("sandbox private call: load app", "sandbox_id", h.SandboxID, "app", target.AppID, "err", err)
 		refuse(w, http.StatusServiceUnavailable, "the app could not be read; retry shortly")
-		return
+		return AppCall{}, false
 	}
-	stripCallerHeaders(r.Header)
-	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID}, call)
+	return call, true
 }
 
 // stripCallerHeaders removes every header that names a caller, a route or a

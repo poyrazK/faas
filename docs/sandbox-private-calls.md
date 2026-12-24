@@ -18,6 +18,8 @@ calls, and the session names the apps it calls.
    An app takes no sandbox calls until you do this. Use `production` for
    production, a comma for more than one, and `none` to stop.
 
+   The list is for the whole app, so set it without `--environment`.
+
 2. Name the app when you create the session:
 
    ```sh
@@ -79,6 +81,7 @@ psql -h db.sandbox.internal -U postgres
 | Open private connections per session | 48 |
 | Open private connections into one session, from the sessions on one machine | 256 |
 | Open private connections per account on one machine | 512 |
+| Requests a session sends to apps | 100 a second, after a burst of 200 |
 
 Only TCP is carried. When either side closes its half of a connection, the
 whole connection ends.
@@ -89,5 +92,6 @@ whole connection ends.
 |---|---|
 | The name does not resolve | The session was not created with that app or group |
 | 403 `sandbox_private_denied` | The app does not list the environment, or the session has no access to it. The answer says which |
-| 503 `sandbox_private_denied` | The app has no deployment in that environment, or is in maintenance |
+| 429 `sandbox_private_denied` | The session sent requests too fast. Wait for the `Retry-After` seconds |
+| 503 `sandbox_private_denied` | The app has no deployment in that environment, or is in maintenance; or access could not be checked, so retry |
 | The connection closes at once | The group has no running session with that name, nothing listens on the port, or a [limit](#limits) is reached |

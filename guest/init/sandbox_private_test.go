@@ -1,11 +1,18 @@
 package main
 
 import (
+	"errors"
+	"log/slog"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 func privateQuery(t *testing.T, name string, typ dnsmessage.Type) []byte {
@@ -113,5 +120,30 @@ func TestPrivateDNSRefusal(t *testing.T) {
 		if m.RCode != tc.want {
 			t.Errorf("%s with resolvers %v: %v, want %v", tc.name, tc.upstream, m.RCode, tc.want)
 		}
+	}
+}
+
+// A cold boot whose private access cannot start keeps the reason for the
+// host's private_start, and does not run the template's commands.
+func TestPrivateStartAnswersTheBootFailure(t *testing.T) {
+	root := t.TempDir()
+	s := newSandboxServer(t.TempDir(), t.TempDir(), -1, nil, slog.New(slog.DiscardHandler))
+	if !s.privateAtBoot(root) {
+		t.Fatal("a session without private access did not run its commands")
+	}
+	p := filepath.Join(root, sandboxPrivateBootRelativePath)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s.privateAtBoot(root) {
+		t.Fatal("the commands ran without private access")
+	}
+	_, err := s.privateStart(sandboxproto.Request{Op: sandboxproto.OpPrivateStart, PrivateDomains: []string{"orders.internal"}})
+	var ge *sandboxproto.GuestError
+	if !errors.As(err, &ge) || ge.Code != sandboxproto.CodeStartFailed || !strings.Contains(ge.Message, "decode") {
+		t.Fatalf("private_start = %v, want the boot's failure", err)
 	}
 }

@@ -53,7 +53,9 @@ Owner decisions, 2026-12-23:
   access: the platform finds access by session, never in guest memory.
 
 An app takes `sandbox_caller_environments`, a list of environments whose
-deployments accept sandbox calls. Empty, the default, accepts none.
+deployments accept sandbox calls. Empty, the default, accepts none. It is one
+list for the whole app, not an environment's setting: a `PATCH` with
+`?environment=` refuses it, and a promotion never changes it.
 
 ### 2. Data path
 
@@ -119,7 +121,9 @@ on this node under that instance and its account is active.
 
 In `pkg/api/limits.go`: apps per session, sessions per group, and open private
 connections per session, into one session from a node, and per account on a
-node.
+node. Every request reads the database, so a session's requests to apps have a
+rate (429 past it), and a gateway runs only a few of these checks at once: they
+share its connection pool with public traffic.
 
 ### 5. Rollout
 

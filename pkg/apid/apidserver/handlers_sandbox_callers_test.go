@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // adr: 20261223130000 §1 — an app takes no sandbox calls until it lists the
@@ -51,5 +52,34 @@ func TestSandboxCallerEnvironmentsCreateAndPatch(t *testing.T) {
 	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "orders-two", SandboxCallerEnvironments: list("production")}, nil); rec.Code != http.StatusCreated ||
 		!strings.Contains(rec.Body.String(), `"sandbox_caller_environments":["production"]`) {
 		t.Fatalf("create with a list: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The list is the whole app's. A PATCH for one environment refuses it instead
+// of saving a list the gateway never reads, and that environment's own
+// settings keep showing the app's current list.
+func TestSandboxCallerEnvironmentsAreTheWholeApps(t *testing.T) {
+	srv, store, account, project, app := apidserver.NewProjectLifecycleFixture(t)
+	if _, err := store.CreateProjectEnvironment(t.Context(), state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "staging"}); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(query, body string, want int) string {
+		t.Helper()
+		req, rec := apidserver.ProjectRequest(http.MethodPatch, "/v1/apps/"+app.Slug+query, app.Slug, []byte(body))
+		srv.UpdateApp(rec, req, account)
+		if rec.Code != want {
+			t.Fatalf("patch %s %s: %d %s", query, body, rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	if body := patch("?environment=staging", `{"sandbox_caller_environments":["staging"]}`, http.StatusBadRequest); !strings.Contains(body, "whole app") {
+		t.Fatalf("refusal does not say why: %s", body)
+	}
+	patch("?environment=staging", `{"ram_mb":512}`, http.StatusOK)
+	patch("", `{"sandbox_caller_environments":["staging"]}`, http.StatusOK)
+	req, rec := apidserver.ProjectRequest(http.MethodGet, "/v1/apps/"+app.Slug+"?environment=staging", app.Slug, nil)
+	srv.GetApp(rec, req, account)
+	if !strings.Contains(rec.Body.String(), `"sandbox_caller_environments":["staging"]`) {
+		t.Fatalf("the environment does not show the app's list: %d %s", rec.Code, rec.Body)
 	}
 }
