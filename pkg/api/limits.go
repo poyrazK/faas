@@ -1214,7 +1214,11 @@ const (
 	ProductControlMCPPathMaxBytes = 64
 	// ProductControlMCPWorkspaceChoices bounds the workspaces the customer
 	// MCP server lists when a signed-in member must choose one.
-	ProductControlMCPWorkspaceChoices    = 20
+	ProductControlMCPWorkspaceChoices = 20
+	// ProductControlMCPDiscoveryPerMinute bounds, per client address, the
+	// customer MCP server's answers to calls with no credential (the 401
+	// that says where to sign in). They do not count as failed sign-ins.
+	ProductControlMCPDiscoveryPerMinute  = 120
 	ProductControlKeyNameMaxBytes        = 64
 	ProductControlKeyDefaultDays         = 90
 	ProductControlKeyMaxDays             = 365
