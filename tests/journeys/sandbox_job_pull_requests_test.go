@@ -33,6 +33,11 @@ func (j *sandboxJobsJourney) savedDefinition(t *testing.T) {
 // setDefinition saves a one-command definition and deletes it at the end.
 func (j *sandboxJobsJourney) setDefinition(t *testing.T, name string, command ...string) {
 	t.Helper()
+	// The daily run drives the published CLI. One without these commands
+	// exits with no output and no problem.
+	if res := j.tg.run(t, time.Minute, "sandbox", "job", "definition", "list", "--json"); res.exit != 0 && len(res.stdout) == 0 && jobProblemCode(res) == "" {
+		t.Skip("this CLI has no sandbox job definition commands yet")
+	}
 	raw, err := json.Marshal(map[string]any{"version": 1, "command": command, "timeout_seconds": 120})
 	if err != nil {
 		t.Fatal(err)
