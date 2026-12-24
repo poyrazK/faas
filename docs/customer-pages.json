@@ -327,6 +327,7 @@
     {"path": "inbound-webhooks", "source": "docs/inbound-webhooks.md"},
     {"path": "issues", "source": "docs/issues.md"},
     {"path": "issues-reference", "source": "docs/issues-reference.md"},
+    {"path": "issues-automatic-capture", "source": "docs/issues-automatic-capture.md"},
     {"path": "issues-report-exceptions", "source": "docs/issues-report-exceptions.md"},
     {"path": "issues-source-maps", "source": "docs/issues-source-maps.md"},
     {"path": "issues-grouping", "source": "docs/issues-grouping.md"},

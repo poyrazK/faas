@@ -10,6 +10,8 @@ the company's current plan and status.
 
 This page covers the everyday tasks. Step-by-step guides:
 
+- [Capture unhandled errors automatically](issues-automatic-capture.md) in Node
+  and Python apps, with no code.
 - [Report exceptions](issues-report-exceptions.md) from Node, Python, Go, the
   REST API or OpenTelemetry.
 - [Show original source in Node stack traces](issues-source-maps.md) with
@@ -23,10 +25,13 @@ Every option, API field and integration is in the
 
 ## What Issues records
 
-Issues has three sources:
+Issues has these sources:
 
+- **Unhandled errors in Node and Python apps**, captured with no code changes. New
+  apps start with this on. See
+  [Capture unhandled errors automatically](issues-automatic-capture.md).
 - **Exceptions your code reports** through the Node, Python or Go SDK, or
-  the REST API. Start here: these carry stack traces and group precisely.
+  the REST API. Use these for errors you handle, for Go, and to add tags.
 - **Exceptions exported over OpenTelemetry**, if your app already uses an
   OpenTelemetry SDK.
 - **HTTP 5xx responses from your app**, recorded automatically by Gregale with no
