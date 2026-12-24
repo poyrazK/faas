@@ -82,10 +82,19 @@ rm -rf --one-file-system "$work/rootfs"
 fc_version=$("$bin/firecracker" --version | sed -n '1s/^Firecracker v//p')
 echo "sandbox-isolation: Firecracker $fc_version, kernel $(sha256sum "$bin/vmlinux" | cut -c1-12)"
 tests='TestMetalSandboxRootStaysInsideTheVM TestMetalSandboxReachesNoHostServiceOrNeighbour'
+# The same tests again inside faas-vmmd.service's sandbox, as a node runs them,
+# and what that sandbox must refuse.
+tests+=' TestVMMDUnitRefusesHostTakeover TestMetalSandboxIsolationUnderVMMDUnit'
+# The unit hides /home, where a CI checkout and its binaries are, and lists
+# these directories as writable only when they exist.
+mkdir "$work/bin"
+cp "$bin"/{firecracker,jailer,vmlinux,guest-init,vmmd,fcvm.metal.test} "$work/bin/"
+bin=$work/bin
+mkdir -p /run/faas /run/netns /srv/fc
 rc=0
 env PATH="$bin:$PATH" TMPDIR="$work/tmp" FAAS_TEST_JAIL_BASE="$work/jail" FAAS_TEST_KERNEL="$bin/vmlinux" \
   FAAS_TEST_FC_VERSION="$fc_version" FAAS_TEST_AGENT_RUN_BASE="$work/agent-base.ext4" FAAS_TEST_VMMD_BINARY="$bin/vmmd" \
-  "$bin/fcvm.metal.test" -test.count=1 -test.v -test.timeout 15m -test.run "^(${tests// /|})\$" 2>&1 | tee "$work/metal.log" || rc=$?
+  "$bin/fcvm.metal.test" -test.count=1 -test.v -test.timeout 30m -test.run "^(${tests// /|})\$" 2>&1 | tee "$work/metal.log" || rc=$?
 # A skipped or renamed test must not read as a pass.
 for name in $tests; do
   grep -q -- "^--- PASS: $name " "$work/metal.log" || { echo "sandbox-isolation: $name did not pass" >&2; rc=1; }

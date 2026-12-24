@@ -22,7 +22,11 @@ on:
       - "!pkg/fcvm/*_test.go"
       - "cmd/vmmd/*_recv*.go"
       - "guest/init/*sandbox*.go"
+      # The tests also run inside faas-vmmd.service's sandbox.
+      - "pkg/daemonunitspec/vmmd.go"
+      - "pkg/vmmdsandbox/**"
       # What the job itself runs.
+      - "pkg/fcvm/sandbox_vmmd_unit_metal_test.go"
       - "pkg/fcvm/helper_metal_test.go"
       - "pkg/fcvm/sandbox_isolation_metal_test.go"
       - "pkg/fcvm/sandbox_root_metal_test.go"

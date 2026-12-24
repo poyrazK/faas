@@ -253,11 +253,24 @@ func UnitVmmd() daemonunit.Unit {
 		ProtectKernelTunables: false,
 		ProtectKernelModules:  true,
 		ProtectControlGroups:  false,
+		// A write to one of these kernel files runs a program as root outside
+		// this unit (core_pattern, uevent_helper) or weakens the host. The rest
+		// of ProtectKernelTunables' set stays writable: sysctl sets
+		// /proc/sys/net inside each instance's network namespace, and the
+		// idle ladder writes /sys/kernel/debug/lru_gen (ADR-20261224190000).
+		ReadOnlyPaths: []string{
+			"-/proc/sys/fs", "-/proc/sys/kernel", "-/proc/sys/vm", "-/proc/sysrq-trigger",
+			"-/sys/firmware", "-/sys/kernel/uevent_helper", "-/sys/module", "-/sys/power",
+		},
 		// RestrictNamespaces and ProtectProc are deliberately absent: vmmd
-		// creates tenant namespaces and inspects its cross-UID jailer children
-		// through /proc. AF_NETLINK is used by ip/nft/tc and AF_VSOCK by the
+		// creates tenant namespaces, starts host helpers inside their cgroup
+		// with clone3 (which RestrictNamespaces answers with ENOSYS), and
+		// inspects its cross-UID jailer children through /proc. AF_NETLINK is used by ip/nft/tc and AF_VSOCK by the
 		// host-side guest signal receivers.
 		SystemCallArchitectures: "native",
+		SystemCallFilter:        []string{vmmdRefusedSyscalls},
+		SystemCallErrorNumber:   "EPERM",
+		ProtectKernelLogs:       true,
 		LockPersonality:         true,
 		RestrictRealtime:        true,
 		RestrictSUIDSGID:        true,
@@ -270,3 +283,13 @@ func UnitVmmd() daemonunit.Unit {
 		WantedBy: "multi-user.target",
 	}
 }
+
+// vmmdRefusedSyscalls are the system calls neither vmmd nor anything it
+// starts makes (jailer, Firecracker, ip, nft, mount, nsenter): every child
+// inherits the filter. It is a deny list, not @system-service, because a call
+// missing from an allow list would stop every VM on the node. The named calls
+// are kernel interfaces with a record of privilege-escalation bugs, or a way
+// into other processes and the host's files (ADR-20261224190000).
+const vmmdRefusedSyscalls = "~@clock @cpu-emulation @debug @keyring @module @obsolete @raw-io @reboot @swap " +
+	"acct bpf fanotify_init io_uring_enter io_uring_register io_uring_setup open_by_handle_at " +
+	"process_vm_readv process_vm_writev quotactl quotactl_fd userfaultfd"

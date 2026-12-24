@@ -44,6 +44,7 @@ var testName = regexp.MustCompile(`^Test\w*$`)
 // it stops.
 var sandboxKeys = map[string]bool{
 	"ProtectSystem": true, "ProtectHome": true, "ReadWritePaths": true, "PrivateTmp": true,
+	"ReadOnlyPaths": true, "ProtectKernelLogs": true, "SystemCallFilter": true, "SystemCallErrorNumber": true,
 	"NoNewPrivileges": true, "CapabilityBoundingSet": true, "AmbientCapabilities": true, "Delegate": true,
 	"ProtectKernelModules": true, "ProtectKernelTunables": true, "ProtectControlGroups": true,
 	"SystemCallArchitectures": true, "LockPersonality": true, "RestrictRealtime": true, "RestrictSUIDSGID": true,
@@ -94,7 +95,9 @@ func Inside() bool { return os.Getenv(innerEnv) == "1" }
 //
 // The binary is copied into a fresh directory under os.TempDir(), which the
 // service may write and which serves as its TMPDIR, so the tests' scratch
-// trees live on the filesystem they use outside the sandbox. RunTests skips
+// trees live on the filesystem they use outside the sandbox. PATH and the
+// FAAS_TEST_ settings are passed on, and FAAS_TEST_JAIL_BASE is writable
+// there, so a test that boots a VM can run inside. RunTests skips
 // unless it runs as root under systemd, and inside the sandbox itself.
 func RunTests(t *testing.T, names ...string) string {
 	t.Helper()
@@ -146,7 +149,11 @@ func RunTests(t *testing.T, names ...string) string {
 		t.Fatal(err)
 	}
 
-	props := Properties(unit.Render(), []string{dir})
+	writable := []string{dir}
+	if jails := os.Getenv("FAAS_TEST_JAIL_BASE"); jails != "" {
+		writable = append(writable, jails)
+	}
+	props := Properties(unit.Render(), writable)
 	if !slices.Contains(props, "ProtectSystem=strict") || !slices.Contains(props, "RestrictSUIDSGID=yes") {
 		t.Fatalf("vmmdsandbox: faas-vmmd.service no longer renders ProtectSystem=strict and RestrictSUIDSGID=yes; revisit this helper: %v", props)
 	}
@@ -155,6 +162,13 @@ func RunTests(t *testing.T, names ...string) string {
 	name := "faas-test-vmmd-sandbox-" + hex.EncodeToString(id[:]) + ".service"
 	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--service-type=exec", "--unit=" + name,
 		"--setenv=" + innerEnv + "=1", "--setenv=TMPDIR=" + scratch}
+	// What the caller's harness was told: where the test kernel, base and
+	// Firecracker are.
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "FAAS_TEST_") || strings.HasPrefix(kv, "PATH=") {
+			args = append(args, "--setenv="+kv)
+		}
+	}
 	if wd, err := os.Getwd(); err == nil {
 		// The package directory, for testdata; "-" tolerates a home
 		// checkout that ProtectHome hides.

@@ -144,6 +144,15 @@ func TestUnitVmmd_Shape(t *testing.T) {
 	if u.ProtectProc != "" {
 		t.Errorf("vmmd: ProtectProc = %q, want empty (vmmd inspects cross-UID jailer children)", u.ProtectProc)
 	}
+	// Without the errno a refused call kills vmmd, or the VM that made it.
+	if len(u.SystemCallFilter) != 1 || !strings.HasPrefix(u.SystemCallFilter[0], "~") || u.SystemCallErrorNumber != "EPERM" {
+		t.Errorf("vmmd: SystemCallFilter = %q with errno %q, want one deny list answered with EPERM", u.SystemCallFilter, u.SystemCallErrorNumber)
+	}
+	for _, path := range []string{"-/proc/sys/kernel", "-/sys/kernel/uevent_helper"} {
+		if !slices.Contains(u.ReadOnlyPaths, path) {
+			t.Errorf("vmmd: ReadOnlyPaths %v lack %s (a write there runs a program as root outside the unit)", u.ReadOnlyPaths, path)
+		}
+	}
 	// ExecStartPre must include the /run/faas chown/chmod
 	// re-assertion (load-bearing — wipes any hand-edit drift).
 	found := false
