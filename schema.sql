@@ -53333,6 +53333,24 @@ CREATE TABLE public.developer_sync_history (
 
 
 --
+-- Name: docs_feedback; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.docs_feedback (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    page text NOT NULL,
+    section text DEFAULT ''::text NOT NULL,
+    message text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT docs_feedback_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT docs_feedback_message_check CHECK (((char_length(message) >= 1) AND (char_length(message) <= 2000))),
+    CONSTRAINT docs_feedback_page_check CHECK (((char_length(page) >= 1) AND (char_length(page) <= 200))),
+    CONSTRAINT docs_feedback_section_check CHECK ((char_length(section) <= 200))
+);
+
+
+--
 -- Name: domain_doctor_observations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -79777,6 +79795,28 @@ CREATE TABLE public.sandbox_job_definitions (
 
 
 --
+-- Name: sandbox_job_pull_request_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_pull_request_checks (
+    run_id uuid NOT NULL,
+    check_id bigint,
+    number integer DEFAULT 1 NOT NULL,
+    completed boolean DEFAULT false NOT NULL,
+    settled boolean DEFAULT false NOT NULL,
+    seen text DEFAULT ''::text NOT NULL,
+    delivered text DEFAULT ''::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claim uuid,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_job_pull_request_checks_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT sandbox_job_pull_request_checks_check CHECK (((NOT completed) OR (check_id IS NOT NULL))),
+    CONSTRAINT sandbox_job_pull_request_checks_check_id_check CHECK ((check_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_checks_number_check CHECK ((number > 0))
+);
+
+
+--
 -- Name: sandbox_job_pull_request_runs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -90989,6 +91029,14 @@ ALTER TABLE ONLY public.developer_sync_history
 
 ALTER TABLE ONLY public.developer_sync_history
     ADD CONSTRAINT developer_sync_history_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: docs_feedback docs_feedback_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.docs_feedback
+    ADD CONSTRAINT docs_feedback_pkey PRIMARY KEY (id);
 
 
 --
@@ -102568,6 +102616,14 @@ ALTER TABLE ONLY public.sandbox_job_definitions
 
 
 --
+-- Name: sandbox_job_pull_request_checks sandbox_job_pull_request_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_checks
+    ADD CONSTRAINT sandbox_job_pull_request_checks_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_account_id_name_repository_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110285,6 +110341,20 @@ CREATE INDEX dev_source_patches_app_idx ON public.dev_source_patches USING btree
 --
 
 CREATE INDEX developer_sync_history_app_created_idx ON public.developer_sync_history USING btree (app_id, created_at DESC, id DESC);
+
+
+--
+-- Name: docs_feedback_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX docs_feedback_account_idx ON public.docs_feedback USING btree (account_id, created_at);
+
+
+--
+-- Name: docs_feedback_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX docs_feedback_created_idx ON public.docs_feedback USING btree (created_at DESC, id DESC);
 
 
 --
@@ -119357,6 +119427,13 @@ CREATE INDEX sandbox_desktop_runs_thinking_idx ON public.sandbox_desktop_runs US
 --
 
 CREATE INDEX sandbox_extractions_pending_idx ON public.sandbox_extractions USING btree (created_at) WHERE (state <> 'done'::text);
+
+
+--
+-- Name: sandbox_job_pull_request_checks_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_job_pull_request_checks_open_idx ON public.sandbox_job_pull_request_checks USING btree (run_id) WHERE (NOT settled);
 
 
 --
@@ -138511,6 +138588,14 @@ ALTER TABLE ONLY public.developer_sync_history
 
 
 --
+-- Name: docs_feedback docs_feedback_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.docs_feedback
+    ADD CONSTRAINT docs_feedback_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: domain_doctor_observations domain_doctor_observations_domain_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -151596,6 +151681,14 @@ ALTER TABLE ONLY public.sandbox_job_definition_publications
 
 ALTER TABLE ONLY public.sandbox_job_definitions
     ADD CONSTRAINT sandbox_job_definitions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_pull_request_checks sandbox_job_pull_request_checks_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_pull_request_checks
+    ADD CONSTRAINT sandbox_job_pull_request_checks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.sandbox_job_pull_request_runs(id) ON DELETE CASCADE;
 
 
 --
