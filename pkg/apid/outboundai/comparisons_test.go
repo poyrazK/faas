@@ -114,7 +114,8 @@ func TestComparisonsAndTrialsRefuseGregaleModels(t *testing.T) {
 	svc, store, acct, _ := newTestService(t)
 	own, supplied := aiIntegration(t, store, acct.ID, api.OutboundAIProviderOpenAI), uuid.NewString()
 	store.SeedOutboundIntegrationOffer(state.OutboundIntegrationOffer{ID: supplied, AccountID: acct.ID, Name: "gregale", OwnerKind: "customer",
-		CredentialSource: "gregale", Enabled: true, AIProvider: api.OutboundAIProviderOpenAI})
+		CredentialSource: "gregale", Enabled: true, AIProvider: api.OutboundAIProviderOpenAI,
+		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/v1"}})
 	providers, fail := svc.comparisonProviders(t.Context(), acct.ID)
 	if fail != nil || providers[own] != api.OutboundAIProviderOpenAI || providers[supplied] != "" {
 		t.Fatalf("providers = %v", providers)
