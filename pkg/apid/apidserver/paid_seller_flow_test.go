@@ -528,8 +528,13 @@ func TestPaidSellerFlowRefundChecks(t *testing.T) {
 		t.Fatalf("disconnect: %d %s", res.Code, res.Body)
 	}
 	calls := len(f.stripe.refused)
+	mailer := &apidserver.RecordingMailer{}
+	*(*f.e.S()).Mailer() = mailer
 	f.sync()
 	f.sync()
+	if sent := mailer.Snapshot(); len(sent) != 0 {
+		t.Fatalf("emails after disconnecting = %+v, want none about a paid invoice", sent)
+	}
 	if got := f.customerInvoice(buyer.Key); got.PaymentStatus != "paid" || *got.AmountRefundedMinor != 50 || len(f.stripe.refused) != calls {
 		t.Fatalf("invoice after disconnecting = %+v, want it unchanged and Stripe left alone", got)
 	}
