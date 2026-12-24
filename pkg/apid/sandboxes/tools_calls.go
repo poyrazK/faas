@@ -406,25 +406,24 @@ func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes
 		// waits for a tick, a new call, or the next step of the call this
 		// worker last moved; a failure (the database down) waits a tick, so it
 		// never spins.
-		if err != nil && !h.waitToolCallWork(ctx, ticker.C, errors.Is(err, agentstore.ErrNotFound), &due) {
+		if err != nil && !waitToolWork(ctx, ticker.C, h.toolCallWakes(), errors.Is(err, agentstore.ErrNotFound), &due) {
 			return
 		}
 	}
 }
 
-// waitToolCallWork waits until a worker should look for work again, and
-// reports false once ctx ends. Only an idle worker, which found nothing due,
-// may wake before the tick.
-func (h *Handler) waitToolCallWork(ctx context.Context, tick <-chan time.Time, idle bool, due *time.Time) bool {
-	var wake <-chan struct{}
+// waitToolWork waits until a worker should look for work again, and reports
+// false once ctx ends. Only an idle worker, which found nothing due, may
+// wake before the tick: on wake (nil for none) or once due.
+func waitToolWork(ctx context.Context, tick <-chan time.Time, wake <-chan struct{}, idle bool, due *time.Time) bool {
 	var next <-chan time.Time
-	if idle {
-		wake = h.toolCallWakes()
-		if !due.IsZero() {
-			timer := time.NewTimer(time.Until(*due))
-			defer timer.Stop()
-			next = timer.C
-		}
+	switch {
+	case !idle:
+		wake = nil
+	case !due.IsZero():
+		timer := time.NewTimer(time.Until(*due))
+		defer timer.Stop()
+		next = timer.C
 	}
 	select {
 	case <-ctx.Done():
