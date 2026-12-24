@@ -96,7 +96,7 @@ func (t Trash) Preserve(root *os.Root, localDir, sandboxID string, id *string) f
 				undo()
 				return fmt.Errorf("keep a copy of %s before replacing it: %w", f.Path, err)
 			}
-			run.Files = append(run.Files, TrashFile{Entry: f.Entry, Now: f.Now})
+			run.Files = append(run.Files, TrashFile(f))
 		}
 		data, err := json.Marshal(run)
 		if err == nil {
