@@ -1,0 +1,45 @@
+name: sandbox-fuzz
+
+# Fuzzes what a sandbox can send to root vmmd: its answers to operations, its
+# CLI requests and its image cache requests. ci.yml already runs the seeds as
+# ordinary tests; this explores from them when that code changes.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/sandbox-fuzz.yml"
+      - "pkg/sandboxproto/**"
+      - "pkg/registrycache/**"
+      - "pkg/vmmdgrpc/sandbox*.go"
+  workflow_dispatch:
+
+concurrency:
+  group: sandbox-fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: sandbox input fuzzing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+      # Go fuzzes one target per run.
+      - run: go test -run '^$' -fuzz '^FuzzGuestAnswer$' -fuzztime 45s ./pkg/sandboxproto
+      - run: go test -run '^$' -fuzz '^FuzzReadCLIRequest$' -fuzztime 20s ./pkg/sandboxproto
+      - run: go test -run '^$' -fuzz '^FuzzServeHTTP$' -fuzztime 45s ./pkg/registrycache
+      - run: go test -run '^$' -fuzz '^FuzzGuestDownloadToStorage$' -fuzztime 45s ./pkg/vmmdgrpc
+      # Go writes the input that failed under testdata/fuzz and logs only its
+      # path. Commit the printed file there as a regression seed.
+      - name: Print the failing input
+        if: failure()
+        run: |
+          git ls-files --others --exclude-standard -- '*/testdata/fuzz/*' | while read -r f; do
+            echo "== $f"
+            cat "$f"
+          done

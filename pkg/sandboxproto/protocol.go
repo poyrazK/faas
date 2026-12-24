@@ -253,6 +253,9 @@ var (
 	ErrInvalidRequest  = errors.New("sandbox protocol: invalid request")
 	ErrFrameTooLarge   = errors.New("sandbox protocol: frame too large")
 	ErrUnexpectedFrame = errors.New("sandbox protocol: unexpected frame")
+	// ErrDownloadMismatch is a file or archive whose result does not count
+	// the bytes the guest sent.
+	ErrDownloadMismatch = errors.New("sandbox protocol: the result does not match the bytes sent")
 )
 
 // Request is one operation. Fields an operation does not use must be empty.
