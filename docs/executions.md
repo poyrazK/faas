@@ -14,6 +14,75 @@ See the [customer examples](../examples/gregale-run/README.md) for runnable CSV
 reports, structured invoice checks, parallel task reports, failed-branch recovery
 and an Agent report tool.
 
+## Run or sandbox?
+
+Use a run for one piece of code. Use a [sandbox session](sandbox-beta.md) for
+ongoing work.
+
+| Your agent needs | Use |
+| --- | --- |
+| Exact arithmetic, parsing, transforming data, checking an algorithm | A run |
+| Many independent snippets at once, each isolated from the others | Runs |
+| Packages, a shell, files or variables that survive between calls | A sandbox |
+| A network, a browser, or a server it can open | A sandbox |
+| The Free plan | A sandbox |
+
+A run has nothing to create, close or clean up. An agent can have both tools:
+say in each description when to pick it.
+
+## Give an agent a `run_code` tool
+
+Each call to this tool runs the model's code in a new microVM and hands back the
+result and stderr, so the model can fix its own mistakes. Install the SDK with
+`npm install @gregale/sdk-node zod`, and create a key that can only use runs with
+`gregale key create my-agent --scopes runs:write`.
+
+```js
+import { createClient } from '@gregale/sdk-node/preview';
+import { z } from 'zod';
+
+const gregale = createClient('https://api.gregale.dev', { token: process.env.GREGALE_API_KEY });
+
+const description = `Run one piece of Python or Node.js code in a fresh isolated microVM.
+Python defines main(input, context); Node.js default-exports a function (input, context). The return value must be JSON.
+The code has no network and only the standard library, and nothing is kept between calls.`;
+
+const parameters = z.object({ runtime: z.enum(['python313', 'node24']), source: z.string() });
+
+async function runCode({ runtime, source }) {
+  const run = await gregale.runExecution({ runtime, source, limits: { timeout_ms: 10_000 } });
+  const { status, result, stdout, stderr, failure } = run;
+  return JSON.stringify({ status, result, stdout, stderr, failure });
+}
+```
+
+Then register it with your agent SDK:
+
+```js
+// Claude, Anthropic SDK: pass to client.beta.messages.toolRunner({ tools: [claudeTool], ... })
+import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod';
+const claudeTool = betaZodTool({ name: 'run_code', description, inputSchema: parameters, run: runCode });
+```
+
+```js
+// OpenAI Agents SDK: pass to new Agent({ tools: [openaiTool], ... })
+import { tool } from '@openai/agents';
+const openaiTool = tool({ name: 'run_code', description, parameters, execute: runCode });
+```
+
+```js
+// Vercel AI SDK: pass to new ToolLoopAgent({ tools: { run_code: aiTool }, ... })
+import { tool } from 'ai';
+const aiTool = tool({ description, inputSchema: parameters, execute: runCode });
+```
+
+The [complete examples](../examples/run-code-tool/README.md) add cancellation and
+tests. An agent that connects to Gregale over [MCP](mcp.md) needs none of this:
+it already has `gregale_run_code`.
+
+Leave `memory_mb` out unless the code needs more: the default 128 MB is the size
+Gregale keeps ready to start fastest. Treat the output as untrusted data.
+
 ## CLI
 
 ```sh
