@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -101,12 +102,17 @@ func TestFanoutDeliversTheCheapest(t *testing.T) {
 		t.Fatalf("the same dedupe key fanned out twice: %s", again.ID)
 	}
 	var claims []agents.Claim
-	for _, preset := range []string{"codex", "claude-code", "codex"} {
+	presets := map[string]int{} // candidates queue together, so in any order
+	for range 3 {
 		c := r.claim()
-		if c.RunID == run.ID || c.Override.Preset != preset {
-			t.Fatalf("claimed %s with %+v", c.RunID, c.Override)
+		if c.RunID == run.ID {
+			t.Fatal("the run that fans out was claimed")
 		}
+		presets[c.Override.Preset]++
 		claims = append(claims, c)
+	}
+	if presets["codex"] != 2 || presets["claude-code"] != 1 {
+		t.Fatalf("candidates ran %v", presets)
 	}
 	r.idle()
 	r.finish(claims[0], 500, `{"comment":"dear"}`)
@@ -160,7 +166,9 @@ func TestFanoutCountsItsCandidates(t *testing.T) {
 	r := newFanoutRig(t)
 	in := agents.Admission{Limits: roomy, Fanout: &api.AgentFanout{Count: 3, Pick: "first"}}
 	in.Limits.RunsPerDay = 2
-	if _, err := admitErr(r.s, in); err == nil {
+	in.AccountID, in.Agent, in.Trigger = account, "triage", "api"
+	var limit *agents.LimitError
+	if _, _, err := r.s.AdmitRun(context.Background(), in); !errors.As(err, &limit) || limit.Limit != "AgentRunsPerDay" {
 		t.Fatal("three candidates were admitted under a limit of two")
 	}
 	var rows int
@@ -246,7 +254,8 @@ func TestFanoutJudge(t *testing.T) {
 	prompt := "fix it"
 	run := admit(t, r.s, agents.Admission{Prompt: &prompt, Fanout: &api.AgentFanout{Count: 3, Pick: "judge", Judge: &api.AgentFanoutJudge{Preset: "claude-code", Instructions: "be strict"}}})
 	r.finish(r.claim(), 100, `{"n":1}`)
-	r.finish(r.claim(), 900, `{"n":2}`)
+	dear := r.claim()
+	r.finish(dear, 900, `{"n":2}`)
 	r.finish(r.claim(), 0, "")
 	r.advance()
 	r.advance()
@@ -255,17 +264,23 @@ func TestFanoutJudge(t *testing.T) {
 	if judge.Override.Preset != "claude-code" || !judge.Override.ModelsOnly || judge.Prompt == nil || !strings.Contains(*judge.Prompt, "be strict") {
 		t.Fatalf("judge %+v", judge)
 	}
+	best := 0
+	for _, m := range runState(t, r.s, run.ID).Fanout.Members {
+		if m.RunID == dear.RunID {
+			best = m.Ordinal
+		}
+	}
 	in, err := r.s.JudgeInputs(ctx, account, judge.RunID)
-	if err != nil || len(in.Candidates) != 2 || !strings.Contains(in.Task, prompt) || !strings.Contains(string(in.Candidates[2].Result), "2") {
+	if err != nil || len(in.Candidates) != 2 || !strings.Contains(in.Task, prompt) || !strings.Contains(string(in.Candidates[best].Result), "2") {
 		t.Fatalf("judge inputs %+v %v", in, err)
 	}
 	if _, err := r.s.JudgeInputs(ctx, account, run.ID); !errors.Is(err, agents.ErrNotFound) {
 		t.Errorf("a run that is no judge got inputs: %v", err)
 	}
-	r.finish(judge, 0, `{"winner":2,"reason":"handles the edge case"}`)
+	r.finish(judge, 0, fmt.Sprintf(`{"winner":%d,"reason":"handles the edge case"}`, best))
 	r.advance()
 	got := runState(t, r.s, run.ID)
-	if got.State != agents.StateSucceeded || got.Fanout.PickedBy != "judge" || got.Fanout.Reason != "handles the edge case" {
+	if got.State != agents.StateSucceeded || got.Fanout.PickedBy != "judge" || got.Fanout.WinnerRunID != dear.RunID || got.Fanout.Reason != "handles the edge case" {
 		t.Fatalf("ended %+v", got.Fanout)
 	}
 }

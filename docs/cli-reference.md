@@ -6935,7 +6935,7 @@ No NAME downloads every file. Install an adapter together with the E2B client of
 
 Work on a local directory while it runs in a sandbox
 
-`gregale sandbox dev [--session <ID>] [--preset <PRESET>] [--template <TEMPLATE>] [--ram-mb <N>] [--network <MODE>] [--docker] [--lifetime <DURATION>] [--to <WORKSPACE_DIRECTORY>] [--port <N>] [--on-conflict <POLICY>] [--git] [--keep] [local-directory]`
+`gregale sandbox dev [--session <ID>] [--preset <PRESET>] [--template <TEMPLATE>] [--ram-mb <N>] [--network <MODE>] [--docker] [--lifetime <DURATION>] [--to <WORKSPACE_DIRECTORY>] [--port <N>] [--on-conflict <POLICY>] [--git] [--keep] [--sync-only] [local-directory]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6951,6 +6951,7 @@ Work on a local directory while it runs in a sandbox
 | `--on-conflict <POLICY>` | what a path changed on both sides does: fail (default), local, remote or keep-both | one of `fail` · `local` · `remote` · `keep-both` |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin and send only local changes (default true; --git=false sends the whole tree) |  |
 | `--keep` | leave the session this command starts running |  |
+| `--sync-only` | run no program, not even the one gregale.yaml names |  |
 
 Examples:
 
@@ -6963,6 +6964,8 @@ gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10
 Starts a session, syncs the directory both ways while either side changes, and runs the program after -- with its output live. When the program exits, or on Ctrl-C, it syncs once more and closes the session it started. If that last sync fails or meets a conflict the session is left running and the command says how to go on.
 
 Ignored files (node_modules/, .venv/, .gitignore and .gregaleignore patterns) are not synced, so install dependencies in the sandbox: they are gone when the session closes, unless you pass --keep.
+
+The dev.sandbox block of the directory&#39;s gregale.yaml sets defaults: command, ports, to, preset, template, ram_mb, network and docker. A flag, or a program after --, wins over it.
 
 ### sandbox list
 
@@ -22567,7 +22570,57 @@ If it stops halfway, run the same command again.
 
 ### agent run
 
-approval · approve · deny
+start · get · approval · approve · deny
+
+#### agent run start
+
+Start a run of a deployed agent and follow it
+
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prompt <TEXT>` | what to do, added to the agent&#39;s prompt |  |
+| `--input <JSON>` | inputs as a JSON object, or @FILE |  |
+| `--checkout <OWNER/REPO@COMMIT>` | GitHub commit the run works on |  |
+| `--github <OWNER/REPO#NUMBER>` | issue or pull request for github_comment deliveries |  |
+| `--fanout <N>` | try the task N times and keep the best result; 1 turns off the agent&#39;s own fan-out |  |
+| `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
+| `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
+| `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `judge` |
+| `--judge-instructions <TEXT>` | what the judge should look for (with --pick judge) |  |
+| `--fanout-budget <USD>` | model spend cap in US dollars for all tries together |  |
+| `--no-wait` | return once the run is queued |  |
+| `--json` | Print the run and its outputs as JSON |  |
+
+Examples:
+
+```sh
+gregale agent run start fixer --prompt "Fix issue 12"
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+```
+
+With --fanout or --variants the task is tried several times side by side. Tries that fail the agent&#39;s checks or --test are dropped, one of the rest is kept, and only its result is delivered.
+
+Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.
+
+--test runs in a machine of its own on a copy of the try&#39;s files, without models or tools.
+
+#### agent run get
+
+Show a run and, when it fans out, its candidates
+
+`gregale agent run get [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run get 7f9c2ba4-0000-4000-8000-000000000000
+```
 
 #### agent run approval
 
