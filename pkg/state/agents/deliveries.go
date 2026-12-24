@@ -108,6 +108,9 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 	if err := fenced(n, err, "enter delivering"); err != nil {
 		return false, err
 	}
+	if err := s.saveReply(ctx, tx, runID, f.Reply); err != nil {
+		return false, err
+	}
 	if err := s.q.InsertAgentRunOutputs(ctx, tx, outputs); err != nil {
 		return false, fmt.Errorf("store outputs: %w", err)
 	}

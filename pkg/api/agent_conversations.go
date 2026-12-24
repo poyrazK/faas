@@ -1,0 +1,112 @@
+package api
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Conversations with hosted agents (ADR-20261224213000).
+
+const (
+	// CodeAgentConversationNotFound: the account has no such conversation,
+	// or it was deleted or expired.
+	CodeAgentConversationNotFound = "agent_conversation_not_found"
+	// CodeAgentConversationFull: the conversation holds all the messages it
+	// can; start another.
+	CodeAgentConversationFull = "agent_conversation_full"
+	// CodeAgentConversationsUnavailable: conversations are not switched on
+	// for the account.
+	CodeAgentConversationsUnavailable = "agent_conversations_unavailable"
+)
+
+// States of an AgentConversation.
+const (
+	AgentConversationIdle    = "idle"
+	AgentConversationWorking = "working"
+)
+
+// States of an AgentConversationMessage. A user's message is queued, then
+// working while its turn runs, then done, failed or cancelled; a reply has
+// the end state of its turn.
+const (
+	AgentMessageQueued    = "queued"
+	AgentMessageWorking   = "working"
+	AgentMessageDone      = "done"
+	AgentMessageFailed    = "failed"
+	AgentMessageCancelled = "cancelled"
+)
+
+// CreateAgentConversationRequest is the body of POST
+// /v1/agents/{agent}/conversations. Every field is optional.
+type CreateAgentConversationRequest struct {
+	// Version is the agent version every turn runs; omitted, the version a
+	// run would get now.
+	Version  int             `json:"version,omitempty"`
+	Tenant   string          `json:"tenant,omitempty"`
+	Inputs   json.RawMessage `json:"inputs,omitempty"`
+	Checkout *AgentCheckout  `json:"checkout,omitempty"`
+	// InputUntrusted marks inputs and messages as text an outsider may
+	// have written: every turn starts tainted.
+	InputUntrusted bool   `json:"input_untrusted,omitempty"`
+	DedupeKey      string `json:"dedupe_key,omitempty"`
+	// Message is the first message; its turn starts at once.
+	Message *SendAgentMessageRequest `json:"message,omitempty"`
+}
+
+// SendAgentMessageRequest is the body of POST
+// /v1/agent-conversations/{id}/messages. Sending the same dedupe_key again
+// returns the first message.
+type SendAgentMessageRequest struct {
+	Content   string `json:"content"`
+	DedupeKey string `json:"dedupe_key,omitempty"`
+}
+
+// AgentConversation is one conversation with an agent.
+type AgentConversation struct {
+	ID           string `json:"id"`
+	Agent        string `json:"agent"`
+	AgentID      string `json:"agent_id"`
+	AgentVersion int    `json:"agent_version"`
+	Tenant       string `json:"tenant,omitempty"`
+	State        string `json:"state"`
+	// RunID is the running turn's run.
+	RunID string `json:"run_id,omitempty"`
+	// QueuedMessages wait behind the running turn.
+	QueuedMessages int `json:"queued_messages"`
+	// MessageCount counts messages and replies; it is the newest seq.
+	MessageCount  int            `json:"message_count"`
+	Checkout      *AgentCheckout `json:"checkout,omitempty"`
+	CreatedAt     time.Time      `json:"created_at"`
+	LastMessageAt *time.Time     `json:"last_message_at,omitempty"`
+	// ExpiresAt moves with every message sent.
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AgentConversationList is a page of conversations, newest first.
+type AgentConversationList struct {
+	Items      []AgentConversation `json:"items"`
+	NextBefore string              `json:"next_before,omitempty"`
+}
+
+// AgentConversationMessage is a user's message or the agent's reply.
+type AgentConversationMessage struct {
+	Seq     int64  `json:"seq"`
+	Role    string `json:"role"` // user or assistant
+	State   string `json:"state"`
+	Content string `json:"content"`
+	// Truncated: the start of a long reply is missing.
+	Truncated bool `json:"truncated,omitempty"`
+	// ReplyTo is the seq of the message a reply answers.
+	ReplyTo int64  `json:"reply_to,omitempty"`
+	RunID   string `json:"run_id,omitempty"`
+	// Error says why the turn failed or never started.
+	Error     *AgentRunOutcome `json:"error,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
+}
+
+// AgentConversationMessageList is a page of messages, oldest first.
+type AgentConversationMessageList struct {
+	Items []AgentConversationMessage `json:"items"`
+	// NextAfter continues the listing; absent on the last page.
+	NextAfter int64 `json:"next_after,omitempty"`
+}

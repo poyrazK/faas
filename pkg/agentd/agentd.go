@@ -122,6 +122,7 @@ type Agentd struct {
 	workspaces   *Workspaces
 	// workspaceCleanup deletes expired workspaces.
 	workspaceCleanup *workspaceCleanup
+	conversations    *conversations
 	metrics          *Metrics
 
 	mu           sync.Mutex
@@ -283,7 +284,7 @@ func (a *Agentd) SweepOnce(ctx context.Context) error {
 		a.log.Info("agentd: expired leases", "requeued", requeued, "failed", failed)
 	}
 	a.observeQueue(ctx)
-	return err
+	return errors.Join(err, a.AdvanceConversationsOnce(ctx))
 }
 
 func (a *Agentd) sweep(ctx context.Context) {
@@ -369,6 +370,9 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// reply is the standard output of a conversation's turn; only receive
+	// uses it.
+	reply tailBuffer
 }
 
 // drive takes one claimed run from starting to a terminal state, or back to
@@ -643,6 +647,7 @@ func (r *run) receive(ctx context.Context) {
 			r.spoolWorkspace(event.GetOutput().GetChunk())
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
+			r.noteReply(event.GetOutput().GetStream(), event.GetOutput().GetChunk())
 			r.noteOutput(ctx, event.GetOutput().GetChunk())
 		case event.GetUsage() != nil:
 			r.usage(ctx, event.GetUsage())
@@ -706,6 +711,7 @@ func (r *run) result(ctx context.Context, body []byte) {
 	if signal != 0 {
 		f.Signal = &signal
 	}
+	f.Reply = savedReply(result.Result, r.reply.buf, r.reply.dropped)
 	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
@@ -718,7 +724,7 @@ func (r *run) result(ctx context.Context, body []byte) {
 		if err != nil {
 			r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeOutputsUnavailable,
 				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated,
-				Workspace: f.Workspace})
+				Workspace: f.Workspace, Reply: f.Reply})
 			return
 		}
 		f.Files = files
@@ -780,6 +786,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 	}
 	a.metrics.finished(f.State)
 	a.log.Info("agentd: run finished", "run_id", claim.RunID, "state", f.State, "outcome", f.OutcomeCode)
+	a.advanceConversation(ctx, claim)
 	return true
 }
 

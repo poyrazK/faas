@@ -58,6 +58,9 @@ const (
 	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
 	// vmmd and agent guest runs a release that saves and restores them.
 	AgentRunWorkspaces = "agent_run_workspaces"
+	// AgentConversations lets accounts hold conversations with hosted
+	// agents (ADR-20261224213000).
+	AgentConversations = "agent_conversations"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -334,6 +337,15 @@ var catalog = []Spec{
 			"and agent guest runs a release with run workspaces, and agentd has FAAS_AGENTD_RUN_WORKSPACES=1: otherwise nothing is kept.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261223080000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentConversations,
+		Label: "Conversations with hosted agents",
+		Description: "Start conversations with hosted agents and send them messages. Turn it on only after every agentd runs a release that saves " +
+			"replies: an older one ends a turn with an empty reply. Reading, stopping and deleting work whatever it says.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224213000",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

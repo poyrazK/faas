@@ -1,0 +1,702 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/onebox-faas/faas/pkg/agentpresets"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// Conversations (ADR-20261224213000): each user message is one agent run that
+// continues the last one. Messages wait behind a running turn, and every run
+// that ends saves the reply its harness left.
+
+var (
+	// ErrConversationNotFound means the account has no such open conversation.
+	ErrConversationNotFound = errors.New("agents: conversation not found")
+	// ErrConversationFull means a conversation holds all the messages it can.
+	ErrConversationFull = errors.New("agents: the conversation is full")
+)
+
+// Message roles.
+const (
+	RoleUser      = "user"
+	RoleAssistant = "assistant"
+)
+
+// Conversation is a series of runs of one agent version.
+type Conversation struct {
+	ID            string
+	AgentID       string
+	AgentName     string
+	AgentActive   bool
+	AgentVersion  int
+	TenantID      string
+	Inputs        json.RawMessage
+	Checkout      *Checkout
+	Untrusted     bool
+	Messages      int    // sent and saved so far
+	RunID         string // the running turn's run; empty when idle
+	Queued        int    // messages waiting for their turn
+	CreatedAt     time.Time
+	LastMessageAt time.Time // zero before the first message
+	ExpiresAt     time.Time
+
+	lastRunID string
+}
+
+// Message is one user message or saved reply. A user message with neither
+// a run nor an error waits for its turn.
+type Message struct {
+	Seq            int64
+	Role           string
+	Content        string
+	Truncated      bool
+	RunID          string
+	RunState       string
+	ErrorCode      string // why a user message got no run
+	OutcomeCode    string
+	OutcomeMessage string
+	ReplyTo        int64 // the message a reply answers
+	CreatedAt      time.Time
+}
+
+// Reply is what a run's harness answered.
+type Reply struct {
+	Text      string
+	Truncated bool
+}
+
+// NewConversation is a conversation to start, with its first message or
+// without one.
+type NewConversation struct {
+	AccountID string
+	Agent     string
+	Version   int // 0: the version a run without one would get
+	TenantID  string
+	DedupeKey string
+	Inputs    json.RawMessage
+	Checkout  *Checkout
+	Untrusted bool
+	Message   *NewMessage
+	Limits    ConversationLimits
+}
+
+// NewMessage is a user message to add.
+type NewMessage struct {
+	Content   string
+	DedupeKey string
+}
+
+// ConversationLimits are the plan's limits a conversation is checked against.
+type ConversationLimits struct {
+	Open int
+	Runs AdmitLimits
+}
+
+// ConversationPlanLimits are plan's limits.
+func ConversationPlanLimits(plan api.Plan) ConversationLimits {
+	return ConversationLimits{Open: api.AgentConversationsPerAccount[plan.PlanIndex()], Runs: PlanLimits(plan)}
+}
+
+// ConversationFilter narrows a listing. Before pages backwards.
+type ConversationFilter struct {
+	Agent    string
+	TenantID string
+	Before   *Conversation
+	Limit    int
+}
+
+// StartConversation opens a conversation, or returns the open one that
+// already holds the dedupe key (existing is then true). A first message that
+// cannot be admitted opens nothing.
+func (s *Store) StartConversation(ctx context.Context, n NewConversation) (c Conversation, existing bool, err error) {
+	err = s.locked(ctx, n.AccountID, func(tx pgx.Tx) error {
+		agent, err := s.activeAgent(ctx, tx, n.AccountID, n.Agent)
+		if err != nil {
+			return err
+		}
+		id := ""
+		if n.DedupeKey != "" {
+			id, err = s.q.FindDedupedAgentConversation(ctx, tx, sqlc.FindDedupedAgentConversationParams{AgentID: agent.ID,
+				TenantID: optText(n.TenantID), DedupeKey: n.DedupeKey})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("find deduped conversation: %w", err)
+			}
+			existing = err == nil
+		}
+		if !existing {
+			if id, err = s.insertConversation(ctx, tx, n, agent); err != nil {
+				return err
+			}
+			if n.Message != nil {
+				if _, _, err := s.send(ctx, tx, n.AccountID, id, *n.Message, n.Limits); err != nil {
+					return err
+				}
+			}
+		}
+		c, err = s.conversation(ctx, tx, n.AccountID, id)
+		return err
+	})
+	if err != nil {
+		return Conversation{}, false, err
+	}
+	return c, existing, nil
+}
+
+func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversation, agent Agent) (string, error) {
+	if err := s.checkTenant(ctx, tx, n.AccountID, n.TenantID); err != nil {
+		return "", err
+	}
+	open, err := s.q.CountOpenAgentConversations(ctx, tx, n.AccountID)
+	if err != nil {
+		return "", fmt.Errorf("count conversations: %w", err)
+	}
+	if int(open) >= n.Limits.Open {
+		return "", &LimitError{Limit: "AgentConversationsPerAccount", Max: n.Limits.Open, Observed: int(open)}
+	}
+	number := n.Version
+	if number == 0 {
+		if number, err = s.defaultVersion(ctx, tx, agent, n.AccountID, ""); err != nil {
+			return "", err
+		}
+	}
+	version, err := s.version(ctx, tx, n.AccountID, agent.ID, number)
+	if err != nil {
+		return "", err
+	}
+	// A conversation names no issue or pull request to comment on.
+	if err := s.resolveDeliveryTargets(ctx, tx, &Admission{AccountID: n.AccountID}, version); err != nil {
+		return "", err
+	}
+	inputs := n.Inputs
+	if len(inputs) == 0 {
+		inputs = json.RawMessage(`{}`)
+	}
+	params := sqlc.InsertAgentConversationParams{AccountID: n.AccountID, AgentID: agent.ID, AgentVersion: int32(version.Version),
+		TenantID: optText(n.TenantID), DedupeKey: optText(n.DedupeKey), Inputs: inputs, InputUntrusted: n.Untrusted,
+		RetentionDays: api.AgentConversationRetentionDays}
+	if n.Checkout != nil {
+		checkout, err := s.resolveCheckout(ctx, tx, n.AccountID, *n.Checkout)
+		if err != nil {
+			return "", err
+		}
+		params.CheckoutRepository, params.CheckoutCommit = optText(checkout.Repository), optText(checkout.Commit)
+		params.CheckoutInstallationID = optInt8(checkout.InstallationID)
+	}
+	id, err := s.q.InsertAgentConversation(ctx, tx, params)
+	if err != nil {
+		return "", fmt.Errorf("insert conversation: %w", err)
+	}
+	return id, nil
+}
+
+// SendMessage adds a user message, and starts its turn when none is running
+// or waiting. existing means the dedupe key was used before: the earlier
+// message is returned and nothing is added.
+func (s *Store) SendMessage(ctx context.Context, accountID, conversationID string, m NewMessage, limits ConversationLimits) (msg Message, existing bool, err error) {
+	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		var seq int64
+		if seq, existing, err = s.send(ctx, tx, accountID, conversationID, m, limits); err != nil {
+			return err
+		}
+		found, err := s.messages(ctx, tx, conversationID, seq-1, 1)
+		if err != nil {
+			return err
+		}
+		if len(found) != 1 || found[0].Seq != seq {
+			return fmt.Errorf("agents: message %d of conversation %s is missing", seq, conversationID)
+		}
+		msg = found[0]
+		return nil
+	})
+	if err != nil {
+		return Message{}, false, err
+	}
+	return msg, existing, nil
+}
+
+// send runs under the account's lock.
+func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID string, m NewMessage, limits ConversationLimits) (seq int64, existing bool, err error) {
+	c, err := s.conversation(ctx, tx, accountID, conversationID)
+	if err != nil {
+		return 0, false, err
+	}
+	if m.DedupeKey != "" {
+		seq, err := s.q.FindDedupedAgentConversationMessage(ctx, tx, sqlc.FindDedupedAgentConversationMessageParams{
+			ConversationID: c.ID, DedupeKey: m.DedupeKey})
+		if err == nil {
+			return seq, true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, fmt.Errorf("find deduped message: %w", err)
+		}
+	}
+	if c.Queued >= api.AgentConversationQueuedMax {
+		return 0, false, &LimitError{Limit: "AgentConversationQueuedMax", Max: api.AgentConversationQueuedMax, Observed: c.Queued}
+	}
+	// Room for this message, for the replies still to come and for its own.
+	pending := c.Queued
+	if c.RunID != "" {
+		pending++
+	}
+	if c.Messages+pending+2 > api.AgentConversationMessagesMax {
+		return 0, false, ErrConversationFull
+	}
+	if err := s.q.ExtendConversationWorkspaces(ctx, tx, sqlc.ExtendConversationWorkspacesParams{ConversationID: c.ID,
+		RetentionDays: api.AgentConversationRetentionDays}); err != nil {
+		return 0, false, fmt.Errorf("extend conversation workspaces: %w", err)
+	}
+	if seq, err = s.q.TakeAgentConversationSeq(ctx, tx, sqlc.TakeAgentConversationSeqParams{ConversationID: c.ID,
+		RetentionDays: api.AgentConversationRetentionDays}); err != nil {
+		return 0, false, fmt.Errorf("number message: %w", err)
+	}
+	if err := s.q.InsertAgentConversationMessage(ctx, tx, sqlc.InsertAgentConversationMessageParams{ConversationID: c.ID, Seq: seq,
+		Content: m.Content, DedupeKey: optText(m.DedupeKey)}); err != nil {
+		return 0, false, fmt.Errorf("insert message: %w", err)
+	}
+	if c.RunID != "" || c.Queued > 0 {
+		return seq, false, nil
+	}
+	return seq, false, s.startTurn(ctx, tx, accountID, c, seq, m.Content, limits.Runs)
+}
+
+// startTurn admits the run of a message; the conversation has none running.
+func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Conversation, seq int64, content string, limits AdmitLimits) error {
+	if !c.AgentActive {
+		return ErrNotFound
+	}
+	version, err := s.version(ctx, tx, accountID, c.AgentID, c.AgentVersion)
+	if err != nil {
+		return err
+	}
+	a := Admission{AccountID: accountID, Trigger: "api", TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
+		InputUntrusted: c.Untrusted, Limits: limits}
+	// Every turn starts as tainted as the last one ended, also when it gets
+	// only the transcript (ADR-20261224213000 §7).
+	if c.lastRunID != "" {
+		last, err := s.continued(ctx, tx, accountID, c.AgentID, c.lastRunID)
+		if err != nil {
+			return err
+		}
+		a.InputUntrusted = a.InputUntrusted || last.tainted
+	}
+	known, err := s.continueTurn(ctx, tx, c, version, &a)
+	if err != nil {
+		return err
+	}
+	prompt, err := s.turnPrompt(ctx, tx, c.ID, known, content)
+	if err != nil {
+		return err
+	}
+	a.Prompt = &prompt
+	runID, err := s.admitVersion(ctx, tx, a, c.AgentID, version.Version)
+	if err != nil {
+		return err
+	}
+	n, err := s.q.StartAgentConversationMessage(ctx, tx, sqlc.StartAgentConversationMessageParams{RunID: runID, ConversationID: c.ID, Seq: seq})
+	if err != nil {
+		return fmt.Errorf("start message: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("agents: message %d of conversation %s has started already", seq, c.ID)
+	}
+	return nil
+}
+
+// continueTurn makes a continue the newest turn whose workspace is kept. It
+// returns the last message the harness's resumed session holds: 0 when it
+// resumes none.
+func (s *Store) continueTurn(ctx context.Context, tx pgx.Tx, c Conversation, version Version, a *Admission) (int64, error) {
+	row, err := s.q.AgentConversationWorkspaceRun(ctx, tx, c.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read the conversation's workspace: %w", err)
+	}
+	a.ContinueFrom = row.RunID
+	if row.HasSession && resumesSession(version.Harness) {
+		return row.Seq, nil
+	}
+	return 0, nil
+}
+
+// resumesSession reports whether agentd starts the harness with its resume
+// command: only a preset's own command has one.
+func resumesSession(h Harness) bool {
+	preset, ok := agentpresets.Lookup(h.Preset)
+	return ok && len(preset.Continue) > 0 && (len(h.Run) == 0 || slices.Equal(h.Run, preset.Run))
+}
+
+const historyIntro = "Earlier messages of this conversation that you may not have seen, oldest first, one JSON object per line:\n"
+
+// turnPrompt puts the messages after known, which the harness does not hold,
+// in front of the new one. JSON keeps a message from passing for another.
+func (s *Store) turnPrompt(ctx context.Context, tx pgx.Tx, conversationID string, known int64, content string) (string, error) {
+	rows, err := s.q.AgentConversationHistory(ctx, tx, sqlc.AgentConversationHistoryParams{ConversationID: conversationID,
+		AfterSeq: known, MaxRows: api.AgentConversationMessagesMax})
+	if err != nil {
+		return "", fmt.Errorf("read conversation history: %w", err)
+	}
+	history := historyLines(rows)
+	if history == "" {
+		return content, nil
+	}
+	return historyIntro + history + "\nThe new message to answer:\n" + content, nil
+}
+
+// historyLines renders rows, which come newest first, oldest first: as many
+// of the newest as api.AgentConversationHistoryMaxBytes holds.
+func historyLines(rows []sqlc.AgentConversationHistoryRow) string {
+	var lines []string
+	left := api.AgentConversationHistoryMaxBytes
+	for _, r := range rows {
+		if r.Content == "" {
+			continue
+		}
+		line, err := json.Marshal(map[string]string{"role": r.Role, "content": r.Content})
+		if err != nil { // strings always encode
+			continue
+		}
+		if left -= len(line) + 1; left < 0 {
+			break
+		}
+		lines = append(lines, string(line)+"\n")
+	}
+	slices.Reverse(lines)
+	return strings.Join(lines, "")
+}
+
+// Conversation reads an open conversation.
+func (s *Store) Conversation(ctx context.Context, accountID, id string) (Conversation, error) {
+	return s.conversation(ctx, s.pool, accountID, id)
+}
+
+func (s *Store) conversation(ctx context.Context, db sqlc.DBTX, accountID, id string) (Conversation, error) {
+	if !isUUID(id) {
+		return Conversation{}, ErrConversationNotFound
+	}
+	row, err := s.q.GetAgentConversation(ctx, db, sqlc.GetAgentConversationParams{ConversationID: id, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Conversation{}, ErrConversationNotFound
+	}
+	if err != nil {
+		return Conversation{}, fmt.Errorf("read conversation: %w", err)
+	}
+	return conversationFrom(row), nil
+}
+
+func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
+	c := Conversation{ID: row.ID, AgentID: row.AgentID, AgentName: row.AgentName, AgentActive: row.AgentState == "active",
+		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, Untrusted: row.InputUntrusted,
+		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
+		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
+		ExpiresAt: row.ExpiresAt.Time, lastRunID: row.LastRunID}
+	if row.LastRunID != "" && !terminalState(row.LastRunState) {
+		c.RunID = row.LastRunID
+	}
+	return c
+}
+
+// Conversations lists open conversations, newest first.
+func (s *Store) Conversations(ctx context.Context, accountID string, f ConversationFilter) ([]Conversation, error) {
+	params := sqlc.ListAgentConversationsParams{AccountID: accountID, TenantID: optText(f.TenantID), MaxRows: int32(f.Limit)}
+	if f.TenantID != "" && !isUUID(f.TenantID) {
+		return []Conversation{}, nil
+	}
+	if f.Agent != "" {
+		agent, err := s.activeAgent(ctx, s.pool, accountID, f.Agent)
+		if errors.Is(err, ErrNotFound) {
+			return []Conversation{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		params.AgentID = optText(agent.ID)
+	}
+	if f.Before != nil {
+		params.BeforeCreatedAt = pgtype.Timestamptz{Time: f.Before.CreatedAt, Valid: true}
+		params.BeforeID = optText(f.Before.ID)
+	}
+	rows, err := s.q.ListAgentConversations(ctx, s.pool, params)
+	if err != nil {
+		return nil, fmt.Errorf("list conversations: %w", err)
+	}
+	out := make([]Conversation, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, conversationFrom(sqlc.GetAgentConversationRow(row)))
+	}
+	return out, nil
+}
+
+// ConversationMessages lists up to limit messages after a message, oldest
+// first.
+func (s *Store) ConversationMessages(ctx context.Context, accountID, id string, after int64, limit int) ([]Message, error) {
+	c, err := s.conversation(ctx, s.pool, accountID, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.messages(ctx, s.pool, c.ID, after, limit)
+}
+
+func (s *Store) messages(ctx context.Context, db sqlc.DBTX, id string, after int64, limit int) ([]Message, error) {
+	rows, err := s.q.ListAgentConversationMessages(ctx, db, sqlc.ListAgentConversationMessagesParams{ConversationID: id, AfterSeq: after,
+		MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("list messages: %w", err)
+	}
+	out := make([]Message, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Message{Seq: r.Seq, Role: r.Role, Content: r.Content, Truncated: r.Truncated, RunID: r.RunID, RunState: r.RunState,
+			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, CreatedAt: r.CreatedAt.Time})
+	}
+	return out, nil
+}
+
+// StopConversation cancels the running turn and the messages waiting behind
+// it. The conversation goes on with the next message.
+func (s *Store) StopConversation(ctx context.Context, accountID, id string) (Conversation, error) {
+	var out Conversation
+	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		if err := s.stopTurns(ctx, tx, accountID, id); err != nil {
+			return err
+		}
+		var err error
+		out, err = s.conversation(ctx, tx, accountID, id)
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) stopTurns(ctx context.Context, tx pgx.Tx, accountID, id string) error {
+	c, err := s.conversation(ctx, tx, accountID, id)
+	if err != nil {
+		return err
+	}
+	if c.RunID != "" {
+		// The run may have ended since it was read.
+		if err := s.cancelRun(ctx, tx, accountID, c.RunID); err != nil && !errors.Is(err, errNoTransition) {
+			return err
+		}
+	}
+	if err := s.q.CancelWaitingAgentConversationMessages(ctx, tx, c.ID); err != nil {
+		return fmt.Errorf("cancel waiting messages: %w", err)
+	}
+	return nil
+}
+
+// DeleteConversation stops a conversation and hides it. agentd removes its
+// content once the last run has ended.
+func (s *Store) DeleteConversation(ctx context.Context, accountID, id string) error {
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		if err := s.stopTurns(ctx, tx, accountID, id); err != nil {
+			return err
+		}
+		if _, err := s.q.MarkAgentConversationDeleted(ctx, tx, sqlc.MarkAgentConversationDeletedParams{ConversationID: id, AccountID: accountID}); err != nil {
+			return fmt.Errorf("delete conversation: %w", err)
+		}
+		return nil
+	})
+}
+
+// saveReply records what a conversation's run answered, in the transaction
+// that ends the run; the first call for a run wins, and a run outside a
+// conversation has none. Call it once the run's own row is updated.
+func (s *Store) saveReply(ctx context.Context, tx pgx.Tx, runID string, r Reply) error {
+	if _, err := s.q.InsertAgentConversationReply(ctx, tx, sqlc.InsertAgentConversationReplyParams{RunID: runID, Content: r.Text,
+		Truncated: r.Truncated}); err != nil {
+		return fmt.Errorf("save conversation reply: %w", err)
+	}
+	return nil
+}
+
+// AdvanceRunConversation starts the next turn of the conversation a run
+// that ended belongs to, if any.
+func (s *Store) AdvanceRunConversation(ctx context.Context, accountID, runID string) error {
+	id, err := s.q.AgentRunConversation(ctx, s.pool, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the run's conversation: %w", err)
+	}
+	return s.advance(ctx, accountID, id)
+}
+
+// AdvanceConversations starts the next turn of up to
+// api.AgentConversationBatch conversations that have a message waiting and
+// no turn running. One that fails does not hold up the others.
+func (s *Store) AdvanceConversations(ctx context.Context) error {
+	rows, err := s.q.ListWaitingAgentConversations(ctx, s.pool, api.AgentConversationBatch)
+	if err != nil {
+		return fmt.Errorf("list waiting conversations: %w", err)
+	}
+	var errs []error
+	for _, r := range rows {
+		if err := s.advance(ctx, r.AccountID, r.ID); err != nil {
+			errs = append(errs, fmt.Errorf("conversation %s: %w", r.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// advance starts the oldest waiting message's turn. A message that can never
+// start fails with the reason and the next one is tried; one that finds the
+// account's queue full keeps waiting.
+func (s *Store) advance(ctx context.Context, accountID, id string) error {
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		c, err := s.conversation(ctx, tx, accountID, id)
+		if errors.Is(err, ErrConversationNotFound) || err == nil && c.RunID != "" {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
+		if err != nil {
+			return fmt.Errorf("read plan: %w", err)
+		}
+		if !api.Plan(plan).Valid() {
+			return fmt.Errorf("agents: account %s has unknown plan %q", accountID, plan)
+		}
+		limits := PlanLimits(api.Plan(plan))
+		for range c.Queued {
+			next, err := s.q.NextAgentConversationMessage(ctx, tx, c.ID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read the next message: %w", err)
+			}
+			err = s.startTurn(ctx, tx, accountID, c, next.Seq, next.Content, limits)
+			if err == nil || queueFull(err) {
+				return nil
+			}
+			code := refusalCode(err)
+			if code == "" {
+				return err
+			}
+			if err := s.q.FailAgentConversationMessage(ctx, tx, sqlc.FailAgentConversationMessageParams{ErrorCode: code, ConversationID: c.ID,
+				Seq: next.Seq}); err != nil {
+				return fmt.Errorf("fail message: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func queueFull(err error) bool {
+	var limit *LimitError
+	return errors.As(err, &limit) && limit.Limit == "AgentRunQueuedPerAccount"
+}
+
+// refusalCode names why a waiting message cannot start; empty for an error
+// that may pass.
+func refusalCode(err error) string {
+	var limit *LimitError
+	switch {
+	case errors.As(err, &limit):
+		return "limit_reached"
+	case errors.Is(err, ErrNotFound):
+		return "agent_not_found"
+	case errors.Is(err, ErrTenantInactive), errors.Is(err, ErrTenantNotFound):
+		return "tenant_inactive"
+	case errors.Is(err, ErrCheckoutUnavailable):
+		return "checkout_unavailable"
+	}
+	return ""
+}
+
+// recordConversationWorkspace keeps only the conversation's newest workspace,
+// and the plan's count of them.
+func (s *Store) recordConversationWorkspace(ctx context.Context, tx pgx.Tx, accountID, conversationID, runID string, plan api.Plan) error {
+	if err := s.q.ExpireOlderConversationWorkspaces(ctx, tx, sqlc.ExpireOlderConversationWorkspacesParams{ConversationID: conversationID,
+		RunID: runID}); err != nil {
+		return fmt.Errorf("expire the conversation's older workspaces: %w", err)
+	}
+	kept := 0
+	if plan.Valid() {
+		kept = api.AgentConversationWorkspacesKept[plan.PlanIndex()]
+	}
+	if err := s.q.ExpireExtraConversationWorkspaces(ctx, tx, sqlc.ExpireExtraConversationWorkspacesParams{AccountID: accountID,
+		Kept: int32(kept)}); err != nil {
+		return fmt.Errorf("expire idle conversations' workspaces: %w", err)
+	}
+	return nil
+}
+
+// EndedConversation is a deleted or expired conversation to remove.
+type EndedConversation struct {
+	ID, AccountID string
+}
+
+// EndedConversations lists up to api.AgentConversationBatch conversations
+// that were deleted or expired and whose last run has ended.
+func (s *Store) EndedConversations(ctx context.Context) ([]EndedConversation, error) {
+	rows, err := s.q.ListEndedAgentConversations(ctx, s.pool, api.AgentConversationBatch)
+	if err != nil {
+		return nil, fmt.Errorf("list ended conversations: %w", err)
+	}
+	out := make([]EndedConversation, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, EndedConversation{ID: r.ID, AccountID: r.AccountID})
+	}
+	return out, nil
+}
+
+// ConversationFiles lists the keys of the output files of a conversation's
+// runs, to delete before the conversation.
+func (s *Store) ConversationFiles(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.q.AgentConversationOutputFiles(ctx, s.pool, id)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation files: %w", err)
+	}
+	var keys []string
+	for _, raw := range rows {
+		var files []OutputFile
+		if err := json.Unmarshal(raw, &files); err != nil {
+			return nil, fmt.Errorf("decode output files: %w", err)
+		}
+		for _, f := range files {
+			if f.Key != "" {
+				keys = append(keys, f.Key)
+			}
+		}
+	}
+	return keys, nil
+}
+
+// RemoveConversation deletes an ended conversation with its messages and
+// what was said in its runs. The runs stay with their usage, and its
+// workspaces expire at once (ADR-20261224213000 §9).
+func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) error {
+	return s.locked(ctx, c.AccountID, func(tx pgx.Tx) error {
+		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
+			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.DeleteAgentConversation} {
+			if err := erase(ctx, tx, c.ID); err != nil {
+				return fmt.Errorf("remove conversation %s: %w", c.ID, err)
+			}
+		}
+		return nil
+	})
+}
+
+// ExpireOrphanWorkspaces expires the workspaces of conversations that no
+// longer exist.
+func (s *Store) ExpireOrphanWorkspaces(ctx context.Context) error {
+	if err := s.q.ExpireOrphanConversationWorkspaces(ctx, s.pool); err != nil {
+		return fmt.Errorf("expire orphan workspaces: %w", err)
+	}
+	return nil
+}

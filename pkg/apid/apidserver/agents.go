@@ -255,6 +255,10 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	if conversations, ok := h.Store.(agents.ConversationStore); ok {
+		h.Conversations = conversations
+	}
+	h.ConversationsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentConversations, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -404,6 +408,16 @@ func (s *server) getAgentVersion(w http.ResponseWriter, r *http.Request, acct st
 func (s *server) createAgentRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.CreateRun(w, r, acct)
+	}
+}
+
+// agentConversation routes a request to one of the conversation handlers
+// (ADR-20261224213000).
+func (s *server) agentConversation(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
 	}
 }
 

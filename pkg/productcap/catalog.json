@@ -110,6 +110,7 @@
       "acceptance_test": "pkg/e2etest/agentchain/agentchain_metal_test.go::TestMetalAgentPRTriage",
       "routes": [
         "/v1/agent-callbacks",
+        "/v1/agent-conversations",
         "/v1/agent-runs",
         "/v1/agent-tools",
         "/v1/agents",

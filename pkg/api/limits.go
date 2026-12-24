@@ -14141,6 +14141,13 @@ var (
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 
+	// AgentConversationsPerAccount is how many conversations with hosted
+	// agents an account may have open (ADR-20261224213000), and
+	// AgentConversationWorkspacesKept how many of them keep their files: past
+	// it the longest idle one goes on from its transcript.
+	AgentConversationsPerAccount    = [4]int{0, 100, 1000, 10000}
+	AgentConversationWorkspacesKept = [4]int{0, 20, 200, 1000}
+
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
 
@@ -14405,6 +14412,20 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
+	// after its last message and holds AgentConversationMessagesMax messages,
+	// replies included; AgentConversationQueuedMax may wait behind a running
+	// turn. AgentConversationHistoryMaxBytes bounds the earlier messages put
+	// in front of a new one when the harness does not hold them; with
+	// AgentConversationMessageMaxBytes it stays under AgentRunPromptMaxBytes.
+	// AgentConversationBatch is how many conversations one sweep handles.
+	AgentConversationRetentionDays   = 30
+	AgentConversationMessagesMax     = 2000
+	AgentConversationQueuedMax       = 10
+	AgentConversationMessageMaxBytes = 32 << 10
+	AgentConversationHistoryMaxBytes = 24 << 10
+	AgentConversationReplyMaxBytes   = 64 << 10
+	AgentConversationBatch           = 100
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10

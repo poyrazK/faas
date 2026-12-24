@@ -160,6 +160,7 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 		// Those kept before the switch went off still expire.
 		replica.WithWorkspaceCleanup(f.store, storage.BackendFromEnvContext)
 	}
+	replica.WithConversations(f.store, storage.BackendFromEnvContext)
 	if deliveries {
 		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics)
 		if buckets {

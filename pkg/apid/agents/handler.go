@@ -58,6 +58,10 @@ type Handler struct {
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
+	// Conversations holds conversations, and ConversationsEnabled says
+	// whether an account may start and continue them (conversations.go).
+	Conversations        ConversationStore
+	ConversationsEnabled func(acct state.Account) bool
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
@@ -608,7 +612,7 @@ func (h *Handler) runWorkspaceProblem(acct state.Account, asked bool) *api.Probl
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var integration *agentstore.IntegrationError
-	if p := deployProblem(err); p != nil {
+	if p := firstProblem(deployProblem(err), conversationProblem(err)); p != nil {
 		return p
 	}
 	switch {
