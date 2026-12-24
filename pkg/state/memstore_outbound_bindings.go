@@ -197,7 +197,7 @@ func (m *MemStore) CreateOutboundIntegration(_ context.Context, offer OutboundIn
 	if !api.OutboundRequestPolicyAllowedForPlan(account.Plan, offer.RequestPolicy) {
 		return OutboundIntegrationOffer{}, ErrInvalidArgument
 	}
-	active := 0
+	active, ai := 0, 0
 	for _, existing := range m.outboundIntegrationOffers {
 		if existing.AccountID != offer.AccountID {
 			continue
@@ -207,9 +207,15 @@ func (m *MemStore) CreateOutboundIntegration(_ context.Context, offer OutboundIn
 		}
 		if existing.OwnerKind == "customer" && existing.Enabled {
 			active++
+			if existing.AIProvider != "" {
+				ai++
+			}
 		}
 	}
 	if active >= MaxCustomerOutboundIntegrations {
+		return OutboundIntegrationOffer{}, ErrOutboundIntegrationLimit
+	}
+	if limits, ok := api.OutboundAIAgentAllowanceForPlan(account.Plan); ok && offer.AIProvider != "" && ai >= limits.OutboundAIAgentIntegrationsMax {
 		return OutboundIntegrationOffer{}, ErrOutboundIntegrationLimit
 	}
 	if _, exists := m.outboundIntegrationOffers[offer.ID]; exists {
