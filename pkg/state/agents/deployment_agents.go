@@ -33,8 +33,9 @@ type DeployTarget struct {
 
 // ReferenceError kinds other than AI integrations.
 const (
-	ReferenceBucket   = "bucket"
-	ReferenceEndpoint = "inbound endpoint"
+	ReferenceBucket      = "bucket"
+	ReferenceEndpoint    = "inbound endpoint"
+	ReferenceIntegration = "outbound integration"
 )
 
 // EndpointBoundError is a webhook trigger on an endpoint that a person bound
@@ -217,6 +218,9 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 		deliveries[i].Bucket = id
 	}
 	d.Spec.Deliveries = deliveries
+	if err := s.resolvePolicy(ctx, tx, t.AccountID, d); err != nil {
+		return err
+	}
 	return s.resolveEndpoints(ctx, tx, t, d)
 }
 

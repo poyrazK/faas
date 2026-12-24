@@ -462,6 +462,12 @@ func (s *server) getAgentRun(w http.ResponseWriter, r *http.Request, acct state.
 	}
 }
 
+func (s *server) getAgentRunInputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRunInputs(w, r, acct)
+	}
+}
+
 func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRunOutputs(w, r, acct)

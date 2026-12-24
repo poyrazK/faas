@@ -241,6 +241,18 @@ SELECT id::text AS id FROM outbound_integrations
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider=sqlc.arg(ai_provider)::text
   AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
 
+-- name: AgentOutboundIntegrationsNamed :many
+-- An integration that is not a model provider, for a connection or for web
+-- search. At most two rows, as above.
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider IS NULL
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
+
+-- name: AgentRunInputUntrusted :one
+-- Whether a run started with text an outsider may have written.
+SELECT input_untrusted FROM agent_runs
+ WHERE id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
 -- name: AgentInboundEndpointNamed :one
 -- An app's inbound endpoint, and the workflow a person bound to it, if any.
 SELECT e.id::text AS id, e.provider::text AS provider, coalesce(b.workflow_name,'')::text AS bound_workflow

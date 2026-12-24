@@ -31,7 +31,7 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 		case "/v1/agents/triage":
 			_ = json.NewEncoder(w).Encode(agent)
 		case "/v1/outbound/integrations":
-			_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOfferList{Items: []api.OutboundIntegrationOffer{{ID: "int-1", Name: "main-openai"}}})
+			_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOfferList{Items: []api.OutboundIntegrationOffer{{ID: "int-1", Name: "main-openai"}, {ID: "11111111-1111-4111-8111-111111111111", Name: "search-key"}}})
 		case "/v1/apps/shop/buckets":
 			_ = json.NewEncoder(w).Encode(api.ObjectBucketList{Items: []api.ObjectBucket{{ID: "b-1", Name: "reports", Scope: "default"}}})
 		default:
@@ -89,16 +89,49 @@ func TestPullAgents(t *testing.T) {
 	}
 }
 
+// What an agent may reach survives the way into the file, with names for IDs.
+func TestPullKeepsAccessSettings(t *testing.T) {
+	const search = "11111111-1111-4111-8111-111111111111"
+	client, dir := pullFixture(t, func(a *api.Agent) {
+		v := a.Version
+		v.RecordContent, v.KeepWorkspace, v.Deliveries = true, true, nil
+		v.CapabilityPolicy = &api.AgentCapabilityPolicy{TaintMode: api.AgentCapabilityDeny,
+			Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebSearch, Mode: "allow"}},
+			Web:   json.RawMessage(`{"search":{"provider":"tavily","integration_id":"` + search + `","max_results":4,"deny_domains":["example.com"]}}`),
+			Data: &api.AgentCapabilityData{Connections: []api.AgentConnection{
+				{Name: "billing", Integration: "int-1", Path: "/mcp", Trusted: true, Tools: []api.AgentConnectionTool{{Name: "lookup", ReadOnly: true}}},
+				{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue", Mode: "approve"}}}}}}
+	})
+	if _, err := pullAgents(t.Context(), client, dir, "triage", "", false); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(filepath.Join(dir, "gregale.yaml"))
+	m, err := gregalemanifest.ParseBytes(body)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, body)
+	}
+	a := m.Agents[0]
+	if !a.RecordContent || !a.KeepWorkspace || a.TaintMode != "deny" {
+		t.Errorf("settings are lost:\n%s", body)
+	}
+	if w := a.WebSearch; w == nil || w.Provider != "tavily" || w.Integration != "search-key" || w.MaxResults != 4 || len(w.DenyDomains) != 1 || w.Fallback != nil {
+		t.Errorf("web search is lost:\n%s", body)
+	}
+	if len(a.Connections) != 2 || a.Connections[0].Integration != "main-openai" || !a.Connections[0].Trusted || !a.Connections[0].Tools[0].ReadOnly ||
+		a.Connections[1].Provider != "linear" || a.Connections[1].Tools[0].Mode != "approve" {
+		t.Errorf("connections are lost:\n%s", body)
+	}
+}
+
 // A setting the file cannot express is refused by name and nothing is written.
 func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
-		"harness.build":  func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
-		"record_content": func(a *api.Agent) { a.Version.RecordContent = true },
-		"keep_workspace": func(a *api.Agent) { a.Version.KeepWorkspace = true },
-		"taint_mode":     func(a *api.Agent) { a.Version.CapabilityPolicy.TaintMode = "deny" },
-		"data":           func(a *api.Agent) { a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{} },
-		"int-9":          func(a *api.Agent) { a.Version.Integrations["openai"] = "int-9" },
-		"managed":        func(a *api.Agent) { a.AppID = "app-1" },
+		"harness.build": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
+		"int-8": func(a *api.Agent) {
+			a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{Connections: []api.AgentConnection{{Name: "billing", Integration: "int-8", Path: "/mcp", Tools: []api.AgentConnectionTool{{Name: "lookup"}}}}}
+		},
+		"int-9":   func(a *api.Agent) { a.Version.Integrations["openai"] = "int-9" },
+		"managed": func(a *api.Agent) { a.AppID = "app-1" },
 	} {
 		t.Run(want, func(t *testing.T) {
 			client, dir := pullFixture(t, change)

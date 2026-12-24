@@ -461,6 +461,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      true,
 	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     true,
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": true,
+	"GET /v1/agent-runs/{id}/inputs":                          true,
 	"GET /v1/agent-runs/{id}/outputs":                         true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":         true,
 	"GET /v1/agent-tools/pipelines/{id}/events":               true, // internal app/workload Agent progress

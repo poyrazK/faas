@@ -164,6 +164,7 @@
         "manifest.agents"
       ],
       "routes": [
+        "/v1/agent-runs/{}/inputs",
         "/v1/agent-tests",
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
@@ -173,6 +174,8 @@
         "agents adopt",
         "agents dev",
         "agents pull",
+        "agents replay",
+        "agents save-test",
         "agents test",
         "agents tests",
         "agents validate"

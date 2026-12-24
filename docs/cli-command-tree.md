@@ -234,9 +234,11 @@ touch them. The tables below map each earlier name.
 | `gregale agents remotes list` | `gregale agent remote list` |
 | `gregale agents remotes revoke` | `gregale agent remote revoke` |
 | `gregale agents remotes update` | `gregale agent remote update` |
+| `gregale agents replay` | `gregale agent replay` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
+| `gregale agents save-test` | `gregale agent save-test` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
 | `gregale agents validate` | `gregale agent validate` |

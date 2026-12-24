@@ -116,8 +116,11 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 		if err != nil {
 			return err
 		}
-		run, err := s.admitVersion(ctx, tx, Admission{AccountID: t.AccountID, Agent: t.Agent, Trigger: api.AgentRunTriggerTest,
-			Inputs: c.Inputs, Limits: limits}, agent.ID, number)
+		admission := Admission{AccountID: t.AccountID, Agent: t.Agent, Trigger: api.AgentRunTriggerTest, Inputs: c.Inputs, Limits: limits}
+		if c.Checkout != nil {
+			admission.Checkout = &Checkout{Repository: c.Checkout.Repository, Commit: c.Checkout.Commit}
+		}
+		run, err := s.admitVersion(ctx, tx, admission, agent.ID, number)
 		if err != nil {
 			return err
 		}

@@ -2877,6 +2877,39 @@ func (q *Queries) AgentModelIntegrationsNamed(ctx context.Context, db DBTX, arg 
 	return items, nil
 }
 
+const agentOutboundIntegrationsNamed = `-- name: AgentOutboundIntegrationsNamed :many
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=$1::text::uuid AND name=$2::text AND ai_provider IS NULL
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2
+`
+
+type AgentOutboundIntegrationsNamedParams struct {
+	AccountID string
+	Name      string
+}
+
+// An integration that is not a model provider, for a connection or for web
+// search. At most two rows, as above.
+func (q *Queries) AgentOutboundIntegrationsNamed(ctx context.Context, db DBTX, arg AgentOutboundIntegrationsNamedParams) ([]string, error) {
+	rows, err := db.Query(ctx, agentOutboundIntegrationsNamed, arg.AccountID, arg.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentPlatformRegistrations = `-- name: AgentPlatformRegistrations :many
 SELECT id, account_id, endpoint_id, inbox_app_id, app_id, org_id, thread_id, tool_call_id, source, event_type, issued_at, issuer_org, issuer_account, issuer_revision, expires_at, cancelled_at FROM agent_platform_subscriptions WHERE endpoint_id = $1 AND expires_at > $2
 ORDER BY thread_id, tool_call_id
@@ -2995,6 +3028,24 @@ func (q *Queries) AgentRunContextName(ctx context.Context, db DBTX, runID string
 	var i AgentRunContextNameRow
 	err := row.Scan(&i.Name, &i.RequestedVersion)
 	return i, err
+}
+
+const agentRunInputUntrusted = `-- name: AgentRunInputUntrusted :one
+SELECT input_untrusted FROM agent_runs
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type AgentRunInputUntrustedParams struct {
+	RunID     string
+	AccountID string
+}
+
+// Whether a run started with text an outsider may have written.
+func (q *Queries) AgentRunInputUntrusted(ctx context.Context, db DBTX, arg AgentRunInputUntrustedParams) (bool, error) {
+	row := db.QueryRow(ctx, agentRunInputUntrusted, arg.RunID, arg.AccountID)
+	var input_untrusted bool
+	err := row.Scan(&input_untrusted)
+	return input_untrusted, err
 }
 
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one

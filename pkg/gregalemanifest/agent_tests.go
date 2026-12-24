@@ -17,7 +17,9 @@ import (
 type AgentTestConfig struct {
 	Name string `yaml:"name"`
 	// Inputs is the run's inputs, or the path of a JSON file that holds them.
-	Inputs     any                     `yaml:"inputs,omitempty"`
+	Inputs any `yaml:"inputs,omitempty"`
+	// Checkout is the commit the run starts from, as owner/repo@commit.
+	Checkout   string                  `yaml:"checkout,omitempty"`
 	Expect     []AgentTestExpectConfig `yaml:"expect,omitempty"`
 	AllowTools []string                `yaml:"allow_tools,omitempty"`
 	Advisory   bool                    `yaml:"advisory,omitempty"`
@@ -34,7 +36,10 @@ type AgentTestExpectConfig struct {
 	Exists   *bool  `yaml:"exists,omitempty"`
 }
 
-var agentTestName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var (
+	agentTestName     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	agentTestCheckout = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]{0,38}/\.?[A-Za-z0-9_-][A-Za-z0-9._-]{0,98})@([0-9a-f]{40})$`)
+)
 
 func (t *AgentTestConfig) inputsFile() (string, bool) {
 	file, ok := t.Inputs.(string)
@@ -68,6 +73,9 @@ func (t *AgentTestConfig) validate(a *AgentConfig) error {
 			return fmt.Errorf("inputs %w", err)
 		}
 	} else if err := t.setInputs(nil); err != nil {
+		return err
+	}
+	if _, err := t.checkout(); err != nil {
 		return err
 	}
 	for _, tool := range t.AllowTools {
@@ -110,6 +118,17 @@ func (t *AgentTestConfig) setInputs(file []byte) error {
 	return nil
 }
 
+func (t *AgentTestConfig) checkout() (*api.AgentCheckout, error) {
+	if t.Checkout == "" {
+		return nil, nil
+	}
+	m := agentTestCheckout.FindStringSubmatch(t.Checkout)
+	if m == nil {
+		return nil, fmt.Errorf("checkout %q must be owner/repo@ and the full 40-character commit SHA", t.Checkout)
+	}
+	return &api.AgentCheckout{Repository: m[1], Commit: m[2]}, nil
+}
+
 func (t *AgentTestConfig) expectations() ([]api.AgentTestExpect, error) {
 	var out []api.AgentTestExpect
 	for i, e := range t.Expect {
@@ -148,7 +167,11 @@ func (a *AgentConfig) AgentTests() ([]api.AgentTest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tests.%s: %w", t.Name, err)
 		}
-		out = append(out, api.AgentTest{Name: t.Name, Inputs: t.inputs, Expect: expect,
+		checkout, err := t.checkout()
+		if err != nil {
+			return nil, fmt.Errorf("tests.%s: %w", t.Name, err)
+		}
+		out = append(out, api.AgentTest{Name: t.Name, Inputs: t.inputs, Checkout: checkout, Expect: expect,
 			AllowTools: slices.Sorted(slices.Values(t.AllowTools)), Advisory: t.Advisory})
 	}
 	return out, nil

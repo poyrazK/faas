@@ -40,6 +40,32 @@ version until the new release has all traffic.
 If the repository has only agents, and no app to serve, add
 `agents_only: true`. Nothing is built, and the app has no URL.
 
+## Choose what an agent can reach
+
+```yaml
+    tools: { web_search: allow, gregale_browse: allow }
+    web_search:
+      provider: tavily
+      integration: search-key         # the integration that holds the search key
+    connections:
+      - name: billing                 # your own MCP server
+        integration: billing-mcp
+        path: /mcp
+        tools:
+          - { name: lookup, read_only: true }
+          - { name: refund }          # not read-only: each call waits for approval
+      - name: tasks                   # a provider your customers sign in to
+        provider: linear
+        tools: [{ name: save_issue }]
+    sensitive: [billing__lookup]
+    taint_mode: deny                  # refuse, not ask, after untrusted input
+    record_content: true              # keep prompts and answers in the timeline
+    keep_workspace: true              # keep the files, so a run can continue
+```
+
+The agent sees only the connection tools you list. An integration is named, not
+given by ID, and the deploy stops if the account has none or two of that name.
+
 ## Try an agent before you deploy
 
 ```sh
@@ -105,6 +131,39 @@ and it runs once per version.
 gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
+
+A case can start from a commit: `checkout: acme/shop@<full commit SHA>`.
+
+### Save a run as a test case
+
+```sh
+gregale agent save-test pr-triage --run <run-id> --case missing-tests \
+  --expect /verdict=needs_work
+```
+
+This writes the run's inputs to `agents/tests/pr-triage-missing-tests.json` and
+adds the case to `gregale.yaml`, with the run's checkout. The inputs are real
+data, so read the file before you commit it. A run that had its own prompt, an
+agent context, or continued another run cannot be saved.
+
+## Compare a new version with past runs
+
+```sh
+gregale agent replay pr-triage             # the last 3 finished runs
+gregale agent replay pr-triage --last 10   # up to 20
+gregale agent replay pr-triage --run <run-id>
+```
+
+Each past run starts again with your local version, from the same prompt, inputs
+and checkout. The command shows how the state, time, model spend and
+`result.json` changed. It fails if a run that had succeeded no longer does. A
+changed result is not a failure, because a model does not answer the same way
+twice; use a test case for what must hold.
+
+Each replay is a real run that you pay for. It makes no deliveries, and can use
+tools that change something only if you add `--allow-tool <tool>`. Web pages,
+databases and connections answer with what they hold now, not at the time of
+the past run. Dev runs and runs that continued another cannot be replayed.
 
 ## Run your own image
 

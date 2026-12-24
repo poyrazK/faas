@@ -31,6 +31,7 @@ type DevRunStore interface {
 	AdmitDevRun(ctx context.Context, a agentstore.Admission, target agentstore.DeployTarget, declared agentstore.DeployedAgent) (agentstore.Run, error)
 	ReserveDevSource(ctx context.Context, accountID string, source agentstore.RunSource, quota int64) (bool, error)
 	CompleteDevSource(ctx context.Context, accountID, sha256 string) error
+	RunInputUntrusted(ctx context.Context, accountID, runID string) (bool, error)
 	SweepDevSources(ctx context.Context, accountID string, cutoff time.Time, limit int, remove agentstore.DevSourceRemover) (int, error)
 }
 
@@ -45,12 +46,19 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentDevRunRequestMaxBytes) {
 		return
 	}
+	if prob := replayRequest(&body); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	declared, prob := h.devAgent(r.PathValue("agent"), body, acct.Plan)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	admission, prob := devAdmission(body)
+	if prob == nil && body.ReplayOf != "" {
+		prob = h.replayAdmission(r.Context(), store, acct, declared.Name, body.ReplayOf, &admission)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

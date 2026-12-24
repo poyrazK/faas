@@ -100,6 +100,7 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 	assertUnregisteredRoute(t, dev())
 	assertUnregisteredRoute(t, e.do(t, http.MethodPost, "/v1/agents/triage/adoption", nil, nil))
 	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agent-tests/00000000-0000-4000-8000-0000000000aa", nil, nil))
+	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agent-runs/00000000-0000-4000-8000-0000000000aa/inputs", nil, nil))
 	e.s.SeedPlatformFlag(capabilityFlag(t, "agents-as-code"), platformflags.Definition{Enabled: true, Default: true})
 	if res := dev(); res.Code == http.StatusNotFound {
 		t.Fatalf("released agents as code = %d %s", res.Code, res.Body.String())
