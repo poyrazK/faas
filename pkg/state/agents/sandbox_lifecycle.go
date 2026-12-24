@@ -213,7 +213,8 @@ type SandboxLease struct {
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
 // token. A session is claimable when its account has fewer live runs and
-// sessions than maxLive returns for its plan.
+// sessions than maxLive returns for its plan and is not suspended, held for
+// abuse or waiting for deletion (ADR-20261224160500).
 func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (claim SandboxClaim, found bool, err error) {
 	var id string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -222,6 +223,13 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			return fmt.Errorf("list claimable sessions: %w", err)
 		}
 		for _, c := range candidates {
+			blocked, err := s.q.SandboxAccountBlocked(ctx, tx, c.AccountID)
+			if err != nil {
+				return fmt.Errorf("read account status: %w", err)
+			}
+			if blocked {
+				continue
+			}
 			ok, err := s.claimable(ctx, tx, c.AccountID, maxLive)
 			if err != nil {
 				return err

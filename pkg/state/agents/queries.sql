@@ -972,6 +972,37 @@ SELECT DISTINCT sb.account_id::text AS account_id FROM sandbox_sessions sb
    OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org AND o.status='suspended' AND o.suspended_reason='free_quota'))
  LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: ListBlockedAccountsWithRunningSandboxSessions :many
+-- ADR-20261224160500: accounts (or organizations) under an abuse hold,
+-- waiting for deletion or suspended for another reason than a used-up Free
+-- allowance, that still have a session StopAccountSandboxes would act on.
+-- The reason is the outcome_code of the sessions it closes.
+SELECT DISTINCT sb.account_id::text AS account_id, b.reason::text AS reason
+ FROM sandbox_sessions sb JOIN (
+  SELECT a.id, CASE WHEN a.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN a.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END AS reason
+   FROM accounts a WHERE a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending'
+    OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')
+  UNION ALL
+  SELECT o.id, CASE WHEN o.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN o.deleted_pending OR o.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END
+   FROM orgs o WHERE NOT o.personal_org AND (o.abuse_hold_at IS NOT NULL OR o.deleted_pending OR o.status='deleted_pending'
+    OR (o.status='suspended' AND o.suspended_reason IS DISTINCT FROM 'free_quota'))
+ ) b ON b.id=sb.account_id
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: SandboxAccountBlocked :one
+-- ADR-20261224160500: whether the account (or organization) is suspended,
+-- held for abuse or waiting for deletion. agentd starts none of its sessions.
+SELECT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sqlc.arg(account_id)::text::uuid
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sqlc.arg(account_id)::text::uuid AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))::boolean AS blocked;
+
 -- name: RequestRunningSandboxSessionsCloseByAccount :many
 -- The account's running sessions that keep nothing (not persistent) are
 -- asked to close with the reason; a session already asked is not returned

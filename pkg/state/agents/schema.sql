@@ -7,6 +7,7 @@ CREATE TABLE accounts (
  id uuid NOT NULL,
  plan text NOT NULL,
  status text NOT NULL,
+ suspended_reason text,
  abuse_hold_at timestamptz
 );
 CREATE TABLE orgs (
@@ -15,7 +16,10 @@ CREATE TABLE orgs (
  personal_owner_account_id uuid,
  deleted_pending boolean NOT NULL,
  plan text NOT NULL,
- slug text NOT NULL
+ slug text NOT NULL,
+ status text NOT NULL,
+ suspended_reason text,
+ abuse_hold_at timestamptz
 );
 CREATE TABLE api_consumers (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
