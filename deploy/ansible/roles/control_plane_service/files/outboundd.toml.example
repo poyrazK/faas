@@ -37,6 +37,12 @@ metrics_addr = "127.0.0.1:9108"
 # relay_tls_key_path = "/etc/faas/tls/outboundd/server.key"
 # relay_tls_ca_path = "/etc/faas/tls/ca/ca.crt"
 
+# ADR-20261027090010 agent runs: answer their model calls and serve the
+# capability gateway's tools. control_plane_service sets
+# FAAS_OUTBOUNDD_AGENT_RUNS=1 where schedd starts runs, which overrides this
+# setting.
+# agent_runs_enabled = false
+
 # ADR-991 AI gateway release gate. Off by default: integrations with an
 # ai_provider and AI routes are refused. Turn it on together with apid's
 # ai_gateway_enabled; FAAS_AI_GATEWAY_ENABLED=1 overrides this setting.

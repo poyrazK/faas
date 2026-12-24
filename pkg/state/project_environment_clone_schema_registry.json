@@ -21330,6 +21330,50 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_job_pull_request_checks",
+    "columns": [
+      "attempts",
+      "check_id",
+      "claim",
+      "completed",
+      "delivered",
+      "next_at",
+      "number",
+      "run_id",
+      "seen",
+      "settled"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_pull_request_runs",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claim",
+      "generation",
+      "head_sha",
+      "id",
+      "infrastructure_retry",
+      "installation_id",
+      "job_id",
+      "name",
+      "next_at",
+      "pull_number",
+      "reason",
+      "recheck",
+      "recorded_at",
+      "repository",
+      "repository_id",
+      "result",
+      "revision",
+      "state",
+      "stop_reason",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_job_pull_request_triggers",
     "columns": [
       "account_id",

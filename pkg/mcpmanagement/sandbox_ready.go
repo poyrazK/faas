@@ -20,6 +20,6 @@ func (m *management) waitSandboxService(ctx context.Context, a waitSandboxServic
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.WaitSandboxCommandReady(ctx, a.SandboxID, token, a.Handle, a.SandboxCommandReadyRequest)
+	out, err := m.edgeClient().WaitSandboxCommandReady(ctx, a.SandboxID, token, a.Handle, a.SandboxCommandReadyRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }

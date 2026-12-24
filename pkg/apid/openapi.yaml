@@ -45178,6 +45178,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReleaseFreeze' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -45201,6 +45202,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReleaseFreeze' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -45392,6 +45394,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReleaseGate' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -45416,6 +45419,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReleaseGate' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -45523,7 +45527,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SetReleaseApprovalPolicyRequest' }
-            example: {"required_approvals": 2, "after_stage": 1, "timeout_minutes": 1440, "approvers": "admin"}
+            example: {"required_approvals": 2, "after_stage": 1, "timeout_minutes": 1440, "approvers": "admin", "notify_channels": ["releases"]}
       responses:
         '200':
           description: "The saved production approval requirements for this app."
@@ -47711,6 +47715,7 @@ paths:
               schema: { $ref: '#/components/schemas/ScheduledRelease' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -47726,6 +47731,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ScheduledRelease' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -56237,6 +56243,62 @@ paths:
               schema: { $ref: '#/components/schemas/ProjectEnvironmentQualificationResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/release-sets/start:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project that starts using production releases.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Always production; other environments are refused.
+        schema: { type: string, enum: [production] }
+    get:
+      tags: [projects]
+      operationId: planProjectReleaseStart
+      summary: Plan a project's first production release set (preview).
+      description: Lists the running deployment each app keeps, the names of the variables and secrets copied with it, and everything that blocks the start. It changes nothing and returns no value.
+      parameters:
+        - name: replace_production_values
+          in: query
+          description: Plan to replace production values that no deployment reads today and that differ from the served ones.
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The plan, with the plan_hash that confirms it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectReleaseStartPlan' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [projects]
+      operationId: startProjectRelease
+      summary: Publish a project's first production release set (preview).
+      description: Copies each app's running deployment, variables and secrets to a production release without a build, waits until every public web app's copy answers, then moves production to all copies in one step. A failure before that step leaves production as it was. The request waits for the copies, up to two minutes. Replacing production values also needs the secrets:write and env:write scopes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartProjectReleaseRequest' }
+      responses:
+        '201':
+          description: The project's first production release set, now serving.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StartProjectReleaseResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -151956,6 +152018,73 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectReleaseSetMemberResponse' }
 
+    ProjectReleaseStartPlan:
+      type: object
+      description: Preview of a project's first production release set. It names variables and secrets, never their values.
+      required: [project_slug, environment, ready, plan_hash, ttl_seconds, apps, blockers]
+      properties:
+        project_slug: { type: string }
+        environment: { type: string }
+        ready: { type: boolean, description: True when nothing blocks the start. }
+        plan_hash: { type: string, description: Send it back to start exactly this plan. }
+        ttl_seconds: { type: integer, description: How long a replaced release stays available. }
+        apps:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectReleaseStartApp' }
+        blockers:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectReleaseStartBlocker' }
+
+    ProjectReleaseStartApp:
+      type: object
+      description: One app of a planned first release.
+      required: [app, variables, secrets, checked]
+      properties:
+        app: { type: string }
+        deployment_id: { type: string, format: uuid, description: Deployment that serves production now. }
+        variables:
+          type: array
+          description: Names of the variables copied to production.
+          items: { type: string }
+        secrets:
+          type: array
+          description: Names of the secrets copied to production.
+          items: { type: string }
+        replaced_variables:
+          type: array
+          description: Names of the unused production variables the start replaces or removes.
+          items: { type: string }
+        replaced_secrets:
+          type: array
+          description: Names of the unused production secrets the start replaces or removes.
+          items: { type: string }
+        checked: { type: boolean, description: True when the copy must answer a request before traffic moves. Workers and internal services are not checked. }
+
+    ProjectReleaseStartBlocker:
+      type: object
+      description: A reason the release cannot start.
+      required: [code, message]
+      properties:
+        code: { type: string }
+        app: { type: string }
+        message: { type: string }
+
+    StartProjectReleaseRequest:
+      type: object
+      description: Confirms a release start plan.
+      required: [plan_hash]
+      properties:
+        plan_hash: { type: string }
+        replace_production_values: { type: boolean, default: false, description: Replace the production values the plan lists as replaced. }
+
+    StartProjectReleaseResponse:
+      type: object
+      description: The started release and the plan it ran.
+      required: [release, plan]
+      properties:
+        release: { $ref: '#/components/schemas/ProjectReleaseSetResponse' }
+        plan: { $ref: '#/components/schemas/ProjectReleaseStartPlan' }
+
     ProjectReleaseActivation:
       type: object
       description: A committed switch of the project release graph.
@@ -164048,7 +164177,7 @@ components:
     SetReleaseApprovalPolicyRequest:
       description: "Sets an app's approval policy. Omitted fields take the defaults: stage 1, a 24-hour timeout, owner or admin approvers, no self-approval."
       type: object
-      required: [required_approvals]
+      required: [required_approvals, notify_channels]
       properties:
         required_approvals: { type: integer, minimum: 1, maximum: 5 }
         after_stage: { type: integer, minimum: 1, maximum: 10, description: "Default 1." }
@@ -164056,7 +164185,7 @@ components:
         approvers: { type: string, enum: [admin, developer], description: "Default admin." }
         allow_self_approval: { type: boolean, description: "Default false; always true for an app outside an organization." }
         require_passing_sandbox_suite: { type: boolean, description: Opt in to the sandbox suite requirement. Omit to keep the current setting. }
-        notify_channels: { type: array, maxItems: 5, uniqueItems: true, items: { type: string }, description: "Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page." }
+        notify_channels: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, items: { type: string }, description: "Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page." }
     DecideReleaseApprovalRequest:
       description: "One person's decision on a release. A rejection needs a comment."
       type: object

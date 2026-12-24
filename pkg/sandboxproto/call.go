@@ -135,6 +135,10 @@ func (s *frameStream) Write(p []byte) (int, error) {
 // Client is the host's side of one operation.
 type Client struct {
 	conn *Conn
+	// download is set for an operation whose answer is one byte stream, which
+	// Wait then holds to maxBytes (0: no limit) and to the result's count.
+	download bool
+	maxBytes int64
 }
 
 // Start sends req on conn.
@@ -142,7 +146,10 @@ func Start(ctx context.Context, conn net.Conn, req Request) (*Client, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
-	c := &Client{conn: NewConn(conn)}
+	// A fetch's max_bytes bounds the files, not the stream that carries them,
+	// so only these two are held to it.
+	download := req.Op == OpFileRead || req.Op == OpArchiveCreate
+	c := &Client{conn: NewConn(conn), download: download, maxBytes: req.MaxBytes}
 	if err := c.conn.WriteJSON(ctx, FrameRequest, req); err != nil {
 		return nil, fmt.Errorf("send request: %w", err)
 	}
@@ -175,11 +182,21 @@ func (c *Client) Upload(ctx context.Context, r io.Reader) error {
 
 // Wait reads until the result, handing each stream, data and event frame to
 // onFrame, and returns the result's JSON. An error frame is a *GuestError.
+//
+// The guest is not trusted to keep the request's limit: a file read or an
+// archive that streams past max_bytes is CodeTooLarge before the excess
+// reaches onFrame, and one whose result miscounts the stream fails.
 func (c *Client) Wait(ctx context.Context, onFrame func(frameType uint32, body []byte) error) (json.RawMessage, error) {
+	var received int64
 	for {
 		frameType, body, err := c.conn.Read(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if c.download {
+			if err := c.checkDownload(frameType, body, &received); err != nil {
+				return nil, err
+			}
 		}
 		switch frameType {
 		case FrameStdout, FrameStderr, FrameData, FrameEvent:
@@ -200,6 +217,31 @@ func (c *Client) Wait(ctx context.Context, onFrame func(frameType uint32, body [
 			return nil, fmt.Errorf("%w: type %d", ErrUnexpectedFrame, frameType)
 		}
 	}
+}
+
+// checkDownload counts a download's frame into received and refuses what an
+// honest guest never sends.
+func (c *Client) checkDownload(frameType uint32, body []byte, received *int64) error {
+	switch frameType {
+	case FrameStdout, FrameStderr, FrameEvent:
+		return fmt.Errorf("%w: type %d during a download", ErrUnexpectedFrame, frameType)
+	case FrameData:
+		*received += int64(len(body))
+		if c.maxBytes > 0 && *received > c.maxBytes {
+			return &GuestError{Code: CodeTooLarge, Message: fmt.Sprintf("the sandbox sent more than %d bytes", c.maxBytes)}
+		}
+	case FrameResult:
+		var result struct {
+			Bytes int64 `json:"bytes"`
+		}
+		if err := json.Unmarshal(body, &result); err != nil {
+			return fmt.Errorf("decode download result: %w", err)
+		}
+		if result.Bytes != *received {
+			return fmt.Errorf("%w: it reported %d bytes and sent %d", ErrDownloadMismatch, result.Bytes, *received)
+		}
+	}
+	return nil
 }
 
 // Close closes the operation's connection.

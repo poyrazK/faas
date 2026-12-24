@@ -62,6 +62,13 @@ The agent works on a copy of your files. Gregale's tools, budgets and
 deliveries are not available in a local run, and the container has network
 access, which a run on Gregale does not.
 
+Codex runs its commands in its own sandbox. Some Linux distributions, such as
+Ubuntu 24.04, do not let a container start it, and the command then stops
+before the run. Leave out `--local` there. An image of your own gets the
+permissions this sandbox needs only if `run` starts `codex`; a script file that
+starts it does not count. Do not install `bubblewrap` in that image: Codex then
+uses it instead of its own, and it does not start in a container.
+
 ## Start runs with triggers
 
 | Trigger | Starts a run |
@@ -98,6 +105,21 @@ and it runs once per version.
 gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
+
+## What an agent can do in a repository
+
+A run with a repository starts in it. The harness reads the project's own
+instructions (`AGENTS.md`, or `CLAUDE.md` for Claude Code), and it can edit
+files and run commands such as your tests. A run has no network access, so
+tests that install packages or call a service fail.
+
+In the prompt, name result files by their full path, such as
+`/work/output/result.json`. Edits to the repository stay in the run's machine
+and are deleted with it, unless the agent keeps its workspace.
+
+A pull request can change those instructions and tests. Gregale treats what
+the run then does as untrusted: see `sensitive` tools in
+[agent run tools](agent-run-tools.md).
 
 ## Run your own image
 
