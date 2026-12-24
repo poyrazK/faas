@@ -797,6 +797,13 @@ var CmdAccountReleaseWebhooks = cmdAccountReleaseWebhooks
 var CmdAccountRestore = cmdAccountRestore
 var CmdAccountStatus = cmdAccountStatus
 var CmdAdd = cmdAdd
+
+var (
+	CmdWebAgents       = cmdWebAgents
+	DeployWebAgent     = &deployWebAgent
+	WebAgentSiteOrigin = webAgentSiteOrigin
+	PrintOneDocument   = printOneDocument
+)
 var CmdAddBucket = cmdAddBucket
 var CmdAddPostgres = cmdAddPostgres
 var CmdAppCopy = cmdAppCopy

@@ -96,13 +96,15 @@ reports it under the same name.
 `CodeQL` no longer runs on pull requests: it scans every push to `main`, a
 weekly schedule, and any branch on demand (`workflow_dispatch`). The
 acceptance workflows (`Data API acceptance`, `MCP contract`, `Customer
-platform starter`, `durable-entity-developer-workflow`) run on a pull request
-only when their own code changes, never for shared paths such as `pkg/api`,
+platform starter`, `durable-entity-developer-workflow`, `durable-entity-go`) run on a
+pull request only when their own code changes, never for shared paths such as `pkg/api`,
 `pkg/state`, `pkg/apid`, `migrations` or `go.mod`. `S3 multipart integrity`
 and `Observability stack smoke` do not run on pull requests (`gh workflow run
-<file> --ref <branch>` runs them for a branch). `ci.yml` calls all six, so
-they run nightly and gate every release. `edge-store` links `gatewayd-public`
-only when a changed package is in its import graph. `images.yml` builds `builder-base` for linux/amd64 only on pull
+<file> --ref <branch>` runs them for a branch). `ci.yml` calls all seven, so
+they run nightly. On pull requests `MCP contract` runs only its task-binding
+checks; the label `run-mcp-contract` runs the rest. `edge-store` and
+`ai-sdk-compat` run nightly or by dispatch, never on pull requests. `ci-light`
+cannot be dispatched: open a pull request to run it. `images.yml` builds `builder-base` for linux/amd64 only on pull
 requests (main pushes build and scan both architectures) and decides from
 the pull request's merge base whether an image input changed; a pull request
 that changes only the shared packages `builder-base` embeds (`pkg/api`, …)
