@@ -127,6 +127,7 @@ func TestAgentTriggerRecordOutcomes(t *testing.T) {
 		{"plan limit", `{}`, &agentstore.LimitError{Limit: "concurrent_runs", Max: 2, Observed: 2}, 0, true, false, ""},
 		// A refusal no retry can fix dead-letters the record.
 		{"agent gone", `{}`, agentstore.ErrNotFound, 0, true, false, "customer_disabled"},
+		{"agent not released", `{}`, agentstore.ErrNotReleased, 0, true, false, "customer_disabled"},
 		{"too large", `{"blob":"` + strings.Repeat("x", api.AgentRunInputsMaxBytes) + `"}`, nil, 0, true, false, "payload_too_large"},
 		{"admitted", `{}`, nil, 1, false, true, ""},
 	}
