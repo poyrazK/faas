@@ -74,6 +74,8 @@ async def _call(fn: Callable[..., Any], *args: Any, on_cancel: Optional[Callable
         with lock:
             state["cancelled"] = True
             done, result = state["done"], state["result"]
+        # Nobody waits for the call any more, so asyncio must not report its error.
+        fut.add_done_callback(lambda f: f.cancelled() or f.exception())
         if done and on_cancel is not None:
             _pool.submit(on_cancel, result)
         raise
