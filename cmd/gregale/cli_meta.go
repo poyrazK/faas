@@ -8098,9 +8098,10 @@ var cliCommands = []cliCommand{
 		Flags: []cliFlag{
 			{Name: "since", Short: "lookback window", Value: "WINDOW"},
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
-			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "consumer_id"}},
-			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route or status)", Value: "STATUS"},
+			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "status_class", "consumer_id"}},
+			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class)", Value: "STATUS"},
 			{Name: "compare", Short: "compare with the previous window of the same length", Bool: true},
+			{Name: "series", Short: "show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond", Bool: true},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},
 		},
 		Positionals: []string{"[<slug>]"},

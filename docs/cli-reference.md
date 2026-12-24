@@ -18123,15 +18123,16 @@ Show app metrics, request breakdowns and the service map
 
 Break down past requests by route, country, referrer or status
 
-`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--compare] [--range <WINDOW>] [<slug>]`
+`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--compare] [--series] [--range <WINDOW>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--since <WINDOW>` | lookback window |  |
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
-| `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `consumer_id` |
-| `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route or status) |  |
+| `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `status_class` · `consumer_id` |
+| `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class) |  |
 | `--compare` | compare with the previous window of the same length |  |
+| `--series` | show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
 
 ### metric resources
