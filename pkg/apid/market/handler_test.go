@@ -3,6 +3,7 @@
 package market_test
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
@@ -74,7 +75,7 @@ func call(t *testing.T, serve http.HandlerFunc, body string, want int, out any, 
 }
 
 const listing = `{"app":"docs","kind":"route","content":{"title":"Summary","summary":"Summarizes a document.","data_statement":"We store nothing.",
-	"method":"POST","path":"/internal/summarize"},"price":{"model":"call","millicents":2000}}`
+	"method":"POST","path":"/internal/summarize","example_input":{"text":"Hello"}},"price":{"model":"call","millicents":2000}}`
 
 func TestPublishThenEnable(t *testing.T) {
 	h := newHandler(t)
@@ -159,6 +160,7 @@ func TestPublishRefusesBadListings(t *testing.T) {
 		"no data statement": {`"We store nothing."`, `" "`},
 		"two-line title":    {`"title":"Summary"`, `"title":"a\nb"`},
 		"path parameter":    {`/internal/summarize`, `/docs/{id}`},
+		"no example":        {`,"example_input":{"text":"Hello"}`, ``},
 		"path traversal":    {`/internal/summarize`, `/a/../b`},
 		"query":             {`/internal/summarize`, `/a?b=c`},
 		"other method":      {`"POST"`, `"DELETE"`},
@@ -174,4 +176,66 @@ func TestPublishRefusesBadListings(t *testing.T) {
 		})
 	}
 	call(t, publish, listing, http.StatusBadRequest, nil, "name", "Doc Summary")
+}
+
+func TestPublishTriesTheExample(t *testing.T) {
+	h := newHandler(t)
+	if _, err := h.Store.CreatePublisher(t.Context(), seller, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	var tried api.InvokeRequest
+	var problem *api.Problem
+	h.Try = func(_ context.Context, acct state.Account, app string, req api.InvokeRequest) *api.Problem {
+		if acct.ID != seller || app != "docs" {
+			t.Errorf("tried %s of %s", app, acct.ID)
+		}
+		tried = req
+		return problem
+	}
+	publish := func(w http.ResponseWriter, r *http.Request) { h.Publish(w, r, state.Account{ID: seller}) }
+	problem = api.NewProblem(http.StatusConflict, api.CodeMarketListingConflict, "The example call failed", "")
+	call(t, publish, listing, http.StatusConflict, nil, "name", "doc-summary")
+	if own, err := h.Store.OwnListings(t.Context(), seller); err != nil || len(own) != 0 {
+		t.Fatalf("published a service whose example fails: %+v (%v)", own, err)
+	}
+	if tried.Method != http.MethodPost || tried.Path != "/internal/summarize" || string(tried.Payload) != `{"text":"Hello"}` {
+		t.Fatalf("tried %+v", tried)
+	}
+	problem = nil
+	call(t, publish, listing, http.StatusOK, nil, "name", "doc-summary")
+}
+
+func TestCatalog(t *testing.T) {
+	h := newHandler(t)
+	h.Host = "market.example.dev"
+	if _, err := h.Store.CreatePublisher(t.Context(), seller, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(w http.ResponseWriter, r *http.Request) { h.Publish(w, r, state.Account{ID: seller}) }
+	call(t, publish, listing, http.StatusOK, nil, "name", "doc-summary")
+	search := func(query string) []api.MarketService {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/v1/market/services?"+query, nil)
+		w := httptest.NewRecorder()
+		h.SearchServices(w, r, state.Account{ID: buyer})
+		var out api.MarketServiceList
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", query, w.Code, w.Body)
+		}
+		return out.Items
+	}
+	for _, query := range []string{"", "q=SUMMAR", "q=acme/doc", "kind=route"} {
+		if found := search(query); len(found) != 1 || found[0].URL != "https://market.example.dev/acme/doc-summary" || found[0].Content.Path != "" || found[0].Measures != nil {
+			t.Errorf("%q found %+v", query, found)
+		}
+	}
+	for _, query := range []string{"q=translate", "q=%25", "kind=agent", "category=legal"} {
+		if found := search(query); len(found) != 0 {
+			t.Errorf("%q found %+v", query, found)
+		}
+	}
+	h.Released = func(_ context.Context, account string) bool { return account != seller }
+	if found := search(""); len(found) != 0 {
+		t.Errorf("found a service of an account without the marketplace: %+v", found)
+	}
 }

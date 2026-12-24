@@ -268,12 +268,17 @@ Publishers still pay Gregale for their normal compute and AI use.
 - Each entry shows the price, the highest price of one call, success rate, p50
   and p95 latency over 30 days, and the data statement. Measurements appear
   after 100 calls.
-- CLI: `gregale market search|show|enable|call|usage` for buyers, and
-  `gregale market publish|unpublish|earnings` for publishers.
-- Publishing refuses an app with no live production release, and makes one
-  real call with the example input. A failed example is not published.
-- An operator can suspend a listing. New calls stop at once; running calls
-  finish and settle.
+- CLI: `gregale market search|get|enable|disable|call|calls|usage` for buyers,
+  and `gregale market publisher|publish|unpublish|listings|calls --sales|earnings|refund`
+  for publishers.
+- Publishing a route makes one real call with the example input, through the
+  app's own invocations. A failed example is not published, so an app with no
+  live release is refused too. Tools and agent skills are checked by name only.
+- The measurements are read from the calls on each search. A busy service will
+  need a daily rollup.
+- An operator can suspend a listing. `gregalectl accounts
+  market-suspend` does it. New calls stop at once; running calls finish and
+  settle.
 
 ### 8. Long work
 
