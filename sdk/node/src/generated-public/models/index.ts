@@ -598,6 +598,8 @@ export type { DiffEnvRow } from './DiffEnvRow.js';
 export type { DiffPayload } from './DiffPayload.js';
 export type { DiffRequest } from './DiffRequest.js';
 export type { DiffResponse } from './DiffResponse.js';
+export type { DocsFeedbackReceipt } from './DocsFeedbackReceipt.js';
+export type { DocsFeedbackRequest } from './DocsFeedbackRequest.js';
 export type { DomainApplyRequest } from './DomainApplyRequest.js';
 export type { DomainApplyResponse } from './DomainApplyResponse.js';
 export type { DomainBindingChange } from './DomainBindingChange.js';

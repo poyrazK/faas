@@ -600,6 +600,8 @@ export type { DiffPayload } from './models/DiffPayload.js';
 export type { DiffRequest } from './models/DiffRequest.js';
 export type { DiffResponse } from './models/DiffResponse.js';
 export type { DNSRecordInstruction } from './models/DNSRecordInstruction.js';
+export type { DocsFeedbackReceipt } from './models/DocsFeedbackReceipt.js';
+export type { DocsFeedbackRequest } from './models/DocsFeedbackRequest.js';
 export type { DomainApplyRequest } from './models/DomainApplyRequest.js';
 export type { DomainApplyResponse } from './models/DomainApplyResponse.js';
 export type { DomainBindingChange } from './models/DomainBindingChange.js';

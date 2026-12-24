@@ -41,6 +41,15 @@ func (s *RecoveryService) GetCIChangedFiles(ctx context.Context, account string,
 	return service.GetCIChangedFiles(ctx, account, installation, repository, base, head)
 }
 
+// GetPullRequestDiff forwards the optional RPC (ADR-20261027090010 amendment 2).
+func (s *RecoveryService) GetPullRequestDiff(ctx context.Context, q githubdgrpc.PullRequestDiffQuery) (githubdgrpc.PullRequestDiff, error) {
+	service, ok := s.Service.(githubdgrpc.PullRequestDiffService)
+	if !ok {
+		return githubdgrpc.PullRequestDiff{}, status.Error(codes.Unimplemented, "githubd: pull request diffs are not configured")
+	}
+	return service.GetPullRequestDiff(ctx, q)
+}
+
 // StreamPublicSourceRef forwards the public-repository stream
 // (ADR-20261126164847). The gRPC server finds optional services by type
 // assertion, so the decorator must forward each one it should expose.
