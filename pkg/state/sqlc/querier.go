@@ -2772,6 +2772,10 @@ type Querier interface {
 	ExtendQueueLeaseReceipt(ctx context.Context, db DBTX, arg ExtendQueueLeaseReceiptParams) error
 	ExtendWorkflowRunLeaseFenced(ctx context.Context, db DBTX, arg ExtendWorkflowRunLeaseFencedParams) (int64, error)
 	ExternalTriggerReplayRecord(ctx context.Context, db DBTX, arg ExternalTriggerReplayRecordParams) (TriggerRecord, error)
+	// Context packages that follow a branch through an installation that lost the
+	// repository (ADR-20261218233807 amendment 10): their status says so instead
+	// of showing the last good sync. No repositories means all of them.
+	FailAgentContextGitSyncs(ctx context.Context, db DBTX, arg FailAgentContextGitSyncsParams) error
 	// A failed refresh waits for the hourly retry, not the next pass.
 	FailAnalyticsCohortRefresh(ctx context.Context, db DBTX, arg FailAnalyticsCohortRefreshParams) error
 	FailAutomaticRouteCheck(ctx context.Context, db DBTX, arg FailAutomaticRouteCheckParams) (int64, error)
@@ -9887,9 +9891,10 @@ type Querier interface {
 	// hour range to read minutes only. Groups are (dimension, method) over the
 	// window, top sqlc.arg(group_limit) by requests, the rest folded into one
 	// __other__ group; with hourly they are also split by UTC bucket (callers
-	// zero-fill). group_by 'status' groups the route rows by HTTP status. The
-	// route/method filter applies to route rows only, so callers pass group_by
-	// 'route' or 'status' with it. So does the status filter (status_min to
+	// zero-fill). group_by 'status' groups the route rows by HTTP status and
+	// 'status_class' by its class (2xx, 5xx). The route/method filter applies to
+	// route rows only, so callers pass group_by 'route', 'status' or
+	// 'status_class' with it. So does the status filter (status_min to
 	// status_max, both 0 for none): only route rows carry a status, the other
 	// kinds are written with status 0. A bucket counts when it starts inside the
 	// window. latency_hist is the groups' merged histogram, summed bucket by
