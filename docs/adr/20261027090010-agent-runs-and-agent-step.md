@@ -286,6 +286,7 @@ New tables, all accessed through sqlc, with a CHECK on every state column:
   - outboundd holds each call's ADR-991 cost estimate in `agent_run_ai_reservations`, keyed by the admission lease, and settles actual cost into `agent_run_ai_spend`.
   - A call is refused with 403 `outbound_agent_run_budget_exhausted` when settled spend plus live reservations plus the call would pass the cap. It is a 403, not a 429, because the cap never resets.
   - A billable call the gateway cannot price is refused (`outbound_agent_run_unpriced`), because the cap could not bound it.
+  - A batch (ADR-1431) counts at its reservation as soon as the provider accepts it, and that is final (2026-12-24). Batches mostly end after the run, so their real cost, usually lower, comes too late to bound it. Before this, a batch's hold ended with the creation request and nothing settled it, so a run could create any number of batches under its cap. A batch with a request the gateway cannot price is refused like any other unpriced call.
   - A crashed gateway's reservation lapses after the request timeout plus 60 s.
 - **Not yet.** The per-account daily cap ($10 / $50 / $200), Bedrock and Vertex for Claude Code, and per-tenant provider credentials. A metal run of a real harness through the relay is still owed.
 
@@ -637,3 +638,48 @@ New invariants get property tests:
    - that the relay and AI gateway forwarding the end user's own key meets the "no intermediation" condition;
    - that `claude-code` preset runs for sellers' tenants with tenant-owned keys are permitted;
    - whether a seller's Agent SDK-based agent may run on its own key for its customers. The Agent SDK runs the Claude Code binary, and the SDK page allows powering products for one's own customers.
+
+## Amendment 1 (2026-12-24): repository runs
+
+**Problem.** Every harness started in `/work`, while the checkout is in
+`/input/repo`. The three presets let a session write only below the directory
+it started in, and refuse what they would ask a person about. Checked with the
+pinned versions and a scripted model, with the commands a run used:
+
+| Preset | Edit the repository | Run its tests | Write `result.json` | Read `AGENTS.md` / `CLAUDE.md` |
+|---|---|---|---|---|
+| `codex` | no | yes | yes | no |
+| `claude-code` | no | no | yes | no |
+| `opencode` | no | no | not reached | no |
+
+Starting in the repository alone moves the problem: `result.json` is then
+outside the session's directory and is refused.
+
+**Decision.**
+- A preset's own command starts in `/input/repo` when the run has one, else in
+  `/work`. agentd does this with a one-line shell step, not a new request
+  field: guest-init refuses unknown fields, so a field would fail runs while
+  nodes are being upgraded.
+- The preset gets write access to `/input/repo` and `/work`, and may run
+  commands: `writable_roots` for Codex, `--add-dir` and `--allowedTools Bash`
+  for Claude Code, `external_directory` for OpenCode.
+- The permissions are added when a run starts, not to `presets.json`. A
+  version stores the command it was created with, and agentd recognizes a
+  preset by comparing the two. A changed catalog would cut existing versions
+  off from their models and tools.
+- The prompt argument ends with a note that `output/` means `/work/output`,
+  because prompts name it relative to the old directory. `/input/prompt.txt`
+  is unchanged. When a prompt and its note are over the 128 KiB Linux allows
+  one argument, the argument sends the harness to that file instead.
+- A seller's own command or image still starts in `/work`, as written.
+- `gregale agent dev --local` does the same.
+
+**Security.** The VM stays the boundary: no credentials, and no network except
+the relay. A pull request can now steer the harness through its instruction
+and settings files, and its code can run and reach the relay. Runs on a GitHub
+target start tainted, so sensitive tools still need an approval
+(ADR-20261027090016 amendment 5), and the run's spend cap still holds.
+
+**Check.** `TestMetalAgentRunRepository` runs each preset in a VM against a
+scripted model: it edits the checkout, runs a command there and writes the
+result.

@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -145,7 +146,7 @@ func (s *server) createOutboundIntegration(w http.ResponseWriter, r *http.Reques
 		outboundBindingProblem(w, http.StatusBadRequest, api.CodeValidation, outboundai.PolicyInvalidDetail)
 		return
 	}
-	if req.AIProvider != "" && s.aiGatewayDenied(w, acct) {
+	if req.AIProvider != "" && s.aiIntegrationDenied(w, acct, req) {
 		return
 	}
 	requestPolicy := api.DefaultOutboundRequestPolicy()
@@ -186,13 +187,20 @@ func (s *server) createOutboundIntegration(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, state.ErrConflict):
 		outboundBindingProblem(w, http.StatusConflict, api.CodeConflict, "An outbound integration with this name already exists")
 	case errors.Is(err, state.ErrOutboundIntegrationLimit):
-		outboundBindingProblem(w, http.StatusTooManyRequests, "outbound_integration_limit", "The account has reached its outbound integration limit")
+		outboundBindingProblem(w, http.StatusTooManyRequests, "outbound_integration_limit", outboundIntegrationLimitDetail(acct, req))
 	case err != nil:
 		outboundBindingProblem(w, http.StatusServiceUnavailable, "outbound_binding_unavailable", "Outbound integration could not be created")
 	default:
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusCreated, outboundOfferResponse(created))
 	}
+}
+
+func outboundIntegrationLimitDetail(acct state.Account, req api.CreateOutboundIntegrationRequest) string {
+	if limits, ok := api.OutboundAIAgentAllowanceForPlan(acct.Plan); ok && req.AIProvider != "" {
+		return fmt.Sprintf("The %s plan includes %d AI integration. Delete the one you have, or move to a paid plan", acct.Plan, limits.OutboundAIAgentIntegrationsMax)
+	}
+	return "The account has reached its outbound integration limit"
 }
 
 func (s *server) putOutboundRequestPolicy(w http.ResponseWriter, r *http.Request, acct state.Account) {
