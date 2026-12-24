@@ -2421,3 +2421,25 @@ from stdin or a variable, never from an argument.
 | `slack` | The app has to be internal or in the Marketplace |
 | `google_drive`, `gmail` | The OAuth client has to be marked for AI agents. Google ends both with one revocation, so ending one leaves the other's grant and only deletes the tokens here |
 | `notion` | Register the client once at `https://mcp.notion.com/register`; the scope is `default` |
+
+**Live check of a provider.** `TestAgentConnectionLive` runs the connect
+pages, the token worker and the MCP gateway on one machine against the real
+provider. It needs no deployment, only an empty Postgres in `DATABASE_URL`.
+
+1. Create an OAuth app at the provider with the redirect URI
+   `http://localhost:8765/oauth/connections/callback`. Use a test workspace.
+2. Run it, open the link it prints, and agree:
+
+   ```sh
+   LIVE_CONNECTION_PROVIDER=linear LIVE_CONNECTION_SCOPES="read write" \
+   LIVE_CONNECTION_CLIENT_ID=... LIVE_CONNECTION_CLIENT_SECRET=... \
+   LIVE_CONNECTION_READ_TOOL=list_issues LIVE_CONNECTION_READ_ARGS='{}' \
+   go test -v -count=1 -timeout=20m -run '^TestAgentConnectionLive$' ./pkg/outbound
+   ```
+
+It checks the sign-in, a read, the renewal and the revocation, and that the
+server then refuses the token. `LIVE_CONNECTION_WRITE_TOOL` and
+`LIVE_CONNECTION_WRITE_ARGS` add a write, which is made once: denied first,
+then approved. Without a read tool it stops after listing the server's tools
+and revokes. It never logs a token or what a tool returned. Set the secret
+from a file or a prompt, not on the command line.
