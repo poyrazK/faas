@@ -107,7 +107,18 @@ func TestPutOffer(t *testing.T) {
 		"no price":         {`{"title":"Triage","pricing":{"model":"per_run"}}`, "price_millicents"},
 		"negative":         {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":-1}}`, "price_millicents"},
 		"too expensive":    {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1000000001}}`, "price_millicents"},
-		"usage pricing":    {`{"title":"Triage","pricing":{"model":"usage","price_millicents":1}}`, "pricing.model"},
+		"other pricing":    {`{"title":"Triage","pricing":{"model":"flat","price_millicents":1}}`, "pricing.model"},
+		"markup per run":   {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1,"ai_markup_basis_points":0}}`, "ai_markup_basis_points"},
+		"failures per run": {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1,"charge_failed_runs":true}}`, "charge_failed_runs"},
+		"usage":            {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":2000,"compute_millicents_per_gb_hour":5000,"charge_failed_runs":true}}`, ""},
+		"usage, own key":   {`{"title":"Triage","model_key":"customer","pricing":{"model":"usage","compute_millicents_per_gb_hour":5000,"charge_failed_runs":false}}`, ""},
+		"usage and price":  {`{"title":"Triage","pricing":{"model":"usage","price_millicents":1,"ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "price_millicents"},
+		"no markup":        {`{"title":"Triage","pricing":{"model":"usage","compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
+		"huge markup":      {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":100001,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
+		"markup, own key":  {`{"title":"Triage","model_key":"customer","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
+		"no compute price": {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"charge_failed_runs":true}}`, "compute_millicents_per_gb_hour"},
+		"compute too dear": {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":10000001,"charge_failed_runs":true}}`, "compute_millicents_per_gb_hour"},
+		"failures unsaid":  {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0}}`, "charge_failed_runs"},
 		"version zero":     {`{"title":"Triage","version":0,"pricing":{"model":"per_run","price_millicents":1}}`, "version"},
 		"customer key":     {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`, ""},
 		"other key":        {`{"title":"Triage","model_key":"mine","pricing":{"model":"per_run","price_millicents":1}}`, "model_key"},
@@ -137,6 +148,17 @@ func TestPutOfferWarnsBelowTheAIBudget(t *testing.T) {
 		if got := strings.Contains(rec.Body.String(), api.AgentWarningPriceBelowAICap); got != warn {
 			t.Errorf("price %s warned %v: %s", price, got, rec.Body)
 		}
+	}
+}
+
+// A usage offer shows its own fields only, and passes model cost on, so no
+// price can fall below the AI budget.
+func TestUsageOfferResponse(t *testing.T) {
+	rec := call((&agentoffers.Service{Host: &fake{budget: 50_000}}).PutOffer, "/",
+		`{"title":"T","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":7,"charge_failed_runs":false}}`)
+	want := `"pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":7,"charge_failed_runs":false}`
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) || strings.Contains(rec.Body.String(), "warnings") {
+		t.Fatalf("offer = %d %s", rec.Code, rec.Body)
 	}
 }
 

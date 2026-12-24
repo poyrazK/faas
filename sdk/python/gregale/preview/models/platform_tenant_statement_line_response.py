@@ -23,7 +23,8 @@ class PlatformTenantStatementLineResponse:
     allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total
     never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is
     their provider cost with the tenant card's markup, at price 0. A line of hosted agent runs carries agent_id and
-    agent_offer_revision instead; its billable_units are runs at the offer's price.
+    agent_offer_revision instead; its billable_units are runs at the offer's price, or usage-priced runs at price 0
+    whose amount is their total.
 
     """
 

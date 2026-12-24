@@ -204,8 +204,14 @@
 
   // --- home -------------------------------------------------------------
 
+  function priceLines(pricing) {
+    if (pricing.model !== "usage") return [money(pricing.price_millicents || 0) + " per successful run"];
+    const most = typeof pricing.max_run_millicents === "number" ? "Priced by use, at most " + money(pricing.max_run_millicents) + " a run" : "Priced by use";
+    return [most, pricing.charge_failed_runs ? "Runs that fail or are cancelled are charged for what they used" : "Only successful runs are charged"];
+  }
+
   function agentCard(agent, index) {
-    const lines = [money(agent.pricing.price_millicents || 0) + " per successful run"];
+    const lines = priceLines(agent.pricing);
     if (agent.included_runs_per_month) lines.push(agent.included_runs_used + " of " + agent.included_runs_per_month + " included runs used this month");
     if (typeof agent.max_runs_per_day === "number") lines.push("Up to " + agent.max_runs_per_day + " runs a day");
     if (typeof agent.max_concurrent === "number") lines.push("Up to " + agent.max_concurrent + " at once");

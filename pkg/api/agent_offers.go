@@ -14,6 +14,10 @@ import (
 // AgentPricingPerRun charges a fixed price for each run that succeeds.
 const AgentPricingPerRun = "per_run"
 
+// AgentPricingUsage charges a run its model cost plus a markup, and its
+// measured memory at the seller's own price.
+const AgentPricingUsage = "usage"
+
 // Whose provider key a tenant's run of an offered agent calls models with.
 const (
 	AgentModelKeySeller   = "seller"
@@ -56,10 +60,19 @@ const (
 	CodeAgentModelKeyNotFound       = "agent_model_key_not_found"
 )
 
-// AgentOfferPricing is what a customer pays, in USD millicents.
+// AgentOfferPricing is what a customer pays, in USD millicents: per_run takes
+// price_millicents, usage the other three.
 type AgentOfferPricing struct {
 	Model           string `json:"model"`
-	PriceMillicents *int64 `json:"price_millicents"`
+	PriceMillicents *int64 `json:"price_millicents,omitempty"`
+	// AIMarkupBasisPoints is added to what the run's model calls cost the
+	// seller; it does not apply to an offer on the customer's own key.
+	AIMarkupBasisPoints *int64 `json:"ai_markup_basis_points,omitempty"`
+	// ComputeMillicentsPerGBHour prices the run's measured memory.
+	ComputeMillicentsPerGBHour *int64 `json:"compute_millicents_per_gb_hour,omitempty"`
+	// ChargeFailedRuns charges what a run used although it failed, timed out
+	// or was cancelled. A failure Gregale caused is always free.
+	ChargeFailedRuns *bool `json:"charge_failed_runs,omitempty"`
 }
 
 // AgentOfferRequest is the body of PUT /v1/agent-offers/{agent}.
@@ -82,18 +95,22 @@ type AgentOfferRequest struct {
 // change is a new revision; a run keeps the price of the revision it was
 // admitted under.
 type AgentOffer struct {
-	Agent         string              `json:"agent"`
-	Title         string              `json:"title"`
-	Description   string              `json:"description,omitempty"`
-	Version       *int                `json:"version,omitempty"`
-	Pricing       AgentOfferPricing   `json:"pricing"`
-	ModelKey      string              `json:"model_key"`
-	InputSchema   json.RawMessage     `json:"input_schema,omitempty"`
-	CustomerStart bool                `json:"customer_start"`
-	Revision      int                 `json:"revision"`
-	CreatedAt     time.Time           `json:"created_at"`
-	RevisedAt     time.Time           `json:"revised_at"`
-	Warnings      []AgentOfferWarning `json:"warnings,omitempty"`
+	Agent       string            `json:"agent"`
+	Title       string            `json:"title"`
+	Description string            `json:"description,omitempty"`
+	Version     *int              `json:"version,omitempty"`
+	Pricing     AgentOfferPricing `json:"pricing"`
+	// MaxRunMillicents is the most one run can charge; a run keeps the
+	// maximum it was admitted with. Absent while the agent has no version to
+	// run.
+	MaxRunMillicents *int64              `json:"max_run_millicents,omitempty"`
+	ModelKey         string              `json:"model_key"`
+	InputSchema      json.RawMessage     `json:"input_schema,omitempty"`
+	CustomerStart    bool                `json:"customer_start"`
+	Revision         int                 `json:"revision"`
+	CreatedAt        time.Time           `json:"created_at"`
+	RevisedAt        time.Time           `json:"revised_at"`
+	Warnings         []AgentOfferWarning `json:"warnings,omitempty"`
 }
 
 type AgentOfferWarning struct {
@@ -130,7 +147,9 @@ type PlanAgentList struct {
 }
 
 // AgentRunCharge is what one finished run charges a platform tenant, in USD
-// millicents. Reason is succeeded, included or not_succeeded.
+// millicents. Reason is succeeded, included, not_succeeded, unsuccessful (it
+// did not succeed and the offer charges such runs) or platform_fault (Gregale
+// ended it, which is free).
 type AgentRunCharge struct {
 	RunID            string    `json:"run_id"`
 	Agent            string    `json:"agent"`
@@ -139,9 +158,20 @@ type AgentRunCharge struct {
 	AmountMillicents int64     `json:"amount_millicents"`
 	Reason           string    `json:"reason"`
 	FinishedAt       time.Time `json:"finished_at"`
+	// Usage is what a usage-priced run used.
+	Usage *AgentRunChargeUsage `json:"usage,omitempty"`
 	// StatementID is the finalized statement that bills the run.
 	StatementID string                `json:"statement_id,omitempty"`
 	Waiver      *AgentRunChargeWaiver `json:"waiver,omitempty"`
+}
+
+// AgentRunChargeUsage is what a usage-priced run used: what its model calls
+// cost the seller (0 on the customer's own key) and its measured memory in
+// MB-milliseconds. Capped: the run's maximum cut the amount.
+type AgentRunChargeUsage struct {
+	AICostMillicents int64 `json:"ai_cost_millicents"`
+	ComputeMBMillis  int64 `json:"compute_mb_ms"`
+	Capped           bool  `json:"capped"`
 }
 
 // AgentRunChargeWaiver takes a charge off the bill. CreditGrantID is the

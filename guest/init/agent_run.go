@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Agent run guests (ADR-20261027090010 §3, §6) boot from the shared agent-base drive0
@@ -56,6 +58,24 @@ func validateAgentManifest(data []byte) error {
 		return fmt.Errorf("agent manifest must be kind %q version %d", agentManifestKind, agentManifestVersion)
 	}
 	return nil
+}
+
+// agentImageEnv is the ENV an agent's own image declares, which imaged
+// recorded in its app manifest (ADR-20261223120000 §6). The preset base has
+// no such manifest.
+func agentImageEnv(fsys fs.FS) (map[string]string, error) {
+	data, err := fs.ReadFile(fsys, strings.TrimPrefix(api.AppManifestPath, "/"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read image manifest: %w", err)
+	}
+	var m api.AppManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("decode image manifest: %w", err)
+	}
+	return m.Env, nil
 }
 
 // stageAgentInputs writes the request's files under dir, read-only for the
@@ -207,14 +227,16 @@ func oomKillCount(vmstat io.Reader) int64 {
 
 // agentRunEnv is the harness environment: a fixed base, then the request's
 // variables (the preset's env and the relay URLs the host sets).
-func agentRunEnv(home string, requested map[string]string) []string {
+// image is the ENV of the agent's own image, nil on the preset base; it wins
+// over the defaults, except for the identity the harness runs as.
+func agentRunEnv(home string, image, requested map[string]string) []string {
 	env := map[string]string{
 		"PATH":   "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME":   home,
-		"USER":   "app",
 		"LANG":   "C.UTF-8",
 		"TMPDIR": "/tmp",
 	}
+	maps.Copy(env, image)
+	env["HOME"], env["USER"] = home, "app"
 	for k, v := range requested {
 		env[k] = v
 	}

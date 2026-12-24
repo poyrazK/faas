@@ -26,6 +26,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentcontent"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
@@ -387,13 +388,18 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 		return
 	}
+	if _, built := agentimage.Digest(claim.Harness.Image); built && claim.ImageKey == "" {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "image_unavailable",
+			OutcomeMessage: "the agent's image is not stored any more; deploy the app again to build it"})
+		return
+	}
 	inputKey, err := a.wireWorkspace(claim, &req)
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeWorkspaceUnavailable, OutcomeMessage: err.Error()})
 		return
 	}
 	// A continued run's workspace holds its checkout as the last run left it.
-	if claim.Checkout != nil && claim.Continue == nil {
+	if (claim.Checkout != nil || claim.Source != nil) && claim.Continue == nil {
 		prepared := time.Now()
 		key, checkout, err := a.prepareCheckout(ctx, claim)
 		if err != nil {
@@ -442,6 +448,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			Relay: &scheddpb.AgentRunRelay{LeaseToken: claim.LeaseToken, TenantId: claim.TenantID, AgentId: claim.AgentID,
 				AgentVersion: int32(claim.AgentVersion)},
 			InputKey: inputKey, ContextSrcKey: images.SrcKey, ContextDepsKey: images.DepsKey, ContextPkgKey: images.PkgKey,
+			ImageKey:              claim.ImageKey,
 			PauseDuringModelCalls: claim.PauseDuringModelCalls,
 			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
 		}}})
@@ -459,7 +466,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 // api.AgentSizeHistoryMinRuns measured runs of the run's input class. A
 // failed read is logged and sends 0, which books the run in full.
 func (a *Agentd) versionPeak(ctx context.Context, claim agentstore.Claim) int {
-	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil)
+	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil || claim.Source != nil)
 	if err != nil {
 		a.log.Warn("agentd: version peak", "run_id", claim.RunID, "err", err)
 		return 0

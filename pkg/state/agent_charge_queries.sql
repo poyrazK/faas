@@ -6,14 +6,23 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-run-charges', 0));
 -- name: ListChargeableAgentRuns :many
 -- Finished runs admitted under an offer without a charge, oldest finish
 -- first. A run whose delivery failed did its work and kept its result, so it
--- is charged like a succeeded one.
+-- is charged like a succeeded one. A usage-priced run waits until none of its
+-- model calls can still settle; one on the customer's own model key costs the
+-- seller nothing.
 SELECT r.id AS run_id, r.account_id, r.tenant_id::uuid AS tenant_id, r.agent_id, r.offer_revision::integer AS offer_revision,
-       o.pricing_model, o.price_millicents, r.finished_at::timestamptz AS finished_at,
+       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents,
+       COALESCE(r.outcome_code, '')::text AS outcome_code, (r.exit_code IS NOT NULL)::boolean AS reported,
+       (CASE WHEN o.model_key = 'customer' THEN 0 ELSE COALESCE(s.spent_millicents, 0) END)::bigint AS ai_cost_millicents,
+       COALESCE(u.billable_mb_ms, 0)::bigint AS compute_mb_ms, r.finished_at::timestamptz AS finished_at,
        (r.state = 'succeeded' OR (r.state = 'failed' AND r.outcome_code IN ('delivery_failed', 'delivery_outcome_unknown')))::boolean AS completed
 FROM agent_run_charge_queue q
 JOIN agent_runs r ON r.id = q.run_id
 JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
+LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
+LEFT JOIN agent_run_usage u ON u.run_id = r.id
 WHERE r.finished_at IS NOT NULL AND r.tenant_id IS NOT NULL
+  AND (o.pricing_model <> 'usage' OR NOT EXISTS (
+       SELECT 1 FROM agent_run_ai_reservations a WHERE a.run_id = r.id AND a.expires_at > now()))
 ORDER BY r.finished_at, r.id
 LIMIT sqlc.arg(max_rows);
 
@@ -34,17 +43,20 @@ SELECT COALESCE((
           AND c.finished_at < date_trunc('month', sqlc.arg(at)::timestamptz, 'UTC') + interval '1 month')::bigint AS used;
 
 -- name: InsertAgentRunCharge :exec
-INSERT INTO agent_run_charges (run_id, account_id, tenant_id, agent_id, offer_revision, pricing_model, amount_millicents, reason, finished_at)
+INSERT INTO agent_run_charges (run_id, account_id, tenant_id, agent_id, offer_revision, pricing_model, amount_millicents,
+                               ai_cost_millicents, compute_mb_ms, capped, reason, finished_at)
 VALUES (sqlc.arg(run_id), sqlc.arg(account_id), sqlc.arg(tenant_id), sqlc.arg(agent_id), sqlc.arg(offer_revision),
-        sqlc.arg(pricing_model), sqlc.arg(amount_millicents), sqlc.arg(reason), sqlc.arg(finished_at));
+        sqlc.arg(pricing_model), sqlc.arg(amount_millicents), sqlc.arg(ai_cost_millicents), sqlc.arg(compute_mb_ms), sqlc.arg(capped), sqlc.arg(reason), sqlc.arg(finished_at));
 
 -- name: DeleteAgentRunChargeQueue :exec
 DELETE FROM agent_run_charge_queue WHERE run_id = sqlc.arg(run_id);
 
 -- name: PlanTenantAgentRunCharges :many
 -- The tenant's charges in the period that no finalized statement bills,
--- waived ones left out, per agent, offer revision and price.
-SELECT c.agent_id, c.offer_revision, c.amount_millicents AS price_millicents, count(*)::bigint AS runs,
+-- waived ones left out, per agent, offer revision and price. Usage-priced
+-- runs have no unit price: theirs is 0.
+SELECT c.agent_id, c.offer_revision, (CASE WHEN c.pricing_model = 'per_run' THEN c.amount_millicents ELSE 0 END)::bigint AS price_millicents,
+       count(*)::bigint AS runs, sum(c.amount_millicents)::bigint AS amount_millicents,
        min(c.finished_at)::timestamptz AS first_finished_at, max(c.finished_at)::timestamptz AS last_finished_at
 FROM agent_run_charges c
 WHERE c.account_id = sqlc.arg(account_id) AND c.tenant_id = sqlc.arg(tenant_id)
@@ -53,8 +65,8 @@ WHERE c.account_id = sqlc.arg(account_id) AND c.tenant_id = sqlc.arg(tenant_id)
   AND NOT EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id = c.run_id)
   AND NOT EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements s ON s.id = l.statement_id
                   WHERE l.run_id = c.run_id AND s.status = 'finalized')
-GROUP BY c.agent_id, c.offer_revision, c.amount_millicents
-ORDER BY c.agent_id, c.offer_revision, c.amount_millicents;
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3;
 
 -- name: LinkStatementAgentRuns :exec
 -- Lists on a new draft the runs PlanTenantAgentRunCharges counts.
@@ -69,11 +81,12 @@ WHERE c.account_id = sqlc.arg(account_id) AND c.tenant_id = sqlc.arg(tenant_id)
                   WHERE l.run_id = c.run_id AND s.status = 'finalized');
 
 -- name: SumStatementAgentRuns :many
-SELECT c.agent_id, c.offer_revision, c.amount_millicents AS price_millicents, count(*)::bigint AS runs
+SELECT c.agent_id, c.offer_revision, (CASE WHEN c.pricing_model = 'per_run' THEN c.amount_millicents ELSE 0 END)::bigint AS price_millicents,
+       count(*)::bigint AS runs, sum(c.amount_millicents)::bigint AS amount_millicents
 FROM platform_tenant_statement_agent_runs l
 JOIN agent_run_charges c ON c.run_id = l.run_id
 WHERE l.statement_id = sqlc.arg(statement_id)
-GROUP BY c.agent_id, c.offer_revision, c.amount_millicents;
+GROUP BY 1, 2, 3;
 
 -- name: UnlinkSupersededStatementAgentRuns :exec
 DELETE FROM platform_tenant_statement_agent_runs l USING platform_tenant_statements s
@@ -98,7 +111,7 @@ SELECT EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l JOIN platfor
 SELECT id FROM accounts WHERE id = sqlc.arg(account_id) FOR UPDATE;
 
 -- name: GetTenantAgentRunCharge :one
-SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.amount_millicents, c.reason, c.finished_at,
+SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.pricing_model, c.amount_millicents, c.ai_cost_millicents, c.compute_mb_ms, c.capped, c.reason, c.finished_at,
        (w.run_id IS NOT NULL)::boolean AS waived, COALESCE(w.reason, '')::text AS waiver_reason, w.created_at AS waived_at, w.credit_grant_id,
        (SELECT l.statement_id FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements s ON s.id = l.statement_id
         WHERE l.run_id = c.run_id AND s.status = 'finalized' LIMIT 1)::uuid AS statement_id
@@ -109,7 +122,7 @@ WHERE c.account_id = sqlc.arg(account_id) AND c.tenant_id = sqlc.arg(tenant_id) 
 
 -- name: ListTenantAgentRunCharges :many
 -- Newest finish first, keyset-paged on (finished_at, run_id).
-SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.amount_millicents, c.reason, c.finished_at,
+SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.pricing_model, c.amount_millicents, c.ai_cost_millicents, c.compute_mb_ms, c.capped, c.reason, c.finished_at,
        (w.run_id IS NOT NULL)::boolean AS waived, COALESCE(w.reason, '')::text AS waiver_reason, w.created_at AS waived_at, w.credit_grant_id,
        (SELECT l.statement_id FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements s ON s.id = l.statement_id
         WHERE l.run_id = c.run_id AND s.status = 'finalized' LIMIT 1)::uuid AS statement_id

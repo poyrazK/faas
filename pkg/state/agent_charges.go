@@ -19,6 +19,11 @@ const (
 	AgentRunChargeSucceeded    = "succeeded"
 	AgentRunChargeIncluded     = "included"
 	AgentRunChargeNotSucceeded = "not_succeeded"
+	// AgentRunChargeUnsuccessful: the offer charges what a run used although
+	// it did not succeed.
+	AgentRunChargeUnsuccessful = "unsuccessful"
+	// AgentRunChargePlatformFault: Gregale ended the run, which is free.
+	AgentRunChargePlatformFault = "platform_fault"
 )
 
 // ErrAgentRunChargeFree means a waiver names a run that charged nothing.
@@ -50,11 +55,22 @@ type AgentRunCharge struct {
 	AgentName        string
 	OfferRevision    int
 	AmountMillicents int64
-	Reason           string
-	FinishedAt       time.Time
+	// Usage is set for a usage-priced run.
+	Usage      *AgentRunChargeUsage
+	Reason     string
+	FinishedAt time.Time
 	// StatementID is the finalized statement that bills the run, if any.
 	StatementID string
 	Waiver      *AgentRunChargeWaiver
+}
+
+// AgentRunChargeUsage is what a usage-priced run used: what its model calls
+// cost the seller and its measured memory. Capped: the run's maximum cut the
+// amount.
+type AgentRunChargeUsage struct {
+	AICostMillicents int64
+	ComputeMBMillis  int64
+	Capped           bool
 }
 
 // AgentRunChargeWaiver says why a charge was waived. CreditGrantID is the
@@ -99,15 +115,32 @@ func (s *PgStore) ChargeFinishedAgentRuns(ctx context.Context, limit int) (charg
 
 func chargeAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, run sqlc.ListChargeableAgentRunsRow) error {
 	charge := sqlc.InsertAgentRunChargeParams{RunID: run.RunID, AccountID: run.AccountID, TenantID: run.TenantID, AgentID: run.AgentID,
-		OfferRevision: run.OfferRevision, PricingModel: run.PricingModel, Reason: AgentRunChargeNotSucceeded, FinishedAt: run.FinishedAt}
-	if run.Completed {
+		OfferRevision: run.OfferRevision, PricingModel: run.PricingModel, FinishedAt: run.FinishedAt}
+	charge.AmountMillicents, charge.Reason = run.PriceMillicents, AgentRunChargeSucceeded
+	if run.PricingModel == api.AgentPricingUsage {
+		price := api.AgentUsagePrice{AIMarkupBasisPoints: int64(run.AiMarkupBasisPoints), ComputeMillicentsPerGBHour: run.ComputeMillicentsPerGbHour}
+		used := price.Amount(run.AiCostMillicents, run.ComputeMbMs)
+		charge.AmountMillicents = min(used, run.MaxMillicents)
+		charge.AiCostMillicents, charge.ComputeMbMs, charge.Capped = run.AiCostMillicents, run.ComputeMbMs, used > run.MaxMillicents
+	}
+	if !run.Completed {
+		switch {
+		case api.AgentRunPlatformFault(run.OutcomeCode, run.Reported):
+			charge.AmountMillicents, charge.Capped, charge.Reason = 0, false, AgentRunChargePlatformFault
+		case run.ChargeFailedRuns && charge.AmountMillicents > 0:
+			charge.Reason = AgentRunChargeUnsuccessful
+		default:
+			charge.AmountMillicents, charge.Capped, charge.Reason = 0, false, AgentRunChargeNotSucceeded
+		}
+	}
+	// An included run covers any run that would be charged.
+	if run.Completed || charge.AmountMillicents > 0 {
 		plan, err := q.AgentRunsIncludedAt(ctx, tx, sqlc.AgentRunsIncludedAtParams{TenantID: run.TenantID, AgentID: run.AgentID, At: run.FinishedAt})
 		if err != nil {
 			return fmt.Errorf("read included runs: %w", err)
 		}
-		charge.Reason, charge.AmountMillicents = AgentRunChargeSucceeded, run.PriceMillicents
 		if plan.Used < plan.Included {
-			charge.Reason, charge.AmountMillicents = AgentRunChargeIncluded, 0
+			charge.Reason, charge.AmountMillicents, charge.Capped = AgentRunChargeIncluded, 0, false
 		}
 	}
 	if err := q.InsertAgentRunCharge(ctx, tx, charge); err != nil {
@@ -217,6 +250,9 @@ func unbillAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, accountID, 
 func agentRunChargeFrom(row sqlc.GetTenantAgentRunChargeRow) AgentRunCharge {
 	out := AgentRunCharge{RunID: issueID(row.RunID), AgentID: issueID(row.AgentID), AgentName: row.AgentName, OfferRevision: int(row.OfferRevision),
 		AmountMillicents: row.AmountMillicents, Reason: row.Reason, FinishedAt: row.FinishedAt.Time.UTC()}
+	if row.PricingModel == api.AgentPricingUsage {
+		out.Usage = &AgentRunChargeUsage{AICostMillicents: row.AiCostMillicents, ComputeMBMillis: row.ComputeMbMs, Capped: row.Capped}
+	}
 	if row.StatementID.Valid {
 		out.StatementID = issueID(row.StatementID)
 	}

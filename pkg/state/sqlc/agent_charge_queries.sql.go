@@ -56,7 +56,7 @@ func (q *Queries) DeleteAgentRunChargeQueue(ctx context.Context, db DBTX, runID 
 }
 
 const getTenantAgentRunCharge = `-- name: GetTenantAgentRunCharge :one
-SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.amount_millicents, c.reason, c.finished_at,
+SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.pricing_model, c.amount_millicents, c.ai_cost_millicents, c.compute_mb_ms, c.capped, c.reason, c.finished_at,
        (w.run_id IS NOT NULL)::boolean AS waived, COALESCE(w.reason, '')::text AS waiver_reason, w.created_at AS waived_at, w.credit_grant_id,
        (SELECT l.statement_id FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements s ON s.id = l.statement_id
         WHERE l.run_id = c.run_id AND s.status = 'finalized' LIMIT 1)::uuid AS statement_id
@@ -77,7 +77,11 @@ type GetTenantAgentRunChargeRow struct {
 	AgentID          pgtype.UUID
 	AgentName        string
 	OfferRevision    int32
+	PricingModel     string
 	AmountMillicents int64
+	AiCostMillicents int64
+	ComputeMbMs      int64
+	Capped           bool
 	Reason           string
 	FinishedAt       pgtype.Timestamptz
 	Waived           bool
@@ -95,7 +99,11 @@ func (q *Queries) GetTenantAgentRunCharge(ctx context.Context, db DBTX, arg GetT
 		&i.AgentID,
 		&i.AgentName,
 		&i.OfferRevision,
+		&i.PricingModel,
 		&i.AmountMillicents,
+		&i.AiCostMillicents,
+		&i.ComputeMbMs,
+		&i.Capped,
 		&i.Reason,
 		&i.FinishedAt,
 		&i.Waived,
@@ -108,9 +116,10 @@ func (q *Queries) GetTenantAgentRunCharge(ctx context.Context, db DBTX, arg GetT
 }
 
 const insertAgentRunCharge = `-- name: InsertAgentRunCharge :exec
-INSERT INTO agent_run_charges (run_id, account_id, tenant_id, agent_id, offer_revision, pricing_model, amount_millicents, reason, finished_at)
+INSERT INTO agent_run_charges (run_id, account_id, tenant_id, agent_id, offer_revision, pricing_model, amount_millicents,
+                               ai_cost_millicents, compute_mb_ms, capped, reason, finished_at)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $8, $9)
+        $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertAgentRunChargeParams struct {
@@ -121,6 +130,9 @@ type InsertAgentRunChargeParams struct {
 	OfferRevision    int32
 	PricingModel     string
 	AmountMillicents int64
+	AiCostMillicents int64
+	ComputeMbMs      int64
+	Capped           bool
 	Reason           string
 	FinishedAt       pgtype.Timestamptz
 }
@@ -134,6 +146,9 @@ func (q *Queries) InsertAgentRunCharge(ctx context.Context, db DBTX, arg InsertA
 		arg.OfferRevision,
 		arg.PricingModel,
 		arg.AmountMillicents,
+		arg.AiCostMillicents,
+		arg.ComputeMbMs,
+		arg.Capped,
 		arg.Reason,
 		arg.FinishedAt,
 	)
@@ -196,31 +211,48 @@ func (q *Queries) LinkStatementAgentRuns(ctx context.Context, db DBTX, arg LinkS
 
 const listChargeableAgentRuns = `-- name: ListChargeableAgentRuns :many
 SELECT r.id AS run_id, r.account_id, r.tenant_id::uuid AS tenant_id, r.agent_id, r.offer_revision::integer AS offer_revision,
-       o.pricing_model, o.price_millicents, r.finished_at::timestamptz AS finished_at,
+       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents,
+       COALESCE(r.outcome_code, '')::text AS outcome_code, (r.exit_code IS NOT NULL)::boolean AS reported,
+       (CASE WHEN o.model_key = 'customer' THEN 0 ELSE COALESCE(s.spent_millicents, 0) END)::bigint AS ai_cost_millicents,
+       COALESCE(u.billable_mb_ms, 0)::bigint AS compute_mb_ms, r.finished_at::timestamptz AS finished_at,
        (r.state = 'succeeded' OR (r.state = 'failed' AND r.outcome_code IN ('delivery_failed', 'delivery_outcome_unknown')))::boolean AS completed
 FROM agent_run_charge_queue q
 JOIN agent_runs r ON r.id = q.run_id
 JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
+LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
+LEFT JOIN agent_run_usage u ON u.run_id = r.id
 WHERE r.finished_at IS NOT NULL AND r.tenant_id IS NOT NULL
+  AND (o.pricing_model <> 'usage' OR NOT EXISTS (
+       SELECT 1 FROM agent_run_ai_reservations a WHERE a.run_id = r.id AND a.expires_at > now()))
 ORDER BY r.finished_at, r.id
 LIMIT $1
 `
 
 type ListChargeableAgentRunsRow struct {
-	RunID           pgtype.UUID
-	AccountID       pgtype.UUID
-	TenantID        pgtype.UUID
-	AgentID         pgtype.UUID
-	OfferRevision   int32
-	PricingModel    string
-	PriceMillicents int64
-	FinishedAt      pgtype.Timestamptz
-	Completed       bool
+	RunID                      pgtype.UUID
+	AccountID                  pgtype.UUID
+	TenantID                   pgtype.UUID
+	AgentID                    pgtype.UUID
+	OfferRevision              int32
+	PricingModel               string
+	PriceMillicents            int64
+	AiMarkupBasisPoints        int32
+	ComputeMillicentsPerGbHour int64
+	ChargeFailedRuns           bool
+	MaxMillicents              int64
+	OutcomeCode                string
+	Reported                   bool
+	AiCostMillicents           int64
+	ComputeMbMs                int64
+	FinishedAt                 pgtype.Timestamptz
+	Completed                  bool
 }
 
 // Finished runs admitted under an offer without a charge, oldest finish
 // first. A run whose delivery failed did its work and kept its result, so it
-// is charged like a succeeded one.
+// is charged like a succeeded one. A usage-priced run waits until none of its
+// model calls can still settle; one on the customer's own model key costs the
+// seller nothing.
 func (q *Queries) ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListChargeableAgentRunsRow, error) {
 	rows, err := db.Query(ctx, listChargeableAgentRuns, maxRows)
 	if err != nil {
@@ -238,6 +270,14 @@ func (q *Queries) ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows 
 			&i.OfferRevision,
 			&i.PricingModel,
 			&i.PriceMillicents,
+			&i.AiMarkupBasisPoints,
+			&i.ComputeMillicentsPerGbHour,
+			&i.ChargeFailedRuns,
+			&i.MaxMillicents,
+			&i.OutcomeCode,
+			&i.Reported,
+			&i.AiCostMillicents,
+			&i.ComputeMbMs,
 			&i.FinishedAt,
 			&i.Completed,
 		); err != nil {
@@ -252,7 +292,7 @@ func (q *Queries) ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows 
 }
 
 const listTenantAgentRunCharges = `-- name: ListTenantAgentRunCharges :many
-SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.amount_millicents, c.reason, c.finished_at,
+SELECT c.run_id, c.agent_id, a.name AS agent_name, c.offer_revision, c.pricing_model, c.amount_millicents, c.ai_cost_millicents, c.compute_mb_ms, c.capped, c.reason, c.finished_at,
        (w.run_id IS NOT NULL)::boolean AS waived, COALESCE(w.reason, '')::text AS waiver_reason, w.created_at AS waived_at, w.credit_grant_id,
        (SELECT l.statement_id FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements s ON s.id = l.statement_id
         WHERE l.run_id = c.run_id AND s.status = 'finalized' LIMIT 1)::uuid AS statement_id
@@ -282,7 +322,11 @@ type ListTenantAgentRunChargesRow struct {
 	AgentID          pgtype.UUID
 	AgentName        string
 	OfferRevision    int32
+	PricingModel     string
 	AmountMillicents int64
+	AiCostMillicents int64
+	ComputeMbMs      int64
+	Capped           bool
 	Reason           string
 	FinishedAt       pgtype.Timestamptz
 	Waived           bool
@@ -314,7 +358,11 @@ func (q *Queries) ListTenantAgentRunCharges(ctx context.Context, db DBTX, arg Li
 			&i.AgentID,
 			&i.AgentName,
 			&i.OfferRevision,
+			&i.PricingModel,
 			&i.AmountMillicents,
+			&i.AiCostMillicents,
+			&i.ComputeMbMs,
+			&i.Capped,
 			&i.Reason,
 			&i.FinishedAt,
 			&i.Waived,
@@ -378,7 +426,8 @@ func (q *Queries) LockAgentRunStatements(ctx context.Context, db DBTX, runID pgt
 }
 
 const planTenantAgentRunCharges = `-- name: PlanTenantAgentRunCharges :many
-SELECT c.agent_id, c.offer_revision, c.amount_millicents AS price_millicents, count(*)::bigint AS runs,
+SELECT c.agent_id, c.offer_revision, (CASE WHEN c.pricing_model = 'per_run' THEN c.amount_millicents ELSE 0 END)::bigint AS price_millicents,
+       count(*)::bigint AS runs, sum(c.amount_millicents)::bigint AS amount_millicents,
        min(c.finished_at)::timestamptz AS first_finished_at, max(c.finished_at)::timestamptz AS last_finished_at
 FROM agent_run_charges c
 WHERE c.account_id = $1 AND c.tenant_id = $2
@@ -387,8 +436,8 @@ WHERE c.account_id = $1 AND c.tenant_id = $2
   AND NOT EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id = c.run_id)
   AND NOT EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements s ON s.id = l.statement_id
                   WHERE l.run_id = c.run_id AND s.status = 'finalized')
-GROUP BY c.agent_id, c.offer_revision, c.amount_millicents
-ORDER BY c.agent_id, c.offer_revision, c.amount_millicents
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3
 `
 
 type PlanTenantAgentRunChargesParams struct {
@@ -399,16 +448,18 @@ type PlanTenantAgentRunChargesParams struct {
 }
 
 type PlanTenantAgentRunChargesRow struct {
-	AgentID         pgtype.UUID
-	OfferRevision   int32
-	PriceMillicents int64
-	Runs            int64
-	FirstFinishedAt pgtype.Timestamptz
-	LastFinishedAt  pgtype.Timestamptz
+	AgentID          pgtype.UUID
+	OfferRevision    int32
+	PriceMillicents  int64
+	Runs             int64
+	AmountMillicents int64
+	FirstFinishedAt  pgtype.Timestamptz
+	LastFinishedAt   pgtype.Timestamptz
 }
 
 // The tenant's charges in the period that no finalized statement bills,
-// waived ones left out, per agent, offer revision and price.
+// waived ones left out, per agent, offer revision and price. Usage-priced
+// runs have no unit price: theirs is 0.
 func (q *Queries) PlanTenantAgentRunCharges(ctx context.Context, db DBTX, arg PlanTenantAgentRunChargesParams) ([]PlanTenantAgentRunChargesRow, error) {
 	rows, err := db.Query(ctx, planTenantAgentRunCharges,
 		arg.AccountID,
@@ -428,6 +479,7 @@ func (q *Queries) PlanTenantAgentRunCharges(ctx context.Context, db DBTX, arg Pl
 			&i.OfferRevision,
 			&i.PriceMillicents,
 			&i.Runs,
+			&i.AmountMillicents,
 			&i.FirstFinishedAt,
 			&i.LastFinishedAt,
 		); err != nil {
@@ -468,18 +520,20 @@ func (q *Queries) StatementAgentRunsBilled(ctx context.Context, db DBTX, stateme
 }
 
 const sumStatementAgentRuns = `-- name: SumStatementAgentRuns :many
-SELECT c.agent_id, c.offer_revision, c.amount_millicents AS price_millicents, count(*)::bigint AS runs
+SELECT c.agent_id, c.offer_revision, (CASE WHEN c.pricing_model = 'per_run' THEN c.amount_millicents ELSE 0 END)::bigint AS price_millicents,
+       count(*)::bigint AS runs, sum(c.amount_millicents)::bigint AS amount_millicents
 FROM platform_tenant_statement_agent_runs l
 JOIN agent_run_charges c ON c.run_id = l.run_id
 WHERE l.statement_id = $1
-GROUP BY c.agent_id, c.offer_revision, c.amount_millicents
+GROUP BY 1, 2, 3
 `
 
 type SumStatementAgentRunsRow struct {
-	AgentID         pgtype.UUID
-	OfferRevision   int32
-	PriceMillicents int64
-	Runs            int64
+	AgentID          pgtype.UUID
+	OfferRevision    int32
+	PriceMillicents  int64
+	Runs             int64
+	AmountMillicents int64
 }
 
 func (q *Queries) SumStatementAgentRuns(ctx context.Context, db DBTX, statementID pgtype.UUID) ([]SumStatementAgentRunsRow, error) {
@@ -496,6 +550,7 @@ func (q *Queries) SumStatementAgentRuns(ctx context.Context, db DBTX, statementI
 			&i.OfferRevision,
 			&i.PriceMillicents,
 			&i.Runs,
+			&i.AmountMillicents,
 		); err != nil {
 			return nil, err
 		}

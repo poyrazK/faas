@@ -124,7 +124,8 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_offer.saved", acct.ID, map[string]any{"agent_id": offer.AgentID, "revision": offer.Revision,
-		"price_millicents": offer.PriceMillicents, "model_key": offer.ModelKey})
+		"pricing_model": offer.PricingModel, "price_millicents": offer.PriceMillicents, "ai_markup_basis_points": offer.AIMarkupBasisPoints,
+		"compute_millicents_per_gb_hour": offer.ComputeMillicentsPerGBHour, "charge_failed_runs": offer.ChargeFailedRuns, "model_key": offer.ModelKey})
 	out := offerJSON(offer)
 	out.Warnings = priceWarnings(offer, version, acct.Plan)
 	httpkit.WriteJSON(w, http.StatusOK, out)
@@ -144,14 +145,6 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 		}
 		spec.Version = *body.Version
 	}
-	if body.Pricing.Model != api.AgentPricingPerRun {
-		return spec, api.ErrValidation("pricing.model must be per_run")
-	}
-	price := body.Pricing.PriceMillicents
-	if price == nil || *price < 0 || *price > api.AgentOfferPriceMaxMillicents {
-		return spec, api.ErrValidation(fmt.Sprintf("pricing.price_millicents must be 0 to %d", api.AgentOfferPriceMaxMillicents))
-	}
-	spec.PriceMillicents = *price
 	switch body.ModelKey {
 	case "", api.AgentModelKeySeller:
 		spec.ModelKey = api.AgentModelKeySeller
@@ -159,6 +152,9 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 		spec.ModelKey = api.AgentModelKeyCustomer
 	default:
 		return spec, api.ErrValidation("model_key must be seller or customer")
+	}
+	if prob := offerPricing(body.Pricing, &spec); prob != nil {
+		return spec, prob
 	}
 	schema, prob := offerSchema(body.InputSchema)
 	if prob != nil {
@@ -171,10 +167,60 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 	return spec, nil
 }
 
+// offerPricing checks the pricing against its model. A field of the other
+// model is refused, not ignored: the seller would think it applies.
+func offerPricing(p api.AgentOfferPricing, spec *agentstore.OfferSpec) *api.Problem {
+	usageFields := p.AIMarkupBasisPoints != nil || p.ComputeMillicentsPerGBHour != nil || p.ChargeFailedRuns != nil
+	switch p.Model {
+	case api.AgentPricingPerRun:
+		if usageFields {
+			return api.ErrValidation("ai_markup_basis_points, compute_millicents_per_gb_hour and charge_failed_runs are for pricing.model usage; per_run charges only runs that succeed")
+		}
+		price := p.PriceMillicents
+		if price == nil || *price < 0 || *price > api.AgentOfferPriceMaxMillicents {
+			return api.ErrValidation(fmt.Sprintf("pricing.price_millicents must be 0 to %d", api.AgentOfferPriceMaxMillicents))
+		}
+		spec.PriceMillicents = *price
+		return nil
+	case api.AgentPricingUsage:
+		return usagePricing(p, spec)
+	}
+	return api.ErrValidation("pricing.model must be per_run or usage")
+}
+
+func usagePricing(p api.AgentOfferPricing, spec *agentstore.OfferSpec) *api.Problem {
+	if p.PriceMillicents != nil {
+		return api.ErrValidation("pricing.price_millicents is for pricing.model per_run")
+	}
+	compute := p.ComputeMillicentsPerGBHour
+	if compute == nil || *compute < 0 || *compute > api.AgentOfferComputePriceMaxMillicents {
+		return api.ErrValidation(fmt.Sprintf("pricing.compute_millicents_per_gb_hour must be 0 to %d", api.AgentOfferComputePriceMaxMillicents))
+	}
+	// Whether customers pay for failures is the seller's choice to make, so
+	// it has no default.
+	if p.ChargeFailedRuns == nil {
+		return api.ErrValidation("pricing.charge_failed_runs must say whether runs that fail, time out or are cancelled are charged for what they used")
+	}
+	markup := p.AIMarkupBasisPoints
+	if spec.ModelKey == api.AgentModelKeyCustomer {
+		if markup != nil {
+			return api.ErrValidation("pricing.ai_markup_basis_points does not apply with model_key customer: the customer pays its provider itself")
+		}
+	} else {
+		if markup == nil || *markup < 0 || *markup > api.PlatformTenantAIMarkupMaxBasisPoints {
+			return api.ErrValidation(fmt.Sprintf("pricing.ai_markup_basis_points must be 0 to %d", api.PlatformTenantAIMarkupMaxBasisPoints))
+		}
+		spec.AIMarkupBasisPoints = *markup
+	}
+	spec.ComputeMillicentsPerGBHour, spec.ChargeFailedRuns = *compute, *p.ChargeFailedRuns
+	return nil
+}
+
 // priceWarnings warns when one costly run could lose the seller money. On
-// the customer's own key the seller pays for no model call.
+// the customer's own key the seller pays for no model call, and usage pricing
+// passes the cost on.
 func priceWarnings(offer agentstore.Offer, version agentstore.Version, plan api.Plan) []api.AgentOfferWarning {
-	if offer.ModelKey == api.AgentModelKeyCustomer {
+	if offer.ModelKey == api.AgentModelKeyCustomer || offer.PricingModel == api.AgentPricingUsage {
 		return nil
 	}
 	budget := version.AIBudgetMillicents
@@ -407,6 +453,8 @@ func (s *Service) problem(acct state.Account, operation string, err error) *api.
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentNotFound, "Agent not found", "the account has no such agent or version, or the plan does not include it")
+	case errors.Is(err, agentstore.ErrNotReleased):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentNotReleased, "Agent not released", "the app that manages the agent has not released it; deploy the app, or offer a version you name")
 	case errors.Is(err, agentstore.ErrOfferNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentOfferNotFound, "Offer not found", "the agent is not offered to platform tenants")
 	case errors.Is(err, agentstore.ErrPlanNotFound):
@@ -443,10 +491,20 @@ func presetProblem() *api.Problem {
 		"an agent on the claude-code preset cannot be sold to platform tenants on your model key; use the codex or opencode preset, or your own image")
 }
 
+func pricingJSON(o agentstore.OfferSpec) api.AgentOfferPricing {
+	if o.PricingModel != api.AgentPricingUsage {
+		return api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &o.PriceMillicents}
+	}
+	out := api.AgentOfferPricing{Model: o.PricingModel, ComputeMillicentsPerGBHour: &o.ComputeMillicentsPerGBHour, ChargeFailedRuns: &o.ChargeFailedRuns}
+	if o.ModelKey != api.AgentModelKeyCustomer {
+		out.AIMarkupBasisPoints = &o.AIMarkupBasisPoints
+	}
+	return out
+}
+
 func offerJSON(o agentstore.Offer) api.AgentOffer {
-	price := o.PriceMillicents
 	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
-		Pricing: api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &price}, ModelKey: o.ModelKey,
+		Pricing: pricingJSON(o.OfferSpec), MaxRunMillicents: o.MaxRunMillicents, ModelKey: o.ModelKey,
 		CustomerStart: o.CustomerStart, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
 	if o.Version != 0 {
 		version := o.Version
@@ -461,6 +519,9 @@ func offerJSON(o agentstore.Offer) api.AgentOffer {
 func chargeJSON(c state.AgentRunCharge) api.AgentRunCharge {
 	out := api.AgentRunCharge{RunID: c.RunID, Agent: c.AgentName, AgentID: c.AgentID, OfferRevision: c.OfferRevision,
 		AmountMillicents: c.AmountMillicents, Reason: c.Reason, FinishedAt: c.FinishedAt, StatementID: c.StatementID}
+	if u := c.Usage; u != nil {
+		out.Usage = &api.AgentRunChargeUsage{AICostMillicents: u.AICostMillicents, ComputeMBMillis: u.ComputeMBMillis, Capped: u.Capped}
+	}
 	if w := c.Waiver; w != nil {
 		out.Waiver = &api.AgentRunChargeWaiver{Reason: w.Reason, CreditGrantID: w.CreditGrantID, WaivedAt: w.WaivedAt}
 	}

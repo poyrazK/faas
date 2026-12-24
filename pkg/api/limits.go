@@ -10605,6 +10605,16 @@ const (
 	// that stays down, or a build that keeps taking vmmd down, cannot hold
 	// its deployment in "building".
 	BuildVMMInterruptionMaxWait = 15 * time.Minute
+	// BuildBaseScanRetryDelay is how long builderd waits, after vmmd refused
+	// a builder VM because the builder base has no finished vulnerability
+	// scan, before it returns the build to the queue. A release that carries
+	// a new builder base is in that state from the base's publication until
+	// its scan ends (about 1 to 6 minutes on production).
+	BuildBaseScanRetryDelay = 30 * time.Second
+	// BuildBaseScanMaxWait is how long after that first refusal a build is
+	// still returned to the queue on the next one. Past it the scan has
+	// failed or hangs, and the build fails as a build infrastructure failure.
+	BuildBaseScanMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal
@@ -13197,8 +13207,12 @@ const (
 
 // Agent offers (ADR-20261222164500).
 const (
-	// AgentOfferPriceMaxMillicents bounds one run's price: $10,000.
+	// AgentOfferPriceMaxMillicents bounds one run's price: $10,000. No
+	// usage-priced run charges more either.
 	AgentOfferPriceMaxMillicents int64 = 1_000_000_000
+	// AgentOfferComputePriceMaxMillicents bounds what a usage-priced offer
+	// asks for a GB-hour of run memory: $100.
+	AgentOfferComputePriceMaxMillicents int64 = 10_000_000
 	// AgentPlanIncludedRunsMax bounds the runs of one agent a tenant plan
 	// includes per month.
 	AgentPlanIncludedRunsMax int64 = 1_000_000
@@ -13249,6 +13263,39 @@ var (
 	// AgentCustomerStartsPerTenantPerDay caps the runs one platform tenant
 	// starts itself per UTC day; a tenant plan can lower it per agent.
 	AgentCustomerStartsPerTenantPerDay = [4]int{0, 50, 500, 5_000}
+
+	// AgentsPerManifest caps the agents one gregale.yaml declares
+	// (ADR-20261223120000).
+	AgentsPerManifest = [4]int{0, 5, 20, 50}
+
+	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
+	// declares; each also counts toward the app's WorkflowMaxPerApp.
+	AgentTriggersPerAgent = 5
+
+	// AgentTestsPerAgent caps the test cases one agent declares, and
+	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
+	AgentTestsPerAgent = 10
+	AgentTestExpectMax = 20
+	// AgentTestAttempts is how often a case that could not run is started
+	// before it is reported as unavailable.
+	AgentTestAttempts = 3
+	// AgentTestGateMaxSec bounds how long a deployment waits for its cases,
+	// which also wait their turn under the plan's concurrent runs.
+	AgentTestGateMaxSec = 3 * 60 * 60
+	// AgentTestBatch bounds the cases one worker pass handles.
+	AgentTestBatch = 20
+
+	// AgentImagesPerAccount caps the images Gregale keeps for an account's
+	// agents that are built from their repositories (ADR-20261223120000 §6).
+	// Each is a platform-managed app, counted here instead of in DeployedApps.
+	AgentImagesPerAccount = [4]int{0, 10, 50, 200}
+	// AgentImageSweepBatch bounds the unused images one sweep removes.
+	AgentImageSweepBatch = 20
+
+	// AgentDevSourceBytesPerAccount caps the working files kept for dev runs
+	// (ADR-20261223120000 §7). An upload over it removes the account's files
+	// that no unfinished run needs.
+	AgentDevSourceBytesPerAccount = [4]int64{0, 1 << 30, 5 << 30, 10 << 30}
 
 	// OAuthClientsPerAccount caps the providers' OAuth clients an account
 	// registers for its tenants' connections (ADR-20261027090017).
@@ -13924,7 +13971,8 @@ var (
 	// kept SandboxToolCallRetentionDays for its result, then pruned.
 	// SandboxToolCallStartSec bounds the wait for a call's session before
 	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
-	// request's wait for the result.
+	// request's wait for the result; it stays below RequestBudgetMax so the
+	// request still answers with the unfinished call.
 	SandboxToolCallsActiveMax = [4]int{0, 5, 20, 100}
 	// SandboxToolGrantCallsActiveMax bounds the queued and running calls
 	// grantees hold on the owner's account together, below
@@ -13936,7 +13984,7 @@ var (
 	// SandboxToolCallFilesSec bounds the archive of the files a call's
 	// command left under SandboxToolFilesDir.
 	SandboxToolCallFilesSec   = 600
-	SandboxToolCallWaitMaxSec = 60
+	SandboxToolCallWaitMaxSec = 25
 	// SandboxToolCallsPageDefault and SandboxToolCallsPageMax bound one page
 	// of a tool's call history (ADR-20261218142233 amendment 3).
 	SandboxToolCallsPageDefault = 50
@@ -14250,6 +14298,10 @@ const (
 	AgentRunDedupeKeyMaxLen = 200
 	// AgentHarnessArgsMax bounds a custom harness's argv.
 	AgentHarnessArgsMax = 64
+	// AgentImageDefaultRAMMB sizes the first run of an agent with an image of
+	// its own, before size history exists (ADR-20261027090010 §5); presets
+	// carry their own default.
+	AgentImageDefaultRAMMB = 1024
 	// AgentImageRefMaxBytes bounds a custom harness's image reference
 	// (agent_versions.harness_image).
 	AgentImageRefMaxBytes = 512
@@ -14262,6 +14314,11 @@ const (
 	AgentRunTimeoutDefaultSec = 600
 	// AgentListPageMax bounds one page of agents or agent runs.
 	AgentListPageMax = 100
+	// AgentDevRunRequestMaxBytes bounds a dev run's request, which holds a
+	// gregale.yaml, a prompt and inputs (ADR-20261223120000 §7).
+	AgentDevRunRequestMaxBytes = SourceManifestMaxBytes + 2*AgentPromptTemplateMaxBytes + 2*AgentRunInputsMaxBytes
+	// AgentDevSourceSweepBatch bounds one pass over old working files.
+	AgentDevSourceSweepBatch = 50
 	// AgentRequestMaxBytes bounds an agent API request body.
 	AgentRequestMaxBytes = 512 << 10
 

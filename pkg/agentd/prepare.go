@@ -1,13 +1,12 @@
 package agentd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -21,12 +20,6 @@ type Machine struct {
 	CPUMillicores int
 }
 
-// defaultImageRAMMB sizes a seller image's first run before size history
-// exists (ADR-20261027090010 §5); presets carry their own default.
-const defaultImageRAMMB = 1024
-
-var placeholder = regexp.MustCompile(`\{\{\s*(prompt|(?:inputs|event)\.[A-Za-z0-9_]+)\s*\}\}`)
-
 // prepare turns a claimed run into its machine and its guest request. Gregale
 // renders the prompt; the guest never renders templates (ADR-20261027090010 §3).
 func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
@@ -36,18 +29,11 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	idx := plan.PlanIndex()
 	preset, isPreset := agentpresets.Lookup(claim.Harness.Preset)
-	ram := claim.RAMMB
-	if ram == 0 {
-		ram = defaultImageRAMMB
-		if isPreset {
-			ram = preset.DefaultRAMMB
-		}
-	}
-	ram = min(ram, api.AgentRunRAMMBMax[idx])
+	ram := agentstore.RunRAMMB(claim.RAMMB, claim.Harness.Preset, plan)
 	vcpu := api.AgentRunVCPUMax[idx]
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
-	prompt := renderPrompt(claim.Template, claim.Prompt, claim.Inputs)
+	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs)
 	command := claim.Harness.Run
 	if len(command) == 0 && isPreset {
 		command = preset.Run
@@ -81,7 +67,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		env[continuedFromEnv] = claim.Continue.FromRunID
 	}
 	command = wireCapabilities(env, command, preset, presetCommand)
-	command = wireModels(env, command, preset, presetCommand)
+	command = agentharness.WireModels(env, command, preset, presetCommand)
 	args := make([]string, len(command))
 	for i, arg := range command {
 		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
@@ -165,38 +151,4 @@ func aiBudget(claim agentstore.Claim) int64 {
 		return 0
 	}
 	return api.AgentRunAIBudgetDefaultMillicents[plan.PlanIndex()]
-}
-
-// renderPrompt fills {{prompt}} with the run's prompt and {{inputs.KEY}} or
-// {{event.KEY}} with an input: a string as is, anything else as JSON, a
-// missing key as nothing. A run prompt the template never places is
-// appended after a blank line.
-func renderPrompt(template string, prompt *string, inputs json.RawMessage) string {
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(inputs, &fields)
-	placedPrompt := false
-	out := placeholder.ReplaceAllStringFunc(template, func(match string) string {
-		name := strings.TrimSpace(match[2 : len(match)-2])
-		if name == "prompt" {
-			placedPrompt = true
-			if prompt == nil {
-				return ""
-			}
-			return *prompt
-		}
-		_, key, _ := strings.Cut(name, ".")
-		raw, ok := fields[key]
-		if !ok {
-			return ""
-		}
-		var text string
-		if json.Unmarshal(raw, &text) == nil {
-			return text
-		}
-		return string(raw)
-	})
-	if !placedPrompt && prompt != nil && *prompt != "" {
-		out += "\n\n" + *prompt
-	}
-	return out
 }

@@ -9,7 +9,8 @@ import (
 
 // AddTenantAgentStatementLines bills hosted agent runs on a tenant revision
 // (ADR-20261222164500 §4): one line per agent, offer revision and price,
-// whose units are runs. Offers are priced in USD only.
+// whose units are runs. Usage-priced runs have no unit price, so their line
+// carries price 0 and their total. Offers are priced in USD only.
 func AddTenantAgentStatementLines(in *state.PlatformTenantStatementInput, delta []state.PlatformTenantAgentRuns) error {
 	if len(delta) == 0 {
 		return nil
@@ -19,10 +20,7 @@ func AddTenantAgentStatementLines(in *state.PlatformTenantStatementInput, delta 
 	}
 	in.Currency = api.BillingCurrency
 	for _, runs := range delta {
-		amount, err := multiplyMillicents(runs.Runs, runs.PriceMillicents)
-		if err != nil {
-			return err
-		}
+		amount := runs.AmountMillicents
 		if !addsWithinInt64(in.BillableUnits, runs.Runs) || !addsWithinInt64(in.AmountMillicents, amount) {
 			return fmt.Errorf("platform tenant statement total overflow")
 		}

@@ -462,3 +462,71 @@ func TestCustomersCannotStartGitHubDeliveries(t *testing.T) {
 		t.Fatalf("offer: %v", err)
 	}
 }
+
+// Usage pricing has no fixed price, so the most a run can charge counts
+// against the customer's limit, also after the offer changes.
+func TestUsagePricedStartsReserveTheirMaximum(t *testing.T) {
+	s, pool := selling(t, 0, agents.PlanAgentSpec{})
+	ctx := context.Background()
+	usage := startable(0)
+	usage.PricingModel, usage.AIMarkupBasisPoints = api.AgentPricingUsage, 5_000
+	saved, version, err := s.PutOffer(ctx, account, "triage", usage, 5)
+	if err != nil || saved.MaxRunMillicents == nil {
+		t.Fatalf("usage offer = %+v, %v", saved, err)
+	}
+	most := *saved.MaxRunMillicents
+	var plan string
+	if err := pool.QueryRow(ctx, `SELECT plan FROM accounts WHERE id = $1`, account).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if want := agents.MaxRunMillicents(usage, version, api.Plan(plan)); most != want || most == 0 {
+		t.Fatalf("maximum = %d, want %d", most, want)
+	}
+	list, err := s.CustomerAgents(ctx, account, tenant)
+	if err != nil || len(list) != 1 || list[0].MaxRunMillicents == nil || *list[0].MaxRunMillicents != most {
+		t.Fatalf("the customer's agents = %+v, %v", list, err)
+	}
+	limit := 2*most + most/2
+	if _, err := s.PutCustomerSettings(ctx, account, "", agents.CustomerSettings{MonthlySpendMillicents: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, _, err := start(s, tenant, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := start(s, tenant, ""); limitName(err) != agents.CustomerLimitMonthlySpend {
+		t.Fatalf("a start past the limit: %v", err)
+	}
+	usage.AIMarkupBasisPoints = 0
+	if _, _, err := s.PutOffer(ctx, account, "triage", usage, 5); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.CustomerUsage(ctx, account, tenant); err != nil || got.StartedReservedMillicents != 2*most {
+		t.Fatalf("reserved = %+v, %v; want %d", got, err, 2*most)
+	}
+}
+
+func TestMaxRunMillicents(t *testing.T) {
+	version := agents.Version{VersionSpec: agents.VersionSpec{RAMMB: 1016, TimeoutSec: 3600, AIBudgetMillicents: 1_000}}
+	usage := agents.OfferSpec{PricingModel: api.AgentPricingUsage, AIMarkupBasisPoints: 10_000, ComputeMillicentsPerGBHour: 700}
+	for name, tc := range map[string]struct {
+		change func(*agents.OfferSpec, *agents.Version)
+		want   int64
+	}{
+		"budget and memory": {func(*agents.OfferSpec, *agents.Version) {}, 2_700},
+		"customer's key":    {func(o *agents.OfferSpec, _ *agents.Version) { o.ModelKey = api.AgentModelKeyCustomer }, 700},
+		"plan's budget": {func(_ *agents.OfferSpec, v *agents.Version) { v.AIBudgetMillicents = 0 },
+			2*api.AgentRunAIBudgetDefaultMillicents[api.PlanPro.PlanIndex()] + 700},
+		"platform ceiling": {func(_ *agents.OfferSpec, v *agents.Version) { v.AIBudgetMillicents = 1_000_000_000_000 }, api.AgentOfferPriceMaxMillicents},
+		"per run": {func(o *agents.OfferSpec, _ *agents.Version) {
+			o.PricingModel, o.PriceMillicents = api.AgentPricingPerRun, 5
+		}, 5},
+	} {
+		o, v := usage, version
+		tc.change(&o, &v)
+		if got := agents.MaxRunMillicents(o, v, api.PlanPro); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		}
+	}
+}

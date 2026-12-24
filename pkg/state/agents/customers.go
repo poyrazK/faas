@@ -101,7 +101,7 @@ func (s *Store) AdmitCustomerRun(ctx context.Context, accountID, tenantID, agent
 // checkCustomerStart applies ADR-20261222164500 §7 to a run the tenant starts
 // itself. The caller holds the account's admission lock, so the counts and
 // the spend cannot change before the run is inserted.
-func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, offer Offer) error {
+func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, offer Offer, number int) error {
 	if offer.Revision == 0 || !offer.CustomerStart || offer.InputSchema == "" {
 		return ErrCustomerStartOff
 	}
@@ -122,11 +122,19 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 	if err := a.Customer.CheckInputs(offer.InputSchema); err != nil {
 		return err
 	}
-	return s.checkCustomerLimits(ctx, tx, a, offer, plan, settings.MonthlySpendMillicents)
+	version, err := s.version(ctx, tx, a.AccountID, offer.AgentID, number)
+	if err != nil {
+		return err
+	}
+	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
+	if err != nil {
+		return err
+	}
+	return s.checkCustomerLimits(ctx, tx, a, offer.AgentID, maxRun, plan, settings.MonthlySpendMillicents)
 }
 
-func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission, offer Offer, plan sqlc.GetCustomerPlanAgentRow, spendLimit int64) error {
-	load, err := s.q.CustomerStartLoad(ctx, tx, sqlc.CustomerStartLoadParams{TenantID: a.TenantID, AgentID: offer.AgentID, AccountID: a.AccountID})
+func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission, agentID string, maxRun int64, plan sqlc.GetCustomerPlanAgentRow, spendLimit int64) error {
+	load, err := s.q.CustomerStartLoad(ctx, tx, sqlc.CustomerStartLoadParams{TenantID: a.TenantID, AgentID: agentID, AccountID: a.AccountID})
 	if err != nil {
 		return fmt.Errorf("read the tenant's starts: %w", err)
 	}
@@ -149,16 +157,16 @@ func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission,
 	if int(load.AccountQueued) >= api.AgentCustomerShare(a.Limits.QueuedMax) || int(load.AccountToday) >= api.AgentCustomerShare(a.Limits.RunsPerDay) {
 		return ErrCustomerShareFull
 	}
-	if offer.PriceMillicents == 0 {
+	if maxRun == 0 {
 		return nil
 	}
 	spend, err := s.q.CustomerStartSpend(ctx, tx, a.TenantID)
 	if err != nil {
 		return fmt.Errorf("read the tenant's spend: %w", err)
 	}
-	// The whole price counts, although the plan may include the run: which
+	// The most the run can charge counts, although the plan may include the run: which
 	// runs are included is known only when they finish.
-	if after := spend.ChargedMillicents + spend.ReservedMillicents + offer.PriceMillicents; after > spendLimit {
+	if after := spend.ChargedMillicents + spend.ReservedMillicents + maxRun; after > spendLimit {
 		return &CustomerLimitError{Limit: CustomerLimitMonthlySpend, Max: spendLimit, Observed: after}
 	}
 	return nil
@@ -244,6 +252,9 @@ type CustomerAgent struct {
 	IncludedRunsUsed int64
 	// CanStart: the offer lets customers start it and starts are not paused.
 	CanStart bool
+	// MaxRunMillicents is the most a run started now can cost; nil when the
+	// agent has no version to run.
+	MaxRunMillicents *int64
 }
 
 // CustomerAgents lists the agents a tenant's plan lists and the seller
@@ -257,11 +268,19 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 	if err != nil {
 		return nil, fmt.Errorf("list the tenant's agents: %w", err)
 	}
-	out := make([]CustomerAgent, 0, len(rows))
+	offers := make([]*Offer, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, CustomerAgent{
-			OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents,
-				ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart},
+		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
+			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
+			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns,
+			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart}})
+	}
+	if err := s.fillMaxRun(ctx, accountID, offers...); err != nil {
+		return nil, err
+	}
+	out := make([]CustomerAgent, 0, len(rows))
+	for i, r := range rows {
+		out = append(out, CustomerAgent{OfferSpec: offers[i].OfferSpec, MaxRunMillicents: offers[i].MaxRunMillicents,
 			PlanAgent: PlanAgent{AgentName: r.AgentName, PlanAgentSpec: PlanAgentSpec{IncludedRunsPerMonth: r.IncludedRunsPerMonth,
 				MaxRunsPerDay: limitPtr(r.MaxRunsPerDay), MaxConcurrent: limitPtr(r.MaxConcurrent)}},
 			IncludedRunsUsed: r.IncludedUsed, CanStart: r.CustomerStart && !settings.StartsPaused})

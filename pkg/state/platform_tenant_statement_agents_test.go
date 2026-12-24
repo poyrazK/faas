@@ -22,6 +22,13 @@ func TestValidateAgentStatementLines(t *testing.T) {
 	if err := validatePlatformTenantStatementInput(valid()); err != nil {
 		t.Fatalf("agent-only statement: %v", err)
 	}
+	// Usage-priced runs carry no unit price, only their total.
+	usage := valid()
+	usage.Lines[0].PriceMillicentsPerUnit = 0
+	usage.Lines[0].AmountMillicents, usage.AmountMillicents = 1234, 1234
+	if err := validatePlatformTenantStatementInput(usage); err != nil {
+		t.Fatalf("usage-priced runs: %v", err)
+	}
 	for name, change := range map[string]func(*PlatformTenantStatementInput){
 		"wrong amount": func(in *PlatformTenantStatementInput) {
 			in.Lines[0].AmountMillicents = 1400

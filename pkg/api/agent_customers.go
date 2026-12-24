@@ -37,10 +37,10 @@ const (
 
 // CustomerAgent is an agent the tenant's plan lists.
 type CustomerAgent struct {
-	Agent       string            `json:"agent"`
-	Title       string            `json:"title"`
-	Description string            `json:"description,omitempty"`
-	Pricing     AgentOfferPricing `json:"pricing"`
+	Agent       string               `json:"agent"`
+	Title       string               `json:"title"`
+	Description string               `json:"description,omitempty"`
+	Pricing     CustomerAgentPricing `json:"pricing"`
 	// ModelKey is customer when runs need the tenant's own provider key.
 	ModelKey             string          `json:"model_key"`
 	InputSchema          json.RawMessage `json:"input_schema,omitempty"`
@@ -49,6 +49,19 @@ type CustomerAgent struct {
 	IncludedRunsUsed     int64           `json:"included_runs_used"`
 	MaxRunsPerDay        *int            `json:"max_runs_per_day,omitempty"`
 	MaxConcurrent        *int            `json:"max_concurrent,omitempty"`
+}
+
+// CustomerAgentPricing is what a run costs the customer, in USD millicents.
+// Under usage pricing it names the most a run can cost and not the seller's
+// markup, which would give away its cost.
+type CustomerAgentPricing struct {
+	Model           string `json:"model"`
+	PriceMillicents *int64 `json:"price_millicents,omitempty"`
+	// MaxRunMillicents is the most one run started now can cost.
+	MaxRunMillicents *int64 `json:"max_run_millicents,omitempty"`
+	// ChargeFailedRuns: a run that fails, times out or is cancelled is
+	// charged for what it used, unless Gregale caused the failure.
+	ChargeFailedRuns bool `json:"charge_failed_runs"`
 }
 
 type CustomerAgentList struct {

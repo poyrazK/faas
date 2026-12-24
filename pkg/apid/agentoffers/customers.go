@@ -96,9 +96,8 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 	}
 	out := api.CustomerAgentList{Items: make([]api.CustomerAgent, 0, len(list))}
 	for _, a := range list {
-		price := a.PriceMillicents
 		item := api.CustomerAgent{Agent: a.AgentName, Title: a.Title, Description: a.Description,
-			Pricing: api.AgentOfferPricing{Model: a.PricingModel, PriceMillicents: &price}, ModelKey: a.ModelKey, CanStart: a.CanStart,
+			Pricing: customerPricing(a), ModelKey: a.ModelKey, CanStart: a.CanStart,
 			IncludedRunsPerMonth: a.IncludedRunsPerMonth, IncludedRunsUsed: a.IncludedRunsUsed, MaxRunsPerDay: a.MaxRunsPerDay, MaxConcurrent: a.MaxConcurrent}
 		if a.InputSchema != "" {
 			item.InputSchema = json.RawMessage(a.InputSchema)
@@ -106,6 +105,14 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 		out.Items = append(out.Items, item)
 	}
 	c.write(http.StatusOK, out)
+}
+
+func customerPricing(a agentstore.CustomerAgent) api.CustomerAgentPricing {
+	out := api.CustomerAgentPricing{Model: a.PricingModel, MaxRunMillicents: a.MaxRunMillicents, ChargeFailedRuns: a.ChargeFailedRuns}
+	if a.PricingModel == api.AgentPricingPerRun {
+		out.PriceMillicents = &a.PriceMillicents
+	}
+	return out
 }
 
 // GetSelfUsage handles GET /v1/platform-tenant-self/agent-usage.
@@ -569,7 +576,7 @@ func (c customer) unavailable(err error) *api.Problem {
 	var integration *agentstore.IntegrationError
 	broken := errors.As(err, &integration)
 	for _, target := range []error{agentstore.ErrSearchIntegration, agentstore.ErrCustomerKeyIntegration, agentstore.ErrTenantCurrency,
-		agentstore.ErrPresetNotOfferable, agentstore.ErrDeliveryTargetMissing, agentstore.ErrBucketNotFound, agentstore.ErrContextUnavailable} {
+		agentstore.ErrPresetNotOfferable, agentstore.ErrDeliveryTargetMissing, agentstore.ErrBucketNotFound, agentstore.ErrContextUnavailable, agentstore.ErrNotReleased} {
 		broken = broken || errors.Is(err, target)
 	}
 	if !broken {

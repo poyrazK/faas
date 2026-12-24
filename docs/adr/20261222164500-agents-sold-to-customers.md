@@ -1,7 +1,7 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
-- **Status:** accepted (owner, 2026-12-22); slices 1 to 5 built, see
-  Amendments 1 to 5
+- **Status:** accepted (owner, 2026-12-22); slices 1 to 6 built, see
+  Amendments 1 to 6
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -486,3 +486,54 @@ so a later mistake in the script is blocked by the browser.
   (`agent_task_charges`). A sold run bills a platform tenant
   (`agent_run_charges`). The two reach different statements, so one run cannot
   appear in both.
+
+## Amendment 6 (2026-12-24): slice 6 as built
+
+**Owner decisions (2026-12-24).** The seller sets its own compute price, so
+usage pricing no longer waits for the conversion factor of
+ADR-20261027090011. Each offer says whether runs that do not succeed are
+charged. This answers question 1.
+
+**Pricing.** `{model: "usage", ai_markup_basis_points,
+compute_millicents_per_gb_hour, charge_failed_runs}`, in place of §1's
+`markup_basis_points`. A run costs what its model calls cost the seller plus
+the markup, and its measured memory (`agent_run_usage.billable_mb_ms`) at the
+seller's price per GB-hour. All fields are required, and a field of the other
+model is refused. With `model_key: customer` the customer pays its provider
+itself, so the markup is refused and only memory is charged. The markup is at
+most 100,000 basis points, as a tenant card's, and the compute price at most
+`AgentOfferComputePriceMaxMillicents` ($100).
+
+**A maximum per run.** When a run is admitted, `agent_run_charge_queue` keeps
+the most it can charge: the version's AI budget with the markup, and its full
+memory for its whole timeout, at most `AgentOfferPriceMaxMillicents`. The
+charge never passes it. The customer sees this maximum before it starts a run,
+and the monthly limit counts it for each unfinished run, so the limit holds.
+What the cut leaves out, such as a last model call that ran past the budget,
+the seller pays; the charge then reads `capped`.
+
+**When a run is charged.**
+
+| Run ended | `charge_failed_runs` on | off |
+|---|---|---|
+| Succeeded, or only its delivery failed | `succeeded` | `succeeded` |
+| Failed, timed out or cancelled | `unsuccessful`, or `not_succeeded` when it used nothing | `not_succeeded`, 0 |
+| By a platform fault | `platform_fault`, 0 | `platform_fault`, 0 |
+
+- An included run covers any run that would be charged, also an unsuccessful
+  one.
+- `charge_failed_runs` belongs to usage pricing. A per-run price stays a price
+  per successful run.
+- `api.AgentRunPlatformFault` classifies outcome codes, and a test reads the
+  sources for codes it misses. An unknown code is free. `invalid_result` is
+  Gregale's only when the VM returned no result.
+- meterd charges a usage-priced run once none of its AI reservations is live.
+- A run without a usage record is charged for its model calls only.
+
+**Statements.** Usage-priced runs of one offer revision share a line at price 0
+with their total, and all of them share one invoice item without a unit price.
+
+**What a customer sees.** `max_run_millicents` and `charge_failed_runs`, not
+the markup or the compute price: the markup next to a charge would give away
+the seller's cost. The seller's charge list shows each run's AI cost and
+memory.

@@ -72,9 +72,9 @@ type PlatformTenantStatementLine struct {
 	ConsumerID             string `json:"consumer_id,omitempty"`
 	SurfaceID              string `json:"surface_id,omitempty"`
 	JWTAuthorizationRuleID string `json:"jwt_authorization_rule_id,omitempty"`
-	// AgentID marks a line of hosted agent runs at the price of one offer
-	// revision (ADR-20261222164500): BillableUnits are runs, and it has no
-	// app, subject or rate card.
+	// AgentID marks a line of hosted agent runs under one offer revision
+	// (ADR-20261222164500): BillableUnits are runs, the price is 0 when the
+	// offer charges by usage, and it has no app, subject or rate card.
 	AgentID            string `json:"agent_id,omitempty"`
 	AgentOfferRevision int    `json:"agent_offer_revision,omitempty"`
 	// AIIntegrationID marks a line of AI gateway tokens billed at cost plus

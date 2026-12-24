@@ -13,22 +13,26 @@ import (
 )
 
 // PlatformTenantAgentRuns are a tenant's charged runs of one offer revision
-// that no finalized statement bills (ADR-20261222164500 §4). WindowStart and
+// that no finalized statement bills (ADR-20261222164500 §4). PriceMillicents
+// is 0 for usage-priced runs, whose amounts differ. WindowStart and
 // WindowEnd are the UTC minutes around the runs' finish times.
 type PlatformTenantAgentRuns struct {
 	AgentID         string
 	OfferRevision   int
 	PriceMillicents int64
 	Runs            int64
-	WindowStart     time.Time
-	WindowEnd       time.Time
+	// AmountMillicents is what the runs charge together.
+	AmountMillicents int64
+	WindowStart      time.Time
+	WindowEnd        time.Time
 }
 
 // AgentLine reports a line that bills hosted agent runs.
 func (l PlatformTenantStatementLine) AgentLine() bool { return l.AgentID != "" }
 
 // splitPlatformTenantAgentStatement checks a revision's agent lines, each
-// units × price of one offer revision, and returns the revision without
+// units × price of one offer revision, or the total of its usage-priced runs
+// at price 0, and returns the revision without
 // them for the other rules, and whether it had any.
 func splitPlatformTenantAgentStatement(in PlatformTenantStatementInput) (PlatformTenantStatementInput, bool, error) {
 	rest := in
@@ -64,9 +68,10 @@ func validPlatformTenantAgentLine(in PlatformTenantStatementInput, line Platform
 		line.AppID == "" && line.ConsumerID == "" && line.SurfaceID == "" && line.JWTAuthorizationRuleID == "" && line.AIIntegrationID == "" &&
 		line.RateCardID == "" && line.PlatformTenantRateCardID == "" &&
 		line.Currency == api.BillingCurrency && in.Currency == api.BillingCurrency &&
-		line.PriceMillicentsPerUnit > 0 && line.BillableUnits > 0 &&
-		line.BillableUnits <= maxAPIConsumerUsageStatementInt64/line.PriceMillicentsPerUnit &&
-		line.AmountMillicents == line.BillableUnits*line.PriceMillicentsPerUnit &&
+		line.PriceMillicentsPerUnit >= 0 && line.BillableUnits > 0 && line.AmountMillicents > 0 &&
+		(line.PriceMillicentsPerUnit == 0 ||
+			line.BillableUnits <= maxAPIConsumerUsageStatementInt64/line.PriceMillicentsPerUnit &&
+				line.AmountMillicents == line.BillableUnits*line.PriceMillicentsPerUnit) &&
 		!line.WindowStart.Before(in.PeriodStart) && line.WindowEnd.After(line.WindowStart) && !line.WindowEnd.After(in.PeriodEnd)
 }
 
@@ -81,7 +86,7 @@ func planPlatformTenantAgentRuns(ctx context.Context, tx pgx.Tx, accountID, tena
 	var out []PlatformTenantAgentRuns
 	for _, r := range rows {
 		out = append(out, PlatformTenantAgentRuns{AgentID: issueID(r.AgentID), OfferRevision: int(r.OfferRevision),
-			PriceMillicents: r.PriceMillicents, Runs: r.Runs, WindowStart: r.FirstFinishedAt.Time.UTC().Truncate(time.Minute),
+			PriceMillicents: r.PriceMillicents, Runs: r.Runs, AmountMillicents: r.AmountMillicents, WindowStart: r.FirstFinishedAt.Time.UTC().Truncate(time.Minute),
 			WindowEnd: r.LastFinishedAt.Time.UTC().Truncate(time.Minute).Add(time.Minute)})
 	}
 	return out, nil
@@ -91,13 +96,14 @@ func planPlatformTenantAgentRuns(ctx context.Context, tx pgx.Tx, accountID, tena
 // ErrConflict means the charges changed after the draft was priced.
 func linkStatementAgentRuns(ctx context.Context, tx pgx.Tx, statementID string, in PlatformTenantStatementInput) error {
 	q := sqlc.New()
-	want := map[string]int64{}
+	type billed struct{ runs, amount int64 }
+	want := map[string]billed{}
 	key := func(agentID string, revision int, price int64) string {
 		return fmt.Sprintf("%s/%d/%d", agentID, revision, price)
 	}
 	for _, line := range in.Lines {
 		if line.AgentLine() {
-			want[key(line.AgentID, line.AgentOfferRevision, line.PriceMillicentsPerUnit)] = line.BillableUnits
+			want[key(line.AgentID, line.AgentOfferRevision, line.PriceMillicentsPerUnit)] = billed{line.BillableUnits, line.AmountMillicents}
 		}
 	}
 	if err := q.UnlinkSupersededStatementAgentRuns(ctx, tx, sqlc.UnlinkSupersededStatementAgentRunsParams{
@@ -119,7 +125,7 @@ func linkStatementAgentRuns(ctx context.Context, tx pgx.Tx, statementID string, 
 		return ErrConflict
 	}
 	for _, sum := range sums {
-		if want[key(issueID(sum.AgentID), int(sum.OfferRevision), sum.PriceMillicents)] != sum.Runs {
+		if want[key(issueID(sum.AgentID), int(sum.OfferRevision), sum.PriceMillicents)] != (billed{sum.Runs, sum.AmountMillicents}) {
 			return ErrConflict
 		}
 	}

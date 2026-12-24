@@ -157,6 +157,7 @@ type Handler struct {
 	// Nil uses the process clock; the persisted deadline remains authoritative.
 	hostingVerificationNow func() time.Time
 	dependencyGateNow      func() time.Time
+	agentTests             AgentTestStore
 	// githubSourceRefVerifier is queried immediately before a source-ref branch
 	// deployment switches traffic. Nil fails closed for branch-backed rows.
 	githubSourceRefVerifier GitHubSourceRefVerifier
@@ -356,6 +357,10 @@ type Handler struct {
 	// guard they could concurrently rebuild the same ext4 and race the
 	// StorageBackend publication.
 	runtimeBaseMu sync.Mutex
+	// runtimeReleaseLocks serializes staging of one immutable runtime release
+	// input (ADR-736), apart from runtimeBaseMu: a release is staged under a
+	// private key and shares nothing with the mutable bases.
+	runtimeReleaseLocks runtimeReleaseLocks
 	// upstreamBaseMu serializes upstream base staging with upstream base GC
 	// (ADR-20261205152258), apart from runtimeBaseMu so a customer's base
 	// pull never delays platform runtime-base staging.
@@ -4313,6 +4318,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 
 	phase = "dependency"
 	if stop, gateErr := h.gateProjectDependencyActivation(ctx, dep); stop || gateErr != nil {
+		return gateErr
+	}
+	if stop, gateErr := h.gateAgentTests(ctx, dep); stop || gateErr != nil {
 		return gateErr
 	}
 	phase = "verification"

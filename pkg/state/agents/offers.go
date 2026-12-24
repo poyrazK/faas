@@ -34,6 +34,12 @@ type OfferSpec struct {
 	Version         int
 	PricingModel    string
 	PriceMillicents int64
+	// Usage pricing (§3): the markup on model cost, the seller's price of a
+	// GB-hour of run memory, and whether runs that did not succeed are
+	// charged for what they used.
+	AIMarkupBasisPoints        int64
+	ComputeMillicentsPerGBHour int64
+	ChargeFailedRuns           bool
 	// ModelKey is whose provider key a tenant's run uses: the seller's or
 	// the customer's own.
 	ModelKey string
@@ -52,6 +58,9 @@ type Offer struct {
 	Revision  int
 	CreatedAt time.Time
 	RevisedAt time.Time
+	// MaxRunMillicents is the most a run admitted now can charge; nil when
+	// the agent has no version to run.
+	MaxRunMillicents *int64
 }
 
 // PlanAgent is how many runs of an agent a tenant plan includes.
@@ -80,7 +89,13 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		if err != nil {
 			return err
 		}
-		if version, err = s.version(ctx, tx, accountID, agent.ID, offeredVersion(spec, agent)); err != nil {
+		number := spec.Version
+		if number == 0 {
+			if number, err = s.defaultVersion(ctx, tx, agent, accountID, ""); err != nil {
+				return err
+			}
+		}
+		if version, err = s.version(ctx, tx, accountID, agent.ID, number); err != nil {
 			return err
 		}
 		if version.Harness.Preset == api.AgentPresetClaudeCode {
@@ -115,7 +130,8 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		}
 		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
 			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
-			PriceMillicents: spec.PriceMillicents, ModelKey: spec.ModelKey,
+			PriceMillicents: spec.PriceMillicents, AiMarkupBasisPoints: int32(spec.AIMarkupBasisPoints), //nolint:gosec // G115: at most api.PlatformTenantAIMarkupMaxBasisPoints.
+			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ModelKey: spec.ModelKey,
 			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart}); err != nil {
 			return fmt.Errorf("save agent offer revision: %w", err)
 		}
@@ -125,14 +141,10 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 	if err != nil {
 		return Offer{}, Version{}, err
 	}
-	return offer, version, nil
-}
-
-func offeredVersion(spec OfferSpec, agent Agent) int {
-	if spec.Version != 0 {
-		return spec.Version
+	if err := s.fillMaxRun(ctx, accountID, &offer); err != nil {
+		return Offer{}, Version{}, err
 	}
-	return agent.LatestVersion
+	return offer, version, nil
 }
 
 // offer reads an agent's offer and whether it is active.
@@ -160,7 +172,7 @@ func (s *Store) Offer(ctx context.Context, accountID, agentName string) (Offer, 
 	if err != nil {
 		return Offer{}, err
 	}
-	return offer, nil
+	return offer, s.fillMaxRun(ctx, accountID, &offer)
 }
 
 // Offers lists the account's active offers by agent name.
@@ -173,7 +185,11 @@ func (s *Store) Offers(ctx context.Context, accountID string) ([]Offer, error) {
 	for _, row := range rows {
 		out = append(out, offerFrom(sqlc.GetAgentOfferRow(row)))
 	}
-	return out, nil
+	refs := make([]*Offer, len(out))
+	for i := range out {
+		refs[i] = &out[i]
+	}
+	return out, s.fillMaxRun(ctx, accountID, refs...)
 }
 
 // WithdrawOffer ends an agent's offer. Runs already admitted under it keep
@@ -213,9 +229,9 @@ func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agen
 		}
 	}
 	if version == 0 {
-		version = agent.LatestVersion
+		version, err = s.defaultVersion(ctx, tx, agent, a.AccountID, a.DeploymentID)
 	}
-	return under, version, nil
+	return under, version, err
 }
 
 // checkOffer refuses a tenant's run under an offer that could not be
@@ -322,7 +338,8 @@ func (s *Store) planCurrency(ctx context.Context, db sqlc.DBTX, accountID, planI
 
 func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 	return Offer{OfferSpec: OfferSpec{Title: row.Title, Description: row.Description, Version: int(row.AgentVersion),
-		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, ModelKey: row.ModelKey,
+		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, AIMarkupBasisPoints: int64(row.AiMarkupBasisPoints),
+		ComputeMillicentsPerGBHour: row.ComputeMillicentsPerGbHour, ChargeFailedRuns: row.ChargeFailedRuns, ModelKey: row.ModelKey,
 		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart},
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
 }

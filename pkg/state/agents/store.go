@@ -168,6 +168,12 @@ type VersionSpec struct {
 	// CapabilityPolicy is what a run may do over the capability gateway
 	// (ADR-20261027090016 amendment 1); nil allows only the models.
 	CapabilityPolicy *api.AgentCapabilityPolicy
+	// Triggers are the generated workflows that start the version while its
+	// app has it released (ADR-20261223120000 §4). Only a deploy sets them.
+	Triggers []api.AgentTrigger
+	// Tests run before a deployment that pins the version is released
+	// (ADR-20261223120000 §5). Only a deploy sets them.
+	Tests []api.AgentTest `json:",omitempty"`
 	// RecordContent keeps what the version's runs read and wrote, redacted
 	// (ADR-20261222121500 amendment 1).
 	RecordContent bool
@@ -184,6 +190,9 @@ type Agent struct {
 	LatestVersion int
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// AppID is the app whose gregale.yaml manages the agent
+	// (ADR-20261223120000 §3); empty for one made through the API.
+	AppID string
 }
 
 // Version is one immutable agent version.
@@ -254,13 +263,18 @@ func PlanLimits(plan api.Plan) AdmitLimits {
 type Admission struct {
 	AccountID string
 	Agent     string // the agent's name
-	Version   int    // 0: the latest
-	TenantID  string // empty: the seller's own run
-	Trigger   string
-	DedupeKey string
-	Prompt    *string
-	Inputs    json.RawMessage
-	Checkout  *Checkout
+	Version   int    // 0: the released version of a managed agent, else the latest
+	// DeploymentID is the deployment a workflow run belongs to: without a
+	// Version, a managed agent runs the version that deployment pins.
+	DeploymentID string
+	TenantID     string // empty: the seller's own run
+	Trigger      string
+	DedupeKey    string
+	Prompt       *string
+	Inputs       json.RawMessage
+	Checkout     *Checkout
+	// Source is a dev run's working files; only AdmitDevRun takes one.
+	Source *RunSource
 	// Context is the agent context whose drives the run's VM gets.
 	Context *RunContext
 	GitHub  *GitHubTarget
@@ -377,7 +391,7 @@ func (s *Store) CreateAgent(ctx context.Context, accountID, name, description st
 			return fmt.Errorf("insert agent: %w", err)
 		}
 		agent = agentFrom(sqlc.GetActiveAgentRow(row))
-		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec)
+		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec, "")
 		return err
 	})
 	return agent, version, err
@@ -392,16 +406,23 @@ func (s *Store) AddVersion(ctx context.Context, accountID, name string, spec Ver
 		if agent, err = s.activeAgent(ctx, tx, accountID, name); err != nil {
 			return err
 		}
+		if managed, err := s.managingApp(ctx, tx, accountID, agent); err != nil {
+			return err
+		} else if managed != "" {
+			return &ManagedError{Agent: name, App: managed}
+		}
 		if agent.LatestVersion >= maxVersions {
 			return &LimitError{Limit: "AgentVersionsPerAgent", Max: maxVersions, Observed: agent.LatestVersion}
 		}
-		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec)
+		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec, "")
 		return err
 	})
 	return agent, version, err
 }
 
-func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec) (Agent, Version, error) {
+// addVersion inserts the agent's next version; digest is empty for one made
+// through the API.
+func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec, digest string) (Agent, Version, error) {
 	next, err := s.q.BumpAgentVersion(ctx, tx, sqlc.BumpAgentVersionParams{AgentID: agent.ID, AccountID: accountID})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("bump agent version: %w", err)
@@ -438,6 +459,18 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode capability policy: %w", err)
 		}
 	}
+	triggers := []byte("[]")
+	if len(spec.Triggers) > 0 {
+		if triggers, err = json.Marshal(spec.Triggers); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode triggers: %w", err)
+		}
+	}
+	tests := []byte("[]")
+	if len(spec.Tests) > 0 {
+		if tests, err = json.Marshal(spec.Tests); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -449,6 +482,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -589,6 +623,9 @@ func (s *Store) DeleteAgent(ctx context.Context, accountID, name string) error {
 		if err != nil {
 			return err
 		}
+		if err := s.deletable(ctx, tx, accountID, agent); err != nil {
+			return err
+		}
 		live, err := s.q.CountLiveAgentRuns(ctx, tx, sqlc.CountLiveAgentRunsParams{AgentID: agent.ID, AccountID: accountID})
 		if err != nil {
 			return fmt.Errorf("count live runs: %w", err)
@@ -650,53 +687,58 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			return err
 		}
 		if a.Customer != nil {
-			if err := s.checkCustomerStart(ctx, tx, a, offer); err != nil {
+			if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
 				return err
 			}
 		}
-		version, err := s.version(ctx, tx, a.AccountID, agent.ID, number)
-		if err != nil {
-			return err
-		}
-		if err := s.checkAdmission(ctx, tx, a, version); err != nil {
-			return err
-		}
-		if offer.Revision != 0 {
-			if err := s.checkOffer(ctx, tx, a, offer, version); err != nil {
-				return err
-			}
-		}
-		// A follow-up run gets the checkout with the workspace and fetches
-		// nothing, so it needs no installation.
-		if a.Checkout != nil && a.ContinueFrom == "" {
-			resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
-			if err != nil {
-				return err
-			}
-			a.Checkout = &resolved
-		}
-		if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
-			return err
-		}
-		if id, err = s.insertRun(ctx, tx, a, agent.ID, version, offer.Revision); err != nil {
-			return err
-		}
-		if err := s.linkIssue(ctx, tx, a, id); err != nil {
-			return err
-		}
-		if err := s.linkContext(ctx, tx, a, id); err != nil {
-			return err
-		}
-		if err := s.linkContinuation(ctx, tx, a, id); err != nil {
-			return err
-		}
-		return s.linkCallback(ctx, tx, a, id)
+		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, offer)
+		return err
 	})
 	if err != nil {
 		return Run{}, false, err
 	}
 	run, err = s.Run(ctx, a.AccountID, id)
 	return run, existing, err
+}
+
+// admitVersion checks the run's limits and targets against the version and
+// inserts the run with its links. The run is charged under offer; an offer
+// of revision 0 charges nothing.
+func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int, offer Offer) (string, error) {
+	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkAdmission(ctx, tx, a, version); err != nil {
+		return "", err
+	}
+	if offer.Revision != 0 {
+		if err := s.checkOffer(ctx, tx, a, offer, version); err != nil {
+			return "", err
+		}
+	}
+	// A follow-up run gets the checkout with the workspace and fetches
+	// nothing, so it needs no installation.
+	if a.Checkout != nil && a.ContinueFrom == "" {
+		resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
+		if err != nil {
+			return "", err
+		}
+		a.Checkout = &resolved
+	}
+	if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
+		return "", err
+	}
+	id, err := s.insertRun(ctx, tx, a, agentID, version, offer)
+	if err != nil {
+		return "", err
+	}
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkContinuation, s.linkCallback} {
+		if err := link(ctx, tx, a, id); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
 // linkContext records the context a run names in the admitting
@@ -789,7 +831,7 @@ func (s *Store) resolveInstallation(ctx context.Context, tx pgx.Tx, accountID st
 	return installation, nil
 }
 
-func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offerRevision int) (string, error) {
+func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer) (string, error) {
 	inputs := a.Inputs
 	if len(inputs) == 0 {
 		inputs = json.RawMessage(`{}`)
@@ -802,11 +844,14 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
-		OfferRevision: optInt(offerRevision), CustomerStarted: a.Customer != nil,
+		OfferRevision: optInt(offer.Revision), CustomerStarted: a.Customer != nil,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
 		params.CheckoutInstallationID = optInt8(c.InstallationID)
+	}
+	if src := a.Source; src != nil {
+		params.SourceSha256, params.SourceBytes = optText(src.SHA256), optInt8(src.Bytes)
 	}
 	if g := a.GitHub; g != nil {
 		params.GithubRepository, params.GithubNumber = optText(g.Repository), optInt8(g.Number)
@@ -815,13 +860,17 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if w := a.Workflow; w != nil {
 		params.WorkflowRunID, params.WorkflowStep, params.WorkflowEvent = optText(w.RunID), optText(w.Step), optText(w.Event)
 	}
+	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
+	if err != nil {
+		return "", err
+	}
 	id, err := s.q.InsertAgentRun(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
 	}
-	if offerRevision != 0 {
+	if offer.Revision != 0 {
 		// meterd charges the run once it finishes (ADR-20261222164500 §3).
-		if err := s.q.QueueAgentRunCharge(ctx, tx, id); err != nil {
+		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun}); err != nil {
 			return "", fmt.Errorf("queue agent run charge: %w", err)
 		}
 	}
@@ -985,7 +1034,7 @@ func (s *Store) locked(ctx context.Context, accountID string, fn func(pgx.Tx) er
 
 func agentFrom(row sqlc.GetActiveAgentRow) Agent {
 	return Agent{ID: row.ID, Name: row.Name, Description: row.Description, LatestVersion: int(row.LatestVersion),
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}
+		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, AppID: row.AppID}
 }
 
 func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
