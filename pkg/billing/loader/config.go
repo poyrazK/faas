@@ -316,6 +316,18 @@ func ApplyBillingEnvOverlay(cfg *RootBillingConfig, env func(string) string) *Ro
 	if v := env("FAAS_POLAR_SANDBOX_STORAGE_METER_ID"); v != "" {
 		cfg.Polar.SandboxStorageMeterID = v
 	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_BILLING_MODE"); v != "" {
+		cfg.Polar.GPUEndpointBillingMode = v
+	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_BILLING_FROM"); v != "" {
+		cfg.Polar.GPUEndpointBillingFrom = v
+	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_USAGE_EVENT_NAME"); v != "" {
+		cfg.Polar.GPUEndpointUsageEventName = v
+	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_METER_ID"); v != "" {
+		cfg.Polar.GPUEndpointMeterID = v
+	}
 	if v := env("FAAS_POLAR_SUCCESS_URL"); v != "" {
 		cfg.Polar.SuccessURL = v
 	}

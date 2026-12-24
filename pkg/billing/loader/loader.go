@@ -53,6 +53,9 @@
 //	FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE  off | shadow | live; default off (ADR-20261122132055 §8)
 //	FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM  UTC-month activation boundary for shadow/live
 //	FAAS_POLAR_SANDBOX_STORAGE_METER_ID      separate charge_millicents meter for shadow/live
+//	FAAS_POLAR_GPU_ENDPOINT_BILLING_MODE  off | live; default off (ADR-20261224103256)
+//	FAAS_POLAR_GPU_ENDPOINT_BILLING_FROM  first UTC month that is charged
+//	FAAS_POLAR_GPU_ENDPOINT_METER_ID      separate charge_millicents meter for live
 //	FAAS_POLAR_BASE_URL    optional; private API proxy / contract-test endpoint
 //
 // TOML config precedence: env > TOML > Defaults. The daemon's
@@ -253,6 +256,18 @@ func resolvedPolarConfig(cfg *RootBillingConfig, env func(string) string) polar.
 	if v := env("FAAS_POLAR_SANDBOX_STORAGE_METER_ID"); v != "" {
 		out.SandboxStorageMeterID = v
 	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_BILLING_MODE"); v != "" {
+		out.GPUEndpointBillingMode = v
+	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_BILLING_FROM"); v != "" {
+		out.GPUEndpointBillingFrom = v
+	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_USAGE_EVENT_NAME"); v != "" {
+		out.GPUEndpointUsageEventName = v
+	}
+	if v := env("FAAS_POLAR_GPU_ENDPOINT_METER_ID"); v != "" {
+		out.GPUEndpointMeterID = v
+	}
 	if v := env("FAAS_POLAR_SUCCESS_URL"); v != "" {
 		out.SuccessURL = v
 	}
@@ -441,6 +456,8 @@ func Providers() []ProviderMeta {
 				"FAAS_POLAR_MANAGED_POSTGRES_BILLING_MODE", "FAAS_POLAR_MANAGED_POSTGRES_BILLING_FROM",
 				"FAAS_POLAR_MANAGED_POSTGRES_HISTORY_BILLING_FROM",
 				"FAAS_POLAR_MANAGED_POSTGRES_USAGE_EVENT_NAME", "FAAS_POLAR_MANAGED_POSTGRES_METER_ID",
+				"FAAS_POLAR_GPU_ENDPOINT_BILLING_MODE", "FAAS_POLAR_GPU_ENDPOINT_BILLING_FROM",
+				"FAAS_POLAR_GPU_ENDPOINT_USAGE_EVENT_NAME", "FAAS_POLAR_GPU_ENDPOINT_METER_ID",
 			},
 			BuildAPID: func(cfg *RootBillingConfig, env func(string) string, log *slog.Logger) (any, error) {
 				pc, err := productionSafePolarConfig(cfg, env)

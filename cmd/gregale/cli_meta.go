@@ -150,10 +150,17 @@ func advancedCliCommands() []cliCommand {
 	return commands
 }
 
-// Internal hosting requires opt-in for discovery as well as execution.
+// Internal hosting and GPU endpoints require opt-in for discovery as well as
+// execution.
 // Keep the full manifest available for contract checks and operator builds.
 func cliCommandAvailable(name string) bool {
-	return name != "sites" || hostingCLIEnabled()
+	switch name {
+	case "sites":
+		return hostingCLIEnabled()
+	case "gpu":
+		return gpuCLIEnabled()
+	}
+	return true
 }
 
 // hasSlugFirst reports whether the first positional is an app or slug
@@ -11009,6 +11016,21 @@ var cliCommands = []cliCommand{
 			// ignores persist_exclude). Accepted so a single flag set
 			// is reusable across the scan + apply pair.
 			{Name: "persist-exclude", Short: "save --exclude slugs for future project deploys"},
+		},
+	},
+	{
+		Name: "gpu", DocSlug: "gpu-endpoints", Short: "Serve containers on GPUs",
+		Subcommands: []cliSub{
+			{Name: "list", Short: "List GPU endpoints with this month's spend"},
+			{Name: "create", Short: "Create a GPU endpoint", Positionals: []string{"<name>"}, Flags: gpuCreateFlags, Examples: []string{"gregale gpu create chat --image registry.example/chat@sha256:DIGEST --gpu gpu-24gb --region us-east --cap 50"}},
+			{Name: "get", Short: "Show an endpoint's state, price and spend", Positionals: []string{"<name>"}},
+			{Name: "update", Short: "Change the flags given and keep the rest", Positionals: []string{"<name>"}, Flags: gpuUpdateFlags, Examples: []string{"gregale gpu update chat --cap 100"}},
+			{Name: "delete", Short: "Stop and delete an endpoint", Positionals: []string{"<name>"}, Flags: []cliFlag{{Name: "yes", Short: "do not ask for confirmation"}}},
+			{Name: "token", Short: "Manage the tokens that call an endpoint", Subcommands: []cliSub{
+				{Name: "list", Short: "List token names", Positionals: []string{"<endpoint>"}},
+				{Name: "create", Short: "Create a token and print it once", Positionals: []string{"<endpoint>", "<token-name>"}},
+				{Name: "revoke", Short: "Revoke a token", Positionals: []string{"<endpoint>", "<token-name>"}},
+			}},
 		},
 	},
 	{

@@ -428,7 +428,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 			_ = s.listener.Close()
 		}
 	}
-	public, err := publicServer(cfg, handler, backend, log)
+	gpuProxy, err := startGPUEndpoints(ctx, os.Getenv, pool, ops.Registry(), log)
+	if err != nil {
+		closeListeners()
+		return err
+	}
+	public, err := publicServer(cfg, handler, backend, gpuProxy, log)
 	if err != nil {
 		closeListeners()
 		return err
@@ -485,7 +490,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 
 // publicServer binds the public listener for access-token callers when one
 // is configured (ADR-1431). It carries no control or metrics endpoints.
-func publicServer(cfg *Config, handler *outbound.Handler, tokens outbound.AIAccessTokenStore, log *slog.Logger) (*drainServer, error) {
+func publicServer(cfg *Config, handler *outbound.Handler, tokens outbound.AIAccessTokenStore, gpu http.Handler, log *slog.Logger) (*drainServer, error) {
 	if cfg.PublicListenAddr == "" {
 		return nil, nil
 	}
@@ -496,7 +501,7 @@ func publicServer(cfg *Config, handler *outbound.Handler, tokens outbound.AIAcce
 	public := &outbound.PublicHandler{Handler: handler, Tokens: tokens}
 	server := &http.Server{
 		Addr:              cfg.PublicListenAddr,
-		Handler:           trace.HTTPHandler("outboundd-public", public),
+		Handler:           trace.HTTPHandler("outboundd-public", withGPUEndpoints(gpu, public)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,

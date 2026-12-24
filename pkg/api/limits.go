@@ -6787,7 +6787,9 @@ type Limits struct {
 	// account or organization) keeps; SecretGroupKeyCountMax the keys of one
 	// group, each value using SecretValueMaxBytes; SecretGroupLinkCountMax the
 	// targets one group is linked into (ADR-20261130214124).
-	SecretGroupCountMax     int // (Free 2, Hobby 10, Pro 50, Scale 200)
+	SecretGroupCountMax int // (Free 2, Hobby 10, Pro 50, Scale 200)
+	// GPUEndpointsMax bounds an account's GPU endpoints (ADR-20261224103256).
+	GPUEndpointsMax         int // (Free 0, Hobby 0, Pro 3, Scale 10)
 	SecretGroupKeyCountMax  int // = ProjectSecretCountMax (Free 8, Hobby 25, Pro 50, Scale 100)
 	SecretGroupLinkCountMax int // 100 on every plan
 	// SecretSyncCountMax bounds the ongoing provider syncs (Doppler,
@@ -9268,6 +9270,7 @@ var planLimits = map[Plan]Limits{
 		SecretCountMax:                 50,
 		ProjectSecretCountMax:          50,
 		SecretGroupCountMax:            50,
+		GPUEndpointsMax:                3,
 		SecretGroupKeyCountMax:         50,
 		SecretGroupLinkCountMax:        100,
 		SecretSyncCountMax:             10,
@@ -9702,6 +9705,7 @@ var planLimits = map[Plan]Limits{
 		SecretCountMax:                 100,
 		ProjectSecretCountMax:          100,
 		SecretGroupCountMax:            200,
+		GPUEndpointsMax:                10,
 		SecretGroupKeyCountMax:         100,
 		SecretGroupLinkCountMax:        100,
 		SecretSyncCountMax:             50,

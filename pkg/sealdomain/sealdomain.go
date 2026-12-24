@@ -173,6 +173,8 @@ var registry = []Spec{
 		cols("tenant_connections", "tokens_sealed"),
 		cols("tenant_connection_attempts", "exchange_sealed"),
 		cols("tenant_connection_revocations", "tokens_sealed"),
+		// ADR-20261224103256: a GPU endpoint's environment and registry login.
+		cols("gpu_endpoints", "secrets_sealed"),
 	)},
 	// ADR-20261110210000 slice 3j: the control plane's secretd pulls from
 	// apps' private registries with it.

@@ -125,6 +125,36 @@
     ]
   },
   {
+    "table": "gpu_endpoint_months",
+    "columns": [
+      "cap_millicents",
+      "endpoint_id",
+      "month"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "gpu_endpoint_tokens",
+    "columns": [
+      "created_at",
+      "endpoint_id",
+      "id",
+      "name",
+      "token_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "gpu_endpoint_charges",
+    "columns": [
+      "account_id",
+      "delivered_millicents",
+      "month",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "gpu_endpoint_usage",
     "columns": [
       "customer_cost_millicents",
@@ -162,15 +192,19 @@
       "next_attempt_at",
       "observed_generation",
       "port",
+      "provider_rate_millicents",
       "provider_resource_id",
       "provision_started_at",
       "region",
       "request_timeout_seconds",
+      "secret_names",
+      "secrets_sealed",
       "state",
       "suspended",
       "suspended_at",
       "updated_at",
-      "usage_through"
+      "usage_through",
+      "verified_at"
     ],
     "kind": "operational"
   },

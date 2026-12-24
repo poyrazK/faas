@@ -9932,6 +9932,9 @@ type GpuEndpoint struct {
 	IdleTimeoutSeconds        int32
 	RequestTimeoutSeconds     int32
 	MonthlySpendCapMillicents int64
+	SecretsSealed             []byte
+	SecretNames               []string
+	ProviderRateMillicents    int64
 	BackendID                 string
 	BackendFingerprint        string
 	ProviderResourceID        string
@@ -9946,11 +9949,36 @@ type GpuEndpoint struct {
 	LeaseToken                pgtype.UUID
 	LeaseUntil                pgtype.Timestamptz
 	ProvisionStartedAt        pgtype.Timestamptz
+	VerifiedAt                pgtype.Timestamptz
 	ComputeStoppedAt          pgtype.Timestamptz
 	UsageThrough              pgtype.Timestamptz
 	CreatedAt                 pgtype.Timestamptz
 	UpdatedAt                 pgtype.Timestamptz
 	DeletedAt                 pgtype.Timestamptz
+}
+
+// ADR-20261224103256: GPU endpoint charges delivered to the billing provider.
+type GpuEndpointCharge struct {
+	AccountID           pgtype.UUID
+	Month               pgtype.Timestamptz
+	DeliveredMillicents int64
+	UpdatedAt           pgtype.Timestamptz
+}
+
+// ADR-20261224103256: the most an endpoint may be billed per UTC month.
+type GpuEndpointMonth struct {
+	EndpointID    pgtype.UUID
+	Month         pgtype.Timestamptz
+	CapMillicents int64
+}
+
+// ADR-20261224103256: bearer tokens that call one GPU endpoint; deleting the row revokes it.
+type GpuEndpointToken struct {
+	ID         pgtype.UUID
+	EndpointID pgtype.UUID
+	Name       string
+	TokenHash  []byte
+	CreatedAt  pgtype.Timestamptz
 }
 
 // ADR-20261224103256: provider-reported GPU time and its cost per endpoint and UTC hour.

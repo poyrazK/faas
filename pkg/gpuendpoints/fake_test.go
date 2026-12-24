@@ -2,6 +2,7 @@ package gpuendpoints
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"sync"
@@ -63,7 +64,10 @@ func (f *fakeProvider) Apply(_ context.Context, request ApplyRequest) (Observati
 		return Observation{}, f.applyErr
 	}
 	resource := f.resources[request.EndpointID]
-	if resource == nil {
+	if request.ResourceID != "" && (resource == nil || resource.gone) {
+		return Observation{}, ErrGone
+	}
+	if resource == nil || resource.gone {
 		resource = &fakeResource{id: "res-" + request.EndpointID}
 		f.resources[request.EndpointID] = resource
 	}
@@ -207,15 +211,14 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY)`); err != nil {
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'active', deletion_requested_at timestamptz)`); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := migrations.FS.ReadFile(gpuMigration)
 	if err != nil {
 		t.Fatal(err)
 	}
-	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-	if _, err := pool.Exec(ctx, up); err != nil {
+	if err := pgtest.ExecMigration(ctx, t, pool, string(raw), true); err != nil {
 		t.Fatalf("apply migration: %v", err)
 	}
 	f := &fixture{t: t, pool: pool, account: uuid.NewString(), clock: &testClock{at: time.Date(2027, 1, 10, 9, 20, 0, 0, time.UTC)}}
@@ -227,8 +230,8 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.setPolicy(func(p *Policy) { p.Enabled, p.MaxEndpointsPerAccount = true, 3 })
-	f.service, err = NewService(registry, NewStore(pool), Options{Now: f.clock.now, Policy: func() Policy {
+	f.setPolicy(func(p *Policy) { p.Enabled = true })
+	f.service, err = NewService(registry, NewStore(pool), Options{Now: f.clock.now, MaxEndpoints: func(context.Context, string) (int, error) { return 3, nil }, Seal: testSeal, Open: testOpen, Policy: func() Policy {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return f.policy
@@ -245,7 +248,7 @@ func (f *fixture) factory(BackendConfig, func(string) string) (Provider, error) 
 
 func (f *fixture) create(name string, spec Spec) Endpoint {
 	f.t.Helper()
-	endpoint, err := f.service.Create(context.Background(), f.account, name, spec)
+	endpoint, err := f.service.Create(context.Background(), f.account, name, spec, Secrets{})
 	if err != nil {
 		f.t.Fatalf("create %s: %v", name, err)
 	}
@@ -295,10 +298,22 @@ func (f *fixture) spent(endpoint Endpoint) int64 {
 	return spent
 }
 
+// testSeal keeps the namespace beside the encoded plaintext: enough to show
+// that nothing is stored or accepted unsealed.
+func testSeal(_ context.Context, namespace string, plaintext []byte) ([]byte, error) {
+	return []byte(namespace + "|" + base64.StdEncoding.EncodeToString(plaintext)), nil
+}
+
+func testOpen(_ context.Context, sealed []byte) (string, []byte, error) {
+	namespace, encoded, _ := strings.Cut(string(sealed), "|")
+	plaintext, err := base64.StdEncoding.DecodeString(encoded)
+	return namespace, plaintext, err
+}
+
 func noEnv(string) string { return "" }
 
 func goodCapabilities() Capabilities {
-	return Capabilities{GPUClasses: []GPUClass{GPU24GB, GPU80GB}, MaxWorkers: 10, HTTPIngress: true, UsageAfterDelete: true, MaxRequestTimeoutSeconds: 600}
+	return Capabilities{GPUClasses: []GPUClass{GPU24GB, GPU80GB}, MaxWorkers: 10, HTTPIngress: true, UsageAfterDelete: true, PrivateImages: true, MaxRequestTimeoutSeconds: 600}
 }
 
 func testConfig() Config {

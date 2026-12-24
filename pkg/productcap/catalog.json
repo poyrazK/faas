@@ -3104,6 +3104,25 @@
       ]
     },
     {
+      "id": "gpu-endpoints",
+      "name": "GPU endpoints",
+      "category": "runtime",
+      "description": "Serve a container on rented GPUs behind an HTTPS endpoint that scales to zero, with a hard monthly spend cap.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224103256-provider-neutral-gpu-endpoints",
+      "acceptance_test": "pkg/gpuendpoints/service_test.go::TestEndpointLifecycle",
+      "routes": [
+        "/v1/gpu-endpoints"
+      ],
+      "cli": [
+        "gpu"
+      ],
+      "consumers": [
+        "outboundd"
+      ]
+    },
+    {
       "id": "gregale-commit",
       "name": "Gregale Commit",
       "category": "async",

@@ -1,8 +1,8 @@
 # ADR-20261224103256: Provider-neutral GPU endpoints
 
 Date: 2026-12-24
-Status: Accepted as a foundation (owner decisions 2026-12-24). Nothing starts
-it: there is no API, no daemon wiring and no provider adapter yet.
+Status: Accepted (owner decisions 2026-12-24). Built and off: this build has no
+provider adapter, so no backend file loads and no endpoint can be created.
 
 ## Context
 
@@ -89,33 +89,77 @@ A cap must exceed what the endpoint could cost during that allowed delay.
 Otherwise it would be suspended without doing anything wrong.
 
 The cap is as exact as the provider's stop. Cost that arrives after it is
-Gregale's; the billing slice must never charge above the cap.
+Gregale's: a month is billed at no more than the highest cap the endpoint had in
+that month.
 
-### 5. Operator settings
+If the operator withdraws a price, a running endpoint keeps the last price it
+had, so it stays metered and capped.
 
-Backends and their secret variable names are configuration. The switch, the
-per-account limit and provider prices are read through `Policy` on every call, so
-they can come from runtime configuration. The markup is
-`api.GPUEndpointMarkupPercent`.
+### 5. Who does what
+
+`apid` records intent and seals values. `outboundd` runs the passes, talks to
+providers and carries requests. `outboundd` already is the daemon that holds
+customer credentials for outside services.
+
+A ready endpoint is applied again every 10 minutes. This repairs a resource that
+somebody changed at the provider, and creates it again if it is gone.
+
+### 6. Environment values and private images
+
+`apid` seals the environment and the registry login to the outbound seal domain
+(ADR-20261029202403). It cannot open them again. Only `outboundd` can, when it
+applies the endpoint. The API returns names, never values. Sealed data carries
+its account, so a row copied to another account does not open.
+
+### 7. Request path
+
+Callers use `/gpu/{endpoint id}/...` on `outboundd`'s public listener with a
+token made for that endpoint. Gregale stores a keyed hash of the token. The proxy
+removes the caller's token, adds the provider's credential, streams both ways and
+applies the endpoint's request timeout. A cold start counts towards it.
+
+Requests in flight are limited to 100 per worker. A stopped, starting or
+overloaded endpoint answers with a problem document and `Retry-After`. Customer
+apps, their gateway and their wake path are not involved.
+
+### 8. Accounts and billing
+
+`api.PlanLimits.GPUEndpointsMax` is the number of endpoints per account: none on
+Free and Hobby, 3 on Pro and 10 on Scale.
+
+A suspended account's endpoints are suspended. An account that is being deleted
+has them deleted after 29 days, before the account itself goes on day 30. The
+database refuses to remove an endpoint whose provider resource is not confirmed
+gone, so an account cannot disappear while its GPUs still run.
+
+`apid` sends owed charges hourly. It sends the difference between the capped
+month and what was already delivered. The charge ID names where the difference
+starts, so a retry after a lost answer is a duplicate. A month closes after 7
+days. `FAAS_POLAR_GPU_ENDPOINT_BILLING_MODE` is `off` by default and needs its
+own Polar meter.
+
+### 9. Operator settings
+
+Backends and the names of their secret variables are in the file
+`FAAS_GPU_ENDPOINTS_CONFIG` names. The switch and the provider prices are the
+runtime setting `gpu_endpoints_policy`. The markup is
+`api.GPUEndpointMarkupPercent`. The routes are also behind the platform flag of
+the capability `gpu-endpoints`. `gregale gpu` is hidden unless
+`FAAS_GPU_ENDPOINTS_PREVIEW=1` is set in the shell.
+
+An adapter must pass `pkg/gpuendpoints/providertest` before it is added to
+`gpuendpoints.Drivers`. The kit runs against a real account and spends money.
 
 ## Not decided or built
 
-Before any customer can use this:
-
 1. **Provider.** Choose one, get written permission to resell its capacity, and
    check its real prices, isolation between tenants, regions and cold starts.
-   Then write and qualify the adapter.
-2. **Environment values and private images.** The specification has neither yet.
-   Both need sealed delivery to the provider.
-3. **Request path.** The gateway must authenticate the caller, proxy and stream
-   to `Target`, and apply the request timeout.
-4. **Billing.** Invoice lines, plan limits for Pro and Scale, and never charging
-   above the cap.
-5. **Account deletion and suspension.** Both must delete or stop endpoints first.
-   Until then the foreign key blocks deleting an account that has one.
-6. **Operations.** Wiring in apid, metrics, alerts for `usage_stale` and stuck
-   deletes, audit events and a provider-loss runbook.
-7. **Terms.** Sub-processor and data-location terms, since customer requests
+   Then write the adapter and run the kit.
+2. **Logs.** Customers cannot read container output. `Provider` has no call for
+   it, because its shape depends on the first provider.
+3. **Operations.** Alerts on `outboundd_gpu_endpoints` and
+   `outboundd_gpu_endpoints_unstopped`, and a provider-loss runbook.
+4. **Terms.** Sub-processor and data-location terms, since customer requests
    leave Gregale's hosts.
 
 ## Alternatives considered

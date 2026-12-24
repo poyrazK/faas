@@ -588,6 +588,8 @@ func run(args []string) (status int) {
 		return cmdDataAPI(args[1:])
 	case "secret-group":
 		return cmdSecretGroup(args[1:])
+	case "gpu":
+		return cmdGPU(args[1:])
 	case "auth":
 		if !applicationAuthForAccount() {
 			return unknownCommand(args[0])

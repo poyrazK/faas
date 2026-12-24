@@ -32,6 +32,12 @@ const (
 	// the provider. A delete that finds nothing earlier is not final.
 	createSettle    = 15 * time.Minute
 	maxUsageWindows = 48
+	// verifyInterval is how often a ready endpoint is applied again, which
+	// notices a resource that vanished or drifted at the provider.
+	verifyInterval = 10 * time.Minute
+	// leavingGrace keeps a leaving account's endpoints, stopped, until a day
+	// before the account itself is erased, so restoring it restores them.
+	leavingGrace = 29 * 24 * time.Hour
 )
 
 // exposure is the most an endpoint can cost, at the customer's rate, before
@@ -53,7 +59,7 @@ func checkCap(spec Spec, providerRate int64) error {
 // Sweep runs one pass over every due endpoint and returns how many it
 // handled. One failing endpoint does not stop the others.
 func (s *Service) Sweep(ctx context.Context) (int, error) {
-	ids, err := s.store.due(ctx, s.policy().Enabled, sweepBatch, s.now())
+	ids, err := s.store.due(ctx, sweepBatch, s.now())
 	if err != nil {
 		return 0, err
 	}
@@ -105,6 +111,7 @@ type pass struct {
 	lease    lease
 	endpoint Endpoint
 	provider Provider
+	account  standing
 }
 
 func (s *Service) reconcile(ctx context.Context, id uuid.UUID) error {
@@ -136,6 +143,16 @@ func (p *pass) run(ctx context.Context) (result passResult, finished bool, err e
 	if p.endpoint.State == StateDeleting {
 		return p.delete(ctx)
 	}
+	if p.account, err = p.store.accountStanding(ctx, p.endpoint.AccountID); err != nil {
+		return p.failed("store_unavailable"), false, err
+	}
+	if !p.account.leavingAt.IsZero() && p.now().Sub(p.account.leavingAt) >= leavingGrace {
+		if _, err := p.store.RequestDelete(ctx, p.endpoint.AccountID, p.endpoint.ID, p.now()); err != nil {
+			return p.failed("store_unavailable"), false, err
+		}
+		p.endpoint.State = StateDeleting
+		return p.delete(ctx)
+	}
 	usageErr := p.meter(ctx)
 	if errors.Is(usageErr, ErrLeaseLost) {
 		return passResult{}, true, usageErr
@@ -150,7 +167,7 @@ func (p *pass) run(ctx context.Context) (result passResult, finished bool, err e
 // meter records provider usage and decides whether the endpoint may run. It
 // comes before apply, so no pass starts workers on spend it has not checked.
 func (p *pass) meter(ctx context.Context) error {
-	if p.endpoint.ProviderResourceID == "" {
+	if p.endpoint.ProvisionStartedAt.IsZero() {
 		return nil
 	}
 	now := p.now()
@@ -162,8 +179,7 @@ func (p *pass) meter(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(usageErr, err)
 	}
-	rate := CustomerRate(p.policy().rate(p.endpoint.BackendID, p.endpoint.Spec.GPUClass))
-	reason := suspension(p.endpoint, spent, rate, now)
+	reason := suspension(p.endpoint, p.account, spent, CustomerRate(p.endpoint.ProviderRate), now)
 	if reason == p.endpoint.Suspended {
 		return usageErr
 	}
@@ -175,7 +191,15 @@ func (p *pass) meter(ctx context.Context) error {
 	return usageErr
 }
 
-func suspension(endpoint Endpoint, spent, customerRate int64, now time.Time) SuspendReason {
+// mayRun reports whether the account may use compute at all.
+func (a standing) mayRun() bool {
+	return a.leavingAt.IsZero() && (a.status == "active" || a.status == "past_due")
+}
+
+func suspension(endpoint Endpoint, account standing, spent, customerRate int64, now time.Time) SuspendReason {
+	if !account.mayRun() {
+		return SuspendedAccount
+	}
 	// A cap stays reached for its month. Otherwise the shrinking exposure of
 	// a stopped endpoint would start it again. Raising the cap clears it.
 	if endpoint.Suspended == SuspendedSpendCap && monthStart(endpoint.SuspendedAt).Equal(monthStart(now)) {
@@ -194,9 +218,14 @@ func suspension(endpoint Endpoint, spent, customerRate int64, now time.Time) Sus
 // collect records usage hour by hour up to end. It stops at the first hour the
 // provider has not finished.
 func (p *pass) collect(ctx context.Context, end time.Time) error {
-	rate := p.policy().rate(p.endpoint.BackendID, p.endpoint.Spec.GPUClass)
-	if rate <= 0 {
-		return fmt.Errorf("%w: no price for %s on backend %s", ErrUnavailable, p.endpoint.Spec.GPUClass, p.endpoint.BackendID)
+	// A withdrawn price closes the class to new endpoints. Existing ones keep
+	// the last price, or their usage could not be billed or their delete end.
+	rate := p.endpoint.ProviderRate
+	if current := p.policy().rate(p.endpoint.BackendID, p.endpoint.Spec.GPUClass); current > 0 && current != rate {
+		if err := p.store.setProviderRate(ctx, p.lease, current, p.now()); err != nil {
+			return err
+		}
+		rate, p.endpoint.ProviderRate = current, current
 	}
 	hour := p.endpoint.UsageThrough.Truncate(time.Hour)
 	for window := 0; window < maxUsageWindows && hour.Before(end); window++ {
@@ -213,7 +242,7 @@ func (p *pass) collect(ctx context.Context, end time.Time) error {
 			through = windowEnd
 		}
 		record := UsageRecord{EndpointID: p.endpoint.ID, Hour: hour, GPUMilliseconds: usage.GPUMilliseconds, ProviderRate: rate, CustomerRate: CustomerRate(rate)}
-		if err := p.store.recordUsage(ctx, p.lease, record, through, p.now()); err != nil {
+		if err := p.store.recordUsage(ctx, p.lease, record, p.endpoint.Spec.MonthlySpendCapMillicents, through, p.now()); err != nil {
 			return err
 		}
 		if through.After(p.endpoint.UsageThrough) {
@@ -245,24 +274,39 @@ func (p *pass) apply(ctx context.Context) (passResult, error) {
 	endpoint := p.endpoint
 	switch endpoint.State {
 	case StateReady:
-		return p.settled(StateReady, endpoint.ObservedGeneration, ""), nil
+		if p.now().Sub(endpoint.VerifiedAt) < verifyInterval {
+			return p.settled(StateReady, endpoint.ObservedGeneration, ""), nil
+		}
 	case StateFailed:
 		return p.settled(StateFailed, endpoint.ObservedGeneration, endpoint.LastErrorCode), nil
 	}
 	if endpoint.ProvisionStartedAt.IsZero() {
-		if !p.policy().Enabled {
+		if !p.policy().Enabled || !p.account.mayRun() {
 			return p.failed("closed"), nil
 		}
 		if err := p.store.markProvisionStarted(ctx, p.lease, p.now()); err != nil {
 			return p.failed("store_unavailable"), err
 		}
+		p.endpoint.ProvisionStartedAt = p.now()
+	}
+	secrets, err := p.open(ctx, endpoint)
+	if err != nil {
+		return p.failed("secrets_unavailable"), err
 	}
 	call, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
 	seen, err := p.provider.Apply(call, ApplyRequest{
 		EndpointID: endpoint.ID, ResourceID: endpoint.ProviderResourceID, Generation: endpoint.DesiredGeneration,
-		Spec: endpoint.Spec, Suspended: endpoint.Suspended != NotSuspended,
+		Spec: endpoint.Spec, Secrets: secrets, Suspended: endpoint.Suspended != NotSuspended,
 	})
+	if errors.Is(err, ErrGone) && endpoint.ProviderResourceID != "" {
+		// Forget the lost resource; the next pass makes a new one.
+		p.logger.WarnContext(ctx, "gpu endpoint resource vanished at the provider", "endpoint", endpoint.ID, "resource", endpoint.ProviderResourceID)
+		p.endpoint.ProviderResourceID = ""
+		result := p.settled(StateProvisioning, endpoint.ObservedGeneration, "provider_resource_gone")
+		result.nextAttemptAt = p.now()
+		return result, nil
+	}
 	if errors.Is(err, ErrRejected) {
 		return p.settled(StateFailed, endpoint.ObservedGeneration, "provider_rejected"), nil
 	}
@@ -274,7 +318,9 @@ func (p *pass) apply(ctx context.Context) (passResult, error) {
 	}
 	p.endpoint.ProviderResourceID = seen.ResourceID
 	if seen.Status == ProviderReady && seen.Generation >= endpoint.DesiredGeneration {
-		return p.settled(StateReady, endpoint.DesiredGeneration, ""), nil
+		result := p.settled(StateReady, endpoint.DesiredGeneration, "")
+		result.verifiedAt = p.now()
+		return result, nil
 	}
 	result := p.settled(endpoint.State, min(seen.Generation, endpoint.DesiredGeneration), "")
 	result.nextAttemptAt = p.now().Add(pollInterval)
@@ -331,7 +377,7 @@ func (p *pass) stopCompute(ctx context.Context) (time.Duration, error) {
 // for usage while the provider holds a resource.
 func (p *pass) settled(state State, observed int64, code string) passResult {
 	result := passResult{desiredGeneration: p.endpoint.DesiredGeneration, observedGeneration: observed, resourceID: p.endpoint.ProviderResourceID, state: state, errorCode: code}
-	if p.endpoint.ProviderResourceID != "" || state == StateDeleting {
+	if !p.endpoint.ProvisionStartedAt.IsZero() || state == StateDeleting {
 		result.nextAttemptAt = p.now().Add(usageInterval)
 	}
 	return result
@@ -344,10 +390,31 @@ func (p *pass) failed(code string) passResult {
 	if p.endpoint.Attempts < 6 {
 		delay = pollInterval << p.endpoint.Attempts
 	}
-	if p.endpoint.ProviderResourceID != "" {
+	if !p.endpoint.ProvisionStartedAt.IsZero() {
 		delay = min(delay, usageInterval)
 	}
 	result := p.settled(p.endpoint.State, p.endpoint.ObservedGeneration, code)
 	result.nextAttemptAt = p.now().Add(delay)
 	return result
+}
+
+// StateCount is how many endpoints share a state. Unstopped are deletes the
+// provider has repeatedly failed, so their GPUs may still run.
+type StateCount struct {
+	State                State
+	Suspended            SuspendReason
+	Endpoints, Unstopped int64
+}
+
+// Counts reports every endpoint that is not deleted.
+func (s *Service) Counts(ctx context.Context) ([]StateCount, error) {
+	rows, err := s.store.queries.CountByState(ctx, s.store.pool)
+	if err != nil {
+		return nil, fmt.Errorf("gpu endpoints: count: %w", err)
+	}
+	counts := make([]StateCount, len(rows))
+	for i, row := range rows {
+		counts[i] = StateCount{State: State(row.State), Suspended: SuspendReason(row.Suspended), Endpoints: row.Endpoints, Unstopped: row.Unstopped}
+	}
+	return counts, nil
 }

@@ -25,6 +25,9 @@ type GpuEndpoint struct {
 	IdleTimeoutSeconds        int32
 	RequestTimeoutSeconds     int32
 	MonthlySpendCapMillicents int64
+	SecretsSealed             []byte
+	SecretNames               []string
+	ProviderRateMillicents    int64
 	BackendID                 string
 	BackendFingerprint        string
 	ProviderResourceID        string
@@ -39,6 +42,7 @@ type GpuEndpoint struct {
 	LeaseToken                pgtype.UUID
 	LeaseUntil                pgtype.Timestamptz
 	ProvisionStartedAt        pgtype.Timestamptz
+	VerifiedAt                pgtype.Timestamptz
 	ComputeStoppedAt          pgtype.Timestamptz
 	UsageThrough              time.Time
 	CreatedAt                 time.Time

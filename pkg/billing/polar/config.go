@@ -127,6 +127,14 @@ type Config struct {
 	SandboxStorageBillingFrom    string `toml:"sandbox_storage_billing_from"`
 	SandboxStorageUsageEventName string `toml:"sandbox_storage_usage_event_name"`
 	SandboxStorageMeterID        string `toml:"sandbox_storage_meter_id"`
+	// GPUEndpointBillingMode gates GPU endpoint charges (ADR-20261224103256):
+	// off (default) or live. GPUEndpointBillingFrom is the first UTC month
+	// (RFC3339) that is charged. The event and meter are a separate Polar
+	// meter summing metadata.charge_millicents at 0.001 US cents a unit.
+	GPUEndpointBillingMode    string `toml:"gpu_endpoint_billing_mode"`
+	GPUEndpointBillingFrom    string `toml:"gpu_endpoint_billing_from"`
+	GPUEndpointUsageEventName string `toml:"gpu_endpoint_usage_event_name"`
+	GPUEndpointMeterID        string `toml:"gpu_endpoint_meter_id"`
 	// SuccessURL and ReturnURL are optional hosted-checkout redirects.
 	SuccessURL string `toml:"success_url"`
 	ReturnURL  string `toml:"return_url"`
@@ -185,5 +193,11 @@ func (c *Config) Defaults() {
 	}
 	if c.SandboxStorageUsageEventName == "" {
 		c.SandboxStorageUsageEventName = DefaultSandboxStorageUsageEventName
+	}
+	if c.GPUEndpointBillingMode == "" {
+		c.GPUEndpointBillingMode = GPUEndpointBillingOff
+	}
+	if c.GPUEndpointUsageEventName == "" {
+		c.GPUEndpointUsageEventName = DefaultGPUEndpointUsageEventName
 	}
 }

@@ -706,6 +706,15 @@ var routeExclude = map[string]bool{
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      true,
 	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     true,
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": true,
+	// ADR-20261224103256: GPU endpoints, internal capability gpu-endpoints.
+	"GET /v1/gpu-endpoints":                       true,
+	"POST /v1/gpu-endpoints":                      true,
+	"GET /v1/gpu-endpoints/{id}":                  true,
+	"PUT /v1/gpu-endpoints/{id}":                  true,
+	"DELETE /v1/gpu-endpoints/{id}":               true,
+	"GET /v1/gpu-endpoints/{id}/tokens":           true,
+	"POST /v1/gpu-endpoints/{id}/tokens":          true,
+	"DELETE /v1/gpu-endpoints/{id}/tokens/{name}": true,
 	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
 	"POST /v1/agent-contexts":                                                  true,
 	"GET /v1/agent-contexts":                                                   true,

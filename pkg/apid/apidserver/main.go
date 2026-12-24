@@ -2027,6 +2027,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.runtimeConfig.bindManagedPostgresPolicy(managedPostgresService.Registry()); err != nil {
 		log.Error("managed postgres policy refused; serving the provider registry file's values", "error", err)
 	}
+	if err := srv.withGPUEndpoints(deps.getenv, deps.pool); err != nil {
+		return fmt.Errorf("apid: %w", err)
+	}
 	// Seed legacy consumers from the same bootstrap snapshot before the
 	// durable reconciliation. The durable operator value must win after a
 	// restart; calling WithDataPlacement after reconcile would overwrite it
@@ -2671,6 +2674,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 
 	// Optional pre-listen hook (DNS poller in production; nil in tests).
 	go srv.runAutomaticRouteCheckWorker(ctx)
+	go srv.runGPUEndpointBilling(ctx)
 	go srv.runRouteMonitorWorker(ctx)
 	go srv.runRouteProbeWorker(ctx)
 	if srv.sandboxAPI != nil {

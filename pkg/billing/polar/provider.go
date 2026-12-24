@@ -74,6 +74,10 @@ type Provider struct {
 	sandboxStorageFrom   time.Time
 	sandboxStorageEvent  string
 	sandboxStorageMeter  string
+	gpuLive              bool
+	gpuFrom              time.Time
+	gpuEvent             string
+	gpuMeterID           string
 	products             map[api.Plan]string
 	successURL           string
 	returnURL            string
@@ -136,10 +140,14 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 	if err := validateSandboxStorageConfig(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateGPUEndpointConfig(cfg); err != nil {
+		return nil, err
+	}
 	egressFrom, _ := time.Parse(time.RFC3339, cfg.EgressBillingFrom)
 	objectStorageFrom, _ := time.Parse(time.RFC3339, cfg.ObjectStorageBillingFrom)
 	postgresFrom, _ := time.Parse(time.RFC3339, cfg.ManagedPostgresBillingFrom)
 	sandboxStorageFrom, _ := time.Parse(time.RFC3339, cfg.SandboxStorageBillingFrom)
+	gpuFrom, _ := time.Parse(time.RFC3339, cfg.GPUEndpointBillingFrom)
 	var postgresHistoryFrom time.Time
 	if cfg.ManagedPostgresHistoryBillingFrom != "" {
 		postgresHistoryFrom, _ = time.Parse(time.RFC3339, cfg.ManagedPostgresHistoryBillingFrom)
@@ -183,6 +191,10 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 		sandboxStorageFrom:   sandboxStorageFrom.UTC(),
 		sandboxStorageEvent:  cfg.SandboxStorageUsageEventName,
 		sandboxStorageMeter:  cfg.SandboxStorageMeterID,
+		gpuLive:              cfg.GPUEndpointBillingMode == GPUEndpointBillingLive,
+		gpuFrom:              gpuFrom.UTC(),
+		gpuEvent:             cfg.GPUEndpointUsageEventName,
+		gpuMeterID:           cfg.GPUEndpointMeterID,
 		products: map[api.Plan]string{
 			api.PlanHobby: cfg.HobbyProductID,
 			api.PlanPro:   cfg.ProProductID,
@@ -610,7 +622,7 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 			return fmt.Errorf("polar: validate %s product %q requires an active monthly recurring product", plan, productID)
 		}
 
-		fixed, computeMetered, egressMetered, objectStorageMetered, postgresMetered, sandboxStorageMetered := 0, 0, 0, 0, 0, 0
+		fixed, computeMetered, egressMetered, objectStorageMetered, postgresMetered, sandboxStorageMetered, gpuMetered := 0, 0, 0, 0, 0, 0, 0
 		expectedFixedCents := billing.PlanMonthlyMillicents(plan) / api.MillicentsPerCent
 		for _, price := range product.Prices {
 			if price.IsArchived {
@@ -660,6 +672,11 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 					if price.PriceCurrency != api.BillingCurrencyLower || !decimalEqualsRatio(price.UnitAmount, 1, api.MillicentsPerCent) {
 						return fmt.Errorf("polar: validate %s product %q sandbox storage price must be %s 0.001 cents per charge millicent on meter %q", plan, productID, api.BillingCurrency, p.sandboxStorageMeter)
 					}
+				case p.gpuMeterID:
+					gpuMetered++
+					if price.PriceCurrency != api.BillingCurrencyLower || !decimalEqualsRatio(price.UnitAmount, 1, api.MillicentsPerCent) {
+						return fmt.Errorf("polar: validate %s product %q GPU endpoint price must be %s 0.001 cents per charge millicent on meter %q", plan, productID, api.BillingCurrency, p.gpuMeterID)
+					}
 				default:
 					return fmt.Errorf("polar: validate %s product %q has an unexpected metered price on meter %q", plan, productID, price.MeterID)
 				}
@@ -685,6 +702,9 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 		if p.sandboxStorageMode == SandboxStorageBillingOff || p.sandboxStorageMode == "" {
 			validSandboxStorageCount = sandboxStorageMetered <= 1
 		}
+		if gpuMetered > 1 || (p.gpuLive && gpuMetered != 1) {
+			return fmt.Errorf("polar: validate %s product %q requires one GPU endpoint price on meter %q", plan, productID, p.gpuMeterID)
+		}
 		if fixed != 1 || computeMetered != 1 || !validEgressCount || !validObjectStorageCount || !validPostgresCount || !validSandboxStorageCount {
 			return fmt.Errorf("polar: validate %s product %q requires one fixed price, one compute price, and one price for each enabled secondary meter", plan, productID)
 		}
@@ -709,6 +729,11 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 	}
 	if validatePostgresMeter {
 		if err := p.validateMeter(ctx, p.postgresMeterID, p.postgresEvent, "charge_millicents"); err != nil {
+			return err
+		}
+	}
+	if p.gpuLive {
+		if err := p.validateMeter(ctx, p.gpuMeterID, p.gpuEvent, "charge_millicents"); err != nil {
 			return err
 		}
 	}

@@ -32,7 +32,7 @@ type lease struct {
 
 // Reserve inserts an endpoint if the account is below limit. The account row
 // lock makes the count and the insert one step across apid replicas.
-func (s *Store) Reserve(ctx context.Context, endpoint Endpoint, limit int, now time.Time) (Endpoint, error) {
+func (s *Store) Reserve(ctx context.Context, endpoint Endpoint, secrets sealedSecrets, limit int, now time.Time) (Endpoint, error) {
 	account, id, err := parseIDs(endpoint.AccountID, endpoint.ID)
 	if err != nil {
 		return Endpoint{}, err
@@ -55,9 +55,13 @@ func (s *Store) Reserve(ctx context.Context, endpoint Endpoint, limit int, now t
 			Image: spec.Image, Port: int32(spec.Port), HealthPath: spec.HealthPath, MaxWorkers: int32(spec.MaxWorkers),
 			IdleTimeoutSeconds: int32(spec.IdleTimeoutSeconds), RequestTimeoutSeconds: int32(spec.RequestTimeoutSeconds),
 			MonthlySpendCapMillicents: spec.MonthlySpendCapMillicents,
-			BackendID:                 endpoint.BackendID, BackendFingerprint: endpoint.BackendFingerprint, Now: now,
+			SecretsSealed:             secrets.blob, SecretNames: secrets.names, ProviderRateMillicents: endpoint.ProviderRate,
+			BackendID: endpoint.BackendID, BackendFingerprint: endpoint.BackendFingerprint, Now: now,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return s.raiseCap(ctx, tx, id, spec.MonthlySpendCapMillicents, now)
 	})
 	return endpointResult(row, err, "reserve")
 }
@@ -97,17 +101,29 @@ func (s *Store) List(ctx context.Context, accountID string) ([]Endpoint, error) 
 }
 
 // SetDesired stores a new specification if the endpoint is still at
-// expectedGeneration.
-func (s *Store) SetDesired(ctx context.Context, accountID, endpointID string, spec Spec, expectedGeneration int64, now time.Time) (Endpoint, error) {
+// expectedGeneration. Nil secrets keep the stored ones.
+func (s *Store) SetDesired(ctx context.Context, accountID, endpointID string, spec Spec, secrets *sealedSecrets, expectedGeneration int64, now time.Time) (Endpoint, error) {
 	account, id, err := parseIDs(accountID, endpointID)
 	if err != nil {
 		return Endpoint{}, ErrNotFound
 	}
-	row, err := s.queries.SetDesired(ctx, s.pool, gpudb.SetDesiredParams{
+	replaced := sealedSecrets{names: []string{}}
+	if secrets != nil {
+		replaced = *secrets
+	}
+	var row gpudb.GpuEndpoint
+	params := gpudb.SetDesiredParams{
+		ReplaceSecrets: secrets != nil, SecretsSealed: replaced.blob, SecretNames: replaced.names,
 		AccountID: account, ID: id, Image: spec.Image, Port: int32(spec.Port),
 		HealthPath: spec.HealthPath, MaxWorkers: int32(spec.MaxWorkers), IdleTimeoutSeconds: int32(spec.IdleTimeoutSeconds),
 		RequestTimeoutSeconds: int32(spec.RequestTimeoutSeconds), MonthlySpendCapMillicents: spec.MonthlySpendCapMillicents,
 		ExpectedGeneration: expectedGeneration, Now: now,
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if row, err = s.queries.SetDesired(ctx, tx, params); err != nil {
+			return err
+		}
+		return s.raiseCap(ctx, tx, id, spec.MonthlySpendCapMillicents, now)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrConflict
@@ -124,6 +140,66 @@ func (s *Store) RequestDelete(ctx context.Context, accountID, endpointID string,
 	return endpointResult(row, err, "delete")
 }
 
+// raiseCap records that the month may be billed up to the cap.
+func (s *Store) raiseCap(ctx context.Context, tx gpudb.DBTX, id uuid.UUID, limit int64, now time.Time) error {
+	err := s.queries.RaiseMonthCap(ctx, tx, gpudb.RaiseMonthCapParams{EndpointID: id, Month: monthStart(now), CapMillicents: limit})
+	if err != nil {
+		return fmt.Errorf("gpu endpoints: record month cap: %w", err)
+	}
+	return nil
+}
+
+// MonthlyCharge is what one endpoint owes for one UTC month, never above the highest
+// cap it had in that month.
+type MonthlyCharge struct {
+	EndpointID       string
+	Name             string
+	Region           string
+	GPUClass         GPUClass
+	GPUMilliseconds  int64
+	ChargeMillicents int64
+}
+
+// BillableMonth lists the charges of the UTC month that contains at.
+func (s *Store) BillableMonth(ctx context.Context, accountID string, at time.Time) ([]MonthlyCharge, error) {
+	account, err := uuid.Parse(accountID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	month := monthStart(at)
+	rows, err := s.queries.BillableMonth(ctx, s.pool, gpudb.BillableMonthParams{AccountID: account, Month: month, NextMonth: month.AddDate(0, 1, 0)})
+	if err != nil {
+		return nil, fmt.Errorf("gpu endpoints: billable month: %w", err)
+	}
+	charges := make([]MonthlyCharge, 0, len(rows))
+	for _, row := range rows {
+		charges = append(charges, MonthlyCharge{EndpointID: row.ID.String(), Name: row.Name, Region: row.Region, GPUClass: GPUClass(row.GpuClass), GPUMilliseconds: row.GpuMilliseconds, ChargeMillicents: row.ChargeMillicents})
+	}
+	return charges, nil
+}
+
+type standing struct {
+	status    string
+	leavingAt time.Time
+}
+
+func (s *Store) accountStanding(ctx context.Context, accountID string) (standing, error) {
+	id, err := uuid.Parse(accountID)
+	if err != nil {
+		return standing{}, ErrInvalid
+	}
+	row, err := s.queries.AccountStanding(ctx, s.pool, id)
+	if err != nil {
+		return standing{}, fmt.Errorf("gpu endpoints: read account: %w", err)
+	}
+	return standing{status: row.Status, leavingAt: optionalTime(row.DeletionRequestedAt)}, nil
+}
+
+func (s *Store) setProviderRate(ctx context.Context, held lease, rate int64, now time.Time) error {
+	rows, err := s.queries.SetProviderRate(ctx, s.pool, gpudb.SetProviderRateParams{ID: held.id, Token: held.token, ProviderRateMillicents: rate, Now: now})
+	return fenced(rows, err, "record provider price")
+}
+
 // CustomerCost sums what the customer owes for hours in [from, to).
 func (s *Store) CustomerCost(ctx context.Context, endpointID string, from, to time.Time) (int64, error) {
 	id, err := uuid.Parse(endpointID)
@@ -137,8 +213,8 @@ func (s *Store) CustomerCost(ctx context.Context, endpointID string, from, to ti
 	return total, nil
 }
 
-func (s *Store) due(ctx context.Context, includeNew bool, batch int, now time.Time) ([]uuid.UUID, error) {
-	ids, err := s.queries.DueEndpoints(ctx, s.pool, gpudb.DueEndpointsParams{Now: now, IncludeNew: includeNew, Batch: int32(batch)})
+func (s *Store) due(ctx context.Context, batch int, now time.Time) ([]uuid.UUID, error) {
+	ids, err := s.queries.DueEndpoints(ctx, s.pool, gpudb.DueEndpointsParams{Now: now, Batch: int32(batch)})
 	if err != nil {
 		return nil, fmt.Errorf("gpu endpoints: find due: %w", err)
 	}
@@ -173,7 +249,7 @@ func (s *Store) setSuspended(ctx context.Context, held lease, reason SuspendReas
 	return endpointResult(row, err, "suspend")
 }
 
-func (s *Store) recordUsage(ctx context.Context, held lease, record UsageRecord, through, now time.Time) error {
+func (s *Store) recordUsage(ctx context.Context, held lease, record UsageRecord, monthCap int64, through, now time.Time) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		rows, err := s.queries.AdvanceUsage(ctx, tx, gpudb.AdvanceUsageParams{ID: held.id, Token: held.token, Through: through, Now: now})
 		if err := fenced(rows, err, "advance usage"); err != nil {
@@ -185,6 +261,10 @@ func (s *Store) recordUsage(ctx context.Context, held lease, record UsageRecord,
 		})
 		if err != nil {
 			return fmt.Errorf("gpu endpoints: record usage: %w", err)
+		}
+		err = s.queries.EnsureMonthCap(ctx, tx, gpudb.EnsureMonthCapParams{EndpointID: held.id, Month: monthStart(record.Hour), CapMillicents: monthCap})
+		if err != nil {
+			return fmt.Errorf("gpu endpoints: record month cap: %w", err)
 		}
 		return nil
 	})
@@ -198,6 +278,7 @@ type passResult struct {
 	state              State
 	errorCode          string
 	nextAttemptAt      time.Time
+	verifiedAt         time.Time
 }
 
 func (s *Store) commit(ctx context.Context, held lease, result passResult, now time.Time) error {
@@ -207,7 +288,7 @@ func (s *Store) commit(ctx context.Context, held lease, result passResult, now t
 	rows, err := s.queries.Commit(ctx, s.pool, gpudb.CommitParams{
 		ID: held.id, Token: held.token, Now: now, ProviderResourceID: result.resourceID, State: string(result.state),
 		ObservedGeneration: result.observedGeneration, DesiredGeneration: result.desiredGeneration,
-		LastErrorCode: result.errorCode, NextAttemptAt: pgtype.Timestamptz{Time: result.nextAttemptAt, Valid: !result.nextAttemptAt.IsZero()},
+		LastErrorCode: result.errorCode, NextAttemptAt: nullableTime(result.nextAttemptAt), VerifiedAt: nullableTime(result.verifiedAt),
 	})
 	return fenced(rows, err, "commit")
 }
@@ -258,6 +339,7 @@ func fromRow(row gpudb.GpuEndpoint) Endpoint {
 			MaxWorkers: int(row.MaxWorkers), IdleTimeoutSeconds: int(row.IdleTimeoutSeconds),
 			RequestTimeoutSeconds: int(row.RequestTimeoutSeconds), MonthlySpendCapMillicents: row.MonthlySpendCapMillicents,
 		},
+		SecretNames: row.SecretNames, sealed: row.SecretsSealed, ProviderRate: row.ProviderRateMillicents, VerifiedAt: optionalTime(row.VerifiedAt),
 		BackendID: row.BackendID, BackendFingerprint: row.BackendFingerprint, ProviderResourceID: row.ProviderResourceID,
 		State: State(row.State), Suspended: SuspendReason(row.Suspended), SuspendedAt: optionalTime(row.SuspendedAt),
 		DesiredGeneration: row.DesiredGeneration, ObservedGeneration: row.ObservedGeneration, LastErrorCode: row.LastErrorCode,
@@ -265,6 +347,10 @@ func fromRow(row gpudb.GpuEndpoint) Endpoint {
 		UsageThrough: row.UsageThrough.UTC(), NextAttemptAt: optionalTime(row.NextAttemptAt),
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(), DeletedAt: optionalTime(row.DeletedAt),
 	}
+}
+
+func nullableTime(value time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: value, Valid: !value.IsZero()}
 }
 
 func optionalTime(value pgtype.Timestamptz) time.Time {

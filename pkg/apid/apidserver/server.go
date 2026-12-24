@@ -119,6 +119,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/devbridge"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
+	"github.com/onebox-faas/faas/pkg/gpuendpoints"
 	"github.com/onebox-faas/faas/pkg/hosting"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
@@ -933,6 +934,10 @@ type server struct {
 	// has nowhere to be used: ai.gregale.dev answered "No such app" while
 	// the capability was listed (prod hunt 2026-11-28).
 	aiAccessTokenHostEnabled bool
+	// gpuEndpoints is nil until a backend file is configured
+	// (ADR-20261224103256).
+	gpuEndpoints    *gpuendpoints.Service
+	gpuEndpointsURL string
 	// interactiveImageRunsEnabled admits `interactive: true` image runs
 	// (ADR-1330, FAAS_INTERACTIVE_IMAGE_RUNS).
 	interactiveImageRunsEnabled bool
@@ -5004,6 +5009,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/projects", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.projectApplySubmission)))))
 	s.registerOrganizationProjectRoutes(mux)
 	s.registerSecretGroupRoutes(mux)
+	s.registerGPUEndpointRoutes(mux)
 	s.registerSecretSyncRoutes(mux)
 	s.registerSecretRotationRoutes(mux)
 	mux.HandleFunc("GET /v1/projects", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjects))))

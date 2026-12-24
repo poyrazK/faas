@@ -26,6 +26,9 @@ var (
 	// ErrRejected marks a provider answer that a retry cannot change, such as
 	// an image it can never run. Other provider errors are retried.
 	ErrRejected = errors.New("gpu endpoints: provider rejected the endpoint")
+	// ErrGone is Apply's answer when the resource it was given no longer
+	// exists, for example after an operator removed it at the provider.
+	ErrGone = errors.New("gpu endpoints: provider resource is gone")
 )
 
 // GPUClass names a promise about GPU memory, not a card. Adapters map it to
@@ -65,6 +68,8 @@ const (
 	NotSuspended        SuspendReason = ""
 	SuspendedSpendCap   SuspendReason = "spend_cap"
 	SuspendedUsageStale SuspendReason = "usage_stale"
+	// SuspendedAccount holds the endpoints of a suspended or leaving account.
+	SuspendedAccount SuspendReason = "account"
 )
 
 const (
@@ -125,10 +130,15 @@ func (s Spec) Validate() error {
 // Endpoint is the durable record. The desired side (Spec, Suspended,
 // DesiredGeneration) and the observed side are written by different calls.
 type Endpoint struct {
-	ID                 string
-	AccountID          string
-	Name               string
-	Spec               Spec
+	ID        string
+	AccountID string
+	Name      string
+	Spec      Spec
+	// SecretNames are the environment names set; values are never returned.
+	SecretNames []string
+	sealed      []byte
+	// ProviderRate is the last known provider price, millicents per GPU-hour.
+	ProviderRate       int64
 	BackendID          string
 	BackendFingerprint string
 	ProviderResourceID string
@@ -143,6 +153,8 @@ type Endpoint struct {
 	// ProvisionStartedAt is set before the first provider call, so a delete
 	// knows an unacknowledged create may still appear.
 	ProvisionStartedAt time.Time
+	// VerifiedAt is when the provider last confirmed the resource.
+	VerifiedAt time.Time
 	// ComputeStoppedAt is when the provider confirmed deletion. The record
 	// stays until usage is complete up to here.
 	ComputeStoppedAt time.Time
@@ -170,6 +182,7 @@ type ApplyRequest struct {
 	ResourceID string
 	Generation int64
 	Spec       Spec
+	Secrets    Secrets
 	// Suspended asks for zero workers now: running ones are stopped, not
 	// drained, and no request may start one.
 	Suspended bool
@@ -194,6 +207,8 @@ type DeleteResult struct {
 	Gone bool
 }
 
+// UsageRequest covers every resource the endpoint ever had. ResourceID is the
+// current one, empty when none is known.
 type UsageRequest struct {
 	EndpointID string
 	ResourceID string
@@ -235,7 +250,9 @@ type Capabilities struct {
 	HTTPIngress bool
 	// UsageAfterDelete means usage stays readable once the resource is gone,
 	// so the last minutes can be billed.
-	UsageAfterDelete         bool
+	UsageAfterDelete bool
+	// PrivateImages means a registry login can be passed on.
+	PrivateImages            bool
 	MaxRequestTimeoutSeconds int
 }
 
