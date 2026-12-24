@@ -125,10 +125,10 @@ func TestReleasedByDefaultIgnoresAccountRules(t *testing.T) {
 	on := true
 	id, parent := child(t)
 	set := platformflags.NewSet(map[string]platformflags.Definition{
-		flagKey(t, "application-messaging"):         {Enabled: true, Rules: []platformflags.Rule{{ID: "beta", Accounts: []string{"acct-1"}, Value: &on}}},
-		flagKey(t, "github-deploys"): {Enabled: true, Default: true},
-		flagKey(t, id):               {Enabled: true, Default: true},
-		flagKey(t, parent):           {Enabled: true, Default: false},
+		flagKey(t, "application-messaging"): {Enabled: true, Rules: []platformflags.Rule{{ID: "beta", Accounts: []string{"acct-1"}, Value: &on}}},
+		flagKey(t, "github-deploys"):        {Enabled: true, Default: true},
+		flagKey(t, id):                      {Enabled: true, Default: true},
+		flagKey(t, parent):                  {Enabled: true, Default: false},
 	})
 	d := load(t, set)
 	if d.ReleasedByDefault("application-messaging") || !d.ReleasedByDefault("github-deploys") || d.ReleasedByDefault(id) {

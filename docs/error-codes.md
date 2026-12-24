@@ -3702,6 +3702,12 @@ HTTP 403 Forbidden · WebSocket / Upgrade traffic is not allowed on this plan
 
 See [Plans and pricing](plans.md).
 
+### `plan_worker_replicas`
+
+HTTP 403 Forbidden · Plan worker limit
+
+See [Workers](workers.md#limits).
+
 ### `plan_workflows_not_allowed`
 
 HTTP 402 Payment Required · Workflows unavailable on this plan
