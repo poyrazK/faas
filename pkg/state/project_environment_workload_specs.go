@@ -356,10 +356,13 @@ var workloadAppFieldPolicies = map[string]WorkloadFieldPolicy{
 	"EvictionPriority":          WorkloadFieldCopy,
 	"SandboxTemplate":           WorkloadFieldIdentity,
 	"ManagedCache":              WorkloadFieldIdentity,
+	"ManagedKind":               WorkloadFieldIdentity,
 	"RouteOfAppID":              WorkloadFieldIdentity,
 	"PreviewOfSlug":             WorkloadFieldIdentity,
 	"PreviewPrNumber":           WorkloadFieldIdentity,
+	"PreviewPrivate":            WorkloadFieldIdentity,
 	"PreviewPrState":            WorkloadFieldOperational,
+	"PreviewCloseRevision":      WorkloadFieldOperational,
 	"PreviewExpiresAt":          WorkloadFieldOperational,
 	"PreviewDestroyCommentedAt": WorkloadFieldOperational,
 	"CORSDefaultEnabled":        WorkloadFieldCopy,
@@ -373,6 +376,8 @@ var workloadAppFieldPolicies = map[string]WorkloadFieldPolicy{
 	// A create-request flag for joining ProjectID (#7860); never persisted,
 	// so a clone has nothing to copy.
 	"AddToProject": WorkloadFieldIdentity,
+	// The same for a create that may join a managed project.
+	"allowManagedProject": WorkloadFieldIdentity,
 
 	// API sandbox markers (#8128) say what this app is (a shareable sandbox
 	// or one of its runs); an environment clone is never a sandbox.
