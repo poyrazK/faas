@@ -2021,6 +2021,15 @@ the account the journeys sign in as.
    GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 scripts/e2e-journeys.sh --tier full --run '^TestProductControlKeys$'
    ```
 
+6. **Customer MCP server.** Needs the same, and
+   `product_control_customer_mcp_enabled` on. Without the second variable the
+   journey skips where the server is not released:
+
+   ```sh
+   GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 GREGALE_JOURNEY_REQUIRE_PRODUCT_MCP=1 \
+     scripts/e2e-journeys.sh --tier full --run '^TestProductControlMCP$'
+   ```
+
 Leave `product_control_signup_enabled` off: self-serve signup with a card stays
 internal until a live provider is qualified (see Provider qualification).
 

@@ -2,10 +2,11 @@
 // in step (ADR-20261218140941 slice 6), sending only what changed each way
 // since the last sync. It plans and applies as `gregale sandbox session
 // sync` does and shares its record of the last sync, so the two can be used
-// on one directory. Large files travel whole here (the CLI sends chunks);
-// the git fast path and watching are the CLI's.
+// on one directory. Large files travel as chunks (chunks.ts), so an edit
+// sends only what is around it; the git fast path and watching are the CLI's.
 
 import * as path from 'node:path';
+import { type ChunkCounts, pullChunks, pushChunks } from './chunks.js';
 import { type Connection } from './connection.js';
 import { NotFoundError, SyncConflictError } from './errors.js';
 import {
@@ -41,7 +42,10 @@ import {
 
 /** The most files one sync reads, as the CLI (SandboxArchiveEntriesMax). */
 export const SYNC_MAX_ENTRIES = 1_000_000;
-/** The most bytes of changed files one sync carries each way, held in memory. */
+/**
+ * The most bytes of changed files one sync holds in memory: everything it
+ * pulls, and the files under 256 KiB it pushes (larger ones go in chunks).
+ */
 export const SYNC_MAX_TRANSFER_BYTES = 1 << 30;
 
 export type SyncOpts = {
@@ -63,7 +67,8 @@ export type SyncOpts = {
   signal?: AbortSignal;
 };
 
-export type SyncSide = { written: number; deleted: number; bytes: number };
+/** chunks counts the large files' pieces, and how many the other side already had. */
+export type SyncSide = { written: number; deleted: number; bytes: number; chunks?: ChunkCounts };
 export type SyncPlannedOp = { side: 'push' | 'pull'; op: 'put' | 'delete'; path: string };
 
 export type SyncResult = {
@@ -174,37 +179,49 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     }
     const fetch = [...want.keys()].sort(compareBytes);
     let ops: StreamOp[] = [];
+    let chunks: ChunkCounts | undefined;
     if (fetch.length > 0) {
       const res = await conn.call('POST', '/files:fetch', {
-        query: { path: rel },
+        query: { path: rel, chunked: 'true' },
         body: new TextEncoder().encode(fetch.join('\n') + '\n'),
         contentType: 'text/plain',
         accept: 'application/gzip',
         signal: opts.signal,
       });
       ops = readStream(new Uint8Array(await res.arrayBuffer()), SYNC_MAX_TRANSFER_BYTES);
+      chunks = await pullChunks(conn, rel, local, ops, (p) => localIdx.get(p)?.type === 'file', opts.signal);
     }
     // Puts and deletes apply together, so a directory the sandbox replaced
     // with a file (or a file with a directory) converges.
     const applied = await applyPull(local, ops, { want, expect, rename, deletes });
     if (!applied.applied) return { ...result, conflicts: applied.conflicts };
-    result.pulled = { written: applied.written, deleted: applied.deleted, bytes: applied.bytes };
+    result.pulled = { written: applied.written, deleted: applied.deleted, bytes: applied.bytes, ...(chunks?.chunks ? { chunks } : {}) };
   }
 
   if (plan.push.length > 0) {
-    const bytes = plan.push.reduce((n, op: Op) => n + (op.entry?.size ?? 0), 0);
-    if (bytes > SYNC_MAX_TRANSFER_BYTES) {
-      throw new Error(`the changed files are over ${SYNC_MAX_TRANSFER_BYTES} bytes; sync a smaller directory or use the gregale CLI, which streams them`);
-    }
-    const body = await writeStream(local, plan.push);
-    try {
+    const replaces = (p: string) => remoteIdx.get(p)?.type === 'file';
+    const send = async () => {
+      const chunks = await pushChunks(conn, rel, local, plan.push, replaces, opts.signal);
+      const whole = plan.push.reduce((n, op) => n + (op.chunks ? 0 : (op.entry?.size ?? 0)), 0);
+      if (whole > SYNC_MAX_TRANSFER_BYTES) {
+        throw new Error(`the changed files are over ${SYNC_MAX_TRANSFER_BYTES} bytes; sync a smaller directory or use the gregale CLI, which streams them`);
+      }
       const res = await conn.json<{ written: number; deleted: number; bytes: number }>('POST', '/files:sync', {
         query: { path: rel },
-        body,
+        body: await writeStream(local, plan.push),
         contentType: 'application/gzip',
         signal: opts.signal,
       });
-      result.pushed = { written: res.written, deleted: res.deleted, bytes: res.bytes };
+      result.pushed = { written: res.written, deleted: res.deleted, bytes: res.bytes, ...(chunks.chunks ? { chunks } : {}) };
+    };
+    try {
+      try {
+        await send();
+      } catch (err) {
+        // The sandbox dropped a chunk it had (an edit there, a full store): send again once.
+        if (!String((err as Error)?.message).includes('sandbox_sync_missing_chunks')) throw err;
+        await send();
+      }
     } catch (err) {
       if (!(err instanceof SyncConflictError)) throw err;
       if (result.pulled.written + result.pulled.deleted > 0) {
