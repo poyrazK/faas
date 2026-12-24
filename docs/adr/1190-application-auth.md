@@ -888,7 +888,10 @@ user's own session, and lets it call every user endpoint, including changing
 the email address or password. The front therefore confines such tokens
 (those with a `client_id` claim): on the Auth host they reach only userinfo,
 their own sign-out and the permission check `/authz/v1/authorize`, which a
-resource server needs; everything else answers `oauth_client_token`. The front
+resource server needs; everything else answers `oauth_client_token`. One
+addition (ADR-20261223083954): a token whose audience is a resource the owner
+named in `AUTH_OAUTH_ORG_RESOURCES` may also `GET /authz/v1/orgs`, so a
+product's customer MCP server can pick its member's workspace. The front
 reads `Authorization` the way GoTrue does, the scheme in any letter case, and
 refuses a bearer JWT whose claims it cannot read before GoTrue sees it, so
 no token reaches GoTrue unchecked; GoTrue checks no audience. Deny-lists, such
