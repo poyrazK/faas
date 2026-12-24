@@ -14032,10 +14032,15 @@ var (
 	// sessions on the node (an eighth of the node's), so one tenant cannot
 	// hold the node's streams and push its neighbours to Docker Hub.
 	// SandboxRegistryCacheIdleSec closes a connection left idle.
+	// HeaderMaxBytes bounds one request's headers and AcceptMaxBytes the
+	// media types it lists, which vmmd remembers with a tag: a session writes
+	// both, and Docker sends about 1 KiB.
 	SandboxRegistryCacheStreams           = 512
 	SandboxRegistryCacheStreamsPerSession = 16
 	SandboxRegistryCacheStreamsPerAccount = 64
 	SandboxRegistryCacheIdleSec           = 15
+	SandboxRegistryCacheHeaderMaxBytes    = 32 << 10
+	SandboxRegistryCacheAcceptMaxBytes    = 4 << 10
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures, volume backups, browser profiles and recordings) an account
 	// keeps free each month (§8). Bytes above it are billed at
