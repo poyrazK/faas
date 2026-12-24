@@ -1391,6 +1391,49 @@ func (q *Queries) AgentConversationHistory(ctx context.Context, db DBTX, arg Age
 	return items, nil
 }
 
+const agentConversationLive = `-- name: AgentConversationLive :one
+SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS run_id, coalesce(t.state, '')::text AS run_state,
+  (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
+    AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued,
+  coalesce(d.call_id::text, '')::text AS call_id, coalesce(d.content, '')::text AS draft
+ FROM agent_conversations c
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+ LEFT JOIN agent_conversation_drafts d ON d.run_id=t.run_id AND t.state='running'
+ WHERE c.id=$1::text::uuid AND c.account_id=$2::text::uuid
+ AND c.deleted_at IS NULL AND c.expires_at > now()
+`
+
+type AgentConversationLiveParams struct {
+	ConversationID string
+	AccountID      string
+}
+
+type AgentConversationLiveRow struct {
+	LastSeq  int64
+	RunID    string
+	RunState string
+	Queued   int32
+	CallID   string
+	Draft    string
+}
+
+// What a client following a conversation waits for: a new message, a turn
+// that changed state and the running turn's draft.
+func (q *Queries) AgentConversationLive(ctx context.Context, db DBTX, arg AgentConversationLiveParams) (AgentConversationLiveRow, error) {
+	row := db.QueryRow(ctx, agentConversationLive, arg.ConversationID, arg.AccountID)
+	var i AgentConversationLiveRow
+	err := row.Scan(
+		&i.LastSeq,
+		&i.RunID,
+		&i.RunState,
+		&i.Queued,
+		&i.CallID,
+		&i.Draft,
+	)
+	return i, err
+}
+
 const agentConversationOutputFiles = `-- name: AgentConversationOutputFiles :many
 SELECT o.files FROM agent_conversation_messages m JOIN agent_run_outputs o ON o.run_id=m.run_id
  WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND o.files <> '[]'::jsonb
@@ -7434,6 +7477,15 @@ func (q *Queries) DeleteAgentConversation(ctx context.Context, db DBTX, conversa
 	return err
 }
 
+const deleteAgentConversationDraft = `-- name: DeleteAgentConversationDraft :exec
+DELETE FROM agent_conversation_drafts WHERE run_id=$1::text::uuid
+`
+
+func (q *Queries) DeleteAgentConversationDraft(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, deleteAgentConversationDraft, runID)
+	return err
+}
+
 const deleteAgentDevSource = `-- name: DeleteAgentDevSource :exec
 DELETE FROM agent_dev_sources WHERE account_id=$1::text::uuid AND sha256=$2::text
 `
@@ -8624,6 +8676,16 @@ UPDATE agent_run_approvals p SET arguments_summary='' FROM agent_conversation_me
 
 func (q *Queries) EraseAgentConversationApprovals(ctx context.Context, db DBTX, conversationID string) error {
 	_, err := db.Exec(ctx, eraseAgentConversationApprovals, conversationID)
+	return err
+}
+
+const eraseAgentConversationDrafts = `-- name: EraseAgentConversationDrafts :exec
+DELETE FROM agent_conversation_drafts d USING agent_conversation_messages m
+ WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND d.run_id=m.run_id
+`
+
+func (q *Queries) EraseAgentConversationDrafts(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseAgentConversationDrafts, conversationID)
 	return err
 }
 

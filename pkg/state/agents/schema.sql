@@ -2236,6 +2236,12 @@ CREATE TABLE agent_conversations (
  expires_at timestamptz NOT NULL,
  deleted_at timestamptz
 );
+CREATE TABLE agent_conversation_drafts (
+ run_id uuid PRIMARY KEY,
+ call_id uuid NOT NULL,
+ content text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE agent_conversation_messages (
  conversation_id uuid NOT NULL,
  seq bigint NOT NULL,

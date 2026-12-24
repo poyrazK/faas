@@ -518,7 +518,42 @@ func (s *Store) saveReply(ctx context.Context, tx pgx.Tx, runID string, r Reply)
 		Truncated: r.Truncated}); err != nil {
 		return fmt.Errorf("save conversation reply: %w", err)
 	}
+	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
+		return fmt.Errorf("delete conversation draft: %w", err)
+	}
 	return nil
+}
+
+// LiveConversation is what a client following a conversation sees change.
+type LiveConversation struct {
+	LastSeq  int64
+	RunID    string // the newest turn's run
+	RunState string
+	Queued   int
+	// CallID and Draft are the model call that is answering and its text so
+	// far.
+	CallID string
+	Draft  string
+}
+
+// Working reports whether a turn runs or waits.
+func (l LiveConversation) Working() bool {
+	return l.Queued > 0 || l.RunID != "" && !terminalState(l.RunState)
+}
+
+// FollowConversation reads a conversation's live state.
+func (s *Store) FollowConversation(ctx context.Context, accountID, id string) (LiveConversation, error) {
+	if !isUUID(id) {
+		return LiveConversation{}, ErrConversationNotFound
+	}
+	row, err := s.q.AgentConversationLive(ctx, s.pool, sqlc.AgentConversationLiveParams{ConversationID: id, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LiveConversation{}, ErrConversationNotFound
+	}
+	if err != nil {
+		return LiveConversation{}, fmt.Errorf("follow conversation: %w", err)
+	}
+	return LiveConversation{LastSeq: row.LastSeq, RunID: row.RunID, RunState: row.RunState, Queued: int(row.Queued), CallID: row.CallID, Draft: row.Draft}, nil
 }
 
 // AdvanceRunConversation starts the next turn of the conversation a run
@@ -683,7 +718,7 @@ func (s *Store) ConversationFiles(ctx context.Context, id string) ([]string, err
 func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) error {
 	return s.locked(ctx, c.AccountID, func(tx pgx.Tx) error {
 		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
-			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.DeleteAgentConversation} {
+			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationDrafts, s.q.DeleteAgentConversation} {
 			if err := erase(ctx, tx, c.ID); err != nil {
 				return fmt.Errorf("remove conversation %s: %w", c.ID, err)
 			}

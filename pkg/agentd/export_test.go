@@ -8,6 +8,9 @@ import (
 // CloseOutcome exposes closeOutcome to the external tests.
 var CloseOutcome = closeOutcome
 
+// SavedReply exposes savedReply to the external tests.
+var SavedReply = savedReply
+
 // BrowserFormFrame exposes browserFormFrame to the external tests.
 var BrowserFormFrame = browserFormFrame
 

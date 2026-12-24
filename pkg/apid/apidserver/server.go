@@ -4573,6 +4573,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/agent-conversations/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).DeleteConversation)))))
 	mux.HandleFunc("GET /v1/agent-conversations/{id}/messages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentConversation((*agents.Handler).ListConversationMessages)))))
 	mux.HandleFunc("POST /v1/agent-conversations/{id}/messages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.agentConversation((*agents.Handler).SendConversationMessage))))))
+	mux.HandleFunc("GET /v1/agent-conversations/{id}/stream", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentConversation((*agents.Handler).StreamConversation)))))
 	mux.HandleFunc("POST /v1/agent-conversations/{id}/stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentConversation((*agents.Handler).StopConversation)))))
 	mux.HandleFunc("GET /v1/agent-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRuns))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRun))))

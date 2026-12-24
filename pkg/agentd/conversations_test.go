@@ -1,0 +1,98 @@
+// adr: 20261224213000
+package agentd_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/api"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
+)
+
+func TestConversationTurnsFollowEachOther(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	backend, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSchedd{workspace: []byte("the archive")}
+	replica := newAgentd(t, store, fake).WithWorkspaces(&agentd.Workspaces{Store: store, Storage: backend}).
+		WithOutputFiles(&agentd.OutputFiles{Storage: backend}).
+		WithConversations(store, func(context.Context) (storage.StorageBackend, error) { return backend, nil })
+	queueRun(t, store, "ok") // creates the agent, and is claimed first
+	limits := agentstore.ConversationLimits{Open: 5, Runs: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}}
+	conv, _, err := store.StartConversation(ctx, agentstore.NewConversation{AccountID: account, Agent: "ok", Limits: limits,
+		Message: &agentstore.NewMessage{Content: "one"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.SendMessage(ctx, account, conv.ID, agentstore.NewMessage{Content: "two"}, limits); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %d: %v %v", i, claimed, err)
+		}
+	}
+	if fake.run.Restore == nil || fake.run.KeepWorkspace == nil {
+		t.Errorf("the second turn neither restored nor kept a workspace: %+v", fake.run)
+	}
+	found, err := store.ConversationMessages(ctx, account, conv.ID, 0, 10)
+	if err != nil || len(found) != 4 {
+		t.Fatalf("messages %+v %v", found, err)
+	}
+	for _, m := range found[2:] {
+		if m.Role != agentstore.RoleAssistant || !strings.HasPrefix(m.Content, "working on") || m.RunState != agentstore.StateSucceeded {
+			t.Errorf("reply %+v", m)
+		}
+	}
+
+	if err := store.DeleteConversation(ctx, account, conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	out, err := store.RunOutputs(ctx, account, found[2].RunID)
+	if err != nil || len(out.Files) != 1 {
+		t.Fatalf("outputs %+v %v", out, err)
+	}
+	if err := replica.PruneConversationsOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.Get(ctx, out.Files[0].Key); !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the output file is still there: %v", err)
+	}
+	if out, err := store.RunOutputs(ctx, account, found[2].RunID); !errors.Is(err, agentstore.ErrNotFound) {
+		t.Errorf("outputs left %+v %v", out, err)
+	}
+}
+
+func TestSavedReply(t *testing.T) {
+	long := strings.Repeat("a", api.AgentConversationReplyMaxBytes) + "END"
+	for _, tc := range []struct {
+		name, result, stdout string
+		dropped              bool
+		want                 string
+		truncated            bool
+	}{
+		{name: "standard output", stdout: "\n It works.\n", want: "It works."},
+		{name: "the harness named one", result: `{"reply":"Named.","x":1}`, stdout: "noise", want: "Named."},
+		{name: "a reply that is not text", result: `{"reply":{"a":1}}`, stdout: "Printed.", want: "Printed."},
+		{name: "claude code", stdout: `{"type":"result","subtype":"success","result":"Done.","usage":{"input_tokens":3}}` + "\n", want: "Done."},
+		{name: "claude code without an answer", stdout: `{"type":"result","subtype":"error_max_turns","is_error":true}`, want: ""},
+		{name: "JSON of its own", stdout: `{"type":"other","result":"x"}`, want: `{"type":"other","result":"x"}`},
+		{name: "a credential", stdout: "key AKIAQQQQQQQQQQQQQQQQ found", want: "key [REDACTED] found"},
+		{name: "a lost start", stdout: "half a line\nthe rest", dropped: true, want: "the rest", truncated: true},
+		{name: "too long", stdout: long, want: long[3:], truncated: true},
+	} {
+		got := agentd.SavedReply(json.RawMessage(tc.result), []byte(tc.stdout), tc.dropped)
+		if got.Truncated != tc.truncated || got.Text != tc.want && (tc.name != "a credential" || strings.Contains(got.Text, "AKIA")) {
+			t.Errorf("%s: %.80q %v", tc.name, got.Text, got.Truncated)
+		}
+	}
+}

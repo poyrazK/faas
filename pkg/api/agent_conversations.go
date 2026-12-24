@@ -104,6 +104,22 @@ type AgentConversationMessage struct {
 	CreatedAt time.Time        `json:"created_at"`
 }
 
+// AgentConversationStatus is a stream's state event.
+type AgentConversationStatus struct {
+	State          string `json:"state"`
+	RunID          string `json:"run_id,omitempty"`
+	QueuedMessages int    `json:"queued_messages"`
+}
+
+// AgentConversationDraft is a stream's draft event: what the agent is
+// writing. Text goes after the text before it, or replaces it when Reset is
+// set. The reply that is saved later is what counts.
+type AgentConversationDraft struct {
+	RunID string `json:"run_id"`
+	Text  string `json:"text"`
+	Reset bool   `json:"reset,omitempty"`
+}
+
 // AgentConversationMessageList is a page of messages, oldest first.
 type AgentConversationMessageList struct {
 	Items []AgentConversationMessage `json:"items"`

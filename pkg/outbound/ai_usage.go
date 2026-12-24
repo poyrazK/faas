@@ -959,6 +959,8 @@ type aiUsageObserver struct {
 	// runCapture keeps an agent run's call for its timeline, when its
 	// version records content.
 	runCapture *runModelCapture
+	// draft shows a conversation's turn as it is written.
+	draft *conversationDraft
 	// media is the endpoint's media kind. A JSON response larger than the
 	// parse limit is read from its tail for usage, and its images are
 	// counted by marker (ADR-997).

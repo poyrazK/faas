@@ -14426,6 +14426,14 @@ const (
 	AgentConversationHistoryMaxBytes = 24 << 10
 	AgentConversationReplyMaxBytes   = 64 << 10
 	AgentConversationBatch           = 100
+	// AgentConversationDraftMaxBytes bounds the live text of a running turn,
+	// AgentConversationStreamPollMillis is how often a stream looks for more
+	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
+	// does. Streams share AgentRunEventStreamsPerAccount and last
+	// AgentRunEventStreamMaxSec.
+	AgentConversationDraftMaxBytes        = 32 << 10
+	AgentConversationStreamPollMillis     = 400
+	AgentConversationStreamIdlePollMillis = 2000
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10

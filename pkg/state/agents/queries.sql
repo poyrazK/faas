@@ -7953,6 +7953,23 @@ WITH turn AS (
 INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, truncated, run_id)
 SELECT taken.id, taken.seq, 'assistant', sqlc.arg(content)::text, sqlc.arg(truncated)::boolean, sqlc.arg(run_id)::text::uuid FROM taken;
 
+-- name: DeleteAgentConversationDraft :exec
+DELETE FROM agent_conversation_drafts WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: AgentConversationLive :one
+-- What a client following a conversation waits for: a new message, a turn
+-- that changed state and the running turn's draft.
+SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS run_id, coalesce(t.state, '')::text AS run_state,
+  (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
+    AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued,
+  coalesce(d.call_id::text, '')::text AS call_id, coalesce(d.content, '')::text AS draft
+ FROM agent_conversations c
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+ LEFT JOIN agent_conversation_drafts d ON d.run_id=t.run_id AND t.state='running'
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+ AND c.deleted_at IS NULL AND c.expires_at > now();
+
 -- name: ListAgentConversationMessages :many
 -- reply_to is the message an assistant's reply answers.
 SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text AS run_id, coalesce(m.error_code, '')::text AS error_code,
@@ -8043,6 +8060,10 @@ DELETE FROM agent_run_timelines t USING agent_conversation_messages m
 -- name: EraseAgentConversationApprovals :exec
 UPDATE agent_run_approvals p SET arguments_summary='' FROM agent_conversation_messages m
  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND p.run_id=m.run_id AND p.arguments_summary<>'';
+
+-- name: EraseAgentConversationDrafts :exec
+DELETE FROM agent_conversation_drafts d USING agent_conversation_messages m
+ WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND d.run_id=m.run_id;
 
 -- name: DeleteAgentConversation :exec
 DELETE FROM agent_conversations WHERE id=sqlc.arg(conversation_id)::text::uuid;

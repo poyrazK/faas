@@ -24,6 +24,7 @@ type ConversationStore interface {
 	ConversationMessages(ctx context.Context, accountID, id string, after int64, limit int) ([]agentstore.Message, error)
 	StopConversation(ctx context.Context, accountID, id string) (agentstore.Conversation, error)
 	DeleteConversation(ctx context.Context, accountID, id string) error
+	FollowConversation(ctx context.Context, accountID, id string) (agentstore.LiveConversation, error)
 }
 
 // conversationsOff refuses new conversations and messages while they are not
@@ -304,6 +305,10 @@ func (noConversations) StopConversation(context.Context, string, string) (agents
 
 func (noConversations) DeleteConversation(context.Context, string, string) error {
 	return agentstore.ErrConversationNotFound
+}
+
+func (noConversations) FollowConversation(context.Context, string, string) (agentstore.LiveConversation, error) {
+	return agentstore.LiveConversation{}, agentstore.ErrConversationNotFound
 }
 
 func (noConversations) Conversations(context.Context, string, agentstore.ConversationFilter) ([]agentstore.Conversation, error) {

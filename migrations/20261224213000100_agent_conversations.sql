@@ -69,6 +69,16 @@ CREATE INDEX IF NOT EXISTS agent_conversation_messages_waiting_idx ON agent_conv
 COMMENT ON TABLE agent_conversation_messages IS
     'ADR-20261224213000: the messages of a conversation and the replies its runs saved.';
 
+-- What the model of a running turn has said so far; the reply replaces it.
+CREATE TABLE IF NOT EXISTS agent_conversation_drafts (
+    run_id     uuid PRIMARY KEY REFERENCES agent_runs (id) ON DELETE CASCADE,
+    call_id    uuid NOT NULL,
+    content    text NOT NULL CHECK (octet_length(content) <= 65536),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE agent_conversation_drafts IS
+    'ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.';
+
 -- No foreign key, as for the run: the row names an object to delete.
 ALTER TABLE agent_run_workspaces ADD COLUMN IF NOT EXISTS conversation_id uuid;
 CREATE INDEX IF NOT EXISTS agent_run_workspaces_conversation_idx ON agent_run_workspaces (conversation_id)
@@ -77,5 +87,6 @@ CREATE INDEX IF NOT EXISTS agent_run_workspaces_conversation_idx ON agent_run_wo
 -- +goose Down
 DROP INDEX IF EXISTS agent_run_workspaces_conversation_idx;
 ALTER TABLE agent_run_workspaces DROP COLUMN IF EXISTS conversation_id;
+DROP TABLE IF EXISTS agent_conversation_drafts;
 DROP TABLE IF EXISTS agent_conversation_messages;
 DROP TABLE IF EXISTS agent_conversations;

@@ -175,6 +175,13 @@ type AgentConversation struct {
 	DeletedAt              pgtype.Timestamptz
 }
 
+type AgentConversationDraft struct {
+	RunID     pgtype.UUID
+	CallID    pgtype.UUID
+	Content   string
+	UpdatedAt pgtype.Timestamptz
+}
+
 type AgentConversationMessage struct {
 	ConversationID pgtype.UUID
 	Seq            int64

@@ -79,6 +79,9 @@ type AgentRunGrant struct {
 	// RecordContent: the run's version keeps what its model calls read and
 	// wrote (ADR-20261222121500 amendment 1).
 	RecordContent bool
+	// TurnMessage is the start of the user's message when the run is a
+	// conversation's turn (ADR-20261224213000).
+	TurnMessage string
 }
 
 // AgentRunAuthorizer checks, for every request, that the run is running
