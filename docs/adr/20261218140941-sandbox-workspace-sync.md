@@ -279,6 +279,25 @@ is not after the merge stays a conflict. `--merge=false` turns it off, and
   file here, and the next sync merges it again to the same text.
 - The MCP tool runs the CLI, so it merges too. The SDKs do not.
 
+### Local hash cache (amendment 6, owner 2026-12-24)
+
+The CLI keeps the hashes of a local directory's files under
+`<user cache>/gregale/sync/<directory>.hashes` (`wsync.FileCache`), so a sync
+reads only the files whose inode, size, modification time or change time
+moved since the last one. `--watch` starts from it and saves it when it ends.
+
+- A file changed less than 2 s before the scan is not saved: a second write
+  in the same clock tick would leave the same times. Nor is anything on a
+  system without change times (Windows), where a write can keep the
+  modification time.
+- The hashes only decide what a sync plans. A pull still reads and hashes
+  each local file it replaces or deletes, so a wrong hash cannot cost an edit
+  that the pull would overwrite.
+- A missing or damaged file is an empty cache. It is removed 14 days after
+  the directory's last sync.
+- Measured on this repository (80,211 files, 550 MB, M3 Pro): a scan takes
+  1.0–1.5 s instead of 9 s, with an 11 MB file.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
@@ -366,6 +385,6 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 
 ## Not yet
 
-A persistent local hash cache (the CLI hashes the local tree on every run;
-the guest's cache lives in session memory), syncing paths outside
-`/workspace`, and empty directories.
+A hash cache in the SDKs and one that outlives the session in the guest (its
+cache lives in session memory), syncing paths outside `/workspace`, and empty
+directories.
