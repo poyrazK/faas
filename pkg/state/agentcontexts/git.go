@@ -175,7 +175,7 @@ func (s *Store) adopt(ctx context.Context, tx pgx.Tx, installationID int64, repo
 		return err
 	}
 	for _, m := range moved {
-		if _, err := s.q.RequestGitSync(ctx, tx, sqlc.RequestGitSyncParams{AccountID: m.AccountID, Name: m.Name}); err != nil {
+		if _, err := s.q.RequestGitSync(ctx, tx, sqlc.RequestGitSyncParams(m)); err != nil {
 			return err
 		}
 	}
