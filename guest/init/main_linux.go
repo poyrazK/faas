@@ -439,6 +439,14 @@ func boot() error {
 	if err := startTraceBridge(manifest.Tracing, slog.Default()); err != nil {
 		slog.Default().Warn("trace bridge unavailable", "err", err)
 	}
+	// ADR-20261223211542: without the spool no hook is stamped, so a failure
+	// only leaves errors uncaptured.
+	if err := startIssueCapture(manifest, slog.Default()); err != nil {
+		slog.Default().Warn("automatic issue capture unavailable", "err", err)
+	}
+	// The VM powers off once boot returns, with or without sidecars: deliver
+	// the error that ended the app first.
+	defer flushIssueCapture()
 	if manifest.AfterRestore != nil {
 		afterRestore.Store(&afterRestoreRuntime{hook: *manifest.AfterRestore, port: manifest.EffectivePort()})
 		if manifest.AfterRestore.ReloadsIdentity() {
@@ -723,6 +731,7 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 		env = stampProfileEnv(env, m.Profiling, m.ProfilingOnDemand)
 	}
 	env = stampTracingEnv(env, m.Tracing)
+	env = StampIssueCaptureEnv(env, m)
 	env = StampSecretsFileEnv(env, m.SecretReloadSignal != "")
 	env = StampJVMHeapEnv(env, argv...)
 	env = StampRestoreReseedEnv(env, argv...)

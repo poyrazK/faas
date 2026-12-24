@@ -3,6 +3,7 @@ package receivers
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,14 +18,16 @@ import (
 type durableRollupTestStore struct {
 	fakeRollupStore
 	windows   map[uuid.UUID]string
+	late      []bool
 	markerErr error
 }
 
-func (s *durableRollupTestStore) RecordRequestAnalyticsWindow(_ context.Context, id, app uuid.UUID, at time.Time, kind string) error {
+func (s *durableRollupTestStore) RecordRequestAnalyticsWindow(_ context.Context, id, app uuid.UUID, at time.Time, kind string, late bool) error {
 	if s.markerErr != nil {
 		return s.markerErr
 	}
 	s.windows[id] = kind
+	s.late = append(s.late, late)
 	return nil
 }
 
@@ -127,5 +130,37 @@ func TestUnsupportedMethodCountsWithoutInvalidRawInsert(t *testing.T) {
 		if r.DimensionKind == RollupKindRoute && r.Method != "OTHER" {
 			t.Fatalf("unbounded method %q", r.Method)
 		}
+	}
+}
+
+// A row that arrives after a flush took its minute is late even when that
+// flush failed or has not committed: the minute row will not prove it.
+func TestRollupMarkersKnowLateRows(t *testing.T) {
+	store := &durableRollupTestStore{windows: map[uuid.UUID]string{}}
+	a := NewRequestAnalyticsRollups(store, nil, nil)
+	start := time.Now().UTC().Truncate(time.Minute)
+	now := start
+	a.now = func() time.Time { return now }
+	app := uuid.New()
+	add := func(at time.Time) {
+		t.Helper()
+		row := RequestAnalyticsRollupRow{EventID: uuid.New(), AccountID: uuid.New(), AppID: app, DeploymentID: uuid.New(), ReceivedAt: at, Route: "GET /", Method: "GET", Status: 200, Count: 1}
+		if counted, err := a.add(t.Context(), row); !counted || err != nil {
+			t.Fatalf("add: %v %v", counted, err)
+		}
+	}
+	add(start)
+	now = start.Add(3 * time.Minute)
+	if err := a.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	add(start)
+	add(now)
+	if err := a.flush(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	add(now)
+	if want := []bool{false, true, false, true}; !slices.Equal(store.late, want) {
+		t.Fatalf("late markers = %v, want %v", store.late, want)
 	}
 }

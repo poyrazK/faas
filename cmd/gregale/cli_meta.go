@@ -6212,6 +6212,8 @@ var cliCommands = []cliCommand{
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
+				{Name: "static-egress", Short: "leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries", Value: "KIND",
+					ClosedSet: []string{api.SandboxStaticEgressSharedMode}},
 				{Name: "browser", Short: "boot the sandbox browser in the session", Bool: true},
 				{Name: "record", Short: "record the browser session", Bool: true},
 				{Name: "max-actions", Short: "the most browser actions the session runs (default: the plan's)", Value: "N"},
@@ -6254,6 +6256,7 @@ var cliCommands = []cliCommand{
 				"gregale sandbox session create --network web --browser --device iphone-15",
 				"gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile",
 				"gregale sandbox session create --network web --egress-proxy office",
+				"gregale sandbox session create --network web --static-egress shared",
 				"gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m"}},
 			{Name: "open", Short: "Start a web-enabled sandbox and launch Claude Code in this terminal",
 				Flags: []cliFlag{
@@ -6768,10 +6771,12 @@ var cliCommands = []cliCommand{
 			{Name: "on-conflict", Short: "what a path changed on both sides does: fail (default), local, remote or keep-both", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
 			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
 			{Name: "keep", Short: "leave the session this command starts running", Bool: true},
+			{Name: "sync-only", Short: "run no program, not even the one gregale.yaml names", Bool: true},
 		},
 		HelpNotes: []string{
 			"Starts a session, syncs the directory both ways while either side changes, and runs the program after -- with its output live. When the program exits, or on Ctrl-C, it syncs once more and closes the session it started. If that last sync fails or meets a conflict the session is left running and the command says how to go on.",
 			"Ignored files (node_modules/, .venv/, .gitignore and .gregaleignore patterns) are not synced, so install dependencies in the sandbox: they are gone when the session closes, unless you pass --keep.",
+			"The dev.sandbox block of the directory's gregale.yaml sets defaults: command, ports, to, preset, template, ram_mb, network and docker. A flag, or a program after --, wins over it.",
 		},
 		Examples: []string{"gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'", "gregale sandbox dev . -- npm test", "gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"},
 	},
@@ -6787,6 +6792,17 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "only the npm or the python files", Value: "npm|python"},
 			}, Notes: []string{"No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command."},
 				Examples: []string{"gregale sandbox sdk download --kind npm --dir ./vendor", "gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl"}},
+		},
+	},
+	{
+		// ADR-20261220090000 §2.
+		Name:    "sandbox-egress-addresses",
+		DocSlug: "sandbox-egress-addresses",
+		Short:   "List the fixed addresses static egress sandbox sessions leave from",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the addresses to put in an allowlist",
+				Notes:    []string{"A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers' sandboxes leave from them too: keep your own authentication in place."},
+				Examples: []string{"gregale sandbox egress address list", "gregale sandbox egress address list --json"}},
 		},
 	},
 	{
@@ -8398,6 +8414,7 @@ var cliCommands = []cliCommand{
 				{Name: "org-sso", Value: "on|off", Short: "let organizations verify their email domains and connect their own identity provider (needs --sso on)", ClosedSet: []string{"on", "off"}},
 				{Name: "oauth-server", Value: "on|off", Short: "the OAuth 2.1 authorization server, for third-party apps and MCP clients; manage clients with gregale auth oauth-clients", ClosedSet: []string{"on", "off"}},
 				{Name: "oauth-registration", Value: "on|off", Short: "let OAuth clients register themselves (RFC 7591), as MCP clients do", ClosedSet: []string{"on", "off"}},
+				{Name: "oauth-org-resources", Value: "URLS", Short: "comma-separated OAuth resources whose client tokens may list their user's organizations, such as a product's customer MCP address; replaces the list (none clears it)"},
 				{Name: "anonymous", Value: "on|off", Short: "let people start without an account (anonymous users); turn on CAPTCHA with it", ClosedSet: []string{"on", "off"}},
 				{Name: "anonymous-retention", Value: "DAYS", Short: "days an anonymous user may stay idle before it is deleted, or forever"},
 				{Name: "identity-linking", Value: "on|off", Short: "let signed-in users link and unlink sign-in methods", ClosedSet: []string{"on", "off"}},
@@ -10761,6 +10778,7 @@ var cliCommands = []cliCommand{
 				{Name: "inspect", Short: "Inspect the active graph and environment deployments"},
 				{Name: "release-sets", Short: "List release graphs and qualify changes with binding checks", Notes: []string{"Covers activation, rollback and deactivation."}, Subcommands: []cliSub{
 					{Name: "diff", Short: "Compare project release activations across workloads", Positionals: []string{"<project>", "<environment>"}, Examples: []string{"gregale environment release-sets diff shop production --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact-timeline --json"}, Flags: []cliFlag{{Name: "activation", Value: "UUID|list", Short: "activation to compare, or list the recorded switches"}, {Name: "against-activation", Value: "UUID", Short: "earlier activation to use as the baseline"}, {Name: "impact", Bool: true, Short: "review recorded workload impact"}, {Name: "impact-timeline", Bool: true, Short: "review each activation in the selected interval"}, {Name: "flag-before", Value: "VERSION", Short: "page older flag publications with --impact-timeline"}, {Name: "gateway-before", Value: "CURSOR", Short: "page older gateway edits with --impact-timeline"}, {Name: "config-before", Value: "VERSION", Short: "page older environment configuration publications with --impact-timeline"}, {Name: "sealed-before", Value: "CURSOR", Short: "page older sealed variable changes with --impact-timeline"}, {Name: "change-timeline", Short: "review all recorded changes in time order"}, {Name: "since-activation", Bool: true, Short: "review recorded changes since the active activation"}, {Name: "change-through", Value: "TIMESTAMP", Short: "reuse the cutoff of a changes-since-activation window"}, {Name: "change-kind", Value: "KIND", Short: "filter the change timeline by kind"}, {Name: "change-before", Value: "CURSOR", Short: "page older recorded changes"}, {Name: "org", Value: "SLUG", Short: "organization that owns the project"}, {Name: "before", Value: "CURSOR", Short: "cursor for older history or intervening activations"}, {Name: "limit", Value: "N", Short: "history page size"}}},
+					{Name: "start", Short: "Publish a project's first production release from its running deployments (preview)", Notes: []string{"Copies the deployments, variables and secrets without a build; production keeps serving until every copy answers."}, Positionals: []string{"<project>"}, Examples: []string{"gregale environment release-sets start shop --plan", "gregale environment release-sets start shop --yes"}, Flags: []cliFlag{{Name: "plan", Bool: true, Short: "show the plan and change nothing"}, {Name: "replace-production-values", Bool: true, Short: "replace production values that no deployment reads today"}, {Name: "yes", Bool: true, Short: "start without asking"}}},
 					{Name: "stage", Short: "Lease capacity for exact candidate services without switching", Notes: []string{"The capacity is billable; routes are not switched."}, Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{{Name: "file", Value: "FILE", Req: true, Short: "prepared forward or rollback manifest JSON"}, {Name: "ttl-seconds", Value: "N", Short: "lease duration, 1–1800 seconds; repeating does not extend"}}},
 					{Name: "stage-status", Short: "Observe staging readiness, blockers and expiry", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{{Name: "stage", Value: "UUID", Req: true, Short: "stage identity"}}},
 					{Name: "cancel-stage", Short: "Cancel temporary candidate capacity", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{{Name: "stage", Value: "UUID", Req: true, Short: "stage identity"}}},

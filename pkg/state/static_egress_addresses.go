@@ -106,8 +106,12 @@ func validateStaticEgressAddress(addr StaticEgressAddress) error {
 	default:
 		return fmt.Errorf("state: static egress address kind %q is not app, sandbox_pool or sandbox_dedicated", addr.Kind)
 	}
-	if !addr.IP.Is4() {
-		return fmt.Errorf("state: static egress address must be IPv4")
+	// ADR-20261220090000 §4: only the published pool names IPv6 addresses.
+	if !addr.IP.Is4() && staticEgressKind(addr) != StaticEgressKindSandboxPool {
+		return fmt.Errorf("state: a static egress address that is not in the sandbox pool must be IPv4")
+	}
+	if err := api.ValidateStaticEgressInventoryIP(addr.IP); err != nil && !addr.IP.Is4() {
+		return fmt.Errorf("state: static egress address: %w", err)
 	}
 	if strings.TrimSpace(addr.NodeID) == "" {
 		return fmt.Errorf("state: static egress address needs a node")

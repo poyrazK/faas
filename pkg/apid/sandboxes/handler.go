@@ -42,7 +42,7 @@ type Store interface {
 	SandboxCLIAppGrantsEnabled(ctx context.Context) (bool, error)
 	Sandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
-	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec int, expiresAt time.Time) (agentstore.Sandbox, error)
+	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (agentstore.Sandbox, error)
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
@@ -69,6 +69,11 @@ type Handler struct {
 	JobSecrets        *SandboxJobSecretService
 	// JobTemplates is enabled after agentd and schedd honor pinned builds.
 	JobTemplates bool
+	// JobPullRequests admits triggers that run saved jobs on pull requests
+	// (ADR-20261223224611).
+	JobPullRequests bool
+	// JobPullRequest reads a pull request's current state from GitHub.
+	JobPullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error)
 	// JobSteps gates admission until all apid workers understand step progress.
 	JobSteps          bool
 	JobQueue          bool
@@ -94,10 +99,13 @@ type Handler struct {
 	// installation into the account's workspace using its sandbox token.
 	OpenCheckout     func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (CheckoutArchive, *api.Problem)
 	CheckJobCheckout func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem)
-	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
-	Store            Store
-	Tokens           *sandboxtoken.Issuer
-	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
+	// TriggerRepository resolves a repository the account can read to GitHub's
+	// spelling, its installation and GitHub's repository ID.
+	TriggerRepository func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem)
+	PublishCheckout   func(context.Context, string, string, string, io.Reader) error
+	Store             Store
+	Tokens            *sandboxtoken.Issuer
+	Audit             func(ctx context.Context, action, accountID string, fields map[string]any)
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
@@ -299,6 +307,10 @@ type Handler struct {
 
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
+
+	// toolCallWake wakes an idle call worker for a call just queued.
+	toolCallWakeOnce sync.Once
+	toolCallWake     chan struct{}
 
 	// implicitResumes throttles implicit resume requests per session.
 	implicitResumes resumeThrottle
@@ -676,9 +688,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 	timed := body.IdleTimeoutS != nil || body.LifetimeS != nil
 	var idle int
 	var expires time.Time
+	var lifetime int
 	if timed {
 		var prob *api.Problem
-		if idle, expires, prob = h.timeouts(acct, sb, body); prob != nil {
+		if idle, lifetime, expires, prob = h.timeouts(acct, sb, body); prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
@@ -693,7 +706,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request, acct state.Acco
 			return
 		}
 	}
-	if sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, expires); err != nil {
+	if sb, err = h.Store.UpdateSandboxTimeouts(r.Context(), acct.ID, sb.ID, idle, lifetime, expires); err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.update", err))
 		return
 	}

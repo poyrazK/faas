@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { Sandbox, SyncConflictError } from '../src/index.js';
+import { CHUNK_MAX, CHUNK_THRESHOLD, chunkFile } from '../src/chunks.js';
 import * as w from '../src/wsync.js';
 
 const FIXTURES = path.join(process.cwd(), 'test', 'fixtures');
@@ -104,6 +105,20 @@ test('a fetch stream pkg/wsync wrote reads as its ops', () => {
   assert.deepEqual(ops.map(streamOpJSON), V.fetch.ops);
 });
 
+test('files are cut into the chunks pkg/wsync cuts', async () => {
+  const v = V.chunks as { seeds: number; zeros: number; sha256: string; chunks: { Hash: string; Size: number }[] };
+  const dir = await tmpdir();
+  try {
+    const parts = Array.from({ length: v.seeds }, (_, i) => createHash('sha256').update(String(i)).digest());
+    await fsp.writeFile(path.join(dir, 'f'), Buffer.concat([...parts, Buffer.alloc(v.zeros)]));
+    const { refs, hash } = await chunkFile(path.join(dir, 'f'));
+    assert.equal(hash, v.sha256);
+    assert.deepEqual(refs, v.chunks.map((c) => ({ hash: c.Hash, size: c.Size })));
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('the push stream this SDK writes reads back as its ops, and Go reads the fixture', async () => {
   const dir = await tmpdir();
   try {
@@ -162,6 +177,18 @@ const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
 /** A session whose /workspace is a real directory, applying pushes the way guest-init does. */
 function fakeSandbox(workspace: string) {
   const calls: string[] = [];
+  /** The chunk store guest-init keeps, and what it has been sent. */
+  const store = new Map<string, Buffer>();
+  const sent = { chunks: 0, bytes: 0 };
+  const index = async (file: string) => {
+    if (!existsSync(file) || !statSync(file).isFile()) return;
+    const data = readFileSync(file);
+    let off = 0;
+    for (const r of (await chunkFile(file)).refs) {
+      store.set(r.hash, Buffer.from(data.subarray(off, off + r.size)));
+      off += r.size;
+    }
+  };
   const fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
     const method = init.method ?? 'GET';
@@ -187,10 +214,38 @@ function fakeSandbox(workspace: string) {
       const want = new TextDecoder().decode(body as Uint8Array).split('\n').filter(Boolean);
       const idx = w.newIndex((await w.scan(dir, new w.Matcher())).entries);
       const ops = want.map((x): w.Op => ({ kind: 'put', path: x, entry: idx.get(x), base: w.ABSENT }));
+      for (const op of ops) {
+        if (url.searchParams.get('chunked') === 'true' && (op.entry?.size ?? 0) >= CHUNK_THRESHOLD) op.chunks = (await chunkFile(path.join(dir, op.path))).refs;
+      }
       return new Response(await w.writeStream(dir, ops), { status: 200 });
+    }
+    if (sub === '/files:chunks-missing') {
+      const req = JSON.parse(String(body)) as { hashes: string[]; sources: string[] };
+      for (const p of req.sources) await index(path.join(dir, p));
+      return json(200, { missing: req.hashes.filter((h) => !store.has(h)) });
+    }
+    if (sub === '/files:chunks-put') {
+      for (const [h, data] of w.readChunkTar(body as Uint8Array, 4096)) {
+        assert.equal(createHash('sha256').update(data).digest('hex'), h);
+        store.set(h, data);
+        sent.chunks++;
+        sent.bytes += data.length;
+      }
+      return json(200, {});
+    }
+    if (sub === '/files:chunks-get') {
+      for (const e of (await w.scan(dir, new w.Matcher())).entries) await index(path.join(dir, e.path));
+      const want = new TextDecoder().decode(body as Uint8Array).split('\n').filter(Boolean);
+      return new Response(w.writeChunkTar(want.map((h) => [h, store.get(h)!])), { status: 200 });
     }
     if (sub === '/files:sync') {
       const ops = w.readStream(body as Uint8Array);
+      for (const op of ops) {
+        if (!op.chunks) continue;
+        const got = op.chunks.map((c) => store.get(c.hash));
+        if (got.includes(undefined)) return json(409, { title: 'Conflict', status: 409, code: 'sandbox_sync_missing_chunks', detail: 'send the chunks again' });
+        op.data = Buffer.concat(got as Buffer[]);
+      }
       const puts = ops.filter((o) => o.kind === 'put');
       const want = new Map(puts.map((o) => [o.path, w.streamOpVersion(o)]));
       const expect = new Map(puts.map((o) => [o.path, o.base!]));
@@ -204,7 +259,7 @@ function fakeSandbox(workspace: string) {
     }
     return json(404, { code: 'not_found' });
   };
-  return { calls, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
+  return { calls, store, sent, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
 }
 
 async function put(root: string, rel: string, content: string) {
@@ -286,6 +341,123 @@ test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it'
     assert.equal(saved.sandbox_id, ID);
     assert.equal(saved.remote, '.');
     assert.equal(files[0], path.basename(w.basePath(state, ID, local, '.')));
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+/** 2 MiB that no chunk repeats in. */
+const bigData = () => Buffer.concat(Array.from({ length: 65536 }, (_, i) => createHash('sha256').update(String(i)).digest()));
+
+test('Sandbox.sync sends only the changed chunks of a large file, each way', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    const data = bigData();
+    await fsp.writeFile(path.join(local, 'big.bin'), data);
+    await put(local, 'small.txt', 's');
+    const f = fakeSandbox(remote);
+    const sb = await Sandbox.connect(ID, f.opts);
+    let r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    const n = r.pushed.chunks!.chunks;
+    assert.ok(n > 10);
+    assert.deepEqual(r.pushed.chunks, { chunks: n, transferred: n, reused: 0 });
+    assert.ok(readFileSync(path.join(remote, 'big.bin')).equals(data));
+
+    // An insert near the middle: the chunks around it go, the rest are cut
+    // from the sandbox's old copy.
+    f.store.clear();
+    f.sent.bytes = 0;
+    const edited = Buffer.concat([data.subarray(0, 1 << 20), Buffer.from('an edit'), data.subarray(1 << 20)]);
+    await fsp.writeFile(path.join(local, 'big.bin'), edited);
+    r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.ok(r.pushed.chunks!.transferred <= 3 && r.pushed.chunks!.reused > 5, JSON.stringify(r.pushed));
+    assert.ok(f.sent.bytes <= 3 * CHUNK_MAX, String(f.sent.bytes));
+    assert.ok(readFileSync(path.join(remote, 'big.bin')).equals(edited));
+
+    // The same the other way.
+    await fsp.writeFile(path.join(remote, 'big.bin'), data);
+    r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.ok(r.pulled.chunks!.transferred <= 3 && r.pulled.chunks!.reused > 5, JSON.stringify(r.pulled));
+    assert.ok(readFileSync(path.join(local, 'big.bin')).equals(data));
+
+    // Nothing to send: no chunk call.
+    f.calls.length = 0;
+    assert.equal((await sb.sync(local, { stateDir: state })).planned.length, 0);
+    assert.deepEqual(f.calls, ['POST /files:manifest']);
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync sends chunks again after a failed call or when the sandbox dropped some', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    await fsp.writeFile(path.join(local, 'big.bin'), bigData());
+    const f = fakeSandbox(remote);
+    const inner = f.opts.fetch;
+    let puts = 0;
+    let syncs = 0;
+    f.opts.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/files:chunks-put') && ++puts === 1) return new Response('{}', { status: 503 });
+      if (url.includes('/files:sync') && ++syncs === 1) f.store.delete((await chunkFile(path.join(local, 'big.bin'))).refs[0]!.hash);
+      return await inner(input, init);
+    }) as typeof globalThis.fetch;
+    const sb = await Sandbox.connect(ID, f.opts);
+    const r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.deepEqual([puts, syncs], [3, 2]);
+    assert.ok(readFileSync(path.join(remote, 'big.bin')).equals(bigData()));
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync sends whole files to a sandbox from before chunks', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    await fsp.writeFile(path.join(local, 'big.bin'), bigData());
+    const f = fakeSandbox(remote);
+    const inner = f.opts.fetch;
+    let asked = 0;
+    f.opts.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).includes('/files:chunks-')) return await inner(input, init);
+      asked++;
+      return new Response(JSON.stringify({ status: 501, code: 'sandbox_unsupported', detail: 'not here' }), { status: 501 });
+    }) as typeof globalThis.fetch;
+    const r = await (await Sandbox.connect(ID, f.opts)).sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.pushed.chunks, asked], [true, undefined, 1]);
+    assert.ok(readFileSync(path.join(remote, 'big.bin')).equals(bigData()));
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync writes nothing when a pulled chunk is not what its name says', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    await fsp.writeFile(path.join(remote, 'big.bin'), bigData());
+    const f = fakeSandbox(remote);
+    const inner = f.opts.fetch;
+    f.opts.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).includes('/files:chunks-get')) return await inner(input, init);
+      const want = new TextDecoder().decode(init!.body as Uint8Array).split('\n').filter(Boolean);
+      return new Response(w.writeChunkTar(want.map((h) => [h, Buffer.from('evil')])), { status: 200 });
+    }) as typeof globalThis.fetch;
+    const sb = await Sandbox.connect(ID, f.opts);
+    await assert.rejects(sb.sync(local, { stateDir: state }), /did not arrive as sent/);
+    assert.deepEqual(await fsp.readdir(local), []);
   } finally {
     for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
   }

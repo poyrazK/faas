@@ -146,6 +146,22 @@ attempt asking again what is missing, and a later sync resumes the same way.
 A node from before slice 3 answers `sandbox_unsupported` to `chunks_missing`,
 and the CLI then sends whole files; an old guest ignores `chunked` on fetch.
 
+#### Chunks in the SDKs (amendment 8, owner 2026-12-24)
+
+The three SDKs' syncs use the same routes, limits, retries and whole-file
+fallback as the CLI. `TestVectors` records how `pkg/wsync` cuts a fixed 1.7 MB
+input, and each port must cut it the same: a port that cut differently would
+still sync, but would reuse nothing.
+
+- Go keeps fetched chunks in the CLI's store, so a pull resumes too.
+- TypeScript and Python keep no local store: they take chunks from the local
+  file being replaced and hold the rest in memory. A stopped push still resumes,
+  from the sandbox's store; a stopped pull fetches its chunks again.
+- Python cuts about 12 MB/s (TypeScript about 116 MB/s; M3 Pro), so its push
+  cuts only files the sandbox has an older version of, where most chunks are
+  already there. New files go whole, unless together they are over the memory
+  limit.
+
 ### Watch (slice 4)
 
 `--watch` syncs once, then again whenever either side changes, until
@@ -256,6 +272,17 @@ follows. It adds no API: every call is one the CLI already makes.
 - It does not restart the program on a change: development servers watch
   their own files, which the sync writes.
 
+### `dev.sandbox` in gregale.yaml (amendment 7, owner 2026-12-24)
+
+The `dev.sandbox` block of the synced directory's `gregale.yaml` holds
+`sandbox dev`'s defaults for a team: `command` (run with `sh -c`), `ports`,
+`to`, `preset`, `template`, `ram_mb`, `network` and `docker`. A flag, or a
+program after `--`, wins over its key, and `--sync-only` runs no program. The
+keys that shape a session do not apply to one named with `--session`. A file
+that does not parse stops the command, rather than starting a session without
+the settings it names. Only the CLI reads the block; deploys validate and
+ignore it.
+
 ### Merging edits (amendment 5, owner 2026-12-23)
 
 A two-way CLI sync merges a file both sides edited, by lines against the
@@ -278,6 +305,25 @@ is not after the merge stays a conflict. `--merge=false` turns it off, and
   and the merged file is a local edit of it. A failed push leaves the merged
   file here, and the next sync merges it again to the same text.
 - The MCP tool runs the CLI, so it merges too. The SDKs do not.
+
+### Local hash cache (amendment 6, owner 2026-12-24)
+
+The CLI keeps the hashes of a local directory's files under
+`<user cache>/gregale/sync/<directory>.hashes` (`wsync.FileCache`), so a sync
+reads only the files whose inode, size, modification time or change time
+moved since the last one. `--watch` starts from it and saves it when it ends.
+
+- A file changed less than 2 s before the scan is not saved: a second write
+  in the same clock tick would leave the same times. Nor is anything on a
+  system without change times (Windows), where a write can keep the
+  modification time.
+- The hashes only decide what a sync plans. A pull still reads and hashes
+  each local file it replaces or deletes, so a wrong hash cannot cost an edit
+  that the pull would overwrite.
+- A missing or damaged file is an empty cache. It is removed 14 days after
+  the directory's last sync.
+- Measured on this repository (80,211 files, 550 MB, M3 Pro): a scan takes
+  1.0–1.5 s instead of 9 s, with an 11 MB file.
 
 ### Tool surfaces (slice 5b)
 
@@ -354,9 +400,10 @@ gateway and vmmd, then the runtime (guest-init in the base image).
    (ci-light), behind a `go1.25` build constraint because `os.Root`'s
    methods need it while the module still says Go 1.23. All three keep the
    CLI's base file (same name and shape), so the CLI and an SDK can take
-   turns on one directory pair. They send whole files only, held in memory
-   up to 1 GiB each way in TypeScript and Python (`SYNC_MAX_TRANSFER_BYTES`);
-   no chunks, git fast path or watch: those stay in the CLI. Parity is
+   turns on one directory pair. They send large files as chunks (amendment
+   8) and hold up to 1 GiB of changed files in memory in TypeScript and Python
+   (`SYNC_MAX_TRANSFER_BYTES`); no git fast path or watch: those stay in the
+   CLI. Parity is
    tested, not assumed: `pkg/wsync`'s `TestVectors` writes
    `testdata/vectors.json` (ignore grammar, nested ignore files, versions,
    every plan over four states, a scanned tree, a Go fetch stream) and
@@ -366,6 +413,6 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 
 ## Not yet
 
-A persistent local hash cache (the CLI hashes the local tree on every run;
-the guest's cache lives in session memory), syncing paths outside
-`/workspace`, and empty directories.
+A hash cache in the SDKs and one that outlives the session in the guest (its
+cache lives in session memory), syncing paths outside `/workspace`, and empty
+directories.

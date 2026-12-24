@@ -2,10 +2,10 @@
 (ADR-20261218140941 slice 6).
 
 Three-way against the base both sides last agreed on, kept in the same file
-the gregale CLI uses, so the two can take turns. Whole files only, held in
-memory up to SYNC_MAX_TRANSFER_BYTES a sync: for chunked, resumable
-transfers of big trees, and the git fast path, use `gregale sandbox session
-sync`. Both sides apply all or nothing: a conflict changes nothing and is
+the gregale CLI uses, so the two can take turns. An edit to a large file
+sends only the chunks around it (chunks.py); a sync holds up to
+SYNC_MAX_TRANSFER_BYTES in memory. For trees over that, the git fast path and
+watching, use `gregale sandbox session sync`. Both sides apply all or nothing: a conflict changes nothing and is
 reported.
 """
 
@@ -18,12 +18,14 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 
 from . import wsync
+from .chunks import ChunkCounts, pull_chunks, push_chunks
 from .connection import Connection
-from .errors import NotFoundException, SyncConflictException
+from .errors import NotFoundException, SandboxException, SyncConflictException
 
 #: The most files a synced tree may hold.
 SYNC_MAX_ENTRIES = 1_000_000
-#: The most bytes one sync moves each way.
+#: The most bytes of changed files one sync holds in memory: everything it
+#: pulls, and the files it pushes whole (large ones can go in chunks).
 SYNC_MAX_TRANSFER_BYTES = 1 << 30
 
 
@@ -32,6 +34,8 @@ class SyncSide:
     written: int = 0
     deleted: int = 0
     bytes: int = 0
+    #: The large files sent as chunks; None when there were none.
+    chunks: Optional[ChunkCounts] = None
 
 
 @dataclass
@@ -93,6 +97,21 @@ def _remote_manifest(conn: Connection, rel: str, matcher: wsync.Matcher) -> List
     return entries
 
 
+def _is_file(idx: wsync.Index, p: str) -> bool:
+    e = idx.get(p)
+    return e is not None and e.type == "file"
+
+
+def _push(conn: Connection, rel: str, local: str, ops: List[wsync.Op], remote: wsync.Index) -> SyncSide:
+    counts = push_chunks(conn, rel, local, ops, lambda p: _is_file(remote, p), SYNC_MAX_TRANSFER_BYTES)
+    if sum(op.entry.size for op in ops if op.entry is not None and op.chunks is None) > SYNC_MAX_TRANSFER_BYTES:
+        raise ValueError(
+            f"the changed files are over {SYNC_MAX_TRANSFER_BYTES} bytes; sync a smaller directory or use the gregale CLI, which streams them"
+        )
+    got = conn.json("POST", "/files:sync", query={"path": rel}, body=wsync.write_stream(local, ops), content_type="application/gzip")
+    return SyncSide(int(got.get("written", 0)), int(got.get("deleted", 0)), int(got.get("bytes", 0)), counts if counts.chunks else None)
+
+
 def sync_workspace(
     conn: Connection,
     local_dir: str,
@@ -147,32 +166,40 @@ def sync_workspace(
             expect[wsync.conflict_copy(p)] = wsync.ABSENT
         fetch = sorted(want)
         ops: List[wsync.StreamOp] = []
+        counts = ChunkCounts()
         if fetch:
             res = conn.call(
-                "POST", "/files:fetch", query={"path": rel}, body=("\n".join(fetch) + "\n").encode(), content_type="text/plain", accept="application/gzip"
+                "POST",
+                "/files:fetch",
+                query={"path": rel, "chunked": "true"},
+                body=("\n".join(fetch) + "\n").encode(),
+                content_type="text/plain",
+                accept="application/gzip",
             )
             try:
                 body = res.read()
             finally:
                 res.close()
             ops = wsync.read_stream(body, SYNC_MAX_TRANSFER_BYTES)
+            counts = pull_chunks(conn, rel, local, ops, lambda p: _is_file(local_idx, p))
         # Puts and deletes apply together, so a directory the sandbox replaced
         # with a file (or a file with a directory) converges.
         applied = wsync.apply_pull(local, ops, want, expect, rename, deletes)
         if not applied.applied:
             result.conflicts = applied.conflicts
             return result
-        result.pulled = SyncSide(applied.written, applied.deleted, applied.bytes)
+        result.pulled = SyncSide(applied.written, applied.deleted, applied.bytes, counts if counts.chunks else None)
 
     if plan.push:
-        size = sum(op.entry.size for op in plan.push if op.entry is not None)
-        if size > SYNC_MAX_TRANSFER_BYTES:
-            raise ValueError(
-                f"the changed files are over {SYNC_MAX_TRANSFER_BYTES} bytes; sync a smaller directory or use the gregale CLI, which streams them"
-            )
-        stream = wsync.write_stream(local, plan.push)
         try:
-            got = conn.json("POST", "/files:sync", query={"path": rel}, body=stream, content_type="application/gzip")
+            try:
+                result.pushed = _push(conn, rel, local, plan.push, remote_idx)
+            except SandboxException as err:
+                # The sandbox dropped a chunk it had (an edit there, a full
+                # store): send again once.
+                if "sandbox_sync_missing_chunks" not in str(err):
+                    raise
+                result.pushed = _push(conn, rel, local, plan.push, remote_idx)
         except SyncConflictException as err:
             if result.pulled.written + result.pulled.deleted > 0:
                 # The pull already changed the local tree: keep a base that
@@ -183,7 +210,6 @@ def sync_workspace(
                 wsync.save_base(state_file, conn.sandbox_id, local, rel, nxt, git_head)
             result.conflicts = err.conflicts
             return result
-        result.pushed = SyncSide(int(got.get("written", 0)), int(got.get("deleted", 0)), int(got.get("bytes", 0)))
 
     result.applied = True
     nxt = sorted(wsync.next_base(plan, base, local_idx, remote_idx).values(), key=lambda e: e.path)
