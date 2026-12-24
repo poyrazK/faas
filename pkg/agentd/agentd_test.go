@@ -942,6 +942,10 @@ func TestApprovalWaitsExtendTheDeadline(t *testing.T) {
 	ctx := context.Background()
 	fake := &fakeSchedd{}
 	fake.running = func(runID string) {
+		// Its approval below waited in the past, so the run has run that long.
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET running_at = now() - interval '5 minutes' WHERE id = $1`, runID); err != nil {
+			t.Error(err)
+		}
 		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, created_at, expires_at)
 			VALUES ($1, $2, 'web_fetch', $3, now() - interval '30 seconds', now() + interval '1 hour')`,
 			runID, account, strings.Repeat("a", 64)); err != nil {

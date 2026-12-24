@@ -11,7 +11,7 @@ SET LOCAL lock_timeout = '5s';
 -- counts tool_calls alone leaves safe_tool_calls behind, so such a run fails
 -- instead of restarting.
 ALTER TABLE agent_run_capability_summaries
-    ADD COLUMN IF NOT EXISTS safe_tool_calls integer NOT NULL DEFAULT 0 CHECK (safe_tool_calls >= 0),
+    ADD COLUMN IF NOT EXISTS safe_tool_calls integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS acted_at timestamptz;
 COMMENT ON COLUMN agent_run_capability_summaries.safe_tool_calls IS
     'ADR-20261224110000: the tool_calls that could only read, or never ran.';

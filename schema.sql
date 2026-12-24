@@ -42913,7 +42913,6 @@ CREATE TABLE public.agent_run_capability_summaries (
     safe_tool_calls integer DEFAULT 0 NOT NULL,
     acted_at timestamp with time zone,
     CONSTRAINT agent_run_capability_summaries_refused_calls_check CHECK ((refused_calls >= 0)),
-    CONSTRAINT agent_run_capability_summaries_safe_tool_calls_check CHECK ((safe_tool_calls >= 0)),
     CONSTRAINT agent_run_capability_summaries_tool_calls_check CHECK ((tool_calls >= 0))
 );
 
