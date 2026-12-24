@@ -39,6 +39,7 @@ async def main() -> None:
             trial_paths=TrialPaths(trial_dir=root / "trial"),
             task_env_config=EnvironmentConfig(docker_image=IMAGE, workdir="/app", memory_mb=512, env={"TASK": "smoke"}),
             network_policy=NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["pypi.org"]),
+            allow_subdomains=True,
             **({"labels": {"e2ej": label}} if label else {}),
         )
         await env.start(force_build=False)
@@ -51,6 +52,13 @@ async def main() -> None:
             check("non-zero exit is a result", r.return_code == 3, r)
             r = await env.exec("echo before; sleep 30", timeout_sec=2)
             check("timeout is 124", r.return_code == 124 and r.stdout == "before\n", r)
+            for user in (None, 65534):
+                tick = asyncio.create_task(env.exec("(while :; do date +%s%N > /tmp/tick; sleep 0.2; done) & wait", user=user))
+                await asyncio.wait({tick}, timeout=3)
+                tick.cancel()
+                await asyncio.wait({tick})
+                r = await env.exec("a=$(cat /tmp/tick); sleep 1; [ -n \"$a\" ] && [ \"$a\" = \"$(cat /tmp/tick)\" ]; s=$?; rm -f /tmp/tick; exit $s")
+                check(f"a cancelled command leaves nothing running, user {user or 'root'}", tick.cancelled() and r.return_code == 0, r)
             script = root / "run.sh"
             script.write_text("#!/bin/sh\necho ran\n")
             script.chmod(0o755)

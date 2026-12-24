@@ -61,10 +61,12 @@ def _without_local_capabilities(message: Dict[str, Any]) -> Dict[str, Any]:
 class ACPTransport:
     """acp's message transport (send, receive, close) over one background command."""
 
-    def __init__(self, sandbox: AsyncSandbox, handle: Any, *, timeout: float, max_message_bytes: int, on_stderr: Optional[StderrHandler]) -> None:
+    def __init__(self, sandbox: AsyncSandbox, handle: Any, *, timeout: float, stop_timeout: float, max_message_bytes: int, on_stderr: Optional[StderrHandler]) -> None:
         self._sandbox = sandbox
         self._handle = handle
         self._timeout = timeout
+        self._stop_timeout = stop_timeout
+        self._ending: "Optional[asyncio.Task[None]]" = None
         self._max = max_message_bytes
         self._on_stderr = on_stderr
         self._messages: "asyncio.Queue[Optional[Dict[str, Any]]]" = asyncio.Queue()
@@ -117,6 +119,22 @@ class ACPTransport:
         return message
 
     async def close(self) -> None:
+        """For acp, whose connection closed: nobody is left to talk to the agent."""
+        if self._ending is None:
+            self._ending = asyncio.create_task(self._end())
+        # The process may have ended already, so a refused write is no error.
+        with contextlib.suppress(Exception):
+            await self.close_input()
+
+    async def _end(self) -> None:
+        """Kills the agent if it does not exit in time, or if the loop stops first."""
+        try:
+            await asyncio.wait_for(self.exited(), self._stop_timeout)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            with contextlib.suppress(Exception):
+                await self.kill()
+
+    async def close_input(self) -> None:
         """Ends the agent's input, which asks it to exit."""
         async with self._lock:
             await self._sandbox.commands.close_stdin(self._handle.pid)

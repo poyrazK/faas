@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import http.client
 import logging
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -106,7 +107,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
             env.default_user = "agent"
             await env.exec("id")
             self.assertEqual(self.fake.execs[-1]["cmd"][3:], ["sh", "agent", "id"])
-            self.assertIn("su -s /bin/bash", self.fake.execs[-1]["cmd"][2])
+            self.assertIn('su -s /bin/bash "$c"', self.fake.execs[-1]["cmd"][2])
             await env.exec("id", user=0)
             self.assertEqual(self.fake.execs[-1]["cmd"], ["/bin/bash", "-c", "id"])
 
@@ -115,6 +116,26 @@ class Case(unittest.IsolatedAsyncioTestCase):
         async with self.started({"workdir": None, "env": {"LANG": "tr_TR.UTF-8"}}) as env:
             res = await env.exec("pwd; echo $PATH $LANG")
             self.assertEqual(res.stdout, f"{self.fake.root}/app/src\n/opt/conda/bin:{module.DEFAULT_PATH} tr_TR.UTF-8\n")
+
+    def test_su_does_not_start_a_session_a_kill_would_miss(self):
+        su = self.tmp / "su"
+        for usage, want in (("-c, --command\\n --session-command", "--session-command"), ("su [OPTIONS] -c CMD", "-c")):
+            su.write_text(f"#!/bin/sh\n[ \"$1\" = --help ] && printf '%b\\n' '{usage}' && exit\nprintf '%s|' \"$@\"\n")
+            su.chmod(0o755)
+            out = subprocess.run(["/bin/sh", "-c", module._AS_USER, "sh", "agent", "id -u"], env={"PATH": f"{self.tmp}:/usr/bin:/bin"}, capture_output=True, text=True)
+            self.assertEqual(out.stdout, f"-s|/bin/bash|{want}|id -u|agent|")
+
+    def test_a_stage_inherits_from_the_earlier_stage_it_is_built_from(self):
+        def parse(text):
+            (self.task / "Dockerfile").write_text(text)
+            env = self.env({"workdir": None})
+            return env._workdir, env._image_env
+
+        base = "ARG V=3\nFROM python:$V AS Base\nENV A=1 PATH=/opt/x:$PATH\nWORKDIR /app\nFROM base AS mid\nWORKDIR src\n"
+        path = f"/opt/x:{module.DEFAULT_PATH}"
+        self.assertEqual(parse(base + "FROM --platform=linux/amd64 mid\nENV B=$A"), ("/app/src", {"A": "1", "B": "1", "PATH": path}))
+        self.assertEqual(parse(base + "ENV LATE=1\nFROM base\nENV B=2\n"), ("/app", {"A": "1", "B": "2", "PATH": path}))
+        self.assertEqual(parse(base + "FROM debian\nENV B=2\nCOPY --from=base /a /a\n"), ("/", {"B": "2"}))
 
     async def test_a_plan_with_a_lower_timeout_cap_is_learned_once(self):
         self.fake.cap_s = 300

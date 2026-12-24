@@ -81,7 +81,7 @@ class AsyncACPAgent:
         except BaseException:
             self._started = False
             raise
-        self._transport = ACPTransport(self._sandbox, handle, **self._transport_opts)
+        self._transport = ACPTransport(self._sandbox, handle, stop_timeout=DEFAULT_STOP_TIMEOUT, **self._transport_opts)
         self._connection = acp.connect_to_agent(self._client, self._transport)
 
     def _running(self) -> ACPTransport:
@@ -110,7 +110,7 @@ class AsyncACPAgent:
         async def ask() -> ACPAgentResult:
             # The process may have ended already, so a refused write is no error.
             with contextlib.suppress(Exception):
-                await transport.close()
+                await transport.close_input()
             return await transport.exited()
 
         try:
@@ -118,6 +118,11 @@ class AsyncACPAgent:
         except asyncio.TimeoutError:
             await transport.kill()
             result = await transport.exited()
+        except asyncio.CancelledError:
+            # Nobody waits for it to exit any more.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(transport.kill())
+            raise
         with contextlib.suppress(Exception):
             await self._connection.close()
         return result

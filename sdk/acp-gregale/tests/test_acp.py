@@ -255,6 +255,18 @@ class ACPAgentTest(unittest.IsolatedAsyncioTestCase):
         _, agent, _, _ = await self.connect(envs={"IGNORE_EOF": "1"})
         self.assertEqual((await agent.stop(timeout=0.3)).exit_code, 137)
 
+    async def test_an_agent_that_ignores_eof_ends_when_stop_is_cancelled_or_the_connection_closes(self):
+        async def cancelled_stop(agent):
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(agent.stop(), 0.1)
+
+        for name, end in (("cancelled stop", cancelled_stop), ("closed connection", lambda agent: agent.connection.close())):
+            with self.subTest(name), mock.patch("gregale_acp.DEFAULT_STOP_TIMEOUT", 0.3):
+                conn, agent, _, _ = await self.connect(envs={"IGNORE_EOF": "1"})
+                await end(agent)
+                self.assertTrue(await asyncio.to_thread(conn.commands["c1"]["done"].wait, 3))
+                self.assertEqual((await agent.wait()).exit_code, 137)
+
     async def test_text_that_is_not_a_message_goes_to_on_stderr(self):
         logs = []
 

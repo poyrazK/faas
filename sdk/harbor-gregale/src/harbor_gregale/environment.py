@@ -11,14 +11,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import math
 import os
 import re
 import shlex
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, override
 
+from dockerfile_parse import DockerfileParser
+from dockerfile_parse.parser import image_from
 from gregale_sandbox_e2b import (
     AsyncSandbox,
     CommandExitException,
@@ -52,8 +56,13 @@ FILE_REQUEST_TIMEOUT_S = 300
 POLL_REQUEST_TIMEOUT_S = 60
 
 # su takes a name, and Harbor may give a uid. It keeps the environment and
-# the working directory.
-_AS_USER = 'u=$(getent passwd "$1" 2>/dev/null | cut -d: -f1); exec su -s /bin/bash -c "$2" "${u:-$1}"'
+# the working directory. util-linux's su -c starts a new session, which a kill
+# of the command's process group would miss; --session-command does not.
+_AS_USER = (
+    'u=$(getent passwd "$1" 2>/dev/null | cut -d: -f1); c=-c; '
+    "su --help 2>&1 | grep -q -e --session-command && c=--session-command; "
+    'exec su -s /bin/bash "$c" "$2" "${u:-$1}"'
+)
 
 
 class GregaleOptions(EnvironmentOptions):
@@ -84,10 +93,10 @@ class GregaleEnvironment(BaseEnvironment):
         super().__init__(*args, **kwargs)
         self._sandbox: Optional[AsyncSandbox] = None
         self._command_cap_s = MAX_COMMAND_S
-        dockerfile = self.environment_dir / DOCKERFILE_NAME
+        dockerfile = _final_stage(self.environment_dir / DOCKERFILE_NAME)
         # A session does not apply the image's own ENV and WORKDIR to its
         # commands, so they come from the Dockerfile when the task has one.
-        self._workdir = self.task_env_config.workdir or parse_dockerfile_workdir(dockerfile) or self.options.workdir or "/"
+        self._workdir = self.task_env_config.workdir or _dockerfile_workdir(dockerfile) or self.options.workdir or "/"
         self._image_env = _dockerfile_env(dockerfile)
 
     @staticmethod
@@ -328,14 +337,38 @@ class GregaleEnvironment(BaseEnvironment):
         await asyncio.to_thread(extract_dir_from_bytes, data, target_dir)
 
 
-def _dockerfile_env(dockerfile: Path) -> Dict[str, str]:
-    """The final stage's ENV. $PATH there means the image's usual one."""
+def _final_stage(dockerfile: Path) -> bytes:
+    """A task's Dockerfile as the one stage its image ends up with: the last
+    stage, after the earlier stages it is built FROM. Empty without a file."""
     if not dockerfile.exists():
-        return {}
-    from dockerfile_parse import DockerfileParser
+        return b""
+    preamble: List[str] = []
+    stages: List[List[str]] = []
+    named: Dict[str, List[str]] = {}
+    for step in DockerfileParser(fileobj=io.BytesIO(dockerfile.read_bytes())).structure:
+        if step["instruction"] == "FROM":
+            image, name = image_from(step["value"])
+            # Built from an earlier stage, it goes on from that stage's steps.
+            stages.append(list(named.get((image or "").lower(), [step["content"]])))
+            if name:
+                named[name.lower()] = stages[-1]
+        else:
+            (stages[-1] if stages else preamble).append(step["content"])
+    return "".join(line if line.endswith("\n") else line + "\n" for line in preamble + (stages[-1] if stages else [])).encode()
 
-    with dockerfile.open("rb") as file:
-        return dict(DockerfileParser(fileobj=file, parent_env={"PATH": DEFAULT_PATH}).envs)
+
+def _dockerfile_workdir(dockerfile: bytes) -> Optional[str]:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / DOCKERFILE_NAME
+        path.write_bytes(dockerfile)
+        return parse_dockerfile_workdir(path)
+
+
+def _dockerfile_env(dockerfile: bytes) -> Dict[str, str]:
+    """The stage's ENV. $PATH there means the image's usual one."""
+    if not dockerfile:
+        return {}
+    return dict(DockerfileParser(fileobj=io.BytesIO(dockerfile), parent_env={"PATH": DEFAULT_PATH}).envs)
 
 
 def _label(text: str) -> str:

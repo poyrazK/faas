@@ -16,16 +16,16 @@ const app = client()
     outcome: { outcome: 'selected', optionId: params.options[0].optionId },
   }));
 
-const agent = new ACPAgent(sandbox, 'opencode acp', app, { cwd: '/workspace', onStderr: console.error });
 try {
+  const agent = new ACPAgent(sandbox, 'opencode acp', app, { cwd: '/workspace', onStderr: console.error });
   await agent.start();
   const remote = agent.connection.agent;
   await remote.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
   const { sessionId } = await remote.request(methods.agent.session.new, { cwd: '/workspace', mcpServers: [] });
   await remote.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text: 'Fix the failing test' }] });
-} finally {
   await agent.stop();
-  await sandbox.kill();
+} finally {
+  await sandbox.kill(); // ends the agent too
 }
 ```
 
