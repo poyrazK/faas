@@ -56,10 +56,8 @@ func TestMetalSandboxThawBench(t *testing.T) {
 	type variant struct {
 		compressor string
 		workers    int
-		keepMB     int64
 	}
-	variants := []variant{{"zstd", 0, 0}, {"lz4", 4, 0}, {"zstd", 0, 250}, {"lz4", 0, 250}, {"lz4", 4, 250}, {"lz4", 0, 400}}
-	t.Cleanup(func() { reclaimKeepBytes = 0 })
+	variants := []variant{{"zstd", 0}, {"zstd", 4}, {"lz4", 0}, {"lz4", 4}}
 	type result struct{ charge, compressMS, resumeMS, totalMS, warmMS, readMS, readMB int64 }
 	for _, browser := range []bool{true, false} {
 		id := fmt.Sprintf("sandbox-thaw-%v", browser)
@@ -101,7 +99,6 @@ func TestMetalSandboxThawBench(t *testing.T) {
 		results := map[variant][]result{}
 		run := func(v variant, squeeze bool) (r result) {
 			setCompressor(v.compressor)
-			reclaimKeepBytes = v.keepMB << 20
 			rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: squeeze, Reclaim: true, DropCaches: squeeze})
 			if err != nil {
 				t.Fatalf("freeze: %v", err)
@@ -151,7 +148,7 @@ func TestMetalSandboxThawBench(t *testing.T) {
 				v := variants[(i+j)%len(variants)]
 				r := run(v, false)
 				results[v] = append(results[v], r)
-				t.Logf("browser=%v %s workers=%d keep=%d: %+v", browser, v.compressor, v.workers, v.keepMB, r)
+				t.Logf("browser=%v %s workers=%d: %+v", browser, v.compressor, v.workers, r)
 			}
 		}
 		for _, v := range variants {
@@ -163,7 +160,7 @@ func TestMetalSandboxThawBench(t *testing.T) {
 				slices.Sort(vals)
 				return fmt.Sprintf("%d (%d–%d)", vals[len(vals)/2], vals[0], vals[len(vals)-1])
 			}
-			t.Logf("SUMMARY browser=%-5v %-4s workers=%d keep=%-3d n=%d | frozen %s MB, compress %s ms | thaw to work done %s ms (warm work alone %s) | read back %s MB in %s ms", browser, v.compressor, v.workers, v.keepMB, n,
+			t.Logf("SUMMARY browser=%-5v %-4s workers=%d n=%d | frozen %s MB, compress %s ms | thaw to work done %s ms (warm work alone %s) | read back %s MB in %s ms", browser, v.compressor, v.workers, n,
 				col(func(r result) int64 { return r.charge }), col(func(r result) int64 { return r.compressMS }), col(func(r result) int64 { return r.totalMS }),
 				col(func(r result) int64 { return r.warmMS }), col(func(r result) int64 { return r.readMB }), col(func(r result) int64 { return r.readMS }))
 		}
