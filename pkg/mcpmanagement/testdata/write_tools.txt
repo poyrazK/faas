@@ -146,6 +146,7 @@ gregale_test_notification_channel
 gregale_test_tool
 gregale_track_first_git_production
 gregale_track_preview_fix
+gregale_undo_sandbox_sync
 gregale_undo_sandbox_workspace_edits
 gregale_update_data
 gregale_update_sandbox
