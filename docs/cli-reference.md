@@ -5836,13 +5836,14 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--dry-run] [--git] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--watch] <id> [local-directory]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--to <WORKSPACE_DIRECTORY>` | directory inside the sandbox workspace to sync with (default /workspace) |  |
 | `--direction <DIRECTION>` | both (default), push (local to sandbox only) or pull (sandbox to local only) | one of `both` · `push` · `pull` |
 | `--on-conflict <POLICY>` | a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox&#39;s version saved as NAME.remote-conflict) | one of `fail` · `local` · `remote` · `keep-both` |
+| `--allow-deletes` | delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops |  |
 | `--dry-run` | print what would change without changing anything |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
@@ -5854,7 +5855,7 @@ gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /worksp
 gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
 
 #### sandbox session port-forward
 

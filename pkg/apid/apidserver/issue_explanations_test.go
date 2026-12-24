@@ -33,6 +33,7 @@ func TestIssueExplanationsNeedTheAgentsCapability(t *testing.T) {
 			t.Fatal(when)
 		}
 	}
+	hideAgents(t, e.s)
 	hidden("before any release")
 	release("issue-explanations")
 	hidden("without agents")

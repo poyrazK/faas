@@ -2112,6 +2112,10 @@ message AgentRunStart {
   // (ADR-20261218233807 §2), attached read-only after the others and
   // mounted at /context. Empty (or an older agentd): none. It needs src.
   string context_pkg_key = 15;
+  // image_key is the storage key of the agent's own image, built from its
+  // repository (ADR-20261223120000 §6): the run boots it in place of the
+  // preset layer, and never from a snapshot. Empty: the preset.
+  string image_key = 16;
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010
