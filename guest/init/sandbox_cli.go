@@ -84,7 +84,7 @@ func requestSandboxCLI(req sandboxproto.CLIRequest, dial func() (sandboxCLIConn,
 	if err := conn.SetDeadline(time.Now().Add(sandboxproto.CLITimeout)); err != nil {
 		return reply, err
 	}
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
+	if err := sandboxproto.WriteCLIRequest(conn, req); err != nil {
 		return reply, err
 	}
 	err = json.NewDecoder(io.LimitReader(conn, sandboxproto.CLIMaxReplyBytes)).Decode(&reply)

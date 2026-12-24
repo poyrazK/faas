@@ -43,7 +43,7 @@ type CLIRequest struct {
 func (r CLIRequest) Validate() error {
 	if r.Command == CLIIdentityToken {
 		if r.Limit != 0 || !validCLIAudience(r.Audience) {
-			return fmt.Errorf("give --audience: 1-%d printable ASCII characters without spaces", CLIMaxAudienceBytes)
+			return fmt.Errorf("give --audience: 1-%d printable ASCII characters without spaces, quotes or backslashes", CLIMaxAudienceBytes)
 		}
 		return nil
 	}
@@ -70,16 +70,24 @@ func validCLIAudience(audience string) bool {
 		return false
 	}
 	for i := range len(audience) {
-		if audience[i] <= ' ' || audience[i] > '~' {
+		if c := audience[i]; c <= ' ' || c > '~' || c == '"' || c == '\\' {
 			return false
 		}
 	}
 	return true
 }
 
+// WriteCLIRequest sends a request as one line. It leaves <, > and & as they
+// are, so the longest valid audience fits the line ReadCLIRequest accepts.
+func WriteCLIRequest(w io.Writer, req CLIRequest) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(req)
+}
+
 func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
 	var req CLIRequest
-	line, err := bufio.NewReaderSize(r, cliMaxRequestBytes).ReadSlice('\n')
+	line, err := bufio.NewReaderSize(r, 1024).ReadSlice('\n')
 	if err != nil {
 		return req, err
 	}
@@ -93,10 +101,6 @@ func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
 	}
 	return req, req.Validate()
 }
-
-// cliMaxRequestBytes holds the longest audience with every byte escaped as
-// \u00XX, plus the rest of the request.
-const cliMaxRequestBytes = 6*CLIMaxAudienceBytes + 512
 
 type CLIReply struct {
 	// IdentityToken answers CLIIdentityToken.
