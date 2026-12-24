@@ -1700,6 +1700,7 @@ RAM per session follows `AgentRunRAMMBMax`.
   - **Anti-spoofing.** Each VM's netns accepts from `tap0` only source `10.0.0.2` and the VM's MAC. If the rule set does not have this yet, add it. A metal test sends spoofed packets as root and expects them dropped.
   - **No kernel code.** The guest kernel is built without loadable-module support, or with module loading locked, so root cannot load kernel code. Deferred until kernel artifacts are keyed by content ([ADR-20261112030000](20261112030000-guest-kernel-hardening-waits-for-kernel-keys.md)); sessions stay off in production until it ships.
   - **No platform secrets in session guests.** Guest-owned platform state (`/etc/faas`, guest-init sockets) is no more trusted than any guest message, which vmmd already assumes. Root can break guest-init only for its own session; health checks then fail the session and it is torn down.
+  - **Only its own host channels (2026-12-24).** vmmd opens host vsock ports per VM. A session gets the read-only CLI port (1043) and, with Docker, the image cache port (1044). The ports apps use (events, workload identity, runtime configuration, outbound relay, crash capture, profiles, traces and the startup report) stay closed: guest-init dials none of them for a session except the outbound relay, which has always refused a session because it has no app. The rule is an allow-list (`Lease.opensHostPort`), so a port added for apps is closed to sessions until it is named there.
 - **Registries.** Root makes OS package installs common. The `registries` network mode adds the Alpine, Debian and Ubuntu mirrors to its allowlist.
 - **The security rule.** CLAUDE.md's "nothing runs as root except vmmd" is about host processes. Root inside a guest stays inside the VM boundary, and this ADR records that reading explicitly.
 - **Metal tests.** As root, a session:
@@ -1707,6 +1708,7 @@ RAM per session follows `AgentRunRAMMBMax`.
   - cannot send mail ports;
   - cannot spoof its source address;
   - cannot exceed `memory.max`;
+  - reaches no host vsock port but its own;
   - can run `sudo apk add` or `apt-get install` in `registries` mode.
 
 ### 11. Exposed ports and preview URLs

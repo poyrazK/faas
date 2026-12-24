@@ -1,7 +1,7 @@
 //go:build metal
 
 // adr: 20261027090013 §10 — what root in a sandbox session can reach outside
-// its VM: on the host, only its own resolver and its own vsock channels; of
+// its VM: on the host, only its own resolver and its own CLI channel; of
 // another account's session, nothing.
 package fcvm
 
@@ -205,13 +205,12 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 	prepareIPv6MetalHost(t, m)
 	ctx := context.Background()
 
-	// The ports cmd/vmmd serves for every VM, sessions included, and the two
-	// only some sessions get. A handler added there belongs here too.
-	everyVM := []uint32{VsockStatelessAdvisoryHostPort, VsockGuestEventHostPort, VsockWorkloadIdentityHostPort, VsockRuntimeConfigHostPort,
+	// The ports cmd/vmmd serves for other VMs, and the two for sessions.
+	otherVMs := []uint32{VsockStatelessAdvisoryHostPort, VsockGuestEventHostPort, VsockWorkloadIdentityHostPort, VsockRuntimeConfigHostPort,
 		VsockOutboundRelayHostPort, crashcapturewire.Port, api.ProfileVsockPort, api.TraceVsockPort}
 	callers := make(chan string, 64)
 	v := m.vmm.(*JailerVMM)
-	for _, port := range everyVM {
+	for _, port := range otherVMs {
 		if err := v.RegisterGuestVsockStreamHandler(port, func(instance string, _ net.Conn) (string, error) {
 			callers <- instance
 			return "", nil
@@ -228,8 +227,7 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 		}
 	}
 	// Neither session runs Docker, so the mirror stays closed to both.
-	channels := append(slices.Clone(everyVM), sandboxproto.CLIHostPort)
-	slices.Sort(channels)
+	channels := []uint32{sandboxproto.CLIHostPort}
 
 	web := webMetalWake(t, base, "sbx-iso-web")
 	web.EgressAllow = []string{"v6.example.com"}
