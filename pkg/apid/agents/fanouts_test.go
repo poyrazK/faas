@@ -1,0 +1,84 @@
+package agents_test
+
+// adr: 20261224162000
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func TestFanoutRunRequests(t *testing.T) {
+	post := func(plan api.Plan, on bool, body string) (*fakeStore, int, string) {
+		store := &fakeStore{latest: agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex"}, Integrations: map[string]string{"openai": "i-1"}}}
+		h := newHandler(store)
+		h.RunFanoutEnabled = func(state.Account) bool { return on }
+		h.RunWorkspacesEnabled = func(state.Account) bool { return true }
+		rec := serve(h.CreateRun, plan, http.MethodPost, "/v1/agents/triage/runs", body, map[string]string{"agent": "triage"})
+		if rec.Code < 400 {
+			return store, rec.Code, ""
+		}
+		return store, rec.Code, problemCode(t, rec) + " " + rec.Body.String()
+	}
+	store, code, problem := post(api.PlanPro, true, `{"fanout":{"count":3,"test":"npm test"}}`)
+	if f := store.admission.Fanout; code != http.StatusAccepted || f == nil || f.Count != 3 || f.Pick != api.AgentFanoutPickCheapest {
+		t.Fatalf("%d %s %+v", code, problem, f)
+	}
+	if store, code, _ := post(api.PlanFree, false, `{"fanout":{"count":1}}`); code != http.StatusAccepted || store.admission.Fanout == nil {
+		t.Errorf("one run is not a fan-out: %d", code)
+	}
+	for name, tc := range map[string]struct {
+		plan api.Plan
+		on   bool
+		body string
+		want string
+	}{
+		"flag off":                {api.PlanPro, false, `{"fanout":{"count":2}}`, api.CodeAgentRunFanoutUnavailable},
+		"over the plan":           {api.PlanHobby, true, `{"fanout":{"count":3}}`, "AgentFanoutRunsMax"},
+		"no model for a variant":  {api.PlanPro, true, `{"fanout":{"variants":["codex","claude-code"]}}`, "claude-code needs a model integration"},
+		"with continue_from":      {api.PlanPro, true, `{"continue_from":"` + runID + `","prompt":"p","fanout":{"count":2}}`, "omit fanout"},
+		"a test with a context":   {api.PlanPro, true, `{"context":"shop","fanout":{"count":2,"test":"true"}}`, ""},
+		"an unknown way to pick":  {api.PlanPro, true, `{"fanout":{"count":2,"pick":"best"}}`, "fanout.pick"},
+		"a judge no one asks for": {api.PlanPro, true, `{"fanout":{"count":2,"judge":{}}}`, "needs pick"},
+	} {
+		store, code, problem := post(tc.plan, tc.on, tc.body)
+		if code < 400 || store.admission.Agent != "" || !strings.Contains(problem, tc.want) {
+			t.Errorf("%s: %d %s", name, code, problem)
+		}
+	}
+}
+
+func TestVersionFanout(t *testing.T) {
+	const body = `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"11111111-1111-1111-1111-111111111111","anthropic":"22222222-2222-2222-2222-222222222222"},"fanout":{"variants":["codex","claude-code"]}}`
+	for _, on := range []bool{false, true} {
+		store := &fakeStore{}
+		h := newHandler(store)
+		h.RunFanoutEnabled = func(state.Account) bool { return on }
+		rec := serve(h.CreateAgent, api.PlanPro, http.MethodPost, "/v1/agents", body, nil)
+		if (rec.Code == http.StatusCreated) != on || (store.spec.Fanout != nil) != on {
+			t.Errorf("enabled %v: %d %s", on, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestRunReportsItsFanout(t *testing.T) {
+	run := agentstore.Run{ID: runID, State: agentstore.StateSucceeded, Fanout: &agentstore.Fanout{Spec: api.AgentFanout{Count: 2, Pick: "judge"},
+		WinnerRunID: "b", PickedBy: "judge", Reason: "smaller", Members: []agentstore.FanoutMember{
+			{RunID: "a", Role: "candidate", Ordinal: 1, State: "failed", Verdict: "failed"},
+			{RunID: "b", Role: "candidate", Ordinal: 2, State: "succeeded", Verdict: "passed", SpentMillicents: 7},
+			{RunID: "t", Role: "test", Ordinal: 2}, {RunID: "j", Role: "judge"}}}}
+	rec := serve(newHandler(&fakeStore{run: &run}).GetRun, api.PlanPro, http.MethodGet, "/v1/agent-runs/"+runID, "", map[string]string{"id": runID})
+	var got api.AgentRun
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Fanout == nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if f := got.Fanout; f.JudgeRunID != "j" || f.WinnerRunID != "b" || len(f.Candidates) != 2 || f.Candidates[1].TestRunID != "t" ||
+		f.Candidates[0].TestRunID != "" || f.Candidates[1].ModelSpendMillicents != 7 {
+		t.Fatalf("fan-out %+v", f)
+	}
+}

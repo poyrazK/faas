@@ -162611,6 +162611,40 @@ components:
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        fanout: { $ref: '#/components/schemas/HostedAgentRunFanout' }
+        fanout_member:
+          type: object
+          description: "Set on a run that another run started as part of its fan-out."
+          required: [run_id, role]
+          properties:
+            run_id: { type: string, format: uuid }
+            role: { type: string, enum: [candidate, test, judge] }
+
+    HostedAgentRunFanout:
+      description: The candidates of a run that tries its task several times, and which one won.
+      type: object
+      required: [pick, candidates]
+      properties:
+        pick: { type: string, enum: [cheapest, first, judge] }
+        ai_budget_millicents: { type: integer, format: int64, description: "Model spend cap for all the runs together." }
+        candidates: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunFanoutCandidate' } }
+        judge_run_id: { type: string, format: uuid }
+        winner_run_id: { type: string, format: uuid }
+        picked_by: { type: string, enum: [only, cheapest, first, judge], description: "How the winner was found. `only` means one candidate passed." }
+        reason: { type: string }
+
+    HostedAgentRunFanoutCandidate:
+      description: One try of a run's task.
+      type: object
+      required: [run_id, state, model_spend_millicents]
+      properties:
+        run_id: { type: string, format: uuid }
+        preset: { type: string }
+        state: { type: string }
+        verdict: { type: string, enum: [passed, failed], description: "Absent until the candidate is scored." }
+        reason: { type: string }
+        test_run_id: { type: string, format: uuid }
+        model_spend_millicents: { type: integer, format: int64 }
 
     HostedAgentRunWorkspace:
       description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.

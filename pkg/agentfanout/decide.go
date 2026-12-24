@@ -155,7 +155,7 @@ func cheapest(passed []Candidate) Candidate {
 }
 
 // judged reads the judge's answer. A judge that failed or named a run that
-// did not pass costs the seller no result: the cheapest candidate wins.
+// did not pass costs the caller no result: the cheapest candidate wins.
 func judged(passed []Candidate, judge Run) *Winner {
 	var answer struct {
 		Winner int    `json:"winner"`
