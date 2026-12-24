@@ -1204,7 +1204,7 @@ func (s *Server) thawSandbox(ctx context.Context, instance string, act *sandboxA
 	if !ok {
 		return errors.New("vmmd cannot thaw")
 	}
-	if err := t.ThawWith(ctx, instance, fcvm.ThawOptions{ReadBack: s.sandboxReadBackNow()}); err != nil {
+	if err := t.ThawWith(ctx, instance, fcvm.ThawOptions{}); err != nil {
 		return err
 	}
 	select {

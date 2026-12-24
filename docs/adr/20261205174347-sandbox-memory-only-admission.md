@@ -380,7 +380,7 @@ On the test host the same session froze to 25 MB in place of 129 MB, and its re-
 
 **Rejected (amendment 5).**
 - A smaller squeeze headroom: 16, 32 and 64 MiB all froze a worked session to 17 MB on the test host; the headroom is not what keeps the cache.
-- Reading swapped memory back at the thaw (amendment 8 does it for heavy sessions, in parallel), to pay for the drop's reads in advance: it made the first call slower (171–204 ms against 113 ms on the test host).
+- Reading swapped memory back at the thaw, to pay for the drop's reads in advance: it made the first call slower (171–204 ms against 113 ms on the test host).
 
 ## Amendment 6 (2026-12-23): sessions do not share a CPU core with others
 
@@ -436,25 +436,3 @@ There is no new switch: it follows `FAAS_SANDBOX_FREEZE_RECLAIM`.
 **Rejected (amendment 7).**
 - A longer reclaim budget: the freeze holds the session's control loop, so a close would wait for all of it.
 - Finishing on every node: the numbers above are what it costs a customer's next call, and an empty node has nothing to gain.
-
-## Amendment 8 (2026-12-24): read a compressed session back in parallel at its thaw
-
-**Context.** A thawed guest decompresses its memory one page fault at a time, so finishing the compression (amendment 7) made its next call slower. The owner's goal is under 350 ms from the call to its work done.
-
-Measured on production hardware (bhs-2, Xeon E-2388G, 16 threads, zswap zstd): an unprivileged process in its own capped, idle-priority cgroup paged out and read back its own 850 MB of JavaScript-like records, twice per row. No VM was involved, so guest exits are not in these numbers.
-
-| threads | 1 | 2 | 4 | 8 |
-|---|---|---|---|---|
-| read back 850 MB | 1252 ms | 643 ms | 326 ms | 198 ms |
-
-**Decision.** `ThawOptions.ReadBack`: as the guest resumes, up to 8 threads (at most half the host's CPUs) read its swapped pages through `process_vm_readv`, which maps them in the Firecracker process. vmmd asks for it on a sandbox session's thaw.
-- Only for a guest with at least 128 MB swapped. Reading small sessions back made their first call slower (2026-12-20).
-- Not on a node at the 90% stop for new sessions: the read-back makes the whole session resident, so there the guest faults in only what it uses.
-- It is a head start only. A failure is logged and the guest faults its pages as before.
-- vmmd already holds `CAP_SYS_PTRACE`, which it needs.
-
-**What it costs.** A short call brings the whole session back, and the next freeze compresses all of it again.
-
-**Rejected (amendment 8).**
-- lz4 in place of zstd: it decompresses a page in 0.9 µs against 3.6 µs on the same node, but a loaded browser froze to 379 MB against 262 MB, and the compressor is host-wide.
-- Leaving the 250 MB used last uncompressed: with zstd the browser's call took 1.8 s against 2.1 s on the test host, for 170 MB more per idle session.
