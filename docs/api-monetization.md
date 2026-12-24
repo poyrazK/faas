@@ -608,6 +608,14 @@ gregale platform-tenants statement-export --id TENANT_ID --statement-id STATEMEN
   Each invoice shows whether it was paid, how much remains, and its due date.
   Once a day, Gregale emails you a list of invoices that became overdue,
   reporting each invoice only once.
+- **Refunds.** Refund an invoice in your provider. A refunded Stripe invoice
+  stays `paid`, as it does in Stripe, and `amount_refunded_minor` shows what
+  went back; your customer sees it on their statement too. Gregale reads
+  refunds once a day for 30 days after payment, then weekly until day 180. To
+  see one sooner, send `POST /v1/account/statement-invoices/STATEMENT_ID/refresh`
+  with an admin key. A restricted Stripe key also needs read access to
+  charges, or the refund stays unknown. Gregale doesn't read refunds in Paddle
+  or Lago. The refunded usage isn't billed again.
 
 ### Bill a month for every customer
 

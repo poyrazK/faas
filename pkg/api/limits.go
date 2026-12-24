@@ -2172,6 +2172,14 @@ const (
 	StatementInvoiceSyncTickInterval = time.Minute
 	StatementInvoiceSyncLease        = 5 * time.Minute
 	StatementInvoiceSyncBatchSize    = 50
+	// Refunds of a paid Stripe invoice are read every
+	// StatementInvoiceRefundCheckInterval for StatementInvoiceRefundDailyFor
+	// after payment, then every StatementInvoiceRefundLateInterval until
+	// StatementInvoiceRefundWindow ends (ADR-20261224090000).
+	StatementInvoiceRefundCheckInterval = 24 * time.Hour
+	StatementInvoiceRefundDailyFor      = 30 * 24 * time.Hour
+	StatementInvoiceRefundLateInterval  = 7 * 24 * time.Hour
+	StatementInvoiceRefundWindow        = 180 * 24 * time.Hour
 	// The daily overdue email lists at most this many invoices.
 	StatementInvoiceOverdueDigestMax = 20
 	// One export attempt holds its statement this long, so a concurrent
