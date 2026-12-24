@@ -27,9 +27,12 @@ counts words and the reviewer rejects empty findings. Replace `work`,
 
 ## Deploy
 
+Deploy twice, with a different name for each app. The commands after that
+call the two names `<lead>` and `<reviewer>`.
+
 ```sh
-gregale deploy --template agent-team-node --name <lead>
-gregale deploy --template agent-team-node --name <reviewer>
+gregale deploy --template agent-team-node --name <slug>   # the lead
+gregale deploy --template agent-team-node --name <slug>   # the reviewer
 gregale postgres create <lead>-db
 gregale env set --app <lead> AGENT_READ_TOKEN=<a long random string>
 gregale env set --app <reviewer> AGENT_READ_TOKEN=<a long random string>
