@@ -672,7 +672,7 @@ func TestFreePlanExecutionsBehindTheirSwitch(t *testing.T) {
 	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("first Free run = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code == http.StatusAccepted || !strings.Contains(rec.Body.String(), api.CodeExecutionLimitExceeded) {
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), api.CodePlanLimitConcur) {
 		t.Fatalf("second Free run = %d %s, want the concurrency limit", rec.Code, rec.Body.String())
 	}
 	stored := executionRequest()
