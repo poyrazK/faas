@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -56,6 +57,18 @@ func TestTagCoreGroupKernel(t *testing.T) {
 func TestTagCoreGroupLeavesTheMainThreadUntagged(t *testing.T) {
 	if err := probeCoreSched(); err != nil {
 		t.Skip(err)
+	}
+	// A goroutine another test left in a system call can hold the main thread
+	// for good, so this runs in a process of its own.
+	const alone = "FAAS_TEST_CORE_SCHED_ALONE"
+	if os.Getenv(alone) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+		cmd.Env = append(os.Environ(), alone+"=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
 	}
 	a1, _ := coreSchedChild(t)
 	a2, _ := coreSchedChild(t)
