@@ -28,7 +28,7 @@ func TestBrowserTypedCredentials(t *testing.T) {
 		{"no browser", true, true, strings.Replace(body, `"browser":true,`, "", 1), 0},
 	} {
 		f := credentialFixture(t)
-		f.h.BrowserActions, f.h.BrowserTypeSecret, f.h.TypeSecrets = true, tc.browser, tc.desktop
+		f.h.Browser, f.h.BrowserTypeSecret, f.h.TypeSecrets = true, tc.browser, tc.desktop
 		raw := &json.RawMessage{}
 		code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", tc.body, "", raw)
 		if tc.code == 0 {
