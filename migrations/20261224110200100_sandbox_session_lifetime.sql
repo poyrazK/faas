@@ -1,4 +1,4 @@
--- filename: 20261224085549100_sandbox_session_lifetime.sql
+-- filename: 20261224110200100_sandbox_session_lifetime.sql
 -- migration-compat: expand
 
 -- +goose Up
