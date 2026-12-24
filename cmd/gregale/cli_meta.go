@@ -565,6 +565,7 @@ var templateNames13 = []string{
 	"data-api-support-console",
 	"flags-node",
 	"web-watch",
+	"web-agent",
 }
 
 var rolloutRecoverFlags = []cliFlag{
@@ -7036,6 +7037,37 @@ var cliCommands = []cliCommand{
 				{Name: "get", Short: "Read a run and, as JSON, its step trace", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 				{Name: "cancel", Short: "End an active run", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 			}},
+		},
+	},
+	{
+		// ADR-20261223163000. Its own command, because the agents command
+		// belongs to an internal capability and this one is for everyone.
+		Name:    "web-agents",
+		DocSlug: "web-agents",
+		Short:   "Put an agent on your website or in your app",
+		Subcommands: []cliSub{
+			{Name: subCreate, Short: "Create and deploy an agent with a chat page and spending caps", Positionals: []string{"<name>"},
+				Notes: []string{
+					"Writes the agent to ./<name>, creates its app and an AI integration of its own, caps what it may spend, and deploys it.",
+					"The app is public: visitors have no Gregale key. The caps and the starter's limits protect it.",
+					"The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.",
+					"If it stops halfway, run the same command again.",
+				},
+				Flags: []cliFlag{
+					{Name: "path", Short: "project directory (default ./<name>)", Value: "DIR"},
+					{Name: "prompt", Short: "the agent's instructions, written to agent.md", Value: "TEXT"},
+					{Name: "site", Short: "site that may show the chat, such as https://www.example.com (repeat)", Value: "ORIGIN"},
+					{Name: "daily-cost", Short: "what the agent may spend per UTC day, in USD (default 5)", Value: "USD"},
+					{Name: "visitor-daily-tokens", Short: "tokens one visitor may use per UTC day (default 200000)", Value: "N"},
+					{Name: "key-env", Short: "environment variable holding the Anthropic key", Value: "NAME"},
+					{Name: "key-stdin", Short: "read the Anthropic key from stdin", Bool: true},
+					{Name: "key-file", Short: "file holding the Anthropic key", Value: "PATH"},
+					{Name: "integration", Short: "existing Anthropic AI integration to use; its key and caps stay as they are", Value: "ID"},
+				},
+				Examples: []string{
+					"gregale agent create support --site https://www.example.com",
+					"gregale agent create support --prompt \"Answer questions about our store.\" --daily-cost 2",
+				}},
 		},
 	},
 	{

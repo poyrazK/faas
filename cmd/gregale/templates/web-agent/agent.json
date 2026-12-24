@@ -1,0 +1,6 @@
+{
+  "name": "Assistant",
+  "greeting": "Hi! How can I help?",
+  "model": "claude-opus-5-5",
+  "allowed_origins": []
+}
