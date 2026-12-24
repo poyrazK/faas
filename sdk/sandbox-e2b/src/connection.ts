@@ -33,10 +33,10 @@ export type SandboxView = {
 };
 
 // A paused persistent session is live: it resumes (ADR-20261122132055).
-const LIVE = new Set(['queued', 'starting', 'ready', 'frozen', 'pausing', 'paused', 'resuming']);
+export const LIVE = new Set(['queued', 'starting', 'ready', 'frozen', 'pausing', 'paused', 'resuming']);
 /** The states of a persistent session that has no running VM. */
 export const PAUSED = new Set(['pausing', 'paused', 'resuming']);
-const PLACED = new Set(['ready', 'frozen']);
+export const PLACED = new Set(['ready', 'frozen']);
 // A call's token works in these: a paused session's token names no VM, and
 // the data plane resumes the session on the call (ADR-20261122132055).
 const CALLABLE = new Set([...PLACED, ...PAUSED]);
