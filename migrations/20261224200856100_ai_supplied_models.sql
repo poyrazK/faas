@@ -100,7 +100,9 @@ CREATE TABLE IF NOT EXISTS ai_model_supplier_days (
 );
 
 -- The widened CHECKs get new names: the next migration validates them and the
--- one after it drops the narrow ones.
+-- one after it drops the narrow ones. Dropped first, so that a replay works.
+ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_integrations_credential_source_v2_chk;
+ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_customer_integration_policy_v2_chk;
 ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_integrations_credential_source_v2_chk
     CHECK (credential_source IN ('operator_env', 'customer_sealed', 'gregale')) NOT VALID;
 ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_customer_integration_policy_v2_chk CHECK (
