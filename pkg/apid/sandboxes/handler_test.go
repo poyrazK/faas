@@ -34,10 +34,13 @@ const (
 // closes and a claimed one gets a close request.
 type fakeStore struct {
 	cliAppGrants bool
-	mu           sync.Mutex
-	now          func() time.Time
-	sessions     []agentstore.Sandbox
-	admitted     agentstore.SandboxAdmission
+	// nameRace makes one name lookup miss, as a create between it and the
+	// insert would.
+	nameRace bool
+	mu       sync.Mutex
+	now      func() time.Time
+	sessions []agentstore.Sandbox
+	admitted agentstore.SandboxAdmission
 	// egress is the account's default egress policy.
 	egress agentstore.SandboxEgressPolicy
 	// network is each session's network revisions (ADR-20261210094342);
@@ -115,6 +118,9 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 	if f.err != nil {
 		return agentstore.Sandbox{}, f.err
 	}
+	if a.Name != "" && f.named(a.AccountID, a.Name) >= 0 {
+		return agentstore.Sandbox{}, agentstore.ErrSandboxNameTaken
+	}
 	queued := f.queued
 	for _, s := range f.sessions {
 		if s.AccountID == a.AccountID && s.State == agentstore.SandboxQueued {
@@ -144,7 +150,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames,
-		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules}
+		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name}
 	f.admitted = a
 	f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
 	if len(a.Ports) > 0 {
@@ -347,6 +353,26 @@ func (f *fakeStore) pauseOrResume(accountID, id string, pause bool) (agentstore.
 		return *s, agentstore.ErrSandboxNotPausable
 	}
 	return *s, nil
+}
+
+// named is the index of the account's open session of the name, or -1.
+func (f *fakeStore) named(accountID, name string) int {
+	return slices.IndexFunc(f.sessions, func(s agentstore.Sandbox) bool {
+		return s.AccountID == accountID && s.Name == name && s.CloseRequestedAt == nil && !agentstore.SandboxTerminal(s.State)
+	})
+}
+
+func (f *fakeStore) OpenSandboxNamed(_ context.Context, accountID, name string) (agentstore.Sandbox, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.nameRace {
+		f.nameRace = false
+		return agentstore.Sandbox{}, agentstore.ErrNotFound
+	}
+	if i := f.named(accountID, name); i >= 0 {
+		return f.sessions[i], nil
+	}
+	return agentstore.Sandbox{}, agentstore.ErrNotFound
 }
 
 func (f *fakeStore) CloseSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {

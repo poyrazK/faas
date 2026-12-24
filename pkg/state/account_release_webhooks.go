@@ -19,7 +19,7 @@ func validAccountReleaseWebhookFilter(events []string) bool {
 			AppWebhookEvent(api.AgentApprovalRequestedWebhookEvent), AppWebhookEvent(api.AgentApprovalApprovedWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalDeniedWebhookEvent), AppWebhookEvent(api.AgentConnectionPausedWebhookEvent),
 			AppWebhookEvent(api.SandboxEventReady), AppWebhookEvent(api.SandboxEventPaused),
-			AppWebhookEvent(api.SandboxEventResumed), AppWebhookEvent(api.SandboxEventEnded),
+			AppWebhookEvent(api.SandboxEventResumed), AppWebhookEvent(api.SandboxEventEnded), AppWebhookEvent(api.SandboxEventExpiring),
 			AppWebhookEvent(api.SandboxEventJobFinished), AppWebhookEvent(api.SandboxEventActionFinished),
 			AppWebhookEvent(api.SandboxEventRecordingFinished), AppWebhookEvent(api.SandboxEventPipelineFinished),
 			AppWebhookEvent(api.SandboxEventPipelineSuperseded), AppWebhookEvent(api.SandboxEventStageRetryScheduled),

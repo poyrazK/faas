@@ -89,11 +89,17 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		},
 	}
 	defer transport.CloseIdleConnections()
+	forward := p.forwardTransport(rec.Egress, reg.Upstream)
+	defer forward.CloseIdleConnections()
 
-	var swaps atomic.Int64
+	var swaps, forwarded, refused atomic.Int64
 	rp := &httputil.ReverseProxy{
-		Transport: transport,
+		Transport: brokerTransport{direct: transport, forward: forward},
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			if c := forwardOf(pr.In.Context()); c != nil {
+				rewriteForward(pr, c, host, reg.SandboxID)
+				return
+			}
 			pr.Out.URL.Scheme = "https"
 			pr.Out.URL.Host = host
 			pr.Out.Host = host
@@ -116,8 +122,22 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			http.Error(w, "the request's host is not the connection's", http.StatusMisdirectedRequest)
 			return
 		}
-		n, used := reg.Broker.rewrite(r, host)
-		swaps.Add(int64(n))
+		d := reg.Broker.decide(r, host)
+		if d.refused != "" {
+			refused.Add(1)
+			writeNotAllowed(w, r, host, d.refused)
+			return
+		}
+		var used []scrubPair
+		if d.forward != nil {
+			forwarded.Add(1)
+			r = r.WithContext(context.WithValue(r.Context(), brokerForwardKey{}, d.forward))
+			used = []scrubPair{{d.forward.Value, "[removed]"}}
+		} else {
+			var n int
+			n, used = rewrite(r, d.credentials)
+			swaps.Add(int64(n))
+		}
 		if len(used) > 0 {
 			r = r.WithContext(context.WithValue(r.Context(), brokerUsedKey{}, used))
 		}
@@ -148,7 +168,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	case <-ctx.Done():
 	}
 	_ = srv.Close()
-	rec.Swaps = swaps.Load()
+	rec.Swaps, rec.Forwarded, rec.Refused = swaps.Load(), forwarded.Load(), refused.Load()
 	rec.ProxyStatus = int(proxyStatus.Load())
 	rec.BytesUp, rec.BytesDown = counted.read.Load(), counted.written.Load()
 	return outcome.Load().(string)

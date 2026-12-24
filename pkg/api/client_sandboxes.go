@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 )
@@ -89,6 +91,19 @@ func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPoli
 	}
 	var out SandboxEgressPolicy
 	return out, c.do(ctx, "PUT", "/v1/sandbox-egress-policy", p, &out)
+}
+
+// OpenSandboxNamed finds the account's open session of a name
+// (ADR-20261224200000 §1); a name no open session has is a 404 problem.
+func (c *Client) OpenSandboxNamed(ctx context.Context, name string) (Sandbox, error) {
+	var page SandboxList
+	if err := c.do(ctx, "GET", sandboxNamePath(name), nil, &page); err != nil {
+		return Sandbox{}, err
+	}
+	if len(page.Items) == 0 {
+		return Sandbox{}, NewProblem(http.StatusNotFound, CodeSandboxNotFound, "Sandbox not found", fmt.Sprintf("the account has no open sandbox named %q", name))
+	}
+	return page.Items[0], nil
 }
 
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);

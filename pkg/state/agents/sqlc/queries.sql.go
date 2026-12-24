@@ -11292,7 +11292,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 }
 
 const getSandboxSession = `-- name: GetSandboxSession :one
-SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
+SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
   idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
@@ -11324,6 +11324,7 @@ type GetSandboxSessionParams struct {
 
 type GetSandboxSessionRow struct {
 	ID                          string
+	Name                        string
 	AccountID                   string
 	TenantID                    string
 	Kind                        string
@@ -11392,6 +11393,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 	var i GetSandboxSessionRow
 	err := row.Scan(
 		&i.ID,
+		&i.Name,
 		&i.AccountID,
 		&i.TenantID,
 		&i.Kind,
@@ -15099,7 +15101,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -15119,7 +15121,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $48::text::uuid,$49::text,
   $50::text,$51::integer,
   $52::bytea,$53::text::uuid,$54::jsonb,
-  $55::text::uuid,$56::text::uuid,$57::integer)
+  $55::text::uuid,$56::text::uuid,$57::integer,$58::text)
 RETURNING id::text AS id
 `
 
@@ -15181,6 +15183,7 @@ type InsertSandboxSessionParams struct {
 	CreatedByKeyID              pgtype.Text
 	CreatedByRunTokenID         pgtype.Text
 	LifetimeSec                 pgtype.Int4
+	Name                        pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -15242,6 +15245,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
 		arg.LifetimeSec,
+		arg.Name,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -18255,7 +18259,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 }
 
 const listSandboxSessions = `-- name: ListSandboxSessions :many
-SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
+SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
   idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
@@ -18296,6 +18300,7 @@ type ListSandboxSessionsParams struct {
 
 type ListSandboxSessionsRow struct {
 	ID                          string
+	Name                        string
 	AccountID                   string
 	TenantID                    string
 	Kind                        string
@@ -18378,6 +18383,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 		var i ListSandboxSessionsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Name,
 			&i.AccountID,
 			&i.TenantID,
 			&i.Kind,
@@ -21511,6 +21517,26 @@ type OpenSandboxByLabelParams struct {
 // recording the session's ID adopts it instead of starting a second one.
 func (q *Queries) OpenSandboxByLabel(ctx context.Context, db DBTX, arg OpenSandboxByLabelParams) (string, error) {
 	row := db.QueryRow(ctx, openSandboxByLabel, arg.AccountID, arg.LabelKey, arg.LabelValue)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const openSandboxSessionNamed = `-- name: OpenSandboxSessionNamed :one
+SELECT id::text AS id FROM sandbox_sessions
+ WHERE account_id=$1::text::uuid AND name=$2::text
+ AND close_requested_at IS NULL AND state NOT IN ('closed','expired','failed')
+`
+
+type OpenSandboxSessionNamedParams struct {
+	AccountID string
+	Name      string
+}
+
+// The account's open session of a name (ADR-20261224200000 §1): the
+// predicate of sandbox_sessions_account_name_open_idx.
+func (q *Queries) OpenSandboxSessionNamed(ctx context.Context, db DBTX, arg OpenSandboxSessionNamedParams) (string, error) {
+	row := db.QueryRow(ctx, openSandboxSessionNamed, arg.AccountID, arg.Name)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -29889,6 +29915,35 @@ type WaitSandboxDesktopRunParams struct {
 // agentd parks an acting run until a person hands the desktop back (§5).
 func (q *Queries) WaitSandboxDesktopRun(ctx context.Context, db DBTX, arg WaitSandboxDesktopRunParams) (int64, error) {
 	result, err := db.Exec(ctx, waitSandboxDesktopRun, arg.Reason, arg.RunID, arg.Steps)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const warnSandboxSessionExpiring = `-- name: WarnSandboxSessionExpiring :execrows
+UPDATE sandbox_sessions SET expiring_at=$1::timestamptz, expiring_reason=$2::text
+ WHERE id=$3::text::uuid AND lease_token=$4::text
+ AND close_requested_at IS NULL AND state IN ('ready','frozen')
+ AND expiring_at IS DISTINCT FROM $1::timestamptz
+`
+
+type WarnSandboxSessionExpiringParams struct {
+	ExpiringAt pgtype.Timestamptz
+	Reason     string
+	SessionID  string
+	LeaseToken string
+}
+
+// Records the end a held session is warned about; the trigger publishes
+// sandbox.expiring once per end (ADR-20261224200000 §2).
+func (q *Queries) WarnSandboxSessionExpiring(ctx context.Context, db DBTX, arg WarnSandboxSessionExpiringParams) (int64, error) {
+	result, err := db.Exec(ctx, warnSandboxSessionExpiring,
+		arg.ExpiringAt,
+		arg.Reason,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
 	if err != nil {
 		return 0, err
 	}

@@ -415,6 +415,10 @@ CREATE TABLE sandbox_sessions (
  -- The admitted run time; agentd counts it from the claim that starts the
  -- session (ADR-20261027090013 amendment 2026-12-24). NULL keeps expires_at as admitted.
  lifetime_sec integer,
+ -- Unique among the account's open sessions (ADR-20261224200000).
+ name text,
+ expiring_at timestamptz,
+ expiring_reason text,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 

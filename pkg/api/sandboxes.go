@@ -399,9 +399,16 @@ func ValidSandboxTemplateName(name string) bool {
 // SandboxIdleExpirySec and a lifetime of the plan's SandboxMaxLifetimeSec.
 type CreateSandboxRequest struct {
 	Preset string `json:"preset"`
-	Kind   string `json:"kind,omitempty"`
-	RAMMB  int    `json:"ram_mb,omitempty"`
-	Tenant string `json:"tenant,omitempty"`
+	// Name names the session among the account's open ones: 1-63 lowercase
+	// letters, digits and inner hyphens. It is free again once the session is
+	// closed or ends (ADR-20261224200000 §1).
+	Name string `json:"name,omitempty"`
+	// GetOrCreate returns the open session of Name when there is one, as it
+	// is: the request's other fields shape only a new session.
+	GetOrCreate bool   `json:"get_or_create,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	RAMMB       int    `json:"ram_mb,omitempty"`
+	Tenant      string `json:"tenant,omitempty"`
 	// CLIApp grants the session read-only CLI access to one personal app.
 	CLIApp       string            `json:"cli_app,omitempty"`
 	Network      *SandboxNetwork   `json:"network,omitempty"`
@@ -1142,7 +1149,9 @@ type ForkSandboxResponse struct {
 // returned on create and on every read of a live session; it is never
 // stored, and the session's end revokes it.
 type Sandbox struct {
-	ID               string            `json:"id"`
+	ID string `json:"id"`
+	// Name is the session's name, if it has one.
+	Name             string            `json:"name,omitempty"`
 	State            string            `json:"state"`
 	Kind             string            `json:"kind"`
 	Preset           string            `json:"preset"`

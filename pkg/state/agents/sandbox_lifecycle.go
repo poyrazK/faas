@@ -409,6 +409,18 @@ func (s *Store) MarkSandboxResumed(ctx context.Context, id, token, nodeID, insta
 	return fenced(n, err, "mark session resumed")
 }
 
+// WarnSandboxExpiring records the end a held session is warned about, which
+// publishes sandbox.expiring (ADR-20261224200000 §2). Warning again of the
+// same end, or of a session closing or no longer held, publishes nothing.
+func (s *Store) WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error {
+	_, err := s.q.WarnSandboxSessionExpiring(ctx, s.pool, sqlc.WarnSandboxSessionExpiringParams{
+		ExpiringAt: pgtype.Timestamptz{Time: at, Valid: true}, Reason: reason, SessionID: id, LeaseToken: token})
+	if err != nil {
+		return fmt.Errorf("warn sandbox session expiring: %w", err)
+	}
+	return nil
+}
+
 // BeginSandboxPause moves a running persistent session to pausing.
 func (s *Store) BeginSandboxPause(ctx context.Context, id, token string) error {
 	n, err := s.q.BeginSandboxSessionPause(ctx, s.pool, sqlc.BeginSandboxSessionPauseParams{SessionID: id, LeaseToken: token})

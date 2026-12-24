@@ -22417,6 +22417,9 @@ type SandboxSession struct {
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
 	LifetimeSec              pgtype.Int4
+	Name                     pgtype.Text
+	ExpiringAt               pgtype.Timestamptz
+	ExpiringReason           pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

@@ -44,6 +44,7 @@ type Store interface {
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
 	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (agentstore.Sandbox, error)
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
+	OpenSandboxNamed(ctx context.Context, accountID, name string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandboxAccepting(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
@@ -290,6 +291,12 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// CredentialRules is FAAS_SANDBOX_CREDENTIAL_RULES: request rules and the
+	// npm, model and forward uses (ADR-20261224200000), on with Credentials
+	// once vmmd and agentproxyd carry them. ModelIntegration finds a model
+	// credential's AI integration; nil refuses them.
+	CredentialRules  bool
+	ModelIntegration ModelIntegration
 	// DockerRegistryCredentials is FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS:
 	// a Docker session's project registry credentials (ADR-20261207161113
 	// §12), on with Credentials once vmmd and guest-init write the Docker
@@ -361,6 +368,13 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
 		return
 	}
+	if prob := validName(body.CreateSandboxRequest); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
+		return
+	}
 	if body.Checkpoint != "" {
 		h.createFromCheckpoint(w, r, acct, body)
 		return
@@ -370,7 +384,16 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, prob)
 		return
 	}
+	admission.Name = body.Name
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
+	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
+		// Another create took the name after the lookup.
+		if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
+			return
+		}
+		api.WriteProblem(w, api.ErrSandboxNameTaken(body.Name))
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.create", err))
 		return
@@ -554,6 +577,10 @@ func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, name st
 // selector.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
+		return
+	}
+	if name := r.URL.Query().Get("name"); name != "" {
+		h.listNamed(w, r, acct, name)
 		return
 	}
 	f, selector, prob := h.filter(r, acct)
@@ -855,7 +882,7 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
-	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
+	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny, EgressProxy: sb.EgressProxy, StaticEgress: sb.StaticEgress}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,

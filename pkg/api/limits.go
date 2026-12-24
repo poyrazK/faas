@@ -13762,6 +13762,16 @@ var (
 	// value "42" would turn Content-Length: 1042 into garbage).
 	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
+	// SandboxCredentialRulesMax bounds a credential's request rules
+	// (ADR-20261224200000 §3), SandboxCredentialRuleItemsMax a rule's
+	// methods, paths, query parameters and headers each, and
+	// SandboxCredentialRulePathMaxBytes a path or a value. The sealed set's
+	// size bounds them together.
+	SandboxCredentialRulesMax         = 16
+	SandboxCredentialRuleItemsMax     = 8
+	SandboxCredentialRulePathMaxBytes = 256
+	// SandboxForwardURLMaxBytes bounds where a forward sends requests (§6).
+	SandboxForwardURLMaxBytes = 512
 	// SandboxRegistryCredentialsMax bounds the project registry
 	// credentials one Docker session brokers (ADR-20261207161113 §12);
 	// they count toward SandboxCredentialsMax too.
@@ -15003,6 +15013,10 @@ const (
 	// FrozenTTLSeconds and bounds a session's idle timeout.
 	SandboxIdleFreezeSec = 30
 	SandboxIdleExpirySec = 600
+	// SandboxExpiringWarnSec is how long before an ephemeral session ends
+	// sandbox.expiring is published (ADR-20261224200000 §2); a session with
+	// a shorter idle timeout is warned at half of it.
+	SandboxExpiringWarnSec = 60
 	// SandboxRunningSqueezeSec is how often vmmd squeezes the balloon of a
 	// sandbox session that keeps running, when FAAS_SANDBOX_FREEZE_RECLAIM
 	// is on (ADR-20261205174347 §5.1). A session with a call in flight never
