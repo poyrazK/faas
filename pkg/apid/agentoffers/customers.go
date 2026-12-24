@@ -496,7 +496,8 @@ func (s *Service) DecideSelfApproval(w http.ResponseWriter, r *http.Request, acc
 }
 
 func customerApprovalJSON(a agentstore.Approval, now time.Time) api.CustomerAgentRunApproval {
-	return api.CustomerAgentRunApproval{ID: a.ID, RunID: a.RunID, Tool: a.Tool, ArgumentsSummary: a.ArgumentsSummary, State: a.State(now),
+	return api.CustomerAgentRunApproval{ID: a.ID, RunID: a.RunID, Tool: a.Tool, ArgumentsSummary: a.ArgumentsSummary,
+		ArgumentsIncomplete: api.AgentRunArgumentsIncomplete(a.ArgumentsSummary, a.ArgumentsSHA256), State: a.State(now),
 		CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, DecidedAt: a.DecidedAt}
 }
 

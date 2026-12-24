@@ -31,15 +31,16 @@ type fakeStore struct {
 
 type fake struct {
 	state.AgentChargeStore
-	err     error
-	budget  int64
-	spec    agentstore.OfferSpec
-	filter  state.AgentRunChargeFilter
-	charges []state.AgentRunCharge
-	audits  []string
-	sealed  string
-	keyed   string
-	status  state.AccountStatus // the seller's account
+	err       error
+	budget    int64
+	spec      agentstore.OfferSpec
+	filter    state.AgentRunChargeFilter
+	charges   []state.AgentRunCharge
+	audits    []string
+	sealed    string
+	keyed     string
+	approvals []agentstore.Approval
+	status    state.AccountStatus // the seller's account
 }
 
 func (s fakeStore) PutOffer(_ context.Context, _, name string, spec agentstore.OfferSpec, _ int) (agentstore.Offer, agentstore.Version, error) {

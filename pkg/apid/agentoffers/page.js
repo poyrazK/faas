@@ -346,6 +346,7 @@
       };
     });
     return el("div", {}, el("h3", { textContent: approval.tool }), el("pre", { textContent: approval.arguments_summary }),
+      approval.arguments_incomplete ? el("p", { className: "error", textContent: "This is not everything the call sends. Approve it only if you trust it without seeing the rest." }) : null,
       el("p", { className: "muted", textContent: "Expires " + when(approval.expires_at) }), problem, el("div", { className: "buttons" }, ...buttons));
   }
 

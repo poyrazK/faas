@@ -54,6 +54,8 @@ func TestSandboxEgressAddressList(t *testing.T) {
 		{"empty pool", api.SandboxEgressAddresses{}, []string{"No static egress addresses"}, "--static-egress"},
 		{"shared", api.SandboxEgressAddresses{Shared: []string{"203.0.113.7", "203.0.113.8"}},
 			[]string{"203.0.113.7  shared\n", "203.0.113.8  shared\n", "--static-egress shared", "IPv4 only"}, "dedicated"},
+		{"shared with IPv6", api.SandboxEgressAddresses{Shared: []string{"203.0.113.7"}, Shared6: []string{"2001:db8::"}},
+			[]string{"203.0.113.7  shared\n", "2001:db8::  shared\n", "--static-egress shared"}, "IPv4 only"},
 		{"dedicated only", api.SandboxEgressAddresses{Dedicated: []string{"203.0.113.9"}},
 			[]string{"203.0.113.9  dedicated\n"}, "--static-egress shared"},
 	} {

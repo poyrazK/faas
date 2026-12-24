@@ -5,8 +5,10 @@ package agentoffers_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,6 +40,9 @@ func (s fakeStore) RunOutputs(context.Context, string, string) (agentstore.Outpu
 }
 
 func (s fakeStore) CustomerApprovals(context.Context, string, string, string) ([]agentstore.Approval, error) {
+	if s.f.approvals != nil {
+		return s.f.approvals, nil
+	}
 	return []agentstore.Approval{{ID: "mine"}}, nil
 }
 
@@ -182,6 +187,22 @@ func TestCustomerTimelineIsReduced(t *testing.T) {
 	// The page was full, so there may be more; the cursor passes the hidden events.
 	if page.NextAfter != 11 || page.Finished {
 		t.Errorf("cursor = %d, finished %v", page.NextAfter, page.Finished)
+	}
+}
+
+// A customer who approves a call must know when the summary leaves some of it
+// out, as the seller does.
+func TestCustomerApprovalSaysWhenArgumentsAreCut(t *testing.T) {
+	list := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) {
+		return s.ListSelfApprovals
+	}
+	for summary, cut := range map[string]bool{`{"to":"a"}`: false, `{"to":`: true} {
+		f := &fake{approvals: []agentstore.Approval{{ID: "mine", ArgumentsSummary: summary,
+			ArgumentsSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(`{"to":"a"}`)))}}}
+		rec := asCustomer(f, list, "/", "")
+		if got := strings.Contains(rec.Body.String(), `"arguments_incomplete":true`); rec.Code != http.StatusOK || got != cut {
+			t.Errorf("summary %s: %d %s, want incomplete %v", summary, rec.Code, rec.Body, cut)
+		}
 	}
 }
 

@@ -3,3 +3,5 @@
 # for agent runs whose version allows it. Each call is a browser sandbox
 # task, so it follows production browser sessions (faas_sandbox_browser).
 Environment=FAAS_OUTBOUND_AGENT_TOOL_BROWSE={{ (faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) and (faas_agent_run_browse | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20261027090017: the MCP servers a version names, and the sign-in worker.
+Environment=FAAS_OUTBOUND_AGENT_CONNECTIONS={{ (faas_environment == 'production' and (faas_agent_connections | default(false) | bool)) | ternary('1', '0') }}

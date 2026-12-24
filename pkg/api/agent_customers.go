@@ -151,14 +151,16 @@ type CustomerAgentRunEventList struct {
 // customer decide. The summary describes the call's arguments: nobody can
 // approve what they cannot see.
 type CustomerAgentRunApproval struct {
-	ID               string     `json:"id"`
-	RunID            string     `json:"run_id"`
-	Tool             string     `json:"tool"`
-	ArgumentsSummary string     `json:"arguments_summary"`
-	State            string     `json:"state"`
-	CreatedAt        time.Time  `json:"created_at"`
-	ExpiresAt        time.Time  `json:"expires_at"`
-	DecidedAt        *time.Time `json:"decided_at,omitempty"`
+	ID               string `json:"id"`
+	RunID            string `json:"run_id"`
+	Tool             string `json:"tool"`
+	ArgumentsSummary string `json:"arguments_summary"`
+	// ArgumentsIncomplete says the call sends more than the summary shows.
+	ArgumentsIncomplete bool       `json:"arguments_incomplete,omitempty"`
+	State               string     `json:"state"`
+	CreatedAt           time.Time  `json:"created_at"`
+	ExpiresAt           time.Time  `json:"expires_at"`
+	DecidedAt           *time.Time `json:"decided_at,omitempty"`
 }
 
 type CustomerAgentRunApprovalList struct {

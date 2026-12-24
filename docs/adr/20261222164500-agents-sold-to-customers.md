@@ -440,8 +440,8 @@ offer without `customer_start`.
 - `GET /agent-usage` and `GET /agent-runs/{id}/approvals` are added to §8's
   routes. The approve scope reads approvals too.
 - **Deviation from §8:** an approval marked `customer` shows its customer the
-  tool's name and the argument summary. Nobody can approve a call they cannot
-  see. The seller opts in per tool, and `agent_run.approval_requested` carries
+  tool's name and the argument summary, and says when the call sends more than
+  the summary shows. Nobody can approve a call they cannot see. The seller opts in per tool, and `agent_run.approval_requested` carries
   `approver` so the seller can tell who is asked.
 - The seller can still decide every approval. A customer cancels only the runs
   it started.
