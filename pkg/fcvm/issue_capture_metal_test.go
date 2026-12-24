@@ -451,7 +451,7 @@ func TestMetalIssueCapturePython(t *testing.T) {
 		t.Errorf("PYTHONPATH = %q", path)
 	}
 	issueMetalGet(t, inst, "/crash")
-	events := rig.host.wait(t, "issue-python", "crash", 5*time.Second, issueMetalAccepted("LookupError"))
+	events := rig.host.wait(t, "issue-python", "crash", 5*time.Second, issueMetalAccepted("builtins.LookupError"))
 	if len(events) != 1 || events[0].Message != "app died" {
 		t.Errorf("events = %+v", events)
 	}
