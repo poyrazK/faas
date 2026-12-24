@@ -214,6 +214,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223224611: saved jobs on pull requests.
 		"20261224090133100_sandbox_job_pull_request_triggers.sql",
 		"20261224132350032_sandbox_job_pull_request_runs.sql",
+		"20261224143726254_sandbox_job_pull_request_checks.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -230,7 +231,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261223130000: private app calls and session groups.
-		"20261224135402100_sandbox_private_access.sql"} {
+		"20261224165630100_sandbox_private_access.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
