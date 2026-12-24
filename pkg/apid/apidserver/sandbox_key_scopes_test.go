@@ -26,6 +26,7 @@ func TestSandboxKeyScopes(t *testing.T) {
 		return plaintext
 	}
 	admin := keyWith("protection-admin", api.ScopeAdmin)
+	const trigger = "/v1/sandbox-job-definitions/ci/pull-request-trigger"
 	const protection = "/v1/sandbox-job-definitions/ci/protection"
 	writer := keyWith("sandbox-writer", api.ScopeSandboxesWrite)
 	reader := keyWith("sandbox-reader", api.ScopeSandboxesRead)
@@ -73,6 +74,11 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{admin, http.MethodPut, protection, true},
 		{admin, http.MethodDelete, protection, true},
 		{writer, http.MethodPut, "/v1/sandbox-job-definitions/ci", true},
+		{reader, http.MethodGet, trigger, true},
+		{reader, http.MethodPut, trigger, false},
+		{reader, http.MethodDelete, trigger, false},
+		{writer, http.MethodPut, trigger, true},
+		{writer, http.MethodDelete, trigger, true},
 		{writer, http.MethodPut, "/v1/sandbox-job-definitions/ci/draft", true},
 		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/preview-promotion", true},
 		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/promote", true},
