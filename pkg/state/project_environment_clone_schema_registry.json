@@ -9179,6 +9179,7 @@
       "max_artifact_bytes",
       "max_output_bytes",
       "memory_mb",
+      "network_allow",
       "network_mode",
       "output_expired_at",
       "output_truncated",
