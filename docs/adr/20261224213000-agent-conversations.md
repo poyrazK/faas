@@ -87,7 +87,7 @@ for **30 days** after the last message; callers are backends **and browsers**.
 ## Rollout
 
 The capability `agent-conversations` (internal, under `agents`) shows the routes to an
-account. The flag `agent_conversations` guards creating conversations and sending messages. Turn
+account. The flag `agent_conversation_turns` guards creating conversations and sending messages. Turn
 it on only once every agentd runs a release that saves replies: an older one ends a
 turn with an empty reply and keeps no workspace. Reading, stopping and deleting work
 whatever the flag says. The routes stay out of the OpenAPI spec and the SDKs, as the

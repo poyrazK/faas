@@ -46,6 +46,7 @@ type conversationDraft struct {
 	line   []byte
 	said   strings.Builder
 	saved  time.Time
+	last   string        // the text of the last save
 	busy   chan struct{} // holds one token while a save runs
 	ended  bool          // the provider finished the answer
 }
@@ -125,10 +126,14 @@ func (d *conversationDraft) Write(p []byte) {
 	if d.now().Sub(d.saved) < draftFlushEvery {
 		return
 	}
+	text := d.text()
+	if text == d.last {
+		return
+	}
 	select {
 	case d.busy <- struct{}{}:
-		d.saved = d.now()
-		go d.flush(d.text())
+		d.saved, d.last = d.now(), text
+		go d.flush(text)
 	default: // the next write tries again
 	}
 }

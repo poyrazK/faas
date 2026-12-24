@@ -41,6 +41,10 @@ func (f *fakeConversations) SendMessage(_ context.Context, _, _ string, m agents
 	return agentstore.Message{Seq: 1, Role: "user", Content: m.Content}, f.existing, f.err
 }
 
+func (f *fakeConversations) Conversation(context.Context, string, string) (agentstore.Conversation, error) {
+	return f.conversation(), f.err
+}
+
 func (f *fakeConversations) StopConversation(context.Context, string, string) (agentstore.Conversation, error) {
 	return f.conversation(), f.err
 }

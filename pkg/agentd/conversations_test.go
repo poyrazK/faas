@@ -85,7 +85,7 @@ func TestSavedReply(t *testing.T) {
 		{name: "a reply that is not text", result: `{"reply":{"a":1}}`, stdout: "Printed.", want: "Printed."},
 		{name: "claude code", stdout: `{"type":"result","subtype":"success","result":"Done.","usage":{"input_tokens":3}}` + "\n", want: "Done."},
 		{name: "claude code without an answer", stdout: `{"type":"result","subtype":"error_max_turns","is_error":true}`, want: ""},
-		{name: "JSON of its own", stdout: `{"type":"other","result":"x"}`, want: `{"type":"other","result":"x"}`},
+		{name: "JSON of its own", stdout: `{"result":"x","type":"other"}`, want: `{"result":"x","type":"other"}`},
 		{name: "a credential", stdout: "key AKIAQQQQQQQQQQQQQQQQ found", want: "key [REDACTED] found"},
 		{name: "a lost start", stdout: "half a line\nthe rest", dropped: true, want: "the rest", truncated: true},
 		{name: "too long", stdout: long, want: long[3:], truncated: true},
