@@ -9,10 +9,10 @@ package dbsched
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,17 +23,39 @@ import (
 	"github.com/onebox-faas/faas/pkg/dbarchive"
 )
 
-// goneBucket is a bucket whose account is gone: every call fails.
-type goneBucket struct{}
+// promotedMirror is a mirror made the bucket: its keys keep the mirror's
+// prefix.
+type promotedMirror struct{ dbarchive.Remote }
 
-var errGoneBucket = errors.New("bucket gone")
+func promotedKey(key string) string { return "dr" + strings.TrimPrefix(key, "native") }
 
-func (goneBucket) Put(context.Context, string, io.ReadSeeker, int64) error { return errGoneBucket }
-func (goneBucket) Get(context.Context, string, io.Writer) error            { return errGoneBucket }
-func (goneBucket) Delete(context.Context, string) error                    { return errGoneBucket }
-func (goneBucket) List(context.Context, string) ([]string, error)          { return nil, errGoneBucket }
-func (goneBucket) Sizes(context.Context, string) (map[string]int64, error) {
-	return nil, errGoneBucket
+func (m promotedMirror) Put(ctx context.Context, key string, body io.ReadSeeker, size int64) error {
+	return m.Remote.Put(ctx, promotedKey(key), body, size)
+}
+
+func (m promotedMirror) Get(ctx context.Context, key string, w io.Writer) error {
+	return m.Remote.Get(ctx, promotedKey(key), w)
+}
+
+func (m promotedMirror) Delete(ctx context.Context, key string) error {
+	return m.Remote.Delete(ctx, promotedKey(key))
+}
+
+func (m promotedMirror) List(ctx context.Context, prefix string) ([]string, error) {
+	keys, err := m.Remote.List(ctx, promotedKey(prefix))
+	for i, key := range keys {
+		keys[i] = "native" + strings.TrimPrefix(key, "dr")
+	}
+	return keys, err
+}
+
+func (m promotedMirror) Sizes(ctx context.Context, prefix string) (map[string]int64, error) {
+	sizes, err := m.Remote.Sizes(ctx, promotedKey(prefix))
+	out := make(map[string]int64, len(sizes))
+	for key, size := range sizes {
+		out["native"+strings.TrimPrefix(key, "dr")] = size
+	}
+	return out, err
 }
 
 func TestMetalRestoreFromTheMirrorAfterLosingTheBucket(t *testing.T) {
@@ -51,8 +73,11 @@ func TestMetalRestoreFromTheMirrorAfterLosingTheBucket(t *testing.T) {
 	}
 	leases := &topLeaser{}
 	a := newMirroredMetalNode(t, workdir, map[int]string{17: base}, "ma", 20<<30, leases, bucket, mirror)
-	// Node B's bucket is gone with its account; it still reads the mirror.
-	b := newMirroredMetalNode(t, workdir, map[int]string{17: base}, "mb", 10<<30, leases, goneBucket{}, mirror)
+	// The bucket is gone with its account, and node B's bucket is now the
+	// mirror (runbook, "Losing the bucket"). Until then a restore that may
+	// end with the archive waits: only the lost bucket could say whether it
+	// held more than the mirror.
+	b := newMetalNode(t, workdir, map[int]string{17: base}, "mb", 10<<30, leases, promotedMirror{mirror})
 	store := NewMemStore()
 	seedNodes(t, store, a.node, b.node)
 	vmm := NewGRPCVMMWithDial(nil, func(ctx context.Context, target string, _ *tls.Config) (*grpc.ClientConn, error) {
@@ -139,10 +164,10 @@ func TestMetalLostNodesUnmirroredArchiveIsBackfilled(t *testing.T) {
 	leases := &topLeaser{}
 	// ba runs the database and is lost before its mirror pass; bb prunes
 	// its bucket archive for schedd and backfills the mirror; bc, whose
-	// bucket is gone, restores from the mirror.
+	// bucket is now the mirror, restores from it.
 	a := newMirroredMetalNode(t, workdir, map[int]string{17: base}, "ba", 20<<30, leases, bucket, mirror)
 	b := newMirroredMetalNode(t, workdir, map[int]string{17: base}, "bb", 10<<30, leases, bucket, mirror)
-	c := newMirroredMetalNode(t, workdir, map[int]string{17: base}, "bc", 10<<30, leases, goneBucket{}, mirror)
+	c := newMetalNode(t, workdir, map[int]string{17: base}, "bc", 10<<30, leases, promotedMirror{mirror})
 	store := NewMemStore()
 	seedNodes(t, store, a.node, b.node, c.node)
 	vmm := NewGRPCVMMWithDial(nil, func(ctx context.Context, target string, _ *tls.Config) (*grpc.ClientConn, error) {

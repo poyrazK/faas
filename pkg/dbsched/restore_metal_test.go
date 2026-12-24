@@ -73,6 +73,10 @@ func newMetalNode(t *testing.T, workdir string, bases map[int]string, name strin
 	return newMirroredMetalNode(t, workdir, bases, name, capacity, leases, bucket, nil)
 }
 
+// metalNodeDisks, when set, prepares a new node's directory: the failure
+// tests mount small disks for its volumes or archive there.
+var metalNodeDisks func(dir string)
+
 // newMirroredMetalNode is a node whose dbbackupd also mirrors its archive
 // to mirror (nil: none), under the prefix "dr".
 func newMirroredMetalNode(t *testing.T, workdir string, bases map[int]string, name string, capacity int64, leases dbvm.Leaser, bucket, mirror dbarchive.Remote) *metalNode {
@@ -89,6 +93,9 @@ func newMetalNodeWithArchives(t *testing.T, workdir string, bases map[int]string
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if metalNodeDisks != nil {
+		metalNodeDisks(dir)
+	}
 	archiveDir := filepath.Join(dir, "archive")
 	archive, err := dbarchive.NewLocalStore(archiveDir)
 	if err != nil {

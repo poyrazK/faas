@@ -255,6 +255,11 @@ func (u *Uploader) files(databaseID string) []archiveFile {
 			if !ok || !ValidBackupID(id) {
 				continue
 			}
+			// A crash or a full disk once left manifests without data;
+			// failing on one would hold back every later backup.
+			if _, err := os.Stat(filepath.Join(baseDir, id+".tar.zst")); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			for _, name := range []string{id + ".tar.zst", e.Name()} {
 				out = append(out, archiveFile{name, filepath.Join(baseDir, name), BaseKey(u.Prefix, databaseID, name)})
 			}

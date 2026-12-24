@@ -647,7 +647,7 @@ func (g *databaseGuest) startPostgres() {
 	args := append(databaseServerArgs(g.major, g.memKiB, g.archive), slotWALKeepSetting()...)
 	args = append(args, g.queryInsightsSettings()...)
 	g.mu.Lock()
-	target, dropped, standby := g.restoreTarget, g.targetDropped, g.standby
+	target, dropped, untilEnd, standby := g.restoreTarget, g.targetDropped, g.restoreUntilEnd, g.standby
 	g.mu.Unlock()
 	if standby {
 		args = append(args, standbySettings(g.archive)...)
@@ -656,7 +656,11 @@ func (g *databaseGuest) startPostgres() {
 		if dropped {
 			target = time.Time{}
 		}
-		args = append(args, recoverySettings(target, g.restoreTimeline)...)
+		args = append(args, recoverySettings(target, g.restoreTimeline, untilEnd)...)
+	}
+	if err := clearStalePostmaster(databasePGData); err != nil {
+		g.fail(dbguest.ErrCodeStartFailed, "clear postmaster.pid", err)
+		return
 	}
 	cmd := g.asDatabaseUser(exec.Command(args[0], args[1:]...))
 	cmd.Stdout = os.Stderr
@@ -678,6 +682,11 @@ func (g *databaseGuest) watchPostmaster(cmd *exec.Cmd, exited chan struct{}) {
 	err := cmd.Wait()
 	close(exited)
 	if g.currentState() == dbguest.StateStopping {
+		return
+	}
+	if _, statErr := os.Stat(archiveUnavailableMarker); statErr == nil {
+		g.fail(dbguest.ErrCodeRestoreFailed, "read the archive during recovery", err)
+		g.stop()
 		return
 	}
 	if g.retryToEndOfArchive() {
@@ -707,7 +716,7 @@ func (g *databaseGuest) retryToEndOfArchive() bool {
 }
 
 func (g *databaseGuest) awaitReady(exited chan struct{}) {
-	pidFile := filepath.Join(databasePGData, "postmaster.pid")
+	pidFile := filepath.Join(databasePGData, postmasterPIDFile)
 	for {
 		select {
 		case <-exited:

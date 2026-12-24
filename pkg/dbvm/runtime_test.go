@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dbguest"
@@ -220,6 +221,22 @@ func TestExitedVMIsNotRunningAndMakesRoom(t *testing.T) {
 	rt.teardown(testID, dead)
 	if vm, err := rt.running(testID); err != nil || vm != next || len(leases.held) != 1 {
 		t.Fatalf("a late teardown disturbed the next VM: %v, leases %v", err, leases.held)
+	}
+}
+
+// A call that is dialing when the VM dies ends then, not at its caller's
+// deadline: an upgrade's is hours away.
+func TestACallEndsWhenItsVMDies(t *testing.T) {
+	rt := testRuntime(t, &fakeLeaser{})
+	vm, err := rt.reserve(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { close(vm.exited) })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := rt.Control(ctx, testID, dbguest.Request{Op: dbguest.OpStatus}); !errors.Is(err, ErrNotRunning) || ctx.Err() != nil {
+		t.Fatalf("Control = %v, context %v; want ErrNotRunning at once", err, ctx.Err())
 	}
 }
 

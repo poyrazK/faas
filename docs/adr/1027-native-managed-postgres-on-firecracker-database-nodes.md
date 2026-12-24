@@ -772,7 +772,8 @@ guest PostgreSQL --archive_command--> guest-init archive-wal --vsock 5434-->
     whose stop time (from the archived `.backup` history file) is at or
     before the target, extracts it (regular files and directories only,
     never outside the data directory), and recovers with
-    `restore_command = archive-wal get` and `recovery_target_time`, then
+    `restore_command = archive-wal get` (`archive-wal restore` when it may
+    end with the archive) and `recovery_target_time`, then
     promotes. It reports ready only after `pg_is_in_recovery()` is false.
     A boot interrupted before extraction finished starts it over; one
     interrupted later resumes recovery.
@@ -1276,13 +1277,14 @@ majors' bases.
   A cluster the check refuses (a `reg*` column, a missing library, ...)
   is untouched. The guest fails with `upgrade_refused`, and the database
   boots its old major again.
-- **Linking is the one-way step.** `--link` hard-links the cluster's
-  files into the new cluster, so an upgrade takes seconds and little
-  space whatever the database's size. Once pg_upgrade renames the old
-  `global/pg_control` to `pg_control.old`, the old cluster cannot start
-  again. A failure from then on, or a boot that finds `pg_control.old`
-  without the done marker, is `upgrade_failed`, and the database is
-  restored from its backups. Success writes a synced marker. Every later
+- **Linking.** `--link` hard-links the cluster's files into the new
+  cluster, so an upgrade takes seconds and little space whatever the
+  database's size. pg_upgrade renames the old `global/pg_control` to
+  `pg_control.old` when it starts linking. A failure from then on, or a
+  boot that finds `pg_control.old` without the done marker, goes back to
+  the old cluster (amendment "failure tests and why a VM failed"; until
+  then it was `upgrade_failed` and a restore). Success writes a synced
+  marker, after which there is no way back. Every later
   boot then finishes the swap: the new cluster becomes `data`, and the
   old directory, whose files the new one shares, is removed. Each step is
   safe to repeat.
@@ -2538,3 +2540,62 @@ Measured with a client writing every 100 ms: a release drops each session
 twice (vmmd, then pgproxyd) with at most 0.5 s between writes, and PostgreSQL
 does not restart. A release whose vmmd cannot start is rolled back by itself
 after a 3 s gap. No acknowledged write was lost in either case.
+
+## Amendment: failure tests and why a VM failed (2026-12-24)
+
+`failure_metal_test.go` breaks a database node on real VMs: a full archive
+disk, a full volume disk, a bucket that goes away before and during a
+restore, a VM killed at six points of a major upgrade and three of a base
+backup, and six databases dying in the middle of writes and waking at once,
+round after round. Each checks every acknowledged row. What they found:
+
+**A restore could lose data and report success.** A restore of a lost or
+failed database may end where its archive ends. PostgreSQL takes any
+`restore_command` failure as "no such file", so when the bucket went away
+partway the restore promoted there: 25 of 40 acknowledged rows, with the
+database parked as restored. Such a restore now runs `archive-wal restore`,
+which ends recovery only for a file the archive says it lacks. Of one it
+cannot ask for it retries for 10 minutes, then aborts recovery (exit 255), and
+the restore fails as `restore_failed`. Other restores keep `archive-wal get`:
+PostgreSQL fails them itself when files run out before their target. The cost:
+with the bucket gone for good such a restore needs the mirror made the bucket
+first (runbook), since the mirror cannot say what it never received.
+
+**A crashed database sometimes did not start.** A crash leaves
+`postmaster.pid`. PostgreSQL refuses to start when some process has the pid in
+it, and guest-init read the dead server's `ready` line from it and ran `psql`
+too early, which could be that very process. The rehearsal's one unexplained
+`start_failed` in eight recoveries matches this. guest-init now removes the
+file before each start; it is the only one that starts PostgreSQL. The crash
+storm failed once in 30 recoveries before and in none of 90 after.
+
+**A call to a VM that just died hung.** vmmd's dial retries until its caller's
+deadline, for VMs still booting. A VM that died between the liveness check and
+the dial held an upgrade, its lease renewed, for up to 2.5 hours. A call now
+ends when the VM does, as not running.
+
+**A crash while linking lost the cluster.** A VM killed after pg_upgrade
+began linking left the database `upgrade_failed`, for a restore from backups.
+The old cluster is still good then. Linking changes no file, and the new
+server pg_upgrade runs at the end (binary-upgrade mode: no autovacuum, no
+clients) touches only its own catalogs, which are not linked. Checked with
+the release's PostgreSQL 15 and 17: a whole `pg_upgrade --link` changed none
+of the linked files, only catalogs and WAL of the old server pg_upgrade runs
+to read its schema. After the rename back the old cluster started with all its
+rows and no bad checksum. Of 15 upgrades killed 150 ms apart, 4 were linking;
+all 15 ended on PostgreSQL 17 with every row. guest-init now goes back that
+way: a crash starts the upgrade over, and a pg_upgrade that fails is
+`upgrade_refused`, with the database on its old major.
+
+**Backups.** A node crash during a base backup or a WAL upload left its
+temporary file on the archive disk for good; dbbackupd now clears them when it
+starts. The manifest was written before the data was in place, so a crash or a
+full disk between them left a manifest without data, which stopped that
+database's later backups from uploading. The data now goes first, manifests
+appear whole or not at all, and the uploader passes over one without data.
+
+**Why a VM failed.** Teardown deleted the console with the jail. vmmd now
+keeps the reason, how the process ended, an out-of-memory kill, and the last
+256 KiB of the console under `<volume_root>/failures/`, five per database, for
+root only and until the database is deleted: PostgreSQL logs rejected
+statements, so this is customer data and never enters vmmd's own log.

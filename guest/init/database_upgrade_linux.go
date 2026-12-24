@@ -40,9 +40,11 @@ func (g *databaseGuest) upgradeAndStart() {
 // the cluster cannot be upgraded.
 func (g *databaseGuest) upgradeCluster() bool {
 	if !fileExists(databaseUpgradeMarker) {
-		if fileExists(filepath.Join(databasePGData, "global", "pg_control.old")) {
-			g.fail(dbguest.ErrCodeUpgradeFailed, "a previous upgrade stopped after linking the old cluster's files", nil)
+		if back, err := revertLinkedCluster(databasePGData); err != nil {
+			g.fail(dbguest.ErrCodeUpgradeFailed, "go back to the old cluster", err)
 			return false
+		} else if back {
+			g.log.Warn("database upgrade: the last attempt stopped after linking; back on the old cluster to start over")
 		}
 		if code, err := g.runPgUpgrade(); err != nil {
 			g.fail(code, "upgrade the cluster", err)
@@ -106,15 +108,27 @@ func (g *databaseGuest) runPgUpgrade() (string, error) {
 	}
 	run := pgUpgradeArgs(g.upgradeFrom, g.major, runtime.NumCPU(), false)
 	if out, err := g.upgradeTool(ctx, run[0], run[1:]...); err != nil {
-		code := dbguest.ErrCodeUpgradeRefused
-		if fileExists(filepath.Join(databasePGData, "global", "pg_control.old")) {
-			code = dbguest.ErrCodeUpgradeFailed
-		} else {
-			_ = os.RemoveAll(databaseUpgradeData)
+		err = fmt.Errorf("pg_upgrade: %w: %s", err, lastLines(out, 20))
+		if _, backErr := revertLinkedCluster(databasePGData); backErr != nil {
+			return dbguest.ErrCodeUpgradeFailed, errors.Join(err, backErr)
 		}
-		return code, fmt.Errorf("pg_upgrade: %w: %s", err, lastLines(out, 20))
+		_ = os.RemoveAll(databaseUpgradeData)
+		return dbguest.ErrCodeUpgradeRefused, err
 	}
 	return "", nil
+}
+
+// revertLinkedCluster makes the old cluster startable again when pg_upgrade
+// got as far as linking its files, and reports whether it had.
+func revertLinkedCluster(dataDir string) (bool, error) {
+	control := filepath.Join(dataDir, "global", "pg_control")
+	if !fileExists(control + ".old") {
+		return false, nil
+	}
+	if err := os.Rename(control+".old", control); err != nil {
+		return false, err
+	}
+	return true, syncDir(filepath.Dir(control))
 }
 
 // archiveOldCluster puts all the old cluster's WAL in the archive: a
@@ -138,6 +152,9 @@ func (g *databaseGuest) recoverOldCluster(ctx context.Context) error {
 	if err := g.writeHBA(); err != nil {
 		return err
 	}
+	if err := clearStalePostmaster(databasePGData); err != nil {
+		return err
+	}
 	args := recoveryServerArgs(g.upgradeFrom, g.memKiB)
 	cmd := g.asDatabaseUser(exec.CommandContext(ctx, args[0], args[1:]...))
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -146,7 +163,6 @@ func (g *databaseGuest) recoverOldCluster(ctx context.Context) error {
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
-	// The crash left the old postmaster.pid: only this postmaster's counts.
 	pid := strconv.Itoa(cmd.Process.Pid)
 	for ready := false; !ready; {
 		select {
@@ -154,7 +170,7 @@ func (g *databaseGuest) recoverOldCluster(ctx context.Context) error {
 			return fmt.Errorf("postgres %d exited recovering the cluster: %w", g.upgradeFrom, err)
 		case <-time.After(100 * time.Millisecond):
 		}
-		data, err := os.ReadFile(filepath.Join(databasePGData, "postmaster.pid"))
+		data, err := os.ReadFile(filepath.Join(databasePGData, postmasterPIDFile))
 		ready = err == nil && strings.HasPrefix(string(data), pid+"\n") && postmasterStatus(data) == "ready"
 	}
 	if err := cmd.Process.Signal(unix.SIGINT); err != nil {

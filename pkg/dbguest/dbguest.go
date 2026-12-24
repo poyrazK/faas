@@ -355,13 +355,12 @@ const (
 	ErrCodePromoteFailed     = "promote_failed"
 	// ErrCodeSeedFailed: a standby could not copy its primary.
 	ErrCodeSeedFailed = "seed_failed"
-	// ErrCodeUpgradeRefused: pg_upgrade refused the cluster before
-	// changing it (its check, or a failure before linking); the cluster is
-	// intact on its old major.
+	// ErrCodeUpgradeRefused: pg_upgrade refused the cluster or failed on
+	// it; the cluster is intact on its old major.
 	ErrCodeUpgradeRefused = "upgrade_refused"
-	// ErrCodeUpgradeFailed: the upgrade failed or was interrupted after
-	// pg_upgrade linked the cluster's files, so the old cluster cannot
-	// start again; the database needs a restore from its backups.
+	// ErrCodeUpgradeFailed: neither the upgraded cluster nor the old one
+	// could be put in place; the database needs an operator or a restore
+	// from its backups.
 	ErrCodeUpgradeFailed = "upgrade_failed"
 	// ErrCodeDrillMarkFailed: the drill's mark could not be committed.
 	ErrCodeDrillMarkFailed = "drill_mark_failed"

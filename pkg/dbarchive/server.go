@@ -144,6 +144,9 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			}
 			rc, size, err := wal.OpenWAL(ctx, source, req.Name)
 			if err != nil {
+				if !errors.Is(err, ErrNotFound) {
+					s.log().Warn("dbarchive: read failed", "database_id", source, "name", req.Name, "err", err)
+				}
 				if WriteLine(conn, Response{Error: codeFor(err)}) != nil {
 					return
 				}

@@ -68,8 +68,11 @@ func (r *Runtime) openConsole(vm *databaseVM, appendLog bool) (func(), error) {
 		capped.written = info.Size()
 	}
 	vm.console = fifo
+	done := make(chan struct{})
 	return func() {
+		vm.consoleDone = done
 		go func() {
+			defer close(done)
 			_, _ = io.Copy(capped, fifo)
 			_ = fifo.Close()
 			_ = console.Close()

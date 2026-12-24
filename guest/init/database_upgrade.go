@@ -15,16 +15,18 @@ import (
 // --link hard-links the cluster's files into a new cluster beside it, so
 // the upgrade takes seconds and little space whatever the database's size.
 //
-// Its one irreversible moment is when pg_upgrade renames the old
-// cluster's global/pg_control to pg_control.old and starts linking: from
-// then on the old cluster cannot start. So:
-//   - before that (pg_upgrade's check, or a failure before linking), the
-//     old cluster is intact: the upgrade is refused and the database
-//     boots its old major again;
-//   - pg_control.old without the done marker is an upgrade that failed
-//     or was interrupted after linking: the database needs a restore;
+// The old cluster stays good until the new one serves. When pg_upgrade
+// starts linking it renames the old global/pg_control to pg_control.old, so
+// nobody starts both, but linking changes no file, and the new server it
+// runs at the end (binary-upgrade mode: no autovacuum, no clients) touches
+// only its own catalogs, which are not linked. So:
+//   - a pg_upgrade that fails, linking or not, is refused: renaming
+//     pg_control back leaves the old cluster as it was, on its old major;
+//   - pg_control.old without the done marker is an upgrade interrupted
+//     after linking: it goes back the same way and starts over;
 //   - the done marker, written after pg_upgrade succeeded, finishes the
-//     switch to the new cluster on any later boot, idempotently.
+//     switch to the new cluster on any later boot, idempotently. From then
+//     on there is no way back.
 //
 // The new cluster starts on a new pg_wal, so before pg_upgrade the old
 // cluster's WAL must all be in the archive: a point-in-time restore to

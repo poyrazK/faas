@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -51,7 +52,44 @@ func NewLocalStore(dir string) (*LocalStore, error) {
 	if err := os.MkdirAll(s.fetchDir(), 0o700); err != nil {
 		return nil, fmt.Errorf("dbarchive: fetch dir: %w", err)
 	}
+	if err := s.clearUnfinished(); err != nil {
+		return nil, fmt.Errorf("dbarchive: clear unfinished uploads: %w", err)
+	}
 	return s, nil
+}
+
+// tmpSuffix ends the hidden name a WAL file or backup has while it arrives.
+const tmpSuffix = ".tmp"
+
+// clearUnfinished removes what a crash left of files still arriving.
+// Pruning and the size meter skip them, so a base backup cut short would
+// hold its space for good. Nothing arrives before the store exists.
+func (s *LocalStore) clearUnfinished() error {
+	databases, err := os.ReadDir(s.dir)
+	if err != nil {
+		return err
+	}
+	for _, db := range databases {
+		if !db.IsDir() || !ValidDatabaseID(db.Name()) {
+			continue
+		}
+		for _, sub := range []string{"wal", "base"} {
+			dir := filepath.Join(s.dir, db.Name(), sub)
+			entries, err := os.ReadDir(dir)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			for _, e := range entries {
+				if !strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), tmpSuffix) {
+					continue
+				}
+				if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // fetchDir holds remote reads in flight; it is not a database id, so
@@ -77,7 +115,7 @@ func (s *LocalStore) PutWAL(_ context.Context, databaseID, name string, r io.Rea
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+name+".*.tmp")
+	tmp, err := os.CreateTemp(dir, "."+name+".*"+tmpSuffix)
 	if err != nil {
 		return err
 	}
