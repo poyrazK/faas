@@ -34,9 +34,13 @@ type toolStore struct {
 	starts      []agentstore.SandboxCheckpointStart
 	published   *agentstore.SandboxToolPublish
 	// guest is the fixture's sandbox data API.
-	guest    *guest
-	seq      int
-	calls    []*agentstore.SandboxToolCall
+	guest *guest
+	seq   int
+	calls []*agentstore.SandboxToolCall
+	// paced makes a call's claim honour the delay its last step was saved
+	// with, as Postgres does; nextAt is when each call is due.
+	paced    bool
+	nextAt   map[string]time.Time
 	grants   []agentstore.SandboxToolGrant
 	deleted  []int
 	fenceErr error
