@@ -544,6 +544,12 @@ type Instance struct {
 	// freezing is non-nil while a Freeze decides and pauses, and closes once
 	// that freeze has settled either way. Guarded by Manager.mu.
 	freezing chan struct{}
+	// reclaimYield is non-nil while a reclaim of this paused guest runs and
+	// ends it early; frozenWaiters counts the calls waiting on freezing,
+	// which want the guest back sooner than its memory (reclaimFrozen). Both
+	// are guarded by Manager.mu.
+	reclaimYield  context.CancelFunc
+	frozenWaiters int64
 	// parking is non-nil while a terminal Park runs and closes once it ends;
 	// parkHeld counts the forwards waiting on it (park_hold.go). Both are
 	// guarded by Manager.mu.

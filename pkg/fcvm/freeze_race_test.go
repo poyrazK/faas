@@ -66,7 +66,7 @@ func (v *trackingFreezeVMM) PauseVM(context.Context, Lease) error {
 	return nil
 }
 
-func (v *trackingFreezeVMM) ReclaimVMMemory(Lease) (VMMemoryReclaim, error) {
+func (v *trackingFreezeVMM) ReclaimVMMemory(context.Context, Lease) (VMMemoryReclaim, error) {
 	return VMMemoryReclaim{}, nil
 }
 

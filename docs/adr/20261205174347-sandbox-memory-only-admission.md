@@ -340,7 +340,7 @@ Reclaiming anon pages only (`swappiness=200`), to keep the drive's host page cac
 - Anon-only reclaim: measured above, no gain.
 - Compressing in the background right after every freeze: the same CPU, spent on a node with nothing to gain from it.
 
-**Known gap (amendment 3), to close before the watermark is set above 0.** The compression still owed to a session frozen below the watermark is kept in memory by that session's `RunSandbox` stream. If the stream ends or vmmd restarts before the node rises above the watermark, the session stays uncompressed, and charged at its working size, until its next freeze. The fix is a pass over frozen sessions owned by the manager instead of by each stream.
+**Known gap (amendment 3), closed by amendment 7.** The compression still owed to a session frozen below the watermark is kept in memory by that session's `RunSandbox` stream. If the stream ends or vmmd restarts before the node rises above the watermark, the session stays uncompressed, and charged at its working size, until its next freeze. The fix is a pass over frozen sessions owned by the manager instead of by each stream.
 
 ## Amendment 4 (2026-12-20): the charge counts swap cache the compressed pool refused
 
@@ -408,3 +408,31 @@ Not measured: bare metal, and host daemons competing with tagged VMs. Turning it
 - Hyper-threading off: it costs every busy workload up to half its CPU, apps included.
 - One cookie per VM: sessions of one account already trust each other, and it would idle half a core for each busy one-vCPU session.
 - Tagging apps too: a node full of one-vCPU apps would lose about half its CPU capacity. A later step, after the canary.
+
+## Amendment 7 (2026-12-24): finish compressing heavy sessions, once the node needs it
+
+**Context.** A freeze compresses for at most 2 s (`reclaimBudget`), and with no watermark set nothing came back for the rest. Production (bhs-2 and bhs-3, 2026-12-21 to 24): 10 of 102 sandbox freezes stopped there. Seven of the ten were left holding 118–336 MB; a session whose freeze finished usually holds 45–70 MB. They are the loaded browsers and builds that decide how many sessions fit on a node.
+
+Measured on the test host (`TestMetalSandboxFreezeFinishBench`, 2 GB sessions, Firecracker 1.17, guest kernel 6.18.69, zswap zstd; nested KVM shared with other work, so only the comparison holds; n=3, median (min–max)):
+
+| | freeze only | finished by more passes |
+|---|---|---|
+| loaded browser, 1.1 GB: charge while frozen | 739 MB (721–790) | 237 MB (222–243) |
+| extra passes, host CPU | – | 3 (3–4), 5.3 s (4.9–7.3) |
+| first command after the thaw | 200 ms (182–228) | 274 ms (273–292) |
+| then a page snapshot | 631 ms (553–646) | 1320 ms (1212–1402) |
+| Node process, 850 MB: charge while frozen | 724 MB (676–731) | 252 MB (245–252) |
+| extra passes, host CPU | – | 4 (3–5), 6.8 s (4.9–8.6) |
+| first command after the thaw | 173 ms (149–220) | 151 ms (148–253) |
+| then a request that reads its whole heap | 400 ms (284–420) | 2104 ms (2033–2396) |
+
+**Decision.** `Manager.CompressFrozen` runs again on a session whose freeze reports `Unfinished`, every 3 s, up to 8 passes per freeze, until a pass ends for lack of anything to reclaim.
+- **Only on a node that wants the memory:** when `faas-tenant.slice`'s charged memory is at least `SandboxFinishCompressPercent` (50) of the admission ceiling, or the reclaim watermark when one is set. Below it a heavy session stays as its freeze left it, and its next call pays nothing extra. The 120 s squeeze tick looks again, so a node that fills later gets the memory back then, ahead of the 90% stop for new sessions.
+- **A waiting call ends a pass:** a call that waits for the guest (`AwaitFrozen`) stops the reclaim running on it between 16 MB chunks, in a later pass and in the freeze itself. Before, it waited for up to the whole 2 s.
+- **After a vmmd restart**, or any stream that takes a session over, a frozen session starts with its passes unspent. This closes amendment 3's known gap.
+
+There is no new switch: it follows `FAAS_SANDBOX_FREEZE_RECLAIM`.
+
+**Rejected (amendment 7).**
+- A longer reclaim budget: the freeze holds the session's control loop, so a close would wait for all of it.
+- Finishing on every node: the numbers above are what it costs a customer's next call, and an empty node has nothing to gain.

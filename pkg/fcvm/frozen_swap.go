@@ -12,6 +12,7 @@ package fcvm
 // Otherwise a frozen VM keeps its memory, as on a host without swap.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -132,7 +133,7 @@ func (m *Manager) setFrozenSwap(l Lease, frozen bool) {
 // swap, the step schedd takes before memory pressure would park it. It
 // fails with ErrCompressUnavailable on a host whose swap is not
 // memory-only; the caller holds the instance flight.
-func (m *Manager) compressFrozen(f vmFreezer, inst *Instance) (FreezeReport, error) {
+func (m *Manager) compressFrozen(ctx context.Context, f vmFreezer, inst *Instance) (FreezeReport, error) {
 	s, ok := m.vmm.(frozenSwapper)
 	if !ok || !s.FrozenSwapReady(inst.Lease) {
 		return FreezeReport{}, ErrCompressUnavailable
@@ -140,12 +141,12 @@ func (m *Manager) compressFrozen(f vmFreezer, inst *Instance) (FreezeReport, err
 	// A VM frozen before the host's swap became ready opens it now.
 	m.setFrozenSwap(inst.Lease, true)
 	started := time.Now()
-	reclaim, err := f.ReclaimVMMemory(inst.Lease)
+	reclaim, err := m.reclaimFrozen(ctx, f, inst)
 	if err != nil {
 		return FreezeReport{}, err
 	}
-	rep := FreezeReport{Reclaim: time.Since(started), BeforeBytes: reclaim.BeforeBytes, AfterBytes: reclaim.AfterBytes, SwappedBytes: reclaim.SwappedBytes}
-	m.log.Info("compressed frozen instance", "instance", inst.Lease.Instance,
+	rep := FreezeReport{Reclaim: time.Since(started), BeforeBytes: reclaim.BeforeBytes, AfterBytes: reclaim.AfterBytes, SwappedBytes: reclaim.SwappedBytes, Unfinished: reclaim.Unfinished}
+	m.log.Info("compressed frozen instance", "instance", inst.Lease.Instance, "reclaim_ms", rep.Reclaim.Milliseconds(), "unfinished", rep.Unfinished,
 		"before_bytes", rep.BeforeBytes, "after_bytes", rep.AfterBytes, "swapped_bytes", rep.SwappedBytes)
 	return rep, nil
 }

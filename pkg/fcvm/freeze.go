@@ -85,6 +85,8 @@ type FreezeReport struct {
 	BeforeBytes  int64
 	AfterBytes   int64
 	SwappedBytes int64
+	// Unfinished reports a reclaim that stopped with pages it had not tried.
+	Unfinished bool
 	// Squeeze is the balloon squeeze before the pause; zero without one.
 	Squeeze BalloonSqueeze
 	// DropCaches is the time the guest's cache drop took; zero without one.
@@ -107,13 +109,16 @@ type VMMemoryReclaim struct {
 	BeforeBytes  int64
 	AfterBytes   int64
 	SwappedBytes int64
+	// Unfinished reports a reclaim that stopped for time or for a waiting
+	// call, not because nothing more could be reclaimed.
+	Unfinished bool
 }
 
 // vmFreezer is the optional VMM capability Freeze needs; Thaw uses the
 // VMM's ResumeVM.
 type vmFreezer interface {
 	PauseVM(ctx context.Context, l Lease) error
-	ReclaimVMMemory(l Lease) (VMMemoryReclaim, error)
+	ReclaimVMMemory(ctx context.Context, l Lease) (VMMemoryReclaim, error)
 }
 
 // vmResidentReader reads a VM cgroup's memory.current. JailerVMM provides
@@ -164,7 +169,7 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	}
 	if frozen {
 		if opts.Reclaim {
-			return m.compressFrozen(f, inst)
+			return m.compressFrozen(operationCtx, f, inst)
 		}
 		return FreezeReport{}, nil
 	}
@@ -226,7 +231,7 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	m.freezeMetrics.observeFreeze(time.Since(started))
 	m.log.Info("frozen", "instance", instance, "reclaim", opts.Reclaim, "pause_ms", rep.Pause.Milliseconds(),
 		"reclaim_ms", rep.Reclaim.Milliseconds(), "before_bytes", rep.BeforeBytes,
-		"after_bytes", rep.AfterBytes, "swapped_bytes", rep.SwappedBytes,
+		"after_bytes", rep.AfterBytes, "swapped_bytes", rep.SwappedBytes, "reclaim_unfinished", rep.Unfinished,
 		"squeeze_ms", rep.Squeeze.Took.Milliseconds(), "squeeze_target_mib", rep.Squeeze.TargetMiB,
 		"squeeze_reached_mib", rep.Squeeze.ReachedMiB, "squeeze_anon_before_bytes", rep.Squeeze.BeforeAnonBytes,
 		"squeeze_anon_after_bytes", rep.Squeeze.AfterAnonBytes, "drop_caches_ms", rep.DropCaches.Milliseconds())
@@ -250,7 +255,7 @@ func (m *Manager) CompressFrozen(ctx context.Context, instance string) (FreezeRe
 		return FreezeReport{}, false, fmt.Errorf("compress %s: %w", instance, err)
 	}
 	defer m.finishInstanceFlight(instance, flight)
-	// The pass holds the instance for up to FreezeReclaimBudget. Publish the
+	// The pass holds the instance for up to reclaimBudget. Publish the
 	// freeze gate for it, so a call that arrives meanwhile waits in
 	// AwaitFrozen and then thaws, instead of finding the instance busy.
 	gate, frozen := m.announceCompress(inst)
@@ -260,7 +265,7 @@ func (m *Manager) CompressFrozen(ctx context.Context, instance string) (FreezeRe
 	if gate != nil {
 		defer m.settleFreeze(inst, gate)
 	}
-	rep, err := m.compressFrozen(f, inst)
+	rep, err := m.compressFrozen(ctx, f, inst)
 	if err != nil {
 		return rep, true, fmt.Errorf("compress %s: %w", instance, err)
 	}
@@ -427,15 +432,35 @@ func (m *Manager) pauseForFreeze(ctx context.Context, f vmFreezer, inst *Instanc
 		rep.AfterBytes = rep.BeforeBytes
 		return rep, pausedAt, nil
 	}
-	reclaim, err := f.ReclaimVMMemory(inst.Lease)
+	reclaim, err := m.reclaimFrozen(ctx, f, inst)
 	rep.Reclaim = time.Since(pausedAt)
 	if err != nil {
 		// The guest is intact; the caller resumes it rather than leave it
 		// unreachable because the host could not reclaim its memory.
 		return rep, pausedAt, err
 	}
-	rep.BeforeBytes, rep.AfterBytes, rep.SwappedBytes = reclaim.BeforeBytes, reclaim.AfterBytes, reclaim.SwappedBytes
+	rep.BeforeBytes, rep.AfterBytes, rep.SwappedBytes, rep.Unfinished = reclaim.BeforeBytes, reclaim.AfterBytes, reclaim.SwappedBytes, reclaim.Unfinished
 	return rep, pausedAt, nil
+}
+
+// reclaimFrozen reclaims a paused guest's memory, and ends early when a call
+// waits for the guest (AwaitFrozen): the call then waits for one chunk, not
+// for the rest of the reclaim budget.
+func (m *Manager) reclaimFrozen(ctx context.Context, f vmFreezer, inst *Instance) (VMMemoryReclaim, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	m.mu.Lock()
+	inst.reclaimYield = cancel
+	if inst.frozenWaiters > 0 {
+		cancel()
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		inst.reclaimYield = nil
+		m.mu.Unlock()
+	}()
+	return f.ReclaimVMMemory(ctx, inst.Lease)
 }
 
 // vmResidentBytes is the VM cgroup's memory.current, or zero when it cannot
@@ -581,7 +606,7 @@ func (m *Manager) AwaitFrozen(ctx context.Context, instance string) (bool, error
 	for {
 		var frozen bool
 		var gate chan struct{}
-		var held *Instance
+		var held *int64 // the waiter count this call is in
 		m.mu.Lock()
 		if inst := m.live[instance]; inst != nil {
 			if functionMigrationActive(inst) {
@@ -589,11 +614,20 @@ func (m *Manager) AwaitFrozen(ctx context.Context, instance string) (bool, error
 				return false, ErrInstanceBusy
 			}
 			frozen, gate = inst.Frozen, inst.freezing
-			if gate == nil && inst.parking != nil {
+			switch {
+			case gate != nil:
+				// The guest is wanted: a reclaim that is running ends early.
+				held = &inst.frozenWaiters
+				if inst.reclaimYield != nil {
+					inst.reclaimYield()
+				}
+			case inst.parking != nil:
 				// A terminal park is running (park_hold.go). Wait it out: the
 				// VM is then gone and the forward fails as undelivered.
-				gate, held = inst.parking, inst
-				inst.parkHeld++
+				gate, held = inst.parking, &inst.parkHeld
+			}
+			if held != nil {
+				*held++
 			}
 		}
 		m.mu.Unlock()
@@ -608,7 +642,7 @@ func (m *Manager) AwaitFrozen(ctx context.Context, instance string) (bool, error
 		}
 		if held != nil {
 			m.mu.Lock()
-			held.parkHeld--
+			*held--
 			m.mu.Unlock()
 		}
 		if err != nil {
@@ -727,10 +761,6 @@ const (
 	reclaimBudget     = 2 * time.Second
 )
 
-// FreezeReclaimBudget is the longest one compression of a frozen instance
-// runs. A FreezeReport whose Reclaim reached it stopped with pages left.
-const FreezeReclaimBudget = reclaimBudget
-
 // procMeminfoPath is replaced in tests.
 var procMeminfoPath = "/proc/meminfo"
 
@@ -746,8 +776,9 @@ func (v *JailerVMM) VMResidentBytes(l Lease) (int64, error) {
 }
 
 // ReclaimVMMemory asks the kernel to reclaim the VM cgroup's file pages, and
-// its anonymous pages too when the cgroup can swap.
-func (v *JailerVMM) ReclaimVMMemory(l Lease) (VMMemoryReclaim, error) {
+// its anonymous pages too when the cgroup can swap. It stops between chunks
+// once ctx ends, and reports what it had reclaimed by then.
+func (v *JailerVMM) ReclaimVMMemory(ctx context.Context, l Lease) (VMMemoryReclaim, error) {
 	scope := vmCgroupScope(l)
 	var r VMMemoryReclaim
 	var err error
@@ -767,13 +798,15 @@ func (v *JailerVMM) ReclaimVMMemory(l Lease) (VMMemoryReclaim, error) {
 	deadline := time.Now().Add(reclaimBudget)
 	for requested := int64(0); requested < target; {
 		remaining := time.Until(deadline)
-		if remaining <= 0 {
+		if remaining <= 0 || ctx.Err() != nil {
+			r.Unfinished = true
 			break
 		}
 		n := min(int64(reclaimChunkBytes), target-requested)
 		err := writeMemoryReclaim(filepath.Join(scope, "memory.reclaim"), n, remaining)
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
 			// Nothing more to reclaim, or the budget ran out mid-write.
+			r.Unfinished = errors.Is(err, syscall.EINTR)
 			break
 		}
 		if err != nil {

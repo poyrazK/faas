@@ -14963,6 +14963,14 @@ const (
 	// after schedd's SandboxThawHeadroomPercent stop for new sessions
 	// (90%) had nearly been reached, leaving it no room to work.
 	SandboxReclaimWatermarkPercentMax = 80
+	// SandboxFinishCompressPercent is the share of a node's admission
+	// ceiling its tenant memory must reach before vmmd finishes compressing
+	// the frozen sessions whose freeze ran out of its 2 s reclaim budget
+	// (ADR-20261205174347 amendment 7). Finishing takes a loaded browser from
+	// 739 to 237 MB and makes its next call slower, so an empty node leaves
+	// them. It is well under the 90% stop for new sessions: a node gets the
+	// memory back before it refuses any. A reclaim watermark replaces it.
+	SandboxFinishCompressPercent = 50
 
 	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
 	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to

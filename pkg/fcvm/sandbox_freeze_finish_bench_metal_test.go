@@ -72,8 +72,11 @@ func TestMetalSandboxFreezeFinishBench(t *testing.T) {
 	layer := sandboxRootLayer(t)
 	const maxPasses = 6
 
-	type result struct{ before, frozen, after, passes, passMS, cpuMS, longestMS, thawMS, workMS, againMS int64 }
+	type result struct{ before, frozen, after, passes, passMS, cpuMS, waitMS, thawMS, workMS, againMS int64 }
 	seq := 0
+	// FAAS_TEST_SANDBOX_BENCH_INTERRUPT=1 measures only that: a call that
+	// arrives while the frozen guest is reclaimed.
+	interrupt := os.Getenv("FAAS_TEST_SANDBOX_BENCH_INTERRUPT") == "1"
 	run := func(browser, finish bool) (r result) {
 		seq++
 		id := fmt.Sprintf("sandbox-fin-%d", seq)
@@ -121,7 +124,7 @@ func TestMetalSandboxFreezeFinishBench(t *testing.T) {
 		}
 		r.frozen = sandboxChargeMB(t, scope)
 		trail := fmt.Sprintf("before %d MB, freeze %d ms -> %d MB", r.before, rep.Reclaim.Milliseconds(), r.frozen)
-		for finish && rep.Reclaim >= FreezeReclaimBudget && r.passes < maxPasses {
+		for finish && rep.Unfinished && r.passes < maxPasses {
 			cpu := processCPUms(t)
 			var frozen bool
 			if rep, frozen, err = m.CompressFrozen(ctx, id); err != nil || !frozen {
@@ -130,10 +133,31 @@ func TestMetalSandboxFreezeFinishBench(t *testing.T) {
 			r.passes++
 			r.cpuMS += processCPUms(t) - cpu
 			r.passMS += rep.Reclaim.Milliseconds()
-			r.longestMS = max(r.longestMS, rep.Reclaim.Milliseconds())
 			trail += fmt.Sprintf(" | pass %d %d ms -> %d MB", r.passes, rep.Reclaim.Milliseconds(), sandboxChargeMB(t, scope))
 		}
 		r.after = sandboxChargeMB(t, scope)
+		if interrupt {
+			// Freeze again and let a call arrive in the middle of the reclaim.
+			if err := m.Thaw(ctx, id); err != nil {
+				t.Fatalf("thaw: %v", err)
+			}
+			work()
+			done := make(chan error, 1)
+			go func() {
+				_, err := m.Freeze(ctx, id, FreezeOptions{Reclaim: true})
+				done <- err
+			}()
+			time.Sleep(500 * time.Millisecond)
+			began := time.Now()
+			if frozen, err := m.AwaitFrozen(ctx, id); err != nil || !frozen {
+				t.Fatalf("await: frozen %v, err %v", frozen, err)
+			}
+			r.waitMS = time.Since(began).Milliseconds()
+			if err := <-done; err != nil {
+				t.Fatalf("freeze: %v", err)
+			}
+			trail += fmt.Sprintf(" | a call 500 ms into a reclaim waited %d ms", r.waitMS)
+		}
 		stat, _ := readCgroupStat(scope)
 		t.Logf("browser=%v finish=%v: %s | left: anon %d zswap %d zswapped %d file %d MB", browser, finish, trail, stat["anon"]>>20, stat["zswap"]>>20, stat["zswapped"]>>20, stat["file"]>>20)
 		started := time.Now()
@@ -167,10 +191,10 @@ func TestMetalSandboxFreezeFinishBench(t *testing.T) {
 				slices.Sort(vals)
 				return fmt.Sprintf("%d (%d–%d)", vals[len(vals)/2], vals[0], vals[len(vals)-1])
 			}
-			t.Logf("SUMMARY browser=%-5v finish=%-5v n=%d | charge MB before %s frozen %s after %s | passes %s, %s ms, cpu %s ms | first call %s ms, work %s ms, again %s ms", browser, finish, n,
+			t.Logf("SUMMARY browser=%-5v finish=%-5v n=%d | charge MB before %s frozen %s after %s | passes %s, %s ms, cpu %s ms | call mid-reclaim waited %s ms | first call %s ms, work %s ms, again %s ms", browser, finish, n,
 				col(func(r result) int64 { return r.before }), col(func(r result) int64 { return r.frozen }), col(func(r result) int64 { return r.after }),
 				col(func(r result) int64 { return r.passes }), col(func(r result) int64 { return r.passMS }), col(func(r result) int64 { return r.cpuMS }),
-				col(func(r result) int64 { return r.thawMS }), col(func(r result) int64 { return r.workMS }), col(func(r result) int64 { return r.againMS }))
+				col(func(r result) int64 { return r.waitMS }), col(func(r result) int64 { return r.thawMS }), col(func(r result) int64 { return r.workMS }), col(func(r result) int64 { return r.againMS }))
 		}
 	}
 }

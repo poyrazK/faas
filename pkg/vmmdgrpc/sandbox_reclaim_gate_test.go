@@ -65,6 +65,38 @@ func TestSandboxReclaimGate(t *testing.T) {
 	}
 }
 
+// TestSandboxFinishGate: a freeze's leftover memory is compressed at the
+// reclaim watermark, or at the fixed share of the ceiling without one.
+func TestSandboxFinishGate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "memory.stat")
+	if err := os.WriteFile(path, []byte("anon 314572800\nshmem 0\nfile_mapped 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := tenantMemoryStatPath
+	tenantMemoryStatPath = path // 300 MiB charged
+	t.Cleanup(func() { tenantMemoryStatPath = saved })
+	for _, tc := range []struct {
+		name                 string
+		reclaim              bool
+		watermark, ceilingMB int
+		want                 bool
+	}{
+		{"reclaim off", false, 0, 300, false},
+		{"empty node", true, 0, 1000, false},
+		{"half full node", true, 0, 600, true},
+		{"above the watermark", true, 20, 1000, true},
+		{"below the watermark", true, 60, 600, false},
+		{"no ceiling", true, 0, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := (&Server{}).WithSandboxFreezeReclaim(tc.reclaim).WithSandboxReclaimWatermark(tc.watermark, tc.ceilingMB)
+			if got := s.sandboxFinishNow(); got != tc.want {
+				t.Fatalf("sandboxFinishNow = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // scriptedCompressor answers CompressFrozen with a scripted report.
 type scriptedCompressor struct {
 	rep    fcvm.FreezeReport
@@ -88,10 +120,10 @@ func TestCompressFrozenOnce(t *testing.T) {
 		wantErr error
 	}{
 		{"finished inside the budget", scriptedCompressor{fcvm.FreezeReport{Reclaim: 300 * time.Millisecond}, true, nil}, compressDone, nil},
-		{"ran out of budget", scriptedCompressor{fcvm.FreezeReport{Reclaim: fcvm.FreezeReclaimBudget}, true, nil}, compressMore, nil},
+		{"ran out of budget", scriptedCompressor{fcvm.FreezeReport{Unfinished: true}, true, nil}, compressMore, nil},
 		{"thawed meanwhile", scriptedCompressor{fcvm.FreezeReport{}, false, nil}, compressDone, nil},
 		{"busy", scriptedCompressor{fcvm.FreezeReport{}, false, fmt.Errorf("compress: %w", fcvm.ErrInstanceBusy)}, compressRetry, nil},
-		{"failed", scriptedCompressor{fcvm.FreezeReport{Reclaim: fcvm.FreezeReclaimBudget}, true, failed}, compressDone, failed},
+		{"failed", scriptedCompressor{fcvm.FreezeReport{Unfinished: true}, true, failed}, compressDone, failed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := compressFrozenOnce(context.Background(), tc.c, "sandbox-1")
