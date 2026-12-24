@@ -281,6 +281,9 @@ func treeTheSyncLeft(now wsync.Index, report sandboxSyncReport) wsync.Index {
 	for _, op := range report.Planned {
 		if op.Side == wsync.DirectionPull {
 			wrote[op.Path] = true
+			if op.Op == wsync.OpMakeDir || op.Op == wsync.OpRemoveDir {
+				wrote[op.Path+"/"] = true // as ScanResult.Tree names it
+			}
 		}
 	}
 	left := make(wsync.Index, len(now))
@@ -315,13 +318,13 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 
 func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
 	w.hashes.Begin()
-	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.hashes,
+	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.hashes, Dirs: true,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
 	if err != nil {
 		return nil, err
 	}
 	w.matcher.Store(res.Matcher)
-	return wsync.NewIndex(res.Entries), nil
+	return res.Tree(), nil
 }
 
 // localChanged rescans the local tree (only changed files are hashed) and

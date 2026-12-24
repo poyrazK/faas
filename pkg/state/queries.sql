@@ -15658,6 +15658,24 @@ SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN de
  WHERE c.deployment_id = sqlc.arg(from_deployment)::uuid AND d.id = sqlc.arg(to_deployment)::uuid
 ON CONFLICT (deployment_id) DO NOTHING;
 
+-- name: SaveDeploymentAgentCard :exec
+-- ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+-- source declares.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, sqlc.arg(card)::jsonb, sqlc.arg(search)::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = sqlc.arg(deployment_id)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
+-- name: CopyBuildArtifactAgentCard :exec
+-- A candidate that reuses a signed build serves the card of the deployment
+-- that was built.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search
+  FROM source_build_rootfs f JOIN agent_cards c ON c.deployment_id = f.deployment_id
+  JOIN deployments d ON d.app_id = c.app_id
+ WHERE f.id = sqlc.arg(artifact_id)::uuid AND d.id = sqlc.arg(deployment_id)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
 -- name: StampDeploymentRuntimeBase :exec
 UPDATE deployments SET runtime_base=sqlc.arg(runtime_base)::text
 WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imaging','snapshotting');
