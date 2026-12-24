@@ -166,6 +166,52 @@ func TestCheckOutbound(t *testing.T) {
 	}
 }
 
+// A domain moving to a hybrid key (ADR-20261203090749 §2) migrates like any
+// rotation: the classical identity is <domain>.age.previous, a legacy
+// identity, and everything it or the fleet opens is re-sealed to the hybrid
+// recipient alone. The check with the previous identity is the census that
+// gates dropping it.
+func TestMigrateOutboundClassicalToHybrid(t *testing.T) {
+	ctx := context.Background()
+	previous, fleet := mustIdentity(t), mustIdentity(t)
+	domain, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := func(to *agekey.Identity) []byte {
+		blob, err := secretbox.SealBytesTo([]*agekey.Recipient{to.Recipient()}, "outbound_authorization", []byte("Bearer sk-pq"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return blob
+	}
+	store := &outboundRows{rows: []state.OutboundSealedCredential{
+		{Kind: "pool", ID: "a-classical", Sealed: seal(previous)},
+		{Kind: "pool", ID: "b-hybrid", Sealed: seal(domain)},
+		{Kind: "pool", ID: "c-fleet", Sealed: seal(fleet)},
+	}}
+	legacy := []*agekey.Identity{previous, fleet}
+	census, err := sealmigrate.CheckOutbound(ctx, store, domain, legacy)
+	if err != nil || census.Pending != 2 || census.Current != 1 {
+		t.Fatalf("census before the re-seal = %+v, %v; want 2 pending, 1 current", census, err)
+	}
+	report, err := sealmigrate.MigrateOutbound(ctx, store, domain, legacy)
+	if err != nil || report.Resealed != 2 || report.Current != 1 || report.Failed != 0 {
+		t.Fatalf("migrate = %+v, %v; want 2 re-sealed, 1 current", report, err)
+	}
+	for _, r := range store.rows {
+		if classic, pq := agekey.SealedKinds(r.Sealed); classic || !pq {
+			t.Errorf("%s header after the re-seal: classical=%v hybrid=%v; want hybrid only", r.ID, classic, pq)
+		}
+		if _, plain, err := secretbox.OpenBytes(domain, r.Sealed); err != nil || string(plain) != "Bearer sk-pq" {
+			t.Errorf("%s: hybrid open = %q, %v", r.ID, plain, err)
+		}
+	}
+	if census, err := sealmigrate.CheckOutbound(ctx, store, domain, legacy); err != nil || census.Pending != 0 || census.Current != 3 {
+		t.Fatalf("census after the re-seal = %+v, %v; want nothing pending", census, err)
+	}
+}
+
 type webhookRows struct {
 	rows map[int64]state.GithubWebhookSecret
 }

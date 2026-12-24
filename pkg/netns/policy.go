@@ -438,6 +438,20 @@ type PrivateInputAllowRule struct {
 // that resolves to this node (ADR-20261020123000).
 var tenantHairpinTCPPorts = []int{80, 443}
 
+// tenantBridgeDNSPorts are the resolvers on the bridge address, and
+// tenantBridgeTCPPorts the proxies there: every port some VM's own firewall
+// admits to that address, and the ones the nat rules below send calls to.
+// 443, the private HTTPS proxy, is a hairpin port already. The Ansible
+// template lists the same ports (ADR-20261224101500).
+var (
+	tenantBridgeDNSPorts = []int{
+		ServiceDiscoveryDNSPort, RehearsalServiceDiscoveryDNSPort, SandboxRegistriesDNSPort, SandboxWebDNSPort,
+	}
+	tenantBridgeTCPPorts = append(slices.Clone(tenantBridgeDNSPorts),
+		LegacyServiceProxyPort, ServiceProxyPort, api.ServiceTCPProxyPort, api.DatabaseRouteProxyPort,
+		rehearsalObjectProxyPort, api.EnvironmentBranchObjectRelayPort)
+)
+
 // hostNDTypes are the neighbor discovery messages the host accepts on its
 // public interface: its own IPv6 needs them, and neighbor advertisements are
 // not conntrack-tracked. Router advertisements stay dropped (hosts configure
@@ -812,11 +826,13 @@ func (h HostPolicy) Render() string {
 	b.WriteString("    ct state established,related accept\n")
 	b.WriteString("    iif lo accept\n")
 	// A guest reaches the host only where platform services listen: the
-	// bridge subnet (its one host address is the bridge IP; the per-netns
-	// chain narrows the ports), the public edge for hairpin calls, and
-	// ICMP. The drop keeps bridge traffic from the public and source-CIDR
-	// rules below (spec §11, ADR-20261020123000).
-	fmt.Fprintf(&b, "    iifname %q ip daddr %s accept\n", h.BridgeName, h.MasqueradeCIDR)
+	// proxies and resolvers on the bridge IP, the public edge for hairpin
+	// calls, and ICMP. The per-netns chain narrows the bridge ports to the
+	// ones that guest may use; this list holds if that chain fails. The drop
+	// keeps bridge traffic from the public and source-CIDR rules below
+	// (spec §11, ADR-20261020123000, ADR-20261224101500).
+	fmt.Fprintf(&b, "    iifname %q ip daddr %s tcp dport { %s } accept\n", h.BridgeName, h.MasqueradeCIDR, joinInts(tenantBridgeTCPPorts, ","))
+	fmt.Fprintf(&b, "    iifname %q ip daddr %s udp dport { %s } accept\n", h.BridgeName, h.MasqueradeCIDR, joinInts(tenantBridgeDNSPorts, ","))
 	fmt.Fprintf(&b, "    iifname %q tcp dport { %s } accept\n", h.BridgeName, joinInts(tenantHairpinTCPPorts, ","))
 	fmt.Fprintf(&b, "    iifname %q meta l4proto { icmp, ipv6-icmp } accept\n", h.BridgeName)
 	fmt.Fprintf(&b, "    iifname %q drop\n", h.BridgeName)

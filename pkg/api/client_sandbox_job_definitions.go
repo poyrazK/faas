@@ -99,8 +99,8 @@ func (c *Client) PutSandboxJobDefinition(ctx context.Context, name string, spec 
 }
 
 // DeleteSandboxJobDefinition removes a definition and all its revisions,
-// freeing the name. Protected definitions and ones an unfinished job or a
-// stored workflow uses are refused.
+// freeing the name. Protected definitions, ones an unfinished job or a
+// stored workflow uses, and ones with a pull request trigger are refused.
 func (c *Client) DeleteSandboxJobDefinition(ctx context.Context, name string) error {
 	if prob := ValidateSandboxJobDefinitionRef(name, 0); prob != nil {
 		return prob

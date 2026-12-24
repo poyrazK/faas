@@ -209,6 +209,7 @@ func (s *server) firstGitPreviewParent(r *http.Request, acct state.Account, p fi
 	// A reviewed pin becomes the app's start command, which imaged enforces
 	// for previews, production staging and later Git pushes alike.
 	parent.StartCommand = p.PinnedStart
+	s.defaultIssueCapture(&parent, appFlagSubject(acct, parent), acct.Plan)
 	return s.firstGitPreviewApp(r, acct, parent, limits, false)
 }
 

@@ -460,11 +460,14 @@ func runScriptedOpenAIDesktopRun(t *testing.T, ctx context.Context, d *desktopTo
 	t.Logf("scripted OpenAI run, agentd steps %t: %d actions, %.1f s in all", res.AgentdSteps, res.Actions, res.AgentS)
 }
 
-// anthropicMessages posts one Messages request.
+// anthropicMessages posts one Messages request, to Anthropic or to the base
+// URL FAAS_E2E_ANTHROPIC_BASE_URL names, such as an AI gateway integration
+// (https://ai.<domain>/i/<integration>), whose access token is then the key.
 func anthropicMessages(ctx context.Context, key string, body []byte) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		cmp.Or(os.Getenv("FAAS_E2E_ANTHROPIC_BASE_URL"), "https://api.anthropic.com")+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}

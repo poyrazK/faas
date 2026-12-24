@@ -149,6 +149,8 @@
       - --domain
       - alerting
       - --recipient-only
+      - --writes
+      - "{{ faas_seal_domain_alerting_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json
