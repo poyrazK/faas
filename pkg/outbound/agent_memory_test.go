@@ -20,6 +20,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentcontent"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -64,6 +65,9 @@ type memoryRuns struct {
 
 func newMemoryRuns(t *testing.T) *memoryRuns {
 	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
 	backend, err := NewPostgresBackend(pool)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +77,7 @@ func newMemoryRuns(t *testing.T) *memoryRuns {
 		t.Fatal(err)
 	}
 	m := &memoryRuns{t: t, pool: pool, store: agents.New(pool), backend: backend, runs: runs, account: uuid.NewString(), model: uuid.NewString()}
-	m.exec(`INSERT INTO accounts (id, plan) VALUES ($1, 'pro')`, m.account)
+	m.exec(`INSERT INTO accounts (id, email, plan) VALUES ($1::uuid, $1::text || '@example.com', 'pro')`, m.account)
 	agent, _, err := m.store.CreateAgent(context.Background(), m.account, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
 		PromptTemplate: "go", TimeoutSec: 300, RecordContent: true, Memory: &api.AgentMemory{Provider: "openai", Model: "gpt-4o"}}, 10)
 	if err != nil {
