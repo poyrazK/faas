@@ -721,6 +721,7 @@ class Sandbox:
         direction: str = "both",
         on_conflict: str = "fail",
         dry_run: bool = False,
+        allow_deletes: bool = False,
         state_dir: Optional[str] = None,
     ) -> SyncResult:
         """Gregale only: keeps local_dir and a /workspace directory (to, default
@@ -730,13 +731,16 @@ class Sandbox:
         direction is both, push or pull. A path changed on both sides is a
         conflict: on_conflict fail (default) reports it in the result and
         changes nothing; local or remote picks a side; keep-both keeps the
-        sandbox's copy as <path>.remote-conflict. dry_run plans only. Ignores
+        sandbox's copy as <path>.remote-conflict. A sync that would lose more
+        than 50 files on one side, or over a quarter of the synced files,
+        changes nothing and reports them in held_deletes unless allow_deletes
+        is set. dry_run plans only. Ignores
         node_modules/ and the like, the root's .gitignore and .gregaleignore
         and nested .gitignore files; .git is never synced. Whole files, up to
         SYNC_MAX_TRANSFER_BYTES each way; use `gregale sandbox session sync`
         for chunked, resumable transfers and the git fast path.
         """
-        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, state_dir=state_dir)
+        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, state_dir=state_dir)
 
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.

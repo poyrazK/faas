@@ -37,6 +37,8 @@ var (
 	ErrConnectionIntegration = errors.New("agents: invalid connection integration")
 	// ErrNotFound means the account has no such agent, version or run.
 	ErrNotFound = errors.New("agents: not found")
+	// ErrNoContent: the run's event has no recorded content.
+	ErrNoContent = errors.New("agents: no recorded content")
 	// ErrTenantNotFound means the account has no such platform tenant.
 	ErrTenantNotFound = errors.New("agents: tenant not found")
 	// ErrNameTaken means the account already has an active agent of that name.
@@ -166,6 +168,18 @@ type VersionSpec struct {
 	// CapabilityPolicy is what a run may do over the capability gateway
 	// (ADR-20261027090016 amendment 1); nil allows only the models.
 	CapabilityPolicy *api.AgentCapabilityPolicy
+	// Triggers are the generated workflows that start the version while its
+	// app has it released (ADR-20261223120000 §4). Only a deploy sets them.
+	Triggers []api.AgentTrigger
+	// Tests run before a deployment that pins the version is released
+	// (ADR-20261223120000 §5). Only a deploy sets them.
+	Tests []api.AgentTest `json:",omitempty"`
+	// RecordContent keeps what the version's runs read and wrote, redacted
+	// (ADR-20261222121500 amendment 1).
+	RecordContent bool
+	// KeepWorkspace has each finished run leave its workspace for a
+	// follow-up run (ADR-20261223080000).
+	KeepWorkspace bool
 }
 
 // Agent is an agent definition.
@@ -176,6 +190,9 @@ type Agent struct {
 	LatestVersion int
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// AppID is the app whose gregale.yaml manages the agent
+	// (ADR-20261223120000 §3); empty for one made through the API.
+	AppID string
 }
 
 // Version is one immutable agent version.
@@ -187,17 +204,21 @@ type Version struct {
 
 // Run is one agent run.
 type Run struct {
-	ID                string
-	AgentID           string
-	AgentName         string
-	AgentVersion      int
-	TenantID          string
-	Trigger           string
-	DedupeKey         string
-	Prompt            *string
-	Inputs            json.RawMessage
-	Checkout          *Checkout
-	Context           *RunContext
+	ID           string
+	AgentID      string
+	AgentName    string
+	AgentVersion int
+	TenantID     string
+	Trigger      string
+	DedupeKey    string
+	Prompt       *string
+	Inputs       json.RawMessage
+	Checkout     *Checkout
+	Context      *RunContext
+	// ContinuedFrom is the run this one continues, and Workspace what this
+	// one left for the next (ADR-20261223080000).
+	ContinuedFrom     string
+	Workspace         *Workspace
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -242,16 +263,25 @@ func PlanLimits(plan api.Plan) AdmitLimits {
 type Admission struct {
 	AccountID string
 	Agent     string // the agent's name
-	Version   int    // 0: the latest
-	TenantID  string // empty: the seller's own run
-	Trigger   string
-	DedupeKey string
-	Prompt    *string
-	Inputs    json.RawMessage
-	Checkout  *Checkout
+	Version   int    // 0: the released version of a managed agent, else the latest
+	// DeploymentID is the deployment a workflow run belongs to: without a
+	// Version, a managed agent runs the version that deployment pins.
+	DeploymentID string
+	TenantID     string // empty: the seller's own run
+	Trigger      string
+	DedupeKey    string
+	Prompt       *string
+	Inputs       json.RawMessage
+	Checkout     *Checkout
+	// Source is a dev run's working files; only AdmitDevRun takes one.
+	Source *RunSource
 	// Context is the agent context whose drives the run's VM gets.
 	Context *RunContext
 	GitHub  *GitHubTarget
+	// ContinueFrom is the finished run whose workspace the run starts from
+	// (ADR-20261223080000). Its version, tenant, checkout and delivery
+	// target come from that run, and its inputs too unless Inputs is set.
+	ContinueFrom string
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// Workflow links a run an automation's agent step admitted to its step.
@@ -358,7 +388,7 @@ func (s *Store) CreateAgent(ctx context.Context, accountID, name, description st
 			return fmt.Errorf("insert agent: %w", err)
 		}
 		agent = agentFrom(sqlc.GetActiveAgentRow(row))
-		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec)
+		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec, "")
 		return err
 	})
 	return agent, version, err
@@ -373,16 +403,23 @@ func (s *Store) AddVersion(ctx context.Context, accountID, name string, spec Ver
 		if agent, err = s.activeAgent(ctx, tx, accountID, name); err != nil {
 			return err
 		}
+		if managed, err := s.managingApp(ctx, tx, accountID, agent); err != nil {
+			return err
+		} else if managed != "" {
+			return &ManagedError{Agent: name, App: managed}
+		}
 		if agent.LatestVersion >= maxVersions {
 			return &LimitError{Limit: "AgentVersionsPerAgent", Max: maxVersions, Observed: agent.LatestVersion}
 		}
-		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec)
+		agent, version, err = s.addVersion(ctx, tx, accountID, agent, spec, "")
 		return err
 	})
 	return agent, version, err
 }
 
-func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec) (Agent, Version, error) {
+// addVersion inserts the agent's next version; digest is empty for one made
+// through the API.
+func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec VersionSpec, digest string) (Agent, Version, error) {
 	next, err := s.q.BumpAgentVersion(ctx, tx, sqlc.BumpAgentVersionParams{AgentID: agent.ID, AccountID: accountID})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("bump agent version: %w", err)
@@ -419,6 +456,18 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode capability policy: %w", err)
 		}
 	}
+	triggers := []byte("[]")
+	if len(spec.Triggers) > 0 {
+		if triggers, err = json.Marshal(spec.Triggers); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode triggers: %w", err)
+		}
+	}
+	tests := []byte("[]")
+	if len(spec.Tests) > 0 {
+		if tests, err = json.Marshal(spec.Tests); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -429,7 +478,8 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
-		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy,
+		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -570,6 +620,9 @@ func (s *Store) DeleteAgent(ctx context.Context, accountID, name string) error {
 		if err != nil {
 			return err
 		}
+		if err := s.deletable(ctx, tx, accountID, agent); err != nil {
+			return err
+		}
 		live, err := s.q.CountLiveAgentRuns(ctx, tx, sqlc.CountLiveAgentRunsParams{AgentID: agent.ID, AccountID: accountID})
 		if err != nil {
 			return fmt.Errorf("count live runs: %w", err)
@@ -594,6 +647,13 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if err != nil {
 			return err
 		}
+		var from continued
+		if a.ContinueFrom != "" {
+			if from, err = s.continued(ctx, tx, a.AccountID, agent.ID, a.ContinueFrom); err != nil {
+				return err
+			}
+			a.TenantID = from.tenantID
+		}
 		if a.DedupeKey != "" {
 			found, err := s.q.FindDedupedRun(ctx, tx, sqlc.FindDedupedRunParams{AgentID: agent.ID, TenantID: optText(a.TenantID), DedupeKey: a.DedupeKey})
 			if err == nil {
@@ -602,6 +662,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find deduped run: %w", err)
+			}
+		}
+		if a.ContinueFrom != "" {
+			if err := from.apply(&a); err != nil {
+				return err
 			}
 		}
 		if a.Issue != nil {
@@ -616,41 +681,52 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		}
 		number := a.Version
 		if number == 0 {
-			number = agent.LatestVersion
-		}
-		version, err := s.version(ctx, tx, a.AccountID, agent.ID, number)
-		if err != nil {
-			return err
-		}
-		if err := s.checkAdmission(ctx, tx, a, version); err != nil {
-			return err
-		}
-		if a.Checkout != nil {
-			resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
-			if err != nil {
+			if number, err = s.defaultVersion(ctx, tx, agent, a.AccountID, a.DeploymentID); err != nil {
 				return err
 			}
-			a.Checkout = &resolved
 		}
-		if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
-			return err
-		}
-		if id, err = s.insertRun(ctx, tx, a, agent.ID, version); err != nil {
-			return err
-		}
-		if err := s.linkIssue(ctx, tx, a, id); err != nil {
-			return err
-		}
-		if err := s.linkContext(ctx, tx, a, id); err != nil {
-			return err
-		}
-		return s.linkCallback(ctx, tx, a, id)
+		id, err = s.admitVersion(ctx, tx, a, agent.ID, number)
+		return err
 	})
 	if err != nil {
 		return Run{}, false, err
 	}
 	run, err = s.Run(ctx, a.AccountID, id)
 	return run, existing, err
+}
+
+// admitVersion checks the run's limits and targets against the version and
+// inserts the run with its links.
+func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int) (string, error) {
+	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkAdmission(ctx, tx, a, version); err != nil {
+		return "", err
+	}
+	// A follow-up run gets the checkout with the workspace and fetches
+	// nothing, so it needs no installation.
+	if a.Checkout != nil && a.ContinueFrom == "" {
+		resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
+		if err != nil {
+			return "", err
+		}
+		a.Checkout = &resolved
+	}
+	if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
+		return "", err
+	}
+	id, err := s.insertRun(ctx, tx, a, agentID, version)
+	if err != nil {
+		return "", err
+	}
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkContinuation, s.linkCallback} {
+		if err := link(ctx, tx, a, id); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
 // linkContext records the context a run names in the admitting
@@ -760,6 +836,9 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
 		params.CheckoutInstallationID = optInt8(c.InstallationID)
+	}
+	if src := a.Source; src != nil {
+		params.SourceSha256, params.SourceBytes = optText(src.SHA256), optInt8(src.Bytes)
 	}
 	if g := a.GitHub; g != nil {
 		params.GithubRepository, params.GithubNumber = optText(g.Repository), optInt8(g.Number)
@@ -932,7 +1011,7 @@ func (s *Store) locked(ctx context.Context, accountID string, fn func(pgx.Tx) er
 
 func agentFrom(row sqlc.GetActiveAgentRow) Agent {
 	return Agent{ID: row.ID, Name: row.Name, Description: row.Description, LatestVersion: int(row.LatestVersion),
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}
+		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, AppID: row.AppID}
 }
 
 func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
@@ -964,6 +1043,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -999,6 +1079,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		prompt := row.Prompt.String
 		run.Prompt = &prompt
 	}
+	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

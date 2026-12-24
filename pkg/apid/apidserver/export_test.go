@@ -90,6 +90,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sessioncookie"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"net/url"
@@ -642,7 +643,13 @@ var LifecycleObserverLinkProblem = lifecycleObserverLinkProblem
 var LoadHostHMACKey = loadHostHMACKey
 var LoadManagedPostgres = loadManagedPostgres
 var LoadSessionManager = loadSessionManager
-var LoadSourceRefManifest = loadSourceRefManifest
+
+// LoadSourceRefManifest loads a manifest for an account that may use
+// everything about agents, or nothing.
+func LoadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agents bool) (*gregalemanifest.Manifest, *api.Problem) {
+	return loadSourceRefManifest(sourcePath, app, plan, manifestAgents{steps: agents, declared: agents})
+}
+
 var LookupPlanCache = lookupPlanCache
 var MakeFeatureFlagOutcomesResponse = makeFeatureFlagOutcomesResponse
 var ManagedExecutionWorkflowStepLabel = managedExecutionWorkflowStepLabel
@@ -1081,7 +1088,8 @@ func (r *cloneCoordinatorFixture) Postgres() **managedpostgres.Service        { 
 func (r *cloneCoordinatorFixture) Database() **cloneDatabaseDeadlineProvider  { return &r.database }
 func (r *cloneCoordinatorFixture) Project() *state.Project                    { return &r.project }
 func (r *cloneCoordinatorFixture) Srv() **server                              { return &r.srv }
-func (r *cloneCoordinatorFixture) Store() **cloneCoordinatorFailureStore      { return &r.store }
+func (r *cloneCoordinatorFixture) Store() **statetest.Pg                      { return &r.store }
+func (r *cloneCoordinatorFixture) Faults() *cloneCoordinatorFailureStore      { return r.faults }
 func (r cloneCoordinatorFixture) Targets(p0 *testing.T) []state.ProjectEnvironmentCloneWorkload {
 	return r.targets(p0)
 }

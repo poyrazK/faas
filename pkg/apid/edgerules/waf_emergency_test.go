@@ -75,6 +75,10 @@ func (s *emergencyReviewStore) ListEdgeRuleEvents(_ context.Context, q state.Edg
 	return out, nil
 }
 
+func (s *emergencyReviewStore) ListEdgeRuleEventsForRules(ctx context.Context, q state.EdgeRuleEventQuery) ([]state.EdgeRuleEvent, error) {
+	return s.ListEdgeRuleEvents(ctx, q)
+}
+
 func (s *emergencyReviewStore) ListAppWAFEmergencyExclusions(_ context.Context, appID string) ([]state.AppWAFEmergencyExclusion, error) {
 	var out []state.AppWAFEmergencyExclusion
 	for _, id := range s.excluded {

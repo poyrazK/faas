@@ -99,10 +99,15 @@
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
-      "description": "Run a coding-agent harness in a one-shot microVM from the API, a stored workflow step or a broker trigger.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261027090010-agent-runs-and-agent-step",
+      "description": "Run sandbox sessions and coding-agent harnesses in microVMs from the API, a stored workflow step or a broker trigger.",
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/sandbox-beta",
       "acceptance_test": "pkg/e2etest/agentchain/agentchain_metal_test.go::TestMetalAgentPRTriage",
       "routes": [
         "/v1/agent-callbacks",
@@ -134,6 +139,7 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-dev",
         "sandbox-egress-policy",
         "sandbox-jobs",
         "sandbox-sdk",
@@ -142,6 +148,34 @@
       ],
       "consumers": [
         "schedd"
+      ]
+    },
+    {
+      "id": "agents-as-code",
+      "name": "Agents as code",
+      "category": "runtime",
+      "description": "Declare hosted agents in gregale.yaml, release them with the app, and try and test them from the repository.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223120000-agents-as-code",
+      "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgents",
+      "parent": "agents",
+      "settings": [
+        "manifest.agents"
+      ],
+      "routes": [
+        "/v1/agent-tests",
+        "/v1/agents/{}/adoption",
+        "/v1/agents/{}/dev-runs",
+        "/v1/agents/{}/dev-sources"
+      ],
+      "cli": [
+        "agents adopt",
+        "agents dev",
+        "agents pull",
+        "agents test",
+        "agents tests",
+        "agents validate"
       ]
     },
     {

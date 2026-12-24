@@ -3,6 +3,8 @@ package agentd_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -68,7 +70,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +101,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -207,6 +210,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261222073826100_sandbox_browser_payment_frames.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
+		// ADR-20261223120000: agents released with an app.
+		"20261223202430200_agents_as_code.sql",
+		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -275,6 +282,10 @@ type fakeSchedd struct {
 	// first approval-wait credit the "wait-extend" script received.
 	running func(runID string)
 	credit  int64
+	// workspace, when set, is what the guest saves for a run asked to keep
+	// one; badWorkspace makes it report another digest.
+	workspace    []byte
+	badWorkspace bool
 }
 
 func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
@@ -314,6 +325,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	}
 	_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: "WAKE_COLD_BOOT", BootMs: 900}}})
 	_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: &scheddpb.AgentRunOutput{Stream: "stdout", Chunk: []byte("working on " + run.Command[1])}}})
+	if run.Command[0] == "leaky" {
+		// A key split over two chunks of one line.
+		for _, chunk := range []string{"\nkey AKIAQQQQQQQQ", "QQQQQQQQ found\n", "bye"} {
+			_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: &scheddpb.AgentRunOutput{Stream: "stdout", Chunk: []byte(chunk)}}})
+		}
+	}
 	if f.usage != nil {
 		_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Usage{Usage: f.usage}})
 	}
@@ -346,6 +363,18 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 		}
 		exit := int32(143)
 		result = agentrunproto.Result{Status: agentrunproto.StatusCancelled, ExitCode: exit}
+	}
+	if run.KeepWorkspace != nil && len(f.workspace) > 0 {
+		half := len(f.workspace) / 2
+		for _, chunk := range [][]byte{f.workspace[:half], f.workspace[half:]} {
+			_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: &scheddpb.AgentRunOutput{
+				Stream: agentrunproto.StreamWorkspace, Chunk: chunk}}})
+		}
+		sum := sha256.Sum256(f.workspace)
+		if f.badWorkspace {
+			sum[0]++
+		}
+		result.Workspace = &agentrunproto.Workspace{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(f.workspace)), Session: true}
 	}
 	body, _ := json.Marshal(result)
 	return stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Result{Result: &scheddpb.AgentRunResult{Result: body}}})

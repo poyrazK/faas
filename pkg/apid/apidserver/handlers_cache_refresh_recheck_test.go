@@ -12,10 +12,11 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type cacheRecheckTestStore struct {
-	*state.MemStore // teststorecheck:allow the statetest wrapper hides the optional cache publication store this handler type-asserts
+	MemStore *state.MemStore
 	cachePublicationStore
 	publish           state.ResponseCachePublication
 	unavailableRuleID string
@@ -106,7 +107,7 @@ func TestCacheRefreshRecheckUsesConfirmedReceiptAndSelectedRoute(t *testing.T) {
 		})
 	}))
 	defer gateway.Close()
-	env.s = newServer(store, nil, "gregale.dev", noopNotifier{}).WithGatewaydControlURL(gateway.URL)
+	env.s = newServer(statetest.NewMem(store), nil, "gregale.dev", noopNotifier{}).WithGatewaydControlURL(gateway.URL)
 	env.h = env.s.handler()
 	recheck := func(app, rule, receipt, path string) *httptest.ResponseRecorder {
 		t.Helper()

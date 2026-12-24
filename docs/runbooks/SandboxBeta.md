@@ -1,11 +1,60 @@
 # Sandbox beta: letting an account in and out
 
-This runbook adds one account to the private sandbox beta, or takes it out.
-Sandbox sessions, their SDK download and the agent API all belong to the
-`agents` product capability (ADR-20261027090013, ADR-20261023115741). The
-capability is not released by default, so an account the flag is off for
-sees no sandbox route: they answer 404. Sandbox pipelines are saved as stored
-workflows, so the beta also needs the `stored_workflows` flag.
+This runbook opens the sandbox beta, and adds one account to it or takes one
+out. Sandbox sessions, their SDK download and the agent API all belong to the
+`agents` product capability (ADR-20261027090013, ADR-20261023115741). An
+account the `agents` flag is off for sees no sandbox route: they answer 404.
+Sandbox pipelines are saved as stored workflows, so they also need the
+`stored_workflows` flag.
+
+In the open beta (ADR-20261222150000) `agents` is on by default for every
+plan, and `stored_workflows` is on for Hobby, Pro and Scale. A Free account
+has no sandbox jobs, so it has no pipelines either. After the opening, the
+script matters for an account a rule keeps out and for taking an account out.
+
+## Opening the beta
+
+Run this once, after the release that carries #9229 and #9234 is live and the
+sandbox journeys pass on it (`scripts/e2e-journeys.sh --tier full --run
+'TestSandboxes'`). Both changes need an operator login with a recent step-up
+(`gregalectl auth step-up`).
+
+1. Turn `agents` on by default:
+
+   ```sh
+   gregalectl flags default --key agents --value true --reason "sandbox open beta" --yes
+   ```
+
+   This releases the whole capability on every plan: sandbox sessions, hosted
+   agent runs, agent triggers and desktop runs. The sub-feature flags
+   (`agent_contexts`, `sandbox_checkpoints`, `sandbox_named_volumes`,
+   `sandbox_tools`) keep their own state, so do not use `--capability agents`.
+
+2. Release `stored_workflows` to the paid plans. Read the current definition
+   with `gregalectl flags show --key stored_workflows`, add a plan rule after
+   its rules and write it back:
+
+   ```sh
+   gregalectl flags set --key stored_workflows --reason "sandbox open beta" --yes --file - <<'JSON'
+   {"enabled": true, "default": false, "rules": [
+     {"id": "accounts", "accounts": ["<uuids the flag already lists>"], "value": true},
+     {"id": "paid-plans", "plans": ["hobby", "pro", "scale"], "value": true}
+   ]}
+   JSON
+   ```
+
+   This releases every stored workflow to those plans, not only pipelines.
+
+3. Check with a Free account that no account rule names:
+   `gregale sandbox session create --json` opens a session, and
+   `gregale feature list` shows the capability as a beta. On a Hobby account,
+   `gregale workflow stored list --app <app>` answers instead of 404.
+
+To close the beta to Free again without touching the paid plans, add a rule
+`{"id": "free-off", "plans": ["free"], "value": false}` to `agents` ahead of
+its other rules. `gregalectl flags default --key agents --value false` closes
+it for every account no rule names. Neither ends running sessions; see
+"Taking an account out".
 
 `scripts/sandbox-beta-account.sh` runs each step below through `gregalectl`,
 so apid's MFA step-up, operator allowlist and audit apply as for any flag
@@ -19,8 +68,8 @@ change. Run it where you run `gregalectl` with operator credentials.
   (`make sandbox-sdk-pack`).
 - **Account.** Find its UUID from the person's email:
   `gregalectl accounts find <email>`.
-- **Plan.** Hobby or above. Free holds no sandbox sessions: every sandbox limit
-  in `pkg/api/limits.go` is 0 on Free, so the script refuses a Free account.
+- **Plan.** Any. A Free account holds one plain ephemeral session
+  (ADR-20261222150000); the paid features answer 403 `agent_limit` on it.
   Changing the plan is the customer's choice; do not change it for them.
 
 ## Letting an account in
@@ -31,16 +80,14 @@ scripts/sandbox-beta-account.sh enable --account-id <uuid> --yes
 ```
 
 `check` prints the plan, the account status and the flag decisions.
-`enable` refuses a Free or non-active account, runs
+`enable` refuses a non-active account, runs
 `gregalectl flags allow` for `agents` and `stored_workflows`, and fails unless
 both decisions then read on. For an account let in before `enable` set both
 flags, run it again. `--reason` overrides the audit reason (default `sandbox beta`).
 
 Then send the account:
 
-1. The beta guide, `docs/sandbox-beta.md`. It is a private page
-   (`unpublished` in `docs/customer-pages.json`), so send its text; there is
-   no public URL.
+1. The beta guide: <https://gregale.dev/docs/sandbox-beta>.
 2. How to get the packages: `gregale sandbox sdk download --kind npm` or
    `--kind python`.
 3. How to make a key: `gregale key create sandbox --scopes sandboxes:write`.

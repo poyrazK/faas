@@ -55,6 +55,14 @@ vmmd_prepared_sandbox_networks: false
 # let the sessions in the slice end. No effect with flat tenant cgroups.
 vmmd_sandbox_cpu_slice: true
 
+# vmmd_sandbox_core_scheduling (ADR-20261205174347 amendment 6): a sandbox
+# session VM shares a CPU core only with sessions of the same account, never
+# with an app, a daemon or another account's session. Costs nothing on an
+# idle node; on a node full of busy one-vCPU sessions of different accounts
+# it halves their CPU throughput. Sessions pick it up when they start. Off
+# until measured on a canary node; turning it on is the owner's call.
+vmmd_sandbox_core_scheduling: false
+
 # vmmd_agent_runs (ADR-20261027090010): vmmd serves the RunAgent RPC that
 # starts agent runs and sandbox sessions; off, it refuses them with
 # Unimplemented. Apps and sessions share compute nodes (amendment 2), so it

@@ -16,15 +16,18 @@ type Account struct {
 }
 
 type Agent struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	Name          string
-	Description   string
-	State         string
-	LatestVersion int32
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
-	DeletedAt     pgtype.Timestamptz
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Name           string
+	Description    string
+	State          string
+	LatestVersion  int32
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+	AppID          pgtype.UUID
+	AdoptedVersion pgtype.Int4
+	AdoptedAt      pgtype.Timestamptz
 }
 
 type AgentA2aPushConfig struct {
@@ -204,6 +207,14 @@ type AgentDependencyArtifact struct {
 	AccessID       string
 }
 
+type AgentDevSource struct {
+	AccountID  pgtype.UUID
+	Sha256     string
+	Bytes      int64
+	ReadyAt    pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+}
+
 type AgentEventSubscription struct {
 	ID          pgtype.UUID
 	WebhookID   pgtype.UUID
@@ -340,6 +351,15 @@ type AgentHumanInput struct {
 	AnsweredBy     pgtype.Text
 	ClosedAt       pgtype.Timestamptz
 	NextAttemptAt  pgtype.Timestamptz
+}
+
+type AgentImage struct {
+	AccountID    pgtype.UUID
+	Digest       string
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+	LastUsedAt   pgtype.Timestamptz
 }
 
 type AgentListing struct {
@@ -742,6 +762,8 @@ type AgentRun struct {
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
 	InputUntrusted         bool
+	SourceSha256           pgtype.Text
+	SourceBytes            pgtype.Int8
 }
 
 type AgentRunAiSpend struct {
@@ -807,12 +829,29 @@ type AgentRunContext struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type AgentRunContinuation struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	FromRunID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentRunEvent struct {
 	RunID     pgtype.UUID
 	Seq       int64
 	Type      string
 	Data      []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentRunEventContent struct {
+	RunID           pgtype.UUID
+	Seq             int64
+	Input           pgtype.Text
+	InputTruncated  bool
+	Output          pgtype.Text
+	OutputTruncated bool
+	CreatedAt       pgtype.Timestamptz
 }
 
 type AgentRunIssue struct {
@@ -853,12 +892,14 @@ type AgentRunSandboxTaskCall struct {
 }
 
 type AgentRunTimeline struct {
-	RunID      pgtype.UUID
-	AccountID  pgtype.UUID
-	LastSeq    int64
-	Dropped    int64
-	FinishedAt pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
+	RunID          pgtype.UUID
+	AccountID      pgtype.UUID
+	LastSeq        int64
+	Dropped        int64
+	FinishedAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	ContentBytes   int64
+	ContentDropped int64
 }
 
 type AgentRunUsage struct {
@@ -875,6 +916,19 @@ type AgentRunUsage struct {
 	PeakPrivateMb       int64
 	ColdBoot            bool
 	RecordedAt          pgtype.Timestamptz
+}
+
+type AgentRunWorkspace struct {
+	RunID      pgtype.UUID
+	AccountID  pgtype.UUID
+	Status     string
+	Reason     pgtype.Text
+	StorageKey pgtype.Text
+	Sha256     pgtype.Text
+	SizeBytes  pgtype.Int8
+	HasSession bool
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
 }
 
 type AgentSandboxSpend struct {
@@ -926,6 +980,11 @@ type AgentVersion struct {
 	Deliveries            []byte
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
+	RecordContent         bool
+	KeepWorkspace         bool
+	SpecDigest            pgtype.Text
+	Triggers              []byte
+	Tests                 []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -999,6 +1058,25 @@ type Deployment struct {
 	RootfsKey      string
 	DeletedAt      pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+	Agents         []byte
+}
+
+type DeploymentAgentTest struct {
+	ID           pgtype.UUID
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	AgentID      pgtype.UUID
+	AgentVersion int32
+	AgentName    string
+	CaseName     string
+	Advisory     bool
+	State        string
+	Attempt      int32
+	RunID        pgtype.UUID
+	Detail       pgtype.Text
+	NextCheckAt  pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
 }
 
 type Execution struct {
@@ -1022,6 +1100,14 @@ type IdempotencyKey struct {
 	ResponseStatus int32
 	ResponseBody   []byte
 	CreatedAt      pgtype.Timestamptz
+}
+
+type InboundWebhookEndpoint struct {
+	ID        pgtype.UUID
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	Provider  string
 }
 
 type Invocation struct {
@@ -1071,6 +1157,8 @@ type ObjectBucket struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
+	Name      string
+	Scope     string
 	State     string
 }
 
@@ -2121,4 +2209,9 @@ type WorkflowStep struct {
 	Error       pgtype.Text
 	FinishedAt  pgtype.Timestamptz
 	NextRetryAt pgtype.Timestamptz
+}
+
+type WorkflowWebhookBinding struct {
+	EndpointID   pgtype.UUID
+	WorkflowName string
 }

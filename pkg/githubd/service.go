@@ -1643,6 +1643,10 @@ const (
 // details link opens the preview app's dashboard page, whose app menu
 // tears the preview environment down.
 func previewCommentBody(marker, previewSlug, previewURL, commitSHA, status, detail string) string {
+	if previewURL == "" {
+		return fmt.Sprintf("%s\n### Gregale preview — %s\n\n%s\n\n[Preview details and teardown](%s)\n\nCommit: `%s`",
+			marker, status, detail, DashboardAppURL(previewSlug), commitSHA)
+	}
 	return fmt.Sprintf("%s\n### Gregale preview — %s\n\n%s\n\n[Open preview](%s) · [Preview details and teardown](%s)\n\nCommit: `%s`",
 		marker, status, detail, previewURL, DashboardAppURL(previewSlug), commitSHA)
 }
@@ -2429,6 +2433,9 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 	//     only wire WritePreviewDestroyComment retain the original
 	//     close-only destroy hint as a compatibility fallback.
 	previewURL := "https://" + previewHostnameForSlug(previewSlugVal)
+	if parentApp.Type == state.AppTypeAgents {
+		previewURL = "" // nothing answers (ADR-20261223120000 §9)
+	}
 	if s.WritePreviewCommentForInstallation != nil {
 		marker := previewCommentMarker(previewSlugVal)
 		status, detail := "queued", previewCommentQueued
