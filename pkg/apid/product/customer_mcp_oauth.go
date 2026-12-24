@@ -135,6 +135,13 @@ func customerMCPChallenge(w http.ResponseWriter, r *http.Request, realm customer
 	api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, "product_customer_auth", "Sign-in required", detail))
 }
 
+// CustomerMCPNoCredential reports a request that presents nothing to sign
+// in with: no Authorization header and no cookie. Its 401 only tells an MCP
+// client where to sign in.
+func CustomerMCPNoCredential(r *http.Request) bool {
+	return r.Header.Get("Authorization") == "" && r.Header.Get("Cookie") == ""
+}
+
 // CustomerMCPAccess admits a caller to the MCP route: a customer API key,
 // the portal's session, or an OAuth token a member's MCP client obtained
 // from the product's Auth app for this server.

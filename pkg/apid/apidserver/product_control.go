@@ -6,6 +6,7 @@ import (
 	"net/url"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/product"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -191,8 +192,15 @@ func (s *server) registerProductCustomers(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /v1/product-control/customer/{slug}/mcp-resource", limited(p.CustomerMCPPreflight))
 	mux.HandleFunc("OPTIONS /v1/product-control/customer/{slug}/mcp", limited(p.CustomerMCPPreflight))
 	p.Dispatch = mux
+	// An MCP client's first call carries no credential: the 401 tells it
+	// where to sign in. That is discovery, not a failed sign-in, so it does
+	// not count toward the address's failed-authentication limit; a wrong
+	// key or token still does.
+	mcpLimited := func(next http.HandlerFunc) http.HandlerFunc {
+		return p.Gate(middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log, Uncounted: product.CustomerMCPNoCredential}, s.apiAuthLimiter)(next).ServeHTTP)
+	}
 	for _, method := range []string{"POST", "GET", "DELETE"} {
-		mux.HandleFunc(method+" /v1/product-control/customer/{slug}/mcp", limited(p.CustomerMCPAccess(p.CustomerMCP)))
+		mux.HandleFunc(method+" /v1/product-control/customer/{slug}/mcp", mcpLimited(p.CustomerMCPAccess(p.CustomerMCP)))
 	}
 	mux.HandleFunc("GET /v1/product-control/customer/{slug}/email-preferences", limited(p.Customer("", p.CustomerEmailPreferences)))
 	mux.HandleFunc("PUT /v1/product-control/customer/{slug}/email-preferences", limited(p.Customer("", p.CustomerEmailUpdate)))

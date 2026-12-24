@@ -48,6 +48,11 @@ type AuthLimitConfig struct {
 	// NAT, while retaining the limiter's single IP bucket for invalid calls.
 	// It must emit the complete response and must not call the wrapped handler.
 	OnLimited http.HandlerFunc
+	// Uncounted names requests whose answer never counts toward the
+	// bucket, whatever its status: a request that presented no credential
+	// and is only told how to sign in. An address already over the limit
+	// is still refused. Honoured by AuthLimitWithLimiter.
+	Uncounted func(*http.Request) bool
 }
 
 // CountEveryAttempt is the sentinel status for CountStatuses meaning
@@ -351,9 +356,11 @@ func AuthLimitWithLimiter(cfg AuthLimitConfig, lim *Limiter) func(http.Handler) 
 				)
 				return
 			}
+			// Read before the handler runs: it may replace the request.
+			uncounted := cfg.Uncounted != nil && cfg.Uncounted(r)
 			rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rw, r)
-			if countFn(rw.status) {
+			if countFn(rw.status) && !uncounted {
 				lim.inner.recordFailure(key, cfg.Now())
 			}
 		})

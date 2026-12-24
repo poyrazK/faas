@@ -241,4 +241,69 @@ func TestProductControlCustomerMCP(t *testing.T) {
 	if text, _ = call(full, "get_product", map[string]any{}); !strings.Contains(text, `"remaining_starts":9`) {
 		t.Fatalf("get_product after one start = %s", text)
 	}
+
+	// A key that may run work but not read it can still retry its own
+	// start: the same run comes back, also when it now offers less.
+	runOnly, _ := newKey(func(k *api.ProductCustomerKey) {
+		k.Permissions = []api.ProductPermission{api.ProductPermissionRunWork}
+	})
+	if got := names(tools(runOnly)); !slices.Equal(got, []string{"cancel_run", "get_product", "start_export", "start_report"}) {
+		t.Fatalf("run-only key tools = %v", got)
+	}
+	var first, retried struct {
+		RunID   string `json:"run_id"`
+		Retried bool   `json:"retried"`
+	}
+	text, failed = call(runOnly, "start_report", map[string]any{"input": map[string]any{}, "max_price_millicents": 2000, "idempotency_key": "run-only-1"})
+	if err := json.Unmarshal([]byte(text), &first); failed || err != nil || first.RunID == "" {
+		t.Fatalf("run-only start = %q (error %v, %v)", text, failed, err)
+	}
+	text, failed = call(runOnly, "start_report", map[string]any{"input": map[string]any{}, "max_price_millicents": 0, "idempotency_key": "run-only-1"})
+	if err := json.Unmarshal([]byte(text), &retried); failed || err != nil || retried.RunID != first.RunID || !retried.Retried {
+		t.Fatalf("run-only retry offering 0 = %q (error %v, %v); want run %s again", text, failed, err, first.RunID)
+	}
+	if text, _ = call(full, "get_product", map[string]any{}); !strings.Contains(text, `"feature":"report"`) || strings.Count(text, `"remaining_starts":9`) != 2 {
+		t.Fatalf("get_product after the retry = %s; want one report start used", text)
+	}
+
+	// A key whose workspace has no plan gets the plan read's own refusal,
+	// not a tool list that looks like a plan with no features.
+	other, _, err := store.CreatePlatformTenant(ctx, account.ID, "mcp-no-plan", "No plan", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noPlan, _ := newKey(func(k *api.ProductCustomerKey) { k.TenantID = other.ID })
+	if w := post(noPlan, list); w.Code/100 == 2 || !strings.Contains(w.Header().Get("Content-Type"), "application/problem+json") || !strings.Contains(w.Body.String(), `"code"`) {
+		t.Fatalf("tools/list without a plan = %d %s %s; want the plan read's problem", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+
+	// Calls with no credential are discovery: they never use up the
+	// address's failed-sign-in limit. Wrong keys still do.
+	from := func(addr, bearer string) int {
+		r := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(list))
+		r.RemoteAddr = addr
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	for i := range 30 {
+		if code := from("198.51.100.7:1234", ""); code != http.StatusUnauthorized {
+			t.Fatalf("call %d with no credential = %d; want 401 every time", i+1, code)
+		}
+	}
+	if code := from("198.51.100.7:1234", full); code != http.StatusOK {
+		t.Fatalf("a valid key after the discovery calls = %d; want 200", code)
+	}
+	limited := false
+	for range 30 {
+		limited = limited || from("198.51.100.8:1234", api.ProductCustomerKeyPrefix+"wrong") == http.StatusTooManyRequests
+	}
+	if !limited {
+		t.Fatal("wrong keys never reached the failed-sign-in limit")
+	}
 }
