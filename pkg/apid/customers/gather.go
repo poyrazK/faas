@@ -34,6 +34,8 @@ const (
 	PartHealthScore = "health_score"
 	// PartAI: AI gateway spend (ADR-20261212122309).
 	PartAI = "ai"
+	// PartAgents: hosted agent runs (ADR-20261222164500).
+	PartAgents = "agents"
 	// PartFlagsTruncated: the account has more flag decisions than one
 	// overview reads (api.Customer360MaxFlags).
 	PartFlagsTruncated = "flags_truncated"
@@ -269,6 +271,21 @@ func (g *gather) ai() {
 		}
 	}
 	g.names(apps)
+}
+
+// agents reads the customer's finished hosted agent runs. A store without
+// agent reads leaves the part out.
+func (g *gather) agents() {
+	store, ok := g.s.Host.Store().(state.Customer360AgentStore)
+	if !ok {
+		return
+	}
+	runs, err := store.Customer360TenantAgentRuns(g.ctx, g.acct.ID, g.in.Tenant.ID, g.in.Start, g.in.End)
+	if err != nil {
+		g.missing(PartAgents, err)
+		return
+	}
+	g.in.Agents = runs
 }
 
 // users counts each app's end users and reads the selected user, if any.
