@@ -19,17 +19,28 @@ func TestVMMDUnitRefusesHostTakeover(t *testing.T) {
 	vmmdsandbox.RunTests(t, "TestInsideVMMDUnitHostTakeover")
 }
 
+// requireAgentBaseFixtures skips where the inner tests would: RunTests counts
+// a skipped inner test as a failure.
+func requireAgentBaseFixtures(t *testing.T) {
+	t.Helper()
+	if os.Getenv("FAAS_TEST_KERNEL") == "" || os.Getenv("FAAS_TEST_AGENT_RUN_BASE") == "" {
+		t.Skip("set FAAS_TEST_KERNEL and FAAS_TEST_AGENT_RUN_BASE")
+	}
+}
+
 // TestMetalSandboxIsolationUnderVMMDUnit boots real sessions with vmmd's
 // syscall filter and mount namespace, which every child it starts inherits.
 // Outside the unit these tests run as a plain root process, where a call the
 // unit wrongly refuses goes unseen until it stops VMs on a node.
 func TestMetalSandboxIsolationUnderVMMDUnit(t *testing.T) {
+	requireAgentBaseFixtures(t)
 	vmmdsandbox.RunTests(t, "TestMetalSandboxRootStaysInsideTheVM", "TestMetalSandboxReachesNoHostServiceOrNeighbour")
 }
 
 // TestMetalSnapshotRestoreUnderVMMDUnit captures a VM and restores it under
 // the same sandbox: nearly every app wake on a node is a restore.
 func TestMetalSnapshotRestoreUnderVMMDUnit(t *testing.T) {
+	requireAgentBaseFixtures(t)
 	vmmdsandbox.RunTests(t, "TestMetalSandboxPauseAndResume")
 }
 
@@ -58,7 +69,8 @@ func TestInsideVMMDUnitHostTakeover(t *testing.T) {
 			t.Errorf("%s: %v, want EPERM from the unit's filter", call.name, errno)
 		}
 	}
-	for _, path := range []string{"/proc/sys/kernel/core_pattern", "/proc/sys/vm/overcommit_memory", "/proc/sysrq-trigger", "/sys/kernel/uevent_helper"} {
+	for _, path := range []string{"/proc/sys/kernel/core_pattern", "/proc/sys/vm/overcommit_memory",
+		"/proc/sys/fs/binfmt_misc/register", "/proc/sysrq-trigger", "/sys/kernel/uevent_helper"} {
 		f, err := os.OpenFile(path, os.O_WRONLY, 0)
 		if err == nil {
 			_ = f.Close()

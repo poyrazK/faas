@@ -153,6 +153,9 @@ func TestUnitVmmd_Shape(t *testing.T) {
 			t.Errorf("vmmd: ReadOnlyPaths %v lack %s (a write there runs a program as root outside the unit)", u.ReadOnlyPaths, path)
 		}
 	}
+	if !slices.Contains(u.InaccessiblePaths, "-/proc/sys/fs/binfmt_misc") {
+		t.Errorf("vmmd: InaccessiblePaths = %v; read-only does not hold for an automount that comes up later", u.InaccessiblePaths)
+	}
 	// ExecStartPre must include the /run/faas chown/chmod
 	// re-assertion (load-bearing — wipes any hand-edit drift).
 	found := false

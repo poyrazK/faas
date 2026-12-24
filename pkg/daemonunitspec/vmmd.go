@@ -262,6 +262,10 @@ func UnitVmmd() daemonunit.Unit {
 			"-/proc/sys/fs", "-/proc/sys/kernel", "-/proc/sys/vm", "-/proc/sysrq-trigger",
 			"-/sys/firmware", "-/sys/kernel/uevent_helper", "-/sys/module", "-/sys/power",
 		},
+		// A write to binfmt_misc's register file also runs a program as root.
+		// It is an automount: mounted after vmmd starts, it would appear
+		// writable on top of the read-only /proc/sys/fs.
+		InaccessiblePaths: []string{"-/proc/sys/fs/binfmt_misc"},
 		// RestrictNamespaces and ProtectProc are deliberately absent: vmmd
 		// creates tenant namespaces, starts host helpers inside their cgroup
 		// with clone3 (which RestrictNamespaces answers with ENOSYS), and

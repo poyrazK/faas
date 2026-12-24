@@ -47,7 +47,7 @@ var passedOn = regexp.MustCompile(`^(PATH|FAAS_TEST_\w+)=`)
 // it stops.
 var sandboxKeys = map[string]bool{
 	"ProtectSystem": true, "ProtectHome": true, "ReadWritePaths": true, "PrivateTmp": true,
-	"ReadOnlyPaths": true, "ProtectKernelLogs": true, "SystemCallFilter": true, "SystemCallErrorNumber": true,
+	"ReadOnlyPaths": true, "InaccessiblePaths": true, "ProtectKernelLogs": true, "SystemCallFilter": true, "SystemCallErrorNumber": true,
 	"NoNewPrivileges": true, "CapabilityBoundingSet": true, "AmbientCapabilities": true, "Delegate": true,
 	"ProtectKernelModules": true, "ProtectKernelTunables": true, "ProtectControlGroups": true,
 	"SystemCallArchitectures": true, "LockPersonality": true, "RestrictRealtime": true, "RestrictSUIDSGID": true,

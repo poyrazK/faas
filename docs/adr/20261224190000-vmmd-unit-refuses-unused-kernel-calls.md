@@ -29,7 +29,9 @@ process cannot remove its own system call filter.
    Firecracker, `ip`, `nft`, `mount`, `nsenter`.
 2. **Read-only kernel files**: `/proc/sys/{fs,kernel,vm}`,
    `/proc/sysrq-trigger`, `/sys/firmware`, `/sys/kernel/uevent_helper`,
-   `/sys/module` and `/sys/power`.
+   `/sys/module` and `/sys/power`. `/proc/sys/fs/binfmt_misc` is made
+   inaccessible instead: it is an automount, and one that comes up after vmmd
+   starts appears writable on top of a read-only path.
 3. **`ProtectKernelLogs=yes`**.
 4. **CI runs the real-VM isolation tests inside this unit** as well as outside
    it, plus a snapshot capture and restore, and a probe checks that the refused calls and writes fail there
@@ -54,5 +56,5 @@ process cannot remove its own system call filter.
 - A new helper program inherits the filter. Test it under the unit
   (`vmmdsandbox.RunTests`).
 - VMs that survive a vmmd restart keep the filters they started with.
-- To turn it off on one node, add a drop-in with `SystemCallFilter=` and
-  `ReadOnlyPaths=` left empty, then restart vmmd.
+- To turn it off on one node, add a drop-in with `SystemCallFilter=`,
+  `ReadOnlyPaths=` and `InaccessiblePaths=` left empty, then restart vmmd.
