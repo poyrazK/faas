@@ -611,7 +611,7 @@ func ErrExecutionExtensionsNotAllowed(plan Plan) *Problem {
 	return NewProblem(
 		http.StatusForbidden,
 		CodeExecutionsNotAllowed,
-		"Run feature is not available",
+		"Executions are not available",
 		fmt.Sprintf("plan %q includes plain runs only; stored files, dependency environments, the extended class, tasks and workflows need Hobby or above", plan),
 	).WithDocs(docsBase + "/plans")
 }

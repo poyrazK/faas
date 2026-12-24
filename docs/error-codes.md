@@ -1406,7 +1406,7 @@ HTTP 409 Conflict · Workflow step already submitted
 
 ### `executions_not_allowed`
 
-HTTP 403 Forbidden · Executions are not available; Run feature is not available
+HTTP 403 Forbidden · Executions are not available
 
 See [Plans and pricing](plans.md).
 
