@@ -231,7 +231,7 @@ Customer-wide tenant statements use their own applicable rates.
 ### Inspect a consumer's meters
 
 Add `--breakdown` to `gregale api consumer usage` to see raw billable requests
-by route and reported units by meter. Add it to `gregale api consumer quote`
+by route and reported units by meter. Add it to `gregale api consumer quote get`
 to see measured, included and charged units and the amount at each applicable
 rate. Requests that lack a route label appear under unattributed requests.
 Within a minute, the quote allocates shared request allowances and tiers to
@@ -1049,7 +1049,7 @@ instead, for example because another `jwt` rule covers the server, fix that
 and run, from the server's source directory:
 
 ```bash
-gregale mcp policy --path . --name my-mcp
+gregale mcp server policy --path . --name my-mcp
 ```
 
 - **Who they are.** A customer is the token's issuer and subject: the same
