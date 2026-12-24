@@ -595,6 +595,8 @@ export type { CacheWakeRefillImpact } from './CacheWakeRefillImpact.js';
 export type { CacheWakeRefillPause } from './CacheWakeRefillPause.js';
 export type { CacheWakeRefillWindow } from './CacheWakeRefillWindow.js';
 export type { CanaryAdvanceResponse } from './CanaryAdvanceResponse.js';
+export type { CanaryAudience } from './CanaryAudience.js';
+export type { CanaryAudienceRequest } from './CanaryAudienceRequest.js';
 export type { CanaryCachePreparation } from './CanaryCachePreparation.js';
 export type { CanaryCacheRecovery } from './CanaryCacheRecovery.js';
 export type { CanaryImpactRange } from './CanaryImpactRange.js';
