@@ -668,7 +668,8 @@ outside the session's directory and is refused.
   off from their models and tools.
 - The prompt argument ends with a note that `output/` means `/work/output`,
   because prompts name it relative to the old directory. `/input/prompt.txt`
-  is unchanged.
+  is unchanged. When a prompt and its note are over the 128 KiB Linux allows
+  one argument, the argument sends the harness to that file instead.
 - A seller's own command or image still starts in `/work`, as written.
 - `gregale agent dev --local` does the same.
 

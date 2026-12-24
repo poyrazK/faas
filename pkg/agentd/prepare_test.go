@@ -329,3 +329,21 @@ func TestPrepareStartsPresetsInTheRepository(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261027090010 amendment 1 — the longest template and prompt apid
+// accepts still start: the notes send the harness to prompt.txt instead.
+func TestPrepareLongestPrompt(t *testing.T) {
+	prompt := strings.Repeat("p", api.AgentRunPromptMaxBytes)
+	for _, preset := range agentpresets.All() {
+		claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Prompt: &prompt,
+			Template: strings.Repeat("t", api.AgentPromptTemplateMaxBytes-len("{{prompt}}")) + "{{prompt}}",
+			Harness:  agentstore.Harness{Preset: preset.Name, Run: preset.Run}, Checkout: &agentstore.Checkout{}}
+		_, req, err := prepare(claim)
+		if err != nil {
+			t.Fatalf("%s: %v", preset.Name, err)
+		}
+		if !strings.HasSuffix(string(req.Files[0].Content), prompt) {
+			t.Errorf("%s: prompt.txt lost the prompt", preset.Name)
+		}
+	}
+}

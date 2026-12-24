@@ -77,13 +77,14 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	command = wireCapabilities(env, command, preset, presetCommand)
 	command = agentharness.WirePermissions(env, command, preset, presetCommand)
 	command = agentharness.WireModels(env, command, preset, presetCommand)
-	argPrompt := prompt
+	var notes []string
 	if presetCommand && mayHaveRepository(claim) {
 		command = agentharness.StartInRepository(command)
 		if !resumed { // a resumed conversation already holds the note
-			argPrompt += "\n\n" + agentharness.RepositoryNote
+			notes = append(notes, agentharness.RepositoryNote)
 		}
 	}
+	argPrompt := agentharness.PromptArgument(prompt, notes...)
 	args := make([]string, len(command))
 	for i, arg := range command {
 		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, argPrompt)
