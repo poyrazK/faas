@@ -2971,7 +2971,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	var guestSpans *receivers.GuestSpansIngester
 	if deps.getenv("FAAS_OTEL_SPANS_WRITER_ENABLED") != "false" {
 		guestSpans = receivers.NewGuestSpansIngester(srv.store, spansLimiter, log).WithLogs(srv.store).
-			WithMetrics(guestMetricsSink{s: srv}).WithTracingRelease(tracing).WithRouteResources(routeResources)
+			WithMetrics(guestMetricsSink{s: srv}).WithIssues(guestIssueSink{s: srv}).WithTracingRelease(tracing).WithRouteResources(routeResources)
 		// Multi-box: a node's vmmd/apid-client leaf names the node, so its
 		// spans and logs must come from instances on that node.
 		if nodes, ok := nodeVerifier.(wire.NodeIdentityResolver); ok {

@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/deploymentcheck"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 type cacheDeployPlanSnapshotStore interface {
@@ -49,7 +50,7 @@ func (s *server) runDeploymentCachePreflight(w http.ResponseWriter, r *http.Requ
 		s.notFound(w, "no such production candidate")
 		return
 	}
-	store, ok := s.store.(cacheDeployPlanSnapshotStore)
+	store, ok := optional.As[cacheDeployPlanSnapshotStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("candidate cache check"))
 		return
@@ -275,7 +276,7 @@ func (s *server) cachePreparationTargetForCanary(ctx context.Context, app state.
 		}
 		return target, preparedCachePromotionProblem("Cache preparation needs this production candidate to be ready with no assigned traffic.")
 	}
-	store, ok := s.store.(cacheDeployPlanSnapshotStore)
+	store, ok := optional.As[cacheDeployPlanSnapshotStore](s.store)
 	if !ok {
 		return target, preparedCachePromotionProblem("The cache preparation service is unavailable. Try again shortly.")
 	}

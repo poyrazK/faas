@@ -11,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // Prod hunt r85: a variable set after a deploy made the app crash; the
@@ -47,7 +48,7 @@ func TestRollbackOn5xxLeavesAConfigChangeToItsGuard(t *testing.T) {
 		t.Fatalf("guard after the write = %+v, %v; want watching, changed after the release (%s)", guard, err, release.CreatedAt)
 	}
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store()), requests: 40, serverErrors: 38}
-	(*(*e.S()).Store()) = store
+	(*(*e.S()).Store()) = statetest.NewMem(store)
 	for range 2 {
 		if err := (*e.S()).RollbackOn5xxSweep(ctx, rollbackOn5xxSweepAt()); err != nil {
 			t.Fatal(err)
@@ -104,7 +105,7 @@ func TestRollbackOn5xxJudgesTheCodeAfterARestoredGuard(t *testing.T) {
 	var logs bytes.Buffer
 	*(*e.S()).Log() = slog.New(slog.NewTextHandler(&logs, nil))
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store()), requests: 40, serverErrors: 38}
-	(*(*e.S()).Store()) = store
+	(*(*e.S()).Store()) = statetest.NewMem(store)
 	for range 2 {
 		if err := (*e.S()).RollbackOn5xxSweep(ctx, rollbackOn5xxSweepAt()); err != nil {
 			t.Fatal(err)
