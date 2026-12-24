@@ -138,6 +138,7 @@ var hostedOffered = map[string]map[string]string{
 		"extract":      "gregale_sandbox_browser_extract",
 		"drag":         "gregale_sandbox_browser_drag",
 		"request_help": "gregale_sandbox_browser_request_help",
+		"type_secret":  "gregale_sandbox_browser_type_secret",
 		"close":        hostedSessionClose,
 	},
 	NameSandbox: {
