@@ -125,6 +125,11 @@ type Querier interface {
 	// sends each instance-minute once per batch.
 	AddInstanceResourceMinutes(ctx context.Context, db DBTX, arg AddInstanceResourceMinutesParams) error
 	AddInstanceRouteMinutes(ctx context.Context, db DBTX, arg AddInstanceRouteMinutesParams) error
+	// Adds one gateway's batch to the daily counts (ADR-20261223121500 §2), each
+	// row under the limit that refused and the plan the tenant had then. features holds
+	// comma-joined keys. A tenant deleted since it was refused is skipped. Rows
+	// are locked in key order, so two gateways' batches cannot deadlock.
+	AddPlatformTenantRefusals(ctx context.Context, db DBTX, arg AddPlatformTenantRefusalsParams) error
 	// ADR-20261103113952 amendment 2: the same flush folded to UTC hours, in
 	// the same shape as AddRequestAnalyticsMinutes.
 	// A purged app's late flush is skipped: its rows would outlive the purge.
@@ -390,6 +395,7 @@ type Querier interface {
 	// writer's transaction for every change a wake depends on.
 	AppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	AppSLOForReleaseGate(ctx context.Context, db DBTX, arg AppSLOForReleaseGateParams) (AppSLOForReleaseGateRow, error)
+	AppScopeHasLiveDeployment(ctx context.Context, db DBTX, arg AppScopeHasLiveDeploymentParams) (bool, error)
 	AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTaskCallersByHostIPParams) ([]AppTaskCallersByHostIPRow, error)
 	// Whether an active app task VM network at host_ip belongs to a read-only
 	// `gregale redis connect` session (ADR-20261116192126 amendment 6). It
@@ -1366,6 +1372,9 @@ type Querier interface {
 	// Each tenant's UTC days since since on which an AI customer limit (its own,
 	// its plan's or the integration's) refused a call.
 	CountPlatformTenantAILimitRefusals(ctx context.Context, db DBTX, arg CountPlatformTenantAILimitRefusalsParams) ([]CountPlatformTenantAILimitRefusalsRow, error)
+	// Each tenant's UTC days since since on which its request budget refused a
+	// request (ADR-20261223121500 §6).
+	CountPlatformTenantBudgetRefusalDays(ctx context.Context, db DBTX, arg CountPlatformTenantBudgetRefusalDaysParams) ([]CountPlatformTenantBudgetRefusalDaysRow, error)
 	CountPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	// Each tenant's exported statements still unpaid past their due date, as of
@@ -1924,6 +1933,8 @@ type Querier interface {
 	DeletePlatformTenantFeatureRoute(ctx context.Context, db DBTX, arg DeletePlatformTenantFeatureRouteParams) (int64, error)
 	// Prunes points older than the kept history.
 	DeletePlatformTenantHealthDaysBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
+	// Prunes counts older than the kept history.
+	DeletePlatformTenantRefusalsBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
 	DeletePostgresPromotionQueryAlertPolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionQueryAlertPolicyParams) error
 	DeletePrivateNetworkPeeringForRevocation(ctx context.Context, db DBTX, arg DeletePrivateNetworkPeeringForRevocationParams) (DeletePrivateNetworkPeeringForRevocationRow, error)
@@ -2118,6 +2129,7 @@ type Querier interface {
 	EnqueueReleaseApprovalEvent(ctx context.Context, db DBTX, arg EnqueueReleaseApprovalEventParams) (pgtype.UUID, error)
 	EnqueueRouteHealthNotification(ctx context.Context, db DBTX, arg EnqueueRouteHealthNotificationParams) error
 	EnqueueWorkflowResume(ctx context.Context, db DBTX, runID pgtype.UUID) error
+	EnsureAppRuntimeConfigChange(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	EnsureAppSecretRuntimeProcess(ctx context.Context, db DBTX, arg EnsureAppSecretRuntimeProcessParams) (int64, error)
 	EnsureEnvironmentQueueDeliveryQuota(ctx context.Context, db DBTX, arg EnsureEnvironmentQueueDeliveryQuotaParams) error
 	EnsureExclusiveWorkKey(ctx context.Context, db DBTX, arg EnsureExclusiveWorkKeyParams) (ExclusiveWorkKey, error)
@@ -5007,6 +5019,9 @@ type Querier interface {
 	ListAccountPlatformTenantHealth(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountPlatformTenantHealthRow, error)
 	// Every daily point of an account from since, by tenant and day.
 	ListAccountPlatformTenantHealthDays(ctx context.Context, db DBTX, arg ListAccountPlatformTenantHealthDaysParams) ([]ListAccountPlatformTenantHealthDaysRow, error)
+	// An account's daily refusal counts from since, by tenant, day, plan and
+	// limit.
+	ListAccountPlatformTenantRefusals(ctx context.Context, db DBTX, arg ListAccountPlatformTenantRefusalsParams) ([]ListAccountPlatformTenantRefusalsRow, error)
 	// Dashboard + GET /v1/apps/{slug}/debug/regressions read pattern.
 	// `since` is an interval (e.g. '1 hour') clamped handler-side to the
 	// plan's DebugTelemetryRetentionDays cap. Observations that include the
@@ -5692,6 +5707,20 @@ type Querier interface {
 	// Trials ending in (now, until], and whether a plan was assigned since the
 	// trial started.
 	ListPlatformTenantTrialsEnding(ctx context.Context, db DBTX, arg ListPlatformTenantTrialsEndingParams) ([]ListPlatformTenantTrialsEndingRow, error)
+	// Refusals from since that still say a tenant wants more than it has
+	// (ADR-20261223121500 §3): those under its current plan, by a limit that has
+	// not been raised or removed since, with only the features it still lacks and
+	// a route still needs. AI limits come from outboundd's once-a-day marks and
+	// are resolved as it does: the customer's own, else its plan's, else the
+	// integration's. own_limit is whether one is the customer's own, limit_value
+	// the highest limit now in force, default_limit the lowest an integration
+	// gives a customer whose plan sets none (0 is no limit). A tenant that is
+	// suspended or about to change plan has none. tenant_id limits the read to
+	// one tenant.
+	ListPlatformTenantUpgradeRefusals(ctx context.Context, db DBTX, arg ListPlatformTenantUpgradeRefusalsParams) ([]ListPlatformTenantUpgradeRefusalsRow, error)
+	// When each of the account's tenants last had customer.upgrade_signal, and
+	// the last refusal it counted.
+	ListPlatformTenantUpgradeSignals(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListPlatformTenantUpgradeSignalsRow, error)
 	// ADR-1445: post-release watch.
 	// Completed live releases that kept automatic rollback, finished within the
 	// watch window (plus telemetry grace), are the newest deployment in their
@@ -6885,6 +6914,9 @@ type Querier interface {
 	MarkProjectBackupScheduleRecoveryWebhookSkipped(ctx context.Context, db DBTX, planID pgtype.UUID) error
 	MarkProjectEnvironmentCloneObjectManifestEntryCopied(ctx context.Context, db DBTX, arg MarkProjectEnvironmentCloneObjectManifestEntryCopiedParams) (int64, error)
 	MarkProjectRegistryCredentialUsed(ctx context.Context, db DBTX, arg MarkProjectRegistryCredentialUsedParams) (int64, error)
+	// The binding reconciler revokes these. A current lease is kept, so a login
+	// still being made is not revoked before it exists.
+	MarkProjectReleaseStartBindingsDeleting(ctx context.Context, db DBTX, arg MarkProjectReleaseStartBindingsDeletingParams) error
 	MarkPromotionMigrationDestroyed(ctx context.Context, db DBTX, promotionID string) error
 	MarkReleaseEventRoutingHandlerRetryProtectionWarningProcessed(ctx context.Context, db DBTX, id pgtype.UUID) error
 	MarkReleaseEventRoutingHandlerRetrySelectionNoticeProcessed(ctx context.Context, db DBTX, selectionID pgtype.UUID) error
@@ -11471,6 +11503,8 @@ type Querier interface {
 	UpsertPlatformTenantHealth(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthParams) error
 	// The tenant's point for one UTC day: the day's latest score.
 	UpsertPlatformTenantHealthDay(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthDayParams) error
+	// Marks the tenant's signal published; no row when the tenant is gone.
+	UpsertPlatformTenantUpgradeSignal(ctx context.Context, db DBTX, arg UpsertPlatformTenantUpgradeSignalParams) (int64, error)
 	// ADR-20261019120004 amendment 2: the Compose datastore services a project's
 	// last non-atomic deploy declared.
 	UpsertProjectComposeDatastores(ctx context.Context, db DBTX, arg UpsertProjectComposeDatastoresParams) (int64, error)

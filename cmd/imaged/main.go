@@ -923,7 +923,11 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	// explicit FAAS_BUILDER_BASE_PATH remains a development harness override.
 	baseKey := storagekey.BaseForArch("builder", arch)
 	digestKey := storagekey.BaseDigestForArch("builder", arch)
-	baseRes, err := h.EnsureBaseExt4(ctx, baseRef, baseKey, digestKey, basePath, "", "")
+	var baseRes imaged.BaseStageResult
+	err = h.RetryStaleBase(ctx, "builder", func() (err error) {
+		baseRes, err = h.EnsureBaseExt4(ctx, baseRef, baseKey, digestKey, basePath, "", "")
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("imaged: stage builder base %s → %s: %w", baseRef, basePath, err)
 	}

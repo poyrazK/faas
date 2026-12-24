@@ -113,6 +113,9 @@ type Handler struct {
 	// runtimeBaseRetries defers a preparation whose runtime-base staging
 	// lost to another node's base to the recovery loop; nil defers nothing.
 	runtimeBaseRetries *runtimeBaseRetries
+	// startupBaseRetry bounds how long this start stages a base again after
+	// another node changed it; nil retries nothing.
+	startupBaseRetry *startupBaseRetry
 	// deferredScans runs the deploy scan after the snapshot handoff when
 	// the app does not gate on it (ADR-075 amendment 2026-11-17); nil
 	// scans every deploy before the handoff.
@@ -414,7 +417,7 @@ func New(store state.Store, notif Notifier, puller oci.Puller, b LayerBuilder,
 	return &Handler{
 		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{}, verifiedBases: &verifiedBaseFiles{},
 		guestInitPath: guestInitPath, appsRoot: appsRoot, log: log, servingSince: time.Now().UTC(),
-		runtimeBaseRetries: newRuntimeBaseRetries(),
+		runtimeBaseRetries: newRuntimeBaseRetries(), startupBaseRetry: newStartupBaseRetry(),
 	}
 }
 

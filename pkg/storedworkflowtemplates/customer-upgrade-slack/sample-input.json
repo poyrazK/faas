@@ -1,0 +1,18 @@
+{
+  "id": "evt-sample",
+  "source": "gregale.customers",
+  "type": "customer.upgrade_signal",
+  "data": {
+    "tenant_id": "tenant-42",
+    "refusals": 31,
+    "days": 3,
+    "kinds": [
+      "feature",
+      "requests_day"
+    ],
+    "features": [
+      "exports"
+    ],
+    "suggested_plan_id": "plan-pro"
+  }
+}

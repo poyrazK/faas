@@ -137,12 +137,17 @@ API monetization is not released): `features_named`, `plans_list_features`
 `locked_path_refuses_with_link` (`403 tenant_feature_not_included`, `feature`,
 `upgrade_url`), `other_paths_stay_open` (a forged header changes nothing),
 `customer_reads_own_features` (needs an API key),
+`refusals_are_an_upgrade_signal` (ADR-20261223121500, internal: skips while
+`customer-360` or `upgrade-signals` is hidden; the overview names the large
+plan and `api tenant ranking list --sort upgrade` marks the customer),
 `grant_unlocks_until_revoked`, `upgrade_page_names_features`,
-`upgrade_unlocks_path` (through the refusal's own link) and
+`upgrade_unlocks_path` (through the refusal's own link),
+`upgrade_ends_the_signal` and
 `used_feature_cannot_be_deleted`. One plan change per run of the customer's
 ten per UTC day. Not covered: a grant ending by itself, a scheduled downgrade
 locking the path, rewrites, previews, asynchronous requests, WebSockets and
-`503 tenant_features_unavailable`; unit and store tests cover those.
+`503 tenant_features_unavailable`, the hourly `customer.upgrade_signal` event
+and its Slack starter; unit and store tests cover those.
 
 AI spend per customer (ADR-20261212122309, dark behind the AI gateway) has
 `TestAICustomerSpend` (full tier; the run's shared probe as the provider):
@@ -596,10 +601,18 @@ workflow names is `sandbox_job_definition_in_use`, and after the workflow is
 deleted both definitions delete and read 404) and `template` (publishes a
 one-layer sandbox template, runs a job with `template`, reads the template's
 file through `outputs.marker` and checks `template` and `template_build_id`,
-then deletes the template). It skips where jobs, steps, queueing, job secrets,
-pipelines or job templates are not offered (`sandbox_unsupported`).
+then deletes the template) and `saved_definition` (`gregale sandbox job
+definition set`, `run --snapshot` and `delete`). It skips where jobs, steps,
+queueing, job secrets, pipelines or job templates are not offered
+(`sandbox_unsupported`).
 `free-plan-journeys` runs it daily on the Hobby fixture and requires every step
 to pass.
+
+`TestSandboxJobPullRequests` (full tier, ADR-20261223224611) opens a pull
+request in the fixture repository with two saved definitions triggered on it
+and reads their GitHub Checks: one ends `success`, one `failure`, and a second
+push gets its own two Checks. It skips while the feature is switched off
+(`FAAS_SANDBOX_JOB_PULL_REQUESTS`), so it is not a GA row yet.
 
 `TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
 what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
