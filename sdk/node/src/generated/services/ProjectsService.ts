@@ -3936,7 +3936,7 @@ export class ProjectsService {
   }
   /**
    * Publish a project's first production release set (preview).
-   * Copies each app's running deployment, variables and secrets to a production release without a build, waits until every public web app's copy answers, then moves production to all copies in one step. A failure before that step leaves production as it was.
+   * Copies each app's running deployment, variables and secrets to a production release without a build, waits until every public web app's copy answers, then moves production to all copies in one step. A failure before that step leaves production as it was. The request waits for the copies, up to two minutes. Replacing production values also needs the secrets:write and env:write scopes.
    * @returns StartProjectReleaseResponse The project's first production release set, now serving.
    * @throws ApiError
    */
@@ -3967,6 +3967,7 @@ export class ProjectsService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses

@@ -4,24 +4,29 @@ package releasestart
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const (
 	// readyTimeout bounds the wait for the copies to answer; a cold boot is a
-	// few seconds. It stays below apid's request write timeout.
-	readyTimeout   = 2 * time.Minute
-	cleanupTimeout = 30 * time.Second
-	checkParallel  = 4
+	// few seconds. The whole start must answer within
+	// api.ProjectReleaseStartTimeout.
+	readyTimeout   = 75 * time.Second
+	cleanupTimeout = 15 * time.Second
+	checkParallel  = 8
 )
 
 // Store is what a start reads and writes besides the start's own store.
@@ -33,6 +38,11 @@ type Store interface {
 
 // Steps are apid's deployment operations.
 type Steps struct {
+	// Admit refuses a caller who may not release the app to production. It
+	// runs before anything changes.
+	Admit func(ctx context.Context, app state.App) *api.Problem
+	// NeedsApproval reports whether the app's releases wait for approval.
+	NeedsApproval func(ctx context.Context, app state.App) (bool, error)
 	// Copy creates a live deployment of the source's artifact in production
 	// that takes no traffic.
 	Copy func(ctx context.Context, source state.Deployment) (state.Deployment, error)
@@ -67,15 +77,24 @@ func (s Service) Preview(ctx context.Context, project state.Project, limits api.
 		return Preview{}, err
 	}
 	out := Preview{Start: start, Replace: replace, apps: map[string]state.App{}}
-	out.Plan = api.ProjectReleaseStartPlan{ProjectSlug: project.Slug, Environment: "production", PlanHash: start.Hash,
+	out.Plan = api.ProjectReleaseStartPlan{ProjectSlug: project.Slug, Environment: "production", PlanHash: planHash(start, replace),
 		Apps: []api.ProjectReleaseStartApp{}, Blockers: blockers(start, limits, replace)}
-	out.Plan.Ready = len(out.Plan.Blockers) == 0
 	for i, item := range start.Apps {
 		app, err := s.Store.AppByID(ctx, item.AppID)
 		if err != nil {
 			return Preview{}, fmt.Errorf("read app %s: %w", item.Slug, err)
 		}
 		out.apps[app.ID] = app
+		if start.ActiveReleaseID == "" {
+			gated, err := s.Steps.NeedsApproval(ctx, app)
+			if err != nil {
+				return Preview{}, fmt.Errorf("read release approvals of %s: %w", item.Slug, err)
+			}
+			if gated {
+				out.Plan.Blockers = append(out.Plan.Blockers, api.ProjectReleaseStartBlocker{Code: "approval_required", App: item.Slug,
+					Message: "the app's releases need approval, which a release start cannot wait for; remove the approval policy, start, and set it again"})
+			}
+		}
 		if i == 0 || item.RetentionSeconds < out.Plan.TTLSeconds {
 			out.Plan.TTLSeconds = item.RetentionSeconds
 		}
@@ -86,12 +105,23 @@ func (s Service) Preview(ctx context.Context, project state.Project, limits api.
 		}
 		out.Plan.Apps = append(out.Plan.Apps, view)
 	}
+	out.Plan.Ready = len(out.Plan.Blockers) == 0
 	return out, nil
 }
 
+// planHash covers everything the plan shows: both lanes and the choice to
+// replace production values.
+func planHash(start state.ProjectReleaseStart, replace bool) string {
+	sum := sha256.Sum256([]byte(start.Hash + "/" + start.ProductionHash + "/" + strconv.FormatBool(replace)))
+	return hex.EncodeToString(sum[:])
+}
+
 // checkable reports whether a probe can reach the app through the gateway.
+// Workers and jobs have no request listener (schedd's refusesRequestWake).
 func checkable(app state.App) bool {
-	return app.Manifest.ExecutionMode != api.ExecutionModeWorker && app.Visibility != api.AppVisibilityInternal
+	mode := app.Manifest.ExecutionMode
+	return mode != api.ExecutionModeWorker && mode != api.ExecutionModeJob && app.WorkloadClass != state.WorkloadClassWorker &&
+		app.Visibility != api.AppVisibilityInternal
 }
 
 var connectionNames = map[string]string{
@@ -143,11 +173,15 @@ func appBlockers(app state.ProjectReleaseStartApp, limits api.Limits, replace bo
 	if changed := append(append([]string{}, app.ChangedVariables...), app.ChangedSecrets...); len(changed) > 0 && !replace {
 		add("production_values_differ", app.Slug, "production has other values for %s, which no deployment reads today; replace them with --replace-production-values", strings.Join(changed, ", "))
 	}
-	if app.VariableCount > limits.EnvVarsMax {
-		add("variable_limit", app.Slug, "the copy needs room for %d variables and the plan allows %d", app.VariableCount, limits.EnvVarsMax)
+	variables, secrets := app.VariableCount, app.SecretCount
+	if replace {
+		variables, secrets = variables-app.ProductionOnlyVariables, secrets-app.ProductionOnlySecrets
 	}
-	if app.SecretCount > limits.SecretCountMax {
-		add("secret_limit", app.Slug, "the copy needs room for %d secrets and the plan allows %d", app.SecretCount, limits.SecretCountMax)
+	if variables > limits.EnvVarsMax {
+		add("variable_limit", app.Slug, "the copy needs room for %d variables and the plan allows %d", variables, limits.EnvVarsMax)
+	}
+	if secrets > limits.SecretCountMax {
+		add("secret_limit", app.Slug, "the copy needs room for %d secrets and the plan allows %d", secrets, limits.SecretCountMax)
 	}
 }
 
@@ -159,7 +193,12 @@ func changedProblem() *api.Problem {
 // Apply runs a ready preview. Until the final transaction production keeps
 // serving the default lane, and a failure removes what the start created.
 func (s Service) Apply(ctx context.Context, project state.Project, preview Preview) (state.ProjectReleaseSet, *api.Problem) {
-	copied, err := s.Starts.CopyProjectReleaseStartValues(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Replace)
+	for _, item := range preview.Start.Apps {
+		if problem := s.Steps.Admit(ctx, preview.apps[item.AppID]); problem != nil {
+			return state.ProjectReleaseSet{}, problem
+		}
+	}
+	copied, err := s.Starts.CopyProjectReleaseStartValues(ctx, project.AccountID, project.ID, preview.Start, preview.Replace)
 	if errors.Is(err, state.ErrConflict) {
 		return state.ProjectReleaseSet{}, changedProblem()
 	}
@@ -173,7 +212,11 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 		if err == nil {
 			return release, nil
 		}
-		if problem = changedProblem(); !errors.Is(err, state.ErrConflict) {
+		problem = releaseevents.ProjectReleaseProblem(err)
+		if problem == nil && errors.Is(err, state.ErrConflict) {
+			problem = changedProblem()
+		}
+		if problem == nil {
 			problem = s.unavailable("publish the release", err)
 		}
 	}

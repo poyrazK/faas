@@ -361,6 +361,7 @@ type Querier interface {
 	// Every projection is an explicit metadata allowlist. No credential payload,
 	// provider identity, physical bucket name or raw provider error is selected.
 	AppResourceInventory(ctx context.Context, db DBTX, arg AppResourceInventoryParams) (AppResourceInventoryRow, error)
+	AppRevisionPinTTL(ctx context.Context, db DBTX, appID pgtype.UUID) (int32, error)
 	AppRuntimeConfigChangedAtInScope(ctx context.Context, db DBTX, arg AppRuntimeConfigChangedAtInScopeParams) (pgtype.Timestamptz, error)
 	// ADR-1741: the app's runtime generation, which triggers bump in the
 	// writer's transaction for every change a wake depends on.

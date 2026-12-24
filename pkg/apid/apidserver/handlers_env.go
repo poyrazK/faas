@@ -112,30 +112,43 @@ func (s *server) appScopeFromQuery(r *http.Request, app state.App, allowAll bool
 	if prob != nil || isAll {
 		return scope, isAll, prob
 	}
-	if r.URL.Query().Get(scopeQueryParam) == "" && s.appInProductionRelease(r.Context(), app) {
-		return "production", false, nil
-	}
-	scope, prob = s.appValueScope(r.Context(), app, scope)
+	scope, prob = s.requestedAppScope(r.Context(), app, r.URL.Query().Get(scopeQueryParam))
 	return scope, false, prob
+}
+
+// requestedAppScope resolves the scope a request names for an app's values;
+// requested is empty when it names none, and is otherwise valid.
+func (s *server) requestedAppScope(ctx context.Context, app state.App, requested string) (string, *api.Problem) {
+	if requested != "" {
+		return s.appValueScope(ctx, app, requested)
+	}
+	released, err := s.appInProductionRelease(ctx, app)
+	if err != nil {
+		return "", api.ErrCapacity("could not resolve the production environment's scope")
+	}
+	if released {
+		return "production", nil
+	}
+	return defaultEnvScope, nil
 }
 
 // appInProductionRelease reports whether the app serves from its project's
 // active production release. Its deployments read the production scope only, so
 // a value saved without a scope belongs there (ADR-20261223170000); in default
 // it would never be delivered.
-func (s *server) appInProductionRelease(ctx context.Context, app state.App) bool {
+func (s *server) appInProductionRelease(ctx context.Context, app state.App) (bool, error) {
 	reader, ok := s.store.(state.ProjectReleaseSetReader)
 	if !ok || app.ProjectID == "" {
-		return false
+		return false, nil
 	}
 	release, err := reader.ActiveProjectReleaseSet(ctx, app.AccountID, app.ProjectID, "production")
-	if err != nil {
-		if !errors.Is(err, state.ErrNotFound) {
-			s.log.WarnContext(ctx, "apid: resolve production release for value scope", "app_id", app.ID, "err", err)
-		}
-		return false
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
 	}
-	return slices.ContainsFunc(release.Members, func(m state.ProjectReleaseMember) bool { return m.AppID == app.ID })
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(release.Members, func(m state.ProjectReleaseMember) bool { return m.AppID == app.ID }), nil
 }
 
 // appValueScope resolves a value scope named by a request (query or body)

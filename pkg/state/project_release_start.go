@@ -21,7 +21,10 @@ import (
 type ProjectReleaseStart struct {
 	// Hash covers the apps, their serving deployments, retention, and the
 	// content of their default values. It carries no value.
-	Hash            string
+	Hash string
+	// ProductionHash covers the named production values, so a start replaces
+	// only the ones its plan showed.
+	ProductionHash  string
 	ActiveReleaseID string
 	Apps            []ProjectReleaseStartApp
 }
@@ -40,6 +43,11 @@ type ProjectReleaseStartApp struct {
 	// Changed names production values that differ from default, or that
 	// default does not have. Production does not serve them today.
 	ChangedVariables, ChangedSecrets []string
+	// MissingValues counts default values production does not have yet.
+	MissingValues int
+	// ProductionOnlyVariables and ProductionOnlySecrets count the changed
+	// keys default does not have; replacing removes them.
+	ProductionOnlyVariables, ProductionOnlySecrets int
 	// Connections are resources bound to the default lane that cannot be
 	// copied as plain values (postgres, object_storage, ...).
 	Connections []string
@@ -61,11 +69,13 @@ type ProjectReleaseStartKey struct{ AppID, Key string }
 type ProjectReleaseStartStore interface {
 	ProjectReleaseStart(ctx context.Context, accountID, projectID string) (ProjectReleaseStart, error)
 	// CopyProjectReleaseStartValues copies default values to production. It
-	// is ErrConflict when hash no longer matches, or when a production value
-	// differs and replace is false.
-	CopyProjectReleaseStartValues(ctx context.Context, accountID, projectID, hash string, replace bool) (ProjectReleaseStartCopy, error)
+	// is ErrConflict when either lane's values are not the planned ones, or
+	// when a production value differs and replace is false.
+	CopyProjectReleaseStartValues(ctx context.Context, accountID, projectID string, planned ProjectReleaseStart, replace bool) (ProjectReleaseStartCopy, error)
 	// PublishFirstProjectRelease publishes members in one transaction, if the
-	// default lane still matches hash and production has the same values.
+	// default lane still matches hash and production has the same values. It
+	// retires the default deployments the members replace, as any production
+	// cutover does.
 	PublishFirstProjectRelease(ctx context.Context, accountID, projectID, hash string, ttlSeconds int, members []ProjectReleaseMember) (ProjectReleaseSet, error)
 	// DiscardProjectReleaseStartValues removes copied values. It is
 	// ErrConflict once the project has an active production release.
@@ -95,8 +105,8 @@ type releaseStartRow struct {
 }
 
 // compareReleaseStartValues returns the default keys, those of production that
-// differ, and how many rows the copy adds.
-func compareReleaseStartValues(values []releaseStartValue) (keys, changed []string, added int) {
+// differ, how many rows the copy adds and how many exist only in production.
+func compareReleaseStartValues(values []releaseStartValue) (keys, changed []string, added, extra int) {
 	source, production := map[string]string{}, map[string]string{}
 	for _, v := range values {
 		switch {
@@ -118,11 +128,12 @@ func compareReleaseStartValues(values []releaseStartValue) (keys, changed []stri
 	for key := range production {
 		if _, ok := source[key]; !ok {
 			changed = append(changed, key)
+			extra++
 		}
 	}
 	slices.Sort(keys)
 	slices.Sort(changed)
-	return keys, changed, added
+	return keys, changed, added, extra
 }
 
 func buildProjectReleaseStart(activeID string, rows []releaseStartRow) (ProjectReleaseStart, error) {
@@ -134,6 +145,7 @@ func buildProjectReleaseStart(activeID string, rows []releaseStartRow) (ProjectR
 		Connections        []string
 	}
 	identities := make([]identity, 0, len(rows))
+	production := make([][]releaseStartValue, 0, 2*len(rows))
 	slices.SortFunc(rows, func(a, b releaseStartRow) int { return strings.Compare(a.slug, b.slug) })
 	for _, row := range rows {
 		app := ProjectReleaseStartApp{AppID: row.appID, Slug: row.slug, RetentionSeconds: row.retention, Connections: row.connections}
@@ -151,27 +163,38 @@ func buildProjectReleaseStart(activeID string, rows []releaseStartRow) (ProjectR
 			app.SourceDeploymentID = ""
 		}
 		var variables, secrets int
-		app.Variables, app.ChangedVariables, variables = compareReleaseStartValues(row.variables)
-		app.Secrets, app.ChangedSecrets, secrets = compareReleaseStartValues(row.secrets)
+		app.Variables, app.ChangedVariables, variables, app.ProductionOnlyVariables = compareReleaseStartValues(row.variables)
+		app.Secrets, app.ChangedSecrets, secrets, app.ProductionOnlySecrets = compareReleaseStartValues(row.secrets)
 		if slices.ContainsFunc(row.secrets, func(v releaseStartValue) bool { return v.Managed }) && len(app.Connections) == 0 {
 			app.Connections = []string{"managed_secret"}
 		}
+		app.MissingValues = variables + secrets
 		app.VariableCount, app.SecretCount = row.variableCount+variables, row.secretCount+secrets
 		out.Apps = append(out.Apps, app)
 		identities = append(identities, identity{App: app.AppID, Source: app.SourceDeploymentID, Retention: app.RetentionSeconds,
-			Variables: defaultReleaseStartValues(row.variables), Secrets: defaultReleaseStartValues(row.secrets), Connections: app.Connections})
+			Variables: releaseStartLane(row.variables, false), Secrets: releaseStartLane(row.secrets, false), Connections: app.Connections})
+		production = append(production, releaseStartLane(row.variables, true), releaseStartLane(row.secrets, true))
 	}
-	raw, err := json.Marshal(identities)
-	if err != nil {
+	var err error
+	if out.Hash, err = releaseStartHash(identities); err != nil {
 		return ProjectReleaseStart{}, err
 	}
-	sum := sha256.Sum256(raw)
-	out.Hash = hex.EncodeToString(sum[:])
-	return out, nil
+	out.ProductionHash, err = releaseStartHash(production)
+	return out, err
 }
 
-func defaultReleaseStartValues(values []releaseStartValue) []releaseStartValue {
-	out := slices.DeleteFunc(slices.Clone(values), func(v releaseStartValue) bool { return v.Scope == "production" })
+func releaseStartHash(v any) (string, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// releaseStartLane returns the production values, or the default ones.
+func releaseStartLane(values []releaseStartValue, production bool) []releaseStartValue {
+	out := slices.DeleteFunc(slices.Clone(values), func(v releaseStartValue) bool { return (v.Scope == "production") != production })
 	slices.SortFunc(out, func(a, b releaseStartValue) int { return strings.Compare(a.Key, b.Key) })
 	return out
 }
@@ -182,11 +205,16 @@ func (p ProjectReleaseStart) valuesChanged() bool {
 	})
 }
 
+// copyable reports whether the lanes still hold the planned values.
+func (p ProjectReleaseStart) copyable(planned ProjectReleaseStart, replace bool) bool {
+	return p.Hash == planned.Hash && p.ProductionHash == planned.ProductionHash && p.ActiveReleaseID == "" && (replace || !p.valuesChanged())
+}
+
 // publishable reports whether members can replace the default lane: the lane
 // is the one the caller planned, and production has exactly its values.
 func (p ProjectReleaseStart) publishable(hash string) bool {
 	return p.Hash == hash && p.ActiveReleaseID == "" && !p.valuesChanged() && !slices.ContainsFunc(p.Apps, func(a ProjectReleaseStartApp) bool {
-		return a.SourceDeploymentID == "" || a.ProductionServing || len(a.Connections) > 0
+		return a.SourceDeploymentID == "" || a.ProductionServing || a.MissingValues > 0 || len(a.Connections) > 0
 	})
 }
 
@@ -245,14 +273,14 @@ func (s *PgStore) ProjectReleaseStart(ctx context.Context, accountID, projectID 
 	return out, err
 }
 
-func (s *PgStore) CopyProjectReleaseStartValues(ctx context.Context, accountID, projectID, hash string, replace bool) (ProjectReleaseStartCopy, error) {
+func (s *PgStore) CopyProjectReleaseStartValues(ctx context.Context, accountID, projectID string, planned ProjectReleaseStart, replace bool) (ProjectReleaseStartCopy, error) {
 	var copied ProjectReleaseStartCopy
 	err := s.releaseStartTx(ctx, func(tx pgx.Tx) error {
 		plan, apps, err := projectReleaseStartTx(ctx, tx, accountID, projectID)
 		if err != nil {
 			return err
 		}
-		if plan.Hash != hash || plan.ActiveReleaseID != "" || plan.valuesChanged() && !replace {
+		if !plan.copyable(planned, replace) {
 			return ErrConflict
 		}
 		q := sqlc.New()
@@ -290,6 +318,9 @@ func (s *PgStore) PublishFirstProjectRelease(ctx context.Context, accountID, pro
 	var release ProjectReleaseSet
 	expectedActive := ""
 	err := s.releaseStartTx(ctx, func(tx pgx.Tx) (err error) {
+		if err := lockReleaseStartValues(ctx, tx, members); err != nil {
+			return err
+		}
 		release, err = publishProjectReleaseSetTx(ctx, tx, accountID, projectID, "production", &expectedActive, nil, ttlSeconds, members, false,
 			func(ctx context.Context, tx pgx.Tx) error {
 				plan, _, err := projectReleaseStartTx(ctx, tx, accountID, projectID)
@@ -301,12 +332,60 @@ func (s *PgStore) PublishFirstProjectRelease(ctx context.Context, accountID, pro
 				}
 				return nil
 			})
-		return err
+		if err != nil {
+			return err
+		}
+		for _, member := range release.Members {
+			if err := retireReleaseStartDefaultTx(ctx, tx, member); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
 	return release, nil
+}
+
+// lockReleaseStartValues holds every value write of the members' production
+// lane (trigger atomic_config_value_write takes the same locks) until the
+// release commits: a write the final check missed then starts after the
+// release is visible. It runs before any row lock, as a value write takes its
+// lock before the app row's.
+func lockReleaseStartValues(ctx context.Context, tx pgx.Tx, members []ProjectReleaseMember) error {
+	apps := make([]string, 0, len(members))
+	for _, member := range members {
+		apps = append(apps, member.AppID)
+	}
+	slices.Sort(apps)
+	for _, app := range apps {
+		id, err := operationUUID(app)
+		if err != nil {
+			return ErrInvalidArgument
+		}
+		for _, scope := range []string{DefaultEnvScope, "production"} {
+			if err := sqlc.New().LockAppConfigScope(ctx, tx, sqlc.LockAppConfigScopeParams{AppID: id, Scope: scope}); err != nil {
+				return mapErr(err)
+			}
+		}
+	}
+	return nil
+}
+
+// retireReleaseStartDefaultTx ends the default deployment a member replaces,
+// which would otherwise keep its workers and instance floor running beside the
+// release. It stays reachable by revision for the app's pin window.
+func retireReleaseStartDefaultTx(ctx context.Context, tx pgx.Tx, member ProjectReleaseMember) error {
+	q, app, target := sqlc.New(), mustPgUUID(member.AppID), mustPgUUID(member.DeploymentID)
+	ttl, err := q.AppRevisionPinTTL(ctx, tx, app)
+	if err != nil {
+		return mapErr(err)
+	}
+	if err := q.RetainServingDeploymentSiblings(ctx, tx, sqlc.RetainServingDeploymentSiblingsParams{AppID: app, Scope: DefaultEnvScope, TargetID: target, Ttl: ttl}); err != nil {
+		return fmt.Errorf("state: retain replaced default deployment: %w", mapErr(err))
+	}
+	return mapErr(retireOtherProductionLiteralTx(ctx, tx, member.AppID, DefaultEnvScope, member.DeploymentID))
 }
 
 func (s *PgStore) DiscardProjectReleaseStartValues(ctx context.Context, accountID, projectID string, copied ProjectReleaseStartCopy) error {

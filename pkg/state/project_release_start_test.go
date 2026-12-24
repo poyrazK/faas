@@ -134,14 +134,21 @@ func projectReleaseStart(t *testing.T, store state.Store) {
 	if stale.Hash != plan.Hash || !slices.Equal(stale.Apps[0].ChangedVariables, []string{"MODE", "ONLY_PRODUCTION"}) || !slices.Equal(stale.Apps[0].ChangedSecrets, []string{"TOKEN"}) {
 		t.Fatalf("plan with other production values = %+v", stale)
 	}
-	if _, err := f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, plan.Hash, false); !errors.Is(err, state.ErrConflict) {
+	if _, err := f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, stale, false); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("copy over other values = %v, want ErrConflict", err)
 	}
 	if got := f.values(t, "production"); !slices.Equal(got, []string{"MODE=old", "ONLY_PRODUCTION=x", "TOKEN=sealed-0"}) {
 		t.Fatalf("a refused copy changed production values: %v", got)
 	}
+	// Replacing removes only what the confirmed plan showed.
+	if _, err := f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, plan, true); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("replace values the plan did not show = %v, want ErrConflict", err)
+	}
+	if got := stale.Apps[0]; got.ProductionOnlyVariables != 1 || got.ProductionOnlySecrets != 0 || got.MissingValues != 0 {
+		t.Fatalf("stale app = %+v", got)
+	}
 	want := []string{"MODE=live", "TOKEN=sealed-1"}
-	copied, err := f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, plan.Hash, true)
+	copied, err := f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, stale, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,16 +166,19 @@ func projectReleaseStart(t *testing.T, store state.Store) {
 	if got := f.values(t, "default"); !slices.Equal(got, want) {
 		t.Fatalf("discard changed default values: %v", got)
 	}
-	if copied, err = f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, plan.Hash, false); err != nil {
-		t.Fatal(err)
-	}
-
-	// A default value saved after the plan makes it stale.
 	candidate := f.deploy(t, "production", true)
 	members := []state.ProjectReleaseMember{{AppID: f.app.ID, DeploymentID: candidate.ID}}
 	publish := func(hash string) (state.ProjectReleaseSet, error) {
 		return f.starts.PublishFirstProjectRelease(ctx, f.acct.ID, f.project.ID, hash, 3600, members)
 	}
+	// Another start's cleanup removed the copied values.
+	if _, err := publish(plan.Hash); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("publish without the values = %v, want ErrConflict", err)
+	}
+	if copied, err = f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, plan, false); err != nil {
+		t.Fatal(err)
+	}
+	// A default value saved after the plan makes it stale.
 	f.variable(t, "default", "MODE", "newer")
 	for _, hash := range []string{plan.Hash, f.plan(t).Hash} {
 		if _, err := publish(hash); !errors.Is(err, state.ErrConflict) {
@@ -190,13 +200,18 @@ func projectReleaseStart(t *testing.T, store state.Store) {
 	if _, serving, err := store.(state.ProjectReleaseSetStore).ResolveProjectRelease(ctx, f.app.ID, "production", ""); err != nil || serving != candidate.ID {
 		t.Fatalf("production serves %q %v, want %s", serving, err, candidate.ID)
 	}
+	// The replaced deployment serves nothing, so its workers stop, and stays
+	// reachable by revision for the pin window.
+	if old, err := store.DeploymentByID(ctx, f.source.ID); err != nil || old.TrafficPercent != 0 || old.Status != state.DeployLive {
+		t.Fatalf("replaced deployment = %s at %d%% %v, want live at 0%%", old.Status, old.TrafficPercent, err)
+	}
 	if f.plan(t).ActiveReleaseID != release.ID {
 		t.Fatalf("plan does not report release %s", release.ID)
 	}
 	for name, run := range map[string]func(context.Context) error{
 		"publish": func(context.Context) error { _, err := publish(plan.Hash); return err },
 		"copy": func(ctx context.Context) error {
-			_, err := f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, plan.Hash, true)
+			_, err := f.starts.CopyProjectReleaseStartValues(ctx, f.acct.ID, f.project.ID, plan, true)
 			return err
 		},
 		"discard": func(ctx context.Context) error {

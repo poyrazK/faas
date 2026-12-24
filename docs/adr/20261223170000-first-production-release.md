@@ -58,20 +58,31 @@ Option 3, as `gregale environment release-sets start <project>`:
 - An explicit command. The first `--atomic` deploy does not run it by itself.
 - It prints a plan first: the apps, their live deployments, and the names (not
   the values) of the variables and secrets it copies. `--plan` stops there. The
-  request to start carries the plan's hash, and any change to an app, a value
-  or a deployment makes that hash stale.
+  request to start carries the plan's hash, and any change to an app, a
+  deployment or a value of either scope makes that hash stale.
 - A value that already exists in `production` with a different content stops
   the plan and is listed. No deployment reads such a value before the first
   release, and `gregale env` cannot reach it, so
-  `--replace-production-values` replaces the listed ones.
+  `--replace-production-values` replaces the listed ones. That deletes values,
+  so an API key also needs `secrets:write` and `env:write`.
+- A caller who may not release to a protected production environment is
+  refused before anything is copied. An app whose releases need approval stops
+  the plan: a start cannot wait for approvers.
 - Customer traffic stays on the `default` deployments until every copy is
   ready: each public web app must answer its health path without a server
-  error. Workers and internal services cannot be probed; the plan names them.
-- The switch is one transaction that checks the plan again. A failure before
+  error. Workers, jobs and internal services cannot be probed; the plan names
+  them. The whole start runs inside one request of at most two minutes and
+  finishes, or cleans up, when the client disconnects.
+- The switch is one transaction that checks the plan again, with value writes
+  to these apps held off. It retires the `default` deployments it replaces, as
+  other production cutovers do, so their workers stop; each stays reachable by
+  revision for the app's pin window. A failure before
   it retires the copies and removes the copied values. Values removed by
   `--replace-production-values` do not come back.
 - After the switch, a value saved without `--env` for one of these apps is
-  saved to `production`, so a later deploy does not miss it.
+  saved to `production`, so a later deploy does not miss it. Variables,
+  secrets, batches, config history and rollback, secret sync and database
+  bindings share this rule. A write overtaken by the switch answers 409.
 - Old `default` values stay for the release's retention time and are then
   removed. Until then they count toward the plan's limits, so the plan checks
   that the copies fit.

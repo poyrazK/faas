@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"time"
 )
 
 // CodeProjectReleaseStartNotEnabled refuses a first production release while
@@ -11,6 +12,10 @@ const CodeProjectReleaseStartNotEnabled = "project_release_start_not_enabled"
 
 // CodeProjectReleaseStartBlocked refuses a start whose plan has blockers.
 const CodeProjectReleaseStartBlocked = "project_release_start_blocked"
+
+// ProjectReleaseStartTimeout bounds a release start: it waits for the copies'
+// cold boots inside the request.
+const ProjectReleaseStartTimeout = 2 * time.Minute
 
 // ProjectReleaseStartPlan previews a project's first production release set:
 // the running deployment each app keeps, and the variables and secrets copied
@@ -74,5 +79,14 @@ func (c *Client) PlanProjectReleaseStart(ctx context.Context, project string, re
 // StartProjectRelease publishes the first production release set of a plan.
 func (c *Client) StartProjectRelease(ctx context.Context, project string, req StartProjectReleaseRequest) (StartProjectReleaseResponse, error) {
 	var out StartProjectReleaseResponse
-	return out, c.do(ctx, http.MethodPost, projectReleaseSetsPath(project, "production")+"/start", req, &out)
+	client := *c
+	if !c.requestTimeoutExplicit {
+		ctx = context.WithValue(ctx, projectReleaseStartKey{}, true)
+		client.http = c.operationHTTP(ProjectReleaseStartTimeout)
+	}
+	return out, client.do(ctx, http.MethodPost, projectReleaseSetsPath(project, "production")+"/start", req, &out)
 }
+
+// projectReleaseStartKey marks a request that waits ProjectReleaseStartTimeout
+// for its response headers.
+type projectReleaseStartKey struct{}

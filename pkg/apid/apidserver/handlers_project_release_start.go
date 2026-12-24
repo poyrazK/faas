@@ -9,8 +9,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/approval"
 	"github.com/onebox-faas/faas/pkg/apid/deploystaging"
 	"github.com/onebox-faas/faas/pkg/apid/releasestart"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -63,7 +65,26 @@ func (s *server) projectReleaseStart(w http.ResponseWriter, r *http.Request, acc
 func (s *server) projectReleaseStartSteps() releasestart.Steps {
 	reason := projectReleaseStartReason + uuid.NewString()
 	steps := releasestart.Steps{ChallengeDelay: routeProbeChallengeDelay, Warn: s.log.Warn}
+	steps.Admit = func(ctx context.Context, app state.App) *api.Problem {
+		return s.protectedDeployProblem(ctx, app, "production", "starting production releases")
+	}
+	steps.NeedsApproval = func(ctx context.Context, app state.App) (bool, error) {
+		approvals, ok := s.store.(state.ReleaseApprovalStore)
+		if !ok {
+			return false, nil
+		}
+		policy, err := approvals.ReleaseApprovalPolicy(ctx, app.ID)
+		if errors.Is(err, state.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		dark := state.Deployment{AppID: app.ID, Scope: "production", Status: state.DeployLive, TrafficPercentExplicit: true}
+		return approval.ParkedNeedsCanary(&policy, app, dark), nil
+	}
 	steps.Copy = func(ctx context.Context, source state.Deployment) (state.Deployment, error) {
+		ctx = s.durable.PromotionContext(ctx) // the copy gets the source's validator bundle
 		created, err := copyProjectEnvironmentDeployment(ctx, s.store, source, "production", reason, true)
 		if err == nil {
 			return created, nil
@@ -141,6 +162,12 @@ func (s *server) startProjectRelease(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
+	// Replacing deletes values, which a deploy key alone may not do.
+	if req.ReplaceProductionValues && (!middleware.HasScope(r, api.ScopesSecretsWriteSurface...) || !middleware.HasScope(r, api.ScopesEnvWriteSurface...)) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Forbidden",
+			"replacing production values needs an API key with the secrets:write and env:write scopes"))
+		return
+	}
 	preview, ok := s.previewProjectReleaseStart(w, r, acct, project, service, req.ReplaceProductionValues)
 	if !ok {
 		return
@@ -161,12 +188,14 @@ func (s *server) startProjectRelease(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrCapacity("release copies cannot be checked right now; retry"))
 		return
 	}
-	release, problem := service.Apply(r.Context(), project, preview)
+	// The start finishes, or cleans up, even when the client goes away.
+	ctx := context.WithoutCancel(r.Context())
+	release, problem := service.Apply(ctx, project, preview)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
-	s.audit.Emit(r.Context(), "project.release.started", &acct.ID, map[string]any{
+	s.audit.Emit(ctx, "project.release.started", &acct.ID, map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug, "release_id": release.ID, "apps": len(release.Members)})
 	writeJSON(w, http.StatusCreated, api.StartProjectReleaseResponse{Release: projectReleaseSetResponse(release), Plan: preview.Plan})
 }

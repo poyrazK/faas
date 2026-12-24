@@ -2,9 +2,11 @@ package apidserver
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/routeprobe"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const RuntimeConfigProjectReleaseStart = runtimeConfigProjectReleaseStart
@@ -26,4 +28,9 @@ func (r *server) SetReleaseStartProbes(t *testing.T, outcome func(deploymentID s
 	delay, probes := routeProbeChallengeDelay, r.routeProbes
 	routeProbeChallengeDelay, r.routeProbes = 0, releaseStartProbes(outcome)
 	t.Cleanup(func() { routeProbeChallengeDelay, r.routeProbes = delay, probes })
+}
+
+// DuringReleaseStart runs write as a value write behind the release start check.
+func (r *server) DuringReleaseStart(w http.ResponseWriter, req *http.Request, acct state.Account, write func(http.ResponseWriter)) {
+	r.duringReleaseStart(func(w http.ResponseWriter, _ *http.Request, _ state.Account) { write(w) })(w, req, acct)
 }

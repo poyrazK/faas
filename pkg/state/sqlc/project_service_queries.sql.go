@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const appRevisionPinTTL = `-- name: AppRevisionPinTTL :one
+SELECT coalesce((manifest->>'revision_pin_ttl_seconds')::int, 0)::int FROM apps WHERE id = $1::uuid
+`
+
+func (q *Queries) AppRevisionPinTTL(ctx context.Context, db DBTX, appID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, appRevisionPinTTL, appID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const copyProjectReleaseStartSecrets = `-- name: CopyProjectReleaseStartSecrets :many
 INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
 SELECT s.account_id, s.app_id, 'production', s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class, coalesce(s.value_changed_at, s.updated_at)

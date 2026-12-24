@@ -57,6 +57,11 @@ def _parse_response(
 
         return response_401
 
+    if response.status_code == 403:
+        response_403 = Problem.from_dict(response.json())
+
+        return response_403
+
     if response.status_code == 404:
         response_404 = Problem.from_dict(response.json())
 
@@ -100,7 +105,8 @@ def sync_detailed(
 
      Copies each app's running deployment, variables and secrets to a production release without a build,
     waits until every public web app's copy answers, then moves production to all copies in one step. A
-    failure before that step leaves production as it was.
+    failure before that step leaves production as it was. The request waits for the copies, up to two
+    minutes. Replacing production values also needs the secrets:write and env:write scopes.
 
     Args:
         slug (str):
@@ -139,7 +145,8 @@ def sync(
 
      Copies each app's running deployment, variables and secrets to a production release without a build,
     waits until every public web app's copy answers, then moves production to all copies in one step. A
-    failure before that step leaves production as it was.
+    failure before that step leaves production as it was. The request waits for the copies, up to two
+    minutes. Replacing production values also needs the secrets:write and env:write scopes.
 
     Args:
         slug (str):
@@ -173,7 +180,8 @@ async def asyncio_detailed(
 
      Copies each app's running deployment, variables and secrets to a production release without a build,
     waits until every public web app's copy answers, then moves production to all copies in one step. A
-    failure before that step leaves production as it was.
+    failure before that step leaves production as it was. The request waits for the copies, up to two
+    minutes. Replacing production values also needs the secrets:write and env:write scopes.
 
     Args:
         slug (str):
@@ -210,7 +218,8 @@ async def asyncio(
 
      Copies each app's running deployment, variables and secrets to a production release without a build,
     waits until every public web app's copy answers, then moves production to all copies in one step. A
-    failure before that step leaves production as it was.
+    failure before that step leaves production as it was. The request waits for the copies, up to two
+    minutes. Replacing production values also needs the secrets:write and env:write scopes.
 
     Args:
         slug (str):

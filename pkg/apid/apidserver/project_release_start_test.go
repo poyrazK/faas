@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -46,6 +48,10 @@ func TestProjectReleaseStart(t *testing.T) {
 			must(json.Unmarshal(rec.Body.Bytes(), out))
 		}
 		return rec.Code, problem.Code + " " + problem.Detail
+	}
+	startAs := func(key string, body any) int {
+		t.Helper()
+		return e.DoAs(t, http.MethodPost, path+"/start", body, nil, key).Code
 	}
 	planned := func(query string) api.ProjectReleaseStartPlan {
 		t.Helper()
@@ -99,9 +105,43 @@ func TestProjectReleaseStart(t *testing.T) {
 	if got := blockers(planned("")); !slices.Equal(got, []string{"production_values_differ"}) {
 		t.Fatalf("blockers with another production value = %v", got)
 	}
-	if got := planned("?replace_production_values=true"); !got.Ready || !slices.Equal(got.Apps[0].ReplacedVariables, []string{"MODE"}) {
-		t.Fatalf("replacing plan = %+v", got)
+	replacing := planned("?replace_production_values=true")
+	if !replacing.Ready || !slices.Equal(replacing.Apps[0].ReplacedVariables, []string{"MODE"}) {
+		t.Fatalf("replacing plan = %+v", replacing)
 	}
+	replace := api.StartProjectReleaseRequest{PlanHash: replacing.PlanHash, ReplaceProductionValues: true}
+	// Replacing deletes values: a deploy key alone may not.
+	deployKey, hash, err := api.GenerateAPIKey()
+	must(err)
+	_, err = store.CreateAPIKey(ctx, acct.ID, hash, "deploy-only", []string{api.ScopeAppsRead, api.ScopeDeployWrite})
+	must(err)
+	if code := startAs(deployKey, replace); code != http.StatusForbidden {
+		t.Fatalf("replace with a deploy key = %d", code)
+	}
+	// A confirmation without replace does not allow replacing.
+	if code, problem := call(http.MethodPost, path+"/start", api.StartProjectReleaseRequest{PlanHash: planned("").PlanHash, ReplaceProductionValues: true}, nil); code != http.StatusConflict {
+		t.Fatalf("replace with a plan that did not show it = %d %s", code, problem)
+	}
+	// Approvals cannot wait inside a start.
+	_, err = store.SetReleaseApprovalPolicy(ctx, state.ReleaseApprovalPolicy{AppID: app.ID, AccountID: acct.ID, RequiredApprovals: 1, Approvers: api.ReleaseApproversAdmin, AfterStage: 1, TimeoutMinutes: 60}, time.Now())
+	must(err)
+	if got := blockers(planned("?replace_production_values=true")); !slices.Equal(got, []string{"approval_required"}) {
+		t.Fatalf("blockers with an approval policy = %v", got)
+	}
+	_, err = store.DeleteReleaseApprovalPolicy(ctx, app.ID)
+	must(err)
+	// A protected environment refuses before any value is replaced.
+	srv.SetReleaseStartProbes(t, func(string) routeprobe.Outcome { return routeprobe.Success })
+	_, err = store.UpdateProjectEnvironmentProtection(ctx, acct.ID, project.ID, "production", true)
+	must(err)
+	if code, problem := call(http.MethodPost, path+"/start", replace, nil); code < 400 {
+		t.Fatalf("start in a protected environment = %d %s", code, problem)
+	}
+	if values, err := store.ListAppEnvInScope(ctx, acct.ID, app.ID, "production"); err != nil || len(values) != 1 || values[0].Value != "old" {
+		t.Fatalf("a refused start changed production values: %+v %v", values, err)
+	}
+	_, err = store.UpdateProjectEnvironmentProtection(ctx, acct.ID, project.ID, "production", false)
+	must(err)
 	must(store.DeleteAppEnvInScope(ctx, acct.ID, app.ID, "production", "MODE"))
 
 	plan = planned("")
@@ -155,8 +195,19 @@ func TestProjectReleaseStart(t *testing.T) {
 
 	srv.SetReleaseStartProbes(t, func(string) routeprobe.Outcome { return routeprobe.Success })
 	var started api.StartProjectReleaseResponse
-	if code, problem := start(planned(""), &started); code != http.StatusCreated {
-		t.Fatalf("start = %d %s", code, problem)
+	// The release starts while a value write is in flight: the write must not
+	// report success, because no deployment reads default any more.
+	inFlight := httptest.NewRequest(http.MethodPut, "/v1/apps/first-api/env/MODE", nil)
+	inFlight.SetPathValue("slug", app.Slug)
+	answer := httptest.NewRecorder()
+	srv.DuringReleaseStart(answer, inFlight, acct, func(w http.ResponseWriter) {
+		if code, problem := start(planned(""), &started); code != http.StatusCreated {
+			t.Fatalf("start = %d %s", code, problem)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if answer.Code != http.StatusConflict {
+		t.Fatalf("a write overtaken by the start = %d %s", answer.Code, answer.Body.String())
 	}
 	release, err := store.ActiveProjectReleaseSet(ctx, acct.ID, project.ID, "production")
 	must(err)
@@ -175,6 +226,11 @@ func TestProjectReleaseStart(t *testing.T) {
 	}
 	if got := productionValue(); got != "after" {
 		t.Fatalf("a value saved without a scope: production MODE = %q", got)
+	}
+	// Batches, config history and rollback follow the same rule.
+	rec := e.Do(t, http.MethodGet, "/v1/apps/first-api/config/revisions", nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"scope":"production"`) {
+		t.Fatalf("config history without a scope = %d %s", rec.Code, rec.Body.String())
 	}
 	if got := blockers(planned("")); !slices.Equal(got, []string{"already_started"}) {
 		t.Fatalf("blockers after the start = %v", got)

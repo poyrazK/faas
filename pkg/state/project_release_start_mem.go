@@ -87,14 +87,14 @@ func (m *MemStore) ProjectReleaseStart(_ context.Context, accountID, projectID s
 	return m.projectReleaseStartLocked(accountID, projectID)
 }
 
-func (m *MemStore) CopyProjectReleaseStartValues(_ context.Context, accountID, projectID, hash string, replace bool) (ProjectReleaseStartCopy, error) {
+func (m *MemStore) CopyProjectReleaseStartValues(_ context.Context, accountID, projectID string, planned ProjectReleaseStart, replace bool) (ProjectReleaseStartCopy, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	plan, err := m.projectReleaseStartLocked(accountID, projectID)
 	if err != nil {
 		return ProjectReleaseStartCopy{}, err
 	}
-	if plan.Hash != hash || plan.ActiveReleaseID != "" || plan.valuesChanged() && !replace {
+	if !plan.copyable(planned, replace) {
 		return ProjectReleaseStartCopy{}, ErrConflict
 	}
 	var copied ProjectReleaseStartCopy
@@ -148,7 +148,18 @@ func (m *MemStore) PublishFirstProjectRelease(ctx context.Context, accountID, pr
 		return ProjectReleaseSet{}, ErrConflict
 	}
 	expectedActive := ""
-	return m.publishGuardedProjectReleaseSetLocked(ctx, accountID, projectID, "production", &expectedActive, nil, ttlSeconds, members)
+	release, err := m.publishGuardedProjectReleaseSetLocked(ctx, accountID, projectID, "production", &expectedActive, nil, ttlSeconds, members)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
+	for _, member := range release.Members {
+		for id, d := range m.deployments {
+			if d.AppID == member.AppID && normalizedDeploymentScope(d.Scope) == DefaultEnvScope && d.Status == DeployLive {
+				m.retireServingSiblingLocked(id, d, member.DeploymentID)
+			}
+		}
+	}
+	return release, nil
 }
 
 func (m *MemStore) DiscardProjectReleaseStartValues(_ context.Context, accountID, projectID string, copied ProjectReleaseStartCopy) error {

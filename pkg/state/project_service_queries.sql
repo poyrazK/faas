@@ -158,3 +158,6 @@ WHERE e.app_id = copied.app_id AND e.key = copied.key AND e.scope = 'production'
 DELETE FROM app_secrets s USING (SELECT unnest(sqlc.arg(app_ids)::uuid[]) AS app_id, unnest(sqlc.arg(keys)::text[]) AS key) copied
 WHERE s.app_id = copied.app_id AND s.key = copied.key AND s.scope = 'production'
   AND s.managed_postgres_binding_id IS NULL AND s.managed_object_storage_credential_id IS NULL;
+
+-- name: AppRevisionPinTTL :one
+SELECT coalesce((manifest->>'revision_pin_ttl_seconds')::int, 0)::int FROM apps WHERE id = sqlc.arg(app_id)::uuid;

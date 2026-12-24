@@ -34,6 +34,9 @@ func TestBlockers(t *testing.T) {
 		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
 		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},
 		{name: "no room for copies", start: ready(func(a *state.ProjectReleaseStartApp) { a.VariableCount, a.SecretCount = 3, 3 }), want: []string{"variable_limit", "secret_limit"}},
+		{name: "room after replacing", start: ready(func(a *state.ProjectReleaseStartApp) {
+			a.VariableCount, a.ProductionOnlyVariables, a.ChangedVariables = 3, 1, []string{"OLD"}
+		}), replace: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string
@@ -44,5 +47,36 @@ func TestBlockers(t *testing.T) {
 				t.Fatalf("blockers = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCheckable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		app  state.App
+		want bool
+	}{
+		"web app":       {state.App{}, true},
+		"internal":      {state.App{Visibility: api.AppVisibilityInternal}, false},
+		"worker":        {state.App{Manifest: state.AppManifest{ExecutionMode: api.ExecutionModeWorker}}, false},
+		"worker class":  {state.App{WorkloadClass: state.WorkloadClassWorker}, false},
+		"job":           {state.App{Manifest: state.AppManifest{ExecutionMode: api.ExecutionModeJob}}, false},
+		"always-on web": {state.App{Manifest: state.AppManifest{ExecutionMode: api.ExecutionModeService}}, true},
+	} {
+		if got := checkable(tc.app); got != tc.want {
+			t.Errorf("%s: checkable = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestPlanHashCoversWhatThePlanShows(t *testing.T) {
+	base := state.ProjectReleaseStart{Hash: "a", ProductionHash: "b"}
+	for name, other := range map[string]string{
+		"replace":           planHash(base, true),
+		"production values": planHash(state.ProjectReleaseStart{Hash: "a", ProductionHash: "c"}, false),
+		"default values":    planHash(state.ProjectReleaseStart{Hash: "c", ProductionHash: "b"}, false),
+	} {
+		if other == planHash(base, false) {
+			t.Errorf("a change of %s keeps the plan hash", name)
+		}
 	}
 }
