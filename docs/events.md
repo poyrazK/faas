@@ -1,9 +1,14 @@
 # Events and subscriptions
 
 Publish application events, subscribe workflows and consumers to them, and
-recover failed deliveries. Events are a preview; this page moved out of
-[event-driven workloads](event-driven.md) so that page can be published
-(#5709), and it is published when events reach beta.
+recover failed deliveries. Publishing, schemas, subscriptions and replays are
+in beta on Hobby, Pro and Scale.
+
+Some controls on this page are still a preview and are off until Gregale
+releases them to your account: [deferred
+acknowledgments](event-deferred-acknowledgments.md), delivery controls (pause,
+rate limits, circuit breakers, retry policies) and recovery jobs. Run
+`gregale feature list` to see what your account has.
 
 To consume records from a broker you run (Kafka, NATS JetStream, Redis
 Streams), use a broker trigger; its delivery guarantees, retries, ordering,
