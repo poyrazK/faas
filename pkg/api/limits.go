@@ -6535,6 +6535,14 @@ type Limits struct {
 	// rate, so many integrations cannot multiply one account's load on the
 	// gateway's shared state (ADR 20261027132936 amendment 2).
 	OutboundAIAccountRatePerSecondMax int
+	// OutboundAIAgentIntegrationsMax, OutboundAIAgentRequestsPerDayMax and
+	// OutboundAIAgentMaxInFlightMax are the agent allowance
+	// (ADR-20261223163000 slice 3): the only use of the AI gateway on a plan
+	// that does not include it. The account's own key pays for the calls. All
+	// are zero on a plan that includes the gateway.
+	OutboundAIAgentIntegrationsMax   int
+	OutboundAIAgentRequestsPerDayMax int64
+	OutboundAIAgentMaxInFlightMax    int
 	// OutboundAISemanticCacheAllowed lets an AI integration answer calls
 	// whose wording means the same as a cached one (ADR 20261112194947).
 	OutboundAISemanticCacheAllowed bool
@@ -8323,7 +8331,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranches:       1, // one 24 h branch without data (ADR-20261031193635 amendment 2026-12-22)
 		EnvironmentBranchMaxHours: 24,
 		OutboundRequestsPerDayMax: 100_000,
-		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0, AgentContextPackagesMax: 0, AgentContextStoredBytesMax: 0, AgentContextRunRetentionDays: 0, AgentContextsMax: 0, AgentContextSourcesMax: 0, AgentContextImageMaxMB: 0, AgentContextVersionsRetained: 0,
+		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIAgentIntegrationsMax: 1, OutboundAIAgentRequestsPerDayMax: 1_000, OutboundAIAgentMaxInFlightMax: 2, OutboundAIPromptsMax: 0, AgentContextPackagesMax: 0, AgentContextStoredBytesMax: 0, AgentContextRunRetentionDays: 0, AgentContextsMax: 0, AgentContextSourcesMax: 0, AgentContextImageMaxMB: 0, AgentContextVersionsRetained: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        10,
@@ -14032,10 +14040,15 @@ var (
 	// sessions on the node (an eighth of the node's), so one tenant cannot
 	// hold the node's streams and push its neighbours to Docker Hub.
 	// SandboxRegistryCacheIdleSec closes a connection left idle.
+	// HeaderMaxBytes bounds one request's headers and AcceptMaxBytes the
+	// media types it lists, which vmmd remembers with a tag: a session writes
+	// both, and Docker sends about 1 KiB.
 	SandboxRegistryCacheStreams           = 512
 	SandboxRegistryCacheStreamsPerSession = 16
 	SandboxRegistryCacheStreamsPerAccount = 64
 	SandboxRegistryCacheIdleSec           = 15
+	SandboxRegistryCacheHeaderMaxBytes    = 32 << 10
+	SandboxRegistryCacheAcceptMaxBytes    = 4 << 10
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures, volume backups, browser profiles and recordings) an account
 	// keeps free each month (§8). Bytes above it are billed at
@@ -14230,10 +14243,18 @@ const (
 	SandboxJobPullRequestRecordDays            = 7
 	SandboxJobPullRequestClaimSeconds          = 30
 	SandboxJobPullRequestInfrastructureRetries = 1
-	SandboxJobOutputFileMaxBytes               = 16 << 10
-	SandboxJobOutputFieldsMax                  = 64
-	SandboxJobOutputNumberMaxBytes             = 1024
-	SandboxJobOutputReadSec                    = 5
+	// Their GitHub Checks: how old an ended run may be to get its first one,
+	// the least time between two updates, and the attempts before githubd
+	// gives up while GitHub is down or when it refuses the Check.
+	SandboxJobCheckDiscoverHours   = 24
+	SandboxJobCheckClaimSeconds    = 60
+	SandboxJobCheckIntervalSeconds = 5
+	SandboxJobCheckAttemptsMax     = 100
+	SandboxJobCheckRefusalsMax     = 10
+	SandboxJobOutputFileMaxBytes   = 16 << 10
+	SandboxJobOutputFieldsMax      = 64
+	SandboxJobOutputNumberMaxBytes = 1024
+	SandboxJobOutputReadSec        = 5
 
 	// SandboxJobPatch limits bound two source archives, retained text, and
 	// the result returned to CLI and MCP clients.
@@ -15387,6 +15408,17 @@ func PlannedResidentGBPerCustomer(p Plan) (float64, bool) {
 		return 0, false
 	}
 	return concurrency * float64(BillableRAMMB(l.RAMMB)) / 1024, true
+}
+
+// OutboundAIAgentAllowanceOrigin is the only origin the agent allowance
+// covers.
+const OutboundAIAgentAllowanceOrigin = "https://api.anthropic.com"
+
+// OutboundAIAgentAllowanceForPlan returns the limits of a plan whose only use
+// of the AI gateway is the agent allowance. ok is false for every other plan.
+func OutboundAIAgentAllowanceForPlan(p Plan) (limits Limits, ok bool) {
+	limits, ok = LimitsFor(p)
+	return limits, ok && limits.OutboundAIAgentIntegrationsMax > 0
 }
 
 // OutboundRequestsPerDayMaxForPlan returns the maximum customer-selected

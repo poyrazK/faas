@@ -144,8 +144,8 @@ func parseTokenCount(value string) (int64, error) {
 
 // findOutboundIntegration loads one integration's current settings so a
 // partial `ai policy` change keeps the values it does not mention.
-func findOutboundIntegration(client *api.Client, integrationID string) (api.OutboundIntegrationOffer, error) {
-	offers, err := client.ListOutboundIntegrationOffers(context.Background())
+func findOutboundIntegration(ctx context.Context, client *api.Client, integrationID string) (api.OutboundIntegrationOffer, error) {
+	offers, err := client.ListOutboundIntegrationOffers(ctx)
 	if err != nil {
 		return api.OutboundIntegrationOffer{}, err
 	}
@@ -155,6 +155,21 @@ func findOutboundIntegration(client *api.Client, integrationID string) (api.Outb
 		}
 	}
 	return api.OutboundIntegrationOffer{}, fmt.Errorf("integration %s was not found on this account", integrationID)
+}
+
+// currentOutboundAIPolicy is the policy an integration has, so a change to
+// one setting keeps the others.
+func currentOutboundAIPolicy(current api.OutboundIntegrationOffer) api.PutOutboundAIPolicyRequest {
+	return api.PutOutboundAIPolicyRequest{AIProvider: current.AIProvider, DailyTokenLimit: current.AIDailyTokenLimit,
+		DailyCostLimitMillicents: current.AIDailyCostLimitMillicents, MonthlyCostLimitMillicents: current.AIMonthlyCostLimitMillicents,
+		RequestLogEnabled: current.AIRequestLogEnabled, UserDailyTokenLimit: current.AIUserDailyTokenLimit,
+		UserDailyCostLimitMillicents: current.AIUserDailyCostLimitMillicents, RequestLogContent: current.AIRequestLogContent,
+		CustomerDailyTokenLimit: current.AICustomerDailyTokenLimit, CustomerDailyCostLimitMillicents: current.AICustomerDailyCostLimitMillicents,
+		CustomerLimitsSet: true,
+		LogExport:         current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
+		TraceMaxCalls: current.AITraceMaxCalls, TraceMaxCostMillicents: current.AITraceMaxCostMillicents,
+		TraceMaxRepeatedToolCalls: current.AITraceMaxRepeatedToolCalls, OnlineEvaluation: current.AIOnlineEvaluation,
+		QualityAlerts: current.AIQualityAlerts, SemanticCache: current.AISemanticCache}
 }
 
 const aiPolicyUsage = "usage: gregale ai policy <integration-id> [--provider openai|anthropic|gemini|azure_openai|bedrock|vertex|off] " +
@@ -198,20 +213,11 @@ func cmdAIPolicy(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	current, err := findOutboundIntegration(client, fs.Arg(0))
+	current, err := findOutboundIntegration(context.Background(), client, fs.Arg(0))
 	if err != nil {
 		return printErr("Could not read integration", err)
 	}
-	req := api.PutOutboundAIPolicyRequest{AIProvider: current.AIProvider, DailyTokenLimit: current.AIDailyTokenLimit,
-		DailyCostLimitMillicents: current.AIDailyCostLimitMillicents, MonthlyCostLimitMillicents: current.AIMonthlyCostLimitMillicents,
-		RequestLogEnabled: current.AIRequestLogEnabled, UserDailyTokenLimit: current.AIUserDailyTokenLimit,
-		UserDailyCostLimitMillicents: current.AIUserDailyCostLimitMillicents, RequestLogContent: current.AIRequestLogContent,
-		CustomerDailyTokenLimit: current.AICustomerDailyTokenLimit, CustomerDailyCostLimitMillicents: current.AICustomerDailyCostLimitMillicents,
-		CustomerLimitsSet: true,
-		LogExport:         current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
-		TraceMaxCalls: current.AITraceMaxCalls, TraceMaxCostMillicents: current.AITraceMaxCostMillicents,
-		TraceMaxRepeatedToolCalls: current.AITraceMaxRepeatedToolCalls, OnlineEvaluation: current.AIOnlineEvaluation,
-		QualityAlerts: current.AIQualityAlerts, SemanticCache: current.AISemanticCache}
+	req := currentOutboundAIPolicy(current)
 	switch *provider {
 	case "":
 	case "off":

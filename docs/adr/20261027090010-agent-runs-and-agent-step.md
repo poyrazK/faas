@@ -286,6 +286,7 @@ New tables, all accessed through sqlc, with a CHECK on every state column:
   - outboundd holds each call's ADR-991 cost estimate in `agent_run_ai_reservations`, keyed by the admission lease, and settles actual cost into `agent_run_ai_spend`.
   - A call is refused with 403 `outbound_agent_run_budget_exhausted` when settled spend plus live reservations plus the call would pass the cap. It is a 403, not a 429, because the cap never resets.
   - A billable call the gateway cannot price is refused (`outbound_agent_run_unpriced`), because the cap could not bound it.
+  - A batch (ADR-1431) counts at its reservation as soon as the provider accepts it, and that is final (2026-12-24). Batches mostly end after the run, so their real cost, usually lower, comes too late to bound it. Before this, a batch's hold ended with the creation request and nothing settled it, so a run could create any number of batches under its cap. A batch with a request the gateway cannot price is refused like any other unpriced call.
   - A crashed gateway's reservation lapses after the request timeout plus 60 s.
 - **Not yet.** The per-account daily cap ($10 / $50 / $200), Bedrock and Vertex for Claude Code, and per-tenant provider credentials. A metal run of a real harness through the relay is still owed.
 
