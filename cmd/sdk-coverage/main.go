@@ -2263,6 +2263,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/projects/{slug}/environments/{environment}/releases":                                         "GetProjectEnvironmentReleases",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets":                                     "ListProjectReleaseSets",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/active":                              "GetActiveProjectReleaseSet",
+	"GET /v1/projects/{slug}/environments/{environment}/release-sets/start":                               "PlanProjectReleaseStart",
+	"POST /v1/projects/{slug}/environments/{environment}/release-sets/start":                              "StartProjectRelease",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/{release}":                           "GetProjectReleaseSet",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/activations":                         "ListProjectReleaseActivations",
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/activations/{activation}":            "GetProjectReleaseActivationDiff",

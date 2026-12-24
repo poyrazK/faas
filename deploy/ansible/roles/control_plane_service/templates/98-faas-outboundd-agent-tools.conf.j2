@@ -1,4 +1,9 @@
 [Service]
+# ADR-20261027090010 §7: outboundd answers agent runs' model calls and serves
+# the capability gateway's tools. It follows schedd's agent runs, so a host
+# that starts runs also serves them; empty keeps agent_runs_enabled in the
+# operator-owned outboundd.toml.
+Environment=FAAS_OUTBOUNDD_AGENT_RUNS={{ (faas_schedd_agent_runs | default(false) | bool) | ternary('1', '') }}
 # ADR-20261027090016 amendment 4: the capability gateway's gregale_browse,
 # for agent runs whose version allows it. Each call is a browser sandbox
 # task, so it follows production browser sessions (faas_sandbox_browser).

@@ -232,7 +232,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.IdentityVerifier = identityVerifier
 	handler.ExecutionIdentityVerifier = executionIdentityVerifier
 	handler.ExecutionAuthorizer = executionAuthorizer
-	if cfg.AgentRunsEnabled {
+	agentRunsOn := cfg.AgentRuns(os.Getenv)
+	log.Info("outbound agent runs", "enabled", agentRunsOn)
+	if agentRunsOn {
 		agentRuns, err := outbound.NewPostgresAgentRuns(pool)
 		if err != nil {
 			return err

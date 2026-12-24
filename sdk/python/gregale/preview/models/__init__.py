@@ -6015,6 +6015,7 @@ from .plan_managed_not_provisioned_reason import PlanManagedNotProvisionedReason
 from .plan_managed_provision import PlanManagedProvision
 from .plan_platform_tenant_reconciliation_request import PlanPlatformTenantReconciliationRequest
 from .plan_project_backup_schedule_change_request import PlanProjectBackupScheduleChangeRequest
+from .plan_project_release_start_environment import PlanProjectReleaseStartEnvironment
 from .plan_response import PlanResponse
 from .plan_response_scan_source import PlanResponseScanSource
 from .plan_source_host import PlanSourceHost
@@ -7051,6 +7052,9 @@ from .project_release_stabilization_status import ProjectReleaseStabilizationSta
 from .project_release_stage import ProjectReleaseStage
 from .project_release_stage_member import ProjectReleaseStageMember
 from .project_release_stage_status import ProjectReleaseStageStatus
+from .project_release_start_app import ProjectReleaseStartApp
+from .project_release_start_blocker import ProjectReleaseStartBlocker
+from .project_release_start_plan import ProjectReleaseStartPlan
 from .project_release_verification import ProjectReleaseVerification
 from .project_release_verification_actions_item import ProjectReleaseVerificationActionsItem
 from .project_release_verification_percent import ProjectReleaseVerificationPercent
@@ -8717,6 +8721,9 @@ from .start_managed_postgres_restore_drill_request import StartManagedPostgresRe
 from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
 from .start_project_backup_schedule_recovery_request import StartProjectBackupScheduleRecoveryRequest
 from .start_project_environment_backup_batch_request import StartProjectEnvironmentBackupBatchRequest
+from .start_project_release_environment import StartProjectReleaseEnvironment
+from .start_project_release_request import StartProjectReleaseRequest
+from .start_project_release_response import StartProjectReleaseResponse
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .startup_probe_failure import StartupProbeFailure
@@ -15241,6 +15248,7 @@ __all__ = (
     "PlanManagedProvision",
     "PlanPlatformTenantReconciliationRequest",
     "PlanProjectBackupScheduleChangeRequest",
+    "PlanProjectReleaseStartEnvironment",
     "PlanResponse",
     "PlanResponseScanSource",
     "PlanSourceHost",
@@ -16205,6 +16213,9 @@ __all__ = (
     "ProjectReleaseStage",
     "ProjectReleaseStageMember",
     "ProjectReleaseStageStatus",
+    "ProjectReleaseStartApp",
+    "ProjectReleaseStartBlocker",
+    "ProjectReleaseStartPlan",
     "ProjectReleaseVerification",
     "ProjectReleaseVerificationActionsItem",
     "ProjectReleaseVerificationPercent",
@@ -17809,6 +17820,9 @@ __all__ = (
     "StartPostgresAppRehearsalRequest",
     "StartProjectBackupScheduleRecoveryRequest",
     "StartProjectEnvironmentBackupBatchRequest",
+    "StartProjectReleaseEnvironment",
+    "StartProjectReleaseRequest",
+    "StartProjectReleaseResponse",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StartupProbeFailure",
