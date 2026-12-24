@@ -67,13 +67,13 @@ func (m *management) retrySandboxStack(ctx context.Context, a retrySandboxStackA
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
-func (m *management) stackAction(call func(context.Context, string, string) (api.SandboxStack, error)) func(context.Context, sandboxArgs) (any, error) {
+func (m *management) stackAction(call func(*api.Client, context.Context, string, string) (api.SandboxStack, error)) func(context.Context, sandboxArgs) (any, error) {
 	return func(ctx context.Context, a sandboxArgs) (any, error) {
 		token, err := m.sessionToken(ctx, a.SandboxID)
 		if err != nil {
 			return nil, err
 		}
-		out, err := call(ctx, a.SandboxID, token)
+		out, err := call(m.edgeClient(), ctx, a.SandboxID, token)
 		return out, m.sandboxDataError(a.SandboxID, err)
 	}
 }
