@@ -1,6 +1,6 @@
 # ADR-20261224190000 · A run can be rewound to any of its model calls
 
-- **Status:** proposed; the approach is checked on metal, nothing is built
+- **Status:** proposed; build order step 1 built and checked on metal, off
 - **Date:** 2026-12-24
 - **Extends:** ADR-20261223080000 (a run can continue a finished one),
   ADR-20261222121500 (timeline)
@@ -70,27 +70,33 @@ has exited.
 ## Checked on metal
 
 `TestMetalAgentRunRewind` (2026-12-24, production's Firecracker 1.17.0 and guest
-kernel 6.18.69, on nested virtualization) has each pinned harness write one file
-per step against a stand-in model server. The server stops the harness at every
-call, copies its files and session, and lets it go on. New VMs then resume from
-calls 2 and 3 with a new prompt.
+kernel 6.18.69, on nested virtualization, a shared and loaded host) has each
+pinned harness write eight files, one per model call, through guest-init's relay
+to a stand-in model server on the host. New VMs then go back to each of seven
+steps with a new prompt.
 
-- **Codex, OpenCode and Claude Code all pass.** Each resumed with exactly the files
-  and tool results of that call, plus the new prompt, and nothing from later
-  steps. OpenCode's live database was usable from every copy tried.
-- **Small workspace:** 1 to 3 ms to stop the harness and 1 to 4 ms to copy.
-- **20,000 files, 10 changed per step:** 81 ms median and 106 ms worst to find and
-  copy the changes, against 1,962 ms for a full copy. That is Python's walk, and
-  why a full copy never happens while the harness is frozen.
+- **All 21 rewinds pass** for Codex, OpenCode and Claude Code: exactly the files and
+  tool results of that step, plus the new prompt, and nothing from later steps.
+- **20,000 files, 10 changed per step:** a model call takes about 70 to 90 ms longer
+  (median of two runs), 127 ms at worst. The first call after the files were
+  written took 0.7 to 1.0 s longer.
+- **Claude Code writes its session only after it has sent the next call.**
+  Without a wait, four of its seven steps held a step's files but not its result.
+  `session_result_key` in `presets.json` names the JSON key of a finished tool
+  call; guest-init holds the call until the session has every ID the call has, for
+  up to `AgentRunCheckpointSessionMaxMillis` (1 s). Past that the call gets no
+  checkpoint, and its changes are in the next one.
 
-Not covered: the relay trigger (the stand-in server did its job), the cgroup
-freezer (it used SIGSTOP), changes-only archives and their restore, upload,
-parallel model calls, and a real model.
+Not covered: vmmd, schedd and agentd passing checkpoints on, storage, parallel
+model calls, and a real model.
 
 ## Consequences
 
 - Each step waits for a scan of the workspace and a copy of what changed: about
   0.1 s with 20,000 files.
+- A step that writes very many files, such as a large dependency install, can
+  pass the 2 s freeze limit. The run then goes on without further checkpoints;
+  steps before it can still be rewound to.
 - The copies take disk space inside the VM until they are stored.
 - Files a background process is writing at the moment of the call are copied as
   they are then, and the process itself is not restored. Codex's `exec` tool
@@ -106,8 +112,8 @@ parallel model calls, and a real model.
 
 ## Build order
 
-1. guest-init: relay that reads requests, freezer cgroup, change scan, archive
-   format, restore. Metal test through the real request path.
+1. **Built, off.** guest-init: relay that reads requests, freezer cgroup, change
+   scan, archive format, restore. Metal test through the real request path.
 2. Frames through vmmd, schedd and agentd; storage, limits, pruning.
 3. `from_step` in the API, `step` in the timeline, CLI and docs.
 

@@ -12,7 +12,7 @@ import (
 
 // sessionResults follows which finished tool calls a harness has written to
 // its session files, for one that appends them only after it has sent the
-// next model call (Claude Code, about 100 ms later). Without the wait a
+// next model call, as Claude Code does. Without the wait a
 // checkpoint would hold a step's files and not its result
 // (ADR-20261224190000).
 type sessionResults struct {
