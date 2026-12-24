@@ -11,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type fakeSandboxAbuseStore struct {
@@ -31,9 +32,10 @@ func (f *fakeSandboxAbuseStore) StopSandboxForAbuse(_ context.Context, sandboxID
 // and window, and schedd reports the hold the stop placed. A signal the store
 // already acted on does nothing.
 func TestSandboxEgressAbuseHoldsAccount(t *testing.T) {
-	store := &eventStore{MemStore: state.NewMemStore()}
-	acct, _, _ := sched.SeedApp(t, store.MemStore, api.PlanPro, 512, 5)
-	e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
+	mem := state.NewMemStore()
+	store := &eventStore{Store: mem}
+	acct, _, _ := sched.SeedApp(t, mem, api.PlanPro, 512, 5)
+	e := sched.XNewEngine(t, statetest.NewStore(store), &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
 	const sandboxID = "0b0f8a4e-6f0c-4c55-9f0e-8f0a2f6a7c11"
 	sandboxes := &fakeSandboxAbuseStore{}
 	signal := func(reason sched.EgressAbuseReason, stop agentstore.SandboxAbuseStop, fail error, want ...string) {
@@ -66,7 +68,7 @@ func TestSandboxEgressAbuseHoldsAccount(t *testing.T) {
 
 // eventStore records the kinds of the events schedd appends.
 type eventStore struct {
-	*state.MemStore
+	Store state.Store
 	kinds []string
 }
 
