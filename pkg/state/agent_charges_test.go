@@ -78,6 +78,7 @@ func TestPgAgentRunCharges(t *testing.T) {
 	}{
 		finish(admit(), "succeeded", "", day(2)):                         {500, "succeeded"},
 		finish(admit(), "failed", "output_limit", day(11)):               {0, "not_succeeded"}, // uses no included run
+		finish(admit(), "failed", "", day(11)):                           {0, "not_succeeded"}, // the harness exited with an error
 		finish(admit(), "succeeded", "", day(12)):                        {0, "included"},
 		finish(admit(), "failed", "delivery_failed", day(13)):            {0, "included"}, // it did its work
 		finish(admit(), "failed", "delivery_outcome_unknown", day(14)):   {500, "succeeded"},

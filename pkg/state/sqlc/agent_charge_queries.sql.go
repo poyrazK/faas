@@ -215,7 +215,7 @@ SELECT r.id AS run_id, r.account_id, r.tenant_id::uuid AS tenant_id, r.agent_id,
        COALESCE(r.outcome_code, '')::text AS outcome_code, (r.exit_code IS NOT NULL)::boolean AS reported,
        (CASE WHEN o.model_key = 'customer' THEN 0 ELSE COALESCE(s.spent_millicents, 0) END)::bigint AS ai_cost_millicents,
        COALESCE(u.billable_mb_ms, 0)::bigint AS compute_mb_ms, r.finished_at::timestamptz AS finished_at,
-       (r.state = 'succeeded' OR (r.state = 'failed' AND r.outcome_code IN ('delivery_failed', 'delivery_outcome_unknown')))::boolean AS completed
+       (r.state = 'succeeded' OR (r.state = 'failed' AND COALESCE(r.outcome_code, '') IN ('delivery_failed', 'delivery_outcome_unknown')))::boolean AS completed
 FROM agent_run_charge_queue q
 JOIN agent_runs r ON r.id = q.run_id
 JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
