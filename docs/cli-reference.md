@@ -2702,6 +2702,288 @@ gregale release follow --preview --logs
 gregale release follow --preview --repo owner/repo --commit SHA --no-wait
 ```
 
+### release approval
+
+Make production releases wait in their canary for approval
+
+Examples:
+
+```sh
+gregale release approval require --app my-api --approvals 2 --notify releases
+gregale release approval require --app my-api --approvals 1 --approvers developer --timeout 4h --notify releases
+gregale release approval pending --app my-api
+gregale release approval status v42 --app my-api
+gregale release reject v42 --app my-api --reason "checkout latency is up"
+```
+
+#### release approval disable
+
+Stop requiring approvals for an app
+
+`gregale release approval disable [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+
+#### release approval require
+
+Require approvals for an app&#39;s production releases
+
+`gregale release approval require [--app <slug>] --approvals <N> [--after-stage <N>] [--timeout <DURATION>] [--approvers <ROLE>] [--allow-self-approval] --notify <CHANNEL,...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--approvals <N>` | approvals each production release needs (1-5) | required |
+| `--after-stage <N>` | canary stage the release waits in (default 1) |  |
+| `--timeout <DURATION>` | abort a release that waits longer (default 24h) |  |
+| `--approvers <ROLE>` | who may approve (default admin: owners and admins) | one of `admin` · `developer` |
+| `--allow-self-approval` | count the deployer&#39;s own approval |  |
+| `--notify <CHANNEL,...>` | Slack or email channels told when a release waits, is decided or times out | required |
+
+#### release approval policy
+
+Show an app&#39;s approval policy
+
+`gregale release approval policy [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+
+#### release approval pending
+
+List an app&#39;s releases waiting for approval
+
+`gregale release approval pending [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+
+#### release approval status
+
+Show a release&#39;s approvals
+
+`gregale release approval status [--app <slug>] <deployment>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug, to resolve a vN revision |  |
+
+### release approve
+
+Approve a release (in the dashboard; prints its approval page)
+
+`gregale release approve [--app <slug>] [--comment <TEXT>] <deployment>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug, to resolve a vN revision |  |
+| `--comment <TEXT>` | note recorded with the approval |  |
+
+A person signed in to the dashboard approves a release; the CLI&#39;s login token, an API key or CI cannot. The command fails with the release&#39;s approval page to open. `gregale release reject` works from the CLI.
+
+### release reject
+
+Reject a release and abort its rollout
+
+`gregale release reject [--app <slug>] --reason <TEXT> <deployment>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug, to resolve a vN revision |  |
+| `--reason <TEXT>` | why the release is rejected | required |
+
+### release freeze
+
+Pause production releases for a window, weekly, or after rollbacks
+
+Examples:
+
+```sh
+gregale release freeze create --app my-api --for 2h --reason "incident 4711"
+gregale release freeze create --all-apps --weekly fri --at 16:00 --for 64h --tz Europe/Istanbul --reason "no weekend releases"
+gregale release freeze create --app my-api --after-rollback 1h --reason "settle after automatic rollbacks"
+gregale release freeze create --org acme --for 72h --reason "holiday freeze"
+gregale release freeze status --app my-api
+```
+
+#### release freeze create
+
+Create a freeze
+
+`gregale release freeze create [--app <slug>] [--all-apps] [--org <org>] --reason <TEXT> [--for <DURATION>] [--since <TIME>] [--until <TIME>] [--weekly <DAYS>] [--at <HH:MM>] [--tz <ZONE>] [--after-rollback <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--all-apps` | freeze every personal app of your account |  |
+| `--org <org>` | freeze every app of this company organization |  |
+| `--reason <TEXT>` | why releases are frozen (required, at most 200 characters) | required |
+| `--for <DURATION>` | window length from --from (default now), or weekly length |  |
+| `--since <TIME>` | window start (RFC 3339) (also --from) |  |
+| `--until <TIME>` | window end (RFC 3339); omit --for and --until to freeze until lifted |  |
+| `--weekly <DAYS>` | weekly days, comma-separated |  |
+| `--at <HH:MM>` | weekly start time |  |
+| `--tz <ZONE>` | weekly time zone (IANA; default UTC) |  |
+| `--after-rollback <DURATION>` | freeze an app for this long after Gregale rolls it back automatically |  |
+
+#### release freeze list
+
+List freezes that have not ended
+
+`gregale release freeze list [--app <slug>] [--org <org>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | only freezes covering this app |  |
+| `--org <org>` | a company organization&#39;s freezes |  |
+
+#### release freeze lift
+
+Lift a freeze
+
+`gregale release freeze lift [--app <slug>] [--org <org>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | lift a freeze on this app |  |
+| `--org <org>` | lift a company organization&#39;s freeze |  |
+
+#### release freeze status
+
+Show whether production releases of an app are frozen now
+
+`gregale release freeze status [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+
+### release gate
+
+Stop rollouts on SLO, error, metric, check or AI regressions
+
+Examples:
+
+```sh
+gregale release gate create --app my-api --name checkout-slo --slo checkout --max-burn-rate 10
+gregale release gate create --app my-api --name no-new-errors --new-errors --min-events 3
+gregale release gate create --app my-api --name orders --metric orders_per_minute --below 5
+gregale release gate create --app my-api --name orders-drop --metric orders_per_minute --max-drop 30
+gregale release gate create --app my-api --name checkout-probe --check checkout
+gregale release gate create --app my-api --name ai-cost --ai cost_per_call --max-increase 30
+gregale release gate list --app my-api
+```
+
+#### release gate list
+
+List an app&#39;s release gates
+
+`gregale release gate list [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+
+#### release gate create
+
+Add a release gate
+
+`gregale release gate create [--app <slug>] --name <NAME> [--slo <NAME>] [--max-burn-rate <N>] [--new-errors] [--max-new-groups <N>] [--min-events <N>] [--metric <NAME>] [--metric-label <KEY=VALUE>]... [--below <VALUE>] [--above <VALUE>] [--max-rise <PCT>] [--max-drop <PCT>] [--check <NAME>] [--max-failure-percent <PCT>] [--ai <METRIC>] [--max-increase <PCT>] [--min-samples <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--name <NAME>` | gate name | required |
+| `--slo <NAME>` | fail when this SLO burns too fast |  |
+| `--max-burn-rate <N>` | SLO burn rate that fails the gate (default 10) |  |
+| `--new-errors` | fail when the release introduces new error groups |  |
+| `--max-new-groups <N>` | new error groups allowed (default 0) |  |
+| `--min-events <N>` | events before a new error group counts (default 3) |  |
+| `--metric <NAME>` | fail when this custom metric crosses a bound or moves too far |  |
+| `--metric-label <KEY=VALUE>` | with --metric: judge the series with this label (repeatable) |  |
+| `--below <VALUE>` | fail when the metric averages below this |  |
+| `--above <VALUE>` | fail when the metric averages above this |  |
+| `--max-rise <PCT>` | fail when the metric rises more than this percent from before the rollout |  |
+| `--max-drop <PCT>` | fail when the metric drops more than this percent from before the rollout |  |
+| `--check <NAME>` | probe the canary and its stable revision with this synthetic check |  |
+| `--max-failure-percent <PCT>` | failed probes allowed, in percent (default 10) |  |
+| `--ai <METRIC>` | fail when this AI gateway metric gets worse than the previous release&#39;s: error_rate, flagged_rate, cost_per_call or ttfb_ms |  |
+| `--max-increase <PCT>` | percent over the previous release that fails an --ai gate (default 50) |  |
+| `--min-samples <N>` | requests, probes, metric values or AI calls before the gate is judged (default 20; 6 probes for --check) |  |
+
+#### release gate delete
+
+Remove a release gate
+
+`gregale release gate delete [--app <slug>] [--yes] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--yes` | accepted for consistency; rm does not prompt |  |
+
+### release schedule
+
+Build production releases now and start them at a set time
+
+Examples:
+
+```sh
+gregale deploy --at 02:00 --release-notify releases
+gregale release schedule list
+gregale release schedule set v42 --app my-api --at "2026-10-22 09:00" --rollout safe
+gregale release schedule set v42 --app my-api --at now
+gregale release schedule cancel v42 --app my-api
+```
+
+#### release schedule list
+
+List scheduled releases, pending ones first
+
+`gregale release schedule list [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | only this app&#39;s schedules |  |
+
+#### release schedule get
+
+Show a release&#39;s schedule
+
+`gregale release schedule get [--app <slug>] <deployment>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug, to resolve a vN revision |  |
+
+#### release schedule set
+
+Schedule, or move, the start of a release waiting without traffic
+
+`gregale release schedule set [--app <slug>] --at <WHEN> [--rollout <MODE>] [--notify <CHANNEL,...>] [--override-freeze <REASON>] <deployment>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug, to resolve a vN revision |  |
+| `--at <WHEN>` | when the rollout starts: now, +2h, 02:00, &#34;2026-10-22 02:00&#34; (local) or RFC 3339 | required |
+| `--rollout <MODE>` | how the release reaches traffic (default: the app release policy) | one of `safe` · `fast` · `immediate` |
+| `--notify <CHANNEL,...>` | Slack or email channels told when the release starts or cannot start |  |
+| `--override-freeze <REASON>` | release into deploy freezes active at that time; the reason is audited |  |
+
+#### release schedule cancel
+
+Cancel a pending schedule; the release stays built without traffic
+
+`gregale release schedule cancel [--app <slug>] <deployment>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug, to resolve a vN revision |  |
+
 
 ## preview
 
@@ -5419,7 +5701,7 @@ A changed file blocks the batch. Check per-file results if rollback is partial.
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5433,6 +5715,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--label <K=V>` | label K=V (repeatable) |  |
 | `--network <MODE>` | egress: none, registries (default) or web | one of `none` · `registries` · `web` |
 | `--egress-proxy <NAME>` | a web session leaves through this egress proxy (see sandbox browser proxies) |  |
+| `--static-egress <KIND>` | leave from a published IPv4 address you can allowlist (see sandbox egress address list); uses web unless --network says registries | one of `shared` |
 | `--browser` | boot the sandbox browser in the session |  |
 | `--record` | record the browser session |  |
 | `--max-actions <N>` | the most browser actions the session runs (default: the plan&#39;s) |  |
@@ -5473,6 +5756,7 @@ gregale sandbox session create --network web --browser --locale de-DE --timezone
 gregale sandbox session create --network web --browser --device iphone-15
 gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile
 gregale sandbox session create --network web --egress-proxy office
+gregale sandbox session create --network web --static-egress shared
 gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m
 ```
 
@@ -5835,7 +6119,7 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--watch] <id> [local-directory]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5845,6 +6129,7 @@ Keep a local directory and a session&#39;s workspace directory in step
 | `--allow-deletes` | delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops |  |
 | `--dry-run` | print what would change without changing anything |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
+| `--merge` | merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict) |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
 
 Examples:
@@ -5854,7 +6139,28 @@ gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /worksp
 gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+
+#### sandbox session undo
+
+List or bring back local files a workspace sync replaced or deleted
+
+`gregale sandbox session undo [--from <ID>] [--path <PATH>] [--force] [local-directory]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ID>` | restore the files this sync replaced or deleted: an ID from the list, or latest |  |
+| `--path <PATH>` | restore this file or directory only |  |
+| `--force` | restore files that changed since that sync too; what they replace is kept as well |  |
+
+Examples:
+
+```sh
+gregale sandbox session undo .
+gregale sandbox session undo . --from latest --path src/main.go
+```
+
+A sync keeps the local files it replaces or deletes for 7 days on this computer, up to 2 GiB in all (the oldest go first). Without --from this lists them. A restore checks that each file is still as the sync left it and changes nothing when one is not. The next sync sends the restored files to the sandbox. Files a sync replaced or deleted in the sandbox are not kept, and neither are those the SDKs&#39; sync replaces.
 
 #### sandbox session port-forward
 
@@ -6816,7 +7122,7 @@ End an active run
 
 ### sandbox egress
 
-Read or change the account&#39;s default egress policy for web sessions
+policy · address
 
 #### sandbox egress policy
 
@@ -6856,6 +7162,27 @@ Remove the account&#39;s egress policy, so each session&#39;s own rules decide
 
 `gregale sandbox egress policy clear`
 
+#### sandbox egress address
+
+List the fixed addresses static egress sandbox sessions leave from
+
+`gregale sandbox egress address <list>`
+
+##### sandbox egress address list
+
+List the addresses to put in an allowlist
+
+`gregale sandbox egress address list`
+
+Examples:
+
+```sh
+gregale sandbox egress address list
+gregale sandbox egress address list --json
+```
+
+A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them. The list covers IPv4 only: a session may reach a host that has an IPv6 address over IPv6, so connect to it over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+
 ### sandbox sdk
 
 List or download the sandbox SDK packages (E2B clients, adapters)
@@ -6885,6 +7212,39 @@ gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl
 ```
 
 No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command.
+
+### sandbox dev
+
+Work on a local directory while it runs in a sandbox
+
+`gregale sandbox dev [--session <ID>] [--preset <PRESET>] [--template <TEMPLATE>] [--ram-mb <N>] [--network <MODE>] [--docker] [--lifetime <DURATION>] [--to <WORKSPACE_DIRECTORY>] [--port <N>] [--on-conflict <POLICY>] [--git] [--keep] [local-directory]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--session <ID>` | use this session instead of starting one; it is left running |  |
+| `--preset <PRESET>` | the new session&#39;s preset (default ubuntu) |  |
+| `--template <TEMPLATE>` | start the new session from this sandbox template&#39;s newest build |  |
+| `--ram-mb <N>` | the new session&#39;s memory in MB, within the plan |  |
+| `--network <MODE>` | the new session&#39;s egress: none, registries (default) or web | one of `none` · `registries` · `web` |
+| `--docker` | start a Docker Engine in the new session |  |
+| `--lifetime <DURATION>` | end the new session after this long (default: the plan&#39;s longest) |  |
+| `--to <WORKSPACE_DIRECTORY>` | directory inside the sandbox workspace to sync with (default /workspace) |  |
+| `--port <N>` | forward this local port to the same port in the sandbox (repeatable) |  |
+| `--on-conflict <POLICY>` | what a path changed on both sides does: fail (default), local, remote or keep-both | one of `fail` · `local` · `remote` · `keep-both` |
+| `--git` | let the sandbox fetch a repository&#39;s commit from origin and send only local changes (default true; --git=false sends the whole tree) |  |
+| `--keep` | leave the session this command starts running |  |
+
+Examples:
+
+```sh
+gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'
+gregale sandbox dev . -- npm test
+gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10
+```
+
+Starts a session, syncs the directory both ways while either side changes, and runs the program after -- with its output live. When the program exits, or on Ctrl-C, it syncs once more and closes the session it started. If that last sync fails or meets a conflict the session is left running and the command says how to go on.
+
+Ignored files (node_modules/, .venv/, .gitignore and .gregaleignore patterns) are not synced, so install dependencies in the sandbox: they are gone when the session closes, unless you pass --keep.
 
 ### sandbox list
 
