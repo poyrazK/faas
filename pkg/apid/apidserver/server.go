@@ -82,6 +82,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/logerasure"
 	"github.com/onebox-faas/faas/pkg/apid/logsearch"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/apid/mcpadmission"
 	"github.com/onebox-faas/faas/pkg/apid/mcpcatalog"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
@@ -379,6 +380,9 @@ type server struct {
 	// FAAS_OUTBOUND_AGENT_CONNECTIONS is off (agentAPI.ConnectionsEnabled) it
 	// only lists, reads and revokes.
 	tenantConnections *tenantconnections.Handler
+	// market serves the service marketplace (ADR-20261224104108); nil
+	// without a database.
+	market *market.Handler
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
@@ -4580,6 +4584,23 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-missions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).GetMission)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).MissionEvents)))))
 	// ADR-20261218143724 §3.1: agents in other accounts.
+	// ADR-20261224104108: the service marketplace, internal.
+	mux.HandleFunc("PUT /v1/market/publisher", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).SetPublisher)))))
+	mux.HandleFunc("GET /v1/market/publisher", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).GetPublisher)))))
+	mux.HandleFunc("GET /v1/market/listings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).ListListings)))))
+	mux.HandleFunc("PUT /v1/market/listings/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Publish)))))
+	mux.HandleFunc("DELETE /v1/market/listings/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Unpublish)))))
+	mux.HandleFunc("GET /v1/market/earnings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).Earnings)))))
+	mux.HandleFunc("POST /v1/market/calls/{id}/refund", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).Refund)))))
+	mux.HandleFunc("GET /v1/market/listings/{name}/calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).ListingCalls)))))
+	mux.HandleFunc("GET /v1/market/services", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).SearchServices)))))
+	mux.HandleFunc("GET /v1/market/services/{publisher}/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).GetService)))))
+	mux.HandleFunc("GET /v1/market/balance", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).GetBalance)))))
+	mux.HandleFunc("POST /v1/orgs/{slug}/market-subscriptions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketOrgRoute((*market.Handler).Subscribe)))))
+	mux.HandleFunc("GET /v1/orgs/{slug}/market-subscriptions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketOrgRoute((*market.Handler).ListSubscriptions)))))
+	mux.HandleFunc("GET /v1/orgs/{slug}/market-subscriptions/{id}/calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketOrgRoute((*market.Handler).SubscriptionCalls)))))
+	mux.HandleFunc("PATCH /v1/orgs/{slug}/market-subscriptions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketOrgRoute((*market.Handler).UpdateSubscription)))))
+	mux.HandleFunc("DELETE /v1/orgs/{slug}/market-subscriptions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketOrgRoute((*market.Handler).Unsubscribe)))))
 	mux.HandleFunc("POST /v1/agent-listings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentListingRoute((*agents.Handler).CreateListing)))))
 	mux.HandleFunc("GET /v1/agent-listings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentListingRoute((*agents.Handler).ListListings)))))
 	mux.HandleFunc("POST /v1/agent-listings/{id}/revoke", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentListingRoute((*agents.Handler).RevokeListing)))))
@@ -6346,6 +6367,11 @@ func (s *server) handler() http.Handler {
 	// subscription, or ends it.
 	mux.Handle("POST /v1/admin/ops/accounts/{id}/complimentary",
 		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postObsAccountComplimentary))))
+	// ADR-20261224104108: an operator grants marketplace test money.
+	mux.Handle("POST /v1/admin/ops/accounts/{id}/market-credit",
+		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postObsMarketCredit))))
+	mux.Handle("POST /v1/admin/ops/market/{publisher}/{name}/{action}",
+		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postObsMarketListing))))
 	mux.Handle("POST /v1/admin/ops/nodes/{name}/drain",
 		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postObsNodeDrain))))
 	mux.Handle("POST /v1/admin/ops/nodes/{name}/force-drain",

@@ -30,6 +30,6 @@ export type SetReleaseApprovalPolicyRequest = {
   /**
    * Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page.
    */
-  notify_channels: Array<string>;
+  notify_channels?: Array<string>;
 };
 

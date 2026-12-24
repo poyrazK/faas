@@ -53,7 +53,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}
-		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys)
+		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys).WithMarketReleased(s.marketReleased)
 		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)

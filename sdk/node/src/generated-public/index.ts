@@ -105,8 +105,6 @@ export type { APIConsumerMemberWebhookPayload } from './models/APIConsumerMember
 export type { APIConsumerResponse } from './models/APIConsumerResponse.js';
 export type { APIKeyExportResponse } from './models/APIKeyExportResponse.js';
 export type { APIKeyResponse } from './models/APIKeyResponse.js';
-export type { APISandboxApprovalCheck } from './models/APISandboxApprovalCheck.js';
-export type { APISandboxApprovalChecksResponse } from './models/APISandboxApprovalChecksResponse.js';
 export type { APISandboxComparisonBaseline } from './models/APISandboxComparisonBaseline.js';
 export type { APISandboxComparisonReport } from './models/APISandboxComparisonReport.js';
 export type { APISandboxComparisonRequest } from './models/APISandboxComparisonRequest.js';
@@ -129,7 +127,6 @@ export type { APISandboxReceiverInviteRequest } from './models/APISandboxReceive
 export type { APISandboxReceiverOutcome } from './models/APISandboxReceiverOutcome.js';
 export type { APISandboxReceiverProof } from './models/APISandboxReceiverProof.js';
 export type { APISandboxReceiverURL } from './models/APISandboxReceiverURL.js';
-export type { APISandboxReleaseGate } from './models/APISandboxReleaseGate.js';
 export type { APISandboxResponse } from './models/APISandboxResponse.js';
 export type { APISandboxRunReport } from './models/APISandboxRunReport.js';
 export type { APISandboxRunRequest } from './models/APISandboxRunRequest.js';
@@ -146,12 +143,7 @@ export type { APISandboxScenarioSaveRequest } from './models/APISandboxScenarioS
 export type { APISandboxStripeWebhook } from './models/APISandboxStripeWebhook.js';
 export type { APISandboxSuite } from './models/APISandboxSuite.js';
 export type { APISandboxSuiteResponse } from './models/APISandboxSuiteResponse.js';
-export type { APISandboxSuiteRunReport } from './models/APISandboxSuiteRunReport.js';
-export type { APISandboxSuiteRunRequest } from './models/APISandboxSuiteRunRequest.js';
-export type { APISandboxSuiteRunsResponse } from './models/APISandboxSuiteRunsResponse.js';
-export type { APISandboxSuiteRunSummary } from './models/APISandboxSuiteRunSummary.js';
 export type { APISandboxSuiteSaveRequest } from './models/APISandboxSuiteSaveRequest.js';
-export type { APISandboxSuiteScenarioResult } from './models/APISandboxSuiteScenarioResult.js';
 export type { APISandboxVerification } from './models/APISandboxVerification.js';
 export type { AppAgentBinding } from './models/AppAgentBinding.js';
 export type { AppBindingInventory } from './models/AppBindingInventory.js';
@@ -426,8 +418,6 @@ export type { CreateOutboundCredentialKeyRequest } from './models/CreateOutbound
 export type { CreateOutboundIntegrationRequest } from './models/CreateOutboundIntegrationRequest.js';
 export type { CreatePlatformTenantRequest } from './models/CreatePlatformTenantRequest.js';
 export type { CreatePreviewRequest } from './models/CreatePreviewRequest.js';
-export type { CreateReleaseFreezeRequest } from './models/CreateReleaseFreezeRequest.js';
-export type { CreateReleaseGateRequest } from './models/CreateReleaseGateRequest.js';
 export type { CreateReleaseRecoveryRequest } from './models/CreateReleaseRecoveryRequest.js';
 export type { CreateReleaseRecoveryValidationCohortRequest } from './models/CreateReleaseRecoveryValidationCohortRequest.js';
 export type { CreateReleaseRecoveryValidationRequest } from './models/CreateReleaseRecoveryValidationRequest.js';
@@ -531,7 +521,6 @@ export type { DebugRunningObservation } from './models/DebugRunningObservation.j
 export type { DebugRunningRequestAttribution } from './models/DebugRunningRequestAttribution.js';
 export type { DebugRunningResponse } from './models/DebugRunningResponse.js';
 export type { DebugSuspectedDependency } from './models/DebugSuspectedDependency.js';
-export type { DecideReleaseApprovalRequest } from './models/DecideReleaseApprovalRequest.js';
 export type { DeclaredRoute } from './models/DeclaredRoute.js';
 export type { DelayedTaskAfterRequest } from './models/DelayedTaskAfterRequest.js';
 export type { DelayedTaskAtRequest } from './models/DelayedTaskAtRequest.js';
@@ -1093,9 +1082,6 @@ export type { ListJobTaskAttemptsResponse } from './models/ListJobTaskAttemptsRe
 export type { ListJobTasksResponse } from './models/ListJobTasksResponse.js';
 export type { ListOrgActivityResponse } from './models/ListOrgActivityResponse.js';
 export type { ListOrgAPIKeysResponse } from './models/ListOrgAPIKeysResponse.js';
-export type { ListReleaseApprovalsResponse } from './models/ListReleaseApprovalsResponse.js';
-export type { ListReleaseFreezesResponse } from './models/ListReleaseFreezesResponse.js';
-export type { ListReleaseGatesResponse } from './models/ListReleaseGatesResponse.js';
 export type { ListScheduleOccurrencesResponse } from './models/ListScheduleOccurrencesResponse.js';
 export type { ListSecretsForAccountResponse } from './models/ListSecretsForAccountResponse.js';
 export type { ListStoredWorkflowLiveBaselinesResponse } from './models/ListStoredWorkflowLiveBaselinesResponse.js';
@@ -2004,7 +1990,6 @@ export type { RegressionIncidentRepair } from './models/RegressionIncidentRepair
 export type { RegressionRepairRegistration } from './models/RegressionRepairRegistration.js';
 export type { RegressionRollbackVerificationRequest } from './models/RegressionRollbackVerificationRequest.js';
 export type { ReleaseApprovalDecision } from './models/ReleaseApprovalDecision.js';
-export type { ReleaseApprovalPolicy } from './models/ReleaseApprovalPolicy.js';
 export type { ReleaseApprovalStatus } from './models/ReleaseApprovalStatus.js';
 export type { ReleaseAutomation } from './models/ReleaseAutomation.js';
 export type { ReleaseComparisonEvidence } from './models/ReleaseComparisonEvidence.js';
@@ -2105,12 +2090,10 @@ export type { ReleaseEventRoutingRetryHandlerFinishedItem } from './models/Relea
 export type { ReleaseEventRoutingRetryHandlerFinishedWebhookPayload } from './models/ReleaseEventRoutingRetryHandlerFinishedWebhookPayload.js';
 export type { ReleaseEvidence } from './models/ReleaseEvidence.js';
 export type { ReleaseFreeze } from './models/ReleaseFreeze.js';
-export type { ReleaseFreezeStatus } from './models/ReleaseFreezeStatus.js';
 export type { ReleaseFreezeWeekly } from './models/ReleaseFreezeWeekly.js';
 export type { ReleaseFunnelDropOffAccountsRequest } from './models/ReleaseFunnelDropOffAccountsRequest.js';
 export type { ReleaseFunnelDropOffComparison } from './models/ReleaseFunnelDropOffComparison.js';
 export type { ReleaseFunnelDropOffRequest } from './models/ReleaseFunnelDropOffRequest.js';
-export type { ReleaseGate } from './models/ReleaseGate.js';
 export type { ReleaseGateResult } from './models/ReleaseGateResult.js';
 export type { ReleaseGitHubProductionCheck } from './models/ReleaseGitHubProductionCheck.js';
 export type { ReleaseGitHubProductionSmoke } from './models/ReleaseGitHubProductionSmoke.js';
@@ -2296,9 +2279,7 @@ export type { RuntimePolicySchedulerStatus } from './models/RuntimePolicySchedul
 export type { RuntimePolicyStatusResponse } from './models/RuntimePolicyStatusResponse.js';
 export type { RuntimeReleaseResponse } from './models/RuntimeReleaseResponse.js';
 export type { RuntimeUpgradePreviewResponse } from './models/RuntimeUpgradePreviewResponse.js';
-export type { SandboxApprovalCheckID } from './models/SandboxApprovalCheckID.js';
 export type { SandboxComparisonID } from './models/SandboxComparisonID.js';
-export type { SandboxHeldDeploymentID } from './models/SandboxHeldDeploymentID.js';
 export type { SandboxJobRevisionSummary } from './models/SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
@@ -2366,10 +2347,8 @@ export type { ScenarioWorkerTermination } from './models/ScenarioWorkerTerminati
 export type { ScheduledCachePreparation } from './models/ScheduledCachePreparation.js';
 export type { ScheduledCacheStaging } from './models/ScheduledCacheStaging.js';
 export type { ScheduledRelease } from './models/ScheduledRelease.js';
-export type { ScheduledReleaseListResponse } from './models/ScheduledReleaseListResponse.js';
 export type { ScheduleOccurrenceResponse } from './models/ScheduleOccurrenceResponse.js';
 export type { SchedulePolicy } from './models/SchedulePolicy.js';
-export type { ScheduleReleaseRequest } from './models/ScheduleReleaseRequest.js';
 export type { ScopedAppEnvResponse } from './models/ScopedAppEnvResponse.js';
 export type { ScopedAppSecretResponse } from './models/ScopedAppSecretResponse.js';
 export type { SealScenarioObjectsRequest } from './models/SealScenarioObjectsRequest.js';
@@ -2448,7 +2427,6 @@ export type { SetObjectStorageBindingReleasePolicyRequest } from './models/SetOb
 export type { SetPasswordRequest } from './models/SetPasswordRequest.js';
 export type { SetPlatformTenantStatusRequest } from './models/SetPlatformTenantStatusRequest.js';
 export type { SetProjectEnvironmentSharedSecretRequest } from './models/SetProjectEnvironmentSharedSecretRequest.js';
-export type { SetReleaseApprovalPolicyRequest } from './models/SetReleaseApprovalPolicyRequest.js';
 export type { SetReleaseAutomationRequest } from './models/SetReleaseAutomationRequest.js';
 export type { SetReleaseRecoveryFixRequest } from './models/SetReleaseRecoveryFixRequest.js';
 export type { SetSecretGroupValueRequest } from './models/SetSecretGroupValueRequest.js';

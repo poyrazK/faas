@@ -108,7 +108,15 @@ func (s *Store) refreshMissionSpend(ctx context.Context, now time.Time) error {
 // stays the attributed compute and model cost.
 func (s *Store) missionPriceMillicents(ctx context.Context, db sqlc.DBTX, id pgtype.UUID, now time.Time) (int64, error) {
 	cents, err := s.q.AgentMissionPriceCents(ctx, db, sqlc.AgentMissionPriceCentsParams{MissionID: id, AsOf: eventTime(now)})
-	return cents * api.MillicentsPerCent, err
+	if err != nil {
+		return 0, err
+	}
+	total := cents * api.MillicentsPerCent
+	sold, err := s.market.MissionSpend(ctx, db, id.String())
+	for _, c := range sold {
+		total = saturatingAdd(total, c.Millicents)
+	}
+	return total, err
 }
 
 func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total, committed int64, now time.Time) error {
@@ -154,6 +162,14 @@ func (s *Store) AccountMissionCosts(ctx context.Context, accountID, id string, n
 		c := l.Cents * api.MillicentsPerCent
 		costs = append(costs, MissionCost{App: l.App, Source: MissionCostOtherAccount, Millicents: c})
 		total = saturatingAdd(total, c)
+	}
+	if err != nil {
+		return v, costs, total, err
+	}
+	sold, err := s.market.MissionSpend(ctx, s.pool, m.ID.String())
+	for _, c := range sold {
+		costs = append(costs, MissionCost{App: c.App, Source: MissionCostOtherAccount, Millicents: c.Millicents})
+		total = saturatingAdd(total, c.Millicents)
 	}
 	return v, costs, total, err
 }

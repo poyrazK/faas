@@ -916,6 +916,15 @@ jobs:
           else
             echo "no change to examples/run-code-tool"
           fi
+      - name: marketplace document summary example
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^examples/doc-summary-service/' "$RUNNER_TEMP/changed-paths.txt"; then
+            npm --prefix examples/doc-summary-service test
+          else
+            echo "no change to examples/doc-summary-service"
+          fi
       - name: generated Python PostgreSQL starter TLS recovery
         if: matrix.shard == 1
         env:

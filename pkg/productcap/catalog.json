@@ -1769,14 +1769,14 @@
       "name": "Deploy freezes",
       "category": "delivery",
       "description": "Block deploys during freezes and outside release windows.",
-      "maturity": "beta",
+      "maturity": "preview",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/release-controls#deploy-freezes",
+      "docs_url": "/docs/deploys",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseFreezeRefusesProductionReleasesUntilOverriddenOrLifted",
       "routes": [
         "/dashboard/apps/{}/freeze-status",
@@ -5730,13 +5730,14 @@
       "name": "Release approvals",
       "category": "delivery",
       "description": "Require named approvers before a release proceeds.",
-      "maturity": "beta",
+      "maturity": "preview",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/release-controls#release-approvals",
+      "docs_url": "/docs/deploys",
       "acceptance_test": "pkg/alerts/release_approvals_test.go::TestEvaluator_DeliversReleaseApprovalEvents",
       "routes": [
         "/dashboard/apps/{}/release-approval-policy",
@@ -5775,13 +5776,14 @@
       "name": "Release gates",
       "category": "delivery",
       "description": "Hold a rollout until SLO, error and metric gates pass.",
-      "maturity": "beta",
+      "maturity": "preview",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/releases#release-gates",
+      "docs_url": "/docs/deploys",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseGatesRoundTripAndValidate",
       "routes": [
         "/dashboard/apps/{}/release-gates",
@@ -6403,14 +6405,14 @@
       "name": "Scheduled releases",
       "category": "delivery",
       "description": "Schedule a release to start at a chosen time.",
-      "maturity": "beta",
+      "maturity": "preview",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/release-controls#scheduled-releases",
+      "docs_url": "/docs/deploys",
       "acceptance_test": "cmd/gregale/commands_scheduled_releases_test.go::TestScheduledReleaseLines",
       "routes": [
         "/v1/deployments/{}/schedule",
@@ -6573,6 +6575,23 @@
       "routes": [
         "/dashboard/service-map",
         "/v1/service-map"
+      ]
+    },
+    {
+      "id": "service-marketplace",
+      "name": "Service marketplace",
+      "category": "billing",
+      "description": "Publishers list a route of their app as a service; organizations in other accounts enable it with a monthly limit and call it with their own key. Only successful calls are charged, in test money.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224104108-service-marketplace",
+      "acceptance_test": "pkg/state/market/store_test.go::TestParallelCallsCannotPassALimit",
+      "routes": [
+        "/v1/market",
+        "/v1/orgs/{}/market-subscriptions"
+      ],
+      "cli": [
+        "market"
       ]
     },
     {

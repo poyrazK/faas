@@ -140,10 +140,10 @@ internal hosting service and Gregale Agents are already unreachable.
 | 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx | `rollouts`, `gregale canary`, comparison canary advance and abort, service-abort acceptance receipts (`/v1/apps/{slug}/service-aborts/{attempt_id}`, Go SDK `service_abort_attempts`) | `progressive-rollouts` beta | — | beta |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
-| 28 | Release gates on customer signals | `release-gates` | `release-gates` beta | — | beta |
-| 29 | Release approvals and approval policy | `release-approvals`, `release-approval-policy`, `gregale approvals` | `release-approvals` beta | — | beta |
-| 30 | Deploy freezes and release windows | `/v1/freezes`, `gregale freeze` | `deploy-freezes` beta | — | beta |
-| 31 | Scheduled releases | `/v1/scheduled-releases` | `scheduled-releases` beta | — | beta |
+| 28 | Release gates on customer signals | `release-gates` | **MISSING** | — | preview |
+| 29 | Release approvals and approval policy | `release-approvals`, `release-approval-policy`, `gregale approvals` | **MISSING** | — | preview |
+| 30 | Deploy freezes and release windows | `/v1/freezes`, `gregale freeze` | **MISSING** | — | preview |
+| 31 | Scheduled releases | `/v1/scheduled-releases` | **MISSING** | — | preview |
 | 32 | Release review | `release-review` | **MISSING** | — | internal |
 | 33 | Deployment staging, incl. cron staging | `deployment-staging`, `deployment-cron-staging` | **MISSING** | — | internal |
 | 34 | Release commands: a command (e.g. migrations) that must succeed before a deployment takes traffic | `gregale.yaml` `release` | **MISSING** | — | beta |
@@ -304,6 +304,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 179 | Customer 360 and the support loop: one owner view per platform tenant, Auth organizations as tenants, identified users, issues linked to customers (ADR-20261209093623) | `/v1/account/customers`, `/v1/apps/{slug}/auth-customers`, `/v1/apps/{slug}/issues/{issue_id}/customers`, `auth_customer_links`, `auth_customer_orgs`, `platform_tenant_user_minutes`, `issue_customer_links`, `account_subject_keys`, `customer_margin_checks`, `customer_margin_negatives`, `platform_tenant_health`, `platform_tenant_health_days`, `api tenant overview` | `customer-360` internal, `customer-health` internal (ADR-20261220191127) | capability `customer-360`, `customer-health` | internal |
 | 149 | API consumers: end-customer keys (ADR-120) | `consumers` | **MISSING** | — | internal |
 | 150 | API monetization: rate cards, consumer plans, billing, signup | `consumer-*`, `rate-cards` | `api-monetization` internal | `pf: api_monetization` | internal |
+| 184 | Service marketplace: publishers list services, organizations in other accounts call them with their own key, test money only (ADR-20261224104108) | `/v1/market`, `/v1/orgs/{slug}/market-subscriptions`, `market_*` tables | `service-marketplace` internal | capability `service-marketplace`; `market_fee_basis_points` | internal |
 | 151 | Plans, usage, invoices, overage cap, cost breakdown and forecast, FOCUS 1.4 invoice export | `billing`, `invoices`, `usage`, `gregale billing costs/forecast` | **MISSING** | `faas_billing_mode: disabled` | GA |
 | 152 | Budgets: policies, projections, alerts and channels, preview stops (GA, ADR-20261107160000); strict budgets that stop workloads stay beta | `gregale billing budgets`, `financial_budget_*` tables | `budgets` ga, `strict-budgets` beta | `pf: strict_budgets` (strict budgets only) | GA |
 | 153 | GDPR export, account deletion and restore during grace, DPA | `/v1/account/export`, `DELETE /v1/account`, `gregale account restore` | **MISSING** | — | GA |
