@@ -17,6 +17,8 @@
 // lines, and the local files a sync replaces are kept for a week: Undo
 // brings them back.
 //
+// Watch syncs again whenever either side changes, until its context ends.
+//
 // The package needs Go 1.25 or later (it uses os.Root); on older Go it is
 // empty.
 package sandboxsync

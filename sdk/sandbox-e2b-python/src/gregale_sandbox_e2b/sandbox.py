@@ -35,6 +35,7 @@ from .errors import (
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
 from . import volume as volume_module
 from .sync import SyncResult, sync_workspace
+from .syncwatch import SyncWatch, watch_workspace
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -743,9 +744,32 @@ class Sandbox:
         and nested .gitignore files; .git is never synced. An edit to a
         large file sends only the chunks around it; a sync holds up to
         SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
-        sync` for bigger ones, the git fast path and --watch.
+        sync` for bigger ones and the git fast path.
         """
         return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir)
+
+    def sync_watch(
+        self,
+        local_dir: str,
+        *,
+        poll: float = 2.0,
+        on_sync: Optional[Callable[[SyncResult], Any]] = None,
+        on_error: Optional[Callable[[Exception], Any]] = None,
+        **options: Any,
+    ) -> SyncWatch:
+        """Gregale only: syncs local_dir as sync does (options are sync's, but
+        for dry_run), then again whenever either side changes, on a background
+        thread, until stop() or the session ends.
+
+        on_sync gets the result of each sync that changed something or
+        stopped on conflicts or held deletes; a stopped one is tried again at
+        the next change. on_error gets the error of one that failed; it is
+        tried again after 15 s unless the session has ended. poll is how
+        often, in seconds, the local directory is checked; a large tree is
+        checked less often. Watching does not keep the session awake; a
+        local change resumes a paused one.
+        """
+        return watch_workspace(self._conn, local_dir, poll=poll, on_sync=on_sync, on_error=on_error, **options)
 
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.

@@ -182,6 +182,12 @@ function fakeSandbox(workspace: string) {
   /** The chunk store guest-init keeps, and what it has been sent. */
   const store = new Map<string, Buffer>();
   const sent = { chunks: 0, bytes: 0 };
+  /** The session's state, and its open files:watch streams. */
+  const session = { state: 'ready' };
+  const watches = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const emit = (event: string, data: unknown) => {
+    for (const c of watches) c.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  };
   const index = async (file: string) => {
     if (!existsSync(file) || !statSync(file).isFile()) return;
     const data = readFileSync(file);
@@ -197,12 +203,25 @@ function fakeSandbox(workspace: string) {
     const p = url.pathname;
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     if (method === 'GET' && p === `/v1/sandboxes/${ID}`) {
-      return json(200, { id: ID, state: 'ready', kind: 'ephemeral', token: 'tok', token_expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+      return json(200, { id: ID, state: session.state, kind: 'ephemeral', token: 'tok', token_expires_at: new Date(Date.now() + 3_600_000).toISOString() });
     }
     if (p === `/v1/sandboxes/${ID}/ports`) return json(200, { items: [] });
     const sub = p.slice(`/v1/sandboxes/${ID}`.length);
     calls.push(`${method} ${sub}`);
     const body = init.body as Uint8Array | string | undefined;
+    if (sub === '/files:watch') {
+      calls.push(url.search);
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          watches.add(c);
+          init.signal?.addEventListener('abort', () => {
+            if (watches.delete(c)) c.error(new Error('aborted'));
+          });
+          c.enqueue(new TextEncoder().encode('event: ready\ndata: {}\n\n'));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    }
     if (sub === '/files:manifest') {
       const req = JSON.parse(String(body));
       const m = new w.Matcher(req.ignore);
@@ -261,7 +280,7 @@ function fakeSandbox(workspace: string) {
     }
     return json(404, { code: 'not_found' });
   };
-  return { calls, store, sent, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
+  return { calls, store, sent, session, watches, emit, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
 }
 
 async function put(root: string, rel: string, content: string) {
@@ -814,5 +833,71 @@ test('many files are kept for merging in one pack, replaced once mostly out of d
     await sb.sync(local, { stateDir: state });
     assert.deepEqual(await names(), ['.index', '.pack']);
     assert.deepEqual(await holds(['again 3\n', '90\n', '50\n']), ['again 3\n', '90\n', undefined]);
+  });
+});
+
+/** Waits up to 10 s for cond. */
+async function until(what: string, cond: () => boolean | Promise<boolean>): Promise<void> {
+  for (const end = Date.now() + 10_000; Date.now() < end; ) {
+    if (await cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+const holds = (root: string, rel: string, want: string) => async () => existsSync(path.join(root, rel)) && (await read(root, rel)) === want;
+
+test('Sandbox.syncWatch follows changes on both sides until stopped', async () => {
+  await pair({ 'a.txt': 'a1', '.gitignore': 'out/\n' }, async ({ local, remote, state, sb, f }) => {
+    await put(local, 'a.txt', 'a2');
+    const seen: string[][] = [];
+    const watch = await sb.syncWatch(local, { stateDir: state, pollMs: 20, onSync: (r) => void seen.push(r.planned.map((p) => `${p.side} ${p.op} ${p.path}`)) });
+    assert.equal(watch.first.pushed.written, 1);
+    await until('the sandbox watch', () => f.watches.size === 1);
+    assert.ok(f.calls.includes('?path=.&recursive=true&passive=true&timeout_ms=0'), f.calls.join(' '));
+
+    await put(local, 'src/b.txt', 'b');
+    await until('a local file there', holds(remote, 'src/b.txt', 'b'));
+    await put(remote, 'c.txt', 'c');
+    f.emit('change', { name: 'c.txt', type: 'create' });
+    await until("the sandbox's file here", holds(local, 'c.txt', 'c'));
+    await fsp.rm(path.join(local, 'a.txt'));
+    await until('a delete there', () => !existsSync(path.join(remote, 'a.txt')));
+
+    // Its own writes, and changes the sync ignores, start no sync.
+    await until('the last sync', () => seen.length === 4);
+    f.calls.length = 0;
+    f.emit('change', { name: 'out/x', type: 'write' });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(seen, [['push put a.txt'], ['push put src/b.txt'], ['pull put c.txt'], ['push delete a.txt']]);
+
+    await watch.stop();
+    await watch.done;
+    assert.equal(f.watches.size, 0);
+  });
+});
+
+test('Sandbox.syncWatch reports a conflict, goes on, and ends with the session', async () => {
+  await pair({ 'a.txt': 'a' }, async ({ local, remote, state, sb, f }) => {
+    const conflicts: string[][] = [];
+    const errors: unknown[] = [];
+    const watch = await sb.syncWatch(local, { stateDir: state, pollMs: 20, merge: false, onSync: (r) => void conflicts.push(r.conflicts.map((c) => c.path)), onError: (e) => void errors.push(e) });
+    await until('the sandbox watch', () => f.watches.size === 1);
+    await put(remote, 'a.txt', 'theirs');
+    await put(local, 'a.txt', 'ours');
+    await until('the conflict', () => conflicts.length > 0);
+    assert.deepEqual(conflicts[0], ['a.txt']);
+    await put(local, 'a.txt', 'theirs');
+    await put(local, 'b.txt', 'b');
+    await until('the next change', holds(remote, 'b.txt', 'b'));
+
+    f.session.state = 'closed';
+    await fsp.rm(remote, { recursive: true });
+    await put(local, 'c.txt', 'c');
+    await assert.rejects(watch.done);
+    assert.equal(errors.length, 1);
+    await watch.stop();
+    await fsp.mkdir(remote);
   });
 });

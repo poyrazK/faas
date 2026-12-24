@@ -578,7 +578,19 @@ u, err := sandboxsync.Undo(ctx, "./repo", sandboxsync.UndoOptions{From: res.Kept
 `Kept` lists those syncs. It skips `node_modules/` and the like, `.gitignore` /
 `.gregaleignore` patterns and `.git`. A file of 256 KiB or more travels as
 chunks, so an edit sends only what is around it and a sync cut short resumes
-(`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path and `--watch`.
+(`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path.
+
+`Watch` syncs again whenever either side changes, until its context or the
+session ends (`ErrSessionEnded`). It does not keep the session awake; a local
+change resumes a paused one:
+
+```go
+err := c.Watch(ctx, sandboxID, "./repo", sandboxsync.WatchOptions{
+	OnSync:  func(r sandboxsync.Result) { log.Println(r.Planned, r.Conflicts) },
+	OnError: func(err error) { log.Println(err) }, // tried again after 15 s
+})
+```
+
 `internal/wsync` and `internal/textmerge` are copies of the platform's packages; rewrite them with
 `python3 scripts/sync_wsync_sdk.py`, never by hand.
 

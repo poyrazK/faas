@@ -369,6 +369,31 @@ rather than 6.4 s. A few still go into a file each, a pack less than half in
 use is replaced, and a damaged one is as good as missing. An older CLI
 ignores packs and makes its own copies again.
 
+The CLI also reads the session while it reads the local tree. With both, that
+first sync took 8.6 s, and one with nothing to do about 3 s.
+
+### Watch in the SDKs (amendment 11, owner 2026-12-24)
+
+`sandbox.syncWatch` (TypeScript), `sandbox.sync_watch` (Python) and
+`Client.Watch` (Go) sync once, then again whenever either side changes, as
+`--watch` does (slice 4), with these differences:
+
+- Local changes are found by rescanning every 2 s (or five times as long as
+  the last scan took), so the SDKs gain no dependency; the hash cache makes
+  a scan read only what changed.
+- A sync over the bulk-delete limit stops and is reported, like a conflict,
+  rather than holding only the deletes. Either is tried again at the next
+  change.
+- The program hears of each sync that did something, of each failure (tried
+  again after 15 s), and of the session's end, which ends the watch.
+
+The remote side is the same passive `files:watch`: it does not keep the
+session awake, a local change resumes a paused one, and each time it opens
+the directory is synced once.
+
+The guest needs no hash cache of its own on disk: a pause keeps the
+session's memory, and the cache with it.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
@@ -457,6 +482,4 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 
 ## Not yet
 
-A guest hash cache that outlives the session (it lives in session memory),
-syncing paths outside `/workspace`, and empty
-directories.
+Syncing paths outside `/workspace`, and empty directories.

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -183,6 +184,11 @@ var errChanged = errors.New("the sandbox changed while syncing; run the sync aga
 
 // Sync syncs localDir with a directory of the session's workspace.
 func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options) (Result, error) {
+	return c.sync(ctx, sandboxID, localDir, o, nil)
+}
+
+// sync is Sync; state, when set, is what a Watch keeps between its syncs.
+func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options, state *syncState) (Result, error) {
 	direction, policy := o.Direction, o.OnConflict
 	if direction == "" {
 		direction = DirectionBoth
@@ -220,8 +226,13 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	// The hashes of the last scan, which the CLI shares: only files changed
 	// since are read.
-	sum := sha256.Sum256([]byte(local))
-	hashes := wsync.OpenFileCache(filepath.Join(stateDir, hex.EncodeToString(sum[:16])+".hashes"))
+	var hashes *wsync.FileCache
+	if state != nil {
+		hashes = state.hashes
+		hashes.Begin()
+	} else {
+		hashes = openHashes(stateDir, local)
+	}
 	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes,
 		Limits: wsync.ScanLimits{MaxEntries: MaxEntries}})
 	if err != nil {
@@ -240,6 +251,10 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 	statePath := BasePath(stateDir, sandboxID, local, rel)
 	agreed, gitHead := loadBase(statePath, sandboxID, local, rel)
 	before, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
+	if state != nil {
+		state.tree = maps.Clone(before)
+		state.matcher.Store(matcher)
+	}
 	bases := wsync.OpenBases(statePath)
 	merges := !o.NoMerge && direction == DirectionBoth && (policy == OnConflictFail || policy == OnConflictKeepBoth)
 	var m merged
@@ -305,6 +320,7 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 			return res, nil
 		}
 		res.Pulled = Side{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes, Chunks: chunks}
+		state.pulled(plan, remoteIdx)
 	}
 	if len(m.entries) > 0 {
 		wrote, err := m.write(ctx, root, bases, before, preserve)
@@ -316,6 +332,7 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 			return res, savePulled(agreed, before)
 		}
 		res.Pulled.Written += wrote.Written
+		state.wrote(m.entries)
 	}
 	if len(plan.Push) > 0 {
 		pushed, err := s.push(ctx, rel, root, plan.Push, remoteIdx)
@@ -344,6 +361,12 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 		bases.Keep(root, next)
 	}
 	return res, nil
+}
+
+// openHashes opens the hashes kept for local, which the CLI shares.
+func openHashes(stateDir, local string) *wsync.FileCache {
+	sum := sha256.Sum256([]byte(local))
+	return wsync.OpenFileCache(filepath.Join(stateDir, hex.EncodeToString(sum[:16])+".hashes"))
 }
 
 func sortedIndex(idx wsync.Index) []wsync.Entry {
@@ -504,7 +527,7 @@ func (s *session) mint(ctx context.Context) error {
 			return fmt.Errorf("read the session: %w", err)
 		}
 		if !liveStates[v.State] || v.CloseRequested != "" {
-			return fmt.Errorf("sandbox %s is %s", s.id, v.State)
+			return fmt.Errorf("sandbox %s is %s: %w", s.id, v.State, ErrSessionEnded)
 		}
 		if callableStates[v.State] && v.Token != "" {
 			s.token = v.Token

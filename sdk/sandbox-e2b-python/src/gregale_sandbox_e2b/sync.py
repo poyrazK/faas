@@ -190,6 +190,18 @@ def _push(conn: Connection, rel: str, local: str, ops: List[wsync.Op], remote: w
     return SyncSide(int(got.get("written", 0)), int(got.get("deleted", 0)), int(got.get("bytes", 0)), counts if counts.chunks else None)
 
 
+@dataclass
+class SyncState:
+    """What a watch (syncwatch.py) keeps between its syncs."""
+
+    hashes: HashFile
+    #: The local tree as the last sync left it: what it read, with what it
+    #: wrote. An edit saved meanwhile is not in it.
+    tree: wsync.Index = field(default_factory=dict)
+    #: The last scan's, with the nested .gitignore patterns.
+    matcher: wsync.Matcher = field(default_factory=lambda: wsync.Matcher([]))
+
+
 def sync_workspace(
     conn: Connection,
     local_dir: str,
@@ -201,6 +213,7 @@ def sync_workspace(
     allow_deletes: bool = False,
     merge: bool = True,
     state_dir: Optional[str] = None,
+    state: Optional[SyncState] = None,
 ) -> SyncResult:
     """Syncs local_dir with a directory of the session's workspace."""
     wsync.valid_policy(direction, on_conflict)
@@ -208,13 +221,17 @@ def sync_workspace(
     local = os.path.abspath(local_dir)
     matcher = wsync.Matcher(wsync.root_ignore(local))
     state_dir = state_dir or default_state_dir()
-    hashes = HashFile(state_dir, local)
+    hashes = state.hashes if state else HashFile(state_dir, local)
+    hashes.begin()
     scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes)
     hashes.save()
     remote_entries = _remote_manifest(conn, rel, matcher)
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
     agreed, git_head = wsync.load_base(state_file, conn.sandbox_id, local, rel)
     before = wsync.new_index(scanned)
+    tree = dict(before)
+    if state:
+        state.tree, state.matcher = tree, matcher
     remote_idx = wsync.new_index(remote_entries)
     bases = Bases(state_file)
     merges = merge and direction == "both" and on_conflict in ("fail", "keep-both")
@@ -283,6 +300,13 @@ def sync_workspace(
             return result
         result.pulled = SyncSide(applied.written, applied.deleted, applied.bytes, counts if counts.chunks else None)
         result.kept_as = keeper.id
+        for op in plan.pull:
+            if op.entry is not None:
+                tree[op.path] = op.entry
+            else:
+                tree.pop(op.path, None)
+        for p in plan.keep_both:
+            tree[wsync.conflict_copy(p)] = remote_idx[p]
 
     if merged:
         puts = [wsync.StreamOp(kind="put", path=p, type="file", mode=m.entry.mode, size=len(m.data), hash=m.entry.hash, data=m.data) for p, m in merged.items()]
@@ -304,6 +328,7 @@ def sync_workspace(
             return result
         result.kept_as = keeper.id
         result.pulled.written += applied.written
+        tree.update({p: m.entry for p, m in merged.items()})
         # Should the push fail, the next sync merges from these.
         for m in merged.values():
             try:

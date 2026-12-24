@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import queue
 import shutil
 import stat
 import tempfile
@@ -367,6 +368,28 @@ def _json(status: int, body: Any) -> _Response:
     return _Response(status, json.dumps(body).encode())
 
 
+class _Events:
+    """An open event stream; emit adds an event and close ends it."""
+
+    def __init__(self, open_streams: List["_Events"]) -> None:
+        self.status, self.headers = 200, {"Content-Type": "text/event-stream"}
+        self._lines: "queue.Queue[Optional[bytes]]" = queue.Queue()
+        self._open = open_streams
+        open_streams.append(self)
+
+    def emit(self, event: str, data: Any) -> None:
+        for line in (f"event: {event}\n", f"data: {json.dumps(data)}\n", "\n"):
+            self._lines.put(line.encode())
+
+    def __iter__(self):
+        return iter(self._lines.get, None)
+
+    def close(self) -> None:
+        if self in self._open:
+            self._open.remove(self)
+        self._lines.put(None)
+
+
 class FakeSandbox:
     """A session whose /workspace is a real directory, applying pushes the way guest-init does."""
 
@@ -379,6 +402,9 @@ class FakeSandbox:
         self.sent_bytes = 0
         #: False for a sandbox from before chunks.
         self.chunked = True
+        self.state = "ready"
+        #: The open files:watch streams.
+        self.watches: List["_Events"] = []
         #: Calls to refuse with a 503, by path; one is used up per call.
         self.fail: List[str] = []
 
@@ -395,13 +421,18 @@ class FakeSandbox:
     def transport(self, method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Optional[float]) -> _Response:
         u = urlsplit(url)
         if method == "GET" and u.path == f"/v1/sandboxes/{ID}":
-            return _json(200, {"id": ID, "state": "ready", "kind": "ephemeral", "token": "tok", "token_expires_at": "2099-01-01T00:00:00Z"})
+            return _json(200, {"id": ID, "state": self.state, "kind": "ephemeral", "token": "tok", "token_expires_at": "2099-01-01T00:00:00Z"})
         if u.path == f"/v1/sandboxes/{ID}/ports":
             return _json(200, {"items": []})
         sub = u.path[len(f"/v1/sandboxes/{ID}") :]
         self.calls.append(f"{method} {sub}")
         if sub.startswith("/files:chunks-") and not self.chunked:
             return _json(501, {"status": 501, "code": "sandbox_unsupported", "detail": "not here"})
+        if sub == "/files:watch":
+            self.calls.append(u.query)
+            events = _Events(self.watches)
+            events.emit("ready", {})
+            return events  # type: ignore[return-value]
         if sub in self.fail:
             self.fail.remove(sub)
             return _json(503, {})
@@ -737,6 +768,77 @@ class SandboxSyncTest(unittest.TestCase):
         second = scan()
         self.assertEqual(read_again, ["a.txt"])
         self.assertNotEqual(first[0].hash, second[0].hash)
+
+    def _until(self, what: str, cond: Callable[[], bool]) -> None:
+        end = time.monotonic() + 10
+        while not cond():
+            if time.monotonic() > end:
+                self.fail(f"timed out waiting for {what}")
+            time.sleep(0.01)
+
+    def _holds(self, root: str, rel: str, want: str) -> Callable[[], bool]:
+        return lambda: os.path.exists(os.path.join(root, rel)) and read(root, rel) == want
+
+    def test_watch_follows_both_sides_until_stopped(self) -> None:
+        put(self.local, "a.txt", "a")
+        put(self.local, ".gitignore", "out/\n")
+        fake = FakeSandbox(self.remote)
+        seen: List[List[str]] = []
+        sb = Sandbox.connect(ID, **fake.opts())
+        with sb.sync_watch(self.local, state_dir=self.state, poll=0.02, on_sync=lambda r: seen.append([f"{p.side} {p.op} {p.path}" for p in r.planned])) as watch:
+            self.assertEqual(watch.first.pushed.written, 2)
+            self._until("the sandbox watch", lambda: len(fake.watches) == 1)
+            self.assertIn("path=.&recursive=true&passive=true&timeout_ms=0", fake.calls)
+            put(self.local, "src/b.txt", "b")
+            self._until("a local file there", self._holds(self.remote, "src/b.txt", "b"))
+            put(self.remote, "c.txt", "c")
+            fake.watches[0].emit("change", {"name": "c.txt", "type": "create"})
+            self._until("the sandbox's file here", self._holds(self.local, "c.txt", "c"))
+            os.remove(os.path.join(self.local, "a.txt"))
+            self._until("a delete there", lambda: not os.path.exists(os.path.join(self.remote, "a.txt")))
+            # Its own writes, and changes the sync ignores, start no sync.
+            self._until("the last sync", lambda: len(seen) == 4)
+            fake.calls.clear()
+            fake.watches[0].emit("change", {"name": "out/x", "type": "write"})
+            time.sleep(0.5)
+            self.assertEqual(fake.calls, [])
+        self.assertEqual(seen, [["push put .gitignore", "push put a.txt"], ["push put src/b.txt"], ["pull put c.txt"], ["push delete a.txt"]])
+        self.assertFalse(watch.running)
+        self.assertEqual((fake.watches, watch.error), ([], None))
+
+    def test_watch_reports_a_conflict_goes_on_and_ends_with_the_session(self) -> None:
+        put(self.local, "a.txt", "a")
+        fake = FakeSandbox(self.remote)
+        conflicts: List[List[str]] = []
+        errors: List[Exception] = []
+
+        async def run() -> Any:
+            # The async twin's handlers may be coroutines.
+            async def on_sync(r: Any) -> None:
+                conflicts.append([c.path for c in r.conflicts])
+
+            asb = await AsyncSandbox.connect(ID, **fake.opts())
+            watch = await asb.sync_watch(self.local, state_dir=self.state, poll=0.02, merge=False, on_sync=on_sync, on_error=errors.append)
+
+            async def until(what: str, cond: Callable[[], bool]) -> None:
+                await asyncio.get_running_loop().run_in_executor(None, self._until, what, cond)
+
+            await until("the sandbox watch", lambda: len(fake.watches) == 1)
+            put(self.remote, "a.txt", "theirs")
+            put(self.local, "a.txt", "ours")
+            await until("the conflict", lambda: ["a.txt"] in conflicts)
+            put(self.local, "a.txt", "theirs")
+            put(self.local, "b.txt", "b")
+            await until("the next change", self._holds(self.remote, "b.txt", "b"))
+            fake.state = "closed"
+            shutil.rmtree(self.remote)
+            put(self.local, "c.txt", "c")
+            await until("the end", lambda: not watch.running)
+            await watch.stop()
+            return watch.error
+
+        self.assertIsNotNone(asyncio.run(run()))
+        self.assertEqual(len(errors), 1)
 
     def test_subdirectory_bad_options_and_async(self) -> None:
         put(self.local, "x.txt", "x")

@@ -204,8 +204,17 @@ async function mergeConflicts(
 
 const emptySide = (): SyncSide => ({ written: 0, deleted: 0, bytes: 0 });
 
+/** What a watch (syncwatch.ts) keeps between its syncs. */
+export type SyncState = {
+  hashes: HashFile;
+  /** The local tree as the last sync left it: what it read, with what it wrote. An edit saved meanwhile is not in it. */
+  tree: Index;
+  /** The last scan's, with the nested .gitignore patterns. */
+  matcher: Matcher;
+};
+
 /** Syncs localDir with a directory of the session's workspace. */
-export async function syncWorkspace(conn: Connection, localDir: string, opts: SyncOpts = {}): Promise<SyncResult> {
+export async function syncWorkspace(conn: Connection, localDir: string, opts: SyncOpts = {}, state?: SyncState): Promise<SyncResult> {
   const direction = opts.direction ?? 'both';
   const policy = opts.onConflict ?? 'fail';
   validPolicy(direction, policy);
@@ -213,13 +222,16 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const local = path.resolve(localDir);
   const matcher = new Matcher(await rootIgnore(local));
   const stateDir = opts.stateDir ?? defaultStateDir();
-  const hashes = await HashFile.open(stateDir, local);
+  const hashes = state?.hashes ?? (await HashFile.open(stateDir, local));
+  hashes.begin();
   const scanned = await scan(local, matcher, { maxEntries: SYNC_MAX_ENTRIES, cache: hashes });
   await hashes.save();
   const remoteEntries = await remoteManifest(conn, rel, matcher, opts.signal);
   const stateFile = basePath(stateDir, conn.sandboxId, local, rel);
   const { base: agreed, gitHead } = await loadBase(stateFile, conn.sandboxId, local, rel);
   const before = newIndex(scanned.entries);
+  const tree = new Map(before);
+  if (state) Object.assign(state, { tree, matcher });
   const remoteIdx = newIndex(remoteEntries);
   const bases = new Bases(stateFile);
   const merges = opts.merge !== false && direction === 'both' && (policy === 'fail' || policy === 'keep-both');
@@ -297,6 +309,11 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     result.keptAs = keeper.id;
     if (!applied.applied) return { ...result, conflicts: applied.conflicts };
     result.pulled = { written: applied.written, deleted: applied.deleted, bytes: applied.bytes, ...(chunks?.chunks ? { chunks } : {}) };
+    for (const op of plan.pull) {
+      if (op.entry) tree.set(op.path, op.entry);
+      else tree.delete(op.path);
+    }
+    for (const p of plan.keepBoth) tree.set(conflictCopy(p), { ...remoteIdx.get(p)!, path: conflictCopy(p) });
   }
 
   if (merged.size > 0) {
@@ -319,6 +336,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     }
     result.keptAs = keeper.id;
     result.pulled.written += applied.written;
+    for (const [p, m] of merged) tree.set(p, m.entry);
     // Should the push fail, the next sync merges from these.
     for (const m of merged.values()) await bases.put(sha256(m.theirs), m.theirs).catch(() => {});
   }
