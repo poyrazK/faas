@@ -5,17 +5,12 @@ caller, meters their requests, prices them with versioned rate cards, and
 produces auditable usage statements that you invoice through your own billing
 system. Gregale does not collect payment from your customers.
 
-API monetization is not released (ADR-20261018090210). It stays off, with
-no customer-facing surface, until an operator sets the `api_monetization_enabled`
-runtime setting, or releases it to an account with the `api_monetization`
-platform flag; `FAAS_API_MONETIZATION_ENABLED=1` is the setting's bootstrap
-value for apid and gateways. The CLI shows the selling commands (consumer
-plans, rate cards, statements, `mcp stats`, `mcp listing`) to a logged-in
-account whose capability view (`GET /v1/capabilities`) does not hide
-`api-monetization`; the variable in your shell still shows them everywhere,
-including the generated reference. Once released it is
-available on Hobby, Pro, and Scale; see [Plans and pricing](plans.md) for
+API monetization is in preview: it works on the accounts Gregale has invited,
+on the Hobby, Pro and Scale plans. See [Plans and pricing](plans.md) for
 consumer key limits.
+
+Selling an MCP server? Start with
+[Sell an MCP server, step by step](#sell-an-mcp-server-step-by-step).
 
 ## 1. Identify your consumers
 
@@ -557,8 +552,7 @@ gregale api tenant statement export --id TENANT_ID --statement-id STATEMENT_ID
   | `charge` | Finalized and charged to the customer's default payment method | Charged through Lago's payment provider | Not available |
 
   A Paddle invoice billed with `send` also carries the customer's most recently
-  updated active business, and so its tax identifier, when it has one
-  ([ADR-20261020120000](adr/20261020120000-product-control-customer-billing-details.md)).
+  updated active business, and so its tax identifier, when it has one.
   Product Control customers can enter their address and business in the
   portal; for other customers, add them in Paddle.
 
@@ -681,8 +675,7 @@ completeness. It then finalizes the statement and, with `--export stripe`,
 - **Product Control customers.** With `--sources product_customers` (alone or
   with the other sources), the run also bills each Product Control customer's
   statement for the month, once per app. It is accepted only while Product
-  Control is enabled. See
-  [Product Control billing runs](ops/product-control.md#bill-every-customer-in-a-billing-run).
+  Control is enabled.
 - **Running a month again.** Late usage becomes adjustment statements.
   Statements already invoiced stay `up_to_date`. Every finalized statement of
   the month without a handoff is exported, oldest first. Statements with a
@@ -1292,7 +1285,7 @@ and shows:
 - with `--show-status`, the [server status](#server-status) of the last
   30 days (availability, errors, p50/p95 latency), a 90-day daily strip
   and any open readiness incident. Percentages only: call counts stay
-  private. It needs the server status release.
+  private.
 
 The page serves only while the app takes sign-ups. Its JSON is at
 `GET /v1/consumer-signup/my-mcp/listing`, which needs no credential. The
@@ -1382,8 +1375,7 @@ accepted. A production deploy that goes live without a check (a rollback
 to one made before the listing) resets the baseline to the listing's
 contract. The owner API is
 `GET /v1/apps/my-mcp/mcp-contract` and
-`POST /v1/apps/my-mcp/mcp-contract/overrides`
-([ADR-20261127191645](adr/20261127191645-mcp-tool-contract-gate.md)).
+`POST /v1/apps/my-mcp/mcp-contract/overrides`.
 
 ### Tool safety scan
 
@@ -1444,8 +1436,7 @@ The listing page says when the tools were last scanned, with which rule
 set version and whose tools: the ones you published, until a production
 deploy has been checked, then the ones the live deployment served. It
 shows "no high-severity findings", or how many findings the seller
-reviewed. It never shows the rules that matched, the text or your reason
-([ADR-20261128135329](adr/20261128135329-mcp-tool-safety-scan.md)).
+reviewed. It never shows the rules that matched, the text or your reason.
 
 ### Behavior checks
 
@@ -1519,8 +1510,7 @@ gregale mcp server contract allow --app my-mcp --behavior --reason "search now r
 ```
 
 The checks run through the same candidate session and probe secret as the
-contract check, within 60 seconds, at most 15 seconds each
-([ADR-20261129075023](adr/20261129075023-mcp-listing-behavior-checks.md)).
+contract check, within 60 seconds, at most 15 seconds each.
 
 ### Know when customers sign up or change
 
@@ -1744,8 +1734,6 @@ that includes the feature.
   it is purged.
 - **Limits.** 50 features per account and 100 feature routes per app.
 
-See [ADR-20261221215854](adr/20261221215854-tenant-plan-features.md).
-
 ## Company apps
 
 Billing connections and billing runs belong to your account, so a company
@@ -1753,7 +1741,7 @@ app you created bills its customers through your Stripe connection and your
 runs. That lasts while you are a member of the company: once you leave, your
 runs stop billing the company app's customers, its sign-up page closes and
 its customers' billing portal is unavailable. Customers keep reading their
-own usage and statements. See ADR-20261026151103 amendment 2.
+own usage and statements.
 
 ## Limits
 
@@ -1775,44 +1763,3 @@ own usage and statements. See ADR-20261026151103 amendment 2.
 - The Paddle and Lago exports follow those providers' published API
   references and were tested against recorded-shape fakes, not live
   accounts.
-
-See [ADR-949](adr/949-app-consumer-statement-revisions-and-platform-failure-billing.md),
-[ADR-950](adr/950-api-consumer-monthly-allowances.md),
-[ADR-951](adr/951-api-consumer-graduated-tiers.md),
-[ADR-952](adr/952-api-consumer-route-weights.md),
-[ADR-953](adr/953-api-consumer-plans.md),
-[ADR-954](adr/954-api-consumer-usage-completeness.md),
-[ADR-849](adr/849-api-consumer-usage-alerts.md),
-[ADR-975](adr/975-platform-tenant-allowances-and-tiers.md),
-[ADR-1502](adr/1502-stripe-statement-invoice-exports.md),
-[ADR-1503](adr/1503-month-end-billing-runs.md),
-[ADR-1504](adr/1504-statement-invoice-payment-status.md),
-[ADR-1505](adr/1505-usage-durable-before-response-completes.md),
-[ADR-1506](adr/1506-consumer-billing-self-service.md),
-[ADR-1507](adr/1507-paddle-and-lago-statement-exports.md),
-[ADR-1306](adr/1306-consumer-prepaid-credit-and-spend-caps.md),
-[ADR-1307](adr/1307-platform-tenant-route-weights-and-plans.md),
-[ADR-1308](adr/1308-consumer-compute-and-response-size-pricing.md),
-[ADR-1309](adr/1309-volume-rate-card-tiers.md),
-[ADR-1312](adr/1312-locked-volume-steps.md),
-[ADR-1313](adr/1313-stripe-automatic-tax-on-exports.md),
-[ADR-1314](adr/1314-api-consumer-trials.md),
-[ADR-1315](adr/1315-block-consumers-with-overdue-invoices.md),
-[ADR-1316](adr/1316-monthly-base-fee-and-minimum-spend.md),
-[ADR-1317](adr/1317-parallel-unit-price-streams.md),
-[ADR-1318](adr/1318-app-reported-usage-units.md),
-[ADR-1319](adr/1319-platform-tenant-unit-streams-and-app-units.md),
-[ADR-1322](adr/1322-platform-tenant-fees-and-trials.md),
-[ADR-1324](adr/1324-block-tenants-with-overdue-invoices.md),
-[ADR-1325](adr/1325-prorated-monthly-fees.md),
-[ADR-1310](adr/1310-platform-tenant-resource-pricing-and-source-routes.md),
-[ADR-1311](adr/1311-statement-invoice-collection.md),
-[ADR-20261019100330](adr/20261019100330-statement-currencies.md),
-[ADR-20261019100331](adr/20261019100331-platform-tenant-credit-and-spend-caps.md),
-[ADR-20261019100332](adr/20261019100332-prorated-fees-across-card-changes.md), and
-[ADR-20261019100333](adr/20261019100333-paddle-send-collection.md) for the billing rules.
-
-These decisions were originally numbered ADR-843 through ADR-848. They were
-renumbered to ADR-949 through ADR-954 to resolve collisions with route-health
-decisions. Already merged migrations retain their original comment citations
-so their recorded checksums remain valid.

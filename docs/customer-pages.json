@@ -51,7 +51,7 @@
     {"path": "alerts-ai-budget", "source": "docs/alerts-ai-budget.md"},
     {"path": "api-hosting", "source": "docs/api-hosting-roadmap.md", "unpublished": "internal roadmap, not a customer page"},
     {"path": "api-hosting-openapi", "source": "docs/api-hosting-openapi.md"},
-    {"path": "api-monetization", "external": true},
+    {"path": "api-monetization", "source": "docs/api-monetization.md", "unpublished": "preview capability; published when API monetization reaches beta", "capabilities": ["api-monetization"]},
     {"path": "deploy-aspnet-core-postgres", "external": true},
     {"path": "migrate-cloudflare-workers-static-site", "external": true},
     {"path": "migrate-django-sqlite-to-postgres", "external": true},
