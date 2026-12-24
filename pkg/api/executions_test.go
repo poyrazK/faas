@@ -15,7 +15,7 @@ func TestExecutionPlanLimits(t *testing.T) {
 			DefaultTimeoutMS: 5_000, MaxTimeoutMS: 10_000,
 			DefaultMemoryMB: 128, MaxMemoryMB: 256,
 			DefaultCPUMillicores: 250, MaxCPUMillicores: 1000,
-			DefaultEphemeralDiskMB: 64, MaxEphemeralDiskMB: PlanFree.EphemeralDiskMaxMB(), PIDsMax: 64,
+			DefaultEphemeralDiskMB: 64, MaxEphemeralDiskMB: 256, PIDsMax: 64,
 		},
 		PlanHobby: {
 			Allowed: true, MaxConcurrent: 1, MaxSourceBytes: 64 << 10, MaxInputBytes: 64 << 10,
