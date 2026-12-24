@@ -1,0 +1,169 @@
+package main
+
+// `gregale sandbox session update <id>` moves a running session's end or its
+// idle timeout; `session create` takes a name, and credentials beyond the
+// simple flags from a file (ADR-20261224200000).
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const sandboxSessionUpdateUsage = "usage: gregale sandbox session update <id> [--lifetime DURATION] [--idle-timeout DURATION]"
+
+// sandboxCredentialsFileMaxBytes bounds --credentials-file by what a create
+// request takes.
+const sandboxCredentialsFileMaxBytes = api.SandboxCreateRequestMaxBytes
+
+func cmdSandboxSessionUpdate(args []string) int {
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("sandbox session update", flag.ContinueOnError)
+	lifetime := fs.Duration("lifetime", 0, "end the session this long after its start, within the plan's longest")
+	idle := fs.Duration("idle-timeout", 0, "end or pause the session after this long without a call")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *lifetime < 0 || *idle < 0 || (*lifetime == 0 && *idle == 0) {
+		PrintUsage(os.Stderr, sandboxSessionUpdateUsage, "sandbox-sessions")
+		return 1
+	}
+	var req api.UpdateSandboxRequest
+	seconds := func(d time.Duration) *int {
+		if d == 0 {
+			return nil
+		}
+		n := int((d + time.Second - 1) / time.Second)
+		return &n
+	}
+	req.LifetimeS, req.IdleTimeoutS = seconds(*lifetime), seconds(*idle)
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	s, err := client.UpdateSandbox(context.Background(), positional[0], req)
+	if err != nil {
+		return printErr("Could not update the sandbox session", err)
+	}
+	s.Token, s.TokenExpiresAt = "", nil
+	if jsonOutput {
+		return jsonOut(writeJSON(s))
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s  ends %s  idle timeout %s\n", s.ID, s.ExpiresAt.UTC().Format(time.RFC3339), time.Duration(s.IdleTimeoutS)*time.Second)
+	return 0
+}
+
+// sandboxExtraCredentials reads --npm-credential GROUP/KEY[@HOST],
+// --model INTEGRATION=GROUP/KEY and --credentials-file FILE, a JSON array of
+// credentials as the API takes them; - reads it from stdin.
+func sandboxExtraCredentials(npm, models []string, file string, stdin io.Reader) ([]api.SandboxCredential, error) {
+	var out []api.SandboxCredential
+	secret := func(ref string) (*api.SandboxCredentialSecret, bool) {
+		group, key, ok := strings.Cut(ref, "/")
+		return &api.SandboxCredentialSecret{Group: group, Key: key}, ok && group != "" && key != ""
+	}
+	for _, raw := range npm {
+		ref, host, hasHost := strings.Cut(raw, "@")
+		s, ok := secret(ref)
+		if !ok || hasHost && host == "" {
+			return nil, fmt.Errorf("--npm-credential %q: want GROUP/KEY[@REGISTRY_HOST]", raw)
+		}
+		out = append(out, api.SandboxCredential{Use: api.SandboxCredentialUseNPM, Secret: s, Hosts: splitHosts(host)})
+	}
+	for _, raw := range models {
+		id, ref, _ := strings.Cut(raw, "=")
+		s, ok := secret(ref)
+		if !ok || id == "" {
+			return nil, fmt.Errorf("--model %q: want INTEGRATION_ID=GROUP/KEY, where the secret is an AI gateway access token", raw)
+		}
+		out = append(out, api.SandboxCredential{Use: api.SandboxCredentialUseModel, Integration: id, Secret: s})
+	}
+	if file != "" {
+		creds, err := readSandboxCredentialsFile(file, stdin)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, creds...)
+	}
+	return out, nil
+}
+
+func readSandboxCredentialsFile(file string, stdin io.Reader) ([]api.SandboxCredential, error) {
+	in := stdin
+	if file != "-" {
+		f, err := os.Open(file) //nolint:gosec // the file the user named.
+		if err != nil {
+			return nil, fmt.Errorf("--credentials-file: %w", err)
+		}
+		defer func() { _ = f.Close() }()
+		in = f
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, int64(sandboxCredentialsFileMaxBytes)+1))
+	if err != nil {
+		return nil, fmt.Errorf("--credentials-file: %w", err)
+	}
+	if len(raw) > sandboxCredentialsFileMaxBytes {
+		return nil, fmt.Errorf("--credentials-file takes at most %d bytes", sandboxCredentialsFileMaxBytes)
+	}
+	var creds []api.SandboxCredential
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&creds); err != nil {
+		return nil, fmt.Errorf("--credentials-file must be a JSON array of credentials: %w", err)
+	}
+	return creds, nil
+}
+
+// allSandboxCredentials joins the simple flags' credentials and the extra
+// ones and checks them together.
+func allSandboxCredentials(simple, extra []api.SandboxCredential) ([]api.SandboxCredential, error) {
+	if len(extra) == 0 {
+		return simple, nil
+	}
+	out := append(simple, extra...)
+	if prob := api.ValidateSandboxCredentials(out); prob != nil {
+		return nil, fmt.Errorf("%s", prob.Detail)
+	}
+	return out, nil
+}
+
+// sandboxNameProblem refuses --name and --get-or-create combinations the API
+// would.
+func sandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
+	switch {
+	case name == "" && getOrCreate:
+		return "--get-or-create needs --name"
+	case name == "":
+		return ""
+	case !api.ValidSandboxName(name):
+		return "--name takes 1-63 lowercase letters, digits and inner hyphens"
+	case count != 1:
+		return "--name names one session; it cannot go with --count"
+	case checkpoint != "":
+		return "--name cannot go with --checkpoint"
+	}
+	return ""
+}
+
+// describeSpecialCredential is one line for a credential the guest sees no
+// placeholder of, or a model's.
+func describeSpecialCredential(c api.SandboxCredentialView) string {
+	hosts := strings.Join(c.Hosts, ",")
+	switch c.Use {
+	case api.SandboxCredentialUseNPM:
+		return fmt.Sprintf("  npm credential → %s (%s)  sent with package reads", hosts, c.Source)
+	case api.SandboxCredentialUseForward:
+		return fmt.Sprintf("  forward %s → %s (%s)", hosts, c.URL, c.Source)
+	case api.SandboxCredentialUseModel:
+		return fmt.Sprintf("  model credential %s → AI integration %s (%s)", c.Env, c.Integration, c.Source)
+	}
+	return ""
+}

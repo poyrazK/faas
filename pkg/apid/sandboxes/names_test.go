@@ -15,11 +15,11 @@ func TestCreateGetOrCreate(t *testing.T) {
 	f := newFixture(t)
 	const body = `{"preset":"codex","name":"triage-1","get_or_create":true}`
 	first, code := f.create(t, pro(), body)
-	if code != http.StatusCreated || first.Name != "triage-1" || first.Token == "" {
+	if code != http.StatusCreated || first.Name != "triage-1" || first.Token == "" || first.Reused {
 		t.Fatalf("first create = %d %+v", code, first)
 	}
 	again, code := f.create(t, pro(), body)
-	if code != http.StatusOK || again.ID != first.ID || again.Token == "" {
+	if code != http.StatusOK || again.ID != first.ID || again.Token == "" || !again.Reused {
 		t.Fatalf("second create = %d %+v, want the open session with a token", code, again)
 	}
 	if _, code = f.create(t, pro(), `{"preset":"codex","name":"triage-1"}`); code != http.StatusConflict {

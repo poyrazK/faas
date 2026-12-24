@@ -43,6 +43,7 @@ func (h *Handler) answerNamed(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, linkedAppAccessDenied())
 	default:
 		out := h.view(acct, sb, true)
+		out.Reused = true
 		if out.Volumes, err = h.sessionVolumes(r.Context(), sb.ID); err != nil {
 			api.WriteProblem(w, h.problem(acct, "sandbox.named", err))
 			return true

@@ -78,6 +78,11 @@ faas_sandbox_browser_help: false
 # agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
+# ADR-20261224200000 §7: request rules on credentials, and the npm, model and
+# forward uses. An agentproxyd or vmmd from before them refuses such a session
+# (credential_broker_unsupported), so turn this on only once every node runs
+# the release that carries them and metal has passed.
+faas_sandbox_credential_rules: false
 # apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
 # secret-group values as session credentials, and the seals behind a Docker
 # session's registry credentials (ADR-20261207161113 §12). On by hand on

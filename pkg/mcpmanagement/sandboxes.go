@@ -215,6 +215,8 @@ type createSandboxArgs struct {
 	BlockResourceTypes  []string                        `json:"block_resource_types,omitempty" jsonschema:"Resource types a browser session blocks from its first page, e.g. image, media, font"`
 	Checkout            *sandboxCheckoutArgs            `json:"checkout,omitempty" jsonschema:"Optionally import source from a connected GitHub repository when the sandbox becomes ready"`
 	Credentials         []mcpSandboxCredential          `json:"credentials,omitempty" jsonschema:"Secret group values the session uses without seeing them: each env variable holds a placeholder that the egress gateway swaps for the value only on HTTPS requests to the credential's hosts. Needs network web or registries"`
+	Name                string                          `json:"name,omitempty" jsonschema:"Name the session among the account's open ones: 1-63 lowercase letters, digits and inner hyphens"`
+	GetOrCreate         bool                            `json:"get_or_create,omitempty" jsonschema:"With name: return the open session of that name, as it is, when there is one"`
 	WaitSeconds         *int                            `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
 	// ADR-20261213183141 §6: a retried call returns the first call's session.
 	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"A key of your own, such as a UUID; send the same one when you retry this call after a timeout or error and it returns the session the first call started instead of starting another (kept 24 h)"`
@@ -255,14 +257,18 @@ type mcpSandboxCredential struct {
 	Env string `json:"env,omitempty" jsonschema:"Variable the session sees, holding the placeholder, e.g. OPENAI_API_KEY (a brokered credential)"`
 	// Use, Name and TOTP make a desktop's typed credential
 	// (ADR-20261124075005 amendment 27).
-	Use     string   `json:"use,omitempty" jsonschema:"broker (default) or type: a preset desktop's typed credential, which gregale_act_sandbox_desktop's type_secret types by name into the focused field of a page on its hosts, without anyone seeing the value"`
+	Use     string   `json:"use,omitempty" jsonschema:"broker (default) npm (a token sent with npm package reads; no env, hosts default registry.npmjs.org), model (one AI gateway integration: sets the SDK's base URL and key variables; the secret is an access token), or type: a preset desktop's typed credential, which gregale_act_sandbox_desktop's type_secret types by name into the focused field of a page on its hosts, without anyone seeing the value"`
 	Name    string   `json:"name,omitempty" jsonschema:"A typed credential's name, e.g. crm-password: lower-case letters, digits, - and _"`
 	TOTP    bool     `json:"totp,omitempty" jsonschema:"A typed credential whose value is a TOTP seed (base32): type_secret types its current 6-digit code"`
-	Hosts   []string `json:"hosts" jsonschema:"Hosts the value may go to, e.g. api.openai.com or *.example.com; for a typed credential, the sites whose pages it may be typed into"`
+	Hosts   []string `json:"hosts,omitempty" jsonschema:"Hosts the value may go to, e.g. api.openai.com or *.example.com; for a typed credential, the sites whose pages it may be typed into"`
 	Group   string   `json:"group" jsonschema:"Secret group that holds the value"`
 	Key     string   `json:"key" jsonschema:"Key of the value in the secret group"`
 	Headers []string `json:"headers,omitempty" jsonschema:"Request headers the placeholder is swapped in besides Authorization, e.g. x-api-key"`
 	Query   []string `json:"query,omitempty" jsonschema:"Query parameters the placeholder is swapped in"`
+	// Allow and Integration are ADR-20261224200000's. An agent cannot ask
+	// for a forward: where requests go instead is the customer's choice.
+	Allow       []api.SandboxCredentialRule `json:"allow,omitempty" jsonschema:"The only requests let through to the hosts, by methods, paths (* is one segment, a final ** the rest), query and headers; any other gets a 403"`
+	Integration string                      `json:"integration,omitempty" jsonschema:"A model credential's AI integration ID"`
 }
 
 type updateSandboxArgs struct {
@@ -728,7 +734,7 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 	if wait < 0 || wait > sandboxMaxWait {
 		return nil, invalid("invalid_argument", "wait_seconds must be from 0 to 45")
 	}
-	req := api.CreateSandboxRequest{Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
+	req := api.CreateSandboxRequest{Name: a.Name, GetOrCreate: a.GetOrCreate, Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution,
 		Browser: a.Browser, Dialogs: a.Dialogs, Docker: a.Docker, RegistryCredentials: a.RegistryCredentials.request(), Checkpoint: a.Checkpoint,
 		RequestRules: a.RequestRules, BlockResourceTypes: a.BlockResourceTypes}
@@ -766,11 +772,14 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 			req.Network = &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}
 		}
 		for _, c := range a.Credentials {
+			if c.Use == api.SandboxCredentialUseForward {
+				return nil, invalid("invalid_argument", "a forward is set with the CLI or the API, not here")
+			}
 			if c.Group == "" || c.Key == "" {
 				return nil, invalid("invalid_argument", "each credential names a secret group and key; values are never given here")
 			}
 			req.Credentials = append(req.Credentials, api.SandboxCredential{Use: c.Use, Name: c.Name, TOTP: c.TOTP, Env: c.Env, Hosts: c.Hosts,
-				Headers: c.Headers, Query: c.Query, Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
+				Headers: c.Headers, Query: c.Query, Allow: c.Allow, Integration: c.Integration, Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
 		}
 	}
 	if a.IdempotencyKey != "" && !api.ValidSandboxJobKey(a.IdempotencyKey) {

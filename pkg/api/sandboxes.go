@@ -1151,7 +1151,10 @@ type ForkSandboxResponse struct {
 type Sandbox struct {
 	ID string `json:"id"`
 	// Name is the session's name, if it has one.
-	Name             string            `json:"name,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Reused is set when a get_or_create answered with a session that was
+	// already open.
+	Reused           bool              `json:"reused,omitempty"`
 	State            string            `json:"state"`
 	Kind             string            `json:"kind"`
 	Preset           string            `json:"preset"`

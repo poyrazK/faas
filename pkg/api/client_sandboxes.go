@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 )
@@ -93,17 +91,18 @@ func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPoli
 	return out, c.do(ctx, "PUT", "/v1/sandbox-egress-policy", p, &out)
 }
 
-// OpenSandboxNamed finds the account's open session of a name
-// (ADR-20261224200000 §1); a name no open session has is a 404 problem.
-func (c *Client) OpenSandboxNamed(ctx context.Context, name string) (Sandbox, error) {
-	var page SandboxList
-	if err := c.do(ctx, "GET", sandboxNamePath(name), nil, &page); err != nil {
-		return Sandbox{}, err
-	}
-	if len(page.Items) == 0 {
-		return Sandbox{}, NewProblem(http.StatusNotFound, CodeSandboxNotFound, "Sandbox not found", fmt.Sprintf("the account has no open sandbox named %q", name))
-	}
-	return page.Items[0], nil
+// ListSandboxesNamed is the account's open session of a name
+// (ADR-20261224200000 §1), or an empty page.
+func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxList, error) {
+	var out SandboxList
+	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
+}
+
+// UpdateSandbox changes a live session's idle timeout or its lifetime, which
+// counts from the session's start and stays within the plan's.
+func (c *Client) UpdateSandbox(ctx context.Context, id string, req UpdateSandboxRequest) (Sandbox, error) {
+	var out Sandbox
+	return out, c.do(ctx, "PATCH", "/v1/sandboxes/"+url.PathEscape(id), req, &out)
 }
 
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);

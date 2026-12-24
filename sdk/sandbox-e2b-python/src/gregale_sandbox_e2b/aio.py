@@ -81,8 +81,10 @@ async def _call(fn: Callable[..., Any], *args: Any, on_cancel: Optional[Callable
 
 
 def _close_started(result: Any) -> None:
-    """Closes the sessions a cancelled create, create_many or fork started."""
-    _kill_quietly(result if isinstance(result, list) else [result])
+    """Closes the sessions a cancelled create, create_many or fork started,
+    never one get_or_create found open."""
+    started = result if isinstance(result, list) else [result]
+    _kill_quietly([s for s in started if not getattr(s, "_reused", False)])
 
 
 def _wrap(value: Any) -> Any:
@@ -218,6 +220,15 @@ class AsyncSandbox(_AsyncProxy):
     async def create(cls, template: Optional[str] = None, **opts: Any) -> "AsyncSandbox":
         """Creates a session and waits until it runs; Sandbox.create's options."""
         return cls._of(await _call(Sandbox.create, template, on_cancel=_close_started, **opts))
+
+    @classmethod
+    async def get_or_create(cls, name: str, template: Optional[str] = None, **opts: Any) -> "AsyncSandbox":
+        """Gregale only: the open session of this name, or a new one; Sandbox.get_or_create."""
+        return cls._of(await _call(Sandbox.get_or_create, name, template, on_cancel=_close_started, **opts))
+
+    async def set_lifetime(self, lifetime: float) -> None:
+        """Gregale only: moves the session's end; Sandbox.set_lifetime."""
+        await _call(self._sync.set_lifetime, lifetime)
 
     @classmethod
     async def create_many(cls, count: int, template: Optional[str] = None, **opts: Any) -> List["AsyncSandbox"]:
