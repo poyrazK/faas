@@ -13,8 +13,9 @@ import (
 
 type triggerFixture struct {
 	*definitionFixture
-	trigger *api.SandboxJobPullRequestTrigger
-	full    bool
+	trigger      *api.SandboxJobPullRequestTrigger
+	repositoryID int64
+	full         bool
 }
 
 func (s *triggerFixture) SandboxJobPullRequestTrigger(ctx context.Context, owner, name string) (api.SandboxJobPullRequestTrigger, error) {
@@ -27,11 +28,11 @@ func (s *triggerFixture) SandboxJobPullRequestTrigger(ctx context.Context, owner
 	return *s.trigger, nil
 }
 
-func (s *triggerFixture) PutSandboxJobPullRequestTrigger(_ context.Context, _, _ string, t api.SandboxJobPullRequestTrigger, _ int) error {
+func (s *triggerFixture) PutSandboxJobPullRequestTrigger(_ context.Context, _, _ string, repositoryID int64, t api.SandboxJobPullRequestTrigger, _ int) error {
 	if s.full {
 		return agentstore.ErrSandboxJobTriggerLimit
 	}
-	s.trigger = &t
+	s.trigger, s.repositoryID = &t, repositoryID
 	return nil
 }
 
@@ -49,11 +50,12 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 	s := &triggerFixture{definitionFixture: &definitionFixture{sandboxJobFixtureStore: f.jobs}}
 	f.h.Jobs = s
 	f.h.JobPullRequests = true
-	f.h.CheckJobCheckout = func(_ context.Context, _ state.Account, req api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem) {
+	githubID := int64(0)
+	f.h.TriggerRepository = func(_ context.Context, _ state.Account, req api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem) {
 		if req.Repository != "ACME/api" {
-			return req, api.NewProblem(403, api.CodeGitHubRepoNotAccessible, "Repository not accessible", "no installation reads it")
+			return req, 0, api.NewProblem(403, api.CodeGitHubRepoNotAccessible, "Repository not accessible", "no installation reads it")
 		}
-		return api.SandboxCheckoutRequest{Repository: "acme/api", InstallationID: 7, Ref: "refs/heads/main"}, nil
+		return api.SandboxCheckoutRequest{Repository: "acme/api", InstallationID: 7}, githubID, nil
 	}
 	c := f.client
 	refused := func(what string, err error, status int, code string) {
@@ -77,11 +79,16 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 	refused("read before save", err, 404, api.CodeSandboxJobTriggerNotFound)
 	refused("unreadable repository", put("ci", api.SandboxJobPullRequestTrigger{Repository: "acme/private"}), 403, api.CodeGitHubRepoNotAccessible)
 
-	// GitHub's spelling and installation are what later events carry.
+	// Without GitHub's ID a renamed repository would stop matching.
+	refused("no repository ID", put("ci", trigger), 503, api.CodeSourceRefUnavailable)
+	if s.trigger != nil {
+		t.Fatal("a trigger without a repository ID was stored")
+	}
+	githubID = 42
 	want := api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}
 	saved, err := c.PutSandboxJobPullRequestTrigger(ctx, "ci", trigger)
-	if err != nil || !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved %+v %v, want %+v", saved, err, want)
+	if err != nil || !reflect.DeepEqual(saved, want) || s.repositoryID != githubID {
+		t.Fatalf("saved %+v (repository ID %d) %v, want %+v", saved, s.repositoryID, err, want)
 	}
 	s.full = true
 	refused("at the limit", put("ci", trigger), 403, api.CodeAgentLimit)

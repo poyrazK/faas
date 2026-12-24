@@ -97,6 +97,9 @@ type Handler struct {
 	// installation into the account's workspace using its sandbox token.
 	OpenCheckout     func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (CheckoutArchive, *api.Problem)
 	CheckJobCheckout func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem)
+	// TriggerRepository resolves a repository the account can read to GitHub's
+	// spelling, its installation and GitHub's repository ID.
+	TriggerRepository func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem)
 	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
 	Store            Store
 	Tokens           *sandboxtoken.Issuer

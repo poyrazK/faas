@@ -62,6 +62,11 @@ DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger
   each gets its own Check.
 - The trigger sits beside the definition, not in a revision: revisions are
   immutable and don't name a source.
+- Saving stores GitHub's numeric repository ID beside the name. Events are
+  matched by that ID, so a renamed or transferred repository keeps its trigger
+  while the installation can still read it. The event passed from githubd to
+  apid gains the ID as an optional field, and apid is deployed first, because
+  an older apid refuses event fields it does not know.
 - A run uses the definition's active revision when it is admitted. The plan
   never comes from the pull request, so a pull request can change the code and
   scripts a job runs, but not its commands, memory, network or gates.

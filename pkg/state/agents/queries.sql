@@ -3481,10 +3481,10 @@ SELECT count(*)::int AS triggers FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: PutSandboxJobPullRequestTrigger :exec
-INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,installation_id,base_branches)
-VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[])
-ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, installation_id=excluded.installation_id,
-    base_branches=excluded.base_branches, updated_at=now();
+INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches)
+VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[])
+ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
+    installation_id=excluded.installation_id, base_branches=excluded.base_branches, updated_at=now();
 
 -- name: DeleteSandboxJobPullRequestTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers

@@ -34,7 +34,8 @@ func (s *Store) SandboxJobPullRequestTrigger(ctx context.Context, account, name 
 
 // PutSandboxJobPullRequestTrigger replaces the definition's trigger. limit
 // caps the account's triggers; replacing one never counts against it.
-func (s *Store) PutSandboxJobPullRequestTrigger(ctx context.Context, account, name string, t api.SandboxJobPullRequestTrigger, limit int) error {
+// repositoryID is GitHub's own ID, which survives a rename or a transfer.
+func (s *Store) PutSandboxJobPullRequestTrigger(ctx context.Context, account, name string, repositoryID int64, t api.SandboxJobPullRequestTrigger, limit int) error {
 	if prob := t.Validate(); prob != nil {
 		return prob
 	}
@@ -60,7 +61,7 @@ func (s *Store) PutSandboxJobPullRequestTrigger(ctx context.Context, account, na
 			branches = []string{}
 		}
 		return s.q.PutSandboxJobPullRequestTrigger(ctx, tx, sqlc.PutSandboxJobPullRequestTriggerParams{
-			AccountID: account, Name: name, Repository: t.Repository, InstallationID: t.InstallationID, BaseBranches: branches,
+			AccountID: account, Name: name, Repository: t.Repository, RepositoryID: repositoryID, InstallationID: t.InstallationID, BaseBranches: branches,
 		})
 	})
 }

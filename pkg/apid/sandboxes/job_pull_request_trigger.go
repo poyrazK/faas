@@ -13,7 +13,7 @@ import (
 
 type jobTriggerStore interface {
 	SandboxJobPullRequestTrigger(context.Context, string, string) (api.SandboxJobPullRequestTrigger, error)
-	PutSandboxJobPullRequestTrigger(context.Context, string, string, api.SandboxJobPullRequestTrigger, int) error
+	PutSandboxJobPullRequestTrigger(context.Context, string, string, int64, api.SandboxJobPullRequestTrigger, int) error
 	DeleteSandboxJobPullRequestTrigger(context.Context, string, string) error
 }
 
@@ -63,7 +63,7 @@ func (h *Handler) JobPullRequestTrigger(w http.ResponseWriter, r *http.Request, 
 }
 
 func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct state.Account, store jobTriggerStore, name string) {
-	if !h.JobPullRequests || h.CheckJobCheckout == nil {
+	if !h.JobPullRequests || h.TriggerRepository == nil {
 		api.WriteProblem(w, api.ErrSandboxUnsupported("pull_request_trigger", "sandbox jobs on pull requests are unavailable on this control plane"))
 		return
 	}
@@ -88,15 +88,19 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, prob)
 		return
 	}
-	// Store GitHub's spelling of the name and the installation that reads it:
-	// pull request events carry both.
-	source, prob := h.CheckJobCheckout(r.Context(), acct, api.SandboxCheckoutRequest{Repository: trigger.Repository, InstallationID: trigger.InstallationID})
+	// Events are matched by GitHub's repository ID, which a rename or a
+	// transfer keeps. The name is stored for display.
+	source, repositoryID, prob := h.TriggerRepository(r.Context(), acct, api.SandboxCheckoutRequest{Repository: trigger.Repository, InstallationID: trigger.InstallationID})
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
+	if repositoryID <= 0 {
+		api.WriteProblem(w, api.ErrSourceRefUnavailable("GitHub did not report the repository's ID"))
+		return
+	}
 	trigger.Repository, trigger.InstallationID = source.Repository, source.InstallationID
-	err := store.PutSandboxJobPullRequestTrigger(r.Context(), acct.ID, name, trigger, limit)
+	err := store.PutSandboxJobPullRequestTrigger(r.Context(), acct.ID, name, repositoryID, trigger, limit)
 	if errors.Is(err, agentstore.ErrSandboxJobTriggerLimit) {
 		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxJobPullRequestTriggersMax", limit, limit+1))
 		return
@@ -106,7 +110,7 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 		return
 	}
 	h.auditTrigger(r.Context(), "sandbox.job_definition.pull_request_trigger_set", acct.ID, map[string]any{
-		"name": name, "repository": trigger.Repository, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
+		"name": name, "repository": trigger.Repository, "repository_id": repositoryID, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
 	})
 	httpkit.WriteJSON(w, http.StatusOK, trigger)
 }

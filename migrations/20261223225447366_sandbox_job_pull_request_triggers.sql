@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS sandbox_job_pull_request_triggers (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name text NOT NULL,
     repository text NOT NULL CHECK (repository <> ''),
+    repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
     base_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(base_branches) <= 16),
     created_at timestamptz NOT NULL DEFAULT now(),

@@ -19,7 +19,7 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 	}
 	trigger := api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release/1.x"}}
 	put := func(owner, name string, tr api.SandboxJobPullRequestTrigger) error {
-		return s.PutSandboxJobPullRequestTrigger(ctx, owner, name, tr, 2)
+		return s.PutSandboxJobPullRequestTrigger(ctx, owner, name, 42, tr, 2)
 	}
 	wantErr := func(what string, got, want error) {
 		t.Helper()
@@ -40,6 +40,9 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 	}
 	if got, err := s.SandboxJobPullRequestTrigger(ctx, account, "ci"); err != nil || !reflect.DeepEqual(got, trigger) {
 		t.Fatalf("read %+v %v, want %+v", got, err, trigger)
+	}
+	if err := s.PutSandboxJobPullRequestTrigger(ctx, account, "ci", 0, trigger, 2); err == nil {
+		t.Fatal("saved a trigger without GitHub's repository ID")
 	}
 	_, err = s.SandboxJobPullRequestTrigger(ctx, other, "ci")
 	wantErr("read from another account", err, agents.ErrNotFound)
