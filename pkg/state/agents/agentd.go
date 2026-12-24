@@ -75,6 +75,7 @@ type Claim struct {
 	// KeepWorkspace keeps the run's workspace, and Continue is the one it
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
+	Checkpoints   bool
 	Continue      *Continuation
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
@@ -497,7 +498,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, CancelRequested: row.CancelRequested}
 	if row.GithubRepository.Valid {
 		c.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
 			InstallationID: row.GithubInstallationID.Int64}

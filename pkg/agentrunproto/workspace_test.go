@@ -272,23 +272,36 @@ func TestWorkspaceKeysAndRequests(t *testing.T) {
 	archive := &agentrunproto.Checkout{SHA256: strings.Repeat("a", 64), Bytes: 1, MaxExtractedBytes: 1, MaxEntries: 1}
 	fresh, restore, checkout := request(), request(), request()
 	restore.Restore, checkout.Checkout = archive, archive
+	rewind, steps := request(), *archive
+	steps.Layers = 3
+	rewind.Restore = &steps
+	step := agentrunproto.RewindImageKey(acct, id, 2)
 	for name, tc := range map[string]struct {
 		req  agentrunproto.Request
 		key  string
 		want bool
 	}{
-		"fresh":                 {fresh, "", true},
-		"fresh with a key":      {fresh, key, false},
-		"restore":               {restore, key, true},
-		"restore without a key": {restore, "", false},
-		"restore a checkout":    {restore, image, false},
-		"restore another file":  {restore, agentrunproto.InputKeyPrefix + "workspaces/" + acct + "/../x.img", false},
-		"checkout":              {checkout, image, true},
-		"checkout a workspace":  {checkout, key, false},
+		"fresh":                  {fresh, "", true},
+		"fresh with a key":       {fresh, key, false},
+		"restore":                {restore, key, true},
+		"restore without a key":  {restore, "", false},
+		"restore a checkout":     {restore, image, false},
+		"restore another file":   {restore, agentrunproto.InputKeyPrefix + "workspaces/" + acct + "/../x.img", false},
+		"restore a step":         {restore, step, false},
+		"rewind":                 {rewind, step, true},
+		"rewind to a workspace":  {rewind, key, false},
+		"rewind to a checkpoint": {rewind, agentrunproto.CheckpointKey(acct, id, 2), false},
+		"rewind elsewhere":       {rewind, strings.Replace(step, "/2.img", "/../2.img", 1), false},
+		"rewind to no step":      {rewind, strings.Replace(step, "/2.img", "/02.img", 1), false},
+		"checkout":               {checkout, image, true},
+		"checkout a workspace":   {checkout, key, false},
 	} {
 		if got := tc.req.ValidInputKey(tc.key, acct); got != tc.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+	if rewind.ValidInputKey(step, id) {
+		t.Error("another account's step accepted")
 	}
 	if restore.ValidInputKey(key, id) {
 		t.Error("another account's workspace accepted")
@@ -306,6 +319,11 @@ func TestWorkspaceKeysAndRequests(t *testing.T) {
 		}
 	}
 	// Every plan's workspace fits the input drive a preset snapshot has.
+	for _, n := range api.AgentRunCheckpointsMaxBytes {
+		if agentrunproto.InputImageBytes(n) > agentrunproto.InputDriveBytes {
+			t.Errorf("%d bytes of checkpoints do not fit the input drive", n)
+		}
+	}
 	for _, n := range api.AgentRunWorkspaceMaxBytes {
 		if agentrunproto.InputImageBytes(n) > agentrunproto.InputDriveBytes {
 			t.Errorf("%d bytes do not fit the input drive", n)

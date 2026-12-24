@@ -457,7 +457,7 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 	}
 	var stdout, stderr bytes.Buffer
 	logged, saved := 0, int64(0)
-	checkpoints := checkpointReceiver{asked: req.Checkpoints}
+	checkpoints := CheckpointReceiver{Asked: req.Checkpoints}
 	for {
 		frameType, payload, err := readFrame(ctx, conn, maxResultFrameBytes)
 		if err != nil {
@@ -491,11 +491,11 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 				}
 			}
 		case FrameCheckpoint, FrameCheckpointData:
-			stream, check := StreamCheckpoint, checkpoints.announce
+			stream := StreamCheckpoint
 			if frameType == FrameCheckpointData {
-				stream, check = StreamCheckpointData, checkpoints.data
+				stream = StreamCheckpointData
 			}
-			if err := check(payload); err != nil {
+			if err := checkpoints.Receive(stream, payload); err != nil {
 				return Result{}, err
 			}
 			if receive != nil {

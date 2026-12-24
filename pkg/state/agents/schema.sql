@@ -129,6 +129,7 @@ CREATE TABLE agent_versions (
  capability_policy jsonb,
  record_content boolean NOT NULL DEFAULT false,
  keep_workspace boolean NOT NULL DEFAULT false,
+ checkpoints boolean NOT NULL DEFAULT false,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
@@ -2215,13 +2216,31 @@ CREATE TABLE agent_run_workspaces (
  size_bytes bigint,
  has_session boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL,
+ checkpoints_stopped text
 );
 CREATE TABLE agent_run_continuations (
  run_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  from_run_id uuid NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ from_step integer
+);
+CREATE TABLE agent_run_checkpoints (
+ run_id uuid NOT NULL,
+ step integer NOT NULL,
+ account_id uuid NOT NULL,
+ status text NOT NULL,
+ storage_key text NOT NULL,
+ sha256 text NOT NULL,
+ size_bytes bigint NOT NULL,
+ has_session boolean NOT NULL DEFAULT false,
+ image_key text,
+ image_sha256 text,
+ image_bytes bigint,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY (run_id, step)
 );
 CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint,
  p_input text, p_input_truncated boolean, p_output text, p_output_truncated boolean, p_run_bytes bigint, p_day_bytes bigint)

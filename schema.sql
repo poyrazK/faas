@@ -42966,6 +42966,43 @@ COMMENT ON COLUMN public.agent_run_capability_summaries.taint_source IS 'ADR-202
 
 
 --
+-- Name: agent_run_checkpoints; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_checkpoints (
+    run_id uuid NOT NULL,
+    step integer NOT NULL,
+    account_id uuid NOT NULL,
+    status text NOT NULL,
+    storage_key text NOT NULL,
+    sha256 text NOT NULL,
+    size_bytes bigint NOT NULL,
+    has_session boolean DEFAULT false NOT NULL,
+    image_key text,
+    image_sha256 text,
+    image_bytes bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_run_checkpoints_image_bytes_check CHECK ((image_bytes > 0)),
+    CONSTRAINT agent_run_checkpoints_image_check CHECK ((((image_sha256 IS NULL) = (image_bytes IS NULL)) AND ((image_sha256 IS NULL) OR (image_key IS NOT NULL)))),
+    CONSTRAINT agent_run_checkpoints_image_key_check CHECK (((char_length(image_key) >= 1) AND (char_length(image_key) <= 512))),
+    CONSTRAINT agent_run_checkpoints_image_sha256_check CHECK ((image_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_run_checkpoints_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_run_checkpoints_size_bytes_check CHECK ((size_bytes > 0)),
+    CONSTRAINT agent_run_checkpoints_status_check CHECK ((status = ANY (ARRAY['saving'::text, 'kept'::text]))),
+    CONSTRAINT agent_run_checkpoints_step_check CHECK ((step >= 0)),
+    CONSTRAINT agent_run_checkpoints_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512)))
+);
+
+
+--
+-- Name: TABLE agent_run_checkpoints; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_checkpoints IS 'ADR-20261224190000: a run''s workspace before each of its model calls. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.';
+
+
+--
 -- Name: agent_run_contexts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42997,6 +43034,8 @@ CREATE TABLE public.agent_run_continuations (
     account_id uuid NOT NULL,
     from_run_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    from_step integer,
+    CONSTRAINT agent_run_continuations_from_step_check CHECK ((from_step >= 0)),
     CONSTRAINT agent_run_continuations_self_check CHECK ((run_id <> from_run_id))
 );
 
@@ -43006,6 +43045,13 @@ CREATE TABLE public.agent_run_continuations (
 --
 
 COMMENT ON TABLE public.agent_run_continuations IS 'ADR-20261223080000: the finished run a run continues.';
+
+
+--
+-- Name: COLUMN agent_run_continuations.from_step; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_continuations.from_step IS 'ADR-20261224190000: the checkpoint the run starts from; NULL starts from the end of from_run_id.';
 
 
 --
@@ -43232,6 +43278,8 @@ CREATE TABLE public.agent_run_workspaces (
     has_session boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    checkpoints_stopped text,
+    CONSTRAINT agent_run_workspaces_checkpoints_stopped_check CHECK (((char_length(checkpoints_stopped) >= 1) AND (char_length(checkpoints_stopped) <= 64))),
     CONSTRAINT agent_run_workspaces_kept_check CHECK (((status <> 'kept'::text) OR ((storage_key IS NOT NULL) AND (sha256 IS NOT NULL) AND (size_bytes IS NOT NULL)))),
     CONSTRAINT agent_run_workspaces_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 64))),
     CONSTRAINT agent_run_workspaces_refusal_check CHECK (((status = 'not_kept'::text) = (reason IS NOT NULL))),
@@ -43247,6 +43295,13 @@ CREATE TABLE public.agent_run_workspaces (
 --
 
 COMMENT ON TABLE public.agent_run_workspaces IS 'ADR-20261223080000: the workspace a finished run left for a follow-up run, or why it left none.';
+
+
+--
+-- Name: COLUMN agent_run_workspaces.checkpoints_stopped; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_workspaces.checkpoints_stopped IS 'ADR-20261224190000: why the run kept no further checkpoints before it ended.';
 
 
 --
@@ -43460,6 +43515,7 @@ CREATE TABLE public.agent_versions (
     spec_digest text,
     triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
+    checkpoints boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -86179,6 +86235,14 @@ ALTER TABLE public.agent_run_capability_summaries
 
 
 --
+-- Name: agent_run_checkpoints agent_run_checkpoints_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_checkpoints
+    ADD CONSTRAINT agent_run_checkpoints_pkey PRIMARY KEY (run_id, step);
+
+
+--
 -- Name: agent_run_contexts agent_run_contexts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106076,6 +106140,20 @@ CREATE INDEX agent_run_callbacks_undelivered_idx ON public.agent_run_callbacks U
 --
 
 CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capability_decisions USING btree (run_id, created_at);
+
+
+--
+-- Name: agent_run_checkpoints_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_checkpoints_account_idx ON public.agent_run_checkpoints USING btree (account_id, created_at) WHERE (step = 0);
+
+
+--
+-- Name: agent_run_checkpoints_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_checkpoints_expires_idx ON public.agent_run_checkpoints USING btree (expires_at);
 
 
 --

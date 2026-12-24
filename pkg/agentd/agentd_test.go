@@ -101,7 +101,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql", "20261224211000100_agent_run_checkpoints.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -286,6 +286,30 @@ type fakeSchedd struct {
 	// one; badWorkspace makes it report another digest.
 	workspace    []byte
 	badWorkspace bool
+	// steps are the checkpoints the guest takes of a run asked for them;
+	// lost ends the stream after them, without a result.
+	steps []fakeStep
+	lost  bool
+}
+
+type fakeStep struct {
+	agentrunproto.Checkpoint
+	archive string
+}
+
+func (f *fakeSchedd) sendSteps(stream scheddpb.Schedd_RunAgentServer) {
+	for _, s := range f.steps {
+		if s.SHA256 == "" {
+			sum := sha256.Sum256([]byte(s.archive))
+			s.SHA256 = hex.EncodeToString(sum[:])
+		}
+		s.Bytes = int64(len(s.archive))
+		head, _ := json.Marshal(s.Checkpoint)
+		for _, out := range []*scheddpb.AgentRunOutput{{Stream: agentrunproto.StreamCheckpoint, Chunk: head},
+			{Stream: agentrunproto.StreamCheckpointData, Chunk: []byte(s.archive[:2])}, {Stream: agentrunproto.StreamCheckpointData, Chunk: []byte(s.archive[2:])}} {
+			_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: out}})
+		}
+	}
 }
 
 func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
@@ -369,6 +393,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 		}
 		exit := int32(143)
 		result = agentrunproto.Result{Status: agentrunproto.StatusCancelled, ExitCode: exit}
+	}
+	if run.Checkpoints != nil {
+		f.sendSteps(stream)
+		if f.lost {
+			return status.Error(codes.Unavailable, "vmmd went away")
+		}
 	}
 	if run.KeepWorkspace != nil && len(f.workspace) > 0 {
 		half := len(f.workspace) / 2

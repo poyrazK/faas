@@ -87,16 +87,25 @@ type Checkpoint struct {
 	Session bool `json:"session,omitempty"`
 }
 
-// checkpointReceiver checks the checkpoint frames of one run.
-type checkpointReceiver struct {
-	asked         *Checkpoints
+// CheckpointReceiver checks the checkpoint streams of one run as each host
+// component passes them on. Asked is what the run's request asked for.
+type CheckpointReceiver struct {
+	Asked         *Checkpoints
 	taken, last   int
 	total, coming int64
 }
 
-func (c *checkpointReceiver) announce(payload []byte) error {
+// Receive checks one chunk of StreamCheckpoint or StreamCheckpointData.
+func (c *CheckpointReceiver) Receive(stream string, chunk []byte) error {
+	if stream == StreamCheckpoint {
+		return c.announce(chunk)
+	}
+	return c.data(chunk)
+}
+
+func (c *CheckpointReceiver) announce(payload []byte) error {
 	var cp Checkpoint
-	if c.asked == nil {
+	if c.Asked == nil {
 		return fmt.Errorf("%w: a checkpoint the request did not ask for", ErrUnexpectedFrame)
 	}
 	if err := decodeStrict(payload, &cp); err != nil {
@@ -112,13 +121,13 @@ func (c *checkpointReceiver) announce(payload []byte) error {
 	c.taken++
 	c.total += cp.Bytes
 	c.last, c.coming = cp.Step, cp.Bytes
-	if c.taken > c.asked.MaxSteps+1 || cp.Bytes > c.asked.MaxBytes || c.total > c.asked.MaxBytes {
+	if c.taken > c.Asked.MaxSteps+1 || cp.Bytes > c.Asked.MaxBytes || c.total > c.Asked.MaxBytes {
 		return fmt.Errorf("%w: guest sent more checkpoints than asked for", ErrOutputLimitExceeded)
 	}
 	return nil
 }
 
-func (c *checkpointReceiver) data(payload []byte) error {
+func (c *CheckpointReceiver) data(payload []byte) error {
 	if c.coming -= int64(len(payload)); c.coming < 0 || len(payload) == 0 {
 		return fmt.Errorf("%w: checkpoint data", ErrUnexpectedFrame)
 	}

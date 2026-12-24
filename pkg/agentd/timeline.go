@@ -98,6 +98,9 @@ func (a *Agentd) prune(ctx context.Context) {
 		if err := a.PruneWorkspacesOnce(ctx); err != nil && ctx.Err() == nil {
 			a.log.Warn("agentd: prune run workspaces", "err", err)
 		}
+		if err := a.PruneCheckpointsOnce(ctx); err != nil && ctx.Err() == nil {
+			a.log.Warn("agentd: prune run checkpoints", "err", err)
+		}
 		if !sleep(ctx, pruneInterval) {
 			return
 		}

@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -577,13 +578,39 @@ func ValidWorkspaceKey(key, accountID string) bool {
 	return ok && accountID != "" && !strings.Contains(accountID, "/") && isImage && uuidShape.MatchString(id)
 }
 
+// CheckpointKey is the storage key of one checkpoint's archive. It is not
+// under InputKeyPrefix: no VM can be given a checkpoint on its own.
+func CheckpointKey(accountID, runID string, step int) string {
+	return "agents/checkpoints/" + accountID + "/" + runID + "/" + strconv.Itoa(step) + ".tar.gz"
+}
+
+// RewindImageKey is the storage key of the input image that takes a run back
+// to step: the archives of its checkpoints up to there.
+func RewindImageKey(accountID, runID string, step int) string {
+	return InputKeyPrefix + "rewinds/" + accountID + "/" + runID + "/" + strconv.Itoa(step) + ".img"
+}
+
+// ValidRewindKey reports whether key names one of the account's rewind
+// images and nothing else.
+func ValidRewindKey(key, accountID string) bool {
+	rest, ok := strings.CutPrefix(key, InputKeyPrefix+"rewinds/"+accountID+"/")
+	id, file, _ := strings.Cut(rest, "/")
+	digits, isImage := strings.CutSuffix(file, ".img")
+	step, err := strconv.Atoi(digits)
+	return ok && accountID != "" && !strings.Contains(accountID, "/") && isImage && uuidShape.MatchString(id) &&
+		err == nil && step >= 0 && strconv.Itoa(step) == digits
+}
+
 // ValidInputKey reports whether key is what the run's input drive may hold:
 // one of the account's checkouts for a run with a checkout, one of its kept
-// workspaces for a run that continues another, and nothing otherwise.
+// workspaces for a run that continues another, one of its rewind images for
+// one that goes back to a step, and nothing otherwise.
 func (r Request) ValidInputKey(key, accountID string) bool {
 	switch {
 	case r.Checkout != nil:
 		return ValidInputKey(key, accountID)
+	case r.Restore != nil && r.Restore.Layers > 0:
+		return ValidRewindKey(key, accountID)
 	case r.Restore != nil:
 		return ValidWorkspaceKey(key, accountID)
 	}

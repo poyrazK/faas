@@ -1,6 +1,6 @@
 # ADR-20261224190000 · A run can be rewound to any of its model calls
 
-- **Status:** proposed; build order step 1 built and checked on metal, off
+- **Status:** proposed; build order steps 1 and 2 built, off
 - **Date:** 2026-12-24
 - **Extends:** ADR-20261223080000 (a run can continue a finished one),
   ADR-20261222121500 (timeline)
@@ -51,8 +51,9 @@ has exited.
    it only labels: `from_step` is looked up among the run's own checkpoints.
 7. **Every step is kept, up to a size cap** (proposed; the owner has not confirmed it). At the cap a run
    goes on without further checkpoints, and says so. The workspace saved at the
-   end is separate, so continuing from the end still works. Checkpoints expire
-   with the workspace, after 7 days.
+   end is separate, so continuing from the end still works. A run's checkpoints
+   expire together, 7 days after its first, and an account keeps those of its
+   newest `AgentRunWorkspacesKept` runs (10 / 50 / 200).
 8. **Off by default**: `checkpoints: true` on a version, which needs
    `keep_workspace` and a preset harness with its own command. A platform flag
    and an agentd switch gate it, in ADR-20261223080000's rollout order.
@@ -66,6 +67,31 @@ has exited.
 | `AgentRunCheckpointsMaxBytes`, compressed, per run | 0 / 128 / 256 / 256 MiB |
 | `AgentRunCheckpointsMax`, per run | 500 |
 | `AgentRunCheckpointFreezeMaxMillis` | 2,000; past it the run takes no more checkpoints |
+
+## Storage (build order step 2)
+
+- **agentd stores each checkpoint as it arrives**, in the background and in order,
+  under `agents/checkpoints/<account>/<run>/<step>.tar.gz`. No VM can be given that
+  key. The row in `agent_run_checkpoints` is written first, so an upload cut
+  short is still deleted. The first checkpoint that cannot be stored ends them:
+  a later one would lack its changes. Neither that nor a slow upload changes the
+  run's outcome; the run waits up to a minute for the last ones before it finishes,
+  and `agent_run_workspaces.checkpoints_stopped` says why they ended.
+- **A step can be gone back to** only when every checkpoint up to it is stored
+  and unexpired. Admission checks that, and `from_step` on the continuation keeps
+  them until the new run has ended.
+- **The input image is made on first use.** agentd checks each archive against
+  its digest, writes them one after another as
+  `agents/inputs/rewinds/<account>/<run>/<step>.img`, and records it on the step.
+  The next run that goes back there reuses it, and it is deleted with the step.
+  schedd and vmmd accept such a key only for a request with `layers`.
+- **A step has a conversation** from the second model call on, or when the run
+  itself resumed one. Going back to an earlier step starts the harness afresh with
+  the new prompt.
+- **Switch.** `FAAS_AGENTD_RUN_CHECKPOINTS=1`, with `FAAS_AGENTD_RUN_WORKSPACES=1`,
+  after every node's schedd, vmmd and guest-init know the request field.
+- **Worst case per account**, if every run fills its cap: 1.3 GB on Hobby, 13 GB on
+  Pro, 51 GB on Scale, for at most 7 days, plus an image for each step gone back to.
 
 ## Checked on metal
 
@@ -87,8 +113,7 @@ steps with a new prompt.
   up to `AgentRunCheckpointSessionMaxMillis` (1 s). Past that the call gets no
   checkpoint, and its changes are in the next one.
 
-Not covered: vmmd, schedd and agentd passing checkpoints on, storage, parallel
-model calls, and a real model.
+Not covered: parallel model calls, and a real model.
 
 ## Consequences
 
@@ -114,8 +139,10 @@ model calls, and a real model.
 
 1. **Built, off.** guest-init: relay that reads requests, freezer cgroup, change
    scan, archive format, restore. Metal test through the real request path.
-2. Frames through vmmd, schedd and agentd; storage, limits, pruning.
-3. `from_step` in the API, `step` in the timeline, CLI and docs.
+2. **Built, off.** Frames through vmmd, schedd and agentd; storage, limits,
+   pruning, and starting a run from a step (`Admission.FromStep`).
+3. `checkpoints` and `from_step` in the API, the platform flag, `step` in the
+   timeline, CLI and docs.
 
 ## Open questions
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
@@ -40,6 +41,13 @@ type WorkspaceStore interface {
 	ReserveWorkspace(ctx context.Context, accountID, runID, token, key string) error
 	ExpiredWorkspaces(ctx context.Context) ([]agentstore.ExpiredWorkspace, error)
 	DeleteWorkspace(ctx context.Context, runID string) error
+
+	ReserveCheckpoint(ctx context.Context, accountID, runID, token string, cp agentstore.SavedCheckpoint) error
+	KeepCheckpoint(ctx context.Context, accountID, runID string, step int) error
+	ReserveRewindImage(ctx context.Context, accountID, runID string, step int, key string) error
+	KeepRewindImage(ctx context.Context, accountID, runID string, step int, sha256 string, bytes int64) error
+	ExpiredCheckpoints(ctx context.Context) ([]agentstore.ExpiredCheckpoint, error)
+	DeleteCheckpoint(ctx context.Context, runID string, step int) error
 }
 
 // Workspaces keeps finished runs' workspaces.
@@ -75,18 +83,27 @@ type workspaceCleanup struct {
 // remove deletes one workspace: the object first, then its record, so a
 // failure is retried and never leaves an unnamed object.
 func (c *workspaceCleanup) remove(ctx context.Context, w agentstore.ExpiredWorkspace) error {
-	if w.Key != "" {
-		if c.backend == nil {
-			var err error
-			if c.backend, err = c.open(ctx); err != nil {
-				return fmt.Errorf("open the artifact store: %w", err)
-			}
-		}
-		if err := c.backend.Delete(ctx, w.Key); err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("delete workspace of run %s: %w", w.RunID, err)
-		}
+	if err := c.deleteObject(ctx, w.Key); err != nil {
+		return fmt.Errorf("delete workspace of run %s: %w", w.RunID, err)
 	}
 	return c.store.DeleteWorkspace(ctx, w.RunID)
+}
+
+// deleteObject deletes key, unless it is empty or already gone.
+func (c *workspaceCleanup) deleteObject(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	if c.backend == nil {
+		var err error
+		if c.backend, err = c.open(ctx); err != nil {
+			return fmt.Errorf("open the artifact store: %w", err)
+		}
+	}
+	if err := c.backend.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // wireWorkspace asks for the run's workspace when its version keeps it, and
@@ -106,6 +123,7 @@ func (a *Agentd) wireWorkspace(claim agentstore.Claim, req *agentrunproto.Reques
 		if preset, ok := agentpresets.Lookup(claim.Harness.Preset); ok {
 			req.KeepWorkspace.HomePaths = preset.SessionPaths
 		}
+		a.wireCheckpoints(claim, req)
 	}
 	if c := claim.Continue; c != nil {
 		// The bounds of the largest plan: the workspace was kept within its
@@ -113,6 +131,9 @@ func (a *Agentd) wireWorkspace(claim agentstore.Claim, req *agentrunproto.Reques
 		last := len(api.AgentCheckoutExtractedMaxBytes) - 1
 		req.Restore = &agentrunproto.Checkout{SHA256: c.SHA256, Bytes: c.Bytes,
 			MaxExtractedBytes: api.AgentCheckoutExtractedMaxBytes[last], MaxEntries: api.AgentCheckoutEntriesMax}
+		if c.Rewind != nil {
+			req.Restore.Layers = len(c.Rewind.Checkpoints)
+		}
 		inputKey = c.Key
 	}
 	return inputKey, req.Validate()
@@ -146,11 +167,8 @@ func (r *run) spoolWorkspace(chunk []byte) {
 }
 
 func (r *run) dropWorkspaceSpool() {
-	if f := r.workspace.file; f != nil {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-		r.workspace.file = nil
-	}
+	dropFile(r.workspace.file)
+	r.workspace.file = nil
 }
 
 // keepWorkspace stores the archive the guest reported and returns what to
@@ -205,29 +223,34 @@ func putInputImage(ctx context.Context, backend storage.StorageBackend, key stri
 	return nil
 }
 
-// PruneWorkspacesOnce deletes expired workspaces. One that cannot be deleted
-// is tried again next time, and does not hold up the others; it
-// gives up when a whole batch fails.
+// PruneWorkspacesOnce deletes expired workspaces.
 func (a *Agentd) PruneWorkspacesOnce(ctx context.Context) error {
 	c := a.workspaceCleanup
 	if c == nil {
 		return nil
 	}
+	return pruneObjects(ctx, a.log, "agentd: deleted expired run workspaces", c.store.ExpiredWorkspaces, c.remove)
+}
+
+// pruneObjects deletes what list returns, batch by batch. One that cannot be
+// deleted is tried again next time, and does not hold up the others; it gives
+// up when a whole batch fails.
+func pruneObjects[T any](ctx context.Context, log *slog.Logger, done string, list func(context.Context) ([]T, error), remove func(context.Context, T) error) error {
 	total := 0
 	defer func() {
 		if total > 0 {
-			a.log.Info("agentd: deleted expired run workspaces", "count", total)
+			log.Info(done, "count", total)
 		}
 	}()
 	var firstErr error
 	for range pruneBatches {
-		batch, err := c.store.ExpiredWorkspaces(ctx)
+		batch, err := list(ctx)
 		if err != nil {
 			return errors.Join(firstErr, err)
 		}
 		deleted := 0
-		for _, w := range batch {
-			if err := c.remove(ctx, w); err == nil {
+		for _, item := range batch {
+			if err := remove(ctx, item); err == nil {
 				deleted++
 			} else if firstErr == nil {
 				firstErr = err

@@ -180,6 +180,9 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// Checkpoints also keeps the workspace before each model call, so a
+	// follow-up run may go back to one. Needs KeepWorkspace.
+	Checkpoints bool
 }
 
 // Agent is an agent definition.
@@ -282,6 +285,9 @@ type Admission struct {
 	// (ADR-20261223080000). Its version, tenant, checkout and delivery
 	// target come from that run, and its inputs too unless Inputs is set.
 	ContinueFrom string
+	// FromStep takes that run back to one of its checkpoints; nil continues
+	// from its end (ADR-20261224190000).
+	FromStep *int
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// Workflow links a run an automation's agent step admitted to its step.
@@ -479,7 +485,8 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
+		Checkpoints: spec.Checkpoints,
+		SpecDigest:  optText(digest), Triggers: triggers, Tests: tests,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -665,6 +672,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			}
 		}
 		if a.ContinueFrom != "" {
+			if a.FromStep != nil {
+				if from.available, err = s.checkpointAvailable(ctx, tx, a); err != nil {
+					return err
+				}
+			}
 			if err := from.apply(&a); err != nil {
 				return err
 			}
@@ -1043,7 +1055,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil

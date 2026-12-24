@@ -39,7 +39,18 @@ const workspaceHarness = `const fs=require("fs");(async()=>{` +
 	`fs.writeFileSync("/work/output/result.json",JSON.stringify({notes:fs.readFileSync("/work/notes","utf8"),` +
 	`from:process.env.GREGALE_CONTINUED_FROM||"",status}))})()`
 
-func TestMetalAgentRunContinues(t *testing.T) {
+// workspaceChain is every daemon a run passes through, with kept workspaces
+// on, and an Anthropic integration that holds a placeholder key.
+type workspaceChain struct {
+	client      apiClient
+	pool        *pgxpool.Pool
+	storageRoot string
+	integration string
+}
+
+// startWorkspaceChain starts them. programs go into the agent layer.
+func startWorkspaceChain(t *testing.T, programs map[string]string, env ...string) workspaceChain {
+	t.Helper()
 	base := os.Getenv("FAAS_E2E_AGENT_RUN_BASE")
 	if base == "" || os.Getenv("FAAS_TEST_KERNEL") == "" {
 		t.Skip("set FAAS_E2E_AGENT_RUN_BASE (an agent-base ext4 with this checkout's guest-init) and FAAS_TEST_KERNEL")
@@ -48,15 +59,15 @@ func TestMetalAgentRunContinues(t *testing.T) {
 	storageRoot := moveStorage(t)
 	admitAgentBase(t, ctx, base)
 	pool := pgtest.OpenMigrated(t)
-	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd|e2etest.Outboundd,
+	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd|e2etest.Outboundd, append(env,
 		"FAAS_STORAGE_ROOT="+storageRoot, "FAAS_AI_GATEWAY_ENABLED=1", "FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local",
 		"FAAS_VMMD_AGENT_RUNS=1", "FAAS_AGENTD_RUN_WORKSPACES=1", "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base,
-		"FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir()))
-	defer func() {
+		"FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir(), programs))...)
+	t.Cleanup(func() {
 		if t.Failed() {
 			h.DumpLogs(t)
 		}
-	}()
+	})
 	releaseRunWorkspaces(t, ctx, pool)
 	client := apiClient{t: t, base: h.APIDURL, token: h.SeedAccount(ctx, api.PlanPro, "workspaces")}
 
@@ -66,10 +77,17 @@ func TestMetalAgentRunContinues(t *testing.T) {
 	client.do(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/credential", api.PutOutboundCredentialRequest{Authorization: "sk-ant-e2e-placeholder"}, nil)
 	client.do(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/ai-prices", api.PutOutboundAIPricesRequest{Entries: []api.OutboundAIPriceEntry{
 		{ModelPrefix: "claude-", InputMillicentsPerMTok: 300_000, OutputMillicentsPerMTok: 1_500_000}}}, nil)
+	return workspaceChain{client: client, pool: pool, storageRoot: storageRoot, integration: integration.ID}
+}
+
+func TestMetalAgentRunContinues(t *testing.T) {
+	ctx := context.Background()
+	c := startWorkspaceChain(t, nil)
+	client, pool, storageRoot := c.client, c.pool, c.storageRoot
 	for name, run := range map[string][]string{"files": {"node", "-e", workspaceHarness}, "claude": nil} {
 		client.do(http.MethodPost, "/v1/agents", api.CreateAgentRequest{Name: name, AgentVersionSpec: api.AgentVersionSpec{
 			Harness: api.AgentHarness{Preset: "claude-code", Run: run}, PromptTemplate: "{{prompt}}", TimeoutSec: 300,
-			Integrations: map[string]string{"anthropic": integration.ID}, AIBudgetMillicents: 200_000, KeepWorkspace: true, RecordContent: true}}, nil)
+			Integrations: map[string]string{"anthropic": c.integration}, AIBudgetMillicents: 200_000, KeepWorkspace: true, RecordContent: true}}, nil)
 	}
 
 	t.Run("a seller's command finds its files", func(t *testing.T) {
@@ -150,6 +168,11 @@ func (c apiClient) runAgent(agent, prompt, from string) api.AgentRun {
 	c.t.Helper()
 	var run api.AgentRun
 	c.do(http.MethodPost, "/v1/agents/"+agent+"/runs", api.CreateAgentRunRequest{Prompt: &prompt, ContinueFrom: from}, &run)
+	return c.awaitRun(run)
+}
+
+func (c apiClient) awaitRun(run api.AgentRun) api.AgentRun {
+	c.t.Helper()
 	for deadline := time.Now().Add(6 * time.Minute); run.FinishedAt == nil; time.Sleep(time.Second) {
 		if time.Now().After(deadline) {
 			c.t.Fatalf("run %s is still %s", run.ID, run.State)

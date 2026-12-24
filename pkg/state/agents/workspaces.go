@@ -22,6 +22,9 @@ var (
 	ErrNotFinished = errors.New("agents: run has not finished")
 	// ErrWorkspaceUnavailable means the run left no workspace, or it expired.
 	ErrWorkspaceUnavailable = errors.New("agents: the run has no workspace to continue from")
+	// ErrCheckpointUnavailable means the run has no checkpoint at that step,
+	// or they expired.
+	ErrCheckpointUnavailable = errors.New("agents: the run has no checkpoint at this step")
 )
 
 // Workspace is what a finished run left for a follow-up run, or why it left
@@ -42,6 +45,9 @@ type Continuation struct {
 	SHA256    string
 	Bytes     int64
 	Session   bool
+	// Rewind is set for a run that goes back to a step. Key, SHA256 and
+	// Bytes are then the step's input image, empty until one is made.
+	Rewind *Rewind
 }
 
 // SavedWorkspace is what FinishRun records about a run's workspace: the
@@ -51,6 +57,9 @@ type SavedWorkspace struct {
 	Bytes   int64
 	Session bool
 	Reason  string
+	// CheckpointsStopped is why the run took or kept no more checkpoints
+	// before it ended; empty: it did not stop, or takes none.
+	CheckpointsStopped string
 }
 
 // continued is what a follow-up run takes over from the run it continues.
@@ -92,6 +101,9 @@ func (c continued) apply(a *Admission) error {
 	if !c.terminal {
 		return ErrNotFinished
 	}
+	if !c.available && a.FromStep != nil {
+		return ErrCheckpointUnavailable
+	}
 	if !c.available {
 		return ErrWorkspaceUnavailable
 	}
@@ -108,7 +120,7 @@ func (s *Store) linkContinuation(ctx context.Context, tx pgx.Tx, a Admission, ru
 		return nil
 	}
 	if err := s.q.InsertAgentRunContinuation(ctx, tx, sqlc.InsertAgentRunContinuationParams{RunID: runID, AccountID: a.AccountID,
-		FromRunID: a.ContinueFrom}); err != nil {
+		FromRunID: a.ContinueFrom, FromStep: optPtrInt(a.FromStep)}); err != nil {
 		return fmt.Errorf("link the continued run: %w", err)
 	}
 	return nil
@@ -121,6 +133,9 @@ func (s *Store) continuation(ctx context.Context, tx pgx.Tx, runID string) (*Con
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the continued run: %w", err)
+	}
+	if row.FromStep.Valid {
+		return s.rewind(ctx, tx, row.AccountID, row.FromRunID, int(row.FromStep.Int32))
 	}
 	return &Continuation{FromRunID: row.FromRunID, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession}, nil
 }
@@ -141,31 +156,39 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 	}
 	if w.Reason != "" {
 		if err := s.q.RefuseAgentRunWorkspace(ctx, tx, sqlc.RefuseAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Reason: w.Reason,
-			RetentionDays: api.AgentRunWorkspaceRetentionDays}); err != nil {
+			RetentionDays: api.AgentRunWorkspaceRetentionDays, CheckpointsStopped: optText(w.CheckpointsStopped)}); err != nil {
 			return fmt.Errorf("record refused workspace: %w", err)
 		}
 		return nil
 	}
 	n, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
-		SizeBytes: w.Bytes, HasSession: w.Session})
+		SizeBytes: w.Bytes, HasSession: w.Session, CheckpointsStopped: optText(w.CheckpointsStopped)})
 	if err != nil {
 		return fmt.Errorf("keep run workspace: %w", err)
 	}
 	if n != 1 {
 		return errors.New("keep run workspace: it was not reserved")
 	}
-	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
+	kept, err := s.workspacesKept(ctx, tx, accountID)
 	if err != nil {
-		return fmt.Errorf("read plan: %w", err)
+		return err
 	}
-	kept := 0
-	if p := api.Plan(plan); p.Valid() {
-		kept = api.AgentRunWorkspacesKept[p.PlanIndex()]
-	}
-	if err := s.q.ExpireExtraAgentRunWorkspaces(ctx, tx, sqlc.ExpireExtraAgentRunWorkspacesParams{AccountID: accountID, Kept: int32(kept)}); err != nil {
+	if err := s.q.ExpireExtraAgentRunWorkspaces(ctx, tx, sqlc.ExpireExtraAgentRunWorkspacesParams{AccountID: accountID, Kept: kept}); err != nil {
 		return fmt.Errorf("expire older workspaces: %w", err)
 	}
 	return nil
+}
+
+// workspacesKept is how many finished runs' files the account's plan keeps.
+func (s *Store) workspacesKept(ctx context.Context, tx pgx.Tx, accountID string) (int32, error) {
+	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
+	if err != nil {
+		return 0, fmt.Errorf("read plan: %w", err)
+	}
+	if p := api.Plan(plan); p.Valid() {
+		return int32(api.AgentRunWorkspacesKept[p.PlanIndex()]), nil
+	}
+	return 0, nil
 }
 
 // ExpiredWorkspace is a workspace to delete; Key is empty when it has no

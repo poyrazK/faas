@@ -268,6 +268,8 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	cfg.ApprovalDeadlineCredit = strings.TrimSpace(getenv("FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT")) == "1"
 	// ADR-20261027090010 amendment 2: off until every node knows the field.
 	cfg.PartialOutputs = strings.TrimSpace(getenv("FAAS_AGENTD_PARTIAL_OUTPUTS")) == "1"
+	// ADR-20261224190000: likewise, and only with kept workspaces.
+	cfg.Checkpoints = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_CHECKPOINTS")) == "1"
 	target := strings.TrimSpace(getenv("FAAS_AGENTD_SCHEDD_TARGET"))
 	if target == "" {
 		target = "unix:///run/faas/schedd.sock"
