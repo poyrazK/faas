@@ -40,16 +40,12 @@ func readBackSwapped(ctx context.Context, pid, workers int) (int64, error) {
 	defer func() { _ = pagemap.Close() }()
 	var segments [][2]int64
 	for _, line := range strings.Split(string(maps), "\n") {
-		// parseMapsLine leaves out anonymous mappings, which these mostly are.
-		addrs, _, _ := strings.Cut(line, " ")
-		from, to, _ := strings.Cut(addrs, "-")
-		start, ok := parseHexAddr(from)
-		end, ok2 := parseHexAddr(to)
-		if !ok || !ok2 {
+		vma, ok := parseMapsLine(line)
+		if !ok {
 			continue
 		}
-		for at := start; at < end; at += readBackSegment {
-			segments = append(segments, [2]int64{at, min(at+readBackSegment, end)})
+		for at := vma.start; at < vma.end; at += readBackSegment {
+			segments = append(segments, [2]int64{at, min(at+readBackSegment, vma.end)})
 		}
 	}
 	var next, total atomic.Int64
