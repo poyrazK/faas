@@ -5419,7 +5419,7 @@ A changed file blocks the batch. Check per-file results if rollback is partial.
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5433,6 +5433,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--label <K=V>` | label K=V (repeatable) |  |
 | `--network <MODE>` | egress: none, registries (default) or web | one of `none` · `registries` · `web` |
 | `--egress-proxy <NAME>` | a web session leaves through this egress proxy (see sandbox browser proxies) |  |
+| `--static-egress <KIND>` | leave from a published IPv4 address you can allowlist (see sandbox egress address list); uses web unless --network says registries | one of `shared` |
 | `--browser` | boot the sandbox browser in the session |  |
 | `--record` | record the browser session |  |
 | `--max-actions <N>` | the most browser actions the session runs (default: the plan&#39;s) |  |
@@ -5473,6 +5474,7 @@ gregale sandbox session create --network web --browser --locale de-DE --timezone
 gregale sandbox session create --network web --browser --device iphone-15
 gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile
 gregale sandbox session create --network web --egress-proxy office
+gregale sandbox session create --network web --static-egress shared
 gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m
 ```
 
@@ -6838,7 +6840,7 @@ End an active run
 
 ### sandbox egress
 
-Read or change the account&#39;s default egress policy for web sessions
+policy · address
 
 #### sandbox egress policy
 
@@ -6877,6 +6879,27 @@ The rules replace the policy whole. Web sessions started afterwards take it; run
 Remove the account&#39;s egress policy, so each session&#39;s own rules decide
 
 `gregale sandbox egress policy clear`
+
+#### sandbox egress address
+
+List the fixed addresses static egress sandbox sessions leave from
+
+`gregale sandbox egress address <list>`
+
+##### sandbox egress address list
+
+List the addresses to put in an allowlist
+
+`gregale sandbox egress address list`
+
+Examples:
+
+```sh
+gregale sandbox egress address list
+gregale sandbox egress address list --json
+```
+
+A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them. The list covers IPv4 only: a session may reach a host that has an IPv6 address over IPv6, so connect to it over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
 
 ### sandbox sdk
 
