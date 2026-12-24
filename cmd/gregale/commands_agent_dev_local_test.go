@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -70,14 +69,18 @@ func TestAgentLocalRunSandboxProfile(t *testing.T) {
 		`{ preset: codex, run: [sh, -c, "codex exec --yolo hi"] }`:                  false,
 		"{ build: agents/triage, run: [codex] }":                                    true,
 		`{ build: agents/triage, run: [sh, -c, "cd x && /usr/bin/codex exec"] }`:    true,
-		"{ build: agents/triage, run: [node, agent.mjs, --model, gpt-5-codex] }":    false,
+		`{ preset: claude-code, run: [claude, -p, "Review; codex {prompt}"] }`:      false,
+		"{ build: agents/triage, run: [node, agent.mjs, --dir, codex] }":            false,
 	} {
 		r := localAgent(t, harness)
+		if slices.Contains(r.containerArgs("run-1"), "apparmor=unconfined") {
+			t.Errorf("%s: names AppArmor to a Docker without it", harness)
+		}
+		r.appArmor = true
 		args := r.containerArgs("run-1")
 		for option, want := range map[string]bool{
 			"seccomp=/tmp/run/seccomp.json": want,
-			"apparmor=unconfined":           want && runtime.GOOS == "linux",
-			"systempaths=unconfined":        want && runtime.GOOS == "linux",
+			"apparmor=unconfined":           want,
 		} {
 			if got := slices.Contains(args, option); got != want {
 				t.Errorf("%s: %s = %v, want %v", harness, option, got, want)
@@ -91,6 +94,26 @@ func TestAgentLocalRunSandboxProfile(t *testing.T) {
 		}
 		if !slices.Contains(args, "no-new-privileges") || !slices.Contains(args, "ALL") {
 			t.Errorf("%s: %q", harness, args)
+		}
+	}
+}
+
+func TestStartsCodex(t *testing.T) {
+	for _, command := range [][]string{
+		{"codex", "exec"}, {"/usr/bin/codex"}, {"npx", "-y", "@openai/codex@1", "exec"}, {"env", "A=1", "codex"},
+		{"tini", "--", "codex"}, {"sh", "-c", "cd x && codex exec"}, {"/bin/bash", "-lc", "A=1 codex"},
+		{"sh", "-c", "set -e\nif codex exec; then echo; fi"}, {"sh", "-c", "out=$(codex exec)"},
+	} {
+		if !startsCodex(command) {
+			t.Errorf("%q does not start Codex", command)
+		}
+	}
+	for _, command := range [][]string{
+		nil, {"node", "agent.mjs", "codex"}, {"node", "a.mjs", "--model", "gpt-5-codex"}, {"claude", "-p", "Fix; codex x"},
+		{"sh", "-c"}, {"sh", "run.sh", "codex"}, {"sh", "-c", "cd codex && node a.mjs"}, {"codex-like"}, {"npx", "codex-lint"},
+	} {
+		if startsCodex(command) {
+			t.Errorf("%q starts Codex", command)
 		}
 	}
 }

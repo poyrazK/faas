@@ -49,6 +49,9 @@ type agentLocalRun struct {
 	// this process, by name, so their values never enter an argument list.
 	env     map[string]string
 	secrets []string
+	// appArmor is whether Docker confines containers with AppArmor. Docker may
+	// run in a virtual machine, so this system does not tell.
+	appArmor bool
 }
 
 // cmdAgentDevLocal runs one agent of the local gregale.yaml in a container
@@ -63,13 +66,15 @@ func cmdAgentDevLocal(o agentDevOptions) int {
 		}
 		return printErr(title, err)
 	}
-	if err := dockerAnswers(ctx); err != nil {
+	appArmor, err := dockerAppArmor(ctx)
+	if err != nil {
 		return failed("Docker is not available", err)
 	}
 	run, err := newAgentLocalRun(o)
 	if err != nil {
 		return printErr("Could not prepare the run", err)
 	}
+	run.appArmor = appArmor
 	keep := false
 	defer func() { run.clean(keep) }()
 	run.warnDifferences()
@@ -91,17 +96,19 @@ func cmdAgentDevLocal(o agentDevOptions) int {
 // connections and never answers.
 const agentLocalDockerWait = 20 * time.Second
 
-func dockerAnswers(ctx context.Context) error {
+// dockerAppArmor checks that Docker answers, and reports whether it confines
+// containers with AppArmor.
+func dockerAppArmor(ctx context.Context) (bool, error) {
 	limited, cancel := context.WithTimeout(ctx, agentLocalDockerWait)
 	defer cancel()
-	err := exec.CommandContext(limited, "docker", "info", "--format", "{{.ServerVersion}}").Run()
+	out, err := exec.CommandContext(limited, "docker", "info", "--format", "{{json .SecurityOptions}}").Output()
 	if err == nil {
-		return nil
+		return bytes.Contains(out, []byte("name=apparmor")), nil
 	}
 	if limited.Err() != nil && ctx.Err() == nil {
-		return fmt.Errorf("Docker did not answer within %s; restart it, or run without --local", agentLocalDockerWait) //nolint:staticcheck // a product name.
+		return false, fmt.Errorf("Docker did not answer within %s; restart it, or run without --local", agentLocalDockerWait) //nolint:staticcheck // a product name.
 	}
-	return errors.New("--local runs the agent in a container; install and start Docker, or run without --local")
+	return false, errors.New("--local runs the agent in a container; install and start Docker, or run without --local")
 }
 
 func newAgentLocalRun(o agentDevOptions) (*agentLocalRun, error) {
@@ -300,26 +307,51 @@ func agentLocalSeccomp() ([]byte, error) {
 	return json.Marshal(profile)
 }
 
+// codexProgram is codex as the program a command line starts, by path or
+// package too, after words that only start another program.
+const codexProgram = `\s*(?:(?:env|exec|npx|tini|dumb-init|if|then|do|else|!|\{|-\S+|\w+=\S*)\s+)*(?:\S*/)?codex(?:@\S+)?(?:\s|$)`
+
 var (
-	// codexCommand is codex as a program: "codex", "/usr/bin/codex" or
-	// "@openai/codex@1", but not the model "gpt-5-codex".
-	codexCommand = regexp.MustCompile(`(^|[^\w.-])codex($|[^\w-])`)
+	codexCommand = regexp.MustCompile(`^` + codexProgram)
+	codexScript  = regexp.MustCompile("(?:^|[;&|(\\n`])" + codexProgram)
+	shellCommand = regexp.MustCompile(`^(?:\S*/)?(?:sh|ash|bash|dash|zsh)$`)
+	shellInline  = regexp.MustCompile(`^-\w*c$`)
 	// codexUnsandboxed is how a command turns Codex's sandbox off.
 	codexUnsandboxed = regexp.MustCompile(`danger-full-access|--dangerously-bypass-approvals-and-sandbox|--yolo\b`)
 )
 
+// startsCodex reports whether a command starts Codex itself or in the script
+// of its sh -c. The word in a prompt, a folder or a flag does not count.
+func startsCodex(command []string) bool {
+	if len(command) == 0 {
+		return false
+	}
+	if shellCommand.MatchString(command[0]) {
+		i := slices.IndexFunc(command, shellInline.MatchString)
+		return i > 0 && i+1 < len(command) && codexScript.MatchString(command[i+1])
+	}
+	return codexCommand.MatchString(strings.Join(command, " "))
+}
+
 // usesCodexSandbox reports whether the agent's command starts Codex with its
 // sandbox on. Only then is the container's confinement relaxed.
 func (r *agentLocalRun) usesCodexSandbox() bool {
-	command := r.agent.Harness.Run
-	if preset, ok := agentpresets.Lookup(r.agent.Harness.Preset); ok && len(command) == 0 {
-		command = preset.Run
+	h := r.agent.Harness
+	command := h.Run
+	if r.agent.BuildDir() == "" {
+		preset, _ := agentpresets.Lookup(h.Preset)
+		if preset.Name != "codex" {
+			return false
+		}
+		if len(command) == 0 {
+			command = preset.Run
+		}
 	}
-	return slices.ContainsFunc(command, codexCommand.MatchString) && !slices.ContainsFunc(command, codexUnsandboxed.MatchString)
+	return startsCodex(command) && !slices.ContainsFunc(command, codexUnsandboxed.MatchString)
 }
 
-// refuseRoot keeps root out of a container with a relaxed confinement: its
-// files in /proc/sys are the machine's own, and root owns them.
+// refuseRoot keeps the machine's root out of the relaxed container, where it
+// could make namespaces and mounts without AppArmor in its way.
 func (r *agentLocalRun) refuseRoot(goos string, uid int) error {
 	if goos == "linux" && uid == 0 && r.usesCodexSandbox() {
 		return errors.New("Codex's sandbox needs a container that is not safe for root; run this command as an ordinary user, or without --local") //nolint:staticcheck // a product name.
@@ -422,11 +454,10 @@ func (r *agentLocalRun) containerArgs(name string) []string {
 	}
 	if r.usesCodexSandbox() {
 		args = append(args, "--security-opt", "seccomp="+filepath.Join(r.dir, agentLocalSeccompFile))
-		if runtime.GOOS == "linux" {
-			// Docker's AppArmor profile refuses every mount, and the kernel
-			// refuses a new /proc while Docker hides parts of the old one.
-			// Both guard settings that only root can change; see refuseRoot.
-			args = append(args, "--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined")
+		if r.appArmor {
+			// Docker's own AppArmor profile refuses every mount. Its hidden
+			// /proc paths stay: Codex's bubblewrap does without a new /proc.
+			args = append(args, "--security-opt", "apparmor=unconfined")
 		}
 	}
 	return append(args, "--user", user)
