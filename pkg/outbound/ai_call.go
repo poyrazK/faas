@@ -109,11 +109,11 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 	plan.outputCappable = plan.endpoint.generation && plan.endpoint.media == aiMediaNone && ai != nil &&
 		plan.facts.ceilingKnown && plan.facts.outputCeiling == 0
 	if guarded && plan.guard.MaxOutputTokens != nil && plan.endpoint.generation {
-		ceiling := *plan.guard.MaxOutputTokens
+		perAnswer := *plan.guard.MaxOutputTokens
 		if integration.Supplied != nil {
-			ceiling = min(ceiling, integration.Supplied.MaxOutputTokens)
+			perAnswer = min(perAnswer, integration.Supplied.MaxOutputTokens)
 		}
-		if rejection := applyOutputCeiling(plan, ai, ceiling); rejection != nil {
+		if rejection := applyOutputCeiling(plan, ai, *plan.guard.MaxOutputTokens, perAnswer); rejection != nil {
 			return nil, rejection
 		}
 	}
@@ -179,7 +179,7 @@ func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPla
 	return 0, false
 }
 
-func applyOutputCeiling(plan *aiCallPlan, ai *aiRequest, ceiling int64) *aiCallRejection {
+func applyOutputCeiling(plan *aiCallPlan, ai *aiRequest, ceiling, perAnswer int64) *aiCallRejection {
 	unenforceable := &aiCallRejection{http.StatusBadRequest, "outbound_ai_max_tokens_unenforceable",
 		"The gateway cannot apply this app's output-token ceiling to the request"}
 	if !plan.facts.ceilingKnown || ai == nil {
@@ -193,7 +193,7 @@ func applyOutputCeiling(plan *aiCallPlan, ai *aiRequest, ceiling int64) *aiCallR
 			"The requested output tokens, times the answers asked for, exceed this app's ceiling"}
 	}
 	if plan.facts.outputCeiling == 0 {
-		ceiling /= choices
+		ceiling = min(ceiling/choices, perAnswer)
 		if ceiling == 0 {
 			return &aiCallRejection{http.StatusBadRequest, "outbound_ai_max_tokens_exceeded",
 				"The answers asked for exceed this app's output-token ceiling"}

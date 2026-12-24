@@ -861,6 +861,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheEligible := internal.trial == nil && internal.comparison == nil && workflowIdentity == nil && batch == nil && !isQualification && (outboundCacheRequestEligible(upstreamReq, integration.ResponseCacheTTLSeconds) ||
 		aiCacheEligible(upstreamReq, aiReq, integration.ResponseCacheTTLSeconds))
+	if integration.Supplied != nil && requestCacheControlDisablesCaching(r.Header) {
+		// The supplier's request does not carry the caller's header.
+		cacheEligible = false
+	}
 	cacheKey := ""
 	if cacheEligible {
 		// Keyed before the credential is applied: every key of a pool, and

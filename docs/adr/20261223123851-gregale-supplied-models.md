@@ -61,7 +61,10 @@ The key is read for each call, and only if the supplier still has the origin
 the call is going to. A supplier moved in between answers 503 for that call.
 
 Agent runs, stateless Runs and workflows require a customer key and stay
-refused. Gregale-supplied models are never offered to Claude Code runs
+refused. Model comparisons and agent trials refuse them too: their estimate
+reads the customer's price list. The integration stays in the OpenAI format and
+cannot serve as an `openai_moderation` moderator; the `classifier` kind works.
+Gregale-supplied models are never offered to Claude Code runs
 (ADR-20261027090010).
 
 ### 4. Money
@@ -105,9 +108,11 @@ Allowances are operator settings, changed without a release, and start at 0.
 
 ### 6. Buying credit
 
-Credit packs are one-time Polar products. The order's product decides the
-credit, not the amount paid, which includes tax. The provider's order ID makes
-the grant idempotent. Refunds take back a proportional amount. A refund can
+Credit packs are one-time Polar products. The checkout writes the pack size
+into the order's metadata, which decides the credit even after the pack leaves
+the configuration; an order without it goes by its product. The amount paid does
+not count, since it includes tax. The provider's order ID makes the grant
+idempotent. Refunds take back a proportional amount. A refund can
 arrive before its purchase, so a refund of an unknown order is kept for 90 days
 in `ai_model_early_refunds` and applied when the purchase arrives. Operators
 can also grant credit by hand; a repeated grant adds nothing and says so. Every

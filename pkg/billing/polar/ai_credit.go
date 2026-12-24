@@ -19,8 +19,14 @@ import (
 
 var _ billing.AICreditSeller = (*Provider)(nil)
 
-// metadataAccountID is the checkout metadata key Polar copies to the order.
-const metadataAccountID = "faas_account_id"
+// Checkout metadata keys Polar copies to the order. The pack size keeps an
+// order recognizable after its product leaves the configuration.
+const (
+	metadataAccountID = "faas_account_id"
+	metadataPackCents = "faas_ai_credit_cents"
+)
+
+const aiCreditPackMaxCents = api.AIModelCreditGrantMaxMillicents / api.MillicentsPerCent
 
 // parseAICreditPacks reads "1000=<product>,5000=<product>": a pack's price in
 // US cents and the one-time Polar product that sells it. The price is also
@@ -34,7 +40,7 @@ func parseAICreditPacks(value string, plans map[api.Plan]string) (map[int64]stri
 		amount, product, _ := strings.Cut(item, "=")
 		cents, err := strconv.ParseInt(strings.TrimSpace(amount), 10, 64)
 		product = strings.TrimSpace(product)
-		if err != nil || cents < 1 || cents > api.AIModelCreditGrantMaxMillicents/api.MillicentsPerCent || product == "" {
+		if err != nil || cents < 1 || cents > aiCreditPackMaxCents || product == "" {
 			return nil, fmt.Errorf("polar: ai_credit_packs entry %q must be <cents>=<product id>", item)
 		}
 		if _, repeated := packs[cents]; repeated {
@@ -53,6 +59,15 @@ func parseAICreditPacks(value string, plans map[api.Plan]string) (map[int64]stri
 		packs[cents] = product
 	}
 	return packs, nil
+}
+
+// orderAICreditPack is the pack an order bought in US cents, or 0. What the
+// checkout sold decides; the product only covers an order without it.
+func (p *Provider) orderAICreditPack(data map[string]any) int64 {
+	if cents, err := strconv.ParseInt(nestedString(data, "metadata", metadataPackCents), 10, 64); err == nil && cents > 0 && cents <= aiCreditPackMaxCents {
+		return cents
+	}
+	return p.aiCreditPack(firstString(data, "product_id", nestedString(data, "product", "id")))
 }
 
 func (p *Provider) aiCreditPack(productID string) int64 {
@@ -91,7 +106,7 @@ func (p *Provider) CreateAICreditCheckout(ctx context.Context, acct state.Accoun
 		"products":             []string{productID},
 		"customer_id":          acct.ProviderCustomerID,
 		"allow_discount_codes": false,
-		"metadata":             map[string]any{metadataAccountID: acct.ID},
+		"metadata":             map[string]any{metadataAccountID: acct.ID, metadataPackCents: strconv.FormatInt(packCents, 10)},
 	}
 	if p.successURL != "" {
 		body["success_url"] = p.successURL

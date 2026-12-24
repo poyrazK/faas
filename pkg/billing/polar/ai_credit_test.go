@@ -93,6 +93,7 @@ func TestVerifyWebhookMarksAICreditOrders(t *testing.T) {
 	}{
 		{"paid", `{"type":"order.paid","data":{"id":"o1","customer_id":"c1","product_id":"pack-10","total_amount":1200,"currency":"usd","metadata":{"faas_account_id":"account-1"}}}`, billing.EventPaymentSucceeded, 1000},
 		{"created", `{"type":"order.created","data":{"id":"o1","customer_id":"c1","product_id":"pack-10","currency":"usd","metadata":{"faas_account_id":"account-1"}}}`, billing.EventUnknown, 1000},
+		{"pack no longer sold", `{"type":"order.paid","data":{"id":"o3","customer_id":"c1","product_id":"old-pack","total_amount":2400,"currency":"usd","metadata":{"faas_account_id":"account-1","faas_ai_credit_cents":"2000"}}}`, billing.EventPaymentSucceeded, 2000},
 		{"plan order", `{"type":"order.paid","data":{"id":"o2","customer_id":"c1","product_id":"pro-product","total_amount":2000,"currency":"usd"}}`, billing.EventPaymentSucceeded, 0},
 		{"refunded order", `{"type":"order.refunded","data":{"id":"o1","customer_id":"c1","product_id":"pack-10","refunded_amount":1000,"currency":"usd"}}`, billing.EventRefundProcessed, 0},
 	} {

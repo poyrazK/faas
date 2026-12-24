@@ -115,6 +115,37 @@ func TestSuppliedOutputRoom(t *testing.T) {
 	}
 }
 
+func TestSuppliedOutputRoomIgnoresHTMLEscapes(t *testing.T) {
+	integration := suppliedTestIntegration()
+	model := integration.SuppliedModels["open-chat"]
+	model.ContextTokens, model.MaxOutputTokens = 10_000, 4000
+	integration.SuppliedModels["open-chat"] = model
+	r := httptest.NewRequest("POST", "http://x/v1/chat/completions", nil)
+	ai := &aiRequest{body: []byte(`{"model":"open-chat","messages":[{"role":"user","content":"` + strings.Repeat("<p>&</p>", 1000) + `"}]}`)}
+	got, refused := selectSuppliedModel(r, integration, r.URL.Path, ai)
+	if refused != nil || got.Supplied.MaxOutputTokens != 4000 || !strings.Contains(string(ai.body), "<p>&</p>") {
+		t.Fatalf("limit = %+v, %+v", got.Supplied, refused)
+	}
+}
+
+// An app's ceiling bounds the whole call; the model's bounds one answer.
+func TestSuppliedCeilingCountsAnswersOnce(t *testing.T) {
+	ceiling := int64(3000)
+	integration := suppliedTestIntegration() // 1000 tokens an answer
+	model := integration.SuppliedModels["open-chat"]
+	integration.Supplied = &model
+	integration.BindingAIGuardrails = map[string]AIGuardrails{"app-1": {MaxOutputTokens: &ceiling}}
+	if _, rejection := planForTest(t, integration, "app-1", "/v1/chat/completions", `{"model":"open-chat","max_tokens":900,"n":3}`); rejection != nil {
+		t.Fatalf("3 x 900 under 3000 refused: %+v", rejection)
+	}
+	for body, want := range map[string]int64{`{"model":"open-chat","n":2}`: 1000, `{"model":"open-chat","n":6}`: 500} {
+		plan, rejection := planForTest(t, integration, "app-1", "/v1/chat/completions", body)
+		if rejection != nil || plan.facts.outputCeiling != want {
+			t.Fatalf("%s: %+v %+v, want %d an answer", body, plan, rejection, want)
+		}
+	}
+}
+
 func TestRouteFallsBackWhenGregaleCannotServe(t *testing.T) {
 	for _, tc := range []struct {
 		status    int
@@ -372,6 +403,16 @@ func TestSuppliedModelCacheHidesTheSupplier(t *testing.T) {
 	}
 	if len(f.bodies) != 1 {
 		t.Fatalf("supplier calls = %d, want the second answered from the cache", len(f.bodies))
+	}
+	// The caller's own Cache-Control counts, though the supplier never sees it.
+	fresh := httptest.NewRequestWithContext(withRelayPrincipal(context.Background(), relayPrincipal{app: WorkloadIdentity{AccountID: f.account.ID, AppID: f.app.ID}}),
+		http.MethodPost, "http://outboundd"+Prefix+f.offer.ID+"/v1/chat/completions", strings.NewReader(`{"model":"open-chat","temperature":0,"messages":[{"role":"user","content":"hi"}]}`))
+	fresh.Header.Set("Content-Type", "application/json")
+	fresh.Header.Set("Cache-Control", "no-cache")
+	recorder := httptest.NewRecorder()
+	f.handler.ServeHTTP(recorder, fresh)
+	if recorder.Code != http.StatusOK || len(f.bodies) != 2 {
+		t.Fatalf("no-cache call = %d, supplier calls = %d", recorder.Code, len(f.bodies))
 	}
 	resp := &http.Response{StatusCode: 200, Header: http.Header{"Cache-Control": {"no-store"}}}
 	if ttl := suppliedCacheTTL(resp, 60, time.Now()); ttl != 0 {

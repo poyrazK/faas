@@ -154,7 +154,7 @@ func parsePolarEvent(payload []byte, eventID string, p *Provider) (billing.Event
 		Invoice:        polarInvoice(raw.Type, data),
 	}
 	if strings.HasPrefix(raw.Type, "order.") {
-		pack := p.aiCreditPack(firstString(data, "product_id", nestedString(data, "product", "id")))
+		pack := p.orderAICreditPack(data)
 		if event.Invoice != nil {
 			event.Invoice.Details.AICreditPack = pack > 0
 		}

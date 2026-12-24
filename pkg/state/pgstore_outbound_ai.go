@@ -85,7 +85,9 @@ func (s *PgStore) SetOutboundAIPolicy(ctx context.Context, accountID, integratio
 		       ai_response_moderation = CASE WHEN $3 = '' THEN 'off' ELSE ai_response_moderation END,
 		       updated_at = now()
 		 WHERE account_id = $1 AND id = $2 AND owner_kind = 'customer'
-		   AND provider_auth_mode = 'managed' AND enabled`,
+		   AND provider_auth_mode = 'managed' AND enabled
+		   -- Gregale's own models only speak the OpenAI format.
+		   AND (credential_source <> 'gregale' OR $3 = 'openai')`,
 		mustPgUUID(accountID), mustPgUUID(integrationID), policy.Provider, policy.DailyTokenLimit,
 		policy.DailyCostLimit, policy.MonthlyCostLimit, policy.RequestLogEnabled,
 		policy.UserDailyTokenLimit, policy.UserDailyCostLimit, policy.RequestLogContent, policy.LogExport,
@@ -96,9 +98,26 @@ func (s *PgStore) SetOutboundAIPolicy(ctx context.Context, accountID, integratio
 		return mapErr(err)
 	}
 	if command.RowsAffected() != 1 {
-		return ErrNotFound
+		return s.refusedOutboundAIUpdate(ctx, accountID, integrationID)
 	}
 	return nil
+}
+
+// refusedOutboundAIUpdate tells an integration that refused the values from
+// one that is not there.
+func (s *PgStore) refusedOutboundAIUpdate(ctx context.Context, accountID, integrationID string) error {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM outbound_integrations
+		                WHERE account_id = $1 AND id = $2 AND owner_kind = 'customer'
+		                  AND provider_auth_mode = 'managed' AND enabled)`,
+		mustPgUUID(accountID), mustPgUUID(integrationID)).Scan(&exists); err != nil {
+		return mapErr(err)
+	}
+	if exists {
+		return ErrInvalidArgument
+	}
+	return ErrNotFound
 }
 
 // checkOutboundAISemanticCache returns the stored JSON of the policy's
@@ -354,7 +373,8 @@ var _ OutboundAIContentPolicyStore = (*PgStore)(nil)
 // guardrails (ADR-997), moderation check (ADR-1340) and response checks
 // (ADR-1435). An active policy needs an AI provider, and a moderation check
 // that requests or responses use names one of the account's own enabled
-// customer AI integrations: an OpenAI one for openai_moderation. Bumping
+// customer AI integrations: the customer's own OpenAI one for
+// openai_moderation, which Gregale's models do not serve. Bumping
 // updated_at gives outboundd a new policy revision.
 func (s *PgStore) SetOutboundAIContentPolicy(ctx context.Context, accountID, integrationID string, policy api.OutboundAIContentPolicy) error {
 	if !policy.Valid() {
@@ -376,7 +396,7 @@ func (s *PgStore) SetOutboundAIContentPolicy(ctx context.Context, accountID, int
 		        SELECT 1 FROM outbound_integrations moderator
 		         WHERE moderator.id = $11 AND moderator.account_id = $1 AND moderator.owner_kind = 'customer'
 		           AND moderator.provider_auth_mode = 'managed' AND moderator.enabled AND moderator.ai_provider IS NOT NULL
-		           AND ($10 <> 'openai_moderation' OR moderator.ai_provider = 'openai')))
+		           AND ($10 <> 'openai_moderation' OR (moderator.ai_provider = 'openai' AND moderator.credential_source <> 'gregale'))))
 		RETURNING ai_provider IS NOT NULL`,
 		mustPgUUID(accountID), mustPgUUID(integrationID), policy.Email, policy.PaymentCard, policy.IBAN, policy.Secret,
 		policy.BlockedTerms, policy.Active() || policy.Moderation.Active() || policy.Response.Active(), policy.Moderation.Action,
@@ -384,18 +404,7 @@ func (s *PgStore) SetOutboundAIContentPolicy(ctx context.Context, accountID, int
 		policy.Moderation.OnError, policy.Response.Email, policy.Response.PaymentCard, policy.Response.IBAN, policy.Response.Secret,
 		policy.Response.BlockedTerms, policy.Response.Moderation).Scan(&hasProvider)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var exists bool
-		if err := s.pool.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM outbound_integrations
-			                WHERE account_id = $1 AND id = $2 AND owner_kind = 'customer'
-			                  AND provider_auth_mode = 'managed' AND enabled)`,
-			mustPgUUID(accountID), mustPgUUID(integrationID)).Scan(&exists); err != nil {
-			return mapErr(err)
-		}
-		if exists {
-			return ErrInvalidArgument
-		}
-		return ErrNotFound
+		return s.refusedOutboundAIUpdate(ctx, accountID, integrationID)
 	}
 	return mapErr(err)
 }

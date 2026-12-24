@@ -92,8 +92,10 @@ func cleanFlat(what string, raw json.RawMessage, allowed map[string]bool) (json.
 	return writeClean(what, fields)
 }
 
+// writeClean leaves out HTML escapes, which would make a "<" six bytes and a
+// prompt of HTML or code look far longer than it is.
 func writeClean(what string, value any) (json.RawMessage, *aiCallRejection) {
-	raw, err := json.Marshal(value)
+	raw, err := marshalPlain(value)
 	if err != nil {
 		return nil, suppliedRequestInvalid(what + " could not be read")
 	}

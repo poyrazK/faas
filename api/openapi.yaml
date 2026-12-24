@@ -118532,8 +118532,8 @@ components:
         runs_enabled: { type: boolean, description: Whether account policy grants use by stateless Runs. }
         credential_source:
           type: string
-          enum: [operator_env, customer_sealed]
-          description: Who supplies the provider Authorization value.
+          enum: [operator_env, customer_sealed, gregale]
+          description: Who supplies the provider Authorization value; gregale marks the integration for models Gregale supplies.
         credential_configured:
           type: boolean
           description: Whether the selected source currently has a credential; never reveals its value.
@@ -119146,16 +119146,13 @@ components:
         available_millicents: { type: integer, format: int64, minimum: 0, description: 'What the next calls can spend.' }
         allowance_resets_at: { type: string, format: date-time }
     AIModelCreditGrant:
-      type: object
       description: The balance after a credit grant.
-      required: [credit_millicents, allowance_millicents, allowance_used_millicents, available_millicents, allowance_resets_at, already_granted]
-      properties:
-        credit_millicents: { type: integer, format: int64, description: 'Prepaid credit after the grant; negative when a debt is larger.' }
-        allowance_millicents: { type: integer, format: int64, minimum: 0, description: 'Monthly allowance of the account plan.' }
-        allowance_used_millicents: { type: integer, format: int64, minimum: 0, description: 'Allowance used this UTC month, repaid debt included.' }
-        available_millicents: { type: integer, format: int64, minimum: 0, description: 'Allowance left plus credit after the grant.' }
-        allowance_resets_at: { type: string, format: date-time, description: 'Start of the next UTC month.' }
-        already_granted: { type: boolean, description: 'This Idempotency-Key granted the credit before; nothing was added.' }
+      allOf:
+        - $ref: '#/components/schemas/AIModelBalance'
+        - type: object
+          required: [already_granted]
+          properties:
+            already_granted: { type: boolean, description: 'This Idempotency-Key granted the credit before; nothing was added.' }
     AIModelCreditEntry:
       type: object
       description: One change of AI model credit.

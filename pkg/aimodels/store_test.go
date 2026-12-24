@@ -186,3 +186,49 @@ func TestGrantReportsARepeat(t *testing.T) {
 		t.Fatalf("credit = %d", got)
 	}
 }
+
+// The gateway serves the Gregale integration only as an OpenAI-format one,
+// and its models have no moderation endpoint.
+func TestGregaleIntegrationKeepsItsFormat(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	pg, mem := state.NewPgStore(pool), state.NewMemStore()
+	account, err := pg.CreateAccount(ctx, "models-"+uuid.NewString()+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := aimodels.New(pool).Connect(ctx, account.ID, state.MaxCustomerOutboundIntegrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.SeedOutboundIntegrationOffer(state.OutboundIntegrationOffer{ID: id, AccountID: account.ID, Name: "gregale", OwnerKind: "customer",
+		CredentialSource: "gregale", Enabled: true, AIProvider: api.OutboundAIProviderOpenAI})
+	for name, store := range map[string]interface {
+		state.OutboundAIStore
+		state.OutboundAIContentPolicyStore
+	}{"postgres": pg, "memory": mem} {
+		for _, provider := range []string{"", api.OutboundAIProviderAnthropic} {
+			if err := store.SetOutboundAIPolicy(ctx, account.ID, id, state.OutboundAIPolicy{Provider: provider}); !errors.Is(err, state.ErrInvalidArgument) {
+				t.Errorf("%s: provider %q = %v", name, provider, err)
+			}
+		}
+		if err := store.SetOutboundAIPolicy(ctx, account.ID, uuid.NewString(), state.OutboundAIPolicy{}); !errors.Is(err, state.ErrNotFound) {
+			t.Errorf("%s: missing integration = %v", name, err)
+		}
+		limit := int64(1000)
+		if err := store.SetOutboundAIPolicy(ctx, account.ID, id, state.OutboundAIPolicy{Provider: api.OutboundAIProviderOpenAI, DailyCostLimit: &limit}); err != nil {
+			t.Errorf("%s: ordinary policy = %v", name, err)
+		}
+		moderation := api.OutboundAIModeration{Action: "block", Kind: api.OutboundAIModerationKindOpenAI, IntegrationID: id, Categories: []string{"hate"}, OnError: "block"}
+		if err := store.SetOutboundAIContentPolicy(ctx, account.ID, id, api.OutboundAIContentPolicy{Moderation: moderation}); !errors.Is(err, state.ErrInvalidArgument) {
+			t.Errorf("%s: openai_moderation = %v", name, err)
+		}
+		moderation.Kind, moderation.Model = api.OutboundAIModerationKindClassifier, "open-chat"
+		if err := store.SetOutboundAIContentPolicy(ctx, account.ID, id, api.OutboundAIContentPolicy{Moderation: moderation}); err != nil {
+			t.Errorf("%s: classifier = %v", name, err)
+		}
+	}
+}

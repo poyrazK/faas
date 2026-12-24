@@ -151,7 +151,7 @@ func selectSuppliedModel(r *http.Request, integration Integration, path string, 
 		if rejection := normalizeSuppliedChat(fields, model); rejection != nil {
 			return integration, rejection
 		}
-		body, err := json.Marshal(fields)
+		body, err := marshalPlain(fields)
 		if err != nil {
 			return integration, suppliedRequestInvalid("The request body could not be read")
 		}
@@ -276,6 +276,11 @@ func (h *Handler) prepareSuppliedCall(ctx context.Context, w http.ResponseWriter
 			return unavailable()
 		}
 		ai.body = body
+		plan.facts.outputCeiling = model.MaxOutputTokens
+	}
+	if model.MaxOutputTokens < integration.SuppliedModels[model.Name].MaxOutputTokens {
+		// selectSuppliedModel lowered the limit to what the input leaves.
+		w.Header().Set(AIOutputCappedHeader, strconv.FormatInt(plan.facts.outputCeiling, 10))
 	}
 	body, err := withModel(ai.body, model.SupplierModel)
 	if err != nil {

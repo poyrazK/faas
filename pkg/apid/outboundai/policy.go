@@ -11,7 +11,7 @@ import (
 
 // PolicyInvalidDetail explains a rejected AI policy; integration creation
 // in apidserver shares it.
-const PolicyInvalidDetail = "ai_provider must be openai, anthropic, gemini, azure_openai, bedrock or vertex; token limits (1 to 100,000,000,000), cost limits (1 to 1,000,000,000,000 millicents) and the request log require a provider; request_log_content requires the request log; log_export and allow_unmetered require a provider; trace limits require a provider: trace_max_calls 1 to 1,000,000, trace_max_cost_millicents 1 to 1,000,000,000,000 and trace_max_repeated_tool_calls 1 to 1,000; online_evaluation needs request_log_content, a sample_percent of 1 to 100, a judge_integration_id naming one of the account's enabled AI integrations, a judge_model and a rubric of at most 1,000 bytes; quality_alerts requires a provider"
+const PolicyInvalidDetail = "ai_provider must be openai, anthropic, gemini, azure_openai, bedrock or vertex, and stay openai for models supplied by Gregale; token limits (1 to 100,000,000,000), cost limits (1 to 1,000,000,000,000 millicents) and the request log require a provider; request_log_content requires the request log; log_export and allow_unmetered require a provider; trace limits require a provider: trace_max_calls 1 to 1,000,000, trace_max_cost_millicents 1 to 1,000,000,000,000 and trace_max_repeated_tool_calls 1 to 1,000; online_evaluation needs request_log_content, a sample_percent of 1 to 100, a judge_integration_id naming one of the account's enabled AI integrations, a judge_model and a rubric of at most 1,000 bytes; quality_alerts requires a provider"
 
 func (s *Service) aiStore(w http.ResponseWriter) (state.OutboundAIStore, bool) {
 	store, ok := s.Host.Store().(state.OutboundAIStore)
@@ -222,7 +222,7 @@ func (s *Service) PutPrices(w http.ResponseWriter, r *http.Request, acct state.A
 // contentPolicyInvalidDetail explains a rejected content policy (ADR-997).
 const contentPolicyInvalidDetail = "email, payment_card, iban and secret must be off, redact or block; blocked_terms at most 32 " +
 	"distinct printable terms of 1 to 128 bytes; an active policy requires an AI provider; moderation.action must be off, flag or block, " +
-	"and an active check needs kind openai_moderation (an OpenAI integration, without prompt_injection) or classifier (with a model), " +
+	"and an active check needs kind openai_moderation (an OpenAI integration with your own key, without prompt_injection) or classifier (with a model), " +
 	"integration_id naming one of this account's enabled AI integrations, distinct categories from prompt_injection, harassment, hate, " +
 	"self_harm, sexual, violence and illicit, and on_error allow or block; response.email, payment_card, iban and secret must be off, " +
 	"redact or block, response.blocked_terms off or block, and response.moderation off, flag or block, which needs a complete " +
