@@ -1129,6 +1129,16 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		Name:    dispatchDocsFeedback,
+		DocSlug: "docs-feedback",
+		Short:   "List reports customers' agents sent about docs pages, newest first",
+		Flags: []cliFlag{
+			{Name: "since", Short: "window, a duration up to 4320h (default 720h)"},
+			{Name: "page", Short: "only this docs page slug"},
+			{Name: "limit", Short: "maximum rows (1..500)"},
+		},
+	},
+	{
 		Name:    dispatchAudit,
 		DocSlug: "audit",
 		Short:   "Correlate operator intents by trace ID; audit app layers before a base change; seal and verify the audit log",

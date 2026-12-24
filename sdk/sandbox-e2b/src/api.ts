@@ -44,6 +44,12 @@ export class ApiError extends Error {
 /** An API refusal as the E2B-style error a caller catches. */
 export function toSandboxError(err: unknown, what: string): unknown {
   if (!(err instanceof ApiError)) return err;
+  const out = refusal(err, what);
+  out.cause = err;
+  return out;
+}
+
+function refusal(err: ApiError, what: string): SandboxError {
   const detail = `${what}: ${err.message}${err.code ? ` (${err.code})` : ''}`;
   switch (true) {
     case err.status === 401:

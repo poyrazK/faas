@@ -194,7 +194,7 @@ title describes. The `github_comment` delivery posts `result.json`'s
 jq -n --arg integration "$integration" '{
   name: "pr-triage",
   harness: {preset: "claude-code"},
-  prompt_template: "You are triaging pull request #{{inputs.number}} in {{inputs.repository}}, titled \"{{inputs.title}}\". The current directory is the head commit of the pull request. Find the code the title is about and write output/result.json with one key, \"comment\": a short Markdown review with a one-sentence summary, a risk (low, medium or high) and at most three suggested labels.",
+  prompt_template: "You are triaging pull request #{{inputs.number}} in {{inputs.repository}}, titled \"{{inputs.title}}\". The current directory is the head commit of the pull request. Find the code the title is about and write /work/output/result.json with one key, \"comment\": a short Markdown review with a one-sentence summary, a risk (low, medium or high) and at most three suggested labels.",
   timeout_sec: 900,
   integrations: {anthropic: $integration},
   ai_budget_millicents: 200000,

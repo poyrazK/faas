@@ -21,6 +21,7 @@ import type { BillingPaddleOveragePreflightResponse } from '../models/BillingPad
 import type { BillingReconcileResponse } from '../models/BillingReconcileResponse.js';
 import type { ConsumeInvoiceResponse } from '../models/ConsumeInvoiceResponse.js';
 import type { DataRepairHealth } from '../models/DataRepairHealth.js';
+import type { DocsFeedbackList } from '../models/DocsFeedbackList.js';
 import type { EgressFlowLogResponse } from '../models/EgressFlowLogResponse.js';
 import type { GithubRecoveryRetryResponse } from '../models/GithubRecoveryRetryResponse.js';
 import type { GithubRecoveryStatusResponse } from '../models/GithubRecoveryStatusResponse.js';
@@ -577,6 +578,47 @@ export class AdminService {
         401: `code: unauthorized`,
         403: `code: admin_required — reading an account's abuse risk needs an operator session with MFA.`,
         404: `code: not_found — no account with that id.`,
+      },
+    });
+  }
+  /**
+   * Reports about docs pages (operator-only).
+   * Reports sent with `POST /v1/docs/feedback`, newest first. The text is
+   * untrusted. Defaults to the last 30 days and 100 rows.
+   *
+   * @returns DocsFeedbackList Recent docs reports.
+   * @throws ApiError
+   */
+  public static listDocsFeedback({
+    since,
+    page,
+    limit,
+  }: {
+    /**
+     * Window as a duration, e.g. 24h; at most 4320h.
+     */
+    since?: string,
+    /**
+     * Only reports about this docs page slug.
+     */
+    page?: string,
+    /**
+     * Maximum reports returned; defaults to 100.
+     */
+    limit?: number,
+  }): CancelablePromise<DocsFeedbackList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/docs-feedback',
+      query: {
+        'since': since,
+        'page': page,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: admin_required — reading docs reports needs an operator session with MFA.`,
       },
     });
   }

@@ -59,7 +59,7 @@ func (m *management) readBoundRuntimeLogs(ctx context.Context, slug string, args
 	if err != nil {
 		return logSnapshot{}, err
 	}
-	body, err := m.logsClient().StreamAppLogs(ctx, slug, "", false, api.LogFilter{Level: args.Level, Grep: args.Grep, Since: args.Since})
+	body, err := m.edgeClient().StreamAppLogs(ctx, slug, "", false, api.LogFilter{Level: args.Level, Grep: args.Grep, Since: args.Since})
 	if err != nil {
 		var problem *api.APIError
 		if errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound && problem.Problem.Title == "No running instance" {
@@ -79,7 +79,7 @@ func (m *management) readBoundRuntimeLogs(ctx context.Context, slug string, args
 }
 
 func (m *management) readBoundArchivedLogs(ctx context.Context, slug string, args logsArgs, limit int) (logSnapshot, error) {
-	body, err := m.logsClient().StreamAppLatestArchivedLogs(ctx, slug)
+	body, err := m.edgeClient().StreamAppLatestArchivedLogs(ctx, slug)
 	if err != nil {
 		return logSnapshot{}, err
 	}
