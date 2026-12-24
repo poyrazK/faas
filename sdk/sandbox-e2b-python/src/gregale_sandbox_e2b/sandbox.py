@@ -745,9 +745,10 @@ class Sandbox:
         changes nothing and reports them in held_deletes unless allow_deletes
         is set. dry_run plans only. Ignores
         node_modules/ and the like, the root's .gitignore and .gregaleignore
-        and nested .gitignore files; .git is never synced. Whole files, up to
-        SYNC_MAX_TRANSFER_BYTES each way; use `gregale sandbox session sync`
-        for chunked, resumable transfers and the git fast path.
+        and nested .gitignore files; .git is never synced. An edit to a
+        large file sends only the chunks around it; a sync holds up to
+        SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
+        sync` for bigger ones, the git fast path and watching.
         """
         return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, state_dir=state_dir)
 

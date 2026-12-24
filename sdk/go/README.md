@@ -567,8 +567,9 @@ against the base the last sync agreed on, kept in the same file the
 plans only. A sync that would lose more than 50 files on one side, or over a
 quarter of the synced files, changes nothing and reports them in
 `HeldDeletes`; `AllowDeletes` makes the deletes. It skips `node_modules/` and the like, `.gitignore` /
-`.gregaleignore` patterns and `.git`, and sends whole files: the CLI adds
-chunked, resumable transfers, the git fast path and `--watch`.
+`.gregaleignore` patterns and `.git`. A file of 256 KiB or more travels as
+chunks, so an edit sends only what is around it and a sync cut short resumes
+(`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path and `--watch`.
 `internal/wsync` is a copy of the platform's `pkg/wsync`; rewrite it with
 `python3 scripts/sync_wsync_sdk.py`, never by hand.
 

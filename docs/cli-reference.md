@@ -5433,7 +5433,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--label <K=V>` | label K=V (repeatable) |  |
 | `--network <MODE>` | egress: none, registries (default) or web | one of `none` · `registries` · `web` |
 | `--egress-proxy <NAME>` | a web session leaves through this egress proxy (see sandbox browser proxies) |  |
-| `--static-egress <KIND>` | leave from a published IPv4 address you can allowlist (see sandbox egress address list); uses web unless --network says registries | one of `shared` |
+| `--static-egress <KIND>` | leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries | one of `shared` |
 | `--browser` | boot the sandbox browser in the session |  |
 | `--record` | record the browser session |  |
 | `--max-actions <N>` | the most browser actions the session runs (default: the plan&#39;s) |  |
@@ -6899,7 +6899,7 @@ gregale sandbox egress address list
 gregale sandbox egress address list --json
 ```
 
-A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them. The list covers IPv4 only: a session may reach a host that has an IPv6 address over IPv6, so connect to it over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
 
 ### sandbox sdk
 

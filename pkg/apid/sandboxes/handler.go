@@ -306,6 +306,10 @@ type Handler struct {
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
 
+	// toolCallWake wakes an idle call worker for a call just queued.
+	toolCallWakeOnce sync.Once
+	toolCallWake     chan struct{}
+
 	// implicitResumes throttles implicit resume requests per session.
 	implicitResumes resumeThrottle
 }
