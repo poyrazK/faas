@@ -15,6 +15,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
+// sandboxMirrorMaxHeaderBytes bounds one mirror request's headers, which the
+// guest writes and vmmd holds in memory. dockerd sends about 1 KiB.
+const sandboxMirrorMaxHeaderBytes = 32 << 10
+
 // RegisterSandboxDockerMirror serves h, the node's Docker Hub cache, to
 // sessions running Docker: guest-init relays dockerd's mirror requests to
 // sandboxproto.DockerMirrorHostPort, and docker_start then tells the guest
@@ -32,7 +36,8 @@ func (m *Manager) RegisterSandboxDockerMirror(v *JailerVMM, h http.Handler) erro
 	// The stream budget is in pkg/api/limits.go. dockerd reopens an idle
 	// connection when it pulls again, so a short idle timeout costs little
 	// and stops keep-alives holding slots.
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: time.Duration(api.SandboxRegistryCacheIdleSec) * time.Second}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: sandboxMirrorMaxHeaderBytes,
+		IdleTimeout: time.Duration(api.SandboxRegistryCacheIdleSec) * time.Second}
 	// Serve returns only when the listener closes, which vmmd never does.
 	go func() { _ = srv.Serve(ln) }()
 	m.sandboxDockerMirror = true

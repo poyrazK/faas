@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -155,7 +156,7 @@ func (s *Server) uploadRecording(ctx context.Context, runner sandboxTaskRunner, 
 // uploadRecordingSegment stores one segment. stored reports whether the
 // guest may free it: it was recorded, or agentd refused it for good.
 func (s *Server) uploadRecordingSegment(ctx context.Context, wake fcvm.SandboxWakeRequest, act *sandboxActivity, seg recordingSegmentMeta) (bool, error) {
-	if seg.N < 1 || seg.N > 999_999 || seg.Bytes < 0 {
+	if seg.N < 1 || seg.N > 999_999 || seg.Bytes < 0 || seg.Frames < 0 || seg.Frames > math.MaxInt32 {
 		return true, nil
 	}
 	requestID := uuid.NewString()

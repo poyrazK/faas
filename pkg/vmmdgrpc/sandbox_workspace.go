@@ -10,6 +10,8 @@ package vmmdgrpc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -265,7 +267,9 @@ func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID,
 }
 
 // writeGuestArchive streams the guest's archive_create req into key in
-// store. A failure deletes whatever was written.
+// store. A failure deletes whatever was written. The size and SHA-256 it
+// returns are the host's own count of the stream, since agentd records and
+// bills them; the guest's are only claims.
 func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID string, req sandboxproto.Request, store storage.StorageBackend, key string) (sandboxproto.ArchiveResult, error) {
 	sessions, ok := s.vmm.(sandboxSessions)
 	if !ok {
@@ -286,10 +290,17 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 		stored <- err
 	}()
 	var result sandboxproto.ArchiveResult
+	var received int64
+	sum := sha256.New()
 	guestErr := sandboxproto.Do(ctx, conn, req, func(_ uint32, body []byte) error {
-		_, err := pw.Write(body)
+		n, err := io.MultiWriter(pw, sum).Write(body)
+		received += int64(n)
 		return err
 	}, &result)
+	if guestErr == nil && (result.Entries < 0 || (result.UnpackedBytes != nil && *result.UnpackedBytes < 0)) {
+		guestErr = errors.New("the guest reported a negative archive size")
+	}
+	result.Bytes, result.SHA256 = received, hex.EncodeToString(sum.Sum(nil))
 	_ = pw.CloseWithError(guestErr)
 	storeErr := <-stored
 	if guestErr == nil && storeErr == nil {
