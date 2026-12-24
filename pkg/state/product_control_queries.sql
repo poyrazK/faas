@@ -207,3 +207,18 @@ WHERE r.account_id=$1 AND r.app_id=$2 AND r.operation_id=$3 AND a.status<>'delet
 -- the insert's trigger publishes product.cap_reached.
 INSERT INTO product_control_cap_notices(id,account_id,app_id,tenant_id,feature,kind,period,customer_key_id,limit_value)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING;
+
+-- The product whose customer MCP server a public host serves
+-- (ADR-20261223083954): the app named slug, or the owner of the verified
+-- custom domain host, when its current catalog has an mcp block. A domain
+-- bound to one project environment is not the product's own address.
+-- name: ReadPublicHostProductMCP :one
+SELECT a.slug::text AS slug, coalesce(nullif(r.spec->'mcp'->>'path',''),'/mcp')::text AS path
+FROM apps a
+JOIN product_control_heads h ON h.app_id=a.id
+JOIN product_control_revisions r ON r.app_id=h.app_id AND r.revision=h.revision
+WHERE a.status<>'deleted' AND jsonb_typeof(r.spec->'mcp')='object' AND coalesce(r.spec->>'auth_app','')<>''
+ AND (a.slug=nullif(sqlc.arg(slug)::text,'')
+  OR a.id=(SELECT d.app_id FROM custom_domains d WHERE nullif(sqlc.arg(host)::text,'') IS NOT NULL
+   AND d.domain::text=lower(sqlc.arg(host)::text) AND d.verified_at IS NOT NULL AND d.environment_id IS NULL LIMIT 1))
+ORDER BY a.slug=nullif(sqlc.arg(slug)::text,'') DESC LIMIT 1;
