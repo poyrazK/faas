@@ -140,10 +140,10 @@ internal hosting service and Gregale Agents are already unreachable.
 | 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx | `rollouts`, `gregale canary`, comparison canary advance and abort, service-abort acceptance receipts (`/v1/apps/{slug}/service-aborts/{attempt_id}`, Go SDK `service_abort_attempts`) | `progressive-rollouts` beta | — | beta |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
-| 28 | Release gates on customer signals | `release-gates` | **MISSING** | — | preview |
-| 29 | Release approvals and approval policy | `release-approvals`, `release-approval-policy`, `gregale approvals` | **MISSING** | — | preview |
-| 30 | Deploy freezes and release windows | `/v1/freezes`, `gregale freeze` | **MISSING** | — | preview |
-| 31 | Scheduled releases | `/v1/scheduled-releases` | **MISSING** | — | preview |
+| 28 | Release gates on customer signals | `release-gates` | `release-gates` beta | — | beta |
+| 29 | Release approvals and approval policy | `release-approvals`, `release-approval-policy`, `gregale approvals` | `release-approvals` beta | — | beta |
+| 30 | Deploy freezes and release windows | `/v1/freezes`, `gregale freeze` | `deploy-freezes` beta | — | beta |
+| 31 | Scheduled releases | `/v1/scheduled-releases` | `scheduled-releases` beta | — | beta |
 | 32 | Release review | `release-review` | **MISSING** | — | internal |
 | 33 | Deployment staging, incl. cron staging | `deployment-staging`, `deployment-cron-staging` | **MISSING** | — | internal |
 | 34 | Release commands: a command (e.g. migrations) that must succeed before a deployment takes traffic | `gregale.yaml` `release` | **MISSING** | — | beta |
