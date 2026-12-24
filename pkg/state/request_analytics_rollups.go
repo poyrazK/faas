@@ -451,16 +451,18 @@ func RequestAnalyticsHistPercentile(hist []int64, maxMS int32, q float64) int {
 
 // RequestAnalyticsWindowStore persists pending and lost windows separately
 // from count batches so a failed/crashed flush cannot masquerade as complete.
+// late says the minute was already taken for writing, so its minute row does
+// not prove the window's rows were counted.
 type RequestAnalyticsWindowStore interface {
-	RecordRequestAnalyticsWindow(context.Context, uuid.UUID, uuid.UUID, time.Time, string) error
+	RecordRequestAnalyticsWindow(ctx context.Context, id, app uuid.UUID, at time.Time, kind string, late bool) error
 }
 
 // RecordRequestAnalyticsWindow returns ErrNotFound when app no longer exists
 // (a row the gateway served just before the app was purged): no retry can
 // record it, and a retryable error dropped the gateway's whole telemetry
 // batch on prod (hunt 2026-11-21).
-func (s *PgStore) RecordRequestAnalyticsWindow(ctx context.Context, id, app uuid.UUID, at time.Time, kind string) error {
-	err := sqlc.New().RecordRequestAnalyticsWindow(ctx, s.pool, sqlc.RecordRequestAnalyticsWindowParams{ID: NewPgtypeUUID(id), AppID: NewPgtypeUUID(app), BucketStart: pgtype.Timestamptz{Time: at, Valid: true}, State: kind})
+func (s *PgStore) RecordRequestAnalyticsWindow(ctx context.Context, id, app uuid.UUID, at time.Time, kind string, late bool) error {
+	err := sqlc.New().RecordRequestAnalyticsWindow(ctx, s.pool, sqlc.RecordRequestAnalyticsWindowParams{ID: NewPgtypeUUID(id), AppID: NewPgtypeUUID(app), BucketStart: pgtype.Timestamptz{Time: at, Valid: true}, State: kind, Late: late})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.ForeignKeyViolation {
 		return fmt.Errorf("%w: app %s for request analytics window", ErrNotFound, app)

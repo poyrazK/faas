@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 const (
@@ -184,7 +185,7 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 		return "", "", nil, s.checkPreparedRollback(ctx, store, app, target, operation)
 	}
 	var probes []api.DatabaseSwitchProbe
-	progressive, supported := store.(state.ProgressiveRollbackStore)
+	progressive, supported := optional.As[state.ProgressiveRollbackStore](store)
 	if operation.Progressive {
 		if !supported || operation.PreCutoverHealth == nil || !operation.PassedPreCutover() {
 			return "failed", "rollback_stage_unavailable", nil, nil
@@ -498,7 +499,7 @@ func (s *server) sweepCheckedRollbacks(ctx, workerCtx context.Context, workers *
 			s.log.Warn("persist checked rollback progress", "request_id", operation.ID, "err", err)
 		}
 	}
-	expiryStore, hasExpiryScan := store.(state.CheckedRollbackExpiryStore)
+	expiryStore, hasExpiryScan := optional.As[state.CheckedRollbackExpiryStore](store)
 	var sweepErr error
 	if hasExpiryScan {
 		sweepErr = expiryStore.StopExpiredCheckedRollbackStages(ctx)
@@ -524,11 +525,11 @@ func (s *server) sweepCheckedRollbacks(ctx, workerCtx context.Context, workers *
 	restore := func(operation api.RollbackOperation) bool {
 		return workers.restorations.start(workerCtx, operation, check)
 	}
-	restorationStore, useClaims := store.(state.CheckedRollbackRestorationStore)
+	restorationStore, useClaims := optional.As[state.CheckedRollbackRestorationStore](store)
 	if useClaims {
 		sweepErr = errors.Join(sweepErr, s.startCheckedRollbackRestorations(ctx, workerCtx, workers, restorationStore, check))
 	}
-	if pager, ok := store.(state.PendingCheckedRollbackPageStore); ok {
+	if pager, ok := optional.As[state.PendingCheckedRollbackPageStore](store); ok {
 		if !useClaims {
 			deadline := &workers.deadlineRecovery
 			continuing := !deadline.through.IsZero()

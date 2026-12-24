@@ -7,7 +7,6 @@
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -1301,6 +1300,26 @@ $$;
 
 
 --
+-- Name: app_agent_triggers(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_agent_triggers(p_app uuid) RETURNS TABLE(deployment_id uuid, definition jsonb)
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT d.id, t.definition
+    FROM apps a
+    JOIN deployments d ON d.id = app_released_deployment(a.id, 'default')
+    CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents, '{}'::jsonb)) pin(name, version)
+    JOIN agents g ON g.account_id = a.account_id AND g.name = pin.name AND g.state = 'active' AND g.app_id = a.id
+    JOIN agent_versions v ON v.agent_id = g.id AND v.version = pin.version::integer
+    CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
+    WHERE a.id = p_app AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+      AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
+$$;
+
+
+--
 -- Name: app_openapi_docs_set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1409,6 +1428,34 @@ BEGIN
   NEW.updated_at = now();
   RETURN NEW;
 END;
+$$;
+
+
+--
+-- Name: app_released_agents(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_released_agents(p_app uuid, p_scope text) RETURNS jsonb
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT coalesce((SELECT d.agents FROM deployments d WHERE d.id = app_released_deployment(p_app, p_scope)), '{}'::jsonb)
+$$;
+
+
+--
+-- Name: app_released_deployment(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_released_deployment(p_app uuid, p_scope text) RETURNS uuid
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT d.id FROM deployments d
+    WHERE d.app_id = p_app AND d.scope = p_scope AND d.status = 'live'
+      AND d.traffic_percent > 0 AND d.deleted_at IS NULL
+    ORDER BY (d.rollout_state <> 'rolling_out') DESC, d.traffic_percent DESC, d.created_at DESC, d.id DESC
+    LIMIT 1
 $$;
 
 
@@ -2285,7 +2332,7 @@ CREATE TABLE public.apps (
     CONSTRAINT apps_labels_object_chk CHECK ((jsonb_typeof(labels) = 'object'::text)),
     CONSTRAINT apps_last_scale_in_at_le_now_chk CHECK (((last_scale_in_at IS NULL) OR (last_scale_in_at <= now()))),
     CONSTRAINT apps_last_scale_out_at_le_now_chk CHECK (((last_scale_out_at IS NULL) OR (last_scale_out_at <= now()))),
-    CONSTRAINT apps_managed_kind_check CHECK ((managed_kind = 'auth'::text)),
+    CONSTRAINT apps_managed_kind_v2_check CHECK ((managed_kind = ANY (ARRAY['auth'::text, 'agent_image'::text]))),
     CONSTRAINT apps_managed_postgres_admission_fence_check CHECK (((managed_postgres_admission_cutover_id IS NULL) = (managed_postgres_admission_fenced_at IS NULL))),
     CONSTRAINT apps_max_concurrency_check CHECK ((max_concurrency >= 1)),
     CONSTRAINT apps_migrated_at_chk CHECK (((migrated_at IS NULL) OR (migrated_at <= (now() + '00:01:00'::interval)))),
@@ -2306,7 +2353,7 @@ CREATE TABLE public.apps (
     CONSTRAINT apps_static_egress_ip_family_check CHECK (((static_egress_ip IS NULL) OR (family(static_egress_ip) = 4))),
     CONSTRAINT apps_status_check CHECK ((status = ANY (ARRAY['active'::text, 'evicted_cold'::text, 'deleted'::text]))),
     CONSTRAINT apps_streaming_enabled_plan_check CHECK (((NOT streaming_enabled) OR public.apps_streaming_owner_allowed(account_id, org_id))),
-    CONSTRAINT apps_type_check CHECK ((type = ANY (ARRAY['app'::text, 'function'::text]))),
+    CONSTRAINT apps_type_v2_check CHECK ((type = ANY (ARRAY['app'::text, 'function'::text, 'agents'::text]))),
     CONSTRAINT apps_visibility_chk CHECK ((visibility = ANY (ARRAY['public'::text, 'internal'::text]))),
     CONSTRAINT apps_warm_pool_size_chk CHECK (((warm_pool_size >= 0) AND (warm_pool_size <= max_concurrency))),
     CONSTRAINT apps_warm_snapshot_min_ms_check CHECK (((warm_snapshot_min_ms >= 100) AND (warm_snapshot_min_ms <= 60000))),
@@ -2481,6 +2528,7 @@ CREATE TABLE public.deployments (
     route_production_serving_gaps tstzmultirange DEFAULT '{}'::tstzmultirange NOT NULL,
     release_config_capture boolean DEFAULT true NOT NULL,
     history_insert_xid xid8 DEFAULT pg_current_xact_id(),
+    agents jsonb,
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -10237,6 +10285,60 @@ $$;
 
 
 --
+-- Name: deployment_waits_for_agents(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.deployment_waits_for_agents(p_deployment uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT EXISTS (SELECT 1 FROM deployment_agent_tests t
+                    WHERE t.deployment_id = p_deployment AND NOT t.advisory AND t.finished_at IS NULL)
+        OR EXISTS (SELECT 1 FROM deployments d
+                     JOIN apps a ON a.id = d.app_id
+                    CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents, '{}'::jsonb)) pin
+                     JOIN agents g ON g.account_id = a.account_id AND g.name = pin.key AND g.state = 'active'
+                     JOIN agent_versions v ON v.agent_id = g.id AND v.version = pin.value::integer
+                     JOIN agent_images i ON i.account_id = a.account_id AND v.harness_image = 'build:sha256:' || i.digest
+                     JOIN deployments b ON b.id = i.deployment_id
+                    WHERE d.id = p_deployment
+                      AND b.status IN ('pending', 'building', 'imaging', 'snapshot_prepare', 'snapshotting'))
+$$;
+
+
+--
+-- Name: deployments_agents_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.deployments_agents_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+DECLARE
+    node text;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.agents IS DISTINCT FROM OLD.agents THEN
+            RAISE EXCEPTION 'a deployment''s agent versions are recorded when it is created and never change'
+                USING ERRCODE = '42501', DETAIL = format('login=%s deployment=%s', session_user, OLD.id);
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NEW.agents IS NOT NULL THEN
+        EXECUTE format('SELECT node_name FROM %I.compute_node_db_logins WHERE login = $1', TG_TABLE_SCHEMA)
+            INTO node USING session_user::text;
+        IF node IS NULL THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    EXECUTE format('SELECT %I.app_released_agents($1, $2)', TG_TABLE_SCHEMA)
+        INTO NEW.agents USING NEW.app_id, coalesce(nullif(NEW.scope, ''), 'default');
+    RETURN NEW;
+END;
+$_$;
+
+
+--
 -- Name: deployments_build_registry_scope_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -13445,11 +13547,17 @@ $$;
 CREATE FUNCTION public.environment_runtime_inputs_fresh(target_app uuid, target_scope text, boundary timestamp with time zone, observed_variables jsonb, observed_secrets jsonb, observed_all_secrets boolean, observed_secret_refs jsonb, observed_sidecar_secrets jsonb) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
- WITH managed AS (SELECT environment_scoped_secret_refs(target_app,target_scope) AS refs),
- suppressed AS (SELECT environment_scoped_secret_suppressions(target_app,target_scope) AS keys),
+ WITH intent AS (
+  SELECT r.key,r.value,EXISTS (SELECT 1 FROM app_secrets s WHERE s.app_id=target_app AND s.scope=target_scope
+   AND s.secret_class='build' AND r.value=to_jsonb('secret:'||s.key)) AS withheld
+  FROM jsonb_each(environment_scoped_secret_refs(target_app,target_scope)) r
+ ),
+ managed AS (SELECT coalesce(jsonb_object_agg(i.key,i.value) FILTER (WHERE NOT i.withheld),'{}'::jsonb) AS refs FROM intent i),
+ suppressed AS (SELECT environment_scoped_secret_suppressions(target_app,target_scope)
+  ||coalesce(array_agg(i.key) FILTER (WHERE i.withheld),ARRAY[]::text[]) AS keys FROM intent i),
  eligible AS (
   SELECT s.key,s.scope,s.delivery_version FROM app_secrets s
-  WHERE s.app_id=target_app AND s.scope=target_scope AND
+  WHERE s.app_id=target_app AND s.scope=target_scope AND s.secret_class<>'build' AND
    (s.managed_postgres_binding_id IS NULL OR EXISTS (
     SELECT 1 FROM managed_postgres_bindings b WHERE b.id=s.managed_postgres_binding_id
      AND b.account_id=s.account_id AND b.app_id=s.app_id AND b.scope=s.scope
@@ -34316,9 +34424,11 @@ WITH scope AS (
   lead(h.delivered_until) OVER history AS next_delivery
  FROM participating_nodes n CROSS JOIN admissions a
  JOIN request_analytics_clean_drains h ON h.node_name=n.node_name
- WHERE a.until<p_window_until::timestamptz AND NOT p_rollups::boolean
+ WHERE (p_rollups::boolean OR a.until<p_window_until::timestamptz)
   AND h.drained_at<p_window_until::timestamptz
-  AND (h.resumed_at IS NULL OR h.resumed_at>p_window_from::timestamptz)
+  AND (h.resumed_at IS NULL OR h.resumed_at>p_window_from::timestamptz
+   -- The window may begin between a resume and the new gateway's first heartbeat.
+   OR (p_rollups::boolean AND h.resumed_at+interval '30 seconds'>p_window_from::timestamptz))
  WINDOW history AS (PARTITION BY h.node_name ORDER BY h.drained_at)
 ), serving_starts AS (
  -- Release cohorts need proof only from a new gateway's first possible
@@ -34337,19 +34447,36 @@ WITH scope AS (
 ), serving_periods AS (
  -- Start at the first possible admission unless a verified drain was already
  -- in effect. Require delivery through the terminal heartbeat of each period.
- SELECT n.node_name,n.required_from,
+ SELECT n.node_name,NULL::timestamptz AS resumed_at,n.required_from,
   least(p_window_until::timestamptz,d.delivered_until) AS required_until
  FROM serving_starts n LEFT JOIN drains d ON d.node_name=n.node_name AND d.drain_order=1
  WHERE d.drained_at IS NULL OR d.drained_at>n.required_from
  UNION ALL
- SELECT d.node_name,d.resumed_at,least(p_window_until::timestamptz,d.next_delivery)
+ -- A node resumes just before its new gateway's first heartbeat, so analytics
+ -- windows also accept coverage a clean start began within the 30 s silence
+ -- grace. Release cohorts still need proof from the resume itself.
+ SELECT d.node_name,CASE WHEN p_rollups::boolean THEN d.resumed_at END,
+  CASE WHEN p_rollups::boolean THEN greatest(d.resumed_at,p_window_from::timestamptz) ELSE d.resumed_at END,
+  least(p_window_until::timestamptz,d.next_delivery)
  FROM drains d CROSS JOIN admissions a WHERE d.resumed_at<a.until
+  AND (NOT p_rollups::boolean OR d.next_delivery IS NULL OR d.next_delivery>p_window_from::timestamptz)
+), proofs AS (
+ SELECT DISTINCT p.node_name,p.required_from,p.required_until,i.source_kind FROM serving_periods p
+ JOIN request_analytics_coverage_intervals i ON i.node_name=p.node_name AND i.covered_until>=p.required_until
+  AND (i.covered_since<=p.required_from
+   OR (i.clean_start AND i.covered_since>=p.resumed_at AND i.covered_since<=p.resumed_at+interval '30 seconds'))
 ), evidence AS (
  SELECT p.node_name, CASE WHEN p_rollups::boolean AND EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=p.node_name AND i.source_kind='analytics'
- AND i.covered_since<=p.required_from AND i.covered_until>=p.required_until
+ SELECT 1 FROM proofs i WHERE i.node_name=p.node_name AND i.source_kind='analytics'
+ AND i.required_from=p.required_from AND i.required_until=p.required_until
  ) THEN 'analytics' ELSE 'raw' END::text AS source_kind,
  p.required_from,p.required_until FROM serving_periods p
+), loss_evidence AS (
+ -- Rollups miss what a gateway counted and lost even where raw delivery is
+ -- the proof: its last heartbeat before a drain has already stopped counting.
+ SELECT node_name,source_kind,required_from,required_until FROM evidence
+ UNION
+ SELECT node_name,'analytics',required_from,required_until FROM evidence WHERE p_rollups::boolean
 ), pending_app_gaps AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
@@ -34358,14 +34485,14 @@ WITH scope AS (
  SELECT scope.app_id, 'telemetry_coverage_unknown'::text AS reason FROM scope WHERE NOT EXISTS(SELECT 1 FROM evidence)
  OR (p_rollups::boolean AND EXISTS(SELECT 1 FROM evidence WHERE source_kind='raw') AND NOT EXISTS(
  SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=scope.app_id AND audited_since<=p_window_from::timestamptz))
- OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
+ OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN loss_evidence e USING(node_name,source_kind)
  WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>p_window_from::timestamptz)
  OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=e.required_from AND i.covered_until>=e.required_until))
+ SELECT 1 FROM proofs i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
+ AND i.required_from=e.required_from AND i.required_until=e.required_until))
  UNION
  SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
- SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
+ SELECT 1 FROM request_analytics_coverage_gaps g JOIN loss_evidence e USING(node_name,source_kind)
  WHERE g.app_id=scope.app_id AND g.gap_from<e.required_until AND g.gap_until>=e.required_from)
  UNION
  -- A live backlog holds rows recorded since it began: since the heartbeat
@@ -34378,10 +34505,11 @@ WITH scope AS (
  UNION
  -- A pending rollup marker that outlived the rollup cadence was settled by a
  -- rollup that did not clear it if its own minute rolled up; otherwise that
- -- minute was never counted. An hour row proves nothing about one minute.
+ -- minute was never counted. An hour row proves nothing about one minute, and
+ -- a minute row proves nothing about rows that came after it was written.
  SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
  WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
- WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
+ WHEN w.late IS NOT TRUE AND EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
  ELSE 'telemetry_window_incomplete' END
  FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE p_rollups::boolean
  AND w.bucket_start<p_window_until::timestamptz AND w.bucket_start+interval '1 minute'>p_window_from::timestamptz
@@ -34477,17 +34605,26 @@ END $$;
 CREATE FUNCTION public.request_analytics_record_counting_interval() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE previous_stamp timestamptz:=NEW.heartbeat_at; until_stamp timestamptz;
+DECLARE previous_stamp timestamptz:=NEW.heartbeat_at; until_stamp timestamptz; clean_at timestamptz;
 BEGIN
  IF TG_OP='UPDATE' THEN previous_stamp:=least(OLD.heartbeat_at,NEW.heartbeat_at); END IF;
- INSERT INTO request_analytics_coverage_watermarks(node_name,source_kind,registered_at,previous_source_at,source_at)
- VALUES(NEW.node_name,'analytics',coalesce((SELECT created_at FROM compute_nodes WHERE name=NEW.node_name),previous_stamp),previous_stamp,NEW.heartbeat_at)
- ON CONFLICT(node_name,source_kind) DO UPDATE SET previous_source_at=EXCLUDED.previous_source_at,source_at=EXCLUDED.source_at;
+ -- Counting starts cleanly with the first heartbeat of a gateway that started
+ -- cleanly; the raw part of the same heartbeat is already recorded.
+ IF TG_OP='UPDATE' AND OLD.boot_id=NEW.boot_id THEN
+  SELECT clean_started_at INTO clean_at FROM request_analytics_coverage_watermarks WHERE node_name=NEW.node_name AND source_kind='analytics';
+ ELSIF NEW.unattributed_dropped_total=0 AND EXISTS(SELECT 1 FROM request_telemetry_coverage c
+  JOIN request_analytics_coverage_watermarks w ON w.node_name=c.node_name AND w.source_kind='raw'
+  WHERE c.node_name=NEW.node_name AND c.boot_id=NEW.boot_id AND w.clean_started_at=c.received_at) THEN
+  clean_at:=NEW.counting_since;
+ END IF;
+ INSERT INTO request_analytics_coverage_watermarks(node_name,source_kind,registered_at,previous_source_at,source_at,clean_started_at)
+ VALUES(NEW.node_name,'analytics',coalesce((SELECT created_at FROM compute_nodes WHERE name=NEW.node_name),previous_stamp),previous_stamp,NEW.heartbeat_at,clean_at)
+ ON CONFLICT(node_name,source_kind) DO UPDATE SET previous_source_at=EXCLUDED.previous_source_at,source_at=EXCLUDED.source_at,clean_started_at=EXCLUDED.clean_started_at;
  SELECT least(NEW.heartbeat_at,c.source_at) INTO until_stamp FROM request_telemetry_coverage c
  WHERE c.node_name=NEW.node_name AND c.boot_id=NEW.boot_id AND c.enabled AND c.sampling_basis_points=10000;
  IF NEW.counting_since IS NOT NULL AND until_stamp>=NEW.counting_since THEN
- INSERT INTO request_analytics_coverage_intervals(node_name,source_kind,covered_since,covered_until)
- VALUES(NEW.node_name,'analytics',NEW.counting_since,until_stamp)
+ INSERT INTO request_analytics_coverage_intervals(node_name,source_kind,covered_since,covered_until,clean_start)
+ VALUES(NEW.node_name,'analytics',NEW.counting_since,until_stamp,coalesce(NEW.counting_since=clean_at,false))
  ON CONFLICT(node_name,source_kind,covered_since) DO UPDATE SET covered_until=greatest(request_analytics_coverage_intervals.covered_until,EXCLUDED.covered_until);
  END IF;
  RETURN NEW;
@@ -34525,15 +34662,24 @@ END $$;
 CREATE FUNCTION public.request_analytics_record_coverage_interval() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE previous_stamp timestamptz:=NEW.source_at;
+DECLARE previous_stamp timestamptz:=NEW.source_at; clean_at timestamptz;
 BEGIN
  IF TG_OP='UPDATE' THEN previous_stamp:=least(OLD.source_at,NEW.source_at); END IF;
- INSERT INTO request_analytics_coverage_watermarks(node_name,registered_at,previous_source_at,source_at)
- VALUES(NEW.node_name,coalesce((SELECT created_at FROM compute_nodes WHERE name=NEW.node_name),previous_stamp),previous_stamp,NEW.source_at)
- ON CONFLICT(node_name,source_kind) DO UPDATE SET previous_source_at=EXCLUDED.previous_source_at,source_at=EXCLUDED.source_at;
+ -- A new boot starts cleanly when its predecessor stopped cleanly and it has
+ -- lost nothing it cannot attribute. The first heartbeat leaves no interval
+ -- (it was sent before it was received), so remember when that boot began.
+ IF TG_OP='UPDATE' AND OLD.boot_id=NEW.boot_id THEN
+  SELECT clean_started_at INTO clean_at FROM request_analytics_coverage_watermarks WHERE node_name=NEW.node_name AND source_kind='raw';
+ ELSIF TG_OP='UPDATE' AND OLD.clean_stop_at IS NOT NULL
+  AND (CASE WHEN NEW.app_scoped THEN NEW.unattributed_dropped_total ELSE NEW.dropped_total END)=0 THEN
+  clean_at:=NEW.received_at;
+ END IF;
+ INSERT INTO request_analytics_coverage_watermarks(node_name,registered_at,previous_source_at,source_at,clean_started_at)
+ VALUES(NEW.node_name,coalesce((SELECT created_at FROM compute_nodes WHERE name=NEW.node_name),previous_stamp),previous_stamp,NEW.source_at,clean_at)
+ ON CONFLICT(node_name,source_kind) DO UPDATE SET previous_source_at=EXCLUDED.previous_source_at,source_at=EXCLUDED.source_at,clean_started_at=EXCLUDED.clean_started_at;
  IF NEW.healthy_since IS NOT NULL AND NEW.source_at>=NEW.healthy_since THEN
-  INSERT INTO request_analytics_coverage_intervals(node_name,covered_since,covered_until)
-  VALUES(NEW.node_name,NEW.healthy_since,NEW.source_at)
+  INSERT INTO request_analytics_coverage_intervals(node_name,covered_since,covered_until,clean_start)
+  VALUES(NEW.node_name,NEW.healthy_since,NEW.source_at,coalesce(NEW.healthy_since=clean_at,false))
   ON CONFLICT(node_name,source_kind,covered_since) DO UPDATE SET covered_until=greatest(request_analytics_coverage_intervals.covered_until,EXCLUDED.covered_until);
  END IF;
  RETURN NEW;
@@ -39114,7 +39260,22 @@ CREATE FUNCTION public.workflow_event_recipients(target_account uuid, event_sour
    AND definition->'trigger'->>'type' = 'event'
    AND coalesce(definition->'trigger'->>'enabled', 'true') = 'true'
    AND event_fanout_pattern_matches(definition->'trigger'->>'source', event_source)
-   AND event_fanout_pattern_matches(definition->'trigger'->>'event_type', event_type);
+   AND event_fanout_pattern_matches(definition->'trigger'->>'event_type', event_type)
+ UNION ALL
+ SELECT jsonb_build_object(
+   'id', md5('gregale.workflow.event:' || a.id::text || ':' || (t.definition->'workflow'->>'name'))::uuid,
+   'account_id', a.account_id, 'app_id', a.id, 'deployment_id', t.deployment_id,
+   'source', t.definition->'workflow'->'trigger'->>'source', 'type', event_type,
+   'filter', coalesce(t.definition->'workflow'->'trigger'->'filter', '{}'::jsonb), 'workflow', t.definition->'workflow')
+ FROM apps a JOIN app_resource_accounts ac ON ac.app_id=a.id
+ CROSS JOIN LATERAL app_agent_triggers(a.id) t
+ WHERE a.account_id = target_account
+   AND EXISTS (SELECT 1 FROM agents g WHERE g.account_id = target_account AND g.app_id = a.id AND g.state = 'active')
+   AND ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL AND ac.plan <> 'free'
+   AND t.definition->'workflow'->'trigger'->>'type' = 'event'
+   AND event_fanout_pattern_matches(t.definition->'workflow'->'trigger'->>'source', event_source)
+   AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(t.definition->'event_types') p(pattern)
+               WHERE event_fanout_pattern_matches(p.pattern, event_type));
 $$;
 
 
@@ -41304,6 +41465,28 @@ CREATE VIEW public.agent_dependency_artifacts AS
 
 
 --
+-- Name: agent_dev_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_dev_sources (
+    account_id uuid NOT NULL,
+    sha256 text NOT NULL,
+    bytes bigint NOT NULL,
+    ready_at timestamp with time zone,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_dev_sources_bytes_check CHECK ((bytes >= 1)),
+    CONSTRAINT agent_dev_sources_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE agent_dev_sources; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_dev_sources IS 'ADR-20261223120000 §7: archives of working files for dev runs, removed 24 hours after their last use.';
+
+
+--
 -- Name: agent_worker_pools; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41707,6 +41890,28 @@ CREATE TABLE public.agent_human_inputs (
     CONSTRAINT agent_human_inputs_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
     CONSTRAINT agent_human_inputs_tool_call_id_check CHECK (((octet_length(tool_call_id) >= 1) AND (octet_length(tool_call_id) <= 512)))
 );
+
+
+--
+-- Name: agent_images; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_images (
+    account_id uuid NOT NULL,
+    digest text NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_images_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE agent_images; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_images IS 'ADR-20261223120000 §6: images built from the folders of hosted agents, one platform-managed app each.';
 
 
 --
@@ -43090,6 +43295,8 @@ CREATE TABLE public.agent_runs (
     workflow_event text,
     deadline_credit_max_sec integer DEFAULT 0 NOT NULL,
     input_untrusted boolean DEFAULT false NOT NULL,
+    source_sha256 text,
+    source_bytes bigint,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -43114,9 +43321,10 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_prompt_check CHECK (((prompt IS NULL) OR (octet_length(prompt) <= 65536))),
     CONSTRAINT agent_runs_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
     CONSTRAINT agent_runs_signal_check CHECK (((signal IS NULL) OR ((signal >= 0) AND (signal <= 128)))),
+    CONSTRAINT agent_runs_source_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (checkout_repository IS NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
     CONSTRAINT agent_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
     CONSTRAINT agent_runs_timeout_sec_check CHECK (((timeout_sec >= 1) AND (timeout_sec <= 3600))),
-    CONSTRAINT agent_runs_trigger_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text]))),
+    CONSTRAINT agent_runs_trigger_v2_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text, 'dev'::text, 'test'::text]))),
     CONSTRAINT agent_runs_workflow_complete_chk CHECK ((((workflow_run_id IS NULL) = (workflow_step IS NULL)) AND ((workflow_run_id IS NULL) = (workflow_event IS NULL)) AND ((workflow_run_id IS NULL) OR (trigger = 'workflow'::text)))),
     CONSTRAINT agent_runs_workflow_event_check CHECK (((workflow_event IS NULL) OR (workflow_event ~ '^workflow\.agent\.[0-9a-f-]{36}$'::text))),
     CONSTRAINT agent_runs_workflow_step_check CHECK (((workflow_step IS NULL) OR ((char_length(workflow_step) >= 1) AND (char_length(workflow_step) <= 256))))
@@ -43249,6 +43457,9 @@ CREATE TABLE public.agent_versions (
     capability_policy jsonb,
     record_content boolean DEFAULT false NOT NULL,
     keep_workspace boolean DEFAULT false NOT NULL,
+    spec_digest text,
+    triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
+    tests jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -43260,6 +43471,7 @@ CREATE TABLE public.agent_versions (
     CONSTRAINT agent_versions_model_integrations_check CHECK ((jsonb_typeof(model_integrations) = 'object'::text)),
     CONSTRAINT agent_versions_prompt_template_check CHECK (((octet_length(prompt_template) >= 1) AND (octet_length(prompt_template) <= 65536))),
     CONSTRAINT agent_versions_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
+    CONSTRAINT agent_versions_tests_check CHECK ((jsonb_typeof(tests) = 'array'::text)),
     CONSTRAINT agent_versions_timeout_sec_check CHECK (((timeout_sec >= 1) AND (timeout_sec <= 3600))),
     CONSTRAINT agent_versions_version_check CHECK ((version >= 1))
 );
@@ -43406,11 +43618,15 @@ CREATE TABLE public.agents (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
+    app_id uuid,
+    adopted_version integer,
+    adopted_at timestamp with time zone,
+    CONSTRAINT agents_adopted_check CHECK ((((adopted_version IS NULL) = (adopted_at IS NULL)) AND ((adopted_version IS NULL) OR (adopted_version >= 1)))),
     CONSTRAINT agents_deleted_at_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
     CONSTRAINT agents_description_check CHECK ((char_length(description) <= 1024)),
     CONSTRAINT agents_latest_version_check CHECK ((latest_version >= 0)),
     CONSTRAINT agents_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
-    CONSTRAINT agents_state_check CHECK ((state = ANY (ARRAY['active'::text, 'deleted'::text])))
+    CONSTRAINT agents_state_v2_check CHECK ((state = ANY (ARRAY['active'::text, 'deleted'::text, 'dev'::text])))
 );
 
 
@@ -51961,6 +52177,40 @@ CREATE TABLE public.deploy_tokens (
     CONSTRAINT deploy_tokens_logs_only_scopes_chk CHECK (((cardinality(scopes) > 0) AND ((scopes = ARRAY['logs:read'::text]) OR ((NOT ('agent'::text = ANY (scopes))) AND (scopes <@ ARRAY['deploy:write'::text])) OR (('agent'::text = ANY (scopes)) AND ('apps:read'::text = ANY (scopes)) AND (scopes <@ ARRAY['agent'::text, 'apps:read'::text, 'deploy:write'::text, 'env:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'usage:read'::text, 'previews:request'::text]))))),
     CONSTRAINT deploy_tokens_status_chk CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
 );
+
+
+--
+-- Name: deployment_agent_tests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_agent_tests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    deployment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    agent_version integer NOT NULL,
+    agent_name text NOT NULL,
+    case_name text NOT NULL,
+    advisory boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempt integer DEFAULT 0 NOT NULL,
+    run_id uuid,
+    detail text,
+    next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT deployment_agent_tests_attempt_check CHECK ((attempt >= 0)),
+    CONSTRAINT deployment_agent_tests_detail_check CHECK (((detail IS NULL) OR (char_length(detail) <= 2048))),
+    CONSTRAINT deployment_agent_tests_finished_check CHECK (((finished_at IS NOT NULL) = (state = ANY (ARRAY['passed'::text, 'failed'::text, 'unavailable'::text])))),
+    CONSTRAINT deployment_agent_tests_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'passed'::text, 'failed'::text, 'unavailable'::text])))
+);
+
+
+--
+-- Name: TABLE deployment_agent_tests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_agent_tests IS 'ADR-20261223120000 §5: test cases of the agent versions a deployment pins; they gate its activation.';
 
 
 --
@@ -76422,10 +76672,18 @@ CREATE TABLE public.request_analytics_coverage_intervals (
     source_kind text DEFAULT 'raw'::text NOT NULL,
     covered_since timestamp with time zone NOT NULL,
     covered_until timestamp with time zone NOT NULL,
+    clean_start boolean,
     CONSTRAINT request_analytics_coverage_intervals_check CHECK ((covered_until >= covered_since)),
     CONSTRAINT request_analytics_coverage_intervals_node_name_check CHECK ((node_name <> ''::text)),
     CONSTRAINT request_analytics_coverage_intervals_source_kind_check CHECK ((source_kind = ANY (ARRAY['raw'::text, 'analytics'::text])))
 );
+
+
+--
+-- Name: COLUMN request_analytics_coverage_intervals.clean_start; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.request_analytics_coverage_intervals.clean_start IS 'The interval begins with a gateway that replaced one that stopped cleanly and had lost nothing it could not attribute; NULL before amendment 7 of ADR-20261103113952.';
 
 
 --
@@ -76438,6 +76696,7 @@ CREATE TABLE public.request_analytics_coverage_watermarks (
     registered_at timestamp with time zone NOT NULL,
     previous_source_at timestamp with time zone NOT NULL,
     source_at timestamp with time zone NOT NULL,
+    clean_started_at timestamp with time zone,
     CONSTRAINT request_analytics_coverage_watermarks_check CHECK ((source_at >= previous_source_at)),
     CONSTRAINT request_analytics_coverage_watermarks_node_name_check CHECK ((node_name <> ''::text)),
     CONSTRAINT request_analytics_coverage_watermarks_source_kind_check CHECK ((source_kind = ANY (ARRAY['raw'::text, 'analytics'::text])))
@@ -76630,8 +76889,16 @@ CREATE TABLE public.request_analytics_rollup_windows (
     app_id uuid NOT NULL,
     bucket_start timestamp with time zone NOT NULL,
     state text NOT NULL,
+    late boolean,
     CONSTRAINT request_analytics_rollup_windows_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'lost'::text])))
 );
+
+
+--
+-- Name: COLUMN request_analytics_rollup_windows.late; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.request_analytics_rollup_windows.late IS 'The minute had already been taken for writing when its first uncounted row arrived, so a minute row does not settle this marker; NULL from an older apid.';
 
 
 --
@@ -85398,6 +85665,14 @@ ALTER TABLE ONLY public.agent_deliveries
 
 
 --
+-- Name: agent_dev_sources agent_dev_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_dev_sources
+    ADD CONSTRAINT agent_dev_sources_pkey PRIMARY KEY (account_id, sha256);
+
+
+--
 -- Name: agent_event_subscriptions agent_event_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -85491,6 +85766,22 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 ALTER TABLE ONLY public.agent_human_inputs
     ADD CONSTRAINT agent_human_inputs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_images agent_images_app_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_images
+    ADD CONSTRAINT agent_images_app_key UNIQUE (app_id);
+
+
+--
+-- Name: agent_images agent_images_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_images
+    ADD CONSTRAINT agent_images_pkey PRIMARY KEY (account_id, digest);
 
 
 --
@@ -86059,6 +86350,22 @@ ALTER TABLE public.agent_versions
 
 ALTER TABLE ONLY public.agent_versions
     ADD CONSTRAINT agent_versions_pkey PRIMARY KEY (agent_id, version);
+
+
+--
+-- Name: agent_versions agent_versions_spec_digest_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_versions
+    ADD CONSTRAINT agent_versions_spec_digest_check CHECK (((spec_digest IS NULL) OR (spec_digest ~ '^[0-9a-f]{64}$'::text))) NOT VALID;
+
+
+--
+-- Name: agent_versions agent_versions_triggers_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_versions
+    ADD CONSTRAINT agent_versions_triggers_check CHECK ((jsonb_typeof(triggers) = 'array'::text)) NOT VALID;
 
 
 --
@@ -90230,6 +90537,22 @@ ALTER TABLE ONLY public.deploy_tokens
 
 
 --
+-- Name: deployment_agent_tests deployment_agent_tests_case_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_case_key UNIQUE (deployment_id, agent_id, case_name);
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: deployment_aliases deployment_aliases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90707,6 +91030,14 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deployments deployments_agents_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.deployments
+    ADD CONSTRAINT deployments_agents_check CHECK (((agents IS NULL) OR (jsonb_typeof(agents) = 'object'::text))) NOT VALID;
 
 
 --
@@ -105110,6 +105441,13 @@ CREATE UNIQUE INDEX agent_deliveries_sending_key_idx ON public.agent_deliveries 
 
 
 --
+-- Name: agent_dev_sources_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_dev_sources_used_idx ON public.agent_dev_sources USING btree (last_used_at);
+
+
+--
 -- Name: agent_event_subscriptions_match_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105275,6 +105613,13 @@ CREATE INDEX agent_human_input_gc ON public.agent_human_inputs USING btree (clos
 --
 
 CREATE INDEX agent_human_input_pending ON public.agent_human_inputs USING btree (account_id, expires_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_images_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_images_used_idx ON public.agent_images USING btree (last_used_at);
 
 
 --
@@ -105887,6 +106232,13 @@ CREATE INDEX agent_runs_queue_idx ON public.agent_runs USING btree (queued_at, i
 
 
 --
+-- Name: agent_runs_source_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_source_idx ON public.agent_runs USING btree (account_id, source_sha256) WHERE ((source_sha256 IS NOT NULL) AND (finished_at IS NULL));
+
+
+--
 -- Name: agent_runs_workflow_finished_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105940,6 +106292,13 @@ CREATE INDEX agent_undo_records_created_idx ON public.agent_undo_records USING b
 --
 
 CREATE INDEX agent_undo_records_key_created_idx ON public.agent_undo_records USING btree (key_id, created_at DESC, id DESC);
+
+
+--
+-- Name: agent_versions_spec_digest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_versions_spec_digest_idx ON public.agent_versions USING btree (agent_id, spec_digest) WHERE (spec_digest IS NOT NULL);
 
 
 --
@@ -106038,6 +106397,13 @@ CREATE INDEX agent_worker_pools_due_idx ON public.agent_worker_pools USING btree
 --
 
 CREATE UNIQUE INDEX agents_account_name_active_idx ON public.agents USING btree (account_id, name) WHERE (state = 'active'::text);
+
+
+--
+-- Name: agents_account_name_dev_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agents_account_name_dev_idx ON public.agents USING btree (account_id, name) WHERE (state = 'dev'::text);
 
 
 --
@@ -109465,6 +109831,27 @@ CREATE INDEX deploy_tokens_active_idx ON public.deploy_tokens USING btree (token
 --
 
 CREATE INDEX deploy_tokens_app_idx ON public.deploy_tokens USING btree (account_id, app_id, created_at DESC);
+
+
+--
+-- Name: deployment_agent_tests_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_agent_tests_due_idx ON public.deployment_agent_tests USING btree (next_check_at) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text]));
+
+
+--
+-- Name: deployment_agent_tests_result_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_agent_tests_result_idx ON public.deployment_agent_tests USING btree (agent_id, agent_version, case_name) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: deployment_agent_tests_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_agent_tests_run_idx ON public.deployment_agent_tests USING btree (run_id) WHERE (run_id IS NOT NULL);
 
 
 --
@@ -124525,6 +124912,13 @@ CREATE TRIGGER deployments_accept_mcp_contract_check AFTER INSERT OR UPDATE OF s
 
 
 --
+-- Name: deployments deployments_agents_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_agents_guard BEFORE INSERT OR UPDATE OF agents ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.deployments_agents_guard();
+
+
+--
 -- Name: deployments deployments_automatic_staged_canary_preserve; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -131378,6 +131772,14 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 
 --
+-- Name: agent_images agent_images_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_images
+    ADD CONSTRAINT agent_images_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_inbox_calls agent_inbox_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -137407,6 +137809,30 @@ ALTER TABLE ONLY public.deploy_tokens
 
 ALTER TABLE ONLY public.deploy_tokens
     ADD CONSTRAINT deploy_tokens_rotated_from_id_fkey FOREIGN KEY (rotated_from_id) REFERENCES public.deploy_tokens(id) ON DELETE SET NULL;
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_agent_tests deployment_agent_tests_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_agent_tests
+    ADD CONSTRAINT deployment_agent_tests_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE SET NULL;
 
 
 --

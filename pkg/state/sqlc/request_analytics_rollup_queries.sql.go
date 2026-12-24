@@ -297,8 +297,9 @@ WITH audit AS (
  VALUES($2::uuid,clock_timestamp()) ON CONFLICT(app_id) DO NOTHING
  RETURNING app_id
 )
-INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state)
-VALUES($1::uuid,$2::uuid,$3::timestamptz,$4::text)
+INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state,late)
+VALUES($1::uuid,$2::uuid,$3::timestamptz,$4::text,
+ $5::boolean OR EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=$2::uuid AND m.bucket_start=$3::timestamptz))
 ON CONFLICT(id) DO NOTHING
 `
 
@@ -307,6 +308,7 @@ type RecordRequestAnalyticsWindowParams struct {
 	AppID       pgtype.UUID
 	BucketStart pgtype.Timestamptz
 	State       string
+	Late        bool
 }
 
 func (q *Queries) RecordRequestAnalyticsWindow(ctx context.Context, db DBTX, arg RecordRequestAnalyticsWindowParams) error {
@@ -315,6 +317,7 @@ func (q *Queries) RecordRequestAnalyticsWindow(ctx context.Context, db DBTX, arg
 		arg.AppID,
 		arg.BucketStart,
 		arg.State,
+		arg.Late,
 	)
 	return err
 }
@@ -1194,7 +1197,7 @@ WITH scope AS (
  -- minute was never counted. An hour row proves nothing about one minute.
  SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
  WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
- WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
+ WHEN w.late IS NOT TRUE AND EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
  ELSE 'telemetry_window_incomplete' END
  FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE $4::boolean
  AND w.bucket_start<$2::timestamptz AND w.bucket_start+interval '1 minute'>$3::timestamptz

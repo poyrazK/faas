@@ -47,6 +47,7 @@
 //   POST /v1/messages  Anthropic Messages stand-in for desktop runs: a model
 //                     that plays scripted computer-use turns
 //                     (desktop-model.js)
+//   POST /v1/responses  the same for OpenAI's Responses API
 //   GET  /ai?max_tokens=N&customer=C  calls the AI gateway the way the
 //                     OpenAI SDK does, at OPENAI_BASE_URL with OPENAI_API_KEY
 //                     (set by gregale add ai), on a fixed request, and
@@ -72,9 +73,9 @@ import net from "node:net";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import os from "node:os";
+import { fakeMessages, fakeResponses } from "./desktop-model.js";
 import v8 from "node:v8";
 import vm from "node:vm";
-import { fakeMessages } from "./desktop-model.js";
 
 const version = readFileSync(new URL("./version.txt", import.meta.url), "utf8").trim();
 const started = Date.now();
@@ -463,6 +464,9 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === "/v1/messages" && req.method === "POST") {
     return fakeMessages(req, res);
+  }
+  if (url.pathname === "/v1/responses" && req.method === "POST") {
+    return fakeResponses(req, res);
   }
   if (url.pathname.startsWith("/outbound-echo/")) {
     const auth = req.headers.authorization;

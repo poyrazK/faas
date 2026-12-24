@@ -78,6 +78,10 @@ func TestPushPendingDeliversADeletedOrganizationsEarlierUsage(t *testing.T) {
 	if err := store.AppendUsage(ctx, app.AccountID, app.ID, "company-instance", hour.Add(5*time.Minute), 4_321, 0, 0, 0, 0, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
+	// An organization with live apps cannot be deleted.
+	if err := store.DeleteApp(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.SoftDeleteOrg(ctx, org.ID); err != nil {
 		t.Fatal(err)
 	}

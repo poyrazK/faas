@@ -82,6 +82,9 @@ var cliTreeReadNouns = []string{
 	// `ai studies` and `ai task-canaries` take their verb as an argument, as
 	// `ai routes` and `ai tokens` do (ADR-20261217222500, ADR-20261217234800).
 	"studies", "task-canaries",
+	// `agent tests` shows a deployment's agent test cases; `agent test` runs
+	// them (ADR-20261223120000).
+	"tests",
 }
 
 // Rule 6: hyphens only inside these compound words.

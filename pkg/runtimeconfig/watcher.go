@@ -29,9 +29,13 @@ import (
 
 const (
 	KeyTenantSurfaces = "tenant_surfaces_enabled"
-	KeyHSTS           = "hsts_enabled"
-	KeyDataPlacement  = "data_placement_enabled"
-	KeyS3             = "s3_enabled"
+	// KeyProductControlCustomerMCP releases the Product Control customer MCP
+	// server (ADR-20261223083954); the public edge takes an app's MCP path
+	// only while it is on.
+	KeyProductControlCustomerMCP = "product_control_customer_mcp_enabled"
+	KeyHSTS                      = "hsts_enabled"
+	KeyDataPlacement             = "data_placement_enabled"
+	KeyS3                        = "s3_enabled"
 	// KeyAPIMonetization releases API monetization (ADR-20261018090210).
 	KeyAPIMonetization = "api_monetization_enabled"
 	// KeyPlatformReleasePause is the break-glass release pause (ADR
