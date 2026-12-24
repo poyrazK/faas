@@ -1968,6 +1968,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}).
 		WithEgressAbuseHandler(func(ctx context.Context, row instancestats.InstanceStat, reason sched.EgressAbuseReason, observed, limit int64) error {
 			return engine.RecycleForEgressAbuse(ctx, row.InstanceID, reason, observed, limit)
+		}).
+		WithSandboxEgressAbuseHandler(func(ctx context.Context, row instancestats.InstanceStat, reason sched.EgressAbuseReason, observed, limit int64) error {
+			return engine.StopSandboxForEgressAbuse(ctx, agentstore.New(pool), row.InstanceID, reason, observed, limit)
 		})
 	// ADR-20261112120603: config load already validated the mode.
 	if mode, _ := sched.ParseCPUAbuseMode(cfg.CPUAbuseMode); mode != sched.CPUAbuseOff && mode != "" {

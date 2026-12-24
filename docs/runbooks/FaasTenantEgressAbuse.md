@@ -28,6 +28,12 @@ operator releases it. The customer sees the hold on `GET /v1/account`.
 observed rate and limit. The instance's `events` row has kind `egress_fanout`
 or `egress_flood`.
 
+`app="sandbox"` means a sandbox session, not an app (ADR-20261112121456
+amendment 2). schedd logs `egress abuse: stopped sandbox` with the session and
+account, and audits `sandbox.egress_abuse`. An ephemeral session closes with
+`egress_fanout` or `egress_flood` as its outcome; a persistent one pauses. The
+stop counts toward the same account hold.
+
 ## Check
 
 1. How hard is it hitting? For fanout, look at
