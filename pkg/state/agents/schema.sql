@@ -413,6 +413,9 @@ CREATE TABLE sandbox_sessions (
  network_live_lease text,
  network_ipv6 boolean NOT NULL DEFAULT false,
  static_egress text CHECK (static_egress IS NULL OR static_egress IN ('shared', 'dedicated')),
+ -- The admitted run time; agentd counts it from the claim that starts the
+ -- session (ADR-20261027090013 amendment 2026-12-24). NULL keeps expires_at as admitted.
+ lifetime_sec integer,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 

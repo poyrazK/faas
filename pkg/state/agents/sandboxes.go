@@ -60,15 +60,19 @@ type Sandbox struct {
 	Identity string
 	// CreatedByKeyID is the API key that created the session, empty for a
 	// sign-in or an agent tool (ADR-20261209153953 §1).
-	CreatedByKeyID   string
-	AccountID        string
-	TenantID         string
-	Kind             string
-	Preset           string
-	RAMMB            int
-	NetworkMode      string
-	State            string
-	IdleTimeoutSec   int
+	CreatedByKeyID string
+	AccountID      string
+	TenantID       string
+	Kind           string
+	Preset         string
+	RAMMB          int
+	NetworkMode    string
+	State          string
+	IdleTimeoutSec int
+	// LifetimeSec is the run time the session was admitted with, counted
+	// from the claim that starts it; 0 is a session whose ExpiresAt stays
+	// as admitted (a row older than the column).
+	LifetimeSec      int
 	ExpiresAt        time.Time
 	Labels           map[string]string
 	OutcomeCode      string
@@ -218,8 +222,11 @@ type SandboxAdmission struct {
 	NetworkMode    string
 	IdleTimeoutSec int
 	ExpiresAt      time.Time
-	Labels         map[string]string
-	QueuedMax      int
+	// LifetimeSec, when set, is the run time ExpiresAt was computed from:
+	// agentd counts it again from the claim that starts the session.
+	LifetimeSec int
+	Labels      map[string]string
+	QueuedMax   int
 	// WorkspaceSnapshotID starts the session from a persisted workspace,
 	// which must be the account's and ready.
 	WorkspaceSnapshotID string
@@ -418,7 +425,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
-		CreatedByRunTokenID: optText(a.Caps.RunTokenID), IdentityName: optText(a.Identity)}
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), IdentityName: optText(a.Identity)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -582,14 +589,16 @@ func (s *Store) Sandboxes(ctx context.Context, accountID string, f SandboxFilter
 	return out, nil
 }
 
-// UpdateSandboxTimeouts changes a live session's idle timeout and end.
+// UpdateSandboxTimeouts changes a live session's idle timeout and end. A
+// session with a stored lifetime moves its end by the change in lifetimeSec
+// (0 leaves it); one without takes expiresAt.
 // ErrFinished: the session ended.
-func (s *Store) UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec int, expiresAt time.Time) (Sandbox, error) {
+func (s *Store) UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (Sandbox, error) {
 	if !isUUID(id) {
 		return Sandbox{}, ErrNotFound
 	}
 	n, err := s.q.UpdateSandboxSessionTimeouts(ctx, s.pool, sqlc.UpdateSandboxSessionTimeoutsParams{IdleTimeoutSec: int32(idleTimeoutSec),
-		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true}, SessionID: id, AccountID: accountID})
+		LifetimeSec: optInt(lifetimeSec), ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true}, SessionID: id, AccountID: accountID})
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("update sandbox session: %w", err)
 	}
@@ -762,7 +771,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
-		ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
+		LifetimeSec: int(row.LifetimeSec), ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: optTime(row.ClosedAt),
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,

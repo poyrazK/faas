@@ -22394,6 +22394,7 @@ type SandboxSession struct {
 	// ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
+	LifetimeSec              pgtype.Int4
 	IdentityName             pgtype.Text
 }
 

@@ -11027,7 +11027,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 
 const getSandboxSession = `-- name: GetSandboxSession :one
 SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -11066,6 +11066,7 @@ type GetSandboxSessionRow struct {
 	NetworkMode                 string
 	State                       string
 	IdleTimeoutSec              int32
+	LifetimeSec                 int32
 	ExpiresAt                   pgtype.Timestamptz
 	Labels                      []byte
 	OutcomeCode                 pgtype.Text
@@ -11134,6 +11135,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.NetworkMode,
 		&i.State,
 		&i.IdleTimeoutSec,
+		&i.LifetimeSec,
 		&i.ExpiresAt,
 		&i.Labels,
 		&i.OutcomeCode,
@@ -14828,7 +14830,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,identity_name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -14848,7 +14850,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $48::text::uuid,$49::text,
   $50::text,$51::integer,
   $52::bytea,$53::text::uuid,$54::jsonb,
-  $55::text::uuid,$56::text::uuid,$57::text)
+  $55::text::uuid,$56::text::uuid,$57::integer,$58::text)
 RETURNING id::text AS id
 `
 
@@ -14909,6 +14911,7 @@ type InsertSandboxSessionParams struct {
 	Credentials                 []byte
 	CreatedByKeyID              pgtype.Text
 	CreatedByRunTokenID         pgtype.Text
+	LifetimeSec                 pgtype.Int4
 	IdentityName                pgtype.Text
 }
 
@@ -14970,6 +14973,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.Credentials,
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
+		arg.LifetimeSec,
 		arg.IdentityName,
 	)
 	var id string
@@ -17979,7 +17983,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 
 const listSandboxSessions = `-- name: ListSandboxSessions :many
 SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -18027,6 +18031,7 @@ type ListSandboxSessionsRow struct {
 	NetworkMode                 string
 	State                       string
 	IdleTimeoutSec              int32
+	LifetimeSec                 int32
 	ExpiresAt                   pgtype.Timestamptz
 	Labels                      []byte
 	OutcomeCode                 pgtype.Text
@@ -18109,6 +18114,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.NetworkMode,
 			&i.State,
 			&i.IdleTimeoutSec,
+			&i.LifetimeSec,
 			&i.ExpiresAt,
 			&i.Labels,
 			&i.OutcomeCode,
@@ -28332,6 +28338,10 @@ func (q *Queries) StartSandboxPipelineAttempt(ctx context.Context, db DBTX, arg 
 
 const startSandboxSession = `-- name: StartSandboxSession :execrows
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
+  expires_at=CASE WHEN state='queued' AND lifetime_sec IS NOT NULL
+    THEN GREATEST(expires_at, LEAST(now()+make_interval(secs=>lifetime_sec::double precision),
+      created_at+make_interval(secs=>2*lifetime_sec::double precision)))
+    ELSE expires_at END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
   placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false, network_ipv6=false,
   lease_token=$1::text, lease_owner=$2::text,
@@ -28352,6 +28362,10 @@ type StartSandboxSessionParams struct {
 // A queued session starts; a paused one asked to resume resumes. The new VM
 // has not said whether its node applies live network updates or brokers
 // credentials, so a change waits for its boot (ADR-20261210094342 §2).
+// A queued session's lifetime counts from this claim, not from its creation
+// (ADR-20261027090013 amendment 2026-12-24): time in the queue is not run
+// time. A session requeued from starting is re-based again, never past
+// twice its lifetime after its creation, so one that cannot boot still ends.
 func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSandboxSessionParams) (int64, error) {
 	result, err := db.Exec(ctx, startSandboxSession,
 		arg.LeaseToken,
@@ -29072,23 +29086,33 @@ func (q *Queries) UpdateSandboxSessionRequestRules(ctx context.Context, db DBTX,
 }
 
 const updateSandboxSessionTimeouts = `-- name: UpdateSandboxSessionTimeouts :execrows
-UPDATE sandbox_sessions SET idle_timeout_sec=$1::integer, expires_at=$2::timestamptz, updated_at=now()
- WHERE id=$3::text::uuid AND account_id=$4::text::uuid
+UPDATE sandbox_sessions SET idle_timeout_sec=$1::integer,
+  expires_at=CASE WHEN lifetime_sec IS NULL THEN $2::timestamptz
+    WHEN $3::integer IS NULL THEN expires_at
+    ELSE expires_at+make_interval(secs=>($3::integer-lifetime_sec)::double precision) END,
+  lifetime_sec=CASE WHEN lifetime_sec IS NULL THEN NULL ELSE coalesce($3::integer, lifetime_sec) END,
+  updated_at=now()
+ WHERE id=$4::text::uuid AND account_id=$5::text::uuid
  AND state IN ('queued','starting','ready','frozen')
 `
 
 type UpdateSandboxSessionTimeoutsParams struct {
 	IdleTimeoutSec int32
 	ExpiresAt      pgtype.Timestamptz
+	LifetimeSec    pgtype.Int4
 	SessionID      string
 	AccountID      string
 }
 
-// A live session's idle timeout and end; a terminal one is unchanged.
+// A live session's idle timeout and end; a terminal one is unchanged. A new
+// lifetime moves the end by its difference from the stored one, so a claim
+// that re-based the end meanwhile is kept; a row without a stored lifetime
+// takes the end the caller computed from its creation.
 func (q *Queries) UpdateSandboxSessionTimeouts(ctx context.Context, db DBTX, arg UpdateSandboxSessionTimeoutsParams) (int64, error) {
 	result, err := db.Exec(ctx, updateSandboxSessionTimeouts,
 		arg.IdleTimeoutSec,
 		arg.ExpiresAt,
+		arg.LifetimeSec,
 		arg.SessionID,
 		arg.AccountID,
 	)

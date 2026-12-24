@@ -50,7 +50,7 @@ func TestSandboxLifecycle(t *testing.T) {
 
 	// Renewing records the last call and returns apid's changes.
 	seen := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
-	if _, err := s.UpdateSandboxTimeouts(ctx, account, sb.ID, 60, got.ExpiresAt); err != nil {
+	if _, err := s.UpdateSandboxTimeouts(ctx, account, sb.ID, 60, 0, got.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CloseSandbox(ctx, account, sb.ID); err != nil {
@@ -139,5 +139,69 @@ func TestSandboxLeaseExpiry(t *testing.T) {
 	}
 	if got, _ := s.Sandbox(ctx, account, live.ID); got.OutcomeCode != "lease_lost" {
 		t.Fatalf("failed outcome %q", got.OutcomeCode)
+	}
+}
+
+// A session's lifetime counts from the claim that starts it, not from its
+// creation (ADR-20261027090013 amendment 2026-12-24): prod 2026-12-23, a
+// session queued behind a full-length one ran 27 seconds.
+func TestSandboxLifetimeCountsFromItsClaim(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	const lifetime = 1800
+	admit := func(stored int) agents.Sandbox {
+		return admitSandbox(t, s, agents.SandboxAdmission{LifetimeSec: stored, ExpiresAt: time.Now().Add(lifetime * time.Second)})
+	}
+	late, old := admit(lifetime), admit(0)
+	// Both waited in the queue until a minute before their admitted end.
+	for i, id := range []string{late.ID, old.ID} {
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET created_at=now()-make_interval(mins=>29, secs=>-$2::int), expires_at=now()+interval '1 minute' WHERE id=$1`, id, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{late.ID, old.ID} {
+		if claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok-"+id, ttl, maxLive(5)); err != nil || !found || claim.ID != id {
+			t.Fatalf("claim %s: %+v %v %v", id, claim, found, err)
+		}
+	}
+	left := func(id string) time.Duration {
+		got, err := s.Sandbox(ctx, account, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return time.Until(got.ExpiresAt)
+	}
+	if d := left(late.ID); d < (lifetime-30)*time.Second || d > lifetime*time.Second {
+		t.Fatalf("a session claimed late has %s left, want its %ds lifetime", d, lifetime)
+	}
+	// A row admitted without a stored lifetime keeps its admitted end.
+	if d := left(old.ID); d > time.Minute {
+		t.Fatalf("a session without a stored lifetime has %s left, want under a minute", d)
+	}
+
+	// A new lifetime moves the end by the difference, from the claim.
+	got, err := s.UpdateSandboxTimeouts(ctx, account, late.ID, 60, lifetime-600, time.Time{})
+	if d := time.Until(got.ExpiresAt); err != nil || got.LifetimeSec != lifetime-600 || d < (lifetime-630)*time.Second || d > (lifetime-600)*time.Second {
+		t.Fatalf("update = %+v %v, %s left", got, err, d)
+	}
+	// An idle-only change leaves the end where it is.
+	again, err := s.UpdateSandboxTimeouts(ctx, account, late.ID, 30, 0, time.Now())
+	if err != nil || !again.ExpiresAt.Equal(got.ExpiresAt) || again.IdleTimeoutSec != 30 {
+		t.Fatalf("idle-only update = %+v %v", again, err)
+	}
+
+	// A session that keeps going back to the queue is not re-based past
+	// twice its lifetime after its creation.
+	if err := s.RequeueSandbox(ctx, late.ID, "tok-"+late.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET lifetime_sec=$2, created_at=now()-interval '50 minutes', expires_at=now()+interval '1 minute' WHERE id=$1`, late.ID, lifetime); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.ClaimSandbox(ctx, "agentd", "tok-again", ttl, maxLive(5)); err != nil || !found {
+		t.Fatalf("claim again: %v %v", found, err)
+	}
+	if d := left(late.ID); d < 9*time.Minute || d > 10*time.Minute {
+		t.Fatalf("a requeued session has %s left, want the 10 minutes to twice its lifetime", d)
 	}
 }
