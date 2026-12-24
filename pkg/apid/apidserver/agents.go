@@ -262,6 +262,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		h.ConversationTokens = tokens
 	}
 	h.ConversationsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentConversations, acct) }
+	h.ChatAccount = s.agentChatAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -422,6 +423,23 @@ func (s *server) agentConversation(serve func(*agents.Handler, http.ResponseWrit
 			serve(h, w, r, acct)
 		}
 	}
+}
+
+// agentConversationsCapability is a sub-feature of the agents capability
+// (ADR-20261224213000).
+const agentConversationsCapability = "agent-conversations"
+
+// agentChatAccount reads the account of a browser token, or
+// state.ErrNotFound when conversations are not released to it.
+func (s *server) agentChatAccount(ctx context.Context, accountID string) (state.Account, error) {
+	acct, err := s.store.AccountByID(ctx, accountID)
+	if err != nil {
+		return state.Account{}, err
+	}
+	if s.capGate != nil && !s.capGate.Enabled(agentConversationsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
+		return state.Account{}, state.ErrNotFound
+	}
+	return acct, nil
 }
 
 // agentChat serves a browser route of a conversation: its token is the only

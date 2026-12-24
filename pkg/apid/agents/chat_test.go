@@ -49,8 +49,8 @@ func (f *fakeTokens) RevokeConversationTokens(context.Context, string, string) e
 func chatHandler(f *fakeConversations, tokens *fakeTokens) *agents.Handler {
 	h := conversationHandler(f, true)
 	h.ConversationTokens = tokens
-	h.RunAccount = func(context.Context, string) (state.Account, bool) {
-		return state.Account{ID: "a", Plan: api.PlanPro, Status: state.AccountActive}, true
+	h.ChatAccount = func(context.Context, string) (state.Account, error) {
+		return state.Account{ID: "a", Plan: api.PlanPro, Status: state.AccountActive}, nil
 	}
 	return h
 }
@@ -128,9 +128,19 @@ func TestChatAccess(t *testing.T) {
 	if rec := chat(chatHandler(&fakeConversations{}, &fakeTokens{err: errors.New("down")}), (*agents.Handler).ChatStatus, "gcv_live", page, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("lookup failed: %d", rec.Code)
 	}
-	h.RunAccount = func(context.Context, string) (state.Account, bool) { return state.Account{Status: "suspended"}, true }
-	if rec := chat(h, (*agents.Handler).ChatStatus, "gcv_live", page, ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("a suspended account: %d", rec.Code)
+	for name, tc := range map[string]struct {
+		status state.AccountStatus
+		err    error
+		want   int
+	}{
+		"suspended":    {"suspended", nil, http.StatusUnauthorized},
+		"not released": {"", state.ErrNotFound, http.StatusUnauthorized},
+		"not readable": {"", errors.New("down"), http.StatusServiceUnavailable},
+	} {
+		h.ChatAccount = func(context.Context, string) (state.Account, error) { return state.Account{Status: tc.status}, tc.err }
+		if rec := chat(h, (*agents.Handler).ChatStatus, "gcv_live", page, ""); rec.Code != tc.want {
+			t.Errorf("account %s: %d", name, rec.Code)
+		}
 	}
 	h, last := chatHandler(&fakeConversations{}, &fakeTokens{}), 0
 	for range api.AgentConversationTokenRequestBurst + 5 {

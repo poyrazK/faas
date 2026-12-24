@@ -63,7 +63,11 @@ type Handler struct {
 	Conversations        ConversationStore
 	ConversationsEnabled func(acct state.Account) bool
 	// ConversationTokens holds the browser tokens of conversations (chat.go).
-	ConversationTokens  ConversationTokenStore
+	ConversationTokens ConversationTokenStore
+	// ChatAccount returns the account a browser token acts for, or
+	// state.ErrNotFound when conversations are not released to it: the
+	// capability gate sees only requests that carry an account's key.
+	ChatAccount         func(ctx context.Context, accountID string) (state.Account, error)
 	conversationStreams streamCounter
 	chatStreams         streamCounter
 	chatPace            chatLimiter

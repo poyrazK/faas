@@ -52,16 +52,23 @@ for **30 days** after the last message; callers are backends **and browsers**.
    once. agentd then removes its messages and, from its runs, the prompts, inputs,
    outputs, output files, logs and timelines. The runs stay as rows with their usage,
    because bills refer to them. Expiry does the same.
-10. **Browsers get a token for one conversation** (slice 3): stored hashed, short-lived,
-    limited to named origins, able to read, send, stream and stop, and nothing else. A
-    backend creates the conversation and the token. Messages sent with it are untrusted.
-11. **Live text** (slice 2) comes from the model gateway, which already reads the
-    streams, and not from the harness, whose output differs by preset. It is a preview:
-    the saved reply replaces it.
+10. **Browsers get a token for one conversation**: random, stored as a hash, limited in
+    time, in messages and to named web origins. It reads, sends, streams and stops under
+    `/v1/agent-chat`, and does nothing else. A backend creates the conversation and the
+    token, and can revoke it, which also ends its open streams. What a page sends is
+    untrusted (rule 7). Pages see no run IDs, agent names, or the account's own limits.
+    The origin check stops other sites, not a stolen token; the message count bounds
+    what one can cost. These paths carry no account key, so the handler, not the
+    capability gate, checks that conversations are released to the token's account.
+11. **Live text** comes from the model gateway, which already reads the streams, and not
+    from the harness, whose output differs by preset. It is saved every 300 ms, redacted,
+    from calls that declare tools and contain the turn's message, so title and summary
+    calls stay out. It is a preview: the saved reply replaces it.
 
 | Limit (`pkg/api/limits.go`) | Free / Hobby / Pro / Scale |
 |---|---|
 | `AgentConversationsPerAccount` | 0 / 100 / 1,000 / 10,000 |
+| `AgentConversationStreamsPerAccount`, per apid | 0 / 25 / 100 / 300 |
 | `AgentConversationWorkspacesKept` | 0 / 20 / 200 / 1,000 |
 | `AgentConversationMessagesMax` | 2,000 per conversation |
 | `AgentConversationQueuedMax` | 10 |
@@ -69,13 +76,22 @@ for **30 days** after the last message; callers are backends **and browsers**.
 | `AgentConversationHistoryMaxBytes` | 24 KiB |
 | `AgentConversationReplyMaxBytes` | 64 KiB |
 | `AgentConversationRetentionDays` | 30 |
+| `AgentConversationDraftMaxBytes` | 32 KiB |
+| `AgentConversationTokenTTLSec`, `…MaxTTLSec` | 1 hour, at most 24 |
+| `AgentConversationTokenMessages`, `…MaxMessages` | 50, at most 500 |
+| `AgentConversationTokensMax`, `AgentConversationTokenOriginsMax` | 20 per conversation, 10 origins |
+| `AgentConversationTokenStreams` | 3 |
+| `AgentConversationBrowserPerMinute` | 10 messages per conversation |
+| `AgentConversationTokenRequestsPerSecond`, `…RequestBurst` | 5, 20 (per apid) |
 
 ## Rollout
 
-The flag `agent_conversations` guards creating conversations and sending messages. Turn
+The capability `agent-conversations` (internal, under `agents`) shows the routes to an
+account. The flag `agent_conversations` guards creating conversations and sending messages. Turn
 it on only once every agentd runs a release that saves replies: an older one ends a
 turn with an empty reply and keeps no workspace. Reading, stopping and deleting work
-whatever the flag says. Workspaces also need `FAAS_AGENTD_RUN_WORKSPACES=1`; without
+whatever the flag says. The routes stay out of the OpenAPI spec and the SDKs, as the
+rest of `/v1/agents` does. Workspaces also need `FAAS_AGENTD_RUN_WORKSPACES=1`; without
 it conversations work from the transcript alone. Do not turn it off while conversations
 hold kept workspaces: their next turn would fail with `workspace_unavailable`.
 

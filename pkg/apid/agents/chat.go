@@ -185,7 +185,7 @@ func (h *Handler) chatAccess(w http.ResponseWriter, r *http.Request) (agentstore
 	denied := api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "Conversation token not accepted",
 		"send a live conversation token as Authorization: Bearer "+api.AgentConversationTokenPrefix+"...")
 	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || !strings.HasPrefix(raw, api.AgentConversationTokenPrefix) || h.ConversationTokens == nil || h.RunAccount == nil {
+	if !ok || !strings.HasPrefix(raw, api.AgentConversationTokenPrefix) || h.ConversationTokens == nil || h.ChatAccount == nil {
 		return agentstore.ConversationToken{}, state.Account{}, denied
 	}
 	token, err := h.ConversationTokens.ConversationTokenByHash(r.Context(), tokenHash(raw))
@@ -193,11 +193,7 @@ func (h *Handler) chatAccess(w http.ResponseWriter, r *http.Request) (agentstore
 		return token, state.Account{}, denied
 	}
 	if err != nil {
-		// Never a 401: those count against the caller's address.
-		if r.Context().Err() == nil {
-			h.Log.Warn("agents: conversation token lookup", "err", err)
-		}
-		return token, state.Account{}, api.ErrCapacity("the conversation token could not be checked; try again")
+		return token, state.Account{}, h.chatUnchecked(r, err)
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		if !slices.Contains(token.Origins, strings.ToLower(origin)) {
@@ -213,11 +209,23 @@ func (h *Handler) chatAccess(w http.ResponseWriter, r *http.Request) (agentstore
 		return token, state.Account{}, api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many requests",
 			fmt.Sprintf("a conversation token sends at most %d requests a second", api.AgentConversationTokenRequestsPerSecond))
 	}
-	acct, ok := h.RunAccount(r.Context(), token.AccountID)
-	if !ok || acct.Status != state.AccountActive {
+	acct, err := h.ChatAccount(r.Context(), token.AccountID)
+	if errors.Is(err, state.ErrNotFound) || err == nil && !acct.Active() {
 		return token, state.Account{}, denied
 	}
+	if err != nil {
+		return token, state.Account{}, h.chatUnchecked(r, err)
+	}
 	return token, acct, nil
+}
+
+// chatUnchecked is the answer when a token could not be checked. It is never
+// a 401: those count against the caller's address.
+func (h *Handler) chatUnchecked(r *http.Request, err error) *api.Problem {
+	if r.Context().Err() == nil {
+		h.Log.Warn("agents: check conversation token", "err", err)
+	}
+	return api.ErrCapacity("the conversation token could not be checked; try again")
 }
 
 // ChatStatus handles GET /v1/agent-chat.
