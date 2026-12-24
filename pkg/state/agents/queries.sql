@@ -300,13 +300,15 @@ UPDATE agent_rollouts d SET next_check_at=now()+sqlc.arg(wait_seconds)::integer*
 -- name: AgentVersionRunStats :one
 -- The latest finished runs of a version. A run whose VM was lost says nothing
 -- about the version, nor does one that a person cancelled.
+-- since compares the end of a run: the run that starts a rollout is queued at
+-- the start of its transaction, just before the rollout's own start.
 SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeeded'))::integer AS failed,
   coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id)),0)::bigint AS spent_millicents
  FROM (SELECT id,state FROM agent_runs
   WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND agent_version=sqlc.arg(version)::integer AND finished_at IS NOT NULL
    AND state IN ('succeeded','failed','timed_out','out_of_memory')
    AND coalesce(outcome_code,'') NOT IN ('lease_lost','transport_failed')
-   AND (sqlc.narg(since)::timestamptz IS NULL OR queued_at>=sqlc.narg(since)::timestamptz)
+   AND (sqlc.narg(since)::timestamptz IS NULL OR finished_at>=sqlc.narg(since)::timestamptz)
   ORDER BY finished_at DESC LIMIT sqlc.arg(max_rows)::integer) r;
 
 -- name: FinishAgentRollout :execrows

@@ -3235,7 +3235,7 @@ SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeede
   WHERE agent_id=$1::text::uuid AND agent_version=$2::integer AND finished_at IS NOT NULL
    AND state IN ('succeeded','failed','timed_out','out_of_memory')
    AND coalesce(outcome_code,'') NOT IN ('lease_lost','transport_failed')
-   AND ($3::timestamptz IS NULL OR queued_at>=$3::timestamptz)
+   AND ($3::timestamptz IS NULL OR finished_at>=$3::timestamptz)
   ORDER BY finished_at DESC LIMIT $4::integer) r
 `
 
@@ -3254,6 +3254,8 @@ type AgentVersionRunStatsRow struct {
 
 // The latest finished runs of a version. A run whose VM was lost says nothing
 // about the version, nor does one that a person cancelled.
+// since compares the end of a run: the run that starts a rollout is queued at
+// the start of its transaction, just before the rollout's own start.
 func (q *Queries) AgentVersionRunStats(ctx context.Context, db DBTX, arg AgentVersionRunStatsParams) (AgentVersionRunStatsRow, error) {
 	row := db.QueryRow(ctx, agentVersionRunStats,
 		arg.AgentID,
