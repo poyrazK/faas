@@ -19,6 +19,29 @@ faas_schedd_sandbox_measured_charge: true
 # (ADR-20261122132055 amendment "adoption across a vmmd restart", turn-on
 # step 1). Must stay on while any node sets vmmd_adopt_sandbox_sessions.
 faas_schedd_sandbox_ephemeral_detach: true
+# Warm session snapshots (ADR-20261205174347 §7 and amendment 7): a new
+# session restores a snapshot of its shape, so the sessions of one shape on a
+# node hold the snapshot's clean pages once. On the test node an idle session
+# held 11 MB of private memory against 88 MB cold-booted. On by owner
+# decision 2026-12-24, from the release after rc.421: rc.421's schedd records
+# the slots (ADR-20261128180407 amendment 3) and its vmmd keeps captures on
+# their node (amendment 4) and knows the Docker shape (ADR-20261207161113
+# §13), so the rollback target has all three. A restore that fails cold-boots
+# (ADR-005). Off, new sessions cold-boot again and running ones are
+# untouched; the recorded snapshots stay on their nodes, since schedd settles
+# and deletes them only while this is on.
+faas_schedd_sandbox_snapshots: true
+# The shapes default sessions boot, captured on each node ahead of the first
+# session: 1 GB with the plan's vCPUs (1 on Free and Hobby, 2 on Pro and
+# Scale), the browser shape gregale_browse boots, and the Docker shape. A
+# capture holds its shape's RAM for its length and runs only while the node
+# is under half its admission ceiling. Any other shape is captured after its
+# first cold session on a node.
+faas_schedd_sandbox_prewarm:
+  - agent:1024:1:registries
+  - agent:1024:2:registries
+  - browser:1024:2:web
+  - docker:1024:2:registries
 # Agent run tools (ADR-20261027090016 amendment 4), for accounts with the
 # internal agents capability. gregale_browse loads a page from its own
 # sandbox's egress. web_fetch has no switch here: it fetches from the
