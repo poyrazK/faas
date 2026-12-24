@@ -52,6 +52,8 @@ type Claim struct {
 	AIBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
 	Checkout *Checkout
+	// GitHub is the issue or pull request the run is about, if any.
+	GitHub *GitHubTarget
 	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
 	// these or a checkout.
 	Source *RunSource
@@ -518,6 +520,10 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
 		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+	if row.GithubRepository.Valid {
+		c.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
+			InstallationID: row.GithubInstallationID.Int64}
+	}
 	if row.SourceSha256.Valid {
 		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
 	}
