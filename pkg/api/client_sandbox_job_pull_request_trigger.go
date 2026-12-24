@@ -37,6 +37,11 @@ func (t SandboxJobPullRequestTrigger) Validate() *Problem {
 	return nil
 }
 
+// MatchesBase reports whether pull requests into branch run the definition.
+func (t SandboxJobPullRequestTrigger) MatchesBase(branch string) bool {
+	return len(t.BaseBranches) == 0 || slices.Contains(t.BaseBranches, branch)
+}
+
 // validTriggerBranch refuses names git cannot hold, so a wildcard is an
 // error and not a trigger that never matches.
 func validTriggerBranch(name string) bool {

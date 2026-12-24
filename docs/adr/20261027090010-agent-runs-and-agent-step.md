@@ -275,7 +275,7 @@ New tables, all accessed through sqlc, with a CHECK on every state column:
 **As built in rollout step 7.**
 - **Integrations on the version.** A version names one AI gateway integration per model provider (`integrations`). apid accepts only the account's enabled customer AI integrations for that provider, checked in the version's transaction. agentd sets each provider's base-URL variable to `$GREGALE_OUTBOUND_URL/i/<integration>` (`/v1` for OpenAI) and a placeholder key the relay replaces; a provider without an integration gets nothing.
 - **The relay.** guest-init's agent mode brings loopback up and serves the ADR-989 relay. agentd sends the run's relay identity with the start frame: lease token, tenant, agent and version. schedd and vmmd carry it to the VM. vmmd then mints an `agent_run:<id>` assertion from that placement data (ADR-20261027090016 claims), never from the guest.
-- **outboundd.** Behind `agent_runs_enabled` (default off), every request checks:
+- **outboundd.** Behind `agent_runs_enabled` (default off; `FAAS_OUTBOUNDD_AGENT_RUNS=1` overrides it, set by `control_plane_service` wherever `faas_schedd_agent_runs` is on), every request checks:
   - the run is `running` under that lease, with no cancel requested;
   - the tenant and version match;
   - the version names the integration for its provider.
