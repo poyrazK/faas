@@ -115,6 +115,7 @@ plain executions.artifacts
 # ADR-20261119173702 §1: SHA-256 of an end-user subject ID, as analytics_events.subject_hash; not a credential.
 plain flag_experiment_units.subject_hash
 plain github_webhook_deliveries.payload
+plain gpu_endpoint_tokens.token_hash
 plain hosting_automation_credentials.token_hash
 plain idempotency_keys.request_digest
 plain idempotency_keys.response_body
