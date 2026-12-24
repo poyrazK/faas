@@ -55,8 +55,8 @@ type agentLocalRun struct {
 func cmdAgentDevLocal(o agentDevOptions) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").Run(); err != nil {
-		return printErr("Docker is not available", errors.New("--local runs the agent in a container; install and start Docker, or run without --local"))
+	if err := dockerAnswers(ctx); err != nil {
+		return printErr("Docker is not available", err)
 	}
 	run, err := newAgentLocalRun(o)
 	if err != nil {
@@ -81,6 +81,23 @@ func cmdAgentDevLocal(o agentDevOptions) int {
 	}
 	keep = len(report.Files) > 0
 	return report.print()
+}
+
+// agentLocalDockerWait bounds the first call to Docker: a stuck Docker accepts
+// connections and never answers.
+const agentLocalDockerWait = 20 * time.Second
+
+func dockerAnswers(ctx context.Context) error {
+	limited, cancel := context.WithTimeout(ctx, agentLocalDockerWait)
+	defer cancel()
+	err := exec.CommandContext(limited, "docker", "info", "--format", "{{.ServerVersion}}").Run()
+	if err == nil {
+		return nil
+	}
+	if limited.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("Docker did not answer within %s; restart it, or run without --local", agentLocalDockerWait) //nolint:staticcheck // a product name.
+	}
+	return errors.New("--local runs the agent in a container; install and start Docker, or run without --local")
 }
 
 func newAgentLocalRun(o agentDevOptions) (*agentLocalRun, error) {
