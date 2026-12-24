@@ -76,6 +76,8 @@ type AgentRunIdentity struct {
 type AgentRunGrant struct {
 	TenantID           string
 	AIBudgetMillicents int64
+	// Context is the package the agent's model calls inject; nil: none.
+	Context *BindingContext
 	// RecordContent: the run's version keeps what its model calls read and
 	// wrote (ADR-20261222121500 amendment 1).
 	RecordContent bool

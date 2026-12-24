@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/eventfilter"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -568,7 +569,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		}
 	}
 	for _, declaration := range m.Triggers {
-		if declaration.App != app.Slug {
+		if !declaration.Targets(app.Slug) {
 			continue
 		}
 		if declaration.Kind == gregalemanifest.TriggerKindCron {
@@ -637,23 +638,31 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			MaxAttempts:          positiveIntPointer(declaration.MaxAttempts),
 			PayloadMaxBytes:      positiveIntPointer(declaration.PayloadMaxBytes),
 			BrokerPoisonStrategy: nonEmptyStringPointer(declaration.BrokerPoisonStrategy),
+			Delivery:             nonEmptyStringPointer(declaration.Delivery),
 		}
 		if problem := applyTriggerRetryPolicy(&createReq); problem != nil {
 			return staged, problem
 		}
-		delivery, deliveryProblem := s.requestedTriggerDelivery(appFlagSubject(acct, app), kind, nonEmptyStringPointer(declaration.Delivery))
+		delivery, deliveryProblem := s.requestedTriggerDelivery(appFlagSubject(acct, app), kind, createReq.Delivery)
 		if deliveryProblem != nil {
 			return staged, deliveryProblem
+		}
+		realtimeCfg, problem := s.prepareSourceRefRealtimeTrigger(ctx, acct, app, &createReq)
+		if problem != nil {
+			return staged, problem
 		}
 		bsm, bwm, attempts, payload, poison, capProblem := enforceCreateTriggerCaps(&createReq, acct.Plan, limits)
 		if capProblem != nil {
 			return staged, capProblem
 		}
+		if realtimeCfg != nil { // the bound group owns attempts (ADR-1322)
+			bsm, attempts = managedrealtime.RealtimeTriggerBatchSize(delivery, createReq.BatchSizeMax), 1
+		}
 		sealed, sealProblem := sealTriggerConfig(kind, createReq.Config)
 		if sealProblem != nil {
 			return staged, sealProblem
 		}
-		enableAtCreate := declaration.IsEnabled() && declaration.WorkPolicy == ""
+		enableAtCreate := declaration.IsEnabled() && declaration.WorkPolicy == "" && realtimeCfg == nil
 		created, createErr := s.store.CreateTriggerIfUnderQuota(ctx, app.ID, string(kind), declaration.Slug, enableAtCreate && delivery == api.TriggerDeliveryRecord, sealed, triggerSourceForConfig(kind, sealed), bsm, bwm, attempts, payload, poison, limits)
 		if createErr != nil {
 			return staged, sourceRefManifestStoreProblem(createErr, acct.Plan, false)
@@ -662,6 +671,13 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			// A failed switch deletes the trigger, so it is not staged.
 			var problem *api.Problem
 			if created, problem = s.applyTriggerDelivery(ctx, created, delivery, enableAtCreate); problem != nil {
+				return staged, problem
+			}
+		}
+		if realtimeCfg != nil {
+			// A failed bind deletes the trigger, so it is not staged.
+			var problem *api.Problem
+			if created, problem = s.bindRealtimeTrigger(ctx, acct, created, *realtimeCfg, declaration.IsEnabled() && declaration.WorkPolicy == ""); problem != nil {
 				return staged, problem
 			}
 		}

@@ -13,6 +13,23 @@ arrive and scale back to zero when the queue is idle.
 Create an enabled [production pull binding](queue-pull-leases.md) on the
 hosted app. For example, set the queue name to `jobs`, the mode to `pull`
 and `max_concurrency` to 4. The tools use the app's existing queue.
+
+An agent on a function names the workload class too, because a function's
+bindings are push by default:
+
+```yaml
+queue_bindings:
+  - name: jobs
+    queue_name: jobs
+    mode: pull
+    workload_class: worker
+    max_concurrency: 4
+```
+
+Only agent threads take jobs from a function's pull queue. Nothing starts
+the function for it, so use a [worker pool](agent-worker-pools.md) or
+threads that claim work.
+
 Native workers and hosted threads compete for messages and share the same
 concurrency limit, retry policy and dead-letter handling. Use a dedicated
 queue for small agent jobs if other workers process larger messages.

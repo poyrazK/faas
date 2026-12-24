@@ -6472,7 +6472,7 @@ var cliCommands = []cliCommand{
 					{Name: "resolved", Short: "the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict", Value: "VERSION=PATH"},
 					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
 				},
-				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
 				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run"}},
 			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
@@ -6518,11 +6518,37 @@ var cliCommands = []cliCommand{
 			{Name: "versions", Short: "List a context's versions and what each pins", Positionals: []string{"<name>"}},
 			{Name: subRm, Short: "Delete a context", Positionals: []string{"<name>"}},
 			{Name: "package", Short: "Version what your agents read as context packages, read what they would see, and evaluate versions", Subcommands: []cliSub{
+				// ADR-20261218233807 amendment 10.
+				{Name: "init", Short: "Build a package from the agent instructions and skills a repository already has", Positionals: []string{"[<dir>]"}, Flags: []cliFlag{
+					{Name: "name", Short: "the package name (default: the directory name)", Value: "NAME"},
+					{Name: "out", Short: "where to write the package (default <dir>/agent-context)", Value: "DIR"},
+					{Name: "docs", Short: "a document or directory of documents to add as knowledge (repeatable)", Value: "PATH"},
+					{Name: "force", Short: "write into a directory that has files", Bool: true},
+				}, Notes: []string{
+					"Reads AGENTS.md, CLAUDE.md, GEMINI.md, Cursor, Claude and Copilot rules, and skills folders. It changes none of them and sends nothing.",
+				}, Examples: []string{"gregale agent package init", "gregale agent package init . --name shop --docs docs"}},
 				{Name: "push", Short: "Push a directory as the package's next version", Positionals: []string{"<dir>"}, Flags: []cliFlag{
 					{Name: "name", Short: "the package name (default: name in context.yaml, else the directory name)", Value: "NAME"},
 					{Name: "note", Short: "a note stored with the version", Value: "TEXT"},
 					{Name: "live", Short: "make the new version live (the first version always is)", Bool: true},
 				}, Examples: []string{"gregale agent package push ./context --note 'Dialog rule'"}},
+				{Name: "git", Short: "Keep a package in step with a branch of a GitHub repository", Subcommands: []cliSub{
+					{Name: "connect", Short: "Follow a branch: each push stores a version, and pull requests get a comment with the change", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "repo", Short: "the GitHub repository", Value: "OWNER/REPO", Req: true},
+						{Name: "branch", Short: "the branch to follow (default main)", Value: "BRANCH"},
+						{Name: "path", Short: "the directory to read (default: the whole repository)", Value: "DIR"},
+						{Name: "installation", Short: "GitHub installation ID (default: the account's most recent)", Value: "ID"},
+						{Name: "live", Short: "make each synced version live", Bool: true},
+						{Name: "no-wait", Short: "do not wait for the first sync", Bool: true},
+					}, Notes: []string{
+						"A directory with a context.yaml is the package. Without one, its AGENTS.md, CLAUDE.md, rules and skills are imported, as init does.",
+					}, Examples: []string{"gregale agent package git connect shop --repo acme/shop --path agent-context"}},
+					{Name: "status", Short: "Show the branch a package follows and its last sync", Positionals: []string{"<name>"}},
+					{Name: "sync", Short: "Read the branch's newest commit now", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+					}},
+					{Name: "disconnect", Short: "Stop following the branch; the versions stay", Positionals: []string{"<name>"}},
+				}},
 				{Name: subList, Short: "List packages, or one package's versions", Positionals: []string{"[<name>]"}},
 				{Name: subGet, Short: "Show a version and its files", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
@@ -6608,15 +6634,17 @@ var cliCommands = []cliCommand{
 				}},
 			}},
 			// ADR-20261218233807 §3.
-			{Name: "bind", Short: "Inject a context into every call an app makes through an AI integration", Positionals: []string{"<name>@<version|live>"}, Flags: []cliFlag{
-				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
-				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
-			}, Examples: []string{"gregale agent context bind frontend@live --app web --integration openai"}},
-			{Name: "unbind", Short: "Stop injecting a context into an app's AI calls", Flags: []cliFlag{
-				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
-				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
+			{Name: "bind", Short: "Inject a context into every model call of an app or a hosted agent", Positionals: []string{"<name>@<version|live>"}, Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug; needs --integration", Value: "SLUG"},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME"},
+				{Name: "agent", Short: "a hosted agent's name, instead of --app and --integration", Value: "NAME"},
+			}, Examples: []string{"gregale agent context bind frontend@live --app web --integration openai", "gregale agent context bind reviews@live --agent pr-triage"}},
+			{Name: "unbind", Short: "Stop injecting a context into an app's or a hosted agent's model calls", Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug; needs --integration", Value: "SLUG"},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME"},
+				{Name: "agent", Short: "a hosted agent's name, instead of --app and --integration", Value: "NAME"},
 			}},
-			{Name: "bindings", Short: "List the contexts AI bindings inject"},
+			{Name: "bindings", Short: "List the contexts apps and hosted agents get"},
 			// ADR-20261218233807 §6.
 			{Name: "needs", Short: "See what agents said their context lacks, and answer it into a draft version", Subcommands: []cliSub{
 				{Name: subList, Short: "List needs grouped by topic", Flags: []cliFlag{
