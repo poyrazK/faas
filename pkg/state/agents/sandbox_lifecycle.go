@@ -222,7 +222,7 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			return fmt.Errorf("list claimable sessions: %w", err)
 		}
 		for _, c := range candidates {
-			ok, err := s.claimable(ctx, tx, c.AccountID, maxLive)
+			ok, err := s.claimable(ctx, tx, c.AccountID, maxLive, 0)
 			if err != nil {
 				return err
 			}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -410,6 +411,52 @@ func runState(t *testing.T, s *agentstore.Store, id string) agentstore.Run {
 		t.Fatal(err)
 	}
 	return run
+}
+
+// A run no node has room for does not pause the replica: the next account's
+// run starts at once (ADR-20261027090010 §4).
+func TestNoCapacityDoesNotPauseOtherAccounts(t *testing.T) {
+	pool, store := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	other := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, plan) VALUES ($1, 'pro')`, other); err != nil {
+		t.Fatal(err)
+	}
+	queueRun(t, store, "full")
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
+		PromptTemplate: "{{prompt}}", RAMMB: 1024, TimeoutSec: 60}
+	if _, _, err := store.CreateAgent(ctx, other, "ok", "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "be brief"
+	run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: other, Agent: "ok", Trigger: "api", Prompt: &prompt,
+		Limits: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One slot, and a pause far longer than the test waits.
+	a := newAgentdWith(t, store, &fakeSchedd{}, func(c *agentd.Config) { c.Concurrency, c.PollInterval = 1, time.Hour })
+	loop := make(chan error, 1)
+	go func() { loop <- a.Run(ctx) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := store.Run(ctx, other, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State == agentstore.StateSucceeded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the other account's run is %s behind one no node has room for", got.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-loop; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRunSucceeds(t *testing.T) {
