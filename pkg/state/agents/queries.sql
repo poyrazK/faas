@@ -3681,7 +3681,7 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
 -- name: GetSandboxJobPullRequestTrigger :one
 -- No row means no such definition. An empty repository means no trigger.
 SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
-       COALESCE(t.base_branches,'{}')::text[] AS base_branches
+       COALESCE(t.repository_id,0)::bigint AS repository_id, COALESCE(t.base_branches,'{}')::text[] AS base_branches
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
@@ -3700,6 +3700,118 @@ ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repo
 -- name: DeleteSandboxJobPullRequestTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
+
+-- name: RecheckSandboxJobPullRequestRuns :exec
+-- Every event of a pull request makes its live runs read it again.
+UPDATE sandbox_job_pull_request_runs SET recheck=true, next_at=now(), updated_at=now()
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
+  AND pull_number=sqlc.arg(pull_number) AND state<>'done';
+
+-- name: MatchSandboxJobPullRequestTriggers :many
+SELECT name FROM sandbox_job_pull_request_triggers
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
+  AND (cardinality(base_branches)=0 OR sqlc.arg(base_branch)::text=ANY(base_branches))
+ORDER BY name;
+
+-- name: CountWaitingSandboxJobPullRequestRuns :one
+SELECT count(*)::int AS waiting FROM sandbox_job_pull_request_runs
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='waiting';
+
+-- name: RecordSandboxJobPullRequestRun :exec
+-- A redelivered event changes nothing. A commit whose run stopped before it
+-- could give a verdict starts over under a new generation, so reopening the
+-- pull request or pushing the commit again tests it.
+INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,pull_number,head_sha,state,result,reason)
+VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),
+        sqlc.arg(pull_number),sqlc.arg(head_sha),CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END,
+        NULLIF(sqlc.arg(result)::text,''),sqlc.arg(reason))
+ON CONFLICT (account_id,name,repository_id,pull_number,head_sha) DO UPDATE SET
+    repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
+    stop_reason='', recheck=true, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
+WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY(sqlc.arg(repeatable)::text[]);
+
+-- name: ClaimSandboxJobPullRequestRun :one
+-- A waiting run is due when its delay ends. A running one is due only when
+-- its job ended, it must stop, or its pull request changed.
+WITH candidate AS (
+ SELECT r.id, r.recheck FROM sandbox_job_pull_request_runs r
+ LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
+ WHERE r.state<>'done' AND r.next_at<=now() AND (r.state='waiting' OR r.recheck OR r.stop_reason<>''
+    OR j.id IS NULL OR j.state IN ('succeeded','failed','cancelled'))
+ ORDER BY r.next_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+)
+UPDATE sandbox_job_pull_request_runs r
+-- An event that arrives while the run stops is kept for its finish.
+SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>sqlc.arg(claim_seconds)::int), recheck=r.recheck AND r.stop_reason<>''
+FROM candidate WHERE r.id=candidate.id
+RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
+    r.pull_number, r.head_sha, r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
+    EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds;
+
+-- name: DelaySandboxJobPullRequestRun :execrows
+-- An event or a stop that arrived after the claim is handled soon.
+UPDATE sandbox_job_pull_request_runs
+SET next_at=CASE WHEN recheck AND stop_reason='' THEN now() WHEN stop_reason<>'' THEN now()+make_interval(secs=>LEAST(2,sqlc.arg(delay_seconds)::int))
+        ELSE now()+make_interval(secs=>sqlc.arg(delay_seconds)::int) END,
+    recheck=recheck OR sqlc.arg(recheck)::boolean, claim=NULL, reason=COALESCE(NULLIF(sqlc.arg(reason)::text,''),reason),
+    attempts=attempts+sqlc.arg(attempt)::int, updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state<>'done';
+
+-- name: StartSandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs
+SET state='running', job_id=sqlc.arg(job_id)::text::uuid, revision=sqlc.arg(revision), reason='', claim=NULL, next_at=now(), updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state='waiting';
+
+-- name: StopSandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs SET stop_reason=sqlc.arg(stop_reason), claim=NULL, next_at=now(), updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state<>'done';
+
+-- name: ReplaceSandboxJobPullRequestRuns :one
+-- The caller has just seen its own commit at the head of the pull request, so
+-- every other live run of this trigger tests an old one. It waits for them.
+WITH other AS (
+ SELECT o.id, o.stop_reason FROM sandbox_job_pull_request_runs r
+ JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
+   AND o.pull_number=r.pull_number AND o.id<>r.id AND o.state<>'done'
+ WHERE r.id=sqlc.arg(id)::text::uuid AND r.claim=sqlc.arg(claim)::text::uuid
+), stopped AS (
+ UPDATE sandbox_job_pull_request_runs o SET stop_reason='superseded', next_at=now(), updated_at=now()
+ FROM other WHERE o.id=other.id AND other.stop_reason=''
+)
+SELECT count(*)::int AS live FROM other;
+
+-- name: RetrySandboxJobPullRequestRun :execrows
+UPDATE sandbox_job_pull_request_runs
+SET state='waiting', job_id=NULL, revision=NULL, infrastructure_retry=infrastructure_retry+1, claim=NULL,
+    next_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::int), updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state='running';
+
+-- name: FinishSandboxJobPullRequestRun :execrows
+-- A stopped run whose pull request changed again starts over: the commit may
+-- be the head once more. The worker checks that before it starts anything.
+UPDATE sandbox_job_pull_request_runs SET
+    state=CASE WHEN recheck AND stop_reason<>'' THEN 'waiting' ELSE 'done' END,
+    result=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE sqlc.arg(result)::text END,
+    reason=CASE WHEN recheck AND stop_reason<>'' THEN '' ELSE sqlc.arg(reason)::text END,
+    generation=CASE WHEN recheck AND stop_reason<>'' THEN generation+1 ELSE generation END,
+    job_id=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE job_id END,
+    revision=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE revision END,
+    attempts=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE attempts END,
+    infrastructure_retry=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE infrastructure_retry END,
+    recorded_at=CASE WHEN recheck AND stop_reason<>'' THEN now() ELSE recorded_at END,
+    stop_reason='', claim=NULL, next_at=now(), updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state<>'done';
+
+-- name: PruneSandboxJobPullRequestRuns :exec
+-- A record outlives its job, and GitHub's redeliveries when it had no job.
+DELETE FROM sandbox_job_pull_request_runs WHERE id IN (
+    SELECT r.id FROM sandbox_job_pull_request_runs r
+    WHERE r.state='done' AND r.updated_at<=now()-make_interval(days=>sqlc.arg(keep_days)::int)
+      AND NOT EXISTS (SELECT 1 FROM sandbox_jobs j WHERE j.id=r.job_id)
+    ORDER BY r.updated_at LIMIT 100
+);
 
 -- name: AddSandboxJobDefinition :exec
 INSERT INTO sandbox_job_definitions (account_id,name,revision,spec,protection_version)

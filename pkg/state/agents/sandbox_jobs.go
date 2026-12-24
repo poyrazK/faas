@@ -72,6 +72,7 @@ type SandboxJobInput struct {
 	PipelineArtifactBytes    int64                               `json:"pipeline_artifact_bytes,omitempty"`
 	AdmittedRAMMB            int                                 `json:"admitted_ram_mb,omitempty"`
 	WorkflowStage            *SandboxJobStageLink                `json:"workflow_stage,omitempty"`
+	PullRequest              *SandboxJobPullRequestLink          `json:"pull_request,omitempty"`
 	PreviousOutputs          api.SandboxJobOutputs               `json:"previous_outputs,omitempty"`
 	Definition               *api.SandboxJobDefinitionRef        `json:"definition,omitempty"`
 	RequestedRevision        int                                 `json:"requested_revision,omitempty"`
@@ -200,6 +201,9 @@ func (j SandboxJob) currentPhase() string {
 func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
 	if r.WorkflowStage != nil || j.Request.WorkflowStage != nil {
 		return r.WorkflowStage != nil && j.Request.WorkflowStage != nil && *r.WorkflowStage == *j.Request.WorkflowStage
+	}
+	if r.PullRequest != nil || j.Request.PullRequest != nil {
+		return r.PullRequest != nil && j.Request.PullRequest != nil && *r.PullRequest == *j.Request.PullRequest
 	}
 	if r.WorkspaceSource != nil {
 		return j.SameWorkspaceRerun(r.RerunOf, *r.WorkspaceSource, r.Secrets) && j.Request.SnapshotID == r.SnapshotID
@@ -693,6 +697,7 @@ func (s *Store) PruneSandboxJobs(ctx context.Context) error {
 	return errors.Join(
 		s.q.PruneSandboxPipelineDailyUsage(ctx, s.pool),
 		s.q.PruneSandboxJobs(ctx, s.pool),
+		s.q.PruneSandboxJobPullRequestRuns(ctx, s.pool, api.SandboxJobPullRequestRecordDays),
 		s.q.PruneSandboxCheckoutReceipts(ctx, s.pool),
 		s.q.PruneSandboxCaptureReceipts(ctx, s.pool),
 		s.pruneSandboxCachePolicies(ctx),

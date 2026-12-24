@@ -35,3 +35,6 @@ var ToolCallOverdue = toolCallOverdue
 
 // AppendRunOutput exposes appendRunOutput to sandboxes_test.
 var AppendRunOutput = appendRunOutput
+
+// JobCacheDigest exposes jobCacheDigest to sandboxes_test.
+var JobCacheDigest = jobCacheDigest
