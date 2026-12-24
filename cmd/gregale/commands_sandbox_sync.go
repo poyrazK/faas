@@ -209,8 +209,9 @@ type sandboxSyncOptions struct {
 	AllowDeletes, HoldDeletes bool
 	// Resume resumes a paused session instead of refusing it (--watch).
 	Resume bool
-	// Cache keeps local hashes between syncs (--watch).
-	Cache wsync.Cache
+	// Hashes are the local hashes --watch keeps between its syncs; without
+	// them a sync opens and saves the directory's own.
+	Hashes *wsync.FileCache
 	// Git allows the git fast path (--git, on by default).
 	Git bool
 	// Merge joins edits of one text file made on both sides (--merge, on by
@@ -238,10 +239,18 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if err != nil {
 		return printErr("Invalid ignore pattern", err)
 	}
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: o.Cache,
+	hashes := o.Hashes
+	if hashes == nil {
+		hashes = openSandboxSyncHashes(localDir)
+	}
+	hashes.Begin()
+	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
 	if err != nil {
 		return printErr("Could not read the local directory", err)
+	}
+	if o.Hashes == nil {
+		saveSandboxSyncHashes(localDir, hashes)
 	}
 	// The scan's matcher holds the nested .gitignore patterns too: the
 	// sandbox skips the same paths, and its manifest is checked against them.
