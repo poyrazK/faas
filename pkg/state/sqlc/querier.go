@@ -395,6 +395,7 @@ type Querier interface {
 	// writer's transaction for every change a wake depends on.
 	AppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	AppSLOForReleaseGate(ctx context.Context, db DBTX, arg AppSLOForReleaseGateParams) (AppSLOForReleaseGateRow, error)
+	AppScopeHasLiveDeployment(ctx context.Context, db DBTX, arg AppScopeHasLiveDeploymentParams) (bool, error)
 	AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTaskCallersByHostIPParams) ([]AppTaskCallersByHostIPRow, error)
 	// Whether an active app task VM network at host_ip belongs to a read-only
 	// `gregale redis connect` session (ADR-20261116192126 amendment 6). It
@@ -1225,6 +1226,9 @@ type Querier interface {
 	// or clock rollback behavior relative to ConsumeTrafficRateToken.
 	ConsumeTrafficRateTokens(ctx context.Context, db DBTX, arg ConsumeTrafficRateTokensParams) (ConsumeTrafficRateTokensRow, error)
 	ControlApplicationStandardOperation(ctx context.Context, db DBTX, arg ControlApplicationStandardOperationParams) (int64, error)
+	// A candidate that reuses a signed build serves the card of the deployment
+	// that was built.
+	CopyBuildArtifactAgentCard(ctx context.Context, db DBTX, arg CopyBuildArtifactAgentCardParams) error
 	// ADR-20261218143724 §2.1: a deployment made from another one's artifact
 	// serves the same agent card.
 	CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error
@@ -2128,6 +2132,7 @@ type Querier interface {
 	EnqueueReleaseApprovalEvent(ctx context.Context, db DBTX, arg EnqueueReleaseApprovalEventParams) (pgtype.UUID, error)
 	EnqueueRouteHealthNotification(ctx context.Context, db DBTX, arg EnqueueRouteHealthNotificationParams) error
 	EnqueueWorkflowResume(ctx context.Context, db DBTX, runID pgtype.UUID) error
+	EnsureAppRuntimeConfigChange(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	EnsureAppSecretRuntimeProcess(ctx context.Context, db DBTX, arg EnsureAppSecretRuntimeProcessParams) (int64, error)
 	EnsureEnvironmentQueueDeliveryQuota(ctx context.Context, db DBTX, arg EnsureEnvironmentQueueDeliveryQuotaParams) error
 	EnsureExclusiveWorkKey(ctx context.Context, db DBTX, arg EnsureExclusiveWorkKeyParams) (ExclusiveWorkKey, error)
@@ -6912,6 +6917,9 @@ type Querier interface {
 	MarkProjectBackupScheduleRecoveryWebhookSkipped(ctx context.Context, db DBTX, planID pgtype.UUID) error
 	MarkProjectEnvironmentCloneObjectManifestEntryCopied(ctx context.Context, db DBTX, arg MarkProjectEnvironmentCloneObjectManifestEntryCopiedParams) (int64, error)
 	MarkProjectRegistryCredentialUsed(ctx context.Context, db DBTX, arg MarkProjectRegistryCredentialUsedParams) (int64, error)
+	// The binding reconciler revokes these. A current lease is kept, so a login
+	// still being made is not revoked before it exists.
+	MarkProjectReleaseStartBindingsDeleting(ctx context.Context, db DBTX, arg MarkProjectReleaseStartBindingsDeletingParams) error
 	MarkPromotionMigrationDestroyed(ctx context.Context, db DBTX, promotionID string) error
 	MarkReleaseEventRoutingHandlerRetryProtectionWarningProcessed(ctx context.Context, db DBTX, id pgtype.UUID) error
 	MarkReleaseEventRoutingHandlerRetrySelectionNoticeProcessed(ctx context.Context, db DBTX, selectionID pgtype.UUID) error
@@ -10526,6 +10534,9 @@ type Querier interface {
 	SaveCheckedRollback(ctx context.Context, db DBTX, arg SaveCheckedRollbackParams) error
 	SaveComparisonCanaryCheck(ctx context.Context, db DBTX, arg SaveComparisonCanaryCheckParams) (int64, error)
 	SaveDataRepairRehearsal(ctx context.Context, db DBTX, arg SaveDataRepairRehearsalParams) error
+	// ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+	// source declares.
+	SaveDeploymentAgentCard(ctx context.Context, db DBTX, arg SaveDeploymentAgentCardParams) error
 	SaveDeploymentRebuild(ctx context.Context, db DBTX, arg SaveDeploymentRebuildParams) (pgtype.Timestamptz, error)
 	SaveEnvironmentGitOpsProgress(ctx context.Context, db DBTX, arg SaveEnvironmentGitOpsProgressParams) (int64, error)
 	SaveEventExecutionLineageBackfill(ctx context.Context, db DBTX, arg SaveEventExecutionLineageBackfillParams) error
