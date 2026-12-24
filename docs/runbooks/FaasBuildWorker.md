@@ -55,7 +55,15 @@ still describe customer waiting time; do not change the slot fence to clear
 them. Consult capacity and build execution before adding an eligible builder.
 
 Requeues distinguish `no_slot`, `source_unavailable`, `context_canceled`,
-`lookup_failure` and `vmmd_unavailable`. `vmmd_unavailable` is a build whose
+`lookup_failure`, `base_scan_pending` and `vmmd_unavailable`.
+`base_scan_pending` is a build vmmd refused because the builder base has no
+finished vulnerability scan, which a release with a new builder base causes
+from the base's publication until its scan ends. builderd waits
+`BuildBaseScanRetryDelay` and requeues it; `BuildBaseScanMaxWait` after the
+first refusal the next one fails it as `build_infrastructure_failed`. Many of
+these over more than a few minutes mean the scan failed or hangs: read
+imaged's `shared base scanned` line for the `runner-builder` key on that node.
+`vmmd_unavailable` is a build whose
 vmmd went away under it (a release restart or a crash): builderd waits
 `BuildVMMInterruptionRetryDelay`, stops any leftover builder VM and requeues
 the build with the no-redeploy notice. Once vmmd first went away under the

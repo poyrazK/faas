@@ -204,6 +204,7 @@ type Builderd struct {
 	notif                  Notifier
 	vm                     VM
 	vmmInterruptions       vmmInterruptionTracker
+	baseScanWaits          vmmInterruptionTracker
 	cache                  *Cache
 	detector               *Detector
 	resid                  ResidencyProbe
@@ -1471,6 +1472,16 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			}
 			b.emitBuildLog(ctx, build.ID, "borrowed builder slot unavailable on this node — requeued\n")
 			return BuildResult{}, ErrNoSlot
+		}
+		// imaged is still scanning a builder base it just replaced: the build
+		// waits in the queue, it did not fail.
+		if builderBaseAwaitsScan(err) && ctx.Err() == nil {
+			cancel()
+			if b.requeueForBaseScan(ctx, build, err) {
+				return BuildResult{}, nil
+			}
+			b.markFailed(ctx, build, state.FailureInfra, "vm spawn: "+err.Error(), buildStart)
+			return BuildResult{}, err
 		}
 		// vmmd went away (a release restart or a crash) as the builder VM
 		// started: the build waits in the queue, it did not fail.
