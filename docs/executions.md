@@ -417,7 +417,7 @@ stream ends with an event that carries the final status.
 ### Request
 
 The v1 runtime set is `node22`, `node24`, `python312`, and `python313`.
-`network.mode` is always `none`; dependency installation, secrets, environment
+`network.mode` is `none` unless your capabilities list another mode in `network_modes`; dependency installation, secrets, environment
 injection, and persistent volumes are intentionally not supported. Source
 bundles contain regular file bytes only—there is no symlink, device, or host
 path representation. Source and input are encrypted before durable admission
