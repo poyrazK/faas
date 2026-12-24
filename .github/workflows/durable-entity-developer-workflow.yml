@@ -32,6 +32,8 @@ jobs:
           # PR runs download packages (~10-160 MB).
           cache: ${{ github.event_name != 'pull_request' && 'npm' || '' }}
           cache-dependency-path: sdk/node/package-lock.json
+      - name: durable entity contract matches pkg/api
+        run: python3 scripts/gen-durable-entity-contract.py --check
       - run: npm ci --ignore-scripts
         working-directory: sdk/node
       - run: npm run test:build

@@ -289,6 +289,9 @@ jobs:
           GOGC: 100
           GOMAXPROCS: 4
         run: |
+          # Every package's build, which the trim below would drop: changed
+          # packages and importers compile against them on pull requests.
+          go build ./... || echo "::warning::go build ./... fails on main"
           for shard in 1 2 3; do
             for pkg in $(python3 scripts/ci/affected_packages.py pinned --shard "$shard" --shards 3 < /dev/null); do
               echo "Warming $pkg"
@@ -650,7 +653,7 @@ jobs:
       # step below drops it whenever main's last merge added none.
       - name: warm the migration test build (main)
         if: success() && github.ref == 'refs/heads/main'
-        run: go test -race -count=1 -run '^$' ./migrations/...
+        run: go test -race -count=1 -run '^$' ./pkg/db ./migrations/...
       - name: drop cache entries this run did not use
         if: success() && github.ref == 'refs/heads/main'
         run: scripts/ci/trim_go_cache.sh
@@ -1040,6 +1043,9 @@ jobs:
           pkgs="$(python3 scripts/ci/affected_packages.py pinned --shard "$SHARD" --shards 3 < /dev/null)"
           # shellcheck disable=SC2086 # space-separated package list
           go test -count=1 -run '^$' $pkgs
+          # Every package's build, which the trim below would drop: changed
+          # packages and importers compile against them on pull requests.
+          go build ./... || echo "::warning::go build ./... fails on main"
       - name: drop cache entries this run did not use
         if: ${{ !cancelled() && steps.warm.outcome == 'success' }}
         run: scripts/ci/trim_go_cache.sh

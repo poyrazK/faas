@@ -14,7 +14,7 @@ class TrimTest(unittest.TestCase):
     def trim(self, root, started):
         subprocess.run([SCRIPT], check=True, capture_output=True, env={
             "PATH": os.environ["PATH"], "HOME": str(root), "GO_BUILD_CACHE": str(root / "build"),
-            "GOLANGCI_LINT_CACHE": str(root / "absent"), "JOB_STARTED_AT": str(int(started))})
+            "GOLANGCI_LINT_CACHE": str(root / "lint"), "JOB_STARTED_AT": str(int(started))})
 
     def test_keeps_entries_the_job_wrote_or_may_have_read(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -30,6 +30,18 @@ class TrimTest(unittest.TestCase):
             self.trim(root, now - 40 * 60)
             left = {str(p.relative_to(root / "build")) for p in (root / "build").rglob("*") if p.is_file()}
             self.assertEqual(left, {"00/new-a", "00/recent-a", "README", "trim.txt"})
+
+    def test_keeps_lint_facts_for_days(self):
+        # A cached package's dependency facts are not read, so not refreshed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root, now = pathlib.Path(tmp), time.time()
+            (root / "lint/00").mkdir(parents=True)
+            for name, days in {"yesterday-a": 1, "last-week-a": 7}.items():
+                f = root / "lint/00" / name
+                f.write_text("x")
+                os.utime(f, (now - days * 86400,) * 2)
+            self.trim(root, now)
+            self.assertEqual([p.name for p in (root / "lint/00").iterdir()], ["yesterday-a"])
 
 
 if __name__ == "__main__":
