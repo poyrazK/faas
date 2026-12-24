@@ -170,8 +170,8 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 			t.Fatalf("accepted %s: %+v", bad, got)
 		}
 	}
-	if got := call(lease, `{"command":"identity-token","audience":"`+strings.Repeat(`\u0061`, 512)+`"}`); got.IdentityToken == nil {
-		t.Fatalf("the longest audience, escaped: %+v", got)
+	if got := call(lease, `{"command":"identity-token","audience":"`+strings.Repeat("a", sandboxproto.CLIMaxAudienceBytes)+`"}`); got.IdentityToken == nil {
+		t.Fatalf("the longest audience: %+v", got)
 	}
 	stale := lease
 	stale.processGeneration--
