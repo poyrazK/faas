@@ -1134,6 +1134,8 @@ type Handler struct {
 	// capabilityAllowed decides a product capability flag for an app's
 	// account (ADR-20261023115741); nil releases every capability.
 	capabilityAllowed func(capability, accountID string) bool
+	// market serves the marketplace host (ADR-20261224104108).
+	market *marketHost
 	// edgeFeatureFlags releases challenge rules, WAF warn and block, and the
 	// penalty box per account (ADR-20261023113721); nil enforces them all.
 	edgeFeatureFlags *platformflags.Set
@@ -6418,6 +6420,9 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.serveMarket(w, r) {
+		return
+	}
 	// Outermost: a gRPC caller gets the platform's errors as gRPC statuses;
 	// the recorders below still see the HTTP status (grpc_platform_error.go).
 	check := h.takeCacheCheck(r)
@@ -6437,6 +6442,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Consumer identity and credential headers are the gateway's and vmmd's
 	// alone (ADR-20261206150000 §3).
 	stripReservedConsumerHeaders(r.Header)
+	r.Header.Del(api.MarketSubscriptionHeader)
+	r.Header.Del(api.MarketCallHeader)
 	// The public edge's nonce for a not-dispatched marker lives in the
 	// request context from here on (ADR-20261022184531 step 5).
 	r = takeDispatchNonce(r)
@@ -6583,6 +6590,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The forwarder consumes and redacts the headers; observe persists the
 	// bounded values with the request telemetry row.
 	r = withGuestExecutionEvidence(r, h.apiMonetizationEnabled())
+	if call := marketCallFrom(r.Context()); call != nil {
+		ownUsageHeader(r)
+		call.rec, call.evidence = rec, guestExecutionEvidenceOf(r)
+	}
 
 	// Request ID is generated once per request and set on the response BEFORE
 	// any error path so even 4xx responses are correlatable. Inbound
@@ -6959,7 +6970,7 @@ haveApp:
 	// consuming downstream resources and makes the same stable consumer ID
 	// available to later rate-limit and metering stages.
 	markTrafficPhase(r.Context(), trafficAuthentication)
-	if !h.enforceConsumerAuth(w, r, rec, app) {
+	if !marketAdmits(r, app) && !h.enforceConsumerAuth(w, r, rec, app) {
 		return
 	}
 	// A verified tenant-surface route is an authoritative customer identity
@@ -7363,7 +7374,7 @@ haveApp:
 	// (tests + dev boxes that don't wire the chain) is a
 	// pass-through, so the pre-issue behaviour is preserved.
 	markTrafficPhase(r.Context(), trafficAuthentication)
-	if !browserGranted && !h.enforceRequireAuthn(w, r, rec, app) {
+	if !browserGranted && !marketAdmits(r, app) && !h.enforceRequireAuthn(w, r, rec, app) {
 		return
 	}
 
@@ -7379,7 +7390,7 @@ haveApp:
 	// traffic from a missing or invalid public_auth
 	// credential). nil-safe: open / unset modes pass
 	// through (the pre-#477 default is preserved).
-	if !browserGranted && !h.enforcePublicAuth(w, r, rec, app) { //nolint:contextcheck // request ctx is the canonical inbound ctx; the helper uses r.Context() internally so passing ctx separately would shadow it.
+	if !browserGranted && !marketAdmits(r, app) && !h.enforcePublicAuth(w, r, rec, app) { //nolint:contextcheck // request ctx is the canonical inbound ctx; the helper uses r.Context() internally so passing ctx separately would shadow it.
 		return
 	}
 	// A preview runs unreviewed code: the credential a platform gate just
@@ -8501,6 +8512,7 @@ haveApp:
 	// x-faas-client-ip value is never trusted; stampTrustedClientIP derives
 	// it from the already-sanitized public-to-internal X-Forwarded-For hop.
 	stampTrustedClientIP(r)
+	r = stampMarketCall(r)
 
 	// Per-request wake-timing recorder (spec §6.3) installed AFTER
 	// upstream stamping so the trace sees only the proxy hop, not the
@@ -8508,6 +8520,9 @@ haveApp:
 	firstByteRec := &firstByteRecorder{}
 	//nolint:contextcheck // WithFirstByteRecorder wraps context.WithValue on r.Context(); lint can't trace through the function call.
 	r = r.WithContext(WithFirstByteRecorder(r.Context(), firstByteRec))
+	if call := marketCallFrom(r.Context()); call != nil {
+		call.firstByte = firstByteRec
+	}
 
 	if wakeID != "" {
 		// Per-wake correlation handle (gaps analysis 2026-07-23). Sits
