@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *server) previewProjectRollback(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -365,7 +366,7 @@ func (s *server) planProjectRollback(r *http.Request, acct state.Account, projec
 	var liveTraffic state.ProjectRollbackLiveTrafficStore
 	if req.VerifyLiveTraffic {
 		var ok bool
-		liveTraffic, ok = s.store.(state.ProjectRollbackLiveTrafficStore)
+		liveTraffic, ok = optional.As[state.ProjectRollbackLiveTrafficStore](s.store)
 		if !ok {
 			return plan, api.ErrCapacity("project rollback live-traffic verification is unavailable")
 		}

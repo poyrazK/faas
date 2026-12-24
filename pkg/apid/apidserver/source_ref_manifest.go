@@ -1176,6 +1176,7 @@ func copySourceLifecycleFields(dst *state.AppManifest, src state.AppManifest) {
 	dst.BeforeCheckpoint = src.BeforeCheckpoint
 	dst.Warmup = src.Warmup
 	dst.Pause = src.Pause
+	dst.IssueCapture = src.IssueCapture
 	dst.Profiling = src.Profiling
 	dst.Tracing = src.Tracing
 	dst.StartupDeadlineS = src.StartupDeadlineS

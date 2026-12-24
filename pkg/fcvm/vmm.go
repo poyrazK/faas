@@ -2891,6 +2891,22 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListenersForWake(ctx context.Cont
 	return v.prepareRegisteredGuestVsockListeners(l, GuestVsockStreamOrigin{AppID: fields.AppID, WakeID: fields.WakeID, NodeID: fields.NodeID})
 }
 
+// opensHostPort reports whether a registered host port is opened to this VM.
+// A sandbox session is untrusted code as root and guest-init dials only its
+// own ports there, so it gets those and nothing else: a receiver added for
+// apps stays closed to sessions until it is named here (ADR-20261027090013
+// §10).
+func (l Lease) opensHostPort(port uint32) bool {
+	switch port {
+	case sandboxproto.CLIHostPort:
+		return l.sandboxCLI != nil
+	case sandboxproto.DockerMirrorHostPort:
+		return l.sandboxDocker
+	default:
+		return l.sandboxCLI == nil
+	}
+}
+
 func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...GuestVsockStreamOrigin) error {
 	if v.nativeRecovery != nil {
 		path, err := v.nativeRecovery.journal.qualifications("").restores().path(l.Instance)
@@ -2903,13 +2919,12 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 	v.mu.Lock()
 	receivers := make(map[uint32]guestVsockStreamReceiver, len(v.guestVsockStreamHandlers)+len(v.guestVsockLeaseHandlers))
 	for port, handler := range v.guestVsockStreamHandlers {
-		receivers[port] = guestVsockStreamReceiver{handle: handler}
+		if l.opensHostPort(port) {
+			receivers[port] = guestVsockStreamReceiver{handle: handler}
+		}
 	}
 	for port, receiver := range v.guestVsockLeaseHandlers {
-		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
-			continue
-		}
-		if port == sandboxproto.DockerMirrorHostPort && !l.sandboxDocker {
+		if !l.opensHostPort(port) {
 			continue
 		}
 		receivers[port] = guestVsockStreamReceiver{
@@ -4466,7 +4481,9 @@ func allocatedBytesOrLogical(path string, logical int64) int64 {
 // prepareLocalSnapshotPath gives the unprivileged imaged GC group ownership
 // and write permission on directories created by root-owned vmmd. The snapshot
 // root's group is the deployment-defined shared group (faas in production), so
-// this avoids hard-coding a host GID and remains hermetic in tests.
+// this avoids hard-coding a host GID and remains hermetic in tests. Every
+// directory is chowned here, so none needs setgid, which vmmd's unit refuses
+// (RestrictSUIDSGID).
 func prepareLocalSnapshotPath(storageKey, localPath string) error {
 	parts := strings.Split(storageKey, "/")
 	if len(parts) < 3 || parts[0] != "snap" {
@@ -4487,13 +4504,13 @@ func prepareLocalSnapshotPath(storageKey, localPath string) error {
 	dir := root
 	for _, part := range parts[1 : len(parts)-1] {
 		dir = filepath.Join(dir, part)
-		if err := os.Mkdir(dir, 0o2770); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := os.Mkdir(dir, 0o770); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		if err := os.Chown(dir, -1, int(stat.Gid)); err != nil {
 			return err
 		}
-		if err := os.Chmod(dir, 0o2770); err != nil {
+		if err := os.Chmod(dir, 0o770); err != nil {
 			return err
 		}
 	}
