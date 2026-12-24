@@ -758,7 +758,10 @@ const (
 // leave from, for a customer's allowlist. Shared is the published pool;
 // Dedicated is the account's own.
 type SandboxEgressAddresses struct {
-	Shared    []string `json:"shared"`
+	Shared []string `json:"shared"`
+	// Shared6 is the pool's IPv6 addresses (§4): a pool node with IPv6 gives
+	// its sessions IPv6 too, and that traffic leaves from these.
+	Shared6   []string `json:"shared6,omitempty"`
 	Dedicated []string `json:"dedicated"`
 }
 

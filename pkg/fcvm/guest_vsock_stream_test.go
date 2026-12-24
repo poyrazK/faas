@@ -5,9 +5,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/crashcapturewire"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 func TestGuestVsockPlatformReceiversUsePerInstanceUnixSockets(t *testing.T) {
@@ -108,5 +113,63 @@ func TestGuestVsockReceiverRegistrationRejectsDuplicatePort(t *testing.T) {
 	}
 	if err := v.RegisterGuestVsockStreamHandler(VsockGuestEventHostPort, handler); err == nil {
 		t.Fatal("duplicate registration succeeded")
+	}
+}
+
+// A session gets its own host ports only; what apps use, and any port added
+// for them later, stays closed to it.
+func TestGuestVsockListenersPerVMKind(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "gv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	v := NewJailerVMM(base, time.Second)
+	const addedLater = 1999
+	apps := []uint32{VsockStatelessAdvisoryHostPort, VsockGuestEventHostPort, VsockWorkloadIdentityHostPort, VsockRuntimeConfigHostPort,
+		VsockOutboundRelayHostPort, crashcapturewire.Port, api.ProfileVsockPort, api.TraceVsockPort, addedLater}
+	for _, port := range apps {
+		if err := v.RegisterGuestVsockStreamHandler(port, func(string, net.Conn) (string, error) { return "", nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const leaseAddedLater = 2000
+	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.DockerMirrorHostPort, leaseAddedLater} {
+		if err := v.registerGuestVsockLeaseHandler(port, 0, func(Lease, net.Conn) (string, error) { return "", nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		lease Lease
+		want  []uint32
+	}{
+		"app":            {Lease{}, append(slices.Clone(apps), leaseAddedLater)},
+		"session":        {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort}},
+		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.DockerMirrorHostPort}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := tc.lease
+			l.Instance, l.UID, l.GID = "vm"+name[:1]+name[len(name)-3:], os.Getuid(), os.Getgid()
+			if _, err := v.mkChroot(l.Instance); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.prepareRegisteredGuestVsockListeners(l); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { v.closeGuestVsockListeners(l.Instance) })
+			var open []uint32
+			v.mu.Lock()
+			for key := range v.guestVsockListeners {
+				if key.instance == l.Instance {
+					open = append(open, key.port)
+				}
+			}
+			v.mu.Unlock()
+			slices.Sort(open)
+			slices.Sort(tc.want)
+			if !slices.Equal(open, tc.want) {
+				t.Errorf("open host ports %v, want %v", open, tc.want)
+			}
+		})
 	}
 }

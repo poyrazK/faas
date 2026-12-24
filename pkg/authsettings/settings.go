@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -39,6 +40,9 @@ var CharacterClasses = map[string]string{
 	"digit":  "0123456789",
 	"symbol": "!@#$%^&*()_+-=[]{};'\"|<>?,./`~",
 }
+
+// secretOAuthOrgResources is read by the Auth app (config.mjs).
+const secretOAuthOrgResources = "AUTH_OAUTH_ORG_RESOURCES"
 
 const (
 	secretDisableSignup   = "AUTH_DISABLE_SIGNUP"
@@ -178,6 +182,10 @@ type Change struct {
 	// clients do; it takes effect only while the server is on.
 	OAuthServer       *bool
 	OAuthRegistration *bool
+	// OAuthOrgResources lists the OAuth resources (RFC 8707 URLs) whose
+	// client tokens may list their user's organizations, as a product's
+	// customer MCP server needs; empty clears the list.
+	OAuthOrgResources *[]string
 	// Anonymous lets people start without an account (signInAnonymously);
 	// AnonymousRetentionDays deletes anonymous users idle that long, 0 keeps
 	// them. IdentityLinking lets signed-in users link and unlink sign-in
@@ -397,6 +405,21 @@ func (c Change) Secrets() (map[string]string, []string, error) {
 	}
 	if c.OAuthRegistration != nil {
 		set["AUTH_OAUTH_REGISTRATION"] = flag(*c.OAuthRegistration)
+	}
+	if c.OAuthOrgResources != nil {
+		if len(*c.OAuthOrgResources) > api.AuthMaxOAuthOrgResources {
+			return nil, nil, fmt.Errorf("at most %d OAuth organization resources are allowed; got %d", api.AuthMaxOAuthOrgResources, len(*c.OAuthOrgResources))
+		}
+		for _, value := range *c.OAuthOrgResources {
+			if !OAuthResource(value) {
+				return nil, nil, fmt.Errorf("OAuth organization resource %q must be an HTTPS URL without credentials, a query, a fragment or commas", value)
+			}
+		}
+		if len(*c.OAuthOrgResources) == 0 {
+			unset = append(unset, secretOAuthOrgResources)
+		} else {
+			set[secretOAuthOrgResources] = strings.Join(*c.OAuthOrgResources, ",")
+		}
 	}
 	if c.Anonymous != nil {
 		set[secretAnonymous] = strconv.FormatBool(*c.Anonymous)
@@ -695,6 +718,33 @@ func RedirectURL(value string) bool {
 		return host == "localhost" || host == "127.0.0.1" || host == "::1"
 	}
 	return false
+}
+
+// oauthResourceHost is a lower-case DNS name whose last label is not a
+// number (so no IP address, which URL parsers read in several forms).
+var oauthResourceHost = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// OAuthResource reports whether value is a resource for
+// AUTH_OAUTH_ORG_RESOURCES: an HTTPS URL written the way a client sends it
+// and the Auth app compares it (config.mjs), so with a lower-case ASCII
+// host, a path, and no default port, dot segments or escapes.
+func OAuthResource(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(value, ",?#% \\") || u.String() != value {
+		return false
+	}
+	// A DNS name, and a port a URL can carry: what the Auth app's own URL
+	// parser accepts, which is stricter than url.Parse.
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || n == 443 || strconv.Itoa(n) != port {
+			return false
+		}
+	}
+	if !oauthResourceHost.MatchString(u.Hostname()) {
+		return false
+	}
+	clean := path.Clean(u.Path)
+	return u.Path != "" && (clean == u.Path || clean+"/" == u.Path)
 }
 
 // signupDomains validates a list of sign-up domains and joins it; empty

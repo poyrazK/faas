@@ -62,6 +62,13 @@ The agent works on a copy of your files. Gregale's tools, budgets and
 deliveries are not available in a local run, and the container has network
 access, which a run on Gregale does not.
 
+Codex runs its commands in its own sandbox. Some Linux distributions, such as
+Ubuntu 24.04, do not let a container start it, and the command then stops
+before the run. Leave out `--local` there. An image of your own gets the
+permissions this sandbox needs only if `run` starts `codex`; a script file that
+starts it does not count. Do not install `bubblewrap` in that image: Codex then
+uses it instead of its own, and it does not start in a container.
+
 ## Start runs with triggers
 
 | Trigger | Starts a run |

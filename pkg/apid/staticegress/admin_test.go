@@ -139,6 +139,9 @@ func TestInventoryRefusals(t *testing.T) {
 	}{
 		{"private address", "/v1/admin/ops/static-egress-ips/10.0.0.5", `{"node":"bhs-2"}`, http.StatusBadRequest},
 		{"ipv6", "/v1/admin/ops/static-egress-ips/2001:db8::1", `{"node":"bhs-2"}`, http.StatusBadRequest},
+		{"ipv6 dedicated", "/v1/admin/ops/static-egress-ips/2001:db8::1", `{"node":"bhs-2","kind":"sandbox_dedicated","account_id":"` + f.account.ID + `"}`, http.StatusBadRequest},
+		{"private ipv6 pool", "/v1/admin/ops/static-egress-ips/fd00::1", `{"node":"bhs-2","kind":"sandbox_pool"}`, http.StatusBadRequest},
+		{"mapped ipv4 pool", "/v1/admin/ops/static-egress-ips/::ffff:203.0.113.43", `{"node":"bhs-2","kind":"sandbox_pool"}`, http.StatusBadRequest},
 		{"no node", "/v1/admin/ops/static-egress-ips/203.0.113.43", `{}`, http.StatusBadRequest},
 		{"unknown node", "/v1/admin/ops/static-egress-ips/203.0.113.43", `{"node":"nope"}`, http.StatusNotFound},
 		{"bad account", "/v1/admin/ops/static-egress-ips/203.0.113.43", `{"node":"bhs-2","account_id":"x"}`, http.StatusBadRequest},
@@ -152,6 +155,28 @@ func TestInventoryRefusals(t *testing.T) {
 	}
 	if len(f.notes.channels) != 0 {
 		t.Fatalf("a refused change notified vmmd: %v", f.notes.channels)
+	}
+}
+
+// adr: 20261220090000 §4 — a node has one IPv4 and one IPv6 pool address.
+func TestInventoryPoolHoldsOneAddressPerFamily(t *testing.T) {
+	f := newFixture(t, true)
+	for _, tc := range []struct {
+		ip   string
+		code int
+	}{
+		{"203.0.113.50", http.StatusCreated},
+		{"2001:db8::", http.StatusCreated},
+		{"203.0.113.51", http.StatusConflict},
+		{"2001:db8::2", http.StatusConflict},
+		{"2001:db8::", http.StatusOK},
+	} {
+		if rec := f.do(t, http.MethodPut, "/v1/admin/ops/static-egress-ips/"+tc.ip, `{"node":"bhs-2","kind":"sandbox_pool"}`); rec.Code != tc.code {
+			t.Fatalf("put %s = %d, want %d: %s", tc.ip, rec.Code, tc.code, rec.Body)
+		}
+	}
+	if rec := f.do(t, http.MethodDelete, "/v1/admin/ops/static-egress-ips/2001:db8::?confirm=true", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete ipv6 = %d %s", rec.Code, rec.Body)
 	}
 }
 

@@ -27,7 +27,7 @@ var layerContentFields = []string{"Entrypoint", "WorkingDir", "User", "Execution
 var layerRuntimeOnlyFields = []string{
 	"EnvSecrets", "Port", "ServiceBindingTransport", "Ports", "Healthz", "Healthcheck",
 	"StopSignal", "SecretReloadSignal", "SecretReloadReadiness", "SecretFiles", "ContainerOptions", "StopGracePeriod",
-	"RestartPolicy", "AfterRestore", "BeforeCheckpoint", "Warmup", "Pause", "Profiling", "Tracing",
+	"RestartPolicy", "AfterRestore", "BeforeCheckpoint", "Warmup", "Pause", "IssueCapture", "Profiling", "Tracing",
 	"ProfilingOnDemand", "StartupDeadlineS", "MaxRetries", "RequestTimeoutS", "FunctionConcurrency",
 	"ServiceReplicas", "WorkerReplicas", "Favicon", "RobotsTxt", "HeadWakes", "CrawlerPolicy",
 	"PreAuthRateLimit", "HealthPath", "HealthPathWakes", "SessionAffinity", "VersionAffinityCookie",

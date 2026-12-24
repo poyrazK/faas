@@ -71,6 +71,13 @@ func (c *Client) SandboxEgressPolicy(ctx context.Context) (SandboxEgressPolicy, 
 	return out, c.do(ctx, "GET", "/v1/sandbox-egress-policy", nil, &out)
 }
 
+// SandboxEgressAddresses lists the addresses sessions with static egress
+// leave from (ADR-20261220090000 §2).
+func (c *Client) SandboxEgressAddresses(ctx context.Context) (SandboxEgressAddresses, error) {
+	var out SandboxEgressAddresses
+	return out, c.do(ctx, "GET", "/v1/sandbox-egress-addresses", nil, &out)
+}
+
 // PutSandboxEgressPolicy replaces the account's default web-mode egress
 // policy; empty lists clear it. Sessions admitted afterwards take it.
 func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPolicy) (SandboxEgressPolicy, error) {

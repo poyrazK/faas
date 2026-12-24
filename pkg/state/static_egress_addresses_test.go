@@ -185,6 +185,20 @@ func testSandboxStaticEgressAddresses(t *testing.T, ctx context.Context, st stat
 	if a, err := inv.StaticEgressAddressByIP(ctx, dedicated); err != nil || a.Kind != state.StaticEgressKindSandboxDedicated {
 		t.Fatalf("read dedicated = %+v, %v", a, err)
 	}
+	// adr: 20261220090000 §4 — the pool takes a node's IPv6 address, no
+	// other kind does.
+	pool6 := netip.MustParseAddr("2001:db8:" + uuid.NewString()[:4] + "::")
+	if err := inv.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: pool6, NodeID: node.ID, AccountID: owner.ID,
+		Kind: state.StaticEgressKindSandboxDedicated}); err == nil {
+		t.Fatal("a dedicated IPv6 address was accepted")
+	}
+	if err := inv.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: pool6, NodeID: node.ID, Kind: state.StaticEgressKindSandboxPool}); err != nil {
+		t.Fatalf("add IPv6 pool: %v", err)
+	}
+	t.Cleanup(func() { _ = inv.RemoveStaticEgressAddress(context.WithoutCancel(ctx), pool6) })
+	if got, err := sandboxes.SandboxStaticEgressAddresses(ctx, other.ID); err != nil || len(got) != 2 || got[0].IP != pool || got[1].IP != pool6 {
+		t.Fatalf("pool with IPv6 = %+v, %v", got, err)
+	}
 	// Neither is an app address.
 	if ok, _ := st.ProvisionedStaticEgressIPExists(ctx, owner.ID, dedicated); ok {
 		t.Fatal("an app may pin a dedicated sandbox address")

@@ -49,7 +49,8 @@ func (h *Handler) applyStaticEgress(ctx context.Context, acct state.Account, a *
 		return prob
 	}
 	for _, addr := range addrs {
-		if addr.Kind == kind {
+		// Only IPv4 rows place a session (schedd's placeStaticEgress).
+		if addr.Kind == kind && addr.IP.Is4() {
 			a.StaticEgress = n.StaticEgress
 			return nil
 		}
@@ -91,7 +92,11 @@ func (h *Handler) GetEgressAddresses(w http.ResponseWriter, r *http.Request, acc
 		for _, a := range addrs {
 			switch a.Kind {
 			case state.StaticEgressKindSandboxPool:
-				out.Shared = append(out.Shared, a.IP.String())
+				if a.IP.Is4() {
+					out.Shared = append(out.Shared, a.IP.String())
+				} else {
+					out.Shared6 = append(out.Shared6, a.IP.String())
+				}
 			case state.StaticEgressKindSandboxDedicated:
 				if h.DedicatedEgress {
 					out.Dedicated = append(out.Dedicated, a.IP.String())

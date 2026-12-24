@@ -821,7 +821,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -841,7 +841,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
   sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer,
   sqlc.narg(credentials_sealed)::bytea,sqlc.narg(credentials_set)::text::uuid,sqlc.narg(credentials)::jsonb,
-  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid)
+  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -853,7 +853,7 @@ SELECT count(*)::bigint FROM sandbox_sessions
 
 -- name: GetSandboxSession :one
 SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -879,7 +879,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
 -- name: ListSandboxSessions :many
 -- Newest first; a page continues before the (created_at, id) of the last row.
 SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -908,8 +908,16 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
  ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: UpdateSandboxSessionTimeouts :execrows
--- A live session's idle timeout and end; a terminal one is unchanged.
-UPDATE sandbox_sessions SET idle_timeout_sec=sqlc.arg(idle_timeout_sec)::integer, expires_at=sqlc.arg(expires_at)::timestamptz, updated_at=now()
+-- A live session's idle timeout and end; a terminal one is unchanged. A new
+-- lifetime moves the end by its difference from the stored one, so a claim
+-- that re-based the end meanwhile is kept; a row without a stored lifetime
+-- takes the end the caller computed from its creation.
+UPDATE sandbox_sessions SET idle_timeout_sec=sqlc.arg(idle_timeout_sec)::integer,
+  expires_at=CASE WHEN lifetime_sec IS NULL THEN sqlc.arg(expires_at)::timestamptz
+    WHEN sqlc.narg(lifetime_sec)::integer IS NULL THEN expires_at
+    ELSE expires_at+make_interval(secs=>(sqlc.narg(lifetime_sec)::integer-lifetime_sec)::double precision) END,
+  lifetime_sec=CASE WHEN lifetime_sec IS NULL THEN NULL ELSE coalesce(sqlc.narg(lifetime_sec)::integer, lifetime_sec) END,
+  updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND state IN ('queued','starting','ready','frozen');
 
@@ -1139,7 +1147,15 @@ SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions
 -- A queued session starts; a paused one asked to resume resumes. The new VM
 -- has not said whether its node applies live network updates or brokers
 -- credentials, so a change waits for its boot (ADR-20261210094342 §2).
+-- A queued session's lifetime counts from this claim, not from its creation
+-- (ADR-20261027090013 amendment 2026-12-24): time in the queue is not run
+-- time. A session requeued from starting is re-based again, never past
+-- twice its lifetime after its creation, so one that cannot boot still ends.
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
+  expires_at=CASE WHEN state='queued' AND lifetime_sec IS NOT NULL
+    THEN GREATEST(expires_at, LEAST(now()+make_interval(secs=>lifetime_sec::double precision),
+      created_at+make_interval(secs=>2*lifetime_sec::double precision)))
+    ELSE expires_at END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
   placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false, network_ipv6=false,
   lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
@@ -3642,12 +3658,16 @@ WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
 LIMIT 1;
 
 -- name: SandboxJobDefinitionInUse :one
--- A definition is in use while an unfinished job runs it or a stored
--- workflow of the account (draft or published, at any depth) names it.
+-- A definition is in use while an unfinished job runs it, a pull request
+-- trigger names it, or a stored workflow of the account (draft or published,
+-- at any depth) names it.
 SELECT (EXISTS (
     SELECT 1 FROM sandbox_jobs j
     WHERE j.account_id=sqlc.arg(account_id)::text::uuid AND j.request->'definition'->>'name'=sqlc.arg(name)::text
       AND j.state NOT IN ('succeeded','failed','cancelled')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_job_pull_request_triggers t
+    WHERE t.account_id=sqlc.arg(account_id)::text::uuid AND t.name=sqlc.arg(name)::text
 ) OR EXISTS (
     SELECT 1 FROM stored_workflows w JOIN apps a ON a.id=w.app_id
     WHERE a.account_id=sqlc.arg(account_id)::text::uuid
@@ -3672,6 +3692,29 @@ WHERE sandbox_job_definition_protections.policy IS DISTINCT FROM excluded.policy
 
 -- name: DeleteSandboxJobDefinitionProtection :exec
 DELETE FROM sandbox_job_definition_protections
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
+
+-- name: GetSandboxJobPullRequestTrigger :one
+-- No row means no such definition. An empty repository means no trigger.
+SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
+       COALESCE(t.base_branches,'{}')::text[] AS base_branches
+FROM sandbox_job_definitions d
+LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
+WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
+LIMIT 1;
+
+-- name: CountSandboxJobPullRequestTriggers :one
+SELECT count(*)::int AS triggers FROM sandbox_job_pull_request_triggers
+WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PutSandboxJobPullRequestTrigger :exec
+INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches)
+VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[])
+ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
+    installation_id=excluded.installation_id, base_branches=excluded.base_branches, updated_at=now();
+
+-- name: DeleteSandboxJobPullRequestTrigger :execrows
+DELETE FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
 
 -- name: AddSandboxJobDefinition :exec
@@ -7187,7 +7230,7 @@ SET state=sqlc.arg(new_state)::text, progress=sqlc.arg(new_progress)::jsonb,
   error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
   started_at=CASE WHEN sqlc.arg(new_state)::text <> 'queued' THEN coalesce(started_at, now()) ELSE started_at END,
   finished_at=CASE WHEN sqlc.arg(new_state)::text IN ('succeeded','failed') THEN coalesce(finished_at, now()) ELSE NULL END,
-  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::int),
+  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::float8),
   lease_token=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_token END,
   lease_until=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END, updated_at=now()
 WHERE id=sqlc.arg(call_id)::text::uuid AND lease_token=sqlc.arg(token)::text AND lease_until > now();
