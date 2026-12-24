@@ -459,6 +459,16 @@ heading from the prompt), and skips that part while extraction is off; with an o
 proxies add`, starts a web session through it and sees the proxy's address
 from a command and from the browser.
 
+`TestSandboxStaticEgress` (ADR-20261220090000, full tier) lists the published
+addresses with `gregale sandbox egress address list`, starts a session with
+`gregale sandbox session create --static-egress shared`, reads the setting back,
+and sees one of those addresses from inside the session (optional
+`GREGALE_E2E_IP_ECHO_URL`). It also has the API refuse static egress on a
+session without a network. It skips where the pool is empty or static egress is
+off. Not covered: a session on every address of the pool (placement picks the
+node), IPv6, which the list does not cover yet, and dedicated addresses, which
+are not offered.
+
 `TestSandboxBrowserFeatures` (full tier) starts a browser session with a
 locale, timezone, viewport, `dialogs: accept` and request rules
 (ADR-20261214102716: a header on `/api`, images blocked), serves its own pages
