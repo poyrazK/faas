@@ -311,15 +311,19 @@ func marketBuyerAddress(subscriptionID string) netip.Addr {
 	return netip.AddrFrom16(ip)
 }
 
-// stampMarketCall tells the app which subscription and call it serves. The
-// headers are removed from every request at the start.
-func stampMarketCall(r *http.Request) {
-	r.Header.Del(api.MarketSubscriptionHeader)
-	r.Header.Del(api.MarketCallHeader)
-	if call := marketCallFrom(r.Context()); call != nil {
-		r.Header.Set(api.MarketSubscriptionHeader, call.subscriptionID)
-		r.Header.Set(api.MarketCallHeader, call.id)
+// marketHeadersKey marks a request whose marketplace headers the gateway
+// wrote itself. The forwarders drop them from every other request.
+type marketHeadersKey struct{}
+
+// stampMarketCall tells the app which subscription and call it serves.
+func stampMarketCall(r *http.Request) *http.Request {
+	call := marketCallFrom(r.Context())
+	if call == nil {
+		return r
 	}
+	r.Header.Set(api.MarketSubscriptionHeader, call.subscriptionID)
+	r.Header.Set(api.MarketCallHeader, call.id)
+	return r.WithContext(context.WithValue(r.Context(), marketHeadersKey{}, true))
 }
 
 // marketCall is one admitted call and the response it settles.

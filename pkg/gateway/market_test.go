@@ -201,7 +201,8 @@ func TestMarketCallOutcomes(t *testing.T) {
 // A buyer that reads part of a streamed answer and hangs up still pays.
 func TestMarketCallDisconnect(t *testing.T) {
 	gw, store, _ := marketServer(t, marketCallKeyRow, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("first part"))
+		// More than the buffers on the way, so the buyer gets a part.
+		_, _ = w.Write(make([]byte, 256<<10))
 		_ = http.NewResponseController(w).Flush()
 		<-r.Context().Done()
 	})
@@ -212,6 +213,9 @@ func TestMarketCallDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if _, err := io.ReadFull(resp.Body, make([]byte, 1024)); err != nil {
+		t.Fatal(err)
+	}
 	cancel()
 	for deadline := time.Now().Add(5 * time.Second); len(store.results()) == 0 && time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)
@@ -320,5 +324,20 @@ func TestPaidRouteRefusesDirectCalls(t *testing.T) {
 	}
 	if forged != "" {
 		t.Errorf("forged headers reached the app: %q", forged)
+	}
+}
+
+// The forwarders pass the marketplace's headers to the guest only on a
+// request the market host stamped.
+func TestForwardersPassOnlyStampedMarketHeaders(t *testing.T) {
+	direct := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	paid := stampMarketCall(direct.WithContext(context.WithValue(t.Context(), marketCallKey{}, &marketCall{id: "call-1", subscriptionID: "sub-1"})))
+	for _, name := range []string{api.MarketSubscriptionHeader, api.MarketCallHeader} {
+		if guestReceivesFaasHeader(direct.Context(), name) {
+			t.Errorf("%s crossed on a direct request", name)
+		}
+		if !guestReceivesFaasHeader(paid.Context(), name) {
+			t.Errorf("%s was dropped from a marketplace call", name)
+		}
 	}
 }

@@ -24808,7 +24808,7 @@ const (
 	// routes that answer only marketplace calls.
 	MarketStoreTimeout     = 5 * time.Second
 	MarketPaidRouteRefresh = 10 * time.Second
-	MarketSweepBatch    = 500
+	MarketSweepBatch       = 500
 	// MarketPriceRiseNotice is how long buyers who already use a service
 	// keep its price after a rise.
 	MarketPriceRiseNotice = 14 * 24 * time.Hour

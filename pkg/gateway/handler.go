@@ -8520,7 +8520,7 @@ haveApp:
 	// x-faas-client-ip value is never trusted; stampTrustedClientIP derives
 	// it from the already-sanitized public-to-internal X-Forwarded-For hop.
 	stampTrustedClientIP(r)
-	stampMarketCall(r)
+	r = stampMarketCall(r)
 
 	// Per-request wake-timing recorder (spec §6.3) installed AFTER
 	// upstream stamping so the trace sees only the proxy hop, not the

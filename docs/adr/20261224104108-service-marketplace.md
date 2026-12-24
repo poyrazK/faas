@@ -98,6 +98,9 @@ Authorization: Bearer <Gregale API key>
 5. It settles the reservation from the outcome.
 
 The market host lives in the gateway because apid is not on the request path.
+The edge Worker sends reserved names to the control-plane node, so market
+traffic enters there and not at the compute edge. That is enough for internal
+use; give `market` the app edge before opening it to others.
 `market` joins the reserved app names. Check that no production app holds the
 name before slice 2 ships.
 
@@ -178,8 +181,19 @@ meant for one. Each call therefore reserves first:
   calls are free, and so is a call that runs longer.
 
 This adds two short transactions to each paid call. One buyer's calls serialize
-on its counter and balance rows. Slice 3 measures this before any wider use; if
-it is too slow, a gateway can lease a block of budget instead of one call.
+on its counter and balance rows. Measured 2026-12-24 with
+`TestOneBuyerLoad` on a busy laptop with a local Postgres 16 (synchronous
+commit on), for one buyer:
+
+| Parallel calls | Calls per second | Added p50 | Added p95 |
+|---|---|---|---|
+| 1 | 422 | 0.9 ms | 4.2 ms |
+| 16 | 958 | 9.6 ms | 55 ms |
+| 64 | 1,153 | 49 ms | 91 ms |
+
+That is enough for internal use. Production adds a network round trip per
+statement and has not been measured. If one buyer needs more, a gateway can
+lease a block of budget instead of one call.
 
 ### 5. The ledger
 
@@ -298,8 +312,8 @@ does not do today.
   own accounts, and must be settled before anyone else joins.
 - A publisher can over-report units up to `max_units_per_call`. Buyers see
   units per call; nothing checks them.
-- The publisher's request logs include market calls, with the buyer's IP
-  address. Slice 2 must remove the address before the call is logged.
+- The publisher's request logs include market calls, with the buyer's stand-in
+  address (§2).
 
 ## Open before anyone outside Gregale joins
 
