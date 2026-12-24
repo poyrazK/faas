@@ -3043,14 +3043,16 @@ SELECT sb.account_id, sb.id, 'browser', sqlc.arg(page_origin)::text, 'browser_he
 -- name: RecordSandboxDesktopHelp :execrows
 -- agentd asks a person to help a desktop session's agent (ADR-20261124075005
 -- amendment 27 §1), under the session's lease and at most once per interval
--- per session.
+-- per session. A hosted run (ADR-20261215080439 §5) asks each time: it waits
+-- for a hand-back, so a new request follows one a person answered.
 INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
 SELECT sb.account_id, sb.id, 'desktop', sqlc.arg(page_origin)::text, 'desktop_help', sqlc.arg(reason)::text
   FROM sandbox_sessions sb
  WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
-   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
-                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+   AND (EXISTS (SELECT 1 FROM sandbox_desktop_runs r WHERE r.session_id=sb.id AND r.state='acting')
+     OR NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                     WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                       AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer)));
 
 -- name: ClaimSandboxBrowserChallenges :many
 -- meterd leases due challenge notifications.
