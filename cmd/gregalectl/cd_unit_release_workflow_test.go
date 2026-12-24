@@ -660,12 +660,15 @@ func TestUnitReleaseIsTestedAsShippedAndCapped(t *testing.T) {
 		"unset DATABASE_URL SPLIT_DATABASE_URL",
 		"export FAAS_SKIP_PG_TESTS=1",
 		// Bounded compiler memory on the control plane's build runner: the
-		// heavy test packages compile as ci-light compiles them.
+		// heavy test packages compile as ci-light compiles them, one at a
+		// time, and the step ends before the job does.
 		`"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1"`,
 		`"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver_test=-dwarf=false -c=1"`,
-		"GOMEMLIMIT: 4GiB",
-		`go test -p 2 -ldflags=-w -count=1 -timeout=10m "${pkgs[@]}"`,
-		`go test -p 2 -ldflags=-w -count=1 -timeout=8m -run "$run" "$pkg"`,
+		"GOMEMLIMIT: 3GiB",
+		"GOMEMLIMIT: 5GiB",
+		`timeout -k 30s "$left" go test -p 1 -ldflags=-w -count=1 "$@"`,
+		`bounded_test -timeout=10m "${pkgs[@]}"`,
+		`bounded_test -timeout=8m -run "$run" "$pkg"`,
 	} {
 		if !strings.Contains(build, required) {
 			t.Errorf("release-units build is missing %q", required)

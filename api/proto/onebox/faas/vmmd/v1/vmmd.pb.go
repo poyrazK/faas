@@ -11387,6 +11387,11 @@ type RunAgentStart struct {
 	// (ADR-20261218233807 §2): a read-only drive after the others. Empty (or
 	// an older schedd): none. It needs context_src_key.
 	ContextPkgKey string `protobuf:"bytes,17,opt,name=context_pkg_key,json=contextPkgKey,proto3" json:"context_pkg_key,omitempty"`
+	// image_key is the storage key of the agent's own image (ADR-20261223120000
+	// §6), a full root filesystem booted as drive1 in place of layer_key; vmmd
+	// stages the agent run marker on the VM's private copy. Empty (or an older
+	// schedd): the preset layer. It is refused together with a snapshot.
+	ImageKey      string `protobuf:"bytes,18,opt,name=image_key,json=imageKey,proto3" json:"image_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11536,6 +11541,13 @@ func (x *RunAgentStart) GetContextDepsKey() string {
 func (x *RunAgentStart) GetContextPkgKey() string {
 	if x != nil {
 		return x.ContextPkgKey
+	}
+	return ""
+}
+
+func (x *RunAgentStart) GetImageKey() string {
+	if x != nil {
+		return x.ImageKey
 	}
 	return ""
 }
@@ -29458,7 +29470,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06extend\x18\x03 \x01(\v2#.onebox.faas.vmmd.v1.RunAgentExtendH\x00R\x06extendB\a\n" +
 	"\x05frame\"-\n" +
 	"\x0eRunAgentExtend\x12\x1b\n" +
-	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x81\x05\n" +
+	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x9e\x05\n" +
 	"\rRunAgentStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29480,7 +29492,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\fdeadline_sec\x18\x0e \x01(\x05R\vdeadlineSec\x12&\n" +
 	"\x0fcontext_src_key\x18\x0f \x01(\tR\rcontextSrcKey\x12(\n" +
 	"\x10context_deps_key\x18\x10 \x01(\tR\x0econtextDepsKey\x12&\n" +
-	"\x0fcontext_pkg_key\x18\x11 \x01(\tR\rcontextPkgKey\"\x9f\x01\n" +
+	"\x0fcontext_pkg_key\x18\x11 \x01(\tR\rcontextPkgKey\x12\x1b\n" +
+	"\timage_key\x18\x12 \x01(\tR\bimageKey\"\x9f\x01\n" +
 	"\x10AgentRunSnapshot\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +

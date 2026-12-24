@@ -186,6 +186,9 @@ type Lease struct {
 	// template sandbox session's private drive1 before boot
 	// (ADR-20261027090013); nil for every other VM.
 	SandboxManifest string
+	// AgentRunManifest is /etc/faas/agent.json, staged on the private drive1
+	// of an agent run that boots an image of its own (ADR-20261223120000 §6).
+	AgentRunManifest string
 	// SandboxDockerBoot is /etc/faas/sandbox-docker.json, staged beside
 	// SandboxManifest when a docker session boots with template commands
 	// (ADR-20261207161113 §1); "" otherwise.

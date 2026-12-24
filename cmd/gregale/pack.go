@@ -764,6 +764,9 @@ func detectShape(srcDir string) shape {
 	} else if err == nil && ok && manifest.Build != nil {
 		// A build: section names a Dockerfile anywhere under the root.
 		return shapeApp
+	} else if err == nil && ok && manifest.AgentsOnly {
+		// Nothing is built, so nothing else marks this source.
+		return shapeApp
 	}
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
@@ -1429,6 +1432,12 @@ func resolveDeployShape(srcDir string, explicitFunction, explicitApp, jsonOutput
 		}
 		return shapeFunction, rt, hnd, nil
 	case shapeApp:
+		if m, ok, err := gregalemanifest.Load(srcDir); err == nil && ok && m.AgentsOnly {
+			if !jsonOutput {
+				PrintOK(osStdout, "Detected: %d agent(s) and no app; nothing to build", len(m.Agents))
+			}
+			return shapeApp, "", "", nil
+		}
 		fw := detectFramework(srcDir)
 		// Issue #740 / DEPLOY-PROV-5 / ADR-087: mirror the
 		// server-side parser in the CLI banner. The version is
