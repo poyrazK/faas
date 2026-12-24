@@ -43,9 +43,10 @@ def main(input, context):
     return {**got, "loaded": _loaded, "finished": spent(), "stat_ticks": ticks}
 `
 
-// pythonDataWarmCPUMS separates a Run that found NumPy and pandas loaded from
-// one that imported them, which alone takes about 1,700 ms of CPU here.
-const pythonDataWarmCPUMS = 1000
+// pythonDataWarmCPUMS is the most CPU a small Run may use after a template
+// restore. On the AWS test host it uses about 200 ms; tearing the libraries
+// down at exit makes that 800 ms, and importing them in the Run 1,700 ms.
+const pythonDataWarmCPUMS = 600
 
 // TestSourcePythonDataMetal runs the python-data-v1 profile (ADR-383) on the
 // published profile image with this source's guest init: a cold boot at the
@@ -142,7 +143,7 @@ func TestSourcePythonDataMetal(t *testing.T) {
 			f.requireWakeMethod(t, row.ID, "restore")
 			requireTotals(t, row)
 			if row.Usage == nil || row.Usage.CPUTimeMS >= pythonDataWarmCPUMS {
-				t.Errorf("usage %+v: the template did not restore with NumPy and pandas loaded", row.Usage)
+				t.Errorf("usage %+v: the Run paid for importing or tearing down NumPy and pandas", row.Usage)
 			}
 			// Process totals, which include the template's import: they say where
 			// a slow Run spent its time.

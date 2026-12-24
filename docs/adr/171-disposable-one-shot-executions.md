@@ -426,6 +426,17 @@ every restored Run still spent about 1.7 s of CPU importing NumPy and pandas.
    and a guest that never reports `execution-warm` (a base staged by an older
    release) is captured after 30 s without it.
 4. CPU spent before the Run arrived is not reported as the Run's.
+5. A warm interpreter leaves without tearing its libraries down. In a restored
+   guest each page of them is read back from the template when first touched,
+   and teardown touches all of them: 0.6 s of a 0.8 s Run. It still waits for
+   the program's threads, runs its exit handlers and flushes its output. It
+   does not run `__del__` on objects that are alive at the end, which Python
+   does not promise either. A program that raises or calls `sys.exit` exits as
+   usual.
+
+On the AWS test host a small Run restored from a template now takes 0.21 s
+instead of 1.9–2.7 s
+([evidence](../ops/evidence/20261224-run-data-warm-template/README.md)).
 
 **Accepted sharing.** Runs restored from one template also share what Python
 fixes at start: the string-hash secret, the address layout and the stack
