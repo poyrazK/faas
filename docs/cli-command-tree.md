@@ -143,6 +143,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
+| `gregale sandbox-dev` | `gregale sandbox dev` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |

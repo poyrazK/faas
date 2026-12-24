@@ -6434,10 +6434,19 @@ var cliCommands = []cliCommand{
 					{Name: "allow-deletes", Short: "delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops", Bool: true},
 					{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
 					{Name: "git", Short: "let the sandbox fetch a repository's commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree)", Bool: true},
+					{Name: "merge", Short: "merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict)", Bool: true},
 					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
 				},
-				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
 				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run"}},
+			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
+				Flags: []cliFlag{
+					{Name: "from", Short: "restore the files this sync replaced or deleted: an ID from the list, or latest", Value: "ID"},
+					{Name: "path", Short: "restore this file or directory only", Value: "PATH"},
+					{Name: "force", Short: "restore files that changed since that sync too; what they replace is kept as well", Bool: true},
+				},
+				Notes:    []string{"A sync keeps the local files it replaces or deletes for 7 days on this computer, up to 2 GiB in all (the oldest go first). Without --from this lists them. A restore checks that each file is still as the sync left it and changes nothing when one is not. The next sync sends the restored files to the sandbox. Files a sync replaced or deleted in the sandbox are not kept, and neither are those the SDKs' sync replaces."},
+				Examples: []string{"gregale sandbox session undo .", "gregale sandbox session undo . --from latest --path src/main.go"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{
@@ -6739,6 +6748,32 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: subRm, Short: "Delete a volume no live session attaches", Positionals: []string{"<name>"}},
 		},
+	},
+	{
+		// ADR-20261218140941 amendment 4.
+		Name:        "sandbox-dev",
+		DocSlug:     "sandbox-dev",
+		Short:       "Work on a local directory while it runs in a sandbox",
+		Positionals: []string{"[local-directory]"},
+		Flags: []cliFlag{
+			{Name: "session", Short: "use this session instead of starting one; it is left running", Value: "ID"},
+			{Name: "preset", Short: "the new session's preset (default ubuntu)", Value: "PRESET"},
+			{Name: "template", Short: "start the new session from this sandbox template's newest build", Value: "TEMPLATE"},
+			{Name: "ram-mb", Short: "the new session's memory in MB, within the plan", Value: "N"},
+			{Name: "network", Short: "the new session's egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
+			{Name: "docker", Short: "start a Docker Engine in the new session", Bool: true},
+			{Name: "lifetime", Short: "end the new session after this long (default: the plan's longest)", Value: "DURATION"},
+			{Name: "to", Short: "directory inside the sandbox workspace to sync with (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+			{Name: "port", Short: "forward this local port to the same port in the sandbox (repeatable)", Value: "N"},
+			{Name: "on-conflict", Short: "what a path changed on both sides does: fail (default), local, remote or keep-both", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
+			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
+			{Name: "keep", Short: "leave the session this command starts running", Bool: true},
+		},
+		HelpNotes: []string{
+			"Starts a session, syncs the directory both ways while either side changes, and runs the program after -- with its output live. When the program exits, or on Ctrl-C, it syncs once more and closes the session it started. If that last sync fails or meets a conflict the session is left running and the command says how to go on.",
+			"Ignored files (node_modules/, .venv/, .gitignore and .gregaleignore patterns) are not synced, so install dependencies in the sandbox: they are gone when the session closes, unless you pass --keep.",
+		},
+		Examples: []string{"gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'", "gregale sandbox dev . -- npm test", "gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"},
 	},
 	{
 		// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
