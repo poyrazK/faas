@@ -81461,7 +81461,7 @@ components:
           items: {$ref: '#/components/schemas/ExecutionProfileCapability'}
         network_modes:
           type: array
-          items: {type: string, enum: [none]}
+          items: {type: string, enum: [none, allowlist]}
         limits: {$ref: '#/components/schemas/ExecutionCapabilityLimits'}
     ExecutionProfileCapability:
       description: One dependency profile and its accepted runtime versions.
@@ -81743,12 +81743,18 @@ components:
         ephemeral_disk_mb: {type: integer, enum: [0, 64, 128, 256, 512, 1024, 2048]}
         max_output_bytes: {type: integer, minimum: 0, description: "Combined result/stdout/stderr/serialized-artifacts cap; zero uses the plan default."}
     ExecutionNetworkPolicy:
-      description: Network policy for a disposable run; v1 is loopback-only.
+      description: Network policy for a disposable run. The default is loopback only.
       type: object
       required: [mode]
       additionalProperties: false
       properties:
-        mode: {type: string, enum: [none], description: "Loopback only; no tenant bridge, DNS, or public egress."}
+        mode: {type: string, enum: [none, allowlist], description: "none is loopback only, without DNS or public egress. allowlist reaches only the domains in allow, on TCP 80 and 443; it needs a paid plan and a control plane that lists it in network_modes."}
+        allow:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: {type: string, maxLength: 253}
+          description: Lowercase public domain names an allowlist run may reach. A name covers every name below it. Addresses, ports and wildcards are refused.
     ResolvedExecutionLimits:
       description: Immutable limits admitted and enforced for one execution.
       type: object
@@ -81850,6 +81856,7 @@ components:
         step_label: {type: string, maxLength: 128, description: "Optional step label, when assigned."}
         status: {type: string, enum: [queued, restoring, running, succeeded, failed, timed_out, out_of_memory, cancelled]}
         runtime: {type: string, enum: [node22, node24, python312, python313]}
+        network: {$ref: '#/components/schemas/ExecutionNetworkPolicy'}
         limits: {$ref: '#/components/schemas/ResolvedExecutionLimits'}
         artifacts:
           type: array
