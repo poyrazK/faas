@@ -17,9 +17,10 @@ import (
 // (commands, files, workspace archives, resume, a private preview port) and
 // closes the session:
 //
-//   - langchain-gregale and openai-agents-gregale (Python);
-//   - @gregale/deepagents-sandbox and @gregale/mastra-sandbox (TypeScript;
-//     skipped where node or npm is missing).
+//   - langchain-gregale, openai-agents-gregale, acp-gregale and
+//     harbor-gregale (Python);
+//   - @gregale/deepagents-sandbox, @gregale/mastra-sandbox and
+//     @gregale/acp-sandbox (TypeScript; skipped where node or npm is missing).
 //
 // It skips where sandbox sessions are not offered, as TestSandboxes does.
 // The adapters install their pinned frameworks, so a run needs network
@@ -45,8 +46,11 @@ func TestSandboxAdapters(t *testing.T) {
 	}{
 		{"langchain-gregale", []string{"python3"}},
 		{"openai-agents-gregale", []string{"python3"}},
+		{"acp-gregale", []string{"python3"}},
+		{"harbor-gregale", []string{"python3"}},
 		{"deepagents-sandbox", []string{"node", "npm"}},
 		{"mastra-sandbox", []string{"node", "npm"}},
+		{"acp-sandbox", []string{"node", "npm"}},
 	} {
 		t.Run(a.name, func(t *testing.T) {
 			for _, tool := range a.tools {

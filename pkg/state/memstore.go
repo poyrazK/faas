@@ -236,6 +236,8 @@ type MemStore struct {
 	abuseStrikes map[string][]AccountAbuseStrike
 	// signupFacts is each account's sign-up record (ADR-20261113160000).
 	signupFacts map[string]AccountSignupFacts
+	// docsFeedback is every docs page report (ADR-20261223190000).
+	docsFeedback []DocsFeedback
 	// heldLinks is each account's links to abuse-held accounts
 	// (ADR-20261114174600).
 	heldLinks map[string][]AccountHeldLink
@@ -11207,6 +11209,31 @@ func (m *MemStore) MarkDeploymentLiveIfLatest(ctx context.Context, id string) er
 	return m.markDeploymentLive(ctx, id, true, false)
 }
 
+// retireServingSiblingLocked ends other's traffic after byID replaced it in the
+// app's serving lane, and keeps it live while something still pins it.
+func (m *MemStore) retireServingSiblingLocked(otherID string, other Deployment, byID string) {
+	ttl := m.apps[other.AppID].Manifest.RevisionPinTTLSeconds
+	if ttl > 0 && ttl <= api.RevisionPinMaxTTLSeconds {
+		m.retainServingRevisionLocked(other, time.Now().UTC())
+		if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
+			other.Status = DeployLive
+		} else {
+			other.Status = DeploySuperseded
+		}
+	} else if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
+		other.Status = DeployLive
+	} else {
+		other.Status = DeploySuperseded
+	}
+	before := other
+	other.TrafficPercent = 0
+	// A retained stable revision, not a manual dark deployment
+	// (RetireLiveDeploymentSiblings; Hunt 14 H14-71).
+	other.TrafficPercentExplicit = false
+	m.endSupersededCanaryRolloutLocked(before, &other, byID, time.Now().UTC())
+	m.putDeploymentLocked(otherID, other)
+}
+
 func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLatest, recovery bool, expectedServingID ...string) (err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -11496,26 +11523,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 			if otherID == id || other.AppID != d.AppID || !sameServingLane(other.Scope, d.Scope) || other.Status != DeployLive {
 				continue
 			}
-			ttl := m.apps[d.AppID].Manifest.RevisionPinTTLSeconds
-			if ttl > 0 && ttl <= api.RevisionPinMaxTTLSeconds {
-				m.retainServingRevisionLocked(other, time.Now().UTC())
-				if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
-					other.Status = DeployLive
-				} else {
-					other.Status = DeploySuperseded
-				}
-			} else if m.deploymentRevisionRetainedLocked(otherID) || m.deploymentInUsableReleaseLocked(otherID) {
-				other.Status = DeployLive
-			} else {
-				other.Status = DeploySuperseded
-			}
-			before := other
-			other.TrafficPercent = 0
-			// A retained stable revision, not a manual dark deployment
-			// (RetireLiveDeploymentSiblings; Hunt 14 H14-71).
-			other.TrafficPercentExplicit = false
-			m.endSupersededCanaryRolloutLocked(before, &other, id, time.Now().UTC())
-			m.putDeploymentLocked(otherID, other)
+			m.retireServingSiblingLocked(otherID, other, id)
 		}
 		m.reactivateCronsForAppLocked(d.AppID)
 		d.MCPTaskMigrationOverride = false
@@ -26222,7 +26230,8 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 	}
 	delete(m.legalAcceptances, id) // ON DELETE CASCADE
 	delete(m.signupFacts, id)      // ON DELETE CASCADE
-	delete(m.heldLinks, id)        // ON DELETE CASCADE (as the new account)
+	m.docsFeedback = slices.DeleteFunc(m.docsFeedback, func(f DocsFeedback) bool { return f.AccountID == id })
+	delete(m.heldLinks, id) // ON DELETE CASCADE (as the new account)
 	for other, links := range m.heldLinks {
 		kept := links[:0]
 		for _, l := range links {

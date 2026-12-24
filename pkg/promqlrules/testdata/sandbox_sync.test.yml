@@ -1,0 +1,53 @@
+# ADR-20261218140941 amendment 2: the workspace sync alert counts only calls
+# that failed on our side.
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: server errors fire, on any node or operation
+    interval: 1m
+    input_series:
+      - series: 'gateway_sandbox_sync_calls_total{job="gatewayd-internal",instance="a",op="manifest",result="ok"}'
+        values: '0+2x90'
+      - series: 'gateway_sandbox_sync_calls_total{job="gatewayd-internal",instance="b",op="push",result="failed"}'
+        values: '0x40 0+1x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: FaasSandboxSyncFailing
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: FaasSandboxSyncFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: gatewayd-internal
+              family: sandboxes
+              public_status: internal
+            exp_annotations:
+              summary: "30 workspace sync calls failed on our side in 30 minutes"
+              description: "More than a tenth of sandbox workspace sync calls answered with a server error, so gregale sandbox session sync, sandbox dev and the SDKs' sync fail or retry. A failed sync changes nothing it did not report. The dashboard panel Workspace sync failures shows which operation."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSyncFailing.md"
+  - name: conflicts, refusals, dropped clients and a few failures among many stay quiet
+    interval: 1m
+    input_series:
+      - series: 'gateway_sandbox_sync_calls_total{job="gatewayd-internal",instance="a",op="manifest",result="ok"}'
+        values: '0+20x60'
+      - series: 'gateway_sandbox_sync_calls_total{job="gatewayd-internal",instance="a",op="push",result="conflict"}'
+        values: '0+20x60'
+      - series: 'gateway_sandbox_sync_calls_total{job="gatewayd-internal",instance="a",op="push",result="aborted"}'
+        values: '0+20x60'
+      - series: 'gateway_sandbox_sync_calls_total{job="gatewayd-internal",instance="a",op="fetch",result="failed"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: FaasSandboxSyncFailing
+        exp_alerts: []
+  - name: two failures on a quiet fleet stay quiet
+    interval: 1m
+    input_series:
+      - series: 'gateway_sandbox_sync_calls_total{job="gatewayd-internal",instance="a",op="manifest",result="failed"}'
+        values: '0x20 1 2x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: FaasSandboxSyncFailing
+        exp_alerts: []

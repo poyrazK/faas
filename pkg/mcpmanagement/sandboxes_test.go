@@ -363,8 +363,18 @@ func connectSandboxClient(t *testing.T, f *sandboxAPI, opts Options, clientOpts 
 	t.Helper()
 	backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
 	t.Cleanup(backend.Close)
-	opts.APIBase, opts.Token = backend.URL, testToken
-	s, err := NewServer(api.NewClient(backend.URL, testToken), opts)
+	// As on the hosted bridge, apid does not serve the data plane: only the
+	// edge does.
+	apid := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer "+testSessionToken {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such API route"))
+			return
+		}
+		f.serveHTTP(w, r)
+	}))
+	t.Cleanup(apid.Close)
+	opts.APIBase, opts.LogsAPIBase, opts.Token = apid.URL, backend.URL, testToken
+	s, err := NewServer(api.NewClient(apid.URL, testToken), opts)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -56,6 +56,36 @@ func TestSandboxJobDefinitionProtectionMCP(t *testing.T) {
 	}
 }
 
+func TestSandboxJobPullRequestTriggerMCP(t *testing.T) {
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "PUT /v1/sandbox-job-definitions/ci/pull-request-trigger":
+			var trigger api.SandboxJobPullRequestTrigger
+			if err := json.NewDecoder(r.Body).Decode(&trigger); err != nil || trigger.Repository != "acme/api" || len(trigger.BaseBranches) != 1 || trigger.BaseBranches[0] != "main" {
+				t.Errorf("trigger %+v %v", trigger, err)
+			}
+			_ = json.NewEncoder(w).Encode(trigger)
+		case "GET /v1/sandbox-job-definitions/ci/pull-request-trigger":
+			_, _ = w.Write([]byte(`{"repository":"acme/api","installation_id":7}`))
+		case "DELETE /v1/sandbox-job-definitions/ci/pull-request-trigger":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+		}
+	}))
+	defer control.Close()
+	cs, ctx := connectConfiguredTestServer(t, control, Options{APIBase: control.URL, Token: testToken, SandboxWrites: true, Toolsets: []string{ToolsetSandbox}}, api.MCPProtocolVersion)
+	name := map[string]any{"name": "ci"}
+	saved := callTool(t, ctx, cs, "gregale_put_sandbox_job_pull_request_trigger", map[string]any{"name": "ci", "repository": "acme/api", "base_branches": []string{"main"}}, false)
+	got := callTool(t, ctx, cs, "gregale_get_sandbox_job_pull_request_trigger", name, false)
+	if string(saved["base_branches"]) != `["main"]` || string(got["installation_id"]) != "7" {
+		t.Fatalf("saved %v get %v", saved, got)
+	}
+	if deleted := callTool(t, ctx, cs, "gregale_delete_sandbox_job_pull_request_trigger", name, false); string(deleted["deleted"]) != "true" {
+		t.Fatalf("delete %v", deleted)
+	}
+}
+
 func TestSandboxJobDefinitionPromotionPreviewMCP(t *testing.T) {
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/sandbox-job-definitions/ci/preview-promotion" {

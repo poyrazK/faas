@@ -21,6 +21,18 @@
     "kind": "operational"
   },
   {
+    "table": "docs_feedback",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "message",
+      "page",
+      "section"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "account_signup_facts",
     "columns": [
       "account_id",
@@ -21329,6 +21341,64 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_job_pull_request_checks",
+    "columns": [
+      "attempts",
+      "check_id",
+      "claim",
+      "completed",
+      "delivered",
+      "next_at",
+      "number",
+      "run_id",
+      "seen",
+      "settled"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_pull_request_runs",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claim",
+      "generation",
+      "head_sha",
+      "id",
+      "infrastructure_retry",
+      "installation_id",
+      "job_id",
+      "name",
+      "next_at",
+      "pull_number",
+      "reason",
+      "recheck",
+      "recorded_at",
+      "repository",
+      "repository_id",
+      "result",
+      "revision",
+      "state",
+      "stop_reason",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_pull_request_triggers",
+    "columns": [
+      "account_id",
+      "base_branches",
+      "created_at",
+      "installation_id",
+      "name",
+      "repository",
+      "repository_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_job_waiters",
     "columns": [
       "account_id",
@@ -21538,6 +21608,7 @@
       "lease_expires_at",
       "lease_owner",
       "lease_token",
+      "lifetime_sec",
       "locale",
       "max_actions",
       "network_applied_revision",

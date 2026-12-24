@@ -6619,6 +6619,33 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/docs/feedback:
+    post:
+      tags: [account]
+      operationId: submitDocsFeedback
+      summary: Report a problem with a docs page.
+      description: |
+        Tells Gregale that a page of the customer docs is wrong, unclear or
+        incomplete. Do not send secrets, personal data or private code. An
+        account can send 20 reports in 24 hours; reports are kept 180 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocsFeedbackRequest'}
+      responses:
+        '201':
+          description: The report was stored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocsFeedbackReceipt'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429':
+          description: 'code: docs_feedback_limit — the account sent its 20 reports for the last 24 hours; or the general request rate limit.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/executions/capabilities:
     get:
       tags: [runs]
@@ -18723,6 +18750,303 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/scheduled-releases:
+    get:
+      tags: [deployments]
+      operationId: listScheduledReleases
+      summary: List scheduled releases.
+      description: "The account's scheduled releases: pending ones first, soonest first, then the most recently ended."
+      parameters:
+        - name: app
+          in: query
+          required: false
+          description: Only this app's schedules.
+          schema: {type: string}
+      responses:
+        '200':
+          description: The scheduled releases.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScheduledReleaseListResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/freezes:
+    get:
+      tags: [deployments]
+      operationId: listReleaseFreezes
+      summary: List the account's deploy freezes.
+      description: "The account's unlifted freezes that have not ended: active and upcoming windows, weekly windows and after-rollback policies. They cover the account's personal apps; a company organization's freezes are on `/v1/orgs/{slug}/freezes`. `app` narrows the list to the freezes covering one personal app; a company app is refused with 409."
+      parameters:
+        - name: app
+          in: query
+          required: false
+          description: Only freezes covering this app's slug.
+          schema: {type: string}
+      responses:
+        '200':
+          description: The account's freezes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListReleaseFreezesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [deployments]
+      operationId: createReleaseFreeze
+      summary: Freeze production releases.
+      description: "Creates a window, weekly or after-rollback freeze for one personal app or, without `app`, for every personal app of the account. While a freeze is active, new production deployments are refused with `release_frozen` unless the request carries `override_freeze`. A company app's freezes belong to its organization: naming one is refused with 409."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateReleaseFreezeRequest'}
+            example: {"app": "my-api", "kind": "window", "ends_at": "2026-12-27T09:00:00Z", "reason": "holiday freeze"}
+      responses:
+        '201':
+          description: The freeze.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseFreeze'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/freezes/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The freeze's ID.
+        schema: {type: string, format: uuid}
+    delete:
+      tags: [deployments]
+      operationId: liftReleaseFreeze
+      summary: Lift a deploy freeze.
+      description: "Stops the freeze from withholding releases. Needs the admin scope (a signed-in session or an admin key); a deploy:write key gets 403. The freeze is kept, with who lifted it and when, for the audit trail. 404 `release_freeze_not_found` when no unlifted freeze has this ID."
+      responses:
+        '200':
+          description: The lifted freeze.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseFreeze'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/freeze-status:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getReleaseFreezeStatus
+      summary: Whether production releases of an app are frozen now.
+      description: "Lists the freezes that would refuse a production release of the app now, and the freeze that starts next within a week."
+      responses:
+        '200':
+          description: The app's freeze status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseFreezeStatus'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/freezes:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: listAppReleaseFreezes
+      summary: List the deploy freezes covering an app.
+      description: "The app owner's unlifted freezes that have not ended, on all of its apps and on this app. A company app's freezes belong to its organization; a personal app's to its account. Requires `org.read_app` on a company app."
+      responses:
+        '200':
+          description: The freezes covering the app.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListReleaseFreezesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [deployments]
+      operationId: createAppReleaseFreeze
+      summary: Freeze production releases of an app.
+      description: "Creates a window, weekly or after-rollback freeze on the app, owned by the app's owner: the company organization of a company app. On a company app a member who deploys may create a window; weekly and after-rollback policies need an owner or admin (`org.manage_app_security`). `app` in the body must be empty or this app."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateReleaseFreezeRequest'}
+            example: {"kind": "window", "ends_at": "2026-12-27T09:00:00Z", "reason": "incident 4711"}
+      responses:
+        '201':
+          description: The freeze on the app, owned by the app's owner.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseFreeze'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/freezes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: The ID of a freeze on this app.
+        schema: {type: string, format: uuid}
+    delete:
+      tags: [deployments]
+      operationId: liftAppReleaseFreeze
+      summary: Lift a deploy freeze on an app.
+      description: "Lifts a freeze on this app. Needs the admin scope (a signed-in session or an admin key). Freezes on all of an owner's apps are lifted on `/v1/freezes/{id}` or `/v1/orgs/{slug}/freezes/{id}`. On a company app a member who deploys may lift a window they created; any other freeze needs an owner or admin. 404 `release_freeze_not_found` when no unlifted freeze on this app has this ID."
+      responses:
+        '200':
+          description: The lifted freeze on the app.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseFreeze'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{slug}/freezes:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+    get:
+      tags: [orgs]
+      operationId: listOrgReleaseFreezes
+      summary: List a company organization's deploy freezes.
+      description: "The organization's unlifted freezes that have not ended, on all of its apps and on single apps. Requires `org.read_app`. A personal organization's apps use `/v1/freezes` (409)."
+      responses:
+        '200':
+          description: The organization's freezes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListReleaseFreezesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [orgs]
+      operationId: createOrgReleaseFreeze
+      summary: Freeze production releases of every app of a company organization.
+      description: "Creates a freeze on all of the organization's apps; `app` must be empty (freeze one app with `POST /v1/apps/{slug}/freezes`). A member who deploys (`org.deploy_app`) may create a window; weekly and after-rollback policies need an owner or admin."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateReleaseFreezeRequest'}
+            example: {"kind": "window", "ends_at": "2026-12-27T09:00:00Z", "reason": "holiday freeze"}
+      responses:
+        '201':
+          description: The freeze on all of the organization's apps.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseFreeze'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{slug}/freezes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+      - name: id
+        in: path
+        required: true
+        description: The ID of one of the organization's freezes.
+        schema: {type: string, format: uuid}
+    delete:
+      tags: [orgs]
+      operationId: liftOrgReleaseFreeze
+      summary: Lift a company organization's deploy freeze.
+      description: "Lifts one of the organization's freezes. Needs the admin scope (a signed-in session or an admin key). A member who deploys may lift a window they created; any other freeze needs an owner or admin. 404 `release_freeze_not_found` when the organization has no unlifted freeze with this ID."
+      responses:
+        '200':
+          description: The organization's lifted freeze.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseFreeze'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/release-gates:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: listReleaseGates
+      summary: List an app's release gates.
+      description: "Gates on the app's SLOs, new error groups and custom metrics. The canary circuit breaker and the post-release watch abort or roll back a release that fails one."
+      responses:
+        '200':
+          description: The app's release gates.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListReleaseGatesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [deployments]
+      operationId: createReleaseGate
+      summary: Add a release gate.
+      description: "An slo gate names one of the app's SLOs; a new_errors gate counts error groups the release produced first; a custom_metric gate bounds a custom metric's average; an ai gate fails a release whose AI gateway calls got worse than its baseline's. Omitted numbers take Gregale's defaults."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateReleaseGateRequest'}
+            example: {"name": "checkout-slo", "kind": "slo", "slo": "checkout", "max_burn_rate": 10}
+      responses:
+        '201':
+          description: The release gate.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseGate'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/release-gates/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: name
+        in: path
+        required: true
+        description: The release gate's name.
+        schema: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$'}
+    delete:
+      tags: [deployments]
+      operationId: deleteReleaseGate
+      summary: Remove a release gate.
+      description: "Needs the admin scope (a signed-in session or an admin key); a deploy:write key cannot remove the gates it deploys past. 404 `release_gate_not_found` when the app has no gate with this name."
+      responses:
+        '200':
+          description: The removed release gate.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseGate'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/deployment-check-policy:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -18798,6 +19122,75 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /v1/apps/{slug}/release-approval-policy:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getReleaseApprovalPolicy
+      summary: Show an app's release approval policy.
+      description: "404 `release_approval_policy_not_found` when the app does not require approvals."
+      responses:
+        '200':
+          description: The app's approval policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseApprovalPolicy'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [deployments]
+      operationId: setReleaseApprovalPolicy
+      summary: Require approvals for an app's production releases.
+      description: "Creates or replaces the policy. Needs the admin scope (a signed-in session or an admin key). Each production release then waits in a canary stage until enough eligible people approve it. Organization owners and admins may change the policy. An app outside an organization always counts its owner's own approval."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetReleaseApprovalPolicyRequest'}
+            example: {"required_approvals": 2, "after_stage": 1, "timeout_minutes": 1440, "approvers": "admin", "notify_channels": ["releases"]}
+      responses:
+        '200':
+          description: "The saved production approval requirements for this app."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseApprovalPolicy'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [deployments]
+      operationId: deleteReleaseApprovalPolicy
+      summary: Stop requiring release approvals.
+      description: "Needs the admin scope (a signed-in session or an admin key). Releases waiting for approval continue on the canary's next step."
+      responses:
+        '204':
+          description: The policy was removed.
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/release-approvals:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: listReleaseApprovals
+      summary: List an app's releases waiting for approval.
+      description: "Releases in state waiting, and those past their timeout that the canary worker is about to abort."
+      responses:
+        '200':
+          description: The waiting releases.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListReleaseApprovalsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/config/rollback:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -19396,6 +19789,160 @@ paths:
         '503':
           description: Strict promotion cannot share a transaction fence across its binding catalogs and traffic backend.
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+  /v1/deployments/{id}/approvals/sandbox-suite-runs:
+    parameters:
+      - $ref: '#/components/parameters/SandboxHeldDeploymentID'
+    get:
+      tags: [deployments]
+      operationId: listAPISandboxSuiteRuns
+      summary: List recent regression suite runs for a release.
+      responses:
+        '200':
+          description: Recent runs and their progress.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxSuiteRunsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/deployments/{id}/approvals/sandbox-suite-runs/{run}:
+    parameters:
+      - $ref: '#/components/parameters/SandboxHeldDeploymentID'
+      - name: run
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+        description: Client-generated run UUID.
+    get:
+      tags: [deployments]
+      operationId: getAPISandboxSuiteRun
+      summary: Read one suite run and its scenario results.
+      responses:
+        '200':
+          description: Scenario results and current verdict.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxSuiteRunReport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [deployments]
+      operationId: createAPISandboxSuiteRun
+      summary: Queue the app's regression suite for a held build and live baseline.
+      description: Pins the deployment artifacts and current library scenario revisions. Each scenario runs in a fresh pair of sandboxes. Reuse the run UUID and the same inputs to retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxSuiteRunRequest'}
+      responses:
+        '202':
+          description: Suite run queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxSuiteRunReport'}
+        '200':
+          description: Existing run for this UUID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxSuiteRunReport'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/deployments/{id}/approvals/sandbox-checks:
+    parameters:
+      - $ref: '#/components/parameters/SandboxHeldDeploymentID'
+    get:
+      tags: [deployments]
+      operationId: listSandboxApprovalChecks
+      summary: List sandbox checks for a release approval.
+      description: Lists prior checks and the current availability, serving baseline, and saved scenario. Inspect each check verdict for stale evidence.
+      responses:
+        '200':
+          description: Sandbox approval evidence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxApprovalChecksResponse'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/deployments/{id}/approvals/sandbox-checks/{check}:
+    parameters:
+      - $ref: '#/components/parameters/SandboxHeldDeploymentID'
+      - $ref: '#/components/parameters/SandboxApprovalCheckID'
+    get:
+      tags: [deployments]
+      operationId: getSandboxApprovalCheck
+      summary: Read a sandbox approval check.
+      description: Use the top-level verdict. It becomes stale if the candidate artifact, production baseline, or baseline scenario changes. The nested comparison preserves historical run receipts.
+      responses:
+        '200':
+          description: The selected comparison and its current approval verdict.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxApprovalCheck'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+    put:
+      tags: [deployments]
+      operationId: createSandboxApprovalCheck
+      summary: Compare the held build with the current serving release in two sandboxes.
+      description: Uses the live baseline and scenario revision returned by the list endpoint. The production release must still be waiting before its release command. Reuse the check UUID and original inputs to retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxComparisonRequest'}
+      responses:
+        '202':
+          description: The check was queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxApprovalCheck'}
+        '200':
+          description: The same check already exists.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxApprovalCheck'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/deployments/{id}/approvals:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getReleaseApproval
+      summary: Show a release's approvals.
+      description: "The release's approval state, the decisions so far, and when its wait expires."
+      responses:
+        '200':
+          description: The release's approval status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseApprovalStatus'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [deployments]
+      operationId: decideReleaseApproval
+      summary: Approve or reject a release.
+      description: "Records one decision per person. An approval needs a signed-in dashboard session: 403 `release_approval_session_required` to an API key or token, with the release's approval page as the hint; a rejection is accepted from either. A rejection is final and aborts the rollout, restoring the previous release. 403 `release_approval_self` when the deployer approves their own release and the policy does not allow it; 409 `release_approval_decided` for a second decision or a release that no longer accepts one."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DecideReleaseApprovalRequest'}
+            example: {"decision": "approve", "comment": "canary looks clean"}
+      responses:
+        '200':
+          description: The release's approval status after the decision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseApprovalStatus'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/deployments/{id}/release-outcome:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -20419,6 +20966,61 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/EventRecoveryItems'}
         '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/deployments/{id}/schedule:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getDeploymentSchedule
+      summary: Show a release's schedule.
+      description: "The release's newest schedule: pending, or how it ended. 404 `scheduled_release_not_found` when the release was never scheduled."
+      responses:
+        '200':
+          description: The schedule.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScheduledRelease'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [deployments]
+      operationId: scheduleDeployment
+      summary: Schedule, or move, the start of a release waiting without traffic.
+      description: "The release must be live without traffic and without a canary ladder, or still building to go live without traffic; otherwise 409 `release_not_parked`. A release_at that has passed starts it on the API's next pass. Freezes active at release_at refuse the schedule with 409 `release_frozen` unless override_freeze gives a reason. An app that requires approvals needs a canary: 409 `release_approval_canary_required`. An app's earlier pending schedule is cancelled."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ScheduleReleaseRequest'}
+            example: {"release_at": "2026-10-22T02:00:00Z", "notify_channels": ["releases"]}
+      responses:
+        '200':
+          description: The pending schedule.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScheduledRelease'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [deployments]
+      operationId: cancelDeploymentSchedule
+      summary: Cancel a release's pending schedule.
+      description: "The release stays live without traffic. 404 `scheduled_release_not_found` when it has no pending schedule."
+      responses:
+        '200':
+          description: The cancelled schedule.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScheduledRelease'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -44739,12 +45341,24 @@ components:
       required: true
       schema: {type: string, format: uuid}
       description: UUID of the isolated copy of the release.
+    SandboxApprovalCheckID:
+      name: check
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: Client-generated UUID of the comparison attached to the approval.
     SandboxComparisonID:
       name: comparison
       in: path
       required: true
       schema: {type: string, format: uuid}
       description: UUID of the retained sandbox comparison.
+    SandboxHeldDeploymentID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: UUID of the candidate deployment held before its release command.
     SandboxScenarioExpectedRevision:
       name: expected_revision
       in: query
@@ -45173,6 +45787,14 @@ components:
       properties:
         delivery_id: {type: string, format: uuid}
         applied_count: {type: integer, minimum: 0, maximum: 1000, description: Number of committed business effects reported by the partner.}
+    APISandboxApprovalCheck:
+      description: Comparison evidence attached to a held release, with its current verdict.
+      type: object
+      required: [comparison, verdict]
+      properties:
+        comparison: {$ref: '#/components/schemas/APISandboxComparisonReport'}
+        verdict: {type: string, enum: [running, passed, regression, inconclusive, stale], description: Current verdict for release review.}
+        stale_reason: {type: string, enum: [candidate_artifact_changed, live_baseline_changed, baseline_scenario_changed]}
     APISandboxSuite:
       description: Ordered set of saved scenarios used to check releases of an app.
       type: object
@@ -45212,6 +45834,93 @@ components:
           maxItems: 5
           uniqueItems: true
           items: {type: string, format: uuid}
+    APISandboxSuiteRunRequest:
+      description: Saved suite revision and live baseline pinned for this run.
+      type: object
+      required: [suite_revision, baseline_deployment_id]
+      properties:
+        suite_revision: {type: string, format: uuid}
+        baseline_deployment_id: {type: string, format: uuid}
+    APISandboxSuiteRunSummary:
+      description: Progress and timestamps for a regression suite run.
+      type: object
+      required: [id, suite_revision, baseline_deployment_id, candidate_deployment_id, scenario_count, completed_count, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        suite_revision: {type: string, format: uuid}
+        baseline_deployment_id: {type: string, format: uuid}
+        candidate_deployment_id: {type: string, format: uuid}
+        scenario_count: {type: integer, minimum: 1, maximum: 5}
+        completed_count: {type: integer, minimum: 0, maximum: 5}
+        created_at: {type: string, format: date-time}
+        automatic:
+          type: boolean
+          description: This run started automatically at release approval.
+        waiting_for_capacity:
+          type: boolean
+          description: The next comparison is waiting for available sandbox capacity.
+        finished_at: {type: string, format: date-time}
+    APISandboxSuiteRunsResponse:
+      description: Recent suite runs, automatic launch status, and release admission status.
+      type: object
+      required: [runs]
+      properties:
+        automatic_status:
+          type: string
+          enum: [queued, waiting_for_capacity, waiting_for_baseline, waiting_for_scenarios, unavailable, started, approval_ended, disabled]
+          description: Latest automatic launch status for this candidate when the app has requested an automatic run.
+        release_gate: {$ref: '#/components/schemas/APISandboxReleaseGate'}
+        runs:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxSuiteRunSummary'}
+    APISandboxReleaseGate:
+      description: Current suite requirement and the run evaluated at release admission.
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [waiting, failed, stale, no_suite, unavailable, passed, admitted]
+          description: Current requirement status or the recorded decision after command admission.
+        suite_run_id: {type: string, format: uuid, description: The evaluated suite run or the run accepted at admission.}
+    APISandboxSuiteScenarioResult:
+      description: The result of comparing a saved scenario on both releases in a suite.
+      type: object
+      required: [scenario_id, scenario_name, scenario_revision, status]
+      properties:
+        scenario_id: {type: string, format: uuid}
+        scenario_name: {type: string}
+        scenario_revision: {type: string, format: uuid}
+        status: {type: string, enum: [queued, running, passed, regression, inconclusive, not_run]}
+        comparison: {$ref: '#/components/schemas/APISandboxComparisonReport'}
+    APISandboxSuiteRunReport:
+      description: Aggregate verdict and per-scenario evidence for a regression suite run.
+      allOf:
+        - $ref: '#/components/schemas/APISandboxSuiteRunSummary'
+        - type: object
+          required: [verdict, scenarios]
+          properties:
+            verdict: {type: string, enum: [running, passed, regression, inconclusive, stale]}
+            stale_reason: {type: string, enum: [candidate_artifact_changed, live_baseline_changed, suite_changed, suite_scenario_changed]}
+            failure_code: {type: string, enum: [timed_out, approval_inputs_changed, entitlement_changed]}
+            scenarios:
+              type: array
+              items: {$ref: '#/components/schemas/APISandboxSuiteScenarioResult'}
+    APISandboxApprovalChecksResponse:
+      description: Prior approval checks and inputs available for a new check.
+      type: object
+      required: [availability, checks]
+      properties:
+        availability: {type: string, enum: [ready, not_waiting, unsupported, no_baseline, no_scenario]}
+        baseline_deployment_id: {type: string, format: uuid}
+        scenario_revision: {type: string, format: uuid}
+        scenario_name: {type: string}
+        library_scenarios:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxLibraryScenarioSummary'}
+        checks:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxApprovalCheck'}
     APISandboxComparisonRequest:
       description: Baseline release and scenario revision used for a two-release comparison.
       type: object
@@ -56091,6 +56800,24 @@ components:
       properties:
         reason: {type: string, enum: [cpu_sustained, egress_fanout, egress_flood, operator]}
         held_at: {type: string, format: date-time}
+    DocsFeedbackRequest:
+      description: "One report about a customer docs page."
+      type: object
+      additionalProperties: false
+      required: [page, feedback]
+      properties:
+        page: {type: string, minLength: 1, maxLength: 200, description: "Docs page slug, such as rollouts."}
+        section: {type: string, maxLength: 200, description: "The heading or its anchor, when one section is wrong."}
+        feedback: {type: string, minLength: 1, maxLength: 2000, description: "What is wrong and what the page should say."}
+    DocsFeedbackReceipt:
+      description: "Confirms a stored docs report."
+      type: object
+      required: [id, page, received_at]
+      properties:
+        id: {type: string, format: uuid}
+        page: {type: string}
+        section: {type: string}
+        received_at: {type: string, format: date-time}
     AccountLimits:
       description: "Plan-driven quota, resource caps, and trigger capabilities returned by GET /v1/account."
       type: object
@@ -56550,6 +57277,7 @@ components:
         request_body_max_bytes: {type: integer, format: int64, description: "Maximum inbound request body accepted for this app's plan, in bytes."}
         idle_timeout_s: {type: integer, description: "Idle timeout the platform applies: the app's own setting or its type's default, within the plan bounds (seconds)."}
         pause: {type: string, enum: [between_requests, when_idle, never], description: "When the platform may pause the VM: the declared value or the default for the app's type. Apps on a private network are never paused."}
+        issue_capture: {type: string, enum: [auto, "off"], description: "Whether unhandled framework errors become Gregale Issues without code. Absent means the setting was never chosen, which is off."}
     AppConfiguredResources:
       description: "The memory and sustained CPU shape selected for each instance of this app."
       type: object
@@ -57820,6 +58548,11 @@ components:
           enum: [between_requests, when_idle, never]
           description: "When the platform may pause the app's VM: between_requests pauses it between requests and freezes it at the idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default: between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept only never."
           example: when_idle
+        issue_capture:
+          type: string
+          enum: [auto, "off"]
+          description: "Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or user data. Needs a plan with Issues. Omitted, the platform decides; an app that never chose reports off."
+          example: auto
         startup_deadline_s:
           type: integer
           minimum: 0
@@ -59767,6 +60500,11 @@ components:
           enum: [between_requests, when_idle, never, ""]
           description: "When the platform may pause the app's VM: between_requests pauses it between requests and freezes it at the idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default: between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept only never. Omit to preserve; an empty string restores the default."
           example: never
+        issue_capture:
+          type: string
+          enum: [auto, "off"]
+          description: "Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or user data. Omit to preserve. auto applies from the next deployment; off also refuses events from running instances at once."
+          example: "off"
         startup_deadline_s:
           type: [integer, "null"]
           minimum: 0
@@ -60636,6 +61374,11 @@ components:
           enum: [between_requests, when_idle, never]
           description: "The app's declared pause tier. Absent means the default for its type: between_requests for a function, when_idle for a request-mode app."
           example: when_idle
+        issue_capture:
+          type: string
+          enum: [auto, "off"]
+          description: "The app's automatic issue capture setting. Absent means it was never chosen, which is off."
+          example: auto
         # M-2 (ADR-138 §Decision 3): upper bound on time-to-ready.
         # After this elapses, the instance transitions to FAILED
         # with lifecycle_failure_reason='startup_fail'. Per-plan
@@ -77642,6 +78385,116 @@ components:
         created_at: {type: string, format: date-time}
         active: {type: boolean, description: Whether the freeze withholds production releases now.}
         next_starts_at: {type: string, format: date-time, description: "When an inactive window or weekly freeze next starts, within a week."}
+    CreateReleaseFreezeRequest:
+      description: "Creates a freeze. A window takes `starts_at` (default now) and optional `ends_at`; a weekly freeze takes `weekly`; an after-rollback policy takes `after_rollback_minutes`."
+      type: object
+      required: [kind, reason]
+      properties:
+        app: {type: string, description: "App slug. On `/v1/freezes`, omit to freeze every personal app of the account; a company app is refused with 409 (use `/v1/apps/{slug}/freezes`). On an app route, empty or that app; on an organization route, empty."}
+        kind: {type: string, enum: [window, weekly, after_rollback]}
+        starts_at: {type: string, format: date-time, description: "Window start; default now."}
+        ends_at: {type: string, format: date-time, description: "Window end; omit to freeze until lifted."}
+        weekly: {$ref: '#/components/schemas/ReleaseFreezeWeekly'}
+        after_rollback_minutes: {type: integer, minimum: 1, maximum: 1440, description: "Freeze length after each automatic rollback."}
+        reason: {type: string, minLength: 1, maxLength: 200}
+    ListReleaseFreezesResponse:
+      description: "Unlifted freezes that have not ended, oldest first."
+      type: object
+      required: [freezes]
+      properties:
+        freezes: {type: array, items: {$ref: '#/components/schemas/ReleaseFreeze'}}
+    ReleaseFreezeStatus:
+      description: "Whether a production release of the app would be refused now."
+      type: object
+      required: [app, frozen, active]
+      properties:
+        app: {type: string}
+        frozen: {type: boolean}
+        active: {type: array, items: {$ref: '#/components/schemas/ReleaseFreeze'}, description: "The freezes refusing a production release now."}
+        next: {$ref: '#/components/schemas/ReleaseFreeze'}
+    ReleaseGate:
+      description: "One of an app's release gates."
+      type: object
+      required: [name, kind, min_samples, created_by, created_at]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$'}
+        kind: {type: string, enum: [slo, new_errors, custom_metric, ai, synthetic, metric_change]}
+        slo: {type: string, description: "slo gates: the SLO judged."}
+        max_burn_rate: {type: integer, minimum: 1, maximum: 1000, description: "slo gates: the burn rate that fails the gate."}
+        max_new_groups: {type: integer, minimum: 0, maximum: 100, description: "new_errors gates: new error groups allowed."}
+        min_events: {type: integer, minimum: 1, maximum: 100000, description: "new_errors gates: events before a group counts."}
+        metric: {type: string, description: "custom_metric and metric_change gates: the custom metric. ai gates: error_rate, flagged_rate, cost_per_call or ttfb_ms."}
+        comparison: {type: string, enum: [below, above], description: "custom_metric gates: which side of the threshold fails; metric_change gates: which direction of change fails."}
+        threshold: {type: number, description: "custom_metric gates: the bound on the metric's average."}
+        max_increase_percent: {type: integer, minimum: 1, maximum: 1000, description: "ai gates: the largest increase over the baseline, in percent."}
+        check: {type: string, description: "synthetic gates: the synthetic check probed on the canary and its stable revision."}
+        max_failure_percent: {type: integer, minimum: 0, maximum: 100, description: "synthetic gates: the share of the candidate's probes that may fail."}
+        max_change_percent: {type: integer, minimum: 1, maximum: 1000, description: "metric_change gates: how far the metric may move from its average before the rollout, in percent."}
+        labels: {type: object, additionalProperties: {type: string}, description: "custom_metric and metric_change gates: the labelled series judged. Absent when the gate judges the aggregate."}
+        min_samples: {type: integer, minimum: 1, maximum: 1000000, description: "Requests, probes, metric values or AI calls (on each side, for ai gates) needed before the gate is judged."}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+    CreateReleaseGateRequest:
+      description: "Adds a release gate. Give exactly one kind's fields; omitted numbers take Gregale's defaults."
+      type: object
+      required: [name, kind]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$'}
+        kind: {type: string, enum: [slo, new_errors, custom_metric, ai, synthetic, metric_change]}
+        slo: {type: string, description: "slo gates: the name of one of the app's SLOs."}
+        max_burn_rate: {type: integer, minimum: 1, maximum: 1000, description: "slo gates: default 10."}
+        max_new_groups: {type: integer, minimum: 0, maximum: 100, description: "new_errors gates: default 0."}
+        min_events: {type: integer, minimum: 1, maximum: 100000, description: "new_errors gates: default 3."}
+        metric: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: "custom_metric and metric_change gates: the custom metric's name. ai gates: error_rate, flagged_rate, cost_per_call or ttfb_ms."}
+        comparison: {type: string, enum: [below, above], description: "custom_metric gates: fail when the average is below or above the threshold. metric_change gates: fail when the average fell (below) or rose (above) too far."}
+        threshold: {type: number, description: "custom_metric gates: the bound."}
+        max_increase_percent: {type: integer, minimum: 1, maximum: 1000, description: "ai gates: fail when the release's metric is this many percent above its baseline's, and above a floor (1 percentage point, 50 ms or 1 millicent). Default 50."}
+        check: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$', description: "synthetic gates: the name of one of the app's synthetic checks."}
+        max_failure_percent: {type: integer, minimum: 0, maximum: 100, description: "synthetic gates: default 10."}
+        max_change_percent: {type: integer, minimum: 1, maximum: 1000, description: "metric_change gates: the change, in percent of the average before the rollout, that fails the gate."}
+        labels: {type: object, maxProperties: 3, additionalProperties: {type: string, maxLength: 128}, description: "custom_metric and metric_change gates: judge the one labelled series with exactly these labels instead of the metric's aggregate. Keys match ^[a-z_][a-z0-9_]{0,62}$."}
+        min_samples: {type: integer, minimum: 1, maximum: 1000000, description: "Default 20; 6 probes for synthetic gates."}
+    ListReleaseGatesResponse:
+      description: "An app's release gates, by name."
+      type: object
+      required: [gates]
+      properties:
+        gates: {type: array, items: {$ref: '#/components/schemas/ReleaseGate'}}
+    ReleaseApprovalPolicy:
+      description: "An app's release approval policy."
+      type: object
+      required: [app, required_approvals, after_stage, timeout_minutes, approvers, allow_self_approval, notify_channels, updated_by, created_at, updated_at]
+      properties:
+        app: {type: string}
+        required_approvals: {type: integer, minimum: 1, maximum: 5, description: "Distinct eligible people who must approve each production release."}
+        after_stage: {type: integer, minimum: 1, maximum: 10, description: "The canary stage a release waits in, counted from 1."}
+        timeout_minutes: {type: integer, minimum: 10, maximum: 10080, description: "How long a release may wait before its rollout is aborted."}
+        approvers: {type: string, enum: [admin, developer], description: "admin: organization owners and admins; developer: developers too."}
+        allow_self_approval: {type: boolean, description: "Whether the deployer's own approval counts."}
+        require_passing_sandbox_suite: {type: boolean, description: Require current passing sandbox evidence before a production release command that waits for approval.}
+        notify_channels: {type: array, maxItems: 5, items: {type: string}, description: "Notification channels told when a release waits, is approved or rejected, or times out."}
+        updated_by: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SetReleaseApprovalPolicyRequest:
+      description: "Sets an app's approval policy. Omitted fields take the defaults: stage 1, a 24-hour timeout, owner or admin approvers, no self-approval."
+      type: object
+      required: [required_approvals, notify_channels]
+      properties:
+        required_approvals: {type: integer, minimum: 1, maximum: 5}
+        after_stage: {type: integer, minimum: 1, maximum: 10, description: "Default 1."}
+        timeout_minutes: {type: integer, minimum: 10, maximum: 10080, description: "Default 1440."}
+        approvers: {type: string, enum: [admin, developer], description: "Default admin."}
+        allow_self_approval: {type: boolean, description: "Default false; always true for an app outside an organization."}
+        require_passing_sandbox_suite: {type: boolean, description: Opt in to the sandbox suite requirement. Omit to keep the current setting.}
+        notify_channels: {type: array, minItems: 1, maxItems: 5, uniqueItems: true, items: {type: string}, description: "Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page."}
+    DecideReleaseApprovalRequest:
+      description: "One person's decision on a release. A rejection needs a comment."
+      type: object
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [approve, reject]}
+        comment: {type: string, maxLength: 200, description: "Recorded with the decision; required to reject."}
     ReleaseApprovalDecision:
       description: "A decision recorded on a release."
       type: object
@@ -77995,6 +78848,24 @@ components:
         cache_staging: {$ref: '#/components/schemas/ScheduledCacheStaging'}
         cache_used_prestage: {type: boolean, description: "The cutover used responses prepared before the scheduled time."}
         cache_cutover_delay_reason: {type: string, enum: [candidate, cache_preparation, release_gate], description: "The first observed reason the cutover waited. Omitted if no cause was recorded."}
+    ScheduledReleaseListResponse:
+      description: "Scheduled releases, pending ones first."
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ScheduledRelease'}}
+    ScheduleReleaseRequest:
+      description: "When and how a release waiting without traffic starts its rollout."
+      type: object
+      required: [release_at]
+      properties:
+        release_at: {type: string, format: date-time, description: "When the rollout starts; at most 7 days ahead. A time that has passed starts it on the API's next pass."}
+        canary: {$ref: '#/components/schemas/CanaryPresetSpec'}
+        notify_channels: {type: array, maxItems: 5, items: {type: string, minLength: 1, maxLength: 256}}
+        override_freeze: {type: string, minLength: 1, maxLength: 200, description: "Release into the deploy freezes active at release_at; audited when the release starts."}
+        cache_preparation:
+          description: "Optional for an all-traffic-at-once release. Omission keeps the cache settings of a pending schedule for the same deployment."
+          $ref: '#/components/schemas/ScheduledCachePreparation'
     ReleaseApprovalStatus:
       description: "A release's approval state."
       type: object
@@ -78012,6 +78883,12 @@ components:
         waiting_since: {type: string, format: date-time, description: "When the canary entered its waiting stage."}
         expires_at: {type: string, format: date-time, description: "When a release still waiting is aborted."}
         decisions: {type: array, items: {$ref: '#/components/schemas/ReleaseApprovalDecision'}}
+    ListReleaseApprovalsResponse:
+      description: "An app's releases waiting for approval."
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ReleaseApprovalStatus'}}
     ReleaseEventHandlerCheck:
       description: "Status and results of a contained handler check for a release candidate."
       type: object

@@ -42,9 +42,10 @@ type Options struct {
 	Telemetry *Telemetry
 	Profile   string
 	APIBase   string
-	// LogsAPIBase, when set, is the API origin for app log streams. They are
-	// served by the compute gateway behind the public edge, not by apid, so
-	// the hosted bridge's loopback APIBase answers them 404.
+	// LogsAPIBase, when set, is the API origin for app log streams and
+	// sandbox data calls (commands, files, services). They are served by the
+	// compute gateway behind the public edge, not by apid, so the hosted
+	// bridge's loopback APIBase answers them 404.
 	LogsAPIBase string
 	Version     string
 	Token       string
@@ -139,7 +140,7 @@ type management struct {
 	flagPlans        map[string]*flagPlan
 	budgetPlans      map[string]*budgetPlan
 	reviewedPlans    map[string]*reviewedPlan
-	// logs is the client for LogsAPIBase, built on first use.
+	// logs is edgeClient's client for LogsAPIBase, built on first use.
 	logs                         *api.Client
 	actions                      map[string]actionRecord
 	environmentActions           map[string]environmentActionRecord
@@ -394,7 +395,7 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	}
 	m.toolNames[name] = true
 	m.toolWrites[name] = !readOnly
-	destructive := !readOnly && name != trackPreviewFixTool
+	destructive := !readOnly && name != trackPreviewFixTool && name != reportDocsProblemTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
 	if name == previewInspectionTool || name == verifyGitHubPushReleaseTool {

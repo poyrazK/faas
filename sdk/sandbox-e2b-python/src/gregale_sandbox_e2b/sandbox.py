@@ -220,7 +220,10 @@ class Sandbox:
         api_base: Optional[str] = None,
         request_timeout: Optional[float] = None,
         *,
+        image: Optional[str] = None,
         network: Optional[str] = None,
+        allow: Optional[List[str]] = None,
+        deny: Optional[List[str]] = None,
         egress_proxy: Optional[str] = None,
         credentials: Optional[List[Dict[str, Any]]] = None,
         ram_mb: Optional[int] = None,
@@ -266,6 +269,9 @@ class Sandbox:
             return
         body = _create_body(
             template,
+            image=image,
+            allow=allow,
+            deny=deny,
             timeout=timeout,
             metadata=metadata,
             allow_internet_access=allow_internet_access,
@@ -373,7 +379,10 @@ class Sandbox:
 
         template is a preset (codex, opencode, claude-code), "base" for the
         default preset, or the name of a template built with
-        `gregale sandbox template publish`. timeout is the idle time in
+        `gregale sandbox template publish`. image (Gregale only) boots an OCI
+        image instead; its first pull can take minutes, so raise
+        ready_timeout. allow and deny (Gregale only) are domain rules for the
+        web network, in force from the start. timeout is the idle time in
         seconds before the session freezes. kind="persistent" keeps the
         session's memory and /workspace volume (volume_gb) across pauses:
         pause() stops it and connect() resumes it; it has no lifetime.
@@ -736,9 +745,10 @@ class Sandbox:
         changes nothing and reports them in held_deletes unless allow_deletes
         is set. dry_run plans only. Ignores
         node_modules/ and the like, the root's .gitignore and .gregaleignore
-        and nested .gitignore files; .git is never synced. Whole files, up to
-        SYNC_MAX_TRANSFER_BYTES each way; use `gregale sandbox session sync`
-        for chunked, resumable transfers and the git fast path.
+        and nested .gitignore files; .git is never synced. An edit to a
+        large file sends only the chunks around it; a sync holds up to
+        SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
+        sync` for bigger ones, the git fast path and watching.
         """
         return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, state_dir=state_dir)
 
@@ -1172,7 +1182,10 @@ def _create_body(
     timeout: Optional[float] = None,
     metadata: Optional[Dict[str, str]] = None,
     allow_internet_access: Optional[bool] = None,
+    image: Optional[str] = None,
     network: Optional[str] = None,
+    allow: Optional[List[str]] = None,
+    deny: Optional[List[str]] = None,
     egress_proxy: Optional[str] = None,
     credentials: Optional[List[Dict[str, Any]]] = None,
     ram_mb: Optional[int] = None,
@@ -1199,6 +1212,10 @@ def _create_body(
     if checkpoint:
         # A checkpoint fixes the session's shape, so no template goes with it.
         source = {"checkpoint": checkpoint}
+    elif image:
+        if template:
+            raise InvalidArgumentException("give a template or an image, not both")
+        source = {"image": image}
     else:
         source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
     if network is None and allow_internet_access is not None:
@@ -1214,9 +1231,14 @@ def _create_body(
         if network == "none":
             raise InvalidArgumentException("credentials need network='web' or 'registries'")
         network = network or "web"
+    if allow or deny:
+        if network not in (None, "web"):
+            raise InvalidArgumentException("allow and deny need network='web'")
+        network = "web"
     net: Optional[Dict[str, Any]] = None
     if network:
-        net = {"mode": network, **({"egress_proxy": egress_proxy} if egress_proxy else {})}
+        rules = {"egress_proxy": egress_proxy, "allow": list(allow or []), "deny": list(deny or [])}
+        net = {"mode": network, **{k: v for k, v in rules.items() if v}}
     return {
         **source,
         "ram_mb": ram_mb,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -156,7 +157,7 @@ func TestPrepareWiresPresetHarnesses(t *testing.T) {
 		case "codex":
 			if !strings.Contains(cmd, `-c mcp_servers.gregale.url="`+url+`"`) ||
 				!strings.Contains(cmd, "mcp_servers.gregale.tool_timeout_sec=3720") || req.Command[1] != "-c" ||
-				!strings.Contains(cmd, `-c mcp_servers.gregale.default_tools_approval_mode="approve" exec`) {
+				!strings.Contains(cmd, `-c mcp_servers.gregale.default_tools_approval_mode="approve" `) {
 				t.Errorf("codex: %q", cmd)
 			}
 		case "claude-code":
@@ -178,7 +179,7 @@ func TestPrepareWiresPresetHarnesses(t *testing.T) {
 		}
 		bare := claim
 		bare.CapabilityPolicy = nil
-		if _, req, err := prepare(bare); err != nil || len(req.Command) != len(preset.Run) {
+		if _, req, err := prepare(bare); err != nil || strings.Contains(strings.Join(req.Command, " "), "mcp") {
 			t.Errorf("%s without tools: %q %v", name, req.Command, err)
 		}
 	}
@@ -224,7 +225,8 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 		"-c", `model_providers.gregale.base_url="` + base + `"`,
 		"-c", `model_providers.gregale.env_key="OPENAI_API_KEY"`,
 		"-c", `model_providers.gregale.wire_api="responses"`,
-		"-c", "model_providers.gregale.supports_websockets=false"}, "exec", "--skip-git-repo-check", "-s", "workspace-write", "go")
+		"-c", "model_providers.gregale.supports_websockets=false",
+		"-c", `sandbox_workspace_write.writable_roots=["/input/repo","/work"]`}, "exec", "--skip-git-repo-check", "-s", "workspace-write", "go")
 	if !slices.Equal(req.Command, want) || req.Env["OPENAI_API_KEY"] != relayPlaceholderKey {
 		t.Errorf("command %q env %v", req.Command, req.Env)
 	}
@@ -237,7 +239,8 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 	}
 	none := claim
 	none.Integrations = nil
-	if _, req, err := prepare(none); err != nil || !slices.Equal(req.Command, []string{"codex", "exec", "--skip-git-repo-check", "-s", "workspace-write", "go"}) {
+	if _, req, err := prepare(none); err != nil || !slices.Equal(req.Command, []string{"codex", "-c", `sandbox_workspace_write.writable_roots=["/input/repo","/work"]`,
+		"exec", "--skip-git-repo-check", "-s", "workspace-write", "go"}) {
 		t.Errorf("codex without an integration: %q %v", req.Command, err)
 	}
 	own := claim
@@ -274,21 +277,73 @@ func TestPrepareContinuesASession(t *testing.T) {
 				t.Errorf("codex: %q", cmd)
 			}
 		case "claude-code":
-			if !strings.HasPrefix(cmd, "claude --continue -p "+prompt) || !strings.Contains(cmd, "--mcp-config") {
+			if !strings.Contains(cmd, " claude --add-dir /input/repo /work --allowedTools Bash --continue -p "+prompt) || !strings.Contains(cmd, "--mcp-config") {
 				t.Errorf("claude-code: %q", cmd)
 			}
 		case "opencode":
-			if cmd != "opencode run --continue "+prompt {
+			if !strings.HasSuffix(cmd, " sh opencode run --continue "+prompt) {
 				t.Errorf("opencode: %q", cmd)
 			}
 		}
 		claim.Continue.Session = false
-		if _, req, err := prepare(claim); err != nil || !slices.Contains(req.Command, "You triage. "+prompt) || slices.Contains(req.Command, "--continue") || slices.Contains(req.Command, "resume") {
+		if _, req, err := prepare(claim); err != nil || !slices.Contains(req.Command, "You triage. "+prompt+"\n\n"+agentharness.RepositoryNote) || slices.Contains(req.Command, "--continue") || slices.Contains(req.Command, "resume") {
 			t.Errorf("%s without a session: %q %v", preset.Name, req.Command, err)
 		}
 		claim.Continue.Session, claim.Harness.Run = true, []string{preset.Run[0], "mine", "{prompt}"}
 		if _, req, err := prepare(claim); err != nil || !slices.Equal(req.Command, []string{preset.Run[0], "mine", "You triage. " + prompt}) {
 			t.Errorf("%s with the seller's command: %q %v", preset.Name, req.Command, err)
+		}
+	}
+}
+
+// adr: 20261027090010 amendment 1 — a preset run with a
+// repository starts in it with the permissions to edit it and write its
+// outputs; one without starts in /work, and a seller's command never changes.
+func TestPrepareStartsPresetsInTheRepository(t *testing.T) {
+	for _, preset := range agentpresets.All() {
+		claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "Write output/result.json",
+			Harness: agentstore.Harness{Preset: preset.Name, Run: preset.Run}, Checkout: &agentstore.Checkout{}}
+		_, req, err := prepare(claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req.Command[0] != "sh" || !strings.Contains(req.Command[2], "cd /input/repo") || req.Command[4] != preset.Run[0] ||
+			!slices.Contains(req.Command, "Write output/result.json\n\n"+agentharness.RepositoryNote) {
+			t.Errorf("%s: %q", preset.Name, req.Command)
+		}
+		if string(req.Files[0].Content) != "Write output/result.json" {
+			t.Errorf("%s: prompt.txt %q", preset.Name, req.Files[0].Content)
+		}
+
+		own := claim
+		own.Harness.Run = []string{preset.Run[0], "{prompt}"}
+		if _, req, err := prepare(own); err != nil || !slices.Equal(req.Command, []string{preset.Run[0], "Write output/result.json"}) {
+			t.Errorf("%s with the seller's command: %q %v", preset.Name, req.Command, err)
+		}
+
+		prompt := "go on"
+		resumed := claim
+		resumed.Checkout, resumed.Prompt, resumed.Continue = nil, &prompt, &agentstore.Continuation{FromRunID: "run-0", Session: true}
+		if _, req, err := prepare(resumed); err != nil || req.Command[0] != "sh" || !slices.Contains(req.Command, prompt) {
+			t.Errorf("%s resumed: %q %v", preset.Name, req.Command, err)
+		}
+	}
+}
+
+// adr: 20261027090010 amendment 1 — the longest template and prompt apid
+// accepts still start: the notes send the harness to prompt.txt instead.
+func TestPrepareLongestPrompt(t *testing.T) {
+	prompt := strings.Repeat("p", api.AgentRunPromptMaxBytes)
+	for _, preset := range agentpresets.All() {
+		claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Prompt: &prompt,
+			Template: strings.Repeat("t", api.AgentPromptTemplateMaxBytes-len("{{prompt}}")) + "{{prompt}}",
+			Harness:  agentstore.Harness{Preset: preset.Name, Run: preset.Run}, Checkout: &agentstore.Checkout{}}
+		_, req, err := prepare(claim)
+		if err != nil {
+			t.Fatalf("%s: %v", preset.Name, err)
+		}
+		if !strings.HasSuffix(string(req.Files[0].Content), prompt) {
+			t.Errorf("%s: prompt.txt lost the prompt", preset.Name)
 		}
 	}
 }

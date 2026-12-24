@@ -240,3 +240,6 @@ secret_sync_*
 
 # AI task studies and canaries (dark, ADR-20261217234800).
 outbound_ai_tasks_unavailable
+
+# First production release of a project (dark, ADR-20261223170000).
+project_release_start_*
