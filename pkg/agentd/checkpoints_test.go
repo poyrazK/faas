@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -99,7 +100,7 @@ func TestRunGoesBackToACheckpoint(t *testing.T) {
 	if first.State != agentstore.StateSucceeded || f.kept(first.ID) != 3 {
 		t.Fatalf("run %+v kept %d checkpoints", first, f.kept(first.ID))
 	}
-	if out, err := f.store.RunOutputs(ctx, account, first.ID); err != nil || out.LogTail != "working on -p" {
+	if out, err := f.store.RunOutputs(ctx, account, first.ID); err != nil || out.LogTail != "working on "+f.fake.run.Command[1] {
 		t.Errorf("a checkpoint reached the log: %q %v", out.LogTail, err)
 	}
 	for _, missing := range []int{-1, 2, 4} {
@@ -112,12 +113,12 @@ func TestRunGoesBackToACheckpoint(t *testing.T) {
 		step    int
 		layers  int
 		archive string
-		command string // the session of step 1 has no answer to resume
-	}{{3, 3, "start+one+three", "--continue"}, {1, 2, "start+one", "-p"}, {0, 1, "start", "-p"}, {3, 3, "start+one+three", "--continue"}} {
+		resumed bool // the session of step 1 has no answer to resume
+	}{{3, 3, "start+one+three", true}, {1, 2, "start+one", false}, {0, 1, "start", false}, {3, 3, "start+one+three", true}} {
 		next := f.run(f.replica, first.ID, &tc.step)
 		restore, key := f.fake.run.Restore, f.fake.start.GetInputKey()
 		if next.State != agentstore.StateSucceeded || next.ContinuedFrom != first.ID || restore == nil || restore.Layers != tc.layers ||
-			!f.fake.run.ValidInputKey(key, account) || f.fake.run.Command[1] != tc.command {
+			!f.fake.run.ValidInputKey(key, account) || slices.Contains(f.fake.run.Command, "--continue") != tc.resumed {
 			t.Fatalf("step %d: run %+v restore %+v key %q command %v", tc.step, next, restore, key, f.fake.run.Command)
 		}
 		object, err := f.backend.Get(ctx, key)

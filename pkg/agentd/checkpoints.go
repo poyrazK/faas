@@ -137,9 +137,11 @@ func (s *checkpointSaver) spool(ctx context.Context, stream string, chunk []byte
 
 func (s *checkpointSaver) work(ctx context.Context) {
 	defer close(s.done)
+	failed := false // here only: a bad arrival costs none of those before it
 	for cp := range s.queue {
-		if s.reason() == "" {
+		if !failed {
 			if err := s.store(ctx, cp); err != nil {
+				failed = true
 				s.stop(agentrunproto.CheckpointsFailed, cp.Step, err)
 			}
 		}
