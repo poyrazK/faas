@@ -1226,6 +1226,9 @@ type Querier interface {
 	// or clock rollback behavior relative to ConsumeTrafficRateToken.
 	ConsumeTrafficRateTokens(ctx context.Context, db DBTX, arg ConsumeTrafficRateTokensParams) (ConsumeTrafficRateTokensRow, error)
 	ControlApplicationStandardOperation(ctx context.Context, db DBTX, arg ControlApplicationStandardOperationParams) (int64, error)
+	// A candidate that reuses a signed build serves the card of the deployment
+	// that was built.
+	CopyBuildArtifactAgentCard(ctx context.Context, db DBTX, arg CopyBuildArtifactAgentCardParams) error
 	// ADR-20261218143724 §2.1: a deployment made from another one's artifact
 	// serves the same agent card.
 	CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error
@@ -10530,6 +10533,9 @@ type Querier interface {
 	SaveCheckedRollback(ctx context.Context, db DBTX, arg SaveCheckedRollbackParams) error
 	SaveComparisonCanaryCheck(ctx context.Context, db DBTX, arg SaveComparisonCanaryCheckParams) (int64, error)
 	SaveDataRepairRehearsal(ctx context.Context, db DBTX, arg SaveDataRepairRehearsalParams) error
+	// ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+	// source declares.
+	SaveDeploymentAgentCard(ctx context.Context, db DBTX, arg SaveDeploymentAgentCardParams) error
 	SaveDeploymentRebuild(ctx context.Context, db DBTX, arg SaveDeploymentRebuildParams) (pgtype.Timestamptz, error)
 	SaveEnvironmentGitOpsProgress(ctx context.Context, db DBTX, arg SaveEnvironmentGitOpsProgressParams) (int64, error)
 	SaveEventExecutionLineageBackfill(ctx context.Context, db DBTX, arg SaveEventExecutionLineageBackfillParams) error
