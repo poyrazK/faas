@@ -113,6 +113,9 @@ type Integration struct {
 	// AccountPlan is the owning account's plan; customer AI integrations
 	// need a plan entitled to the AI gateway (ADR-998).
 	AccountPlan api.Plan
+	// AIAgentAllowance marks the one integration a plan without the AI
+	// gateway may use for its agent (ADR-20261223163000 slice 3).
+	AIAgentAllowance bool
 	// AccountStatus is the owning account's status; a suspended account's
 	// customer integrations refuse calls (ADR 20261027132936).
 	AccountStatus string
