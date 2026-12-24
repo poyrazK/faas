@@ -196,6 +196,11 @@ service Githubd {
   // only; incomplete evidence always falls back to running CI.
   rpc GetCIChangedFiles(GetCIChangedFilesRequest) returns (GetCIChangedFilesResponse);
 
+  // GetPullRequestDiff reads a pull request's text and its diff at one commit
+  // for an agent run (ADR-20261027090010 amendment 2). Served on the local
+  // control-plane socket.
+  rpc GetPullRequestDiff(GetPullRequestDiffRequest) returns (GetPullRequestDiffResponse);
+
   // Read-only qualification of a classic review protection policy for an
   // exact repository ID and current branch head. This is not approval of a
   // merge or environment revision. Served on the local control-plane socket.
@@ -761,6 +766,32 @@ message GetCIChangedFilesResponse {
   string merge_base_sha = 3;
   bool complete = 4;
   repeated CIChangedFile files = 5;
+}
+
+message GetPullRequestDiffRequest {
+  string account_id = 1;
+  int64 installation_id = 2;
+  string repo_full_name = 3;
+  int64 number = 4;
+  // head_sha is the commit to compare with the base branch; empty means the
+  // pull request's current head.
+  string head_sha = 5;
+  // max_diff_bytes bounds diff; a longer one is cut at a line end.
+  int64 max_diff_bytes = 6;
+}
+
+message GetPullRequestDiffResponse {
+  string title = 1;
+  string body = 2;
+  string base_ref = 3;
+  string base_sha = 4;
+  string head_sha = 5;
+  // diff is a unified diff from the merge base to head_sha. It is bytes: a
+  // repository's files need not be UTF-8.
+  bytes diff = 6;
+  bool truncated = 7;
+  // too_large means GitHub refused to build the diff, so diff is empty.
+  bool too_large = 8;
 }
 
 message UpsertIssueCommentRequest {
