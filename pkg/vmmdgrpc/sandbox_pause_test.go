@@ -175,15 +175,16 @@ type hangingVMM struct {
 	reached, closed chan struct{}
 }
 
-func (v *hangingVMM) DialSandboxSession(context.Context, string, string) (net.Conn, error) {
+func (v *hangingVMM) DialSandboxSession(ctx context.Context, _, _ string) (net.Conn, error) {
 	host, guest := net.Pipe()
+	ctx = context.WithoutCancel(ctx) // the guest outlives the dial
 	go func() {
 		c := sandboxproto.NewConn(guest)
-		if _, _, err := c.Read(context.Background()); err != nil {
+		if _, _, err := c.Read(ctx); err != nil {
 			return
 		}
 		v.reached <- struct{}{}
-		_, _, _ = c.Read(context.Background())
+		_, _, _ = c.Read(ctx)
 		v.closed <- struct{}{}
 	}()
 	return host, nil
