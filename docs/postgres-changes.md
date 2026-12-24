@@ -154,7 +154,7 @@ from the table, events carry `missing_columns` and your writes keep working;
 deploy again with the column removed.
 
 ```js
-import { consumeQueue } from '@gregale/sdk-node/preview/queues/runtime';
+import { consumeQueue } from '@gregale/sdk-node/queues/runtime';
 
 consumeQueue({ app: 'orders-worker', queue: 'order-changes', concurrency: 4 }, async (message) => {
   const change = message.payload.data;

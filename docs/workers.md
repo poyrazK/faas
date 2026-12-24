@@ -5,7 +5,7 @@ consumer, a stream processor, a scheduler loop. Gregale runs each worker in its
 own Firecracker microVM, keeps it running instead of parking it, and scales a
 pool of them on the depth of the queues it consumes.
 
-Workers are in preview on the Hobby, Pro and Scale plans.
+Workers are in beta on the Hobby, Pro and Scale plans.
 
 ## Declare a worker
 
@@ -72,7 +72,7 @@ Consume the queue with the SDK, which leases, runs your handler, acks on
 success, nacks on an error and keeps long-running leases alive:
 
 ```js
-import { consumeQueue } from '@gregale/sdk-node/preview/queues/runtime';
+import { consumeQueue } from '@gregale/sdk-node/queues/runtime';
 
 consumeQueue({ app: 'my-worker', queue: 'jobs', concurrency: 4 }, async (message, { signal }) => {
   await processJob(message.payload, { signal });
@@ -81,7 +81,7 @@ consumeQueue({ app: 'my-worker', queue: 'jobs', concurrency: 4 }, async (message
 
 ```python
 import asyncio
-from gregale.preview.queue_consumer import consume_queue
+from gregale.queue_consumer import consume_queue
 
 async def handle(message):
     await process_job(message.payload)

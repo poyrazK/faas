@@ -64,10 +64,10 @@ func TestTierDefaultsDecideWithoutAnOperatorValue(t *testing.T) {
 			if !d.Enabled("github-deploys", subject) {
 				t.Error("GA github-deploys must be on by default")
 			}
-			if d.Enabled("queues", subject) {
-				t.Error("preview queues must be off by default")
+			if d.Enabled("application-messaging", subject) {
+				t.Error("preview application-messaging must be off by default")
 			}
-			if !d.Released("queues") {
+			if !d.Released("application-messaging") {
 				t.Error("a preview kill switch stays on, so allow rules can reveal it")
 			}
 			if !d.Enabled("scale-to-zero", subject) || !d.Enabled("not-a-capability", subject) {
@@ -80,14 +80,14 @@ func TestTierDefaultsDecideWithoutAnOperatorValue(t *testing.T) {
 func TestAccountRuleRevealsAPreviewCapabilityForThatAccountOnly(t *testing.T) {
 	on := true
 	set := platformflags.NewSet(map[string]platformflags.Definition{
-		flagKey(t, "queues"): {Enabled: true, Rules: []platformflags.Rule{{ID: "beta", Accounts: []string{"acct-1"}, Value: &on}}},
+		flagKey(t, "application-messaging"): {Enabled: true, Rules: []platformflags.Rule{{ID: "beta", Accounts: []string{"acct-1"}, Value: &on}}},
 	})
 	d := load(t, set)
-	if !d.Enabled("queues", platformflags.Subject{AccountID: "acct-1"}) {
-		t.Error("the allowed account must get queues")
+	if !d.Enabled("application-messaging", platformflags.Subject{AccountID: "acct-1"}) {
+		t.Error("the allowed account must get application-messaging")
 	}
-	if d.Enabled("queues", platformflags.Subject{AccountID: "acct-2"}) {
-		t.Error("another account must not get queues")
+	if d.Enabled("application-messaging", platformflags.Subject{AccountID: "acct-2"}) {
+		t.Error("another account must not get application-messaging")
 	}
 }
 
@@ -125,16 +125,16 @@ func TestReleasedByDefaultIgnoresAccountRules(t *testing.T) {
 	on := true
 	id, parent := child(t)
 	set := platformflags.NewSet(map[string]platformflags.Definition{
-		flagKey(t, "queues"):         {Enabled: true, Rules: []platformflags.Rule{{ID: "beta", Accounts: []string{"acct-1"}, Value: &on}}},
+		flagKey(t, "application-messaging"):         {Enabled: true, Rules: []platformflags.Rule{{ID: "beta", Accounts: []string{"acct-1"}, Value: &on}}},
 		flagKey(t, "github-deploys"): {Enabled: true, Default: true},
 		flagKey(t, id):               {Enabled: true, Default: true},
 		flagKey(t, parent):           {Enabled: true, Default: false},
 	})
 	d := load(t, set)
-	if d.ReleasedByDefault("queues") || !d.ReleasedByDefault("github-deploys") || d.ReleasedByDefault(id) {
+	if d.ReleasedByDefault("application-messaging") || !d.ReleasedByDefault("github-deploys") || d.ReleasedByDefault(id) {
 		t.Fatal("released by default means kill switch and default on, for the capability and its ancestors")
 	}
-	if !load(t, nil).ReleasedByDefault("crons") || load(t, nil).ReleasedByDefault("queues") {
+	if !load(t, nil).ReleasedByDefault("crons") || load(t, nil).ReleasedByDefault("application-messaging") {
 		t.Fatal("without a snapshot, tier defaults decide")
 	}
 }
@@ -156,7 +156,7 @@ func TestEveryAccountRequiresAllAncestorsWithoutNarrowingRules(t *testing.T) {
 
 func TestNilDeciderAllowsEverything(t *testing.T) {
 	var d *capflags.Decider
-	if !d.Enabled("queues", platformflags.Subject{}) || !d.Released("queues") || d.Known("queues") {
+	if !d.Enabled("application-messaging", platformflags.Subject{}) || !d.Released("application-messaging") || d.Known("application-messaging") {
 		t.Fatal("a nil decider allows every capability and knows none")
 	}
 }
@@ -172,7 +172,7 @@ func TestBootstrapReleaseAll(t *testing.T) {
 		return ""
 	})
 	d := load(t, platformflags.NewSet(seeded))
-	for _, capability := range []string{"queues", "github-deploys"} {
+	for _, capability := range []string{"application-messaging", "github-deploys"} {
 		if !d.Enabled(capability, platformflags.Subject{AccountID: "acct-1"}) {
 			t.Errorf("%s must be on with %s=1", capability, capflags.ReleaseAllEnv)
 		}
