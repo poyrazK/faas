@@ -14246,10 +14246,18 @@ const (
 	SandboxJobDefinitionRevisionsMax   = 256
 	SandboxJobTriggerBaseBranchesMax   = 16
 	SandboxJobTriggerBranchMaxBytes    = 200
-	SandboxJobOutputFileMaxBytes       = 16 << 10
-	SandboxJobOutputFieldsMax          = 64
-	SandboxJobOutputNumberMaxBytes     = 1024
-	SandboxJobOutputReadSec            = 5
+	// Jobs on pull requests (ADR-20261223224611): runs waiting for a job per
+	// account, how long one waits for capacity, and how long a finished
+	// record outlives its job.
+	SandboxJobPullRequestRunsWaitingMax        = 100
+	SandboxJobPullRequestWaitSeconds           = 3600
+	SandboxJobPullRequestRecordDays            = 7
+	SandboxJobPullRequestClaimSeconds          = 30
+	SandboxJobPullRequestInfrastructureRetries = 1
+	SandboxJobOutputFileMaxBytes               = 16 << 10
+	SandboxJobOutputFieldsMax                  = 64
+	SandboxJobOutputNumberMaxBytes             = 1024
+	SandboxJobOutputReadSec                    = 5
 
 	// SandboxJobPatch limits bound two source archives, retained text, and
 	// the result returned to CLI and MCP clients.
@@ -14487,6 +14495,11 @@ const (
 	// A tenant has TenantConnectionStartTTLSec to open a connection link and
 	// finish signing in with it.
 	TenantConnectionStartTTLSec = 600
+	// TenantConnectionPageMissesPerMinute bounds the well-formed links, and
+	// apart from them the provider answers, one address may send that match
+	// no sign-in. An office shares an address, so it is well above what
+	// people reach by reloading a used link.
+	TenantConnectionPageMissesPerMinute = 60
 	// TenantConnectionReturnWaitSec is how long the browser waits for
 	// outboundd's exchange before it goes back to the seller.
 	TenantConnectionReturnWaitSec = 8

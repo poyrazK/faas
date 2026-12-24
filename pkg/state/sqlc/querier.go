@@ -389,6 +389,7 @@ type Querier interface {
 	// Every projection is an explicit metadata allowlist. No credential payload,
 	// provider identity, physical bucket name or raw provider error is selected.
 	AppResourceInventory(ctx context.Context, db DBTX, arg AppResourceInventoryParams) (AppResourceInventoryRow, error)
+	AppRevisionPinTTL(ctx context.Context, db DBTX, appID pgtype.UUID) (int32, error)
 	AppRuntimeConfigChangedAtInScope(ctx context.Context, db DBTX, arg AppRuntimeConfigChangedAtInScopeParams) (pgtype.Timestamptz, error)
 	// ADR-1741: the app's runtime generation, which triggers bump in the
 	// writer's transaction for every change a wake depends on.
@@ -1242,6 +1243,8 @@ type Querier interface {
 	// An environment clone copies the source environment's shared secrets as it
 	// copies app secrets: the envelope is not bound to an environment.
 	CopyProjectEnvironmentSecrets(ctx context.Context, db DBTX, arg CopyProjectEnvironmentSecretsParams) (int64, error)
+	CopyProjectReleaseStartSecrets(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]CopyProjectReleaseStartSecretsRow, error)
+	CopyProjectReleaseStartVariables(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]CopyProjectReleaseStartVariablesRow, error)
 	CopyPullRequestBranchPreviewSecrets(ctx context.Context, db DBTX, arg CopyPullRequestBranchPreviewSecretsParams) (int64, error)
 	CopyPullRequestBranchPreviewValues(ctx context.Context, db DBTX, arg CopyPullRequestBranchPreviewValuesParams) (int64, error)
 	CopyRetryDeploymentEnvironmentOwner(ctx context.Context, db DBTX, arg CopyRetryDeploymentEnvironmentOwnerParams) error
@@ -1827,6 +1830,8 @@ type Querier interface {
 	DeleteCloneOwnedWorkloadHeads(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
 	DeleteCloneOwnedWorkloadPins(ctx context.Context, db DBTX, arg DeleteCloneOwnedWorkloadPinsParams) error
 	DeleteCloneOwnedWorkloadSpecs(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
+	DeleteCopiedProjectReleaseStartSecrets(ctx context.Context, db DBTX, arg DeleteCopiedProjectReleaseStartSecretsParams) error
+	DeleteCopiedProjectReleaseStartVariables(ctx context.Context, db DBTX, arg DeleteCopiedProjectReleaseStartVariablesParams) error
 	DeleteCron(ctx context.Context, db DBTX, arg DeleteCronParams) error
 	DeleteCustomDomain(ctx context.Context, db DBTX, domain interface{}) error
 	DeleteCustomMetric(ctx context.Context, db DBTX, arg DeleteCustomMetricParams) error
@@ -1966,6 +1971,10 @@ type Querier interface {
 	// One stage's cursor: a stage may reuse another environment's workflow name
 	// (ADR-20261104120000 amendment 2026-11-29).
 	DeleteStageWorkflowScheduleCursor(ctx context.Context, db DBTX, arg DeleteStageWorkflowScheduleCursorParams) error
+	DeleteStaleProjectReleaseStartSecrets(ctx context.Context, db DBTX, appIds []pgtype.UUID) error
+	// Removes production values the default lane does not have, or has with other
+	// content. Production does not serve them; the caller confirmed the replacement.
+	DeleteStaleProjectReleaseStartVariables(ctx context.Context, db DBTX, appIds []pgtype.UUID) error
 	DeleteStaticEgressAddress(ctx context.Context, db DBTX, ip netip.Addr) (int64, error)
 	DeleteStaticEgressProvisioningSource(ctx context.Context, db DBTX, sourceID string) error
 	DeleteStoredWorkflow(ctx context.Context, db DBTX, arg DeleteStoredWorkflowParams) error
@@ -8956,6 +8965,9 @@ type Querier interface {
 	ReadProjectReleaseSecretBundle(ctx context.Context, db DBTX, arg ReadProjectReleaseSecretBundleParams) (ProjectReleaseSecretBundle, error)
 	// A single statement reads the pointer and its complete membership together.
 	ReadProjectReleaseSet(ctx context.Context, db DBTX, arg ReadProjectReleaseSetParams) ([]byte, error)
+	// One row per production app (ADR-20261223170000). Values never leave the
+	// database: variables and secrets are compared by digest.
+	ReadProjectReleaseStart(ctx context.Context, db DBTX, arg ReadProjectReleaseStartParams) ([]ReadProjectReleaseStartRow, error)
 	ReadProjectReleaseWorkerCapture(ctx context.Context, db DBTX, arg ReadProjectReleaseWorkerCaptureParams) ([][]byte, error)
 	// A pinned caller with declared bindings is graph-routed while its project
 	// environment has an active release set, or while the caller belongs to a

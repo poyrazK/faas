@@ -9,9 +9,9 @@
 //
 // Sync is three-way against the manifest both sides agreed on after the
 // last sync, kept in the same file the gregale CLI keeps, so `gregale
-// sandbox session sync` and this package can take turns. It sends whole
-// files; use the CLI for chunked, resumable transfers of large files, the
-// git fast path and --watch.
+// sandbox session sync` and this package can take turns. A file of
+// 256 KiB or more travels as chunks, and only the chunks the other side
+// lacks are sent; use the CLI for the git fast path and --watch.
 //
 // The package needs Go 1.25 or later (it uses os.Root); on older Go it is
 // empty.

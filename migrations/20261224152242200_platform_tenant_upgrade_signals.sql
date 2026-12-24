@@ -1,4 +1,4 @@
--- filename: 20261224123707200_platform_tenant_upgrade_signals.sql
+-- filename: 20261224152242200_platform_tenant_upgrade_signals.sql
 -- migration-compat: expand
 -- ADR-20261223121500 §5: when customer.upgrade_signal was last published for
 -- each platform tenant, so it publishes at most once per tenant per UTC day

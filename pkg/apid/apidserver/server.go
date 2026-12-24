@@ -375,7 +375,9 @@ type server struct {
 	hostedMCP      *toolregistry.HostedMCP
 	// agentContexts serves agent context packages (ADR-20261218233807).
 	agentContexts *agentcontextsapi.Handler
-	// tenantConnections is nil while FAAS_OUTBOUND_AGENT_CONNECTIONS is off.
+	// tenantConnections is nil without a database. While
+	// FAAS_OUTBOUND_AGENT_CONNECTIONS is off (agentAPI.ConnectionsEnabled) it
+	// only lists, reads and revokes.
 	tenantConnections *tenantconnections.Handler
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
@@ -658,6 +660,12 @@ type server struct {
 	// apiAuthLimiter + dashboardAuthLimiter (test-only nil-fallbacks
 	// live in the chain methods).
 	cliAuthSubmitLimiter *middleware.Limiter
+	// connectPageLimiter is the per-IP bucket for the anonymous tenant
+	// connection pages (ADR-20261027090017): it counts links that match no
+	// sign-in. connectReturnLimiter does so for providers' answers, apart, so
+	// used links do not stop a customer who is coming back.
+	connectPageLimiter   *middleware.Limiter
+	connectReturnLimiter *middleware.Limiter
 	// dashboardExportLimiter caps /dashboard/account/export at
 	// 3/min/IP (PR #83 review #14). Pulling the export touches ≥7
 	// PG queries + a JSON encode; a stuck-refresh tab at a customer
@@ -1825,6 +1833,8 @@ func newServerWithDeps(
 	// the same user can hit both surfaces).
 	cliAuthLimiter := middleware.NewLimiter(middleware.AuthLimitConfig{Log: log})
 	cliAuthSubmitLimiter := middleware.NewLimiter(middleware.AuthLimitConfig{Log: log})
+	connectPageLimiter := middleware.NewLimiter(middleware.AuthLimitConfig{Log: log, MaxFailures: api.TenantConnectionPageMissesPerMinute})
+	connectReturnLimiter := middleware.NewLimiter(middleware.AuthLimitConfig{Log: log, MaxFailures: api.TenantConnectionPageMissesPerMinute})
 	// PR #83 review #14: /dashboard/account/export is expensive
 	// (≥7 PG queries + JSON encode) and lives behind sessionAuth,
 	// not /v1/* auth — so it needs its own per-IP bucket separate
@@ -1878,6 +1888,8 @@ func newServerWithDeps(
 		dashboardAuthLimiter:   dashboardAuthLimiter,
 		cliAuthLimiter:         cliAuthLimiter,
 		cliAuthSubmitLimiter:   cliAuthSubmitLimiter,
+		connectPageLimiter:     connectPageLimiter,
+		connectReturnLimiter:   connectReturnLimiter,
 		dashboardExportLimiter: dashboardExportLimiter,
 		securityMail:           newSecurityMailLimiter(),
 		signups:                newSignupNetworkLimiter(),
@@ -2180,7 +2192,11 @@ func (s *server) handler() http.Handler {
 	// Company project operations registered only under /v1/projects/{slug}
 	// (apps/projects review 2026-11-10, P1); see orgProjectMirror.
 	var orgProjectInner http.Handler
-	mux.Handle(orgProjectMirrorPattern, orgProjectMirror(func() http.Handler { return orgProjectInner }))
+	projectMirror := orgProjectMirror(func() http.Handler { return orgProjectInner })
+	mux.Handle(orgProjectMirrorPattern, projectMirror)
+	for _, name := range orgProjectReleaseSetNames {
+		mux.Handle("GET "+orgProjectMirrorPattern+"environments/{environment}/release-sets/"+name, projectMirror)
+	}
 	// Company storage operations registered only under /v1/apps/{slug}
 	// (object storage audit OS-4); see orgObjectMirror.
 	for _, pattern := range []string{orgBucketMirrorPattern, orgUploadRoutesMirrorPattern, orgUploadRouteMirrorPattern} {
@@ -4474,14 +4490,14 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/oauth-clients", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).ListClients)))))
 	mux.HandleFunc("DELETE /v1/oauth-clients/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).DeleteClient)))))
 	mux.HandleFunc("POST /v1/tenant-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).Start)))))
-	mux.HandleFunc("GET /v1/tenant-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).List)))))
-	mux.HandleFunc("GET /v1/tenant-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).Get)))))
-	mux.HandleFunc("DELETE /v1/tenant-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).Revoke)))))
+	mux.HandleFunc("GET /v1/tenant-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionEndRoute((*tenantconnections.Handler).List)))))
+	mux.HandleFunc("GET /v1/tenant-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantConnectionEndRoute((*tenantconnections.Handler).Get)))))
+	mux.HandleFunc("DELETE /v1/tenant-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionEndRoute((*tenantconnections.Handler).Revoke)))))
 	// The customer's browser: the link, then the provider's cookie-bound
 	// answer, authorize it.
-	mux.HandleFunc("GET "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).ConnectPage))
-	mux.HandleFunc("POST "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).Connect))
-	mux.HandleFunc("GET "+tenantoauth.CallbackPath, s.tenantConnectionPage((*tenantconnections.Handler).Callback))
+	mux.Handle("GET "+tenantconnections.ConnectPath, s.tenantConnectionPage(s.connectPageLimiter, (*tenantconnections.Handler).ConnectPage))
+	mux.Handle("POST "+tenantconnections.ConnectPath, s.tenantConnectionPage(s.connectPageLimiter, (*tenantconnections.Handler).Connect))
+	mux.Handle("GET "+tenantoauth.CallbackPath, s.tenantConnectionPage(s.connectReturnLimiter, (*tenantconnections.Handler).Callback))
 	// ADR-20261218233807 §1–§2: agent context packages and the pull API.
 	// ADR-20261027090019 rollout step 2: agent contexts (code and dependency drives).
 	mux.HandleFunc("POST /v1/agent-contexts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CreateContext)))))
@@ -5067,6 +5083,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}/complete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.completeProjectBindingVerificationRun))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/release-sets/prepare", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.prepareCheckedProjectRelease)))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/release-sets/activate", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.activateCheckedProjectRelease))))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/release-sets/start", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.planProjectReleaseStart))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/release-sets/start", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.startProjectRelease))))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/release-sets", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.publishProjectReleaseSet))))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/state", s.authLimited(s.requireMFA(s.requireScope(api.ScopesProjectEnvironmentReadSurface...)(s.getProjectEnvironmentState))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/gitops", s.authLimited(s.requireMFA(s.requireScope(api.ScopesProjectEnvironmentReadSurface...)(s.getEnvironmentGitOps))))
@@ -6433,12 +6451,12 @@ func (s *server) handler() http.Handler {
 	// split_part). Plaintext NEVER appears in this handler's
 	// output (same invariant the per-app handler upholds).
 	mux.HandleFunc("GET /v1/secrets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listSecretsForAccount))))
-	mux.HandleFunc("PUT /v1/apps/{slug}/secrets/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.setSecret))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/secrets/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.duringReleaseStart(s.setSecret)))))
 	// ADR-20261026174727: an agent asks the owner for a secret; the value is
 	// typed on /cli-auth and never passes through the requester.
 	mux.HandleFunc("POST /v1/apps/{slug}/secret-requests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretRequestSurface...)(s.requestSecretEntry))))
 	mux.HandleFunc("POST /v1/apps/{slug}/secret-requests/status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretRequestSurface...)(s.secretEntryStatus))))
-	mux.HandleFunc("DELETE /v1/apps/{slug}/secrets/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.deleteSecret))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/secrets/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.duringReleaseStart(s.deleteSecret)))))
 	// Per-secret rotation (ADR-089 PR-B). Distinct verb from PUT so
 	// dashboards filtering on audit kind='secret.rotated' see
 	// value-replacement events but not first-time sets. Same
@@ -6446,8 +6464,8 @@ func (s *server) handler() http.Handler {
 	// plaintext is the loss-bearing case; the old plaintext was
 	// never in a loss position because the row being overwritten
 	// is already in the customer's hand.
-	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/rotate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.rotateAppSecret))))
-	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/undo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.undoAppSecret))))
+	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/rotate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.duringReleaseStart(s.rotateAppSecret)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/undo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.duringReleaseStart(s.undoAppSecret)))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/secrets/{key}/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.purgeAppSecretHistory))))
 	// ADR-20261128195037 §3: a person with a fresh authenticator check only.
 	mux.HandleFunc("POST /v1/apps/{slug}/env/exec", s.authLimited(s.requireMFA(s.requireEnvExecProof(s.envExecApp))))
@@ -6480,10 +6498,10 @@ func (s *server) handler() http.Handler {
 	// explicitly non-sensitive runtime config — the secret surface is
 	// the credential store and stays MFA-locked.
 	mux.HandleFunc("GET /v1/apps/{slug}/env", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listEnv)))
-	mux.HandleFunc("PUT /v1/apps/{slug}/env/{key}", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.setEnv)))
-	mux.HandleFunc("POST /v1/apps/{slug}/env/batch", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.envBatchHandler())))
+	mux.HandleFunc("PUT /v1/apps/{slug}/env/{key}", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.duringReleaseStart(s.setEnv))))
+	mux.HandleFunc("POST /v1/apps/{slug}/env/batch", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.duringReleaseStart(s.envBatchHandler()))))
 	mux.HandleFunc("GET /v1/apps/{slug}/env/batch/requests/{request_id}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.envBatchReceiptHandler())))
-	mux.HandleFunc("DELETE /v1/apps/{slug}/env/{key}", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.deleteEnv)))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/env/{key}", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.duringReleaseStart(s.deleteEnv))))
 
 	// ADR-117 PR-C: env-diff matrix endpoint. Read-only; not
 	// MFA-gated because the surface emits no secret plaintext
@@ -6497,7 +6515,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/config/revisions", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listConfigRevisions)))
 	mux.HandleFunc("GET /v1/apps/{slug}/config/revisions/{revision}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getConfigRevision)))
 	mux.HandleFunc("GET /v1/apps/{slug}/config/guard", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getConfigGuard)))
-	mux.HandleFunc("POST /v1/apps/{slug}/config/rollback", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.rollbackConfig)))
+	mux.HandleFunc("POST /v1/apps/{slug}/config/rollback", s.authLimited(s.requireScope(api.ScopesEnvWriteSurface...)(s.duringReleaseStart(s.rollbackConfig))))
 	mux.HandleFunc("GET /v1/apps/{slug}/config/rollback/requests/{request_id}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.configRollbackReceiptHandler())))
 	// ADR-20261019071733: deploy freezes and release windows. Lifting a
 	// freeze, deleting a release gate and changing or removing the approval

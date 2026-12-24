@@ -72,6 +72,8 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobPullRequest reads a pull request's current state from GitHub.
+	JobPullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error)
 	// JobSteps gates admission until all apid workers understand step progress.
 	JobSteps          bool
 	JobQueue          bool
@@ -305,6 +307,10 @@ type Handler struct {
 
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
+
+	// toolCallWake wakes an idle call worker for a call just queued.
+	toolCallWakeOnce sync.Once
+	toolCallWake     chan struct{}
 
 	// implicitResumes throttles implicit resume requests per session.
 	implicitResumes resumeThrottle

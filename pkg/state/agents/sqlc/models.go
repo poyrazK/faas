@@ -1547,6 +1547,31 @@ type SandboxJobDefinitionPublication struct {
 	Gate        []byte
 }
 
+type SandboxJobPullRequestRun struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	Name                string
+	Repository          string
+	RepositoryID        int64
+	InstallationID      int64
+	PullNumber          int64
+	HeadSha             string
+	State               string
+	Result              pgtype.Text
+	Reason              string
+	StopReason          string
+	Recheck             bool
+	Generation          int32
+	InfrastructureRetry int32
+	Attempts            int32
+	Revision            pgtype.Int4
+	JobID               pgtype.UUID
+	Claim               pgtype.UUID
+	NextAt              pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
 type SandboxJobPullRequestTrigger struct {
 	AccountID      pgtype.UUID
 	Name           string

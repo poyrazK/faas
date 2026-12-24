@@ -50,6 +50,9 @@ type GitHubPullRequestEvent struct {
 }
 
 type GitHubEventRepository struct {
+	// ID is GitHub's own, which a rename or a transfer keeps. Events from an
+	// older githubd have none.
+	ID            int64  `json:"id,omitempty"`
 	FullName      string `json:"full_name"`
 	DefaultBranch string `json:"default_branch,omitempty"`
 	Private       bool   `json:"private"`
@@ -90,6 +93,8 @@ func (e GitHubPullRequestEvent) Validate() error {
 		return invalid("installation_id is required")
 	case !validAgentRepository(e.Repository.FullName):
 		return invalid("repository must be owner/name")
+	case e.Repository.ID < 0:
+		return invalid("repository.id must be positive")
 	case pr.Number <= 0:
 		return invalid("pull_request.number is required")
 	case pr.State != "open" && pr.State != "closed":
