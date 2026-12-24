@@ -77,7 +77,15 @@ func (s *Service) PutPolicy(w http.ResponseWriter, r *http.Request, acct state.A
 		policy.OnlineEvalModel, policy.OnlineEvalRubric = evaluation.JudgeModel, evaluation.Rubric
 	}
 	err := store.SetOutboundAIPolicy(r.Context(), acct.ID, integrationID, policy)
-	s.writeResult(w, err, "customer outbound integration not found", policyInvalidDetail(req))
+	switch {
+	case errors.Is(err, state.ErrOutboundIntegrationLimit):
+		problem(w, http.StatusTooManyRequests, "outbound_integration_limit",
+			"The plan has no room for another AI integration. Delete the one you have, or move to a paid plan")
+	case errors.Is(err, state.ErrOutboundAIAgentOrigin):
+		api.WriteProblem(w, api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan))
+	default:
+		s.writeResult(w, err, "customer outbound integration not found", policyInvalidDetail(req))
+	}
 }
 
 // policyInvalidDetail explains a refused policy: the semantic cache's
@@ -255,6 +263,14 @@ func (s *Service) PutContentPolicy(w http.ResponseWriter, r *http.Request, acct 
 	var policy api.OutboundAIContentPolicy
 	if err := httpkit.DecodeJSONSized(r, &policy, 16<<10); err != nil || !policy.Valid() {
 		problem(w, http.StatusBadRequest, api.CodeValidation, contentPolicyInvalidDetail)
+		return
+	}
+	// The agent allowance keeps the checks that run inside the gateway; a
+	// moderation check is a model call of its own. An account that moved down
+	// with one on can turn it off here.
+	if _, limited := api.OutboundAIAgentAllowanceForPlan(acct.Plan); limited &&
+		(policy.Moderation.Active() || policy.Response.Normalized().Moderation != api.OutboundAIContentOff) {
+		api.WriteProblem(w, api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan))
 		return
 	}
 	store, ok := s.Host.Store().(state.OutboundAIContentPolicyStore)

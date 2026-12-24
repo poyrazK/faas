@@ -15314,6 +15314,10 @@ func PlannedResidentGBPerCustomer(p Plan) (float64, bool) {
 	return concurrency * float64(BillableRAMMB(l.RAMMB)) / 1024, true
 }
 
+// OutboundAIAgentAllowanceOrigin is the only origin the agent allowance
+// covers.
+const OutboundAIAgentAllowanceOrigin = "https://api.anthropic.com"
+
 // OutboundAIAgentAllowanceForPlan returns the limits of a plan whose only use
 // of the AI gateway is the agent allowance. ok is false for every other plan.
 func OutboundAIAgentAllowanceForPlan(p Plan) (limits Limits, ok bool) {

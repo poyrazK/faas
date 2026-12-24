@@ -3,6 +3,7 @@
 //   GET  /agent.js    the script tag for a website: a button and the chat page
 //   POST /v1/chat     one message; the answer streams as Server-Sent Events
 //   GET  /healthz     health check; never calls the model
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { limits, VisitorLimiter } from "./limits.js";
@@ -67,7 +68,7 @@ export function createApp({ client, secret, config, system, tools, gateway = fal
       const turn = state.turns + 1;
       const reply = await runTurn({
         client, model: config.model, system, tools, history: state.messages, message, signal: abort.signal, log,
-        headers: gateway ? gatewayHeaders(config, visitor, `${state.id}.${turn}`) : {},
+        headers: gateway ? gatewayHeaders(config, visitor, `${state.id}.${turn}.${randomBytes(4).toString("hex")}`) : {},
         onText: (text) => send("text", { text }),
         onTool: (name) => send("tool", { name }),
       });
@@ -83,7 +84,9 @@ export function createApp({ client, secret, config, system, tools, gateway = fal
   }
 
   return createServer((req, res) => {
-    const path = new URL(req.url, "http://agent").pathname;
+    // Not new URL(): it throws on a path such as "//", which would end the
+    // process for everyone.
+    const path = req.url.split("?")[0];
     if (req.method === "POST" && path === "/v1/chat") {
       chat(req, res).catch((err) => {
         if (!res.headersSent) return problem(res, err instanceof TurnError ? 400 : 500, err.code ?? "internal", err instanceof TurnError ? err.message : "Something went wrong.");
@@ -102,9 +105,9 @@ export function createApp({ client, secret, config, system, tools, gateway = fal
   });
 }
 
-// gatewayHeaders attribute the call in the AI gateway. Each message is its own
-// trace: trace limits never reset, so one trace for a whole conversation would
-// lock a long chat for good.
+// gatewayHeaders attribute the call in the AI gateway. Each request is its own
+// trace, a retried message too: trace limits never reset, so a trace used
+// again would lock the chat for good.
 export function gatewayHeaders(config, visitor, trace) {
   const name = String(config.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "agent";
   return { "X-Gregale-AI-User": visitor, "X-Gregale-AI-Trace": trace, "X-Gregale-AI-Tags": `agent=${name},surface=web` };

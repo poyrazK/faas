@@ -17,8 +17,6 @@ import (
 const (
 	aiAgentAllowanceHost = "api.anthropic.com"
 	aiAgentAllowancePath = "/v1/messages"
-	// AIAgentAllowanceOrigin is the only origin the allowance covers.
-	AIAgentAllowanceOrigin = "https://" + aiAgentAllowanceHost
 )
 
 // oldestAIIntegrationSQL picks the integration the allowance covers. An
@@ -52,7 +50,10 @@ func capAIAgentAllowance(i *Integration, limits api.Limits) {
 	if daily := limits.OutboundAIAgentRequestsPerDayMax; i.DailyRequestLimit == nil || *i.DailyRequestLimit > daily {
 		i.DailyRequestLimit = &daily
 	}
-	// Paid extras an account may have left on when it moved to this plan.
+	// Paid extras an account may have left on when it moved to this plan. A
+	// moderation check that blocks on error is not dropped here: it is a
+	// safety setting, so calls stay blocked until the developer turns it off,
+	// which the allowance lets them do.
 	i.AIRequestLogContent, i.AILogExport, i.AIOnlineEvalPercent = false, false, 0
 }
 

@@ -408,11 +408,14 @@ days, the request log, traces and batches 7 days, captured content and replays
 account: one Claude integration on your own Anthropic key, called by your app
 at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. Cost
 and token limits, usage, traces and budget alerts work as on paid plans.
-Other providers, routes, prompts, content capture, access tokens and
+Content guardrails that run inside the gateway work too. Other providers,
+routes, prompts, content capture, moderation checks, access tokens and
 evaluations need a paid plan. See
 [Put an agent on your website](deploy-ai-agent.md#put-an-agent-on-your-website).
 If you move down to Free with several AI integrations, only the oldest one
-keeps working.
+keeps working. If it has a moderation check that blocks on error, its calls
+stay blocked until you turn the check off with
+`gregale ai content-policy <integration-id> --moderation off`.
 
 The whole AI gateway is included on **Hobby**, **Pro** and **Scale**. Your plan's
 outbound request policy (rate, burst and concurrency per integration) applies

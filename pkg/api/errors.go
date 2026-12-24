@@ -7577,7 +7577,7 @@ func ErrPlanFeatureGated(feature string, p Plan) *Problem {
 	if feature == "ai_agent_allowance" {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
 			"Plan includes the AI gateway for one agent only",
-			fmt.Sprintf("the %s plan's agent allowance covers one Anthropic integration at https://api.anthropic.com, without message capture, online evaluation or log export; upgrade to Hobby or higher for the whole AI gateway.", p)).
+			fmt.Sprintf("the %s plan's agent allowance covers one Anthropic integration at https://api.anthropic.com, without message capture, moderation, online evaluation or log export; upgrade to Hobby or higher for the whole AI gateway.", p)).
 			WithDocs(docsBase + "/plans")
 	}
 	if feature == "ai_semantic_cache" {

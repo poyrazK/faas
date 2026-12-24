@@ -67,6 +67,23 @@ func TestAIAgentAllowanceOnFree(t *testing.T) {
 	other := policy
 	other.AIProvider = api.OutboundAIProviderOpenAI
 	gated(http.MethodPut, path+"/ai", other)
+	// An ordinary integration cannot become the second AI one.
+	ordinary := claudeIntegration("ordinary")
+	ordinary.AIProvider = ""
+	created = e.Do(t, http.MethodPost, "/v1/outbound/integrations", ordinary, nil)
+	var second api.OutboundIntegrationOffer
+	if created.Code != http.StatusCreated || json.Unmarshal(created.Body.Bytes(), &second) != nil {
+		t.Fatalf("create ordinary = %d %s", created.Code, created.Body.String())
+	}
+	apidserver.AssertProblem(t, e.Do(t, http.MethodPut, "/v1/outbound/integrations/"+second.ID+"/ai", policy, nil),
+		http.StatusTooManyRequests, "outbound_integration_limit")
+	// A moderation check is a model call of its own: it can be turned off here
+	// after moving down from a paid plan, but not on.
+	if got := e.Do(t, http.MethodPut, path+"/ai-content-policy", api.OutboundAIContentPolicy{Email: "redact"}.Normalized(), nil); got.Code != http.StatusNoContent {
+		t.Fatalf("content policy without moderation = %d %s", got.Code, got.Body.String())
+	}
+	gated(http.MethodPut, path+"/ai-content-policy", api.OutboundAIContentPolicy{Moderation: api.OutboundAIModeration{
+		Action: "block", Kind: api.OutboundAIModerationKindOpenAI, IntegrationID: offer.ID, Categories: []string{"hate"}, OnError: "block"}}.Normalized())
 	for _, read := range []string{"/ai-usage", "/ai-usage/users", "/ai-usage/tags", "/ai-traces", "/ai-alerts"} {
 		if got := e.Do(t, http.MethodGet, path+read, nil, nil); got.Code == http.StatusPaymentRequired || got.Code == http.StatusForbidden {
 			t.Errorf("GET %s = %d %s", read, got.Code, got.Body.String())

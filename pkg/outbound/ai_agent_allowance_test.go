@@ -67,7 +67,7 @@ func TestAIAgentAllowance(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			integration := phase9Integration(t, "claude", AIAgentAllowanceOrigin, api.OutboundAIProviderAnthropic, account, app)
+			integration := phase9Integration(t, "claude", api.OutboundAIAgentAllowanceOrigin, api.OutboundAIProviderAnthropic, account, app)
 			integration.AccountPlan, integration.AIAgentAllowance = api.PlanFree, true
 			if tc.edit != nil {
 				tc.edit(&integration)
@@ -104,7 +104,7 @@ func TestAIAgentAllowance(t *testing.T) {
 // known.
 func TestAIAgentAllowanceRefusesRuns(t *testing.T) {
 	account := uuid.NewString()
-	integration := phase9Integration(t, "claude", AIAgentAllowanceOrigin, api.OutboundAIProviderAnthropic, account)
+	integration := phase9Integration(t, "claude", api.OutboundAIAgentAllowanceOrigin, api.OutboundAIProviderAnthropic, account)
 	integration.AccountPlan, integration.AIAgentAllowance = api.PlanFree, true
 	transport := &allowanceTransport{}
 	handler, _ := phase9Handler(t, &http.Client{Transport: transport}, integration)

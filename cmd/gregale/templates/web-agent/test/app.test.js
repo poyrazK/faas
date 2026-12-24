@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createApp, frameAncestors, gatewayHeaders } from "../app.js";
 import { loadAgent } from "../config.js";
@@ -177,4 +182,34 @@ test("the shipped agent loads, and a weak secret is refused", () => {
   assert.match(system, /<document name="example\.md">/);
   assert.throws(() => createApp({ secret: "short", config, system, tools: [] }), /AGENT_SECRET/);
   assert.equal(openState(secret, null), null);
+});
+
+test("a failed message is retried in a new trace", async (t) => {
+  const failure = Object.assign(new Error("trace limit"), { status: 429 });
+  const client = fakeClient(text("1"), failure, text("2"));
+  const { chat } = await serve(t, client, { gateway: true });
+  const { state } = (await chat({ message: "a" })).last.data;
+  assert.equal((await chat({ message: "b", state })).last.data.code, "limit_reached");
+  assert.equal((await chat({ message: "b", state })).last.name, "done");
+  const traces = client.calls.map((c) => c.options.headers["X-Gregale-AI-Trace"]);
+  assert.equal(new Set(traces).size, 3);
+});
+
+test("a path that is not a URL gets a 404 and the app stays up", async (t) => {
+  const { base } = await serve(t, fakeClient());
+  for (const path of ["//", "///x", "/%", "//[", "/\\"]) {
+    // fetch would clean the path up first.
+    const req = request(base, { path }).end();
+    const [res] = await once(req, "response");
+    res.resume();
+    assert.equal(res.statusCode, 404, path);
+  }
+  assert.equal((await fetch(`${base}/healthz?x=1`)).status, 200);
+});
+
+test("an agent without a knowledge folder loads", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "web-agent-"));
+  t.after(() => rmSync(root, { recursive: true }));
+  for (const name of ["agent.json", "agent.md"]) cpSync(new URL(`../${name}`, import.meta.url), join(root, name));
+  assert.doesNotMatch(loadAgent(pathToFileURL(`${root}/`)).system, /<knowledge>/);
 });

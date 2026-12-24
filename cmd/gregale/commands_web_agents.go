@@ -5,6 +5,7 @@ package main
 // URL, a script tag and spending caps.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -12,13 +13,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/term"
 
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
@@ -163,13 +167,52 @@ func webAgentSiteOrigin(site string) (string, error) {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" || strings.ContainsAny(u.Host, "*;, '\"") {
 		return "", fmt.Errorf("--site %q is not a site such as https://www.example.com", site)
 	}
-	host := u.Host
-	if u.Scheme == "https" {
-		host = strings.TrimSuffix(host, ":443")
+	host, ok := browserHost(u.Hostname())
+	port := u.Port()
+	if n, err := strconv.ParseUint(port, 10, 16); port != "" && err != nil {
+		ok = false
 	} else {
-		host = strings.TrimSuffix(host, ":80")
+		port = strconv.FormatUint(n, 10)
 	}
-	return u.Scheme + "://" + host, nil
+	if !ok {
+		return "", fmt.Errorf("--site %q is not a site such as https://www.example.com", site)
+	}
+	if u.Port() == "" || u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80" {
+		return u.Scheme + "://" + host, nil
+	}
+	return u.Scheme + "://" + host + ":" + port, nil
+}
+
+// browserHost spells a host as a browser does in an origin: names outside
+// ASCII in punycode, addresses in their short form. The agent compares its
+// allowed_origins with that spelling at startup.
+func browserHost(host string) (string, bool) {
+	if strings.Contains(host, ":") {
+		addr, err := netip.ParseAddr(host)
+		return "[" + addr.String() + "]", err == nil && addr.Zone() == "" && !addr.Is4In6()
+	}
+	if strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) || strings.Contains(host, "xn--") {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil {
+			return "", false
+		}
+		host = ascii
+	}
+	if strings.Trim(host, "abcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
+		return "", false
+	}
+	// A browser reads a name that ends in a number as an IPv4 address.
+	labels := strings.Split(strings.TrimSuffix(host, "."), ".")
+	if last := labels[len(labels)-1]; last == "" || last[0] >= '0' && last[0] <= '9' && webAgentNumber(last) {
+		addr, err := netip.ParseAddr(host)
+		return host, err == nil && addr.Is4()
+	}
+	return host, true
+}
+
+func webAgentNumber(label string) bool {
+	_, err := strconv.ParseUint(label, 0, 64)
+	return err == nil || strings.Trim(label, "0123456789") == ""
 }
 
 // preflight refuses what cannot work before anything changes: a directory
@@ -183,6 +226,11 @@ func (p *webAgentPlan) preflight(ctx context.Context, client *api.Client) (bool,
 	if _, err := client.GetOutboundAIPriceCatalog(ctx, webAgentProvider, ""); err != nil {
 		return false, err
 	}
+	if p.linked != "" && p.linked != p.name {
+		if err := p.checkLinkedName(ctx, client); err != nil {
+			return false, err
+		}
+	}
 	if p.linked == "" {
 		if _, err := client.GetApp(ctx, p.name); err == nil {
 			return false, fmt.Errorf("you already have an app named %s and %s does not deploy it; pick another name", p.name, p.dir)
@@ -193,11 +241,26 @@ func (p *webAgentPlan) preflight(ctx context.Context, client *api.Client) (bool,
 	return p.integrationKeyStored(ctx, client)
 }
 
+// checkLinkedName accepts a directory linked to another name only when that is
+// the name this one becomes while another account holds it.
+func (p *webAgentPlan) checkLinkedName(ctx context.Context, client *api.Client) error {
+	acct, err := client.Whoami(ctx)
+	if err != nil {
+		return fmt.Errorf("look up the account: %w", err)
+	}
+	if p.linked == api.AnonymousAppSlug(acct.ID, p.name) ||
+		slices.Contains(api.SuffixedAppSlugs(appSlugOwner(acct), p.name, appSlugAlternativeCount), p.linked) {
+		return nil
+	}
+	return fmt.Errorf("%s holds the agent %s; pass another --path, or name %s to change that agent", p.dir, p.linked, p.linked)
+}
+
 func (p *webAgentPlan) integrationKeyStored(ctx context.Context, client *api.Client) (bool, error) {
 	offers, err := client.ListOutboundIntegrationOffers(ctx)
 	if err != nil {
 		return false, fmt.Errorf("list integrations: %w", err)
 	}
+	var others []api.OutboundIntegrationOffer
 	for _, offer := range offers.Items {
 		if p.integrationID != "" && offer.ID == p.integrationID {
 			if offer.AIProvider != webAgentProvider {
@@ -211,11 +274,32 @@ func (p *webAgentPlan) integrationKeyStored(ctx context.Context, client *api.Cli
 		if p.integrationID == "" && p.linked != "" && offer.Name == webAgentIntegrationName(p.linked) && offer.AIProvider == webAgentProvider {
 			return offer.CredentialConfigured, nil
 		}
+		if offer.AIProvider != "" && offer.Enabled && offer.OwnerKind == "customer" {
+			others = append(others, offer)
+		}
 	}
 	if p.integrationID != "" {
 		return false, fmt.Errorf("integration %s was not found on this account", p.integrationID)
 	}
-	return false, nil
+	return false, checkRoomForIntegration(ctx, client, others)
+}
+
+// checkRoomForIntegration refuses an agent that needs a new integration on a
+// plan with no room for one more.
+func checkRoomForIntegration(ctx context.Context, client *api.Client, others []api.OutboundIntegrationOffer) error {
+	if len(others) == 0 {
+		return nil
+	}
+	acct, err := client.Whoami(ctx)
+	if err != nil {
+		return fmt.Errorf("look up the account's plan: %w", err)
+	}
+	limits, ok := api.OutboundAIAgentAllowanceForPlan(acct.Plan)
+	if !ok || len(others) < limits.OutboundAIAgentIntegrationsMax {
+		return nil
+	}
+	return fmt.Errorf("the %s plan includes %d AI integration and you have %s; use it with --integration %s, or delete it first: gregale ai integration delete %s",
+		acct.Plan, limits.OutboundAIAgentIntegrationsMax, others[0].Name, others[0].ID, others[0].ID)
 }
 
 // webAgentIntegrationName names the integration only this agent uses. Caps
@@ -236,10 +320,6 @@ func (p *webAgentPlan) checkDir() error {
 	case err != nil:
 		return err
 	case contextPath == projectContextPath(p.dir):
-		// The name may have gained a suffix when another account holds it.
-		if linked.App != p.name && !strings.HasPrefix(linked.App, p.name+"-") {
-			return fmt.Errorf("%s holds the agent %s; pass another --path", p.dir, linked.App)
-		}
 		p.linked = linked.App
 	}
 	current, err := os.ReadFile(filepath.Join(p.dir, "agent.md"))
@@ -478,17 +558,31 @@ func ensureWebAgentSecret(ctx context.Context, client *api.Client, slug string) 
 	return client.SetSecretWithScope(ctx, slug, webAgentSecret, hex.EncodeToString(secret), "")
 }
 
-// deployWebAgent runs the ordinary deploy. Under --json its own receipt is
-// dropped so the command prints one document.
+// deployWebAgent runs the ordinary deploy.
 var deployWebAgent = func(dir, slug string) int {
-	if jsonOutput {
-		out := osStdout
-		osStdout = io.Discard
-		defer func() { osStdout = out }()
+	return printOneDocument(func() int {
+		// A paid plan's default rollout starts a redeploy at 1% of traffic, so a
+		// rerun would report a site or prompt that visitors do not get yet.
+		return cmdDeployTarball([]string{"--path", dir, "--name", slug, "--no-require-authn", "--rollout", "immediate"})
+	})
+}
+
+// printOneDocument holds back what run prints under --json, so the command
+// prints only its own result. When run fails, its receipt is the result: it
+// is the only place a failed build is explained.
+func printOneDocument(run func() int) int {
+	if !jsonOutput {
+		return run()
 	}
-	// A paid plan's default rollout starts a redeploy at 1% of traffic, so a
-	// rerun would report a site or prompt that visitors do not get yet.
-	return cmdDeployTarball([]string{"--path", dir, "--name", slug, "--no-require-authn", "--rollout", "immediate"})
+	out := osStdout
+	var receipt bytes.Buffer
+	osStdout = &receipt
+	defer func() { osStdout = out }()
+	code := run()
+	if code != 0 {
+		_, _ = out.Write(receipt.Bytes())
+	}
+	return code
 }
 
 // webAgentDollars drops the digits below a cent when they are zero.

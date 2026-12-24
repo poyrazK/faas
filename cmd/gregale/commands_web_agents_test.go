@@ -258,14 +258,16 @@ func TestCmdWebAgentCreateRefusesBeforeChangingAnything(t *testing.T) {
 		key  string
 		args []string
 	}{
-		"no name":               {key: "k"},
-		"bad name":              {key: "k", args: []string{"My Agent"}},
-		"bad site":              {key: "k", args: []string{"support", "--site", "https://*.example.com"}},
-		"zero cost":             {key: "k", args: []string{"support", "--daily-cost", "0"}},
-		"no key":                {args: []string{"support"}},
-		"no gateway":            {api: &fakeWebAgentAPI{plan: "none"}, key: "k", args: []string{"support"}},
-		"another app":           {api: &fakeWebAgentAPI{apps: map[string]bool{"support": true}}, key: "k", args: []string{"support"}},
-		"missing integration":   {args: []string{"support", "--integration", "int-0"}},
+		"no name":             {key: "k"},
+		"bad name":            {key: "k", args: []string{"My Agent"}},
+		"bad site":            {key: "k", args: []string{"support", "--site", "https://*.example.com"}},
+		"zero cost":           {key: "k", args: []string{"support", "--daily-cost", "0"}},
+		"no key":              {args: []string{"support"}},
+		"no gateway":          {api: &fakeWebAgentAPI{plan: "none"}, key: "k", args: []string{"support"}},
+		"another app":         {api: &fakeWebAgentAPI{apps: map[string]bool{"support": true}}, key: "k", args: []string{"support"}},
+		"missing integration": {args: []string{"support", "--integration", "int-0"}},
+		"no room on Free": {api: &fakeWebAgentAPI{plan: "free", offers: []api.OutboundIntegrationOffer{
+			{ID: "int-9", Name: "agent-old", AIProvider: "anthropic", OwnerKind: "customer", Enabled: true, CredentialConfigured: true}}}, key: "k", args: []string{"support"}},
 		"wrong provider":        {api: &fakeWebAgentAPI{offers: openAI}, args: []string{"support", "--integration", "int-9"}},
 		"cap on an integration": {args: []string{"support", "--integration", "int-9", "--daily-cost", "1"}},
 	} {
@@ -318,11 +320,78 @@ func TestCmdWebAgentCreateKeepsOtherDirectories(t *testing.T) {
 func TestWebAgentSiteOrigin(t *testing.T) {
 	for in, want := range map[string]string{
 		"example.com": "https://example.com", "https://Example.com:443/a?b": "https://example.com", "http://localhost:3000": "http://localhost:3000",
+		"https://münchen.de": "https://xn--mnchen-3ya.de", "https://xn--mnchen-3ya.de": "https://xn--mnchen-3ya.de",
+		"https://a.com:": "https://a.com", "https://a.com:08080": "https://a.com:8080", "http://a.com:443": "http://a.com:443",
+		"http://[0:0:0::1]:3000": "http://[::1]:3000", "http://127.0.0.1:80": "http://127.0.0.1", "https://my_app.example.com": "https://my_app.example.com",
+		"https://a.com:0x50": "", "https://a.com:99999": "", "https://127.1": "", "https://1.2.3.4.5": "", "https://xn--a": "", "https://a%41.com": "", "https://a b.com": "",
 		"": "", "ftp://example.com": "", "https://u@example.com": "", "https://a.com;script-src": "", "javascript:alert(1)": "",
 	} {
 		got, err := main.WebAgentSiteOrigin(in)
 		if got != want || (err == nil) != (want != "") {
 			t.Errorf("WebAgentSiteOrigin(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+// Free has room for one AI integration: --integration shares the one there is,
+// and a plan with more room gets one of the agent's own.
+func TestCmdWebAgentCreateWithAnotherIntegration(t *testing.T) {
+	for name, tc := range map[string]struct {
+		plan string
+		args []string
+		want int
+	}{
+		"shared on Free": {plan: "free", args: []string{"--integration", "int-9"}, want: 1},
+		"own on Hobby":   {plan: "hobby", want: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeWebAgentAPI{plan: tc.plan, offers: []api.OutboundIntegrationOffer{
+				{ID: "int-9", Name: "anthropic", AIProvider: "anthropic", OwnerKind: "customer", Enabled: true, CredentialConfigured: true}}}
+			f.serve(t)
+			t.Setenv("ANTHROPIC_API_KEY", map[bool]string{true: "k"}[tc.args == nil])
+			stubWebAgentDeploy(t, 0)
+			_ = captureAddDatadogStdout(t)
+			if code := main.CmdWebAgents(append([]string{"create", "support"}, tc.args...)); code != 0 || len(f.offers) != tc.want {
+				t.Fatalf("agent create = %d with %d integrations, want 0 with %d", code, len(f.offers), tc.want)
+			}
+		})
+	}
+}
+
+// support-eu is an agent of its own, not support under another name.
+func TestCmdWebAgentCreateLeavesASimilarNameAlone(t *testing.T) {
+	f := &fakeWebAgentAPI{}
+	f.serve(t)
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	stubWebAgentDeploy(t, 0)
+	_ = captureAddDatadogStdout(t)
+	if code := main.CmdWebAgents([]string{"create", "support-eu"}); code != 0 {
+		t.Fatalf("agent create = %d", code)
+	}
+	before, _ := os.ReadFile("support-eu/agent.json")
+	f.calls = nil
+	args := []string{"create", "support", "--path", "support-eu", "--site", "https://other.example", "--daily-cost", "50"}
+	if code := main.CmdWebAgents(args); code == 0 || len(f.calls) != 0 {
+		t.Fatalf("support took over support-eu: %d %v", code, f.calls)
+	}
+	if after, _ := os.ReadFile("support-eu/agent.json"); string(after) != string(before) {
+		t.Fatalf("agent.json changed to %s", after)
+	}
+}
+
+// Under --json a failed build is explained only in the deploy's receipt.
+func TestWebAgentDeployReceipt(t *testing.T) {
+	old := *main.JsonOutput
+	*main.JsonOutput = true
+	t.Cleanup(func() { *main.JsonOutput = old })
+	for code, want := range map[int]string{0: "", 1: "receipt"} {
+		out := captureAddDatadogStdout(t)
+		got := main.PrintOneDocument(func() int {
+			_, _ = io.WriteString(*main.OsStdout, "receipt")
+			return code
+		})
+		if got != code || out.String() != want {
+			t.Errorf("deploy exit %d printed %q and returned %d; want %q", code, out.String(), got, want)
 		}
 	}
 }

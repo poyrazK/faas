@@ -87,7 +87,7 @@ func (s *server) aiIntegrationDenied(w http.ResponseWriter, acct state.Account, 
 	if !s.aiAgentAllowance(acct) {
 		return s.aiGatewayDenied(w, acct)
 	}
-	if req.AIProvider == api.OutboundAIProviderAnthropic && strings.TrimSuffix(req.Origin, "/") == outbound.AIAgentAllowanceOrigin {
+	if req.AIProvider == api.OutboundAIProviderAnthropic && strings.TrimSuffix(req.Origin, "/") == api.OutboundAIAgentAllowanceOrigin {
 		return false
 	}
 	api.WriteProblem(w, api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan))

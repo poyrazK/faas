@@ -107,7 +107,11 @@ $("reset").addEventListener("click", () => {
   render();
 });
 
+render();
+// The visitor may already be chatting when this answers, so it only adds to
+// the page.
 fetch("/config.json").then((r) => r.json()).then((c) => {
   config = c;
   document.title = $("name").textContent = c.name;
-}).catch(() => {}).finally(render);
+  if (c.greeting) $("log").prepend(show("agent", c.greeting));
+}).catch(() => {});

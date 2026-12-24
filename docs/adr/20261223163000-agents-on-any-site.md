@@ -144,6 +144,11 @@ with the visitor's own sign-in and confirmation.
    - The API opens only what `agent create` and its limits need: the
      integration and its AI policy, prices, usage, traces and budget alerts.
    - An account that moves down to Free keeps its oldest AI integration only.
+     A moderation check set to block on error keeps blocking, because dropping
+     a safety setting silently is worse; the content policy endpoint is open
+     on Free for policies without moderation, so the developer can turn it off.
+   - Turning AI on for an ordinary integration counts as creating an AI one,
+     under the same account lock.
    - The daily count belongs to the integration, so deleting and creating it
      again starts a new one. The provider bills the developer's own key, so
      this costs Gregale only the proxying.

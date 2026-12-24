@@ -802,6 +802,7 @@ var (
 	CmdWebAgents       = cmdWebAgents
 	DeployWebAgent     = &deployWebAgent
 	WebAgentSiteOrigin = webAgentSiteOrigin
+	PrintOneDocument   = printOneDocument
 )
 var CmdAddBucket = cmdAddBucket
 var CmdAddPostgres = cmdAddPostgres

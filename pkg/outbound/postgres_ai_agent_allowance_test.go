@@ -28,7 +28,7 @@ func TestPostgresResolverAIAgentAllowance(t *testing.T) {
 	}
 	offer := func(name string) state.OutboundIntegrationOffer {
 		return state.OutboundIntegrationOffer{
-			ID: uuid.NewString(), AccountID: account.ID, Name: name, Origin: outbound.AIAgentAllowanceOrigin,
+			ID: uuid.NewString(), AccountID: account.ID, Name: name, Origin: api.OutboundAIAgentAllowanceOrigin,
 			AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1"}, Enabled: true,
 			CredentialSource: outbound.CredentialSourceCustomerSealed, OwnerKind: outbound.IntegrationOwnerCustomer,
 			AIProvider:    api.OutboundAIProviderAnthropic,
@@ -75,14 +75,38 @@ func TestPostgresResolverAIAgentAllowance(t *testing.T) {
 		t.Fatalf("another AI integration on Free = %v, want ErrOutboundIntegrationLimit", err)
 	}
 	plain := offer("plain")
-	plain.AIProvider = ""
+	plain.AIProvider, plain.RequestPolicy.MaxInFlight = "", 2
 	if _, err := store.CreateOutboundIntegration(ctx, plain); err != nil {
 		t.Fatalf("an ordinary integration on Free = %v", err)
+	}
+	elsewhere := plain
+	elsewhere.ID, elsewhere.Name, elsewhere.Origin = uuid.NewString(), "elsewhere", "https://api.example.com"
+	if _, err := store.CreateOutboundIntegration(ctx, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	claude := state.OutboundAIPolicy{Provider: api.OutboundAIProviderAnthropic}
+	if err := store.SetOutboundAIPolicy(ctx, account.ID, plain.ID, claude); !errors.Is(err, state.ErrOutboundIntegrationLimit) {
+		t.Fatalf("turning AI on for another integration = %v, want ErrOutboundIntegrationLimit", err)
+	}
+	if err := store.SetOutboundAIPolicy(ctx, account.ID, second.ID, claude); err != nil {
+		t.Fatalf("the policy of an AI integration kept from Pro = %v", err)
 	}
 	for _, id := range []string{first.ID, second.ID} {
 		if err := store.DeleteOutboundIntegration(ctx, account.ID, id); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.SetOutboundAIPolicy(ctx, account.ID, elsewhere.ID, claude); !errors.Is(err, state.ErrOutboundAIAgentOrigin) {
+		t.Fatalf("turning AI on for another origin = %v, want ErrOutboundAIAgentOrigin", err)
+	}
+	if err := store.SetOutboundAIPolicy(ctx, account.ID, uuid.NewString(), claude); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("an unknown integration = %v, want ErrNotFound", err)
+	}
+	if err := store.SetOutboundAIPolicy(ctx, account.ID, plain.ID, claude); err != nil {
+		t.Fatalf("turning AI on for the only one = %v", err)
+	}
+	if err := store.DeleteOutboundIntegration(ctx, account.ID, plain.ID); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := store.CreateOutboundIntegration(ctx, small); err != nil {
 		t.Fatalf("the first AI integration on Free = %v", err)

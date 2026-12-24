@@ -400,3 +400,40 @@ func TestMemStore_OutboundAIAgentAllowanceLimit(t *testing.T) {
 		t.Fatalf("AI integration after deleting the first = %v", err)
 	}
 }
+
+func TestMemStore_OutboundAIAgentConversion(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemStore()
+	account, err := m.CreateAccount(ctx, "conversion@example.com", api.PlanFree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(name, origin, provider string) OutboundIntegrationOffer {
+		offer := memCustomerOutboundOffer(account.ID, name)
+		offer.Origin, offer.AIProvider = origin, provider
+		created, err := m.CreateOutboundIntegration(ctx, offer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	claude := OutboundAIPolicy{Provider: api.OutboundAIProviderAnthropic}
+	plain := create("plain", api.OutboundAIAgentAllowanceOrigin, "")
+	other := create("other", "https://api.example.com", "")
+	agent := create("agent", api.OutboundAIAgentAllowanceOrigin, api.OutboundAIProviderAnthropic)
+	if err := m.SetOutboundAIPolicy(ctx, account.ID, plain.ID, claude); !errors.Is(err, ErrOutboundIntegrationLimit) {
+		t.Fatalf("a second AI integration by policy = %v, want ErrOutboundIntegrationLimit", err)
+	}
+	if err := m.SetOutboundAIPolicy(ctx, account.ID, agent.ID, claude); err != nil {
+		t.Fatalf("the agent's own policy = %v", err)
+	}
+	if err := m.DeleteOutboundIntegration(ctx, account.ID, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetOutboundAIPolicy(ctx, account.ID, other.ID, claude); !errors.Is(err, ErrOutboundAIAgentOrigin) {
+		t.Fatalf("another origin = %v, want ErrOutboundAIAgentOrigin", err)
+	}
+	if err := m.SetOutboundAIPolicy(ctx, account.ID, plain.ID, claude); err != nil {
+		t.Fatalf("the only AI integration by policy = %v", err)
+	}
+}
