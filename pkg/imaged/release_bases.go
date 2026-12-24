@@ -71,12 +71,7 @@ func (h *Handler) EnsureReleaseBases(ctx context.Context, arch string, envLookup
 		// here, behind its drain barrier; the duration is that node's share
 		// of the join-node budget.
 		started := time.Now()
-		var err error
-		if runtime == "" {
-			_, err = h.EnsureMinimalBase(ctx, arch, envLookup)
-		} else {
-			_, err = h.EnsureRuntimeBase(ctx, runtime, arch, envLookup)
-		}
+		err := h.stageBaseAtStartup(ctx, runtime, arch, envLookup)
 		if err == nil {
 			h.log.Info("imaged: published release runtime base",
 				"runtime", releaseBaseName(runtime), "duration", time.Since(started).Round(time.Second).String())
