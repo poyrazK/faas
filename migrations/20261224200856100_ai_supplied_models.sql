@@ -100,17 +100,27 @@ CREATE TABLE IF NOT EXISTS ai_model_supplier_days (
 );
 
 -- The widened CHECKs get new names: the next migration validates them and the
--- one after it drops the narrow ones. Dropped first, so that a replay works.
-ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_integrations_credential_source_v2_chk;
-ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_customer_integration_policy_v2_chk;
-ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_integrations_credential_source_v2_chk
-    CHECK (credential_source IN ('operator_env', 'customer_sealed', 'gregale')) NOT VALID;
-ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_customer_integration_policy_v2_chk CHECK (
-    owner_kind <> 'customer'
-    OR (provider_auth_mode = 'managed'
-        AND credential_source IN ('customer_sealed', 'gregale')
-        AND cardinality(allowed_methods) BETWEEN 1 AND 6
-        AND cardinality(allowed_path_prefixes) BETWEEN 1 AND 32)) NOT VALID;
+-- one after it drops the narrow ones. Added only when missing, so that a
+-- replay works.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'outbound_integrations'::regclass
+                    AND conname = 'outbound_integrations_credential_source_v2_chk') THEN
+        ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_integrations_credential_source_v2_chk
+            CHECK (credential_source IN ('operator_env', 'customer_sealed', 'gregale')) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'outbound_integrations'::regclass
+                    AND conname = 'outbound_customer_integration_policy_v2_chk') THEN
+        ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_customer_integration_policy_v2_chk CHECK (
+            owner_kind <> 'customer'
+            OR (provider_auth_mode = 'managed'
+                AND credential_source IN ('customer_sealed', 'gregale')
+                AND cardinality(allowed_methods) BETWEEN 1 AND 6
+                AND cardinality(allowed_path_prefixes) BETWEEN 1 AND 32)) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
