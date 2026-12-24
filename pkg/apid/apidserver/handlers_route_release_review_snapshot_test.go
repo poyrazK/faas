@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type routeReviewSnapshotTestStore struct {
@@ -66,8 +67,8 @@ func (s *routeReviewSnapshotTestStore) ListRouteReleaseReviewSnapshots(context.C
 }
 
 type savedRouteReviewHTTPStore struct {
-	*state.MemStore // teststorecheck:allow lookup handler uses optional snapshot and workload readers
-	*routeReviewSnapshotTestStore
+	MemStore *state.MemStore
+	routeReviewSnapshotStore
 }
 
 func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
@@ -94,7 +95,7 @@ func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	evidence := api.RouteReleaseReviewEvidence{AppID: app.ID, CandidateDeployment: deployment.ID, Scope: env.Slug, EnvironmentID: env.ID}
 	store := &routeReviewSnapshotTestStore{}
-	e.s.store = savedRouteReviewHTTPStore{MemStore: e.store, routeReviewSnapshotTestStore: store}
+	e.s.store = statetest.NewMem(savedRouteReviewHTTPStore{MemStore: e.store, routeReviewSnapshotStore: store})
 	endpoint := "/v1/apps/" + app.Slug + "/deployments/" + deployment.ID + "/route-reviews"
 	for _, tc := range []struct {
 		name, digest, extra string

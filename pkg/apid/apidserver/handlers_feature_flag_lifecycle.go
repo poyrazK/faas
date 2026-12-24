@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -81,7 +82,7 @@ func (s *server) featureFlagLifecycle(ctx context.Context, acct state.Account, s
 // nil when the plan or store has no request evidence.
 func (s *server) featureFlagEvaluatedRequests(ctx context.Context, acct state.Account, scope state.FeatureFlagScope, environmentSlug string, cfg flags.Config, now time.Time) (map[string]int64, error) {
 	limits := api.MustLimitsFor(acct.Plan)
-	evidence, ok := s.store.(state.FeatureFlagEvidenceStore)
+	evidence, ok := optional.As[state.FeatureFlagEvidenceStore](s.store)
 	if !ok || !limits.DebugTelemetryEnabled || limits.DebugTelemetryRetentionDays <= 0 {
 		return nil, nil
 	}

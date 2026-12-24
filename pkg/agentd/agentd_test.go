@@ -215,7 +215,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261223130000: private app calls and session groups.
-		"20261223225137100_sandbox_private_access.sql",
+		"20261224100603100_sandbox_private_access.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *server) retryPreviewConfiguration(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -32,7 +33,7 @@ func (s *server) retryPreviewConfiguration(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	reader, readable := s.store.(state.PRPreviewEnvironmentReader)
-	queue, writable := s.store.(state.PRPreviewConfigurationRetryStore)
+	queue, writable := optional.As[state.PRPreviewConfigurationRetryStore](s.store)
 	provider, providerReady := s.githubd.(githubdgrpc.CIPullRequestService)
 	if !readable || !writable || !providerReady {
 		api.WriteProblem(w, api.ErrCapacity("preview configuration retry is unavailable"))

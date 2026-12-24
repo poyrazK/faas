@@ -1,4 +1,4 @@
--- filename: 20261223225137100_sandbox_private_access.sql
+-- filename: 20261224100603100_sandbox_private_access.sql
 -- migration-compat: expand
 -- ADR-20261223130000: the internal apps a sandbox session may call, and the
 -- group of sessions it belongs to. Both are fixed when the session is created.
