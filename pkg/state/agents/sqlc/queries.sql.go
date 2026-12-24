@@ -7198,6 +7198,63 @@ func (q *Queries) CreateSandboxEgressProxy(ctx context.Context, db DBTX, arg Cre
 	return i, err
 }
 
+const decideAgentRunMemory = `-- name: DecideAgentRunMemory :one
+UPDATE agent_run_memories m SET body=$1::text, state=$2::text, decided_by=$3::text, replaces=$4::text::uuid,
+  confirmed_at=CASE WHEN $2::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
+  expires_at=CASE WHEN $2::text='active' THEN clock_timestamp()+make_interval(days=>$5::integer) ELSE m.expires_at END
+ WHERE m.id=$6::text::uuid
+RETURNING m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+`
+
+type DecideAgentRunMemoryParams struct {
+	Body      string
+	State     string
+	DecidedBy string
+	Replaces  pgtype.Text
+	KeepDays  int32
+	ID        string
+}
+
+type DecideAgentRunMemoryRow struct {
+	ID          string
+	TenantID    string
+	Body        string
+	State       string
+	SourceRunID string
+	Replaces    string
+	DecidedBy   string
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
+// A person's word keeps a fact as long as a run confirming it does.
+func (q *Queries) DecideAgentRunMemory(ctx context.Context, db DBTX, arg DecideAgentRunMemoryParams) (DecideAgentRunMemoryRow, error) {
+	row := db.QueryRow(ctx, decideAgentRunMemory,
+		arg.Body,
+		arg.State,
+		arg.DecidedBy,
+		arg.Replaces,
+		arg.KeepDays,
+		arg.ID,
+	)
+	var i DecideAgentRunMemoryRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Body,
+		&i.State,
+		&i.SourceRunID,
+		&i.Replaces,
+		&i.DecidedBy,
+		&i.CreatedAt,
+		&i.ConfirmedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const delaySandboxJobPullRequestCheck = `-- name: DelaySandboxJobPullRequestCheck :execrows
 UPDATE sandbox_job_pull_request_checks
 SET attempts=attempts+1, claim=NULL, next_at=now()+make_interval(secs=>$1::int)
@@ -7366,6 +7423,49 @@ func (q *Queries) DeleteAgentMissionSubscription(ctx context.Context, db DBTX, a
 		arg.ThreadID,
 	)
 	return err
+}
+
+const deleteAgentRunMemories = `-- name: DeleteAgentRunMemories :execrows
+DELETE FROM agent_run_memories WHERE account_id=$1::text::uuid AND agent_id=$2::text::uuid
+ AND (NOT $3::boolean OR tenant_id IS NOT DISTINCT FROM $4::text::uuid)
+`
+
+type DeleteAgentRunMemoriesParams struct {
+	AccountID string
+	AgentID   string
+	ByTenant  bool
+	TenantID  pgtype.Text
+}
+
+func (q *Queries) DeleteAgentRunMemories(ctx context.Context, db DBTX, arg DeleteAgentRunMemoriesParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentRunMemories,
+		arg.AccountID,
+		arg.AgentID,
+		arg.ByTenant,
+		arg.TenantID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAgentRunMemory = `-- name: DeleteAgentRunMemory :execrows
+DELETE FROM agent_run_memories WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND agent_id=$3::text::uuid
+`
+
+type DeleteAgentRunMemoryParams struct {
+	ID        string
+	AccountID string
+	AgentID   string
+}
+
+func (q *Queries) DeleteAgentRunMemory(ctx context.Context, db DBTX, arg DeleteAgentRunMemoryParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentRunMemory, arg.ID, arg.AccountID, arg.AgentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteAgentRunWorkspace = `-- name: DeleteAgentRunWorkspace :exec
@@ -10368,7 +10468,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
-  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, v.keep_workspace, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, v.keep_workspace, (v.memory IS NOT NULL)::boolean AS has_memory, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key
@@ -10410,6 +10510,7 @@ type GetAgentRunClaimRow struct {
 	CapabilityPolicy       []byte
 	RecordContent          bool
 	KeepWorkspace          bool
+	HasMemory              bool
 	CancelRequested        bool
 	ImageKey               string
 }
@@ -10450,6 +10551,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.CapabilityPolicy,
 		&i.RecordContent,
 		&i.KeepWorkspace,
+		&i.HasMemory,
 		&i.CancelRequested,
 		&i.ImageKey,
 	)
@@ -10704,7 +10806,7 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -10731,6 +10833,7 @@ type GetAgentVersionRow struct {
 	CapabilityPolicy      []byte
 	RecordContent         bool
 	KeepWorkspace         bool
+	Memory                []byte
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -10753,6 +10856,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.CapabilityPolicy,
 		&i.RecordContent,
 		&i.KeepWorkspace,
+		&i.Memory,
 	)
 	return i, err
 }
@@ -14129,6 +14233,22 @@ func (q *Queries) InsertAgentRunIssue(ctx context.Context, db DBTX, arg InsertAg
 	return err
 }
 
+const insertAgentRunMemoryJob = `-- name: InsertAgentRunMemoryJob :exec
+
+INSERT INTO agent_run_memory_jobs (run_id, account_id)
+SELECT r.id, r.account_id FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.id=$1::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
+   AND v.memory IS NOT NULL AND v.record_content
+ON CONFLICT (run_id) DO NOTHING
+`
+
+// Memory of agent runs (ADR-20261224201500).
+// Dev and test runs work with made-up input, so they teach the agent nothing.
+func (q *Queries) InsertAgentRunMemoryJob(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, insertAgentRunMemoryJob, runID)
+	return err
+}
+
 const insertAgentRunOutputs = `-- name: InsertAgentRunOutputs :exec
 INSERT INTO agent_run_outputs (run_id, account_id, result, files, log_tail, log_truncated)
  VALUES ($1::text::uuid, $2::text::uuid, $3::jsonb, $4::jsonb,
@@ -14186,15 +14306,15 @@ func (q *Queries) InsertAgentTaskCharge(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,spec_digest,triggers,tests)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
-  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,
-  $18::text,$19::jsonb,$20::jsonb)
+  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::jsonb,
+  $19::text,$20::jsonb,$21::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory
 `
 
 type InsertAgentVersionParams struct {
@@ -14215,6 +14335,7 @@ type InsertAgentVersionParams struct {
 	CapabilityPolicy      []byte
 	RecordContent         bool
 	KeepWorkspace         bool
+	Memory                []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
@@ -14237,6 +14358,7 @@ type InsertAgentVersionRow struct {
 	CapabilityPolicy      []byte
 	RecordContent         bool
 	KeepWorkspace         bool
+	Memory                []byte
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -14258,6 +14380,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.CapabilityPolicy,
 		arg.RecordContent,
 		arg.KeepWorkspace,
+		arg.Memory,
 		arg.SpecDigest,
 		arg.Triggers,
 		arg.Tests,
@@ -14280,6 +14403,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.CapabilityPolicy,
 		&i.RecordContent,
 		&i.KeepWorkspace,
+		&i.Memory,
 	)
 	return i, err
 }
@@ -16533,6 +16657,80 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 			&i.Data,
 			&i.CreatedAt,
 			&i.HasContent,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentRunMemories = `-- name: ListAgentRunMemories :many
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.account_id=$1::text::uuid AND m.agent_id=$2::text::uuid AND m.expires_at > now()
+  AND ($3::text='' OR m.state=$3::text)
+  AND (NOT $4::boolean OR m.tenant_id IS NOT DISTINCT FROM $5::text::uuid)
+  AND ($6::text IS NULL OR (m.created_at,m.id) <
+    (SELECT c.created_at,c.id FROM agent_run_memories c WHERE c.id=$6::text::uuid AND c.account_id=m.account_id))
+ ORDER BY m.created_at DESC, m.id DESC LIMIT $7::integer
+`
+
+type ListAgentRunMemoriesParams struct {
+	AccountID string
+	AgentID   string
+	State     string
+	ByTenant  bool
+	TenantID  pgtype.Text
+	After     pgtype.Text
+	MaxRows   int32
+}
+
+type ListAgentRunMemoriesRow struct {
+	ID          string
+	TenantID    string
+	Body        string
+	State       string
+	SourceRunID string
+	Replaces    string
+	DecidedBy   string
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentRunMemories(ctx context.Context, db DBTX, arg ListAgentRunMemoriesParams) ([]ListAgentRunMemoriesRow, error) {
+	rows, err := db.Query(ctx, listAgentRunMemories,
+		arg.AccountID,
+		arg.AgentID,
+		arg.State,
+		arg.ByTenant,
+		arg.TenantID,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunMemoriesRow{}
+	for rows.Next() {
+		var i ListAgentRunMemoriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Body,
+			&i.State,
+			&i.SourceRunID,
+			&i.Replaces,
+			&i.DecidedBy,
+			&i.CreatedAt,
+			&i.ConfirmedAt,
+			&i.ExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -20015,6 +20213,51 @@ func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID)
 	return i, err
 }
 
+const lockAgentRunMemory = `-- name: LockAgentRunMemory :one
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.id=$1::text::uuid AND m.account_id=$2::text::uuid AND m.agent_id=$3::text::uuid
+  AND m.expires_at > now() FOR UPDATE
+`
+
+type LockAgentRunMemoryParams struct {
+	ID        string
+	AccountID string
+	AgentID   string
+}
+
+type LockAgentRunMemoryRow struct {
+	ID          string
+	TenantID    string
+	Body        string
+	State       string
+	SourceRunID string
+	Replaces    string
+	DecidedBy   string
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
+func (q *Queries) LockAgentRunMemory(ctx context.Context, db DBTX, arg LockAgentRunMemoryParams) (LockAgentRunMemoryRow, error) {
+	row := db.QueryRow(ctx, lockAgentRunMemory, arg.ID, arg.AccountID, arg.AgentID)
+	var i LockAgentRunMemoryRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Body,
+		&i.State,
+		&i.SourceRunID,
+		&i.Replaces,
+		&i.DecidedBy,
+		&i.CreatedAt,
+		&i.ConfirmedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const lockDeliveringAgentRun = `-- name: LockDeliveringAgentRun :one
 SELECT account_id::text AS account_id,(cancel_requested_at IS NOT NULL)::boolean AS cancel_requested FROM agent_runs
  WHERE id=$1::text::uuid AND state='delivering' FOR UPDATE
@@ -22621,6 +22864,39 @@ func (q *Queries) ReadSandboxPipelineContext(ctx context.Context, db DBTX, arg R
 	var i ReadSandboxPipelineContextRow
 	err := row.Scan(&i.DefinitionSnapshot, &i.Plan)
 	return i, err
+}
+
+const recentAgentRunMemories = `-- name: RecentAgentRunMemories :many
+SELECT m.body FROM agent_runs r JOIN agent_run_memories m ON m.agent_id=r.agent_id AND m.account_id=r.account_id
+  AND m.tenant_id IS NOT DISTINCT FROM r.tenant_id
+ WHERE r.id=$1::text::uuid AND m.state='active' AND m.expires_at > now()
+ ORDER BY m.confirmed_at DESC, m.id LIMIT $2::integer
+`
+
+type RecentAgentRunMemoriesParams struct {
+	RunID   string
+	MaxRows int32
+}
+
+// The facts a starting run is told. Only active ones of the run's own tenant.
+func (q *Queries) RecentAgentRunMemories(ctx context.Context, db DBTX, arg RecentAgentRunMemoriesParams) ([]string, error) {
+	rows, err := db.Query(ctx, recentAgentRunMemories, arg.RunID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		items = append(items, body)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const recheckSandboxJobPullRequestRuns = `-- name: RecheckSandboxJobPullRequestRuns :exec

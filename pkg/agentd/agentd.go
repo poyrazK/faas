@@ -77,6 +77,9 @@ type Config struct {
 	// (ADR-20261027090010 amendment 2). It stays off until every node's
 	// schedd, vmmd and guest know the request field.
 	PartialOutputs bool
+	// Memory tells runs of versions with memory what earlier runs learned
+	// (ADR-20261224201500).
+	Memory bool
 	// CreditPoll is how often a credited run's approval waits are read;
 	// zero: AgentRunApprovalCreditPollSec.
 	CreditPoll time.Duration
@@ -382,6 +385,9 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		// again after a cancel: end it before it costs anything.
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateCancelled, OutcomeCode: "cancelled"})
 		return
+	}
+	if !a.cfg.Memory {
+		claim.Memory, claim.Memories = false, nil
 	}
 	machine, req, err := prepare(claim)
 	if err != nil {

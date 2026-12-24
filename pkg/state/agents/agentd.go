@@ -76,6 +76,10 @@ type Claim struct {
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
 	Continue      *Continuation
+	// Memory says the version remembers (ADR-20261224201500), and Memories
+	// are its most recent facts for the run's tenant.
+	Memory   bool
+	Memories []string
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
 }
@@ -116,6 +120,11 @@ func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Dura
 				}
 				if claim.Continue, err = s.continuation(ctx, tx, runID); err != nil {
 					return err
+				}
+				if claim.Memory {
+					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
+						return err
+					}
 				}
 				claim.Context, err = s.runContext(ctx, tx, runID)
 				return err
@@ -380,6 +389,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)
 	}
+	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's memory: %w", err)
+	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
 		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode}
@@ -497,7 +509,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Memory: row.HasMemory, CancelRequested: row.CancelRequested}
 	if row.GithubRepository.Valid {
 		c.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
 			InstallationID: row.GithubInstallationID.Int64}

@@ -127,3 +127,9 @@ func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WE
 func agentConnectionsEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
 }
+
+// agentMemoryEnabled reads finished agent runs for facts to remember and
+// lists gregale_search_memory (ADR-20261224201500).
+func agentMemoryEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_MEMORY")) == "1"
+}
