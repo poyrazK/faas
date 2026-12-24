@@ -352,7 +352,7 @@ func reclaimColdVMMemory(l Lease, keepPercent int, stop func() bool) (VMMemoryRe
 		if remaining <= 0 {
 			break
 		}
-		n := min(int64(reclaimChunkBytes), target-requested)
+		n := min(reclaimChunkBytes, target-requested)
 		err := writeMemoryReclaim(context.Background(), filepath.Join(scope, "memory.reclaim"), n, min(remaining, lruGenWriteTimeout))
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
 			// Nothing more the kernel can take, or out of time mid-write.
