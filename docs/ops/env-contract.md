@@ -1333,6 +1333,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_TEST_BUILDER_BASE_REF` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_TEST_DEPLOY_BASE_REF` | imaged, shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_TEST_EXECUTION_TEMPLATE_BARRIER_ROOT` | vmmd, shared | `dev-only` |  |  | `` | test-only root-owned template fault barrier; forbidden on production daemons |
+| `FAAS_TEST_JAIL_BASE` | shared | `dev-only` |  |  | `` | test-harness only; the metal tests' jail directory, on a host whose /srv/fc/jail they must not use; pkg/vmmdsandbox.RunTests makes it writable inside faas-vmmd.service's sandbox; must never be set on a production host |
 | `FAAS_TEST_KERNEL` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_TEST_RUN_FIXTURE_ROOT` | vmmd, shared | `dev-only` |  |  | `` | root-owned qualification fixture boundary; forbidden on production daemons |
 | `FAAS_TEST_UPSTREAM_BASE_REGISTRY` | imaged, shared | `dev-only` |  |  | `` | metal acceptance serves the upstream base catalog from its own registry (ADR-20261205152258); refused on a named node |
