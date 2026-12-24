@@ -4308,6 +4308,9 @@ type WakeRequest struct {
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
 	sandboxManifest string
+	// agentRunManifest likewise marks an agent run that boots an image of its
+	// own (Lease.AgentRunManifest).
+	agentRunManifest string
 	// sandboxDockerBoot is Lease.SandboxDockerBoot.
 	sandboxDockerBoot string
 	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
@@ -5453,6 +5456,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
+	lease.AgentRunManifest = req.agentRunManifest
 	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
@@ -6902,7 +6906,7 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 		// imaged's placeholder for a scan that failed, not findings (#5709:
 		// customers read "9999 fix-available CRITICAL vulnerabilities").
 		return "scan_failed", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
-			"Base image scan unavailable",
+			api.ScanCriticalTitleScanUnavailable,
 			fmt.Sprintf("Gregale could not finish the vulnerability scan of its base image %q, so Gregale will not start instances on it until the scan completes; this is a platform problem, not your code", baseKey))
 	}
 	if now := time.Now(); n > 0 && scan.FixableCriticalSince != nil && !scan.FixableCriticalSince.After(now) && now.Before(scan.FixableCriticalSince.Add(api.BaseScanCriticalBootGrace)) {

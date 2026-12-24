@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -234,4 +235,110 @@ func TestRecipeSuggestionsProjectAppVisibility(t *testing.T) {
 			}
 		})
 	}
+}
+
+// adr: 20261020105000 — amendment 4: the block offer reads a rule's detections
+// from every app it applies to and reviews each app on its own, so one app's
+// undecided detections hold the offer back whatever the other apps saw. An
+// internal app's rule is offered only for a host pattern that tripped.
+func TestWAFPromotionsReadEveryCoveredApp(t *testing.T) {
+	const (
+		ruleID   = "11111111-1111-4111-8111-111111111111"
+		otherID  = "22222222-2222-4222-8222-222222222222"
+		owner    = "0b8f6a52-3f4e-4f39-9a51-5d1c0f6f8a11"
+		siblingA = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+		siblingB = "8d0f7780-8536-41ef-a55c-f18fd2a01bf8"
+		internal = api.AppVisibilityInternal
+	)
+	now := time.Now().UTC()
+	// flagged is one CRS 942100 detection per path, all from one client.
+	flagged := func(rule, app, ip string, paths ...string) []state.EdgeRuleEvent {
+		var out []state.EdgeRuleEvent
+		for i, path := range paths {
+			out = append(out, state.EdgeRuleEvent{RuleID: rule, AppID: app, OccurredAt: now.Add(-time.Duration(i+1) * time.Minute),
+				Outcome: state.EdgeRuleEventDetected, ClientIP: ip, Path: path, WAFRuleIDs: []int{942100}})
+		}
+		return out
+	}
+	scan := []string{"/search", "/a", "/b", "/c", "/d", "/e"}
+	for _, tc := range []struct {
+		name       string
+		visibility api.AppVisibility
+		host       string
+		events     []state.EdgeRuleEvent
+		want       int
+	}{
+		{name: "no detections", host: "*", want: 1},
+		{name: "sibling detection left for review", host: "*", events: flagged(ruleID, siblingA, "198.51.100.7", "/search")},
+		{name: "preview detection of an app-wide rule", host: api.EdgeRuleAppHosts, events: flagged(ruleID, siblingA, "198.51.100.7", "/search")},
+		{name: "sibling detection of another rule", host: "*", events: flagged(otherID, siblingA, "198.51.100.7", "/search"), want: 1},
+		{name: "sibling scanned", host: "*", events: flagged(ruleID, siblingA, "203.0.113.9", scan...), want: 1},
+		{name: "one client on two paths in each of three apps is no scanner", host: "*", events: slices.Concat(
+			flagged(ruleID, owner, "198.51.100.7", "/a", "/b"), flagged(ruleID, siblingA, "198.51.100.7", "/c", "/d"), flagged(ruleID, siblingB, "198.51.100.7", "/e", "/f"))},
+		{name: "a scan of one app does not hide another's detection on the path", host: "*", events: slices.Concat(
+			flagged(ruleID, siblingA, "198.51.100.7", "/search"), flagged(ruleID, siblingB, "203.0.113.9", scan...), flagged(ruleID, siblingB, "203.0.113.10", scan...))},
+		{name: "internal owner, never tripped", visibility: internal, host: "*"},
+		{name: "internal owner, sibling scanned", visibility: internal, host: "*", events: flagged(ruleID, siblingA, "203.0.113.9", scan...), want: 1},
+		{name: "internal owner, sibling detection left for review", visibility: internal, host: "*", events: flagged(ruleID, siblingA, "198.51.100.7", "/search")},
+		{name: "internal owner, app-wide rule", visibility: internal, host: api.EdgeRuleAppHosts, events: flagged(ruleID, siblingA, "203.0.113.9", scan...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := promotionRule(ruleID, tc.host, api.EdgeWAFModeObserve, now)
+			out := promotionOffers(t, state.App{ID: owner, AccountID: rule.AccountID, Slug: "cart", Visibility: tc.visibility}, []state.EdgeRule{rule}, tc.events)
+			if len(out) != tc.want {
+				t.Fatalf("offers = %+v, want %d", out, tc.want)
+			}
+		})
+	}
+}
+
+// adr: 20261020105000 — amendment 4: only rules that could be offered are
+// read, so a busy rule already in block mode does not fill the bound and hide
+// a clean rule's offer.
+func TestWAFPromotionsIgnoreIneligibleRulesEvents(t *testing.T) {
+	now := time.Now().UTC()
+	clean := promotionRule("11111111-1111-4111-8111-111111111111", api.EdgeRuleAppHosts, api.EdgeWAFModeObserve, now)
+	blocking := promotionRule("22222222-2222-4222-8222-222222222222", "*", api.EdgeWAFModeBlock, now)
+	events := make([]state.EdgeRuleEvent, api.EdgeWAFReviewMaxEvents+1)
+	for i := range events {
+		events[i] = state.EdgeRuleEvent{RuleID: blocking.ID, AppID: "7c9e6679-7425-40de-944b-e07fc1f90ae7", OccurredAt: now.Add(-time.Hour), Outcome: state.EdgeRuleEventBlocked}
+	}
+	out := promotionOffers(t, state.App{ID: clean.AppID, AccountID: clean.AccountID, Slug: "cart"}, []state.EdgeRule{clean, blocking}, events)
+	if len(out) != 1 || out[0].RuleID != clean.ID {
+		t.Fatalf("offers = %+v, want the clean rule's", out)
+	}
+}
+
+// promotionRule is a WAF rule old and unchanged enough to be offered block.
+func promotionRule(id, host, mode string, now time.Time) state.EdgeRule {
+	return state.EdgeRule{ID: id, AppID: "0b8f6a52-3f4e-4f39-9a51-5d1c0f6f8a11", AccountID: "5a0c2b8e-1d7f-4c3a-8e6b-2f9d4a7c1e33", Kind: state.EdgeRuleKindWAF, Enabled: true,
+		MatchHost: host, MatchPath: "/**", Action: state.EdgeRuleAction{WAF: &state.EdgeRuleWAFAction{Mode: mode}},
+		CreatedAt: now.AddDate(0, 0, -30), UpdatedAt: now.AddDate(0, 0, -30)}
+}
+
+// promotionOffers is app's block offers with WAF blocking released.
+func promotionOffers(t *testing.T, app state.App, rules []state.EdgeRule, events []state.EdgeRuleEvent) []api.EdgeWAFPromotion {
+	t.Helper()
+	mem := state.NewMemStore()
+	if err := mem.RecordEdgeRuleEvents(t.Context(), events); err != nil {
+		t.Fatal(err)
+	}
+	fake := &promotionStore{telemetryStore: telemetryStore{MemStore: mem}, rules: rules}
+	svc := &Service{Host: releaseHost{suggestionHost: suggestionHost{store: statetest.NewMem(fake), app: app},
+		released: map[string]bool{featureWAFBlocking.flag: true}}}
+	out, err := svc.RecipeSuggestions(t.Context(), state.Account{ID: app.AccountID, Plan: api.PlanPro}, app, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.WAFPromotions
+}
+
+// promotionStore is telemetryStore with the app's edge rules fixed.
+type promotionStore struct {
+	telemetryStore
+	rules []state.EdgeRule
+}
+
+func (s *promotionStore) ListEdgeRulesForApp(context.Context, string) ([]state.EdgeRule, error) {
+	return s.rules, nil
 }

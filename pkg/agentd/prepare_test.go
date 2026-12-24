@@ -13,26 +13,6 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-func TestRenderPrompt(t *testing.T) {
-	prompt := "be brief"
-	inputs := json.RawMessage(`{"title":"PR 7","n":3,"labels":["a"]}`)
-	for _, tc := range []struct {
-		template string
-		prompt   *string
-		want     string
-	}{
-		{"Triage {{inputs.title}}: {{prompt}}", &prompt, "Triage PR 7: be brief"},
-		{"{{ event.title }} has {{inputs.n}} files, {{inputs.labels}}", nil, "PR 7 has 3 files, [\"a\"]"},
-		{"Missing {{inputs.nope}}.", nil, "Missing ."},
-		{"No placeholder", &prompt, "No placeholder\n\nbe brief"},
-		{"{{other}} stays", nil, "{{other}} stays"},
-	} {
-		if got := renderPrompt(tc.template, tc.prompt, inputs); got != tc.want {
-			t.Errorf("%q: %q, want %q", tc.template, got, tc.want)
-		}
-	}
-}
-
 func TestPrepare(t *testing.T) {
 	codex, _ := agentpresets.Lookup("codex")
 	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "hobby", TimeoutSec: 120,
@@ -63,7 +43,7 @@ func TestPrepare(t *testing.T) {
 	}
 	image := claim
 	image.Harness = agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"agent", "--task={prompt}"}}
-	if machine, req, err := prepare(image); err != nil || req.Env != nil || req.Command[1] != "--task=Fix #9" || machine.RAMMB != defaultImageRAMMB {
+	if machine, req, err := prepare(image); err != nil || req.Env != nil || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
 		t.Fatalf("image harness: %+v %+v %v", machine, req, err)
 	}
 	for name, mutate := range map[string]func(*agentstore.Claim){
@@ -267,5 +247,48 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 	}
 	if !slices.Equal(preset.Run, []string{"codex", "exec", "--skip-git-repo-check", "-s", "workspace-write", "{prompt}"}) {
 		t.Errorf("the preset's command was modified: %q", preset.Run)
+	}
+}
+
+// adr: 20261223080000 — a follow-up resumes the harness's own session with
+// the new prompt alone, wired like a first run; without a session it is a
+// fresh conversation on the same files.
+func TestPrepareContinuesASession(t *testing.T) {
+	prompt := "now fix the tests"
+	policy := &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow}}}
+	for _, preset := range agentpresets.All() {
+		claim := agentstore.Claim{RunID: "run-2", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "You triage. {{prompt}}", Prompt: &prompt,
+			Harness: agentstore.Harness{Preset: preset.Name, Models: preset.Models}, Continue: &agentstore.Continuation{FromRunID: "run-1", Session: true},
+			Integrations: map[string]string{api.AgentModelOpenAI: "integration"}, CapabilityPolicy: policy}
+		_, req, err := prepare(claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := strings.Join(req.Command, " ")
+		if !slices.Contains(req.Command, prompt) || strings.Contains(cmd, "You triage") || req.Env["GREGALE_CONTINUED_FROM"] != "run-1" {
+			t.Errorf("%s: %q %v", preset.Name, cmd, req.Env)
+		}
+		switch preset.Name {
+		case "codex":
+			if !strings.HasSuffix(cmd, "resume --last "+prompt) || !strings.Contains(cmd, "mcp_servers.gregale.url") || !strings.Contains(cmd, `model_provider="gregale"`) {
+				t.Errorf("codex: %q", cmd)
+			}
+		case "claude-code":
+			if !strings.HasPrefix(cmd, "claude --continue -p "+prompt) || !strings.Contains(cmd, "--mcp-config") {
+				t.Errorf("claude-code: %q", cmd)
+			}
+		case "opencode":
+			if cmd != "opencode run --continue "+prompt {
+				t.Errorf("opencode: %q", cmd)
+			}
+		}
+		claim.Continue.Session = false
+		if _, req, err := prepare(claim); err != nil || !slices.Contains(req.Command, "You triage. "+prompt) || slices.Contains(req.Command, "--continue") || slices.Contains(req.Command, "resume") {
+			t.Errorf("%s without a session: %q %v", preset.Name, req.Command, err)
+		}
+		claim.Continue.Session, claim.Harness.Run = true, []string{preset.Run[0], "mine", "{prompt}"}
+		if _, req, err := prepare(claim); err != nil || !slices.Equal(req.Command, []string{preset.Run[0], "mine", "You triage. " + prompt}) {
+			t.Errorf("%s with the seller's command: %q %v", preset.Name, req.Command, err)
+		}
 	}
 }

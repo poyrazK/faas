@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sched"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -121,12 +122,10 @@ func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmiss
 	if err := run.Validate(); err != nil {
 		return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "run fails the guest-boundary checks")
 	}
-	if key := start.GetInputKey(); key != "" || run.Checkout != nil {
-		if !agentrunproto.ValidInputKey(key, start.GetAccountId()) || run.Checkout == nil {
-			return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "a checkout and its input drive key go together")
-		}
-		admission.InputKey = key
+	if !run.ValidInputKey(start.GetInputKey(), start.GetAccountId()) {
+		return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "a checkout or workspace and its input drive key go together")
 	}
+	admission.InputKey = start.GetInputKey()
 	if src, deps, pkg := start.GetContextSrcKey(), start.GetContextDepsKey(), start.GetContextPkgKey(); src != "" || deps != "" || pkg != "" || run.Context != nil {
 		if run.Context == nil || !agentrunproto.ValidContextImageKey(src, start.GetAccountId(), agentrunproto.ContextImageSource) ||
 			run.Context.Deps != (deps != "") || run.Context.Packages != (pkg != "") ||
@@ -135,6 +134,12 @@ func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmiss
 			return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "a context and its image keys go together")
 		}
 		admission.ContextSrcKey, admission.ContextDepsKey, admission.ContextPkgKey = src, deps, pkg
+	}
+	if key := start.GetImageKey(); key != "" {
+		if !storagekey.IsSandboxTemplateLayer(key) {
+			return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "image_key is not a built image")
+		}
+		admission.ImageKey = key
 	}
 	if relay := start.GetRelay(); relay != nil {
 		admission.Relay = &sched.AgentRunRelay{RunID: start.GetRunId(), LeaseToken: relay.GetLeaseToken(), TenantID: relay.GetTenantId(),

@@ -529,7 +529,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	}
 	manifestApp := app
 	manifestApp.RootDir = sourceRoot
-	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.agentStepsAllowed(acct))
+	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.manifestAgents(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
@@ -621,7 +621,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
-			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
+			PrepareBuild:              s.prepareSourceBuild(acct, app, stagedManifest),
 			BuildNotBefore:            buildNotBefore,
 			OperationDefinitions:      sourceOperationSpecs(manifest),
 			OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, sourceOperationSpecs(manifest)),
@@ -644,6 +644,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			ActorVia:                  routeKindForRequest(r),
 			ActorFromIP:               middleware.ClientIP(r),
 			Workflows:                 append(json.RawMessage(nil), rollout.Workflows...),
+			AgentVersions:             rollout.AgentVersions,
 			Sidecars:                  append(json.RawMessage(nil), rollout.Sidecars...),
 			Reason:                    ann.Reason,
 			Tag:                       ann.Tag,

@@ -70,11 +70,17 @@ type checkoutRef struct {
 func (c *Checkouts) Prepare(ctx context.Context, claim agentstore.Claim) (string, agentrunproto.Checkout, error) {
 	co := claim.Checkout
 	plan := api.Plan(claim.Plan)
-	if co == nil || !plan.Valid() {
+	if co == nil && claim.Source == nil || !plan.Valid() {
 		return "", agentrunproto.Checkout{}, errors.New("agentd: checkout: the run names none")
 	}
 	idx := plan.PlanIndex()
 	limits := agentrunproto.Checkout{MaxExtractedBytes: api.AgentCheckoutExtractedMaxBytes[idx], MaxEntries: api.AgentCheckoutEntriesMax}
+	if src := claim.Source; src != nil {
+		// apid stored a dev run's working files as an input image already
+		// (ADR-20261223120000 §7).
+		limits.SHA256, limits.Bytes = src.SHA256, src.Bytes
+		return inputImageKey(claim.AccountID, src.SHA256), limits, nil
+	}
 	refKey := checkoutRefKey(claim.AccountID, co)
 	if ref, ok, err := c.readRef(ctx, refKey); err != nil {
 		return "", agentrunproto.Checkout{}, err
@@ -150,11 +156,8 @@ func (c *Checkouts) fetch(ctx context.Context, accountID string, co *agentstore.
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return checkoutRef{}, fmt.Errorf("agentd: checkout: rewind archive: %w", err)
 	}
-	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(agentrunproto.WriteInputImage(pw, tmp, n, sum)) }()
-	if err := c.Storage.Put(ctx, inputImageKey(accountID, ref.SHA256), pr); err != nil {
-		_ = pr.CloseWithError(err)
-		return checkoutRef{}, fmt.Errorf("agentd: checkout: store input image: %w", err)
+	if err := putInputImage(ctx, c.Storage, inputImageKey(accountID, ref.SHA256), tmp, n, sum); err != nil {
+		return checkoutRef{}, fmt.Errorf("agentd: checkout: %w", err)
 	}
 	return ref, nil
 }
