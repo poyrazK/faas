@@ -14,6 +14,16 @@ LOG = open(sys.argv[2], "a", encoding="utf-8")
 COMMAND = sys.argv[3] if len(sys.argv) > 3 else ""
 
 
+def conversation(raw):
+    """The request's items: Responses input, or Messages content blocks."""
+    body = json.loads(raw or "{}")
+    for item in body.get("input") or body.get("messages") or []:
+        if isinstance(item, dict):
+            yield item
+            if isinstance(item.get("content"), list):
+                yield from (c for c in item["content"] if isinstance(c, dict))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -45,7 +55,11 @@ class Handler(BaseHTTPRequestHandler):
         LOG.flush()
         text = "MODELREPLY done"
         # Side requests, such as a title for the conversation, offer no shell.
-        ask = COMMAND and "tool_result" not in raw and "tool_call_output" not in raw
+        done = [item for item in conversation(raw) if item.get("type") in ("tool_result", "custom_tool_call_output")]
+        for item in done if COMMAND else []:
+            LOG.write("TOOL " + json.dumps(item)[:1000] + "\n")
+            LOG.flush()
+        ask = COMMAND and not done
         if "responses" in self.path:
             item = {"type": "message", "role": "assistant", "id": "m1", "status": "completed",
                     "content": [{"type": "output_text", "text": text, "annotations": []}]}

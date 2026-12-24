@@ -32,7 +32,7 @@ func TestMetalAgentRunRepository(t *testing.T) {
 	const work = `grep -q "hello repo" README.md && echo edited >> README.md && cp README.md /work/output/readme.md && echo '{"ok":true}' > /work/output/result.json`
 	const script = `python3 /input/model.py 8099 /tmp/requests "$WORK" &
 i=0; until node -e 'fetch("` + origin + `").then(()=>process.exit(0),()=>process.exit(1))'; do i=$((i+1)); [ $i -lt 50 ] || exit 90; sleep 0.2; done
-exec "$@" </dev/null`
+"$@" </dev/null; rc=$?; cat /tmp/requests; exit $rc`
 	for _, preset := range agentpresets.All() {
 		t.Run(preset.Name, func(t *testing.T) {
 			env := map[string]string{"OPENAI_API_KEY": "stub", "ANTHROPIC_API_KEY": "stub", "OPENAI_BASE_URL": origin + "/v1",
