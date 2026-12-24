@@ -1,16 +1,25 @@
 // The chat page. Everything the agent writes is set as text, never as HTML.
 const $ = (id) => document.getElementById(id);
 const key = "web-agent";
+const toolTimeout = 120_000;
+const maxResultChars = 20_000;
 let config = { name: "Chat", greeting: "" };
+// chat.turn is an answer that waits for tools in the page around this frame.
 let chat = load();
+let busy = false;
+let page = null; // the site's page, once its script tag has connected
+
+function empty() {
+  return { state: null, user: null, messages: [], turn: null };
+}
 
 // Storage can be blocked inside another site's page; the chat still works
 // until the page is closed.
 function load() {
   try {
-    return JSON.parse(sessionStorage.getItem(key)) ?? { state: null, messages: [] };
+    return JSON.parse(sessionStorage.getItem(key)) ?? empty();
   } catch {
-    return { state: null, messages: [] };
+    return empty();
   }
 }
 
@@ -33,6 +42,8 @@ function render() {
   $("log").replaceChildren();
   if (config.greeting) show("agent", config.greeting);
   for (const m of chat.messages) show(m.role, m.text);
+  if (chat.turn) show("user", chat.turn.message);
+  if (chat.turn?.reply) show("agent", chat.turn.reply);
 }
 
 // events yields each Server-Sent Event of a response.
@@ -51,41 +62,204 @@ async function* events(body) {
   }
 }
 
-async function send(message) {
-  show("user", message);
-  $("status").textContent = "Thinking…";
-  $("send").disabled = $("reset").disabled = true;
-  let bubble = null;
-  let reply = "";
-  let problem = { message: "The connection was lost. Please try again." };
+// connectPage starts the channel to the site's page. The browser lets only the
+// sites in agent.json show this frame, so the parent is one of them.
+function connectPage(port) {
+  const waiting = new Map();
+  let calls = 0;
+  let first = true;
+  const connected = { tools: [], hasUser: false, ask(call, timeout) {
+    return new Promise((resolve, reject) => {
+      const id = ++calls;
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        reject(new Error("The page did not finish this in time. It may still be working on it."));
+      }, timeout);
+      waiting.set(id, (data) => {
+        clearTimeout(timer);
+        waiting.delete(id);
+        if (data.error != null) reject(new Error(data.error));
+        else resolve(data.result);
+      });
+      port.postMessage({ ...call, id });
+    });
+  } };
+  port.onmessage = async ({ data }) => {
+    if (data.id) return waiting.get(data.id)?.(data);
+    Object.assign(connected, { tools: data.tools, hasUser: data.hasUser });
+    page = connected;
+    if (busy) return;
+    if (!first) return void userToken().catch(() => {});
+    first = false;
+    // The visitor came from a page where the agent was using a tool.
+    if (chat.turn) work(null);
+    else userToken().catch(() => {});
+  };
+}
+
+// userToken asks the page who is signed in. Another user never sees this chat.
+async function userToken() {
+  const token = page?.hasUser ? await page.ask({ type: "user" }, 15_000) : null;
+  const user = token ? subject(token) : null;
+  if (chat.user && chat.user !== user) {
+    chat = empty();
+    render();
+  }
+  chat.user = user;
+  save();
+  return token;
+}
+
+function subject(token) {
   try {
-    const res = await fetch("/v1/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, state: chat.state }) });
-    if (!res.ok) problem = await res.json();
-    else for await (const { name, data } of events(res.body)) {
+    const body = atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(body, (c) => c.charCodeAt(0)))).sub;
+  } catch {
+    return "unknown";
+  }
+}
+
+// approve asks the visitor. It shows the values the page will get, not the
+// agent's description of them.
+function approve(tool, input) {
+  return new Promise((resolve) => {
+    const card = document.createElement("div");
+    card.className = "msg ask";
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", `Allow: ${tool.title}`);
+    const title = document.createElement("strong");
+    title.textContent = tool.title;
+    card.append(title);
+    for (const [name, value] of Object.entries(input ?? {})) {
+      const line = document.createElement("div");
+      line.textContent = `${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`;
+      card.append(line);
+    }
+    const buttons = document.createElement("div");
+    for (const [text, answer] of [["Allow", true], ["Don't allow", false]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.addEventListener("click", () => {
+        buttons.remove();
+        const said = document.createElement("div");
+        said.textContent = answer ? "Allowed" : "Not allowed";
+        card.append(said);
+        resolve(answer);
+      });
+      buttons.append(button);
+    }
+    card.append(buttons);
+    $("log").append(card);
+    card.scrollIntoView({ block: "end" });
+    $("status").textContent = "Waiting for your answer…";
+  });
+}
+
+// pageTool finds a tool. A page that has just loaded may still be adding them.
+async function pageTool(name) {
+  for (let i = 0; ; i++) {
+    const tool = page?.tools.find((t) => t.name === name);
+    if (tool || i >= 30) return tool;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function runCall(turn, { id, name, input }) {
+  // Saved before it runs: the tool may leave this page, and then it must not
+  // run again on the next one.
+  if (turn.started.includes(id)) return { content: "The page changed while this ran, so it has probably finished. Do not run it again unless the visitor asks." };
+  const tool = await pageTool(name);
+  if (!tool) return { content: "This page does not have that tool.", is_error: true };
+  if (!tool.readOnly && !(await approve(tool, input))) return { content: "The visitor did not allow this.", is_error: true };
+  $("status").textContent = "Working on it…";
+  turn.started.push(id);
+  save();
+  try {
+    return { content: (await page.ask({ type: "tool", name, input }, toolTimeout)).slice(0, maxResultChars) };
+  } catch (err) {
+    return { content: err.message, is_error: true };
+  }
+}
+
+// stream sends one request and shows the answer as it comes. It returns null
+// when the agent is done or waits for the page, or else the problem.
+async function stream(body, turn) {
+  try {
+    const token = await userToken();
+    if (chat.turn !== turn && turn.calls) return { message: "You are signed in differently now. Please ask again." };
+    const about = body.results ? {} : { tools: page?.tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })) };
+    const res = await fetch("/v1/chat", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...body, ...about, state: chat.state, user_token: token ?? undefined }) });
+    if (!res.ok) return await res.json();
+    for await (const { name, data } of events(res.body)) {
       if (name === "text") {
         $("status").textContent = "";
-        reply += data.text;
-        bubble ??= show("agent", "");
-        bubble.textContent = reply;
-        bubble.scrollIntoView({ block: "end" });
+        turn.reply += data.text;
+        if (!turn.bubble?.isConnected) turn.bubble = show("agent", "");
+        turn.bubble.textContent = turn.reply.slice(turn.shown).trimStart();
+        turn.bubble.scrollIntoView({ block: "end" });
       } else if (name === "tool") {
         $("status").textContent = "Looking that up…";
       } else if (name === "error") {
-        problem = data;
-      } else if (name === "done") {
-        problem = null;
+        return data;
+      } else if (name === "page_tools") {
         chat.state = data.state;
-        chat.messages.push({ role: "user", text: message }, { role: "agent", text: reply });
+        Object.assign(turn, { calls: data.calls, results: [], started: [] });
+        chat.turn = turn;
         save();
+        return null;
+      } else if (name === "done") {
+        chat.state = data.state;
+        keep(turn);
+        return null;
       }
     }
   } catch {}
+  return { message: "The connection was lost. Please try again." };
+}
+
+// keep moves an answer into the conversation. An unfinished one stays there
+// too: chat.state remembers what the page was asked to do.
+function keep(turn) {
+  chat.messages.push({ role: "user", text: turn.message });
+  if (turn.reply) chat.messages.push({ role: "agent", text: turn.reply });
+  chat.turn = null;
+  save();
+}
+
+// work answers a message, or goes on with chat.turn when message is null.
+async function work(message) {
+  busy = true;
+  $("send").disabled = $("reset").disabled = true;
+  $("status").textContent = "Thinking…";
+  let turn = chat.turn;
+  let problem = null;
+  // Clears the chat first if someone else has signed in since.
+  await userToken().catch(() => {});
+  if (message !== null) {
+    show("user", message);
+    turn = { message, reply: "", shown: 0, calls: null };
+    problem = await stream({ message }, turn);
+  }
+  while (!problem && turn && chat.turn === turn) {
+    for (const call of turn.calls.slice(turn.results.length)) {
+      turn.results.push({ id: call.id, ...(await runCall(turn, call)) });
+      save();
+    }
+    $("status").textContent = "Thinking…";
+    // Text after the tools goes below their cards.
+    Object.assign(turn, { bubble: null, shown: turn.reply.length });
+    problem = await stream({ results: turn.results }, turn);
+    if (problem && chat.turn === turn) keep(turn);
+  }
   if (problem) {
     show("error", problem.message);
-    if (!$("input").value) $("input").value = message;
+    if (!turn.calls && !$("input").value) $("input").value = message;
   }
   $("status").textContent = "";
   $("send").disabled = $("reset").disabled = false;
+  busy = false;
 }
 
 $("form").addEventListener("submit", (e) => {
@@ -93,7 +267,7 @@ $("form").addEventListener("submit", (e) => {
   const message = $("input").value.trim();
   if (!message || $("send").disabled) return;
   $("input").value = "";
-  send(message);
+  work(message);
 });
 $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -102,11 +276,16 @@ $("input").addEventListener("keydown", (e) => {
   }
 });
 $("reset").addEventListener("click", () => {
-  chat = { state: null, messages: [] };
+  chat = { ...empty(), user: chat.user };
   save();
   render();
 });
 
+if (window.parent !== window) {
+  window.addEventListener("message", (e) => {
+    if (e.source === window.parent && e.data?.type === "gregale-agent" && e.ports[0]) connectPage(e.ports[0]);
+  });
+}
 render();
 // The visitor may already be chatting when this answers, so it only adds to
 // the page.
