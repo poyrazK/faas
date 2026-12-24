@@ -40,7 +40,7 @@ func (m *management) listSandboxServices(ctx context.Context, a sandboxArgs) (an
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.ListSandboxServices(ctx, a.SandboxID, token)
+	out, err := m.edgeClient().ListSandboxServices(ctx, a.SandboxID, token)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -95,6 +95,6 @@ func (m *management) startSandboxService(ctx context.Context, a startSandboxServ
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.StartSandboxService(ctx, a.SandboxID, token, a.Name, req)
+	out, err := m.edgeClient().StartSandboxService(ctx, a.SandboxID, token, a.Name, req)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }

@@ -687,7 +687,7 @@ func (m *management) sandboxData(ctx context.Context, id, method, op string, que
 	if err != nil {
 		return nil, err
 	}
-	raw, err := m.client.SandboxData(ctx, id, token, method, op, query, body)
+	raw, err := m.edgeClient().SandboxData(ctx, id, token, method, op, query, body)
 	return raw, m.sandboxDataError(id, err)
 }
 
@@ -1073,7 +1073,7 @@ func (m *management) getSandboxCommandStats(ctx context.Context, a sandboxComman
 	if err != nil {
 		return nil, err
 	}
-	stats, err := m.client.GetSandboxCommandStatsWithOptions(ctx, a.SandboxID, token, a.Handle, api.SandboxCommandStatsOptions{Live: a.Live})
+	stats, err := m.edgeClient().GetSandboxCommandStatsWithOptions(ctx, a.SandboxID, token, a.Handle, api.SandboxCommandStatsOptions{Live: a.Live})
 	return stats, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -1297,14 +1297,14 @@ func (m *management) readSandboxFile(ctx context.Context, a readSandboxFileArgs)
 	out := map[string]any{"sandbox_id": a.SandboxID, "path": a.Path}
 	if a.Offset == nil && !a.Tail {
 		// Preserve prefix reads on sessions predating file_range.
-		data, truncated, err = m.client.ReadSandboxFile(ctx, a.SandboxID, token, a.Path, maxBytes)
+		data, truncated, err = m.edgeClient().ReadSandboxFile(ctx, a.SandboxID, token, a.Path, maxBytes)
 	} else {
 		opts := api.SandboxFileRangeOptions{Tail: a.Tail, MaxBytes: maxBytes}
 		if a.Offset != nil {
 			opts.Offset = *a.Offset
 		}
 		var page api.SandboxFileRange
-		page, err = m.client.ReadSandboxFileRange(ctx, a.SandboxID, token, a.Path, opts)
+		page, err = m.edgeClient().ReadSandboxFileRange(ctx, a.SandboxID, token, a.Path, opts)
 		data, offset, truncated = page.Data, page.Offset, page.NextOffset < page.Size
 		out["size"] = page.Size
 	}
@@ -1356,7 +1356,7 @@ func (m *management) editSandboxFile(ctx context.Context, a editSandboxFileArgs)
 	if err != nil {
 		return nil, err
 	}
-	result, err := m.client.EditSandboxFile(ctx, a.SandboxID, token, a.SandboxFileEditRequest)
+	result, err := m.edgeClient().EditSandboxFile(ctx, a.SandboxID, token, a.SandboxFileEditRequest)
 	return result, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -1384,7 +1384,7 @@ func (m *management) writeSandboxFile(ctx context.Context, a writeSandboxFileArg
 	if err != nil {
 		return nil, err
 	}
-	raw, err := m.client.WriteSandboxFile(ctx, a.SandboxID, token, a.Path, data, a.Parents)
+	raw, err := m.edgeClient().WriteSandboxFile(ctx, a.SandboxID, token, a.Path, data, a.Parents)
 	if err = m.sandboxDataError(a.SandboxID, err); err != nil {
 		return nil, err
 	}
@@ -1404,7 +1404,7 @@ func (m *management) searchSandboxFiles(ctx context.Context, a searchSandboxFile
 	if err != nil {
 		return nil, err
 	}
-	result, err := m.client.SearchSandboxFiles(ctx, a.SandboxID, token, a.SandboxFileSearchRequest)
+	result, err := m.edgeClient().SearchSandboxFiles(ctx, a.SandboxID, token, a.SandboxFileSearchRequest)
 	return result, m.sandboxDataError(a.SandboxID, err)
 }
 

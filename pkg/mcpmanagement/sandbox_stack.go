@@ -29,7 +29,7 @@ func (m *management) startSandboxStack(ctx context.Context, a startSandboxStackA
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.StartSandboxStack(ctx, a.SandboxID, token, req)
+	out, err := m.edgeClient().StartSandboxStack(ctx, a.SandboxID, token, req)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -46,7 +46,7 @@ func (m *management) waitSandboxStack(ctx context.Context, a waitSandboxStackArg
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.WaitSandboxStack(ctx, a.SandboxID, token, a.WaitMillis)
+	out, err := m.edgeClient().WaitSandboxStack(ctx, a.SandboxID, token, a.WaitMillis)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -63,7 +63,7 @@ func (m *management) retrySandboxStack(ctx context.Context, a retrySandboxStackA
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.RetrySandboxStack(ctx, a.SandboxID, token, a.SandboxStackRetryRequest)
+	out, err := m.edgeClient().RetrySandboxStack(ctx, a.SandboxID, token, a.SandboxStackRetryRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
