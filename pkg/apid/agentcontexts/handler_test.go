@@ -115,8 +115,8 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261224182053100_agent_context_git_sync.sql",
-		"20261224182053200_agent_context_agent_bindings.sql"} {
+	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261224200337100_agent_context_git_sync.sql",
+		"20261224200337200_agent_context_agent_bindings.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

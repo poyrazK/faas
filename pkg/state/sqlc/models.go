@@ -15822,6 +15822,8 @@ type OutboundAiCustomerLimitEvent struct {
 	Event            string
 	Percent          pgtype.Int4
 	CreatedAt        pgtype.Timestamptz
+	LastRefusedAt    pgtype.Timestamptz
+	LimitValue       pgtype.Int8
 }
 
 // AI gateway usage per integration, UTC day and platform tenant (ADR-20261212122309); written by outboundd.
@@ -16992,6 +16994,18 @@ type PlatformTenantReconciliationReceipt struct {
 	Changes   []byte
 }
 
+type PlatformTenantRefusalDay struct {
+	TenantID      pgtype.UUID
+	Day           pgtype.Date
+	Kind          string
+	Features      []string
+	PlanFrom      pgtype.Timestamptz
+	LimitValue    int64
+	AccountID     pgtype.UUID
+	Refusals      int64
+	LastRefusedAt pgtype.Timestamptz
+}
+
 type PlatformTenantRequestBudget struct {
 	TenantID             pgtype.UUID
 	AccountID            pgtype.UUID
@@ -17093,6 +17107,13 @@ type PlatformTenantTrial struct {
 	EndsAt           pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type PlatformTenantUpgradeSignal struct {
+	TenantID       pgtype.UUID
+	AccountID      pgtype.UUID
+	PublishedAt    pgtype.Timestamptz
+	RefusedThrough pgtype.Timestamptz
 }
 
 type PlatformTenantUsageMinute struct {
