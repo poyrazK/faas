@@ -12,7 +12,9 @@ package wsync
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"testing"
 )
 
@@ -127,6 +130,26 @@ type vectorFetch struct {
 	Ops    []vectorStreamOp `json:"ops"`
 }
 
+// vectorChunks is how this package cuts a file: the SDKs must cut the same
+// chunks, or neither side finds the other's. The data is the SHA-256 of
+// each decimal number below Seeds, in order, then Zeros zero bytes (which
+// never cut, so they give chunks of the largest size).
+type vectorChunks struct {
+	Seeds  int        `json:"seeds"`
+	Zeros  int        `json:"zeros"`
+	SHA256 string     `json:"sha256"`
+	Chunks []ChunkRef `json:"chunks"`
+}
+
+func chunkVectorData(seeds, zeros int) []byte {
+	var data []byte
+	for i := range seeds {
+		sum := sha256.Sum256([]byte(strconv.Itoa(i)))
+		data = append(data, sum[:]...)
+	}
+	return append(data, make([]byte, zeros)...)
+}
+
 type vectors struct {
 	DefaultIgnore []string           `json:"default_ignore"`
 	StagingPrefix string             `json:"staging_prefix"`
@@ -136,6 +159,7 @@ type vectors struct {
 	Plans         []vectorPlan       `json:"plans"`
 	Scan          vectorScan         `json:"scan"`
 	Fetch         vectorFetch        `json:"fetch"`
+	Chunks        vectorChunks       `json:"chunks"`
 }
 
 func buildVectors(t *testing.T) vectors {
@@ -310,6 +334,18 @@ func buildVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 	v.Fetch = vectorFetch{Stream: base64.StdEncoding.EncodeToString(buf.Bytes()), Ops: readVectorStream(t, buf.Bytes())}
+
+	// Chunk cutting.
+	v.Chunks = vectorChunks{Seeds: 32768, Zeros: 600 << 10}
+	data := chunkVectorData(v.Chunks.Seeds, v.Chunks.Zeros)
+	sum := sha256.Sum256(data)
+	v.Chunks.SHA256 = hex.EncodeToString(sum[:])
+	if err := Chunks(bytes.NewReader(data), func(ref ChunkRef, _ []byte) error {
+		v.Chunks.Chunks = append(v.Chunks.Chunks, ref)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return v
 }
 

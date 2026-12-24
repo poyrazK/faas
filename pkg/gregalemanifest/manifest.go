@@ -1836,7 +1836,10 @@ type LifecycleConfig struct {
 	Warmup *api.WarmupHook `yaml:"warmup,omitempty"`
 	// Pause declares when the platform may pause the VM (ADR-1151):
 	// between_requests, when_idle or never.
-	Pause            *string              `yaml:"pause,omitempty"`
+	Pause *string `yaml:"pause,omitempty"`
+	// IssueCapture reports unhandled framework errors to Gregale Issues
+	// without code: auto or off (ADR-20261223211542).
+	IssueCapture     *string              `yaml:"issue_capture,omitempty"`
 	StartupDeadlineS *int                 `yaml:"startup_deadline_s,omitempty"`
 	MaxRetries       *int                 `yaml:"max_retries,omitempty"`
 	RequestTimeoutS  *int                 `yaml:"request_timeout_s,omitempty"`
@@ -1857,6 +1860,7 @@ func (c *LifecycleConfig) ToAPI() api.UpdateAppRequest {
 		BeforeCheckpoint: c.BeforeCheckpoint,
 		Warmup:           c.Warmup,
 		Pause:            c.Pause,
+		IssueCapture:     c.IssueCapture,
 		Profiling:        c.Profiling,
 		Tracing:          c.Tracing,
 		StartupDeadlineS: c.StartupDeadlineS,
@@ -1896,7 +1900,7 @@ func (m *Manifest) LifecycleRequest() (req api.UpdateAppRequest, ok bool) {
 
 // Empty reports whether the block contains no desired lifecycle changes.
 func (c *LifecycleConfig) Empty() bool {
-	return c == nil || (c.ExecutionMode == nil && c.RestartPolicy == nil && c.AfterRestore == nil && c.BeforeCheckpoint == nil && c.Warmup == nil && c.Pause == nil && c.Profiling == nil && c.Tracing == nil &&
+	return c == nil || (c.ExecutionMode == nil && c.RestartPolicy == nil && c.AfterRestore == nil && c.BeforeCheckpoint == nil && c.Warmup == nil && c.Pause == nil && c.IssueCapture == nil && c.Profiling == nil && c.Tracing == nil &&
 		c.StartupDeadlineS == nil && c.MaxRetries == nil && c.RequestTimeoutS == nil &&
 		c.StopGracePeriodS == nil && c.StopSignal == nil && c.ServiceReplicas == nil)
 }
@@ -1922,6 +1926,9 @@ func (c *LifecycleConfig) Validate() error {
 	}
 	if c.Warmup != nil && c.Warmup.Path != "" {
 		m.Warmup = c.Warmup
+	}
+	if c.IssueCapture != nil {
+		m.IssueCapture = *c.IssueCapture
 	}
 	if c.Pause != nil {
 		m.Pause = *c.Pause

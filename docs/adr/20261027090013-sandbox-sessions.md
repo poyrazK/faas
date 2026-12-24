@@ -83,6 +83,7 @@ Gregale already has every piece except a long-lived, multi-command session:
 - **Kind:** every session carries `kind: ephemeral | persistent`. `persistent` (volumes, memory pause, multi-day lifetimes) is refused with a clear error until its own ADR (ADR-20261027090014 §5).
 - **Lifetime:**
   - A session ends at `close`, at `SandboxMaxLifetimeSec`, or after `SandboxIdleExpirySec` with no calls.
+  - *Amendment 2026-12-24: the lifetime counts from the start.* It counted from creation, so on prod (2026-12-23) a Free session queued behind a full 30-minute one started and ended 27 seconds later. apid now stores the admitted lifetime (`sandbox_sessions.lifetime_sec`), and agentd's claim moves `expires_at` to the claim plus that lifetime. Until the claim, `expires_at` is how long the session may wait in the queue: one still queued then ends `expired` with outcome `lifetime`, as before. A session requeued from `starting` is re-based again, never past twice its lifetime after its creation. A lifetime change (`PATCH`) moves the end by the difference. Rows without the column's value (older sessions, forks and sessions from a checkpoint) keep the end they were admitted with.
   - Its workspace is discarded when it ends, unless it was persisted (§3).
   - Snapshots stay a cache (ADR-005): a session that fails to restore cold-boots the same image.
 
@@ -1700,6 +1701,7 @@ RAM per session follows `AgentRunRAMMBMax`.
   - **Anti-spoofing.** Each VM's netns accepts from `tap0` only source `10.0.0.2` and the VM's MAC. If the rule set does not have this yet, add it. A metal test sends spoofed packets as root and expects them dropped.
   - **No kernel code.** The guest kernel is built without loadable-module support, or with module loading locked, so root cannot load kernel code. Deferred until kernel artifacts are keyed by content ([ADR-20261112030000](20261112030000-guest-kernel-hardening-waits-for-kernel-keys.md)); sessions stay off in production until it ships.
   - **No platform secrets in session guests.** Guest-owned platform state (`/etc/faas`, guest-init sockets) is no more trusted than any guest message, which vmmd already assumes. Root can break guest-init only for its own session; health checks then fail the session and it is torn down.
+  - **Only its own host channels (2026-12-24).** vmmd opens host vsock ports per VM. A session gets the read-only CLI port (1043) and, with Docker, the image cache port (1044). The ports apps use (events, workload identity, runtime configuration, outbound relay, crash capture, profiles, traces and the startup report) stay closed: guest-init dials none of them for a session except the outbound relay, which has always refused a session because it has no app. The rule is an allow-list (`Lease.opensHostPort`), so a port added for apps is closed to sessions until it is named there.
 - **Registries.** Root makes OS package installs common. The `registries` network mode adds the Alpine, Debian and Ubuntu mirrors to its allowlist.
 - **The security rule.** CLAUDE.md's "nothing runs as root except vmmd" is about host processes. Root inside a guest stays inside the VM boundary, and this ADR records that reading explicitly.
 - **Metal tests.** As root, a session:
@@ -1707,6 +1709,7 @@ RAM per session follows `AgentRunRAMMBMax`.
   - cannot send mail ports;
   - cannot spoof its source address;
   - cannot exceed `memory.max`;
+  - reaches no host vsock port but its own;
   - can run `sudo apk add` or `apt-get install` in `registries` mode.
 
 ### 11. Exposed ports and preview URLs

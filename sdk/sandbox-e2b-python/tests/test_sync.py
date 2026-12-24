@@ -16,9 +16,11 @@ import stat
 import tempfile
 import unittest
 from typing import Any, Callable, Dict, List, Optional
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException
+from gregale_sandbox_e2b import chunks as ch
 from gregale_sandbox_e2b import wsync as w
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -119,6 +121,16 @@ class VectorsTest(unittest.TestCase):
     def test_fetch_stream(self) -> None:
         ops = w.read_stream(base64.b64decode(V["fetch"]["stream"]))
         self.assertEqual([stream_op_json(o) for o in ops], V["fetch"]["ops"])
+
+    def test_chunks(self) -> None:
+        v = V["chunks"]
+        data = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(v["seeds"])) + bytes(v["zeros"])
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(data)
+            f.flush()
+            refs, whole = ch.chunk_file(f.name)
+        self.assertEqual(whole, v["sha256"])
+        self.assertEqual([(r.hash, r.size) for r in refs], [(c["Hash"], c["Size"]) for c in v["chunks"]])
 
     def test_push_stream(self) -> None:
         d = tempfile.mkdtemp()
@@ -354,6 +366,20 @@ class FakeSandbox:
         self.workspace = workspace
         self.calls: List[str] = []
         self.before_sync: Optional[Callable[[], None]] = None
+        #: The chunk store guest-init keeps, and the bytes it was sent.
+        self.store: Dict[str, bytes] = {}
+        self.sent_bytes = 0
+        #: False for a sandbox from before chunks.
+        self.chunked = True
+        #: Calls to refuse with a 503, by path; one is used up per call.
+        self.fail: List[str] = []
+
+    def _index(self, full: str) -> None:
+        if not os.path.isfile(full):
+            return
+        with open(full, "rb") as f:
+            for r in ch.chunk_file(full)[0]:
+                self.store[r.hash] = f.read(r.size)
 
     def opts(self) -> Dict[str, Any]:
         return {"api_key": "key-1", "api_base": API, "transport": self.transport}
@@ -366,6 +392,11 @@ class FakeSandbox:
             return _json(200, {"items": []})
         sub = u.path[len(f"/v1/sandboxes/{ID}") :]
         self.calls.append(f"{method} {sub}")
+        if sub.startswith("/files:chunks-") and not self.chunked:
+            return _json(501, {"status": 501, "code": "sandbox_unsupported", "detail": "not here"})
+        if sub in self.fail:
+            self.fail.remove(sub)
+            return _json(503, {})
         if sub == "/files:manifest":
             req = json.loads(body or b"{}")
             got, total = w.scan(os.path.join(self.workspace, req["path"]), w.Matcher(req["ignore"]))
@@ -375,11 +406,36 @@ class FakeSandbox:
         if sub == "/files:fetch":
             want = [p for p in (body or b"").decode().split("\n") if p]
             idx = w.new_index(w.scan(d, w.Matcher())[0])
-            return _Response(200, w.write_stream(d, [w.Op("put", p, w.ABSENT, idx[p]) for p in want]))
+            ops = [w.Op("put", p, w.ABSENT, idx[p]) for p in want]
+            for op in ops:
+                if "chunked=true" in u.query and op.entry and op.entry.size >= ch.CHUNK_THRESHOLD:
+                    op.chunks = ch.chunk_file(os.path.join(d, op.path))[0]
+            return _Response(200, w.write_stream(d, ops))
+        if sub == "/files:chunks-missing":
+            req = json.loads(body or b"{}")
+            for p in req["sources"]:
+                self._index(os.path.join(d, p))
+            return _json(200, {"missing": [h for h in req["hashes"] if h not in self.store]})
+        if sub == "/files:chunks-put":
+            for h, data in ch.read_chunk_tar(body or b"", 4096):
+                assert hashlib.sha256(data).hexdigest() == h
+                self.store[h] = data
+                self.sent_bytes += len(data)
+            return _json(200, {})
+        if sub == "/files:chunks-get":
+            for e in w.scan(d, w.Matcher())[0]:
+                self._index(os.path.join(d, e.path))
+            return _Response(200, ch.write_chunk_tar([(h, self.store[h]) for h in (body or b"").decode().split()]))
         if sub == "/files:sync":
             if self.before_sync:
                 self.before_sync()
             ops = w.read_stream(body or b"")
+            for o in ops:
+                if o.chunks is None:
+                    continue
+                if any(c.hash not in self.store for c in o.chunks):
+                    return _json(409, {"status": 409, "code": "sandbox_sync_missing_chunks", "detail": "send the chunks again"})
+                o.data = b"".join(self.store[c.hash] for c in o.chunks)
             puts = [o for o in ops if o.kind == "put"]
             applied = w.apply_pull(d, puts, {o.path: w.stream_op_version(o) for o in puts}, {o.path: o.base or w.ABSENT for o in puts}, {})
             if not applied.applied:
@@ -467,6 +523,77 @@ class SandboxSyncTest(unittest.TestCase):
         with open(os.path.join(self.state, files[0])) as f:
             saved = json.load(f)
         self.assertEqual((saved["version"], saved["sandbox_id"], saved["remote"]), (1, ID, "."))
+
+    def _write(self, root: str, data: bytes) -> None:
+        with open(os.path.join(root, "big.bin"), "wb") as f:
+            f.write(data)
+
+    def _read(self, root: str) -> bytes:
+        with open(os.path.join(root, "big.bin"), "rb") as f:
+            return f.read()
+
+    def test_large_file_sends_only_changed_chunks(self) -> None:
+        data = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(32768))
+        edited = data[: 1 << 19] + b"an edit" + data[1 << 19 :]
+        self._write(self.local, data)
+        fake = FakeSandbox(self.remote)
+        sb = Sandbox.connect(ID, **fake.opts())
+        # New to the sandbox: whole, as cutting would save nothing.
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertTrue(r.applied)
+        self.assertIsNone(r.pushed.chunks)
+        self.assertNotIn("POST /files:chunks-missing", fake.calls)
+        # An edit goes up as the chunks around it, over a failed call and a
+        # chunk the sandbox dropped.
+        self._write(self.local, edited)
+        fake.fail = ["/files:chunks-put"]
+        fake.before_sync = lambda: (fake.store.clear(), setattr(fake, "before_sync", None))[0]
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertTrue(r.applied)
+        assert r.pushed.chunks is not None
+        self.assertEqual(self._read(self.remote), edited)
+        self.assertEqual(fake.calls.count("POST /files:sync"), 3)
+        self.assertLessEqual(r.pushed.chunks.transferred, 3)
+        self.assertGreater(r.pushed.chunks.reused, 3)
+        self.assertLess(fake.sent_bytes, len(data))
+        # And down the same way.
+        self._write(self.remote, data)
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertTrue(r.applied)
+        assert r.pulled.chunks is not None
+        self.assertLessEqual(r.pulled.chunks.transferred, 3)
+        self.assertGreater(r.pulled.chunks.reused, 3)
+        self.assertEqual(self._read(self.local), data)
+
+    def test_new_large_files_go_in_chunks_past_the_memory_limit(self) -> None:
+        data = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(16384))
+        self._write(self.local, data)
+        with mock.patch("gregale_sandbox_e2b.sync.SYNC_MAX_TRANSFER_BYTES", 300 << 10):
+            r = Sandbox.connect(ID, **FakeSandbox(self.remote).opts()).sync(self.local, state_dir=self.state)
+        self.assertTrue(r.applied)
+        assert r.pushed.chunks is not None
+        self.assertEqual((r.pushed.chunks.transferred, r.pushed.chunks.reused), (r.pushed.chunks.chunks, 0))
+        self.assertEqual(self._read(self.remote), data)
+
+    def test_a_sandbox_from_before_chunks_gets_whole_files(self) -> None:
+        data = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(16384))
+        fake = FakeSandbox(self.remote)
+        fake.chunked = False
+        sb = Sandbox.connect(ID, **fake.opts())
+        for content in (data, data + b"more"):
+            self._write(self.local, content)
+            r = sb.sync(self.local, state_dir=self.state)
+            self.assertTrue(r.applied)
+            self.assertIsNone(r.pushed.chunks)
+            self.assertEqual(self._read(self.remote), content)
+        self.assertEqual(fake.calls.count("POST /files:chunks-missing"), 1)
+
+    def test_a_wrong_chunk_writes_nothing(self) -> None:
+        self._write(self.remote, bytes(range(256)) * 1200)
+        with mock.patch("gregale_sandbox_e2b.chunks._ATTEMPTS", 1), mock.patch.object(FakeSandbox, "_index", lambda s, p: s.store.update({r.hash: b"evil" for r in ch.chunk_file(p)[0]})):
+            with self.assertRaisesRegex(ValueError, "did not arrive as sent"):
+                Sandbox.connect(ID, **FakeSandbox(self.remote).opts()).sync(self.local, state_dir=self.state)
+        self.assertEqual(os.listdir(self.local), [])
 
     def test_bulk_deletes_stop_the_sync(self) -> None:
         for i in range(20):
