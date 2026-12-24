@@ -253,6 +253,29 @@ func requireReadOnlyStandby(ctx context.Context, t *testing.T, rt *Runtime, id, 
 	}
 }
 
+// logConsoleOnFailure logs the end of a failed test's guest console, which
+// holds the reason behind an error code. Stopping the VM deletes it, so call
+// this after registering the cleanup that stops it.
+func logConsoleOnFailure(t *testing.T, rt *Runtime, id string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		vm, err := rt.running(id)
+		if err != nil {
+			t.Logf("no guest console: %v", err)
+			return
+		}
+		out, err := os.ReadFile(filepath.Join(vm.dir, "console.log"))
+		if err != nil {
+			t.Logf("no guest console: %v", err)
+			return
+		}
+		t.Logf("guest console:\n%s", out[max(0, len(out)-16<<10):])
+	})
+}
+
 // killVM ends a VM the way a lost node does: its Firecracker is killed,
 // and PostgreSQL gets no shutdown.
 func killVM(t *testing.T, rt *Runtime, id string) {

@@ -31,9 +31,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-// defaultBaseRef is the official PostgreSQL 17 image, pinned to its
-// linux/amd64 manifest because base staging rejects manifest lists.
-const defaultBaseRef = "docker.io/library/postgres@sha256:66aafa11cf15800a3c94763f7e11d1e7b2e37e5e84bc4ce027cb6e1e4bfaf4df"
+// defaultBaseRef is the release's own PostgreSQL 17 image: pg_upgrade to an
+// older minor can refuse a cluster the release upgrades.
+var defaultBaseRef = PostgresImages[17]
 
 type metalEnv struct {
 	workdir     string

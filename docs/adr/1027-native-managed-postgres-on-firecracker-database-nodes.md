@@ -2474,3 +2474,23 @@ ahead with every release.
 The unit lane still holds both daemons, so between full releases a database
 node can be behind the control plane. schedd must keep accepting a node one
 full release old.
+
+## Amendment: PostgreSQL 15.20 and its column option (2026-12-24)
+
+The PostgreSQL 15 pin moves from 15.19 to 15.20; 16.16, 17.12 and 18.7 were
+already the latest minors. 15.20 stores an internal option, `pg_attver`, on
+every table's columns, which some earlier minors reject as an unrecognized
+parameter. Measured on the pinned images:
+
+- **Upgrades.** `pg_upgrade` from 15.20 works to 16.16, 17.12 and 18.7. To
+  17.11 its `--check` passes and the run then fails, before linking, so the
+  guest reports `upgrade_refused`. Raise the majors' pins together.
+- **Going back.** 15.19 opens a 15.20 cluster, reads and writes it, but
+  refuses to change a column's options. Fix forward rather than return to
+  the 15.19 pin once a database has run on 15.20.
+- **Dumps.** `pg_dump` 15.20 and 17.12 leave the option out. 15.19's
+  includes it, and an older server then refuses that dump.
+
+`TestMetalMajorUpgrade` found this because its PostgreSQL 17 base was still
+17.11. The VM tests now use the release's own image, and a failed upgrade
+test logs the guest's console.

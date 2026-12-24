@@ -49,6 +49,7 @@ func TestMetalMajorUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rt.Stop(context.Background(), id); _ = rt.DeleteVolume(context.Background(), id) })
+	logConsoleOnFailure(t, rt, id)
 	boot := func(major, from int) dbguest.Response {
 		t.Helper()
 		if err := rt.Start(ctx, BootRequest{ID: id, Major: major, VcpuCount: 2, MemSizeMiB: 512, UpgradeFrom: from}); err != nil {
