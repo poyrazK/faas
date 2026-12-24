@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -40,8 +41,31 @@ func TestMetalSandboxThawBench(t *testing.T) {
 	ctx := context.Background()
 	layer := sandboxRootLayer(t)
 
-	variants := []bool{false, true}
-	type result struct{ charge, compressMS, resumeMS, totalMS, warmMS, leftMB int64 }
+	setHost := func(path, value string) {
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatalf("%s = %s: %v", path, value, err)
+		}
+	}
+	const compressorPath, clusterPath = "/sys/module/zswap/parameters/compressor", "/proc/sys/vm/page-cluster"
+	t.Cleanup(func() { setHost(compressorPath, "zstd"); setHost(clusterPath, "3"); reclaimKeepBytes = 0 })
+	// readBack: "" none, "watch" once the call needs much, "now" at the thaw.
+	type variant struct {
+		name, compressor, cluster, readBack string
+		keepMB                              int64
+		freezeOnly                          bool
+	}
+	variants := []variant{
+		{name: "freeze only (today)", compressor: "zstd", cluster: "3", freezeOnly: true},
+		{name: "zstd", compressor: "zstd", cluster: "3"},
+		{name: "zstd single-page faults", compressor: "zstd", cluster: "0"},
+		{name: "zstd read back now", compressor: "zstd", cluster: "3", readBack: "now"},
+		{name: "zstd read back watch", compressor: "zstd", cluster: "3", readBack: "watch"},
+		{name: "zstd keep 250", compressor: "zstd", cluster: "3", keepMB: 250},
+		{name: "lz4", compressor: "lz4", cluster: "3"},
+		{name: "lz4 read back now", compressor: "lz4", cluster: "3", readBack: "now"},
+		{name: "lz4 keep 250", compressor: "lz4", cluster: "3", keepMB: 250},
+	}
+	type result struct{ charge, compressMS, resumeMS, totalMS, warmMS, tookMB int64 }
 	for _, browser := range []bool{true, false} {
 		id := fmt.Sprintf("sandbox-thaw-%v", browser)
 		req := SandboxWakeRequest{Instance: id, SandboxID: id + "-session", AccountID: "acct-sandbox-bench", Plan: api.PlanPro, BaseKey: base, LayerKey: layer,
@@ -75,14 +99,21 @@ func TestMetalSandboxThawBench(t *testing.T) {
 		work()
 		time.Sleep((sandboxBalloonStatsIntervalS + 3) * time.Second)
 		scope := vmCgroupScope(inst.Lease)
-		results := map[bool][]result{}
-		run := func(readBack, squeeze bool) (r result) {
+		pid, ok := vmm.InstancePID(id)
+		if !ok {
+			t.Fatal("no Firecracker pid")
+		}
+		results := map[variant][]result{}
+		run := func(v variant, squeeze bool) (r result) {
+			setHost(compressorPath, v.compressor)
+			setHost(clusterPath, v.cluster)
+			reclaimKeepBytes = v.keepMB << 20
 			rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: squeeze, Reclaim: true, DropCaches: squeeze})
 			if err != nil {
 				t.Fatalf("freeze: %v", err)
 			}
 			r.compressMS = rep.Reclaim.Milliseconds()
-			for pass := 0; rep.Unfinished && pass < 12; pass++ {
+			for pass := 0; !v.freezeOnly && rep.Unfinished && pass < 12; pass++ {
 				if rep, _, err = m.CompressFrozen(ctx, id); err != nil {
 					t.Fatalf("compress: %v", err)
 				}
@@ -94,32 +125,44 @@ func TestMetalSandboxThawBench(t *testing.T) {
 				t.Fatal(err)
 			}
 			started := time.Now()
-			if err := m.ThawWith(ctx, id, ThawOptions{ReadBack: readBack}); err != nil {
+			read := make(chan struct{})
+			go func() {
+				defer close(read)
+				if v.readBack == "now" {
+					if _, err := readBackSwapped(ctx, pid, readBackWorkers(runtime.NumCPU())); err != nil {
+						t.Errorf("read back: %v", err)
+					}
+				}
+			}()
+			if err := m.ThawWith(ctx, id, ThawOptions{ReadBack: v.readBack == "watch"}); err != nil {
 				t.Fatalf("thaw: %v", err)
 			}
 			r.resumeMS = time.Since(started).Milliseconds()
 			work()
 			r.totalMS = time.Since(started).Milliseconds()
-			time.Sleep(readBackTimeout / 2)
 			left, err := readCgroupInt(scope, "memory.swap.current")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.leftMB = left >> 20; readBack && !browser && left > swapped*3/4 {
-				t.Errorf("%d of %d MB still compressed after the read-back", r.leftMB, swapped>>20)
+			r.tookMB = (swapped - left) >> 20
+			<-read
+			time.Sleep(200 * time.Millisecond)
+			// The next round starts with nothing in this compressor's pool.
+			if _, err := readBackSwapped(ctx, pid, readBackWorkers(runtime.NumCPU())); err != nil {
+				t.Fatalf("read back: %v", err)
 			}
 			started = time.Now()
 			work()
 			r.warmMS = time.Since(started).Milliseconds()
 			return r
 		}
-		run(variants[0], true) // warm-up: squeeze the balloon once
+		run(variants[1], true) // warm-up: squeeze the balloon once
 		for i := range n {
 			for j := range variants {
 				v := variants[(i+j)%len(variants)]
 				r := run(v, false)
 				results[v] = append(results[v], r)
-				t.Logf("browser=%v read back=%v: %+v", browser, v, r)
+				t.Logf("browser=%v %s: %+v", browser, v.name, r)
 			}
 		}
 		for _, v := range variants {
@@ -131,9 +174,9 @@ func TestMetalSandboxThawBench(t *testing.T) {
 				slices.Sort(vals)
 				return fmt.Sprintf("%d (%d–%d)", vals[len(vals)/2], vals[0], vals[len(vals)-1])
 			}
-			t.Logf("SUMMARY browser=%-5v read back=%-5v n=%d | frozen %s MB, compress %s ms | thaw to work done %s ms (warm work alone %s) | still compressed 1 s later %s MB", browser, v, n,
+			t.Logf("SUMMARY browser=%-5v %-24s n=%d | frozen %s MB, compress %s ms | thaw to work done %s ms (warm work alone %s) | taken back by then %s MB", browser, v.name, n,
 				col(func(r result) int64 { return r.charge }), col(func(r result) int64 { return r.compressMS }), col(func(r result) int64 { return r.totalMS }),
-				col(func(r result) int64 { return r.warmMS }), col(func(r result) int64 { return r.leftMB }))
+				col(func(r result) int64 { return r.warmMS }), col(func(r result) int64 { return r.tookMB }))
 		}
 		if err := m.Destroy(ctx, id); err != nil {
 			t.Errorf("destroy: %v", err)
