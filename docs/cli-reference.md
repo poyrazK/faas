@@ -1274,7 +1274,7 @@ Set up the AI gateway for an app in one step
 | Flag | Meaning | |
 |---|---|---|
 | `--app <APP>` | app slug (defaults to the linked app) |  |
-| `--provider <PROVIDER>` | AI provider | required; one of `openai` · `anthropic` · `gemini` · `azure_openai` · `bedrock` · `vertex` |
+| `--provider <PROVIDER>` | AI provider; gregale needs no key | required; one of `openai` · `anthropic` · `gemini` · `azure_openai` · `bedrock` · `vertex` · `gregale` |
 | `--integration <ID>` | existing AI integration to bind instead of creating one |  |
 | `--name <NAME>` | integration name (default the provider) |  |
 | `--origin <URL>` | provider origin, for Azure OpenAI or an OpenAI-compatible API |  |

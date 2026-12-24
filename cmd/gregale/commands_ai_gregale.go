@@ -17,7 +17,7 @@ import (
 const addAIGregaleProvider = "gregale"
 
 const (
-	aiModelsUsage = "usage: gregale ai models"
+	aiModelsUsage = "usage: gregale ai model list"
 	aiCreditUsage = "usage: gregale ai credit [buy --amount USD]"
 )
 
