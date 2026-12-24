@@ -63,7 +63,10 @@ hourly timer (`release_integrity` role). It verifies the current release
 against `release-manifest.json`, the manifest embedded in and signed with the
 release tarball (`releaseinstall.Verify`), and checks every process whose
 executable is under `/opt/faas`: it must run from an installed release that
-verifies, from a file not replaced since it started. The node join pre-stage,
+verifies, from a file not replaced since it started, unless the replaced file
+was byte for byte the signed release's own (amended 2026-12-24: installing a
+release again replaces its files, and vmmd's stream bridges outlive that; the
+check hashes `/proc/<pid>/exe`). The node join pre-stage,
 the compute edge's pinned cloudflared and CI canaries are skipped; an audit
 hotfix is reported.
 

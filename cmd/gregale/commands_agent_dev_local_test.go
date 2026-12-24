@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +56,107 @@ func TestAgentLocalRunCommand(t *testing.T) {
 	}
 	if args := r.args("run-1"); !slices.Equal(args[len(args)-3:], []string{"img", "agent.mjs", "--task=Go"}) || !slices.Contains(r.secrets, "OPENAI_BASE_URL") {
 		t.Errorf("command %q, from the environment %q", args, r.secrets)
+	}
+}
+
+// Codex sandboxes its commands in namespaces, which Docker's default
+// confinement refuses. Only a command that uses that sandbox is given them.
+func TestAgentLocalRunSandboxProfile(t *testing.T) {
+	for harness, want := range map[string]bool{
+		"{ preset: codex }":       true,
+		"{ preset: claude-code }": false,
+		`{ preset: codex, run: [codex, exec, -s, danger-full-access, "{prompt}"] }`: false,
+		`{ preset: codex, run: [sh, -c, "codex exec --yolo hi"] }`:                  false,
+		"{ build: agents/triage, run: [codex] }":                                    true,
+		`{ build: agents/triage, run: [sh, -c, "cd x && /usr/bin/codex exec"] }`:    true,
+		`{ preset: claude-code, run: [claude, -p, "Review; codex {prompt}"] }`:      false,
+		"{ build: agents/triage, run: [node, agent.mjs, --dir, codex] }":            false,
+	} {
+		r := localAgent(t, harness)
+		if slices.Contains(r.containerArgs("run-1"), "apparmor=unconfined") {
+			t.Errorf("%s: names AppArmor to a Docker without it", harness)
+		}
+		r.appArmor = true
+		args := r.containerArgs("run-1")
+		for option, want := range map[string]bool{
+			"seccomp=/tmp/run/seccomp.json": want,
+			"apparmor=unconfined":           want,
+		} {
+			if got := slices.Contains(args, option); got != want {
+				t.Errorf("%s: %s = %v, want %v", harness, option, got, want)
+			}
+		}
+		if err := r.refuseRoot("linux", 0); (err != nil) != want {
+			t.Errorf("%s: as root: %v", harness, err)
+		}
+		if err := errors.Join(r.refuseRoot("linux", 1000), r.refuseRoot("darwin", 0)); err != nil {
+			t.Errorf("%s: %v", harness, err)
+		}
+		if !slices.Contains(args, "no-new-privileges") || !slices.Contains(args, "ALL") {
+			t.Errorf("%s: %q", harness, args)
+		}
+	}
+}
+
+func TestStartsCodex(t *testing.T) {
+	for _, command := range [][]string{
+		{"codex", "exec"}, {"/usr/bin/codex"}, {"npx", "-y", "@openai/codex@1", "exec"}, {"env", "A=1", "codex"},
+		{"tini", "--", "codex"}, {"sh", "-c", "cd x && codex exec"}, {"/bin/bash", "-lc", "A=1 codex"},
+		{"sh", "-c", "set -e\nif codex exec; then echo; fi"}, {"sh", "-c", "out=$(codex exec)"},
+	} {
+		if !startsCodex(command) {
+			t.Errorf("%q does not start Codex", command)
+		}
+	}
+	for _, command := range [][]string{
+		nil, {"node", "agent.mjs", "codex"}, {"node", "a.mjs", "--model", "gpt-5-codex"}, {"claude", "-p", "Fix; codex x"},
+		{"sh", "-c"}, {"sh", "run.sh", "codex"}, {"sh", "-c", "cd codex && node a.mjs"}, {"codex-like"}, {"npx", "codex-lint"},
+	} {
+		if startsCodex(command) {
+			t.Errorf("%q starts Codex", command)
+		}
+	}
+}
+
+// The run's profile is Docker's default plus one rule.
+func TestAgentLocalSeccomp(t *testing.T) {
+	type profile struct {
+		DefaultAction string
+		Syscalls      []struct {
+			Names              []string
+			Action             string
+			Args               []any
+			Includes, Excludes map[string]any
+		}
+	}
+	var base, got profile
+	raw, err := agentLocalSeccomp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(json.Unmarshal(dockerSeccomp, &base), json.Unmarshal(raw, &got)); err != nil {
+		t.Fatal(err)
+	}
+	last := len(got.Syscalls) - 1
+	if got.DefaultAction != "SCMP_ACT_ERRNO" || last < 1 || !reflect.DeepEqual(got.Syscalls[:last], base.Syscalls) {
+		t.Fatalf("the profile is not Docker's default plus one rule")
+	}
+	if !slices.Equal(got.Syscalls[last].Names, agentLocalNamespaceCalls) || got.Syscalls[last].Action != "SCMP_ACT_ALLOW" {
+		t.Errorf("added rule %+v", got.Syscalls[last])
+	}
+}
+
+// Docker's own failure is not blamed on Codex's sandbox.
+func TestAgentLocalSandboxError(t *testing.T) {
+	for code, want := range map[string]string{
+		"125": "docker could not start the container: Error response from daemon: no bridge",
+		"1":   "Ubuntu 24.04",
+	} {
+		err := exec.Command("sh", "-c", "exit "+code).Run() //nolint:noctx // a test's one-shot.
+		got := agentLocalSandboxError(err, "docker: Error response from daemon: no bridge\n\nRun 'docker run --help' for more information\n")
+		if !strings.Contains(got.Error(), want) || strings.Contains(got.Error(), "\x1b") {
+			t.Errorf("exit %s: %v, want %q", code, got, want)
+		}
 	}
 }
 
