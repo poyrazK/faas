@@ -68,6 +68,9 @@ type SandboxJobPullRequestLink struct {
 	Number              int64  `json:"number"`
 	Generation          int    `json:"generation,omitempty"`
 	InfrastructureRetry int    `json:"infrastructure_retry,omitempty"`
+	// BaseBranch names the cache a job may read, never write, when its pull
+	// request has none yet.
+	BaseBranch string `json:"base_branch,omitempty"`
 }
 
 // Key holds spaces, which reserves it outside the public idempotency-key
@@ -139,6 +142,53 @@ func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string,
 		}
 		return nil
 	})
+}
+
+// SandboxJobPullRequestRerun is a verified request from GitHub to run a commit
+// again. Without a RunID it means every run of the commit.
+type SandboxJobPullRequestRerun struct {
+	Repository     string
+	RepositoryID   int64
+	InstallationID int64
+	HeadSHA        string
+	RunID          string
+	// CheckNumber is the attempt the RunID's Check showed. A repeated request
+	// names an old one and starts nothing.
+	CheckNumber int
+}
+
+// RerunSandboxJobPullRequest starts ended runs over, also after a verdict, and
+// returns how many. A live run keeps going.
+func (s *Store) RerunSandboxJobPullRequest(ctx context.Context, account string, e SandboxJobPullRequestRerun) (int, error) {
+	count := 0
+	err := s.locked(ctx, account, func(tx pgx.Tx) error {
+		ids, err := s.q.ListRerunnableSandboxJobPullRequestRuns(ctx, tx, sqlc.ListRerunnableSandboxJobPullRequestRunsParams{
+			AccountID: account, RepositoryID: e.RepositoryID, HeadSha: e.HeadSHA, RunID: e.RunID, CheckNumber: int32(e.CheckNumber),
+		})
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		waiting, err := s.q.CountWaitingSandboxJobPullRequestRuns(ctx, tx, account)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			var result, reason string
+			if int(waiting) >= api.SandboxJobPullRequestRunsWaitingMax {
+				result, reason = SandboxJobPullRequestFailure, SandboxJobPullRequestRunLimit
+			} else {
+				waiting++
+			}
+			if err := s.q.RerunSandboxJobPullRequestRun(ctx, tx, sqlc.RerunSandboxJobPullRequestRunParams{
+				ID: id, Repository: e.Repository, InstallationID: e.InstallationID, Result: result, Reason: reason,
+			}); err != nil {
+				return err
+			}
+		}
+		count = len(ids)
+		return nil
+	})
+	return count, err
 }
 
 // ClaimSandboxJobPullRequestRun leases the next due run.

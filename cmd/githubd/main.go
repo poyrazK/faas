@@ -355,6 +355,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		webhookSvc.PullRequestBranches = branches
 	}
 	webhookSvc.AutomationEvents = newApidAutomationEvents(os.Getenv, apidBridge, log)
+	sandboxJobPullRequests := strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1"
+	webhookSvc.SandboxJobReruns = newApidSandboxJobReruns(sandboxJobPullRequests, apidBridge)
 	// A missing GitHub App credential must stop push dispatch before source
 	// fetch; the branch-head check is a production freshness boundary.
 	webhookSvc.BranchHeads = githubd.NewUnavailableBranchHeads()
@@ -604,8 +606,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}, log)
 		// ADR-20261223224611 §7: the worker always runs, so Checks it already
 		// follows get their result after the switch goes off.
-		go githubd.RunSandboxJobCheckWorker(ctx, agentstore.New(pool), checks,
-			strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1", log)
+		go githubd.RunSandboxJobCheckWorker(ctx, agentstore.New(pool), checks, sandboxJobPullRequests, log)
 	}
 
 	// The gRPC server hands out the RealService (full slice 8
