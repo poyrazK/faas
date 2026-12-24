@@ -3456,7 +3456,9 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	// reused — no new wakeOutcome, no new metric row. The check
 	// fires BEFORE admitGate so the cooldown / reject / min-floor
 	// branches are unreachable for worker-class apps.
-	if !bypassGates && refusesRequestWake(app, mode) {
+	// An agents-only app has nothing to boot, whoever asks
+	// (ADR-20261223120000 §9).
+	if app.Type == state.AppTypeAgents || !bypassGates && refusesRequestWake(app, mode) {
 		release()
 		e.IncAtCapacity(appID, "wake")
 		return WakeResult{AtCapacity: true}, nil
@@ -7226,8 +7228,11 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		}
 	}
 	if executionModeForApp(app) == api.ExecutionModeJob {
-		if err := e.verifyPrimeLayer(ctx, appID, primeLayer); err != nil {
-			return err
+		// An agents-only app has no layer (ADR-20261223120000 §9).
+		if app.Type != state.AppTypeAgents {
+			if err := e.verifyPrimeLayer(ctx, appID, primeLayer); err != nil {
+				return err
+			}
 		}
 		if err := state.CheckSnapshotPrimeAttempt(ctx, e.store); err != nil {
 			return err

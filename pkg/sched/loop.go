@@ -280,6 +280,7 @@ type Loop struct {
 	workflowScheduleComplete          bool
 	workflowScheduleFailed            bool
 	stageWorkflowSchedules            stageWorkflowSchedulePass
+	agentSchedules                    agentSchedulePass
 	tenantWorkflowScheduleMinute      int64
 	tenantWorkflowScheduleAfterApp    string
 	tenantWorkflowScheduleAfterTenant string

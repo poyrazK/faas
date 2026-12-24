@@ -221,6 +221,64 @@ paths, so every later sync plans them again, and a one-time sync with
 `--allow-deletes` makes them. What local commits delete from a sandbox that
 fetched origin in the same sync is not held: it lost nothing of its own.
 
+### Local trash (amendment 3, owner 2026-12-23)
+
+Before a pull replaces or deletes local files, the CLI keeps them under
+`<user cache>/gregale/sync/trash/<id>` (hard links, copies where the
+filesystem refuses them) with a manifest of what each was and the version
+the sync left. `wsync.Apply` calls `Preserve` after every check and before
+the first change, so a sync that cannot keep them stops with nothing
+changed. Runs are kept 7 days, up to 2 GiB in all, oldest first out.
+
+`gregale sandbox session undo [local-directory]` lists them;
+`--from ID|latest [--path PATH]` restores them through the same apply engine:
+all or nothing, a file edited since is a conflict unless `--force`, and what
+a restore replaces is kept as a run of its own. A restored file differs from
+the base, so the next sync sends it to the sandbox. The sandbox side has no
+trash, and the SDKs keep none.
+
+### `sandbox dev` (amendment 4, owner 2026-12-23)
+
+`gregale sandbox dev [directory] [-- program]` is the sync in one command:
+it creates a session (or takes `--session`), syncs, watches, forwards
+`--port`s and runs one program as a background command whose output it
+follows. It adds no API: every call is one the CLI already makes.
+
+- The program starts after the first sync, and stops (TERM, then KILL after
+  5 s) before the last one, so files it writes while stopping come down.
+- A session `dev` created is closed at the end, unless `--keep`. A last sync
+  that fails or conflicts leaves it running, with the commands to go on.
+  Held deletes do not: whatever they hold is on this computer or was deleted
+  here.
+- The exit code is the program's; Ctrl-C answers 0, or 1 when the last sync
+  did not finish.
+- stdout carries only the program's output. Syncs report one line on stderr.
+- It does not restart the program on a change: development servers watch
+  their own files, which the sync writes.
+
+### Merging edits (amendment 5, owner 2026-12-23)
+
+A two-way CLI sync merges a file both sides edited, by lines against the
+version both agreed on (`pkg/textmerge`, a Myers diff and a three-way walk),
+when all three versions are UTF-8 text under `ChunkThreshold` and the edits
+neither overlap nor touch. A `.json` file that was valid in every version and
+is not after the merge stays a conflict. `--merge=false` turns it off, and
+`--on-conflict local|remote` names a winner, so nothing is merged then.
+
+- **Contents of the base.** After each sync the CLI keeps the base's text
+  files under `<user cache>/gregale/sync/<pair>.bases/<sha256>`, up to
+  256 MiB for a pair, removed 14 days after its last sync. Without the
+  contents (a base an SDK saved, a file past the limit) a file edited on both
+  sides is a conflict, as before.
+- **Order.** The merge is computed before anything changes; if other
+  conflicts remain, nothing is written. Then pulls, the merged files (written
+  here through the apply engine, the local version going to the trash), and
+  the push, which sends them in place of the sandbox's version. The plan
+  after a merge is an ordinary one: the base moves to the sandbox's version
+  and the merged file is a local edit of it. A failed push leaves the merged
+  file here, and the next sync merges it again to the same text.
+- The MCP tool runs the CLI, so it merges too. The SDKs do not.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

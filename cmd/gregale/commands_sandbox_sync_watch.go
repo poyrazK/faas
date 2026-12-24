@@ -129,9 +129,11 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 	if code, reached := w.sync(ctx, true); code != 0 && !reached {
 		return code
 	}
-	if jsonOutput {
+	switch {
+	case opts.Brief:
+	case jsonOutput:
 		_, _ = fmt.Fprintln(osStderr, "Watching for changes; press Ctrl-C to stop.")
-	} else {
+	default:
 		_, _ = fmt.Fprintln(osStdout, "Watching for changes; press Ctrl-C to stop.")
 	}
 	poll := w.watchLocal(ctx)

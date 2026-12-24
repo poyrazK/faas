@@ -248,6 +248,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox egress policy", "sandbox-egress-policy"},
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 	{"sandbox sdk", "sandbox-sdk"},
+	// ADR-20261218140941 amendment 4: work in a sandbox from a local directory.
+	{"sandbox dev", "sandbox-dev"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -566,6 +568,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent approval approve", "agents approvals approve"},
 	{"agent approval deny", "agents approvals deny"},
 	{"agent mcp generate", "agents mcp-generate"},
+	{"agent validate", "agents validate"},
+	{"agent dev", "agents dev"},
+	{"agent test", "agents test"},
+	{"agent tests", "agents tests"},
+	{"agent pull", "agents pull"},
+	{"agent adopt", "agents adopt"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},
