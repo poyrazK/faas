@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -281,5 +282,107 @@ func TestProjectReleaseStartProtectedEnvironment(t *testing.T) {
 	rec = e.Do(t, http.MethodPost, path, api.StartProjectReleaseRequest{PlanHash: plan.PlanHash, ReplaceProductionValues: true}, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("the owner's start = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// An app bound to a managed database gets its own production login on the
+// same database; a failed start removes it again.
+func TestProjectReleaseStartMovesPostgresBindings(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store, acct, srv := *e.Store(), *e.Acct(), *e.S()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	*srv.RuntimeConfig() = apidserver.NewRuntimeConfigManager(nil)
+	srv.SetRuntimeValueForTest(t, apidserver.RuntimeConfigProjectReleaseStart, json.RawMessage(`true`))
+	databases := srv.AttachReleaseStartPostgres(t)
+	project, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "db-shop"})
+	must(err)
+	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: project.OrgID, ProjectID: project.ID, Slug: "db-shop-api", WorkloadName: "db-shop-api",
+		Type: state.AppTypeApp, RAMMB: 256, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
+	must(err)
+	source, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: "default", Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + strings.Repeat("d", 64)})
+	must(err)
+	must(store.SetDeploymentRootfs(ctx, source.ID, "/srv/first.ext4", "rootfs/first", 4096))
+	must(store.MarkDeploymentLive(ctx, source.ID))
+	database, err := (*srv.ManagedPostgres()).Create(ctx, managedpostgres.CreateRequest{AccountID: acct.ID, Name: "orders", Spec: managedpostgres.Spec{
+		Region: "eu", PostgresMajor: 17, Class: managedpostgres.ClassDevelopment, Availability: managedpostgres.AvailabilitySingleZone, ScaleToZero: true, StorageLimitBytes: 1 << 30}})
+	must(err)
+	bind := func(key, access string) *httptest.ResponseRecorder {
+		t.Helper()
+		return e.Do(t, http.MethodPost, "/v1/postgres/databases/"+database.ID+"/bindings", api.CreateManagedPostgresBindingRequest{AppID: app.ID, EnvironmentKey: key, Access: access}, nil)
+	}
+	for key, access := range map[string]string{"DATABASE_URL": "read_write", "MIGRATION_URL": "migration"} {
+		if rec := bind(key, access); rec.Code != http.StatusCreated {
+			t.Fatalf("bind %s = %d %s", key, rec.Code, rec.Body)
+		}
+	}
+	// live returns KEY/access/scope of the database's bindings.
+	live := func() (out []string) {
+		t.Helper()
+		bindings, err := databases.ListBindings(ctx, acct.ID, database.ID)
+		must(err)
+		for _, b := range bindings {
+			if b.State != managedpostgres.BindingStateDeleted {
+				out = append(out, b.EnvironmentKey+"/"+string(b.Access)+"/"+b.Scope+"/"+string(b.State))
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	before := []string{"DATABASE_URL/read_write/default/ready", "MIGRATION_URL/migration/default/ready"}
+	if got := live(); !slices.Equal(got, before) {
+		t.Fatalf("bindings = %v", got)
+	}
+
+	const path = "/v1/projects/db-shop/environments/production/release-sets/start"
+	planned := func() (plan api.ProjectReleaseStartPlan) {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, path, nil, nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil || rec.Code != http.StatusOK || !plan.Ready {
+			t.Fatalf("plan = %d %s", rec.Code, rec.Body)
+		}
+		return plan
+	}
+	plan := planned()
+	if got := plan.Apps[0]; !slices.Equal(got.PostgresBindings, []string{"DATABASE_URL", "MIGRATION_URL"}) || len(got.Secrets) != 0 {
+		t.Fatalf("planned app = %+v", got)
+	}
+	start := func(outcome func(string) routeprobe.Outcome) *httptest.ResponseRecorder {
+		t.Helper()
+		srv.SetReleaseStartProbes(t, outcome)
+		return e.Do(t, http.MethodPost, path, api.StartProjectReleaseRequest{PlanHash: plan.PlanHash}, nil)
+	}
+	// The start fails after the logins exist: they are deleted again.
+	rec := start(func(string) routeprobe.Outcome {
+		if got := live(); len(got) != 4 {
+			t.Errorf("bindings while the copy is checked = %v", got)
+		}
+		must(store.UpsertAppEnvInScope(context.WithoutCancel(ctx), acct.ID, app.ID, "default", "MODE", "changed"))
+		return routeprobe.Success
+	})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("start during a change = %d %s", rec.Code, rec.Body)
+	}
+	if got := live(); !slices.Equal(got, before) {
+		t.Fatalf("bindings after a failed start = %v", got)
+	}
+
+	plan = planned()
+	if rec := start(func(string) routeprobe.Outcome { return routeprobe.Success }); rec.Code != http.StatusCreated {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	want := []string{"DATABASE_URL/read_write/default/ready", "DATABASE_URL/read_write/production/ready",
+		"MIGRATION_URL/migration/default/ready", "MIGRATION_URL/migration/production/ready"}
+	if got := live(); !slices.Equal(got, want) {
+		t.Fatalf("bindings after the start = %v, want %v", got, want)
+	}
+	secrets, err := store.ListAppSecretsInScope(ctx, acct.ID, app.ID, "production")
+	if err != nil || len(secrets) != 2 || secrets[0].ManagedPostgresBindingID == "" || secrets[0].ManagedPostgresDatabaseID != database.ID {
+		t.Fatalf("production secrets = %+v %v", secrets, err)
 	}
 }

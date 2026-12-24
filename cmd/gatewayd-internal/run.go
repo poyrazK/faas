@@ -3387,6 +3387,18 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 	}
 	handler.WithTenantRequestBudgetStore(newTenantRequestBudgetStore(deps.pgStore))
+	if deps.pgStore != nil {
+		refusals := gateway.NewTenantRefusals(deps.pgStore, log)
+		handler.WithTenantRefusals(refusals)
+		go refusals.Run(ctx)
+		defer func() {
+			shutdownCtx, cancel := cleanup.context(ctx)
+			defer cancel()
+			if err := refusals.Flush(shutdownCtx); err != nil {
+				log.Warn("gatewayd: last customer refusals not written", "err", err)
+			}
+		}()
+	}
 	handler.WithAPIMonetization(deps.apiMonetization)
 	handler.WithAPIMonetizationFlags(deps.platformFlags)
 	handler.WithEdgeFeatureFlags(deps.platformFlags)

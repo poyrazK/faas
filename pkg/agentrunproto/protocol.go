@@ -179,6 +179,10 @@ type Request struct {
 	// SendCheckpoint is set by Serve when Checkpoints is: a guest handler
 	// calls it for one checkpoint at a time, before it returns.
 	SendCheckpoint func(ctx context.Context, cp Checkpoint, archive io.Reader) error `json:"-"`
+	// PartialOutputs asks for what a run that did not succeed left in
+	// output/ (ADR-20261027090010 amendment 2). Every host component and the
+	// guest must know the field, so agentd sends it behind a switch.
+	PartialOutputs bool `json:"partial_outputs,omitempty"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -366,7 +370,7 @@ func (r Result) Validate(req Request) error {
 		return fmt.Errorf("%w: failure_code %q", ErrInvalidResult, r.FailureCode)
 	case len(r.FailureMessage) > MaxFailureMessageBytes:
 		return fmt.Errorf("%w: failure_message too long", ErrInvalidResult)
-	case r.Status != StatusSucceeded && (len(r.Result) > 0 || len(r.Files) > 0):
+	case r.Status != StatusSucceeded && !req.PartialOutputs && (len(r.Result) > 0 || len(r.Files) > 0):
 		return fmt.Errorf("%w: a run that did not succeed returns no outputs", ErrInvalidResult)
 	case len(r.Result) > req.MaxResultBytes:
 		return fmt.Errorf("%w: result is %d bytes; at most %d", ErrOutputLimitExceeded, len(r.Result), req.MaxResultBytes)

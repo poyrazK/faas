@@ -99,7 +99,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			log.Error("agent run: image environment", "err", err)
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
-		env := agentRunEnv(home, imageEnv, req.Env)
+		env := agentRunDeadline(agentRunEnv(home, imageEnv, req.Env), req.Env, time.Now())
 		argv := append([]string(nil), req.Command...)
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
 		proc := jobProcess{Argv: argv, Env: env, Dir: agentWorkDir,
@@ -135,9 +135,10 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
 		}
 		if status != agentrunproto.StatusSucceeded {
+			addPartialOutputs(log, &result, req)
 			return result, nil
 		}
-		outputs, err := collectAgentOutputs(agentOutputDir, req)
+		outputs, err := collectAgentOutputs(agentOutputDir, req, false)
 		if err != nil {
 			log.Error("agent run: collect outputs", "err", err)
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, agentrunproto.FailureInfra
@@ -145,11 +146,26 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		}
 		if outputs.failureCode != "" {
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, outputs.failureCode
+			addPartialOutputs(log, &result, req)
 			return result, nil
 		}
 		result.Result, result.Files = outputs.result, outputs.files
 		return result, nil
 	}
+}
+
+// addPartialOutputs gives a run that did not succeed what it left in output/,
+// when the host asked for it. It never changes how the run ended.
+func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agentrunproto.Request) {
+	if !req.PartialOutputs || result.FailureCode == agentrunproto.FailureInfra {
+		return
+	}
+	outputs, err := collectAgentOutputs(agentOutputDir, req, true)
+	if err != nil {
+		log.Warn("agent run: collect partial outputs", "err", err)
+		return
+	}
+	result.Result, result.Files = outputs.result, outputs.files
 }
 
 // prepareAgentRun writes the inputs and gives the harness its working,

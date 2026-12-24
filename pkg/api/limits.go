@@ -1214,7 +1214,11 @@ const (
 	ProductControlMCPPathMaxBytes = 64
 	// ProductControlMCPWorkspaceChoices bounds the workspaces the customer
 	// MCP server lists when a signed-in member must choose one.
-	ProductControlMCPWorkspaceChoices    = 20
+	ProductControlMCPWorkspaceChoices = 20
+	// ProductControlMCPDiscoveryPerMinute bounds, per client address, the
+	// customer MCP server's answers to calls with no credential (the 401
+	// that says where to sign in). They do not count as failed sign-ins.
+	ProductControlMCPDiscoveryPerMinute  = 120
 	ProductControlKeyNameMaxBytes        = 64
 	ProductControlKeyDefaultDays         = 90
 	ProductControlKeyMaxDays             = 365
@@ -2531,6 +2535,29 @@ const (
 	// PlatformTenantFeatureFirstRetryAfter is that wait when there is no
 	// earlier answer to use, so one slow read refuses for a moment only.
 	PlatformTenantFeatureFirstRetryAfter = 250 * time.Millisecond
+)
+
+// Refusals counted per platform tenant and UTC day (ADR-20261223121500 §2).
+const (
+	// PlatformTenantRefusalFlushInterval is how often a gateway writes the
+	// refusals it counted, and PlatformTenantRefusalFlushTimeout bounds one
+	// write.
+	PlatformTenantRefusalFlushInterval = 15 * time.Second
+	PlatformTenantRefusalFlushTimeout  = 5 * time.Second
+	// PlatformTenantRefusalBufferMax bounds the tenant, day, kind and
+	// feature counts a gateway holds between writes.
+	PlatformTenantRefusalBufferMax = 10_000
+	// PlatformTenantRefusalDays is how long the daily counts are kept.
+	PlatformTenantRefusalDays = 30
+)
+
+// Upgrade signals (ADR-20261223121500 §3): a customer refused on
+// UpgradeSignalMinDays of the last UpgradeSignalWindowDays UTC days, or
+// UpgradeSignalDayRefusals times in one of them, wants more than its plan.
+const (
+	UpgradeSignalWindowDays  = 7
+	UpgradeSignalMinDays     = 2
+	UpgradeSignalDayRefusals = 20
 )
 
 // Self-serve tenant plan changes (ADR-20261219084814).
@@ -4285,9 +4312,10 @@ const (
 	// OutboundAICustomerThresholdPercent is the share of a customer's daily
 	// limit whose first crossing publishes ai.customer_limit_threshold;
 	// the once-a-day markers behind both customer limit events are kept
-	// OutboundAICustomerLimitEventRetentionDays.
+	// OutboundAICustomerLimitEventRetentionDays, so upgrade signals and
+	// customer health read their whole window.
 	OutboundAICustomerThresholdPercent        = 80
-	OutboundAICustomerLimitEventRetentionDays = 2
+	OutboundAICustomerLimitEventRetentionDays = UpgradeSignalWindowDays
 	// PlatformTenantAIMarkupMaxBasisPoints caps a tenant rate card's
 	// ai_markup_basis_points (ADR-20261212122309 slice 6): 100,000 basis
 	// points bills AI gateway cost at 11 times cost; 0 bills it at cost.
@@ -14328,6 +14356,11 @@ const (
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20
+	// AgentPullRequestDiffMaxBytes bounds the diff a run gets with its pull
+	// request, and AgentPullRequestBodyMaxBytes its description. Together
+	// with a prompt and an event they fit AgentRunInputFilesMaxBytes.
+	AgentPullRequestDiffMaxBytes = 1 << 20
+	AgentPullRequestBodyMaxBytes = 64 << 10
 	// One run's timeline (ADR-20261222121500). AgentRunTimelineEventsMax is
 	// how many events it holds before tool, model and output events are
 	// counted instead of kept; it fits two events for each of Scale's
