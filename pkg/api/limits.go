@@ -4491,6 +4491,11 @@ const (
 	OutboundAIEvaluationRetentionDays           = 30
 	OutboundAIEvaluationCallTimeoutSeconds      = 120
 	OutboundAIEvaluationInterruptedAfterMinutes = 90
+	// Evaluations outboundd runs at once, in all and of one account, so long
+	// ones do not hold up every other account's (ADR-20261223220000). Two of
+	// an account: one a restart cut short counts until it is interrupted.
+	OutboundAIEvaluationWorkers           = 4
+	OutboundAIEvaluationWorkersPerAccount = 2
 	// Schedules (ADR-20261223220000): hours between a target's evaluations.
 	OutboundAIEvaluationEveryHoursMin        = 6
 	OutboundAIEvaluationEveryHoursMax        = 168

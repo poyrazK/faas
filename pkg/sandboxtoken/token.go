@@ -10,6 +10,7 @@
 package sandboxtoken
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
@@ -213,11 +214,15 @@ func (v *Verifier) VerifySnapshot(token string, now time.Time) (SnapshotClaims, 
 }
 
 func (i *Issuer) sign(format string, claims any) (string, error) {
-	body, err := json.Marshal(claims)
-	if err != nil {
+	// Without HTML escaping, which would turn each <, > and & of a user's
+	// data or a path into six bytes of a bounded token.
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(claims); err != nil {
 		return "", err
 	}
-	signed := format + "." + i.pub.ID + "." + encoding.EncodeToString(body)
+	signed := format + "." + i.pub.ID + "." + encoding.EncodeToString(bytes.TrimSuffix(body.Bytes(), []byte("\n")))
 	return signed + "." + encoding.EncodeToString(ed25519.Sign(i.priv, []byte(signed))), nil
 }
 

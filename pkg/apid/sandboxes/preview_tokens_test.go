@@ -55,6 +55,14 @@ func TestPreviewTokenCarriesUserData(t *testing.T) {
 	if claims, err := f.signer.VerifyPreview(got.Token, f.now); err != nil || claims.UserData != full {
 		t.Fatalf("largest user data token (%d bytes): %v", len(got.Token), err)
 	}
+	// Neither do the characters Go's JSON encoder escapes for HTML.
+	html := `{"a":"` + strings.Repeat("<&>", (api.SandboxPreviewUserDataMaxBytes-8)/3) + `"}`
+	if code, prob := f.port(t, f.h.CreatePreviewToken, pro(), http.MethodPost, sb.ID, "3000", `{"user_data":`+html+`}`, &got); code != http.StatusCreated {
+		t.Fatalf("HTML user data = %d %+v", code, prob)
+	}
+	if claims, err := f.signer.VerifyPreview(got.Token, f.now); err != nil || claims.UserData != html {
+		t.Fatalf("HTML user data token (%d bytes): %v", len(got.Token), err)
+	}
 	// Without user data it is a plain preview token of the default life.
 	if code, _ := f.port(t, f.h.CreatePreviewToken, pro(), http.MethodPost, sb.ID, "3000", `{}`, &got); code != http.StatusCreated {
 		t.Fatalf("no user data = %d", code)

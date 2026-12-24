@@ -8126,9 +8126,11 @@ func (s *server) idempotentWithInEnvironment(environmentID string, next accountH
 			key = "sandbox without app reads\n" + key
 		}
 		// A stored creation response carries the session's token, which a
-		// key that may not use identities must not get by replaying it.
-		if sandboxCreate && !sandboxes.CanUseIdentity(r, acct) {
-			key = "sandbox without identities\n" + key
+		// key that may not use identities must not get by replaying it. Other
+		// creates keep the key they had before identities, so a retry across
+		// that release still finds its response.
+		if sandboxCreate && sandboxes.CreateNamesIdentity(r) {
+			key = fmt.Sprintf("sandbox with identity, allowed %t\n", sandboxes.CanUseIdentity(r, acct)) + key
 		}
 		if strings.HasPrefix(r.URL.Path, "/v1/executions") || strings.HasPrefix(r.URL.Path, "/v1/execution-workflows") || strings.HasPrefix(r.URL.Path, "/v1/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v2/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v1/run-tasks") || strings.HasPrefix(r.URL.Path, "/v1/execution-artifact-grants/") {
 			access, problem := executionAccessForRequest(r)

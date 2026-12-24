@@ -57,6 +57,10 @@ func (h *Handler) CreatePreviewToken(w http.ResponseWriter, r *http.Request, acc
 	}
 	token, err := h.Tokens.SignPreview(sandboxtoken.PreviewClaims{SandboxID: sb.ID, AccountID: sb.AccountID, Port: n,
 		IssuedAt: now, ExpiresAt: expires, UserData: userData})
+	if errors.Is(err, sandboxtoken.ErrPreviewTokenTooLong) {
+		api.WriteProblem(w, api.ErrValidation("user_data makes the token too long; send less of it"))
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.port.token", err))
 		return

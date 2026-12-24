@@ -35,7 +35,7 @@ func (h *Handler) Usage(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrSandboxUnsupported("usage", "session usage is not available on this platform"))
 		return
 	}
-	sb, ok := h.executionSandbox(w, r, acct, "sandbox.usage")
+	sb, ok := h.readableSandbox(w, r, acct, "sandbox.usage")
 	if !ok {
 		return
 	}

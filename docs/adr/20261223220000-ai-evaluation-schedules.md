@@ -22,16 +22,19 @@ call on the serving path.
   schedules and `DELETE` ends one. A target has at most one schedule.
 - outboundd starts the due runs as ordinary evaluations, so caps, accounting,
   retention and the limit of 20 per route and UTC day apply unchanged.
-- A run judges only calls captured after the last run and before it started.
+- A run judges only calls captured after the last run that finished and
+  before it started. A failed run's calls are left to the next one.
   With no such call it is skipped, so a quiet route costs nothing.
 - A schedule keeps the integration and model it was set for. When the target
   at its position is another one, or the judge is gone, it pauses until it is
-  set again. It is never moved to a different model by itself.
+  set again. It is never moved to a different model by itself: a queued run
+  whose target has changed fails as `outbound_ai_evaluation_target_changed`.
 - A run is skipped, and the schedule goes on, while its last evaluation is
   still open, at the daily limit, or while the account cannot use the gateway.
 - Schedules cannot start a canary. Nobody is watching a run at 03:00.
-- An evaluation somebody asked for is claimed before scheduled ones of an
-  account with as many evaluations running.
+- outboundd runs up to four evaluations at once and two per account, so a
+  200-call one does not hold up other accounts. An evaluation somebody asked
+  for is claimed before scheduled ones of an account with as many running.
 - Setting a schedule again with the same target keeps its next run, so
   applying the same configuration twice does not spend twice.
 

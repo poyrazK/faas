@@ -1939,6 +1939,7 @@ newly captured calls (ADR-20261223220000): outboundd starts the due runs, and
   | `outbound_ai_evaluation_no_captures` | No sample matched. |
   | `outbound_ai_evaluation_unsupported` | The first target is not an OpenAI or Azure OpenAI integration. |
   | `outbound_ai_evaluation_target_unavailable` | The target's integration is gone. |
+  | `outbound_ai_evaluation_target_changed` | A scheduled run's target changed before it started. |
   | `outbound_ai_evaluation_judge_unavailable` | The judge's integration is gone. |
   | `outbound_ai_evaluation_judge_failed` | More than half the samples got no verdict. |
   | `outbound_ai_evaluation_interrupted` | It ran for more than 90 minutes. |

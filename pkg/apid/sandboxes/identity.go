@@ -6,7 +6,10 @@ package sandboxes
 // surface. A key without it gains nothing from another key's session.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -23,7 +26,7 @@ type SandboxIdentityStore interface {
 }
 
 // CanUseIdentity reports whether the caller may start and enter sessions with
-// an identity. It also partitions idempotent creation responses.
+// an identity. It also partitions idempotent responses that created one.
 func CanUseIdentity(r *http.Request, acct state.Account) bool {
 	actor, key, ok := middleware.AccountFromContext(r)
 	return ok && actor.ID == acct.ID && middleware.HasScope(r, api.ScopesSandboxesIdentitySurface...) &&
@@ -39,13 +42,40 @@ func identityAccessDenied() *api.Problem {
 // sessionAccess refuses a caller who may not enter sb: one linked to an app
 // the caller cannot read, or one whose identity the caller may not use.
 func sessionAccess(r *http.Request, acct state.Account, sb agentstore.Sandbox) *api.Problem {
-	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
-		return linkedAppAccessDenied()
+	if prob := linkedAppAccess(r, acct, sb); prob != nil {
+		return prob
 	}
 	if sb.Identity != "" && !CanUseIdentity(r, acct) {
 		return identityAccessDenied()
 	}
 	return nil
+}
+
+func linkedAppAccess(r *http.Request, acct state.Account, sb agentstore.Sandbox) *api.Problem {
+	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
+		return linkedAppAccessDenied()
+	}
+	return nil
+}
+
+// CreateNamesIdentity reports whether a create request's body names an
+// identity, or cannot be read as one that does not. It leaves the body for
+// the handler.
+func CreateNamesIdentity(r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, requestMaxBytes+1))
+	r.Body = peekedBody{Reader: io.MultiReader(bytes.NewReader(raw), r.Body), Closer: r.Body}
+	var body struct {
+		Identity string `json:"identity"`
+	}
+	return err != nil || len(raw) > requestMaxBytes || json.Unmarshal(raw, &body) != nil || body.Identity != ""
+}
+
+type peekedBody struct {
+	io.Reader
+	io.Closer
 }
 
 // identity checks a create request's identity and admits it.

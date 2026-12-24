@@ -168,6 +168,17 @@ func TestPostgresAIEvaluationSchedule(t *testing.T) {
 	run("", api.OutboundAIEvaluationSkipDailyLimit)
 	exec(`DELETE FROM outbound_ai_evaluations WHERE error_code = 'x'`)
 
+	// A failed run's calls are judged by the next one.
+	due()
+	failed := run("", "")
+	if _, err := backend.FinishAIEvaluation(ctx, claim(failed.EvaluationID, 1), nil, "outbound_ai_evaluation_judge_failed"); err != nil {
+		t.Fatal(err)
+	}
+	due()
+	finish(claim(run("", "").EvaluationID, 1))
+	due()
+	run("", api.OutboundAIEvaluationSkipNoNewCalls)
+
 	// Another model at the position, or a disabled judge, pauses it.
 	exec(`UPDATE outbound_integrations SET enabled = false WHERE id = $1`, judge.ID)
 	due()
@@ -178,10 +189,22 @@ func TestPostgresAIEvaluationSchedule(t *testing.T) {
 	}
 	exec(`UPDATE outbound_integrations SET enabled = true WHERE id = $1`, judge.ID)
 	put()
+	capture("fourth")
+	due()
+	queued := run("", "")
 	targets[1].Model = "gpt-other"
 	if err := f.store.SetOutboundAIRouteTargets(ctx, f.account.ID, route.ID, targets, state.OutboundAIRouteRouting{}); err != nil {
 		t.Fatal(err)
 	}
+	// A run queued for the old model does not spend on the new one.
+	if job, ok, err := backend.ClaimAIEvaluation(ctx); ok || err != nil {
+		t.Fatalf("claimed %s for a changed target: %v", job.ID, err)
+	}
+	if stored, err := f.store.GetOutboundAIEvaluation(ctx, f.account.ID, queued.EvaluationID); err != nil ||
+		stored.State != api.OutboundAIEvaluationFailed || stored.ErrorCode != "outbound_ai_evaluation_target_changed" {
+		t.Fatalf("queued for a changed target = %+v, %v", stored, err)
+	}
+	due()
 	run(api.OutboundAIEvaluationPausedTargetChanged, "")
 	if got := put(); got.PausedReason != "" || got.Candidate.Model != "gpt-other" || got.LastRunAt != nil || time.Until(got.NextRunAt) > time.Minute {
 		t.Fatalf("set again = %+v", got)

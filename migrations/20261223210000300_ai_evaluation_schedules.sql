@@ -12,7 +12,9 @@ SET lock_timeout = '5s';
 -- +goose StatementBegin
 ALTER TABLE outbound_ai_evaluations
     ADD COLUMN IF NOT EXISTS scheduled boolean NOT NULL DEFAULT false,
-    ADD COLUMN IF NOT EXISTS samples_after timestamptz;
+    ADD COLUMN IF NOT EXISTS samples_after timestamptz,
+    ADD COLUMN IF NOT EXISTS candidate_integration_id uuid,
+    ADD COLUMN IF NOT EXISTS candidate_model text;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $$ BEGIN
@@ -60,7 +62,9 @@ ALTER TABLE outbound_ai_evaluation_items DROP CONSTRAINT IF EXISTS outbound_ai_e
 -- +goose StatementEnd
 -- +goose StatementBegin
 -- The candidate is kept as it was when the schedule was set: a changed
--- target pauses the schedule instead of spending on another model.
+-- target pauses the schedule instead of spending on another model. Its
+-- evaluations carry it too. judged_until moves only when one finishes, so
+-- calls of a failed run are judged by the next.
 CREATE TABLE IF NOT EXISTS outbound_ai_evaluation_schedules (
     route_id uuid NOT NULL REFERENCES outbound_ai_routes(id) ON DELETE CASCADE,
     position smallint NOT NULL,
@@ -76,6 +80,7 @@ CREATE TABLE IF NOT EXISTS outbound_ai_evaluation_schedules (
     skip_reason text,
     last_evaluation_id uuid REFERENCES outbound_ai_evaluations(id) ON DELETE SET NULL,
     last_run_at timestamptz,
+    judged_until timestamptz,
     next_run_at timestamptz NOT NULL DEFAULT now(),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -142,6 +147,8 @@ DROP TABLE IF EXISTS outbound_ai_evaluation_schedules;
 -- +goose StatementBegin
 ALTER TABLE outbound_ai_evaluations DROP CONSTRAINT IF EXISTS outbound_ai_evaluations_config_v2_chk,
     DROP CONSTRAINT IF EXISTS outbound_ai_evaluations_counts_v2_chk,
+    DROP COLUMN IF EXISTS candidate_model,
+    DROP COLUMN IF EXISTS candidate_integration_id,
     DROP COLUMN IF EXISTS samples_after,
     DROP COLUMN IF EXISTS scheduled;
 -- +goose StatementEnd

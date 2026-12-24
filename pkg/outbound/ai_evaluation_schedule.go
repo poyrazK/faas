@@ -100,8 +100,10 @@ func (b *PostgresBackend) RunDueAIEvaluationSchedule(ctx context.Context) (AIEva
 		id := uuid.New()
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO outbound_ai_evaluations
-			    (id, account_id, route_id, position, judge_integration_id, judge_model, sample_size, max_loss_rate, scheduled, samples_after)
-			SELECT $3, account_id, route_id, position, judge_integration_id, judge_model, sample_size, max_loss_rate, true, last_run_at
+			    (id, account_id, route_id, position, judge_integration_id, judge_model, sample_size, max_loss_rate,
+			     scheduled, samples_after, candidate_integration_id, candidate_model)
+			SELECT $3, account_id, route_id, position, judge_integration_id, judge_model, sample_size, max_loss_rate,
+			       true, judged_until, candidate_integration_id, candidate_model
 			  FROM outbound_ai_evaluation_schedules WHERE route_id = $1 AND position = $2`, routeID, run.Position, id); err != nil {
 			return run, false, err
 		}
@@ -161,7 +163,7 @@ func lockDueAIEvaluationSchedule(ctx context.Context, tx pgx.Tx, routeID uuid.UU
 		       EXISTS (SELECT 1 `+aiEvaluationCaptures+`
 		           AND log.integration_id = (SELECT first.integration_id FROM outbound_ai_route_targets first
 		                                      WHERE first.route_id = schedule.route_id AND first.position = 1)
-		           AND (schedule.last_run_at IS NULL OR log.created_at > schedule.last_run_at))
+		           AND (schedule.judged_until IS NULL OR log.created_at > schedule.judged_until))
 		  FROM outbound_ai_evaluation_schedules schedule JOIN accounts account ON account.id = schedule.account_id
 		 WHERE schedule.route_id = $1 AND schedule.position = $2 AND schedule.paused_reason IS NULL AND schedule.next_run_at <= now()
 		   FOR UPDATE OF schedule`, routeID, position).

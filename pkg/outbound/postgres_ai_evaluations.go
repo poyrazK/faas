@@ -17,8 +17,9 @@ var _ AIEvaluationStore = (*PostgresBackend)(nil)
 // ClaimAIEvaluation fails evaluations that stopped mid-run, then claims a
 // pending one with the route's two targets and the first target's latest
 // replayable captures (ADR-1431): the oldest of the accounts running the
-// fewest, so one account's queue of evaluations cannot hold every other
-// account's behind it, and scheduled ones after those someone waits for. An evaluation whose target is gone fails without a
+// fewest and under their cap, so one account's queue cannot hold every other
+// account's behind it, and scheduled ones after those someone waits for. An evaluation whose
+// target is gone, or is not the one it was scheduled for, fails without a
 // claim.
 func (b *PostgresBackend) ClaimAIEvaluation(ctx context.Context) (AIEvaluationJob, bool, error) {
 	if _, err := b.pool.Exec(ctx, `
@@ -27,27 +28,49 @@ func (b *PostgresBackend) ClaimAIEvaluation(ctx context.Context) (AIEvaluationJo
 		api.OutboundAIEvaluationInterruptedAfterMinutes); err != nil {
 		return AIEvaluationJob{}, false, err
 	}
+	tx, err := b.pool.Begin(ctx)
+	if err != nil {
+		return AIEvaluationJob{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Claims take turns, so two workers cannot both take an account's last slot.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('outbound_ai_evaluation_claim', 0))`); err != nil {
+		return AIEvaluationJob{}, false, err
+	}
 	var id, accountID, routeID, judgeID uuid.UUID
 	var sampleSize int
+	var intended *AIRouteTarget // a scheduled evaluation's candidate
+	var intendedID, intendedModel *string
 	var after, until *time.Time // a scheduled evaluation's captures
 	job := AIEvaluationJob{}
-	err := b.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		UPDATE outbound_ai_evaluations evaluation SET state = 'running', started_at = now()
 		 WHERE evaluation.id = (SELECT pending.id FROM outbound_ai_evaluations pending
 		                         WHERE pending.state = 'pending'
+		                           AND (SELECT count(*) FROM outbound_ai_evaluations running
+		                                 WHERE running.account_id = pending.account_id AND running.state = 'running') < $1
 		                         ORDER BY (SELECT count(*) FROM outbound_ai_evaluations running
 		                                    WHERE running.account_id = pending.account_id AND running.state = 'running'),
 		                                  pending.scheduled, pending.created_at
 		                         LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING evaluation.id, evaluation.account_id, evaluation.route_id, evaluation.position,
 		          evaluation.judge_integration_id, evaluation.judge_model, evaluation.sample_size, evaluation.max_loss_rate,
-		          evaluation.samples_after, CASE WHEN evaluation.scheduled THEN evaluation.created_at END`).
-		Scan(&id, &accountID, &routeID, &job.Position, &judgeID, &job.JudgeModel, &sampleSize, &job.MaxLossRate, &after, &until)
+		          evaluation.samples_after, CASE WHEN evaluation.scheduled THEN evaluation.created_at END,
+		          evaluation.candidate_integration_id::text, evaluation.candidate_model`,
+		api.OutboundAIEvaluationWorkersPerAccount).
+		Scan(&id, &accountID, &routeID, &job.Position, &judgeID, &job.JudgeModel, &sampleSize, &job.MaxLossRate, &after, &until,
+			&intendedID, &intendedModel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AIEvaluationJob{}, false, nil
 	}
 	if err != nil {
 		return AIEvaluationJob{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return AIEvaluationJob{}, false, err
+	}
+	if intendedID != nil && intendedModel != nil {
+		intended = &AIRouteTarget{IntegrationID: *intendedID, Model: *intendedModel}
 	}
 	job.ID, job.AccountID, job.RouteID, job.JudgeIntegrationID = id.String(), accountID.String(), routeID.String(), judgeID.String()
 	rows, err := b.pool.Query(ctx, `
@@ -75,6 +98,12 @@ func (b *PostgresBackend) ClaimAIEvaluation(ctx context.Context) (AIEvaluationJo
 	}
 	if job.Baseline.IntegrationID == "" || job.Candidate.IntegrationID == "" {
 		_, err := b.FinishAIEvaluation(ctx, job, nil, "outbound_ai_evaluation_target_unavailable")
+		return AIEvaluationJob{}, false, err
+	}
+	// The target changed while the run waited: the schedule was not set for
+	// this model, and pauses when it is next due.
+	if intended != nil && job.Candidate != *intended {
+		_, err := b.FinishAIEvaluation(ctx, job, nil, "outbound_ai_evaluation_target_changed")
 		return AIEvaluationJob{}, false, err
 	}
 	if job.Samples, err = b.aiEvaluationSamples(ctx, job.Baseline.IntegrationID, sampleSize, after, until); err != nil {
@@ -186,6 +215,18 @@ func (b *PostgresBackend) FinishAIEvaluation(ctx context.Context, job AIEvaluati
 	}
 	for ordinal, item := range items {
 		if err := insertAIEvaluationItem(ctx, tx, evaluationID, ordinal, item); err != nil {
+			return AIEvaluationVerdict{}, err
+		}
+	}
+	if errorCode == "" {
+		// A schedule's next run judges the calls after this one's; a failed
+		// run's calls are still to be judged.
+		if _, err := tx.Exec(ctx, `
+			UPDATE outbound_ai_evaluation_schedules schedule SET judged_until = evaluation.created_at
+			  FROM outbound_ai_evaluations evaluation
+			 WHERE evaluation.id = $1 AND evaluation.scheduled AND schedule.last_evaluation_id = evaluation.id
+			   AND (schedule.candidate_integration_id, schedule.candidate_model)
+			       = (evaluation.candidate_integration_id, evaluation.candidate_model)`, evaluationID); err != nil {
 			return AIEvaluationVerdict{}, err
 		}
 	}

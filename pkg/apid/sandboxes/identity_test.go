@@ -5,12 +5,14 @@ package sandboxes_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -100,10 +102,40 @@ func TestIdentitySessionIsClosedToOtherKeys(t *testing.T) {
 			t.Errorf("%s with a sandbox key = %d %s", name, w.Code, w.Body)
 		}
 	}
+	// Reports about the session give no way into it.
+	f.h.BrowserRequestRules = true
+	f.store.sessions[0].Browser = true
+	reader := identityKey(api.ScopeSandboxesRead)
+	for name, h := range map[string]func(http.ResponseWriter, *http.Request, state.Account){
+		"usage": f.h.Usage, "runs": f.h.ListRuns, "request rules": f.h.GetRequestRules,
+	} {
+		if w := call(h, reader, http.MethodGet, ""); w.Code == http.StatusForbidden {
+			t.Errorf("%s with a read key = %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := call(f.h.PutRequestRules, writer, http.MethodPut, `{"rules":[]}`); w.Code != http.StatusForbidden {
+		t.Errorf("changing request rules with a sandbox key = %d %s", w.Code, w.Body)
+	}
+	f.store.sessions[0].Browser = false
 	if w := call(f.h.Get, both, http.MethodGet, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"token"`) || !strings.Contains(w.Body.String(), `"identity":"ci-runner"`) {
 		t.Errorf("get with the identity scope = %d %s", w.Code, w.Body)
 	}
 	if w := call(f.h.Fork, both, http.MethodPost, `{"count":1}`); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "cannot be forked") {
 		t.Errorf("fork with the identity scope = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestCreateNamesIdentity(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{}`: false, `{"preset":"codex"}`: false, `{"identity":""}`: false, `{"count":2,"identity":"ci-runner"}`: true,
+		`{"IDENTITY":"ci-runner"}`: true, `{"identity":"ci-runner"`: true, `{"a":"` + strings.Repeat("x", 17<<10) + `"}`: true,
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(body))
+		if got := sandboxes.CreateNamesIdentity(r); got != want {
+			t.Errorf("%.40s = %v", body, got)
+		}
+		if left, err := io.ReadAll(r.Body); err != nil || string(left) != body {
+			t.Errorf("%.40s: the handler reads %d bytes, %v", body, len(left), err)
+		}
 	}
 }

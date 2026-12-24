@@ -65,6 +65,8 @@ func (s *PgStore) PutOutboundAIEvaluationSchedule(ctx context.Context, schedule 
 		       paused_reason = NULL, skip_reason = NULL, updated_at = now(),
 		       last_run_at = CASE WHEN (old.candidate_integration_id, old.candidate_model)
 		                                = (excluded.candidate_integration_id, excluded.candidate_model) THEN old.last_run_at END,
+		       judged_until = CASE WHEN (old.candidate_integration_id, old.candidate_model)
+		                                 = (excluded.candidate_integration_id, excluded.candidate_model) THEN old.judged_until END,
 		       next_run_at = CASE WHEN old.paused_reason IS NULL AND (old.candidate_integration_id, old.candidate_model)
 		                                = (excluded.candidate_integration_id, excluded.candidate_model)
 		                          THEN LEAST(old.next_run_at, now() + make_interval(hours => excluded.every_hours::int))
