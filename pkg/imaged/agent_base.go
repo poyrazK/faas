@@ -93,7 +93,11 @@ func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLook
 		return nil, errors.New("imaged: the agent base image requires amd64")
 	}
 	refs := []RuntimeBaseRef{{Runtime: storagekey.AgentRunBaseRuntime, Ref: ref, EnvOverride: AgentBaseRefEnv}}
-	bases, err := h.EnsureBases(ctx, arch, refs, envLookup)
+	var bases []EnsureBasesResult
+	err := h.RetryStaleBase(ctx, storagekey.AgentRunBaseRuntime, func() (err error) {
+		bases, err = h.EnsureBases(ctx, arch, refs, envLookup)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
