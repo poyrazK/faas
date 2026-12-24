@@ -13,19 +13,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // The real lease/health decisions are covered by PgStore's recovery suites;
 // this adapter proves that APID passes the checked recipient fence to writers.
 type bindingRecoveryWorkerStore struct {
-	*state.MemStore
+	MemStore      *state.MemStore
 	predecessorID string
 	health        state.SafeReleaseWorkerLeaseHealth
 	calls         int
 }
 
 func (s *bindingRecoveryWorkerStore) RecoverCanaryRouteHealth(ctx context.Context, accountID, appID, deploymentID string, expectedStep int) (state.RouteHealthRecoveryResult, error) {
-	d, err := s.DeploymentByID(ctx, deploymentID)
+	d, err := s.MemStore.DeploymentByID(ctx, deploymentID)
 	if err != nil {
 		return state.RouteHealthRecoveryResult{}, err
 	}
@@ -33,16 +34,22 @@ func (s *bindingRecoveryWorkerStore) RecoverCanaryRouteHealth(ctx context.Contex
 		return state.RouteHealthRecoveryResult{}, state.ErrCanaryStepConflict
 	}
 	s.calls++
-	updated, auditID, err := s.RecoverRolloutForDeployment(ctx, appID, deploymentID, s.predecessorID, "abort", "health worker")
+	updated, auditID, err := s.MemStore.RecoverRolloutForDeployment(ctx, appID, deploymentID, s.predecessorID, "abort", "health worker")
 	return state.RouteHealthRecoveryResult{Deployment: updated, AuditID: auditID, Aborted: err == nil, Decision: &api.RouteHealthDecision{DeploymentID: deploymentID, HistoryID: uuid.NewString(), Status: "aborted"}}, err
 }
 
 func (s *bindingRecoveryWorkerStore) SafeReleaseWorkerLeaseHealth(context.Context) (state.SafeReleaseWorkerLeaseHealth, error) {
 	return s.health, nil
 }
+
+// ListCanaryInFlight completes state.SafeReleaseEmergencyRecoveryStore.
+func (s *bindingRecoveryWorkerStore) ListCanaryInFlight(ctx context.Context) ([]state.Deployment, error) {
+	return s.MemStore.ListCanaryInFlight(ctx)
+}
+
 func (s *bindingRecoveryWorkerStore) AbortCanaryOnExpiredWorkerLease(ctx context.Context, appID, deploymentID string, _ time.Duration) (state.Deployment, int64, error) {
 	s.calls++
-	return s.RecoverRolloutForDeployment(ctx, appID, deploymentID, s.predecessorID, "abort", "lease worker")
+	return s.MemStore.RecoverRolloutForDeployment(ctx, appID, deploymentID, s.predecessorID, "abort", "lease worker")
 }
 
 func TestBindingReleaseRecoveryAdditionalWorkers(t *testing.T) {
@@ -61,7 +68,7 @@ func TestBindingReleaseRecoveryAdditionalWorkers(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := &bindingRecoveryWorkerStore{MemStore: e.store, predecessorID: predecessor.ID, health: state.SafeReleaseWorkerLeaseHealth{Exists: true, CheckedAt: time.Now(), ExpiresAt: time.Now().Add(-5 * time.Minute)}}
-			e.s.store = store
+			e.s.store = statetest.NewMem(store)
 			adapter := bindingCheckedEmergencyRecoveryStore{SafeReleaseEmergencyRecoveryStore: store, server: e.s}
 			const token = "additional-canary-recovery-action-00000001"
 			mux := http.NewServeMux()

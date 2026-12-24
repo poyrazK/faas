@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 const routeReviewSnapshotPageSize = 10
@@ -79,7 +80,7 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	if !window.From.Equal(from) || !window.Until.Equal(until) {
 		return empty, api.ErrValidation("saving a route review requires the whole UTC minute bounds returned by the review")
 	}
-	store, ok := s.store.(routeReviewSnapshotStore)
+	store, ok := optional.As[routeReviewSnapshotStore](s.store)
 	if !ok {
 		return empty, api.ErrCapacity("saved route reviews unavailable")
 	}
@@ -175,7 +176,7 @@ func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Reque
 		}
 		environmentID = target.env.ID
 	}
-	store, ok := s.store.(routeReviewSnapshotStore)
+	store, ok := optional.As[routeReviewSnapshotStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("saved route reviews unavailable"))
 		return
