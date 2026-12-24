@@ -14,16 +14,16 @@ import (
 // of a functions project gets its own function's settings, and its build its
 // handler and runtime (ADR-20261108160000 §4); every other app reads the
 // source's gregale.yaml as before.
-func bridgeSourceManifest(sourcePath string, app state.App, plan api.Plan, agentSteps bool) (functionsrepo.Function, *gregalemanifest.Manifest, *api.Problem) {
+func bridgeSourceManifest(sourcePath string, app state.App, plan api.Plan, allowed manifestAgents) (functionsrepo.Function, *gregalemanifest.Manifest, *api.Problem) {
 	function, ok, err := functionsrepo.Resolve(sourcePath, app)
 	if err != nil {
 		return functionsrepo.Function{}, nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", err.Error())
 	}
 	if !ok {
-		manifest, problem := loadSourceRefManifest(sourcePath, app, plan, agentSteps)
+		manifest, problem := loadSourceRefManifest(sourcePath, app, plan, allowed)
 		return functionsrepo.Function{}, manifest, problem
 	}
-	if problem := validateManifestAgainstPlan(function.Manifest, plan, agentSteps); problem != nil {
+	if problem := validateManifestAgainstPlan(function.Manifest, plan, allowed); problem != nil {
 		return functionsrepo.Function{}, nil, problem
 	}
 	if err := function.Manifest.ValidateForPlan(plan); err != nil {

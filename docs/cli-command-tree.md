@@ -195,6 +195,7 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts package` | `gregale agent package` |
 | `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
 | `gregale agent-contexts versions` | `gregale agent context version list` |
+| `gregale agents adopt` | `gregale agent adopt` |
 | `gregale agents allowances create` | `gregale agent allowance create` |
 | `gregale agents allowances list` | `gregale agent allowance list` |
 | `gregale agents allowances revoke` | `gregale agent allowance revoke` |
@@ -206,6 +207,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents dev` | `gregale agent dev` |
 | `gregale agents directory get` | `gregale agent directory get` |
 | `gregale agents directory list` | `gregale agent directory list` |
 | `gregale agents inputs list` | `gregale agent input list` |
@@ -226,6 +228,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
 | `gregale agents oauth-clients list` | `gregale agent oauth client list` |
+| `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |
 | `gregale agents remotes revoke` | `gregale agent remote revoke` |
@@ -233,6 +236,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
+| `gregale agents test` | `gregale agent test` |
+| `gregale agents tests` | `gregale agent tests` |
+| `gregale agents validate` | `gregale agent validate` |
 | `gregale ai app-limit` | `gregale ai app-limit get` |
 | `gregale ai app-limit` | `gregale ai app-limit set` |
 | `gregale ai content-policy` | `gregale ai content-policy get` |

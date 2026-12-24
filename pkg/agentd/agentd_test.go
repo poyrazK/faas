@@ -70,7 +70,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +210,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261222073826100_sandbox_browser_payment_frames.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
+		// ADR-20261223120000: agents released with an app.
+		"20261223202430200_agents_as_code.sql",
+		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

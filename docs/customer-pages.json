@@ -18,6 +18,7 @@
     {"path": "agent-api-key", "source": "docs/agent-api-key.md"},
     {"path": "agent-approval-settings", "source": "docs/agent-approval-settings.md"},
     {"path": "agent-approval-requests", "source": "docs/agent-approval-requests.md"},
+    {"path": "agents-as-code", "source": "docs/agents-as-code.md", "unpublished": "internal capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-run-tools", "source": "docs/agent-run-tools.md", "unpublished": "internal capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-mcp-actions", "source": "docs/agent-mcp-actions.md", "unpublished": "preview capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-budget", "source": "docs/agent-budget.md"},
