@@ -185,6 +185,12 @@ type CanaryJudge interface {
 	JudgeCanaries(ctx context.Context, limit int) (int, error)
 }
 
+// HostedOutcomeRecorder is the optional store side of giving finished
+// hosted agent runs their outcome (amendment 10).
+type HostedOutcomeRecorder interface {
+	RecordAgentRunOutcomes(ctx context.Context, now time.Time, limit int) (int64, error)
+}
+
 // EvaluationSweeper removes finished evaluations past their retention.
 type EvaluationSweeper interface {
 	SweepEvaluations(ctx context.Context, now time.Time, batch int) (int64, error)
@@ -197,6 +203,12 @@ func RunCanaryJudge(ctx context.Context, s CanaryJudge, log *slog.Logger) {
 	ticker := time.NewTicker(api.AgentContextCanaryJudgeIntervalSeconds * time.Second)
 	defer ticker.Stop()
 	for {
+		// Outcomes first, so a verdict counts the hosted runs that just ended.
+		if o, ok := s.(HostedOutcomeRecorder); ok {
+			if _, err := o.RecordAgentRunOutcomes(ctx, time.Now().UTC(), 500); err != nil && ctx.Err() == nil && log != nil {
+				log.Warn("agent contexts: record hosted run outcomes failed", "err", err)
+			}
+		}
 		n, err := s.JudgeCanaries(ctx, 500)
 		switch {
 		case err != nil && ctx.Err() == nil && log != nil:

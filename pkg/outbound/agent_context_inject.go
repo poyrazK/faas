@@ -117,13 +117,13 @@ func (h *Handler) renderContext(ctx context.Context, accountID, name string, ver
 // renders the named resolution's pinned files and places them as the
 // request's first system block, before guardrails and admission, so the
 // added tokens are reserved, capped and billed like any input. The header
-// wins over the app's binding. A call that names no context, by header or
+// wins over the binding of the app or hosted agent, nil for none. A call that names no context, by header or
 // binding, is never changed; a binding skips calls injection cannot serve
 // (embeddings, media, batch) instead of refusing them.
 //
 // A run (runKey) that name@live's canary assigns to its candidate gets the
 // candidate's text instead; every call of the run lands on the same arm.
-func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, integration Integration, appID, path string,
+func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, integration Integration, binding *BindingContext, path string,
 	ai *aiRequest, runKey string) (*contextInjection, bool) {
 	if integration.AIProvider == "" {
 		return nil, true
@@ -131,8 +131,7 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 	value := strings.TrimSpace(r.Header.Get(api.AgentContextHeader))
 	bound := value == ""
 	if bound {
-		binding, ok := integration.BindingContexts[appID]
-		if !ok || appID == "" {
+		if binding == nil {
 			return nil, true
 		}
 		if _, served := contextRunFormat(&aiCallPlan{endpoint: classifyAIEndpoint(integration.AIProvider, path)}); !served || ai == nil || r.Method != http.MethodPost {
@@ -141,11 +140,11 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 		value = api.AgentContextRefString(binding.Package, binding.Version)
 	}
 	// A call that asked by header is refused when its context cannot be
-	// served; a call that only has its app's binding goes out unchanged, so a
-	// flag turned off or a deleted package never stops an app's AI traffic.
+	// served; a call that only has a binding goes out unchanged, so a flag
+	// turned off or a deleted package never stops AI traffic.
 	refuse := func(status int, code, title, detail string, err error) (*contextInjection, bool) {
 		if bound {
-			h.logSkippedBinding(integration, appID, value, code, err)
+			h.logSkippedBinding(integration, runKey, value, code, err)
 			return nil, true
 		}
 		if err != nil {
@@ -194,12 +193,24 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 	return &contextInjection{res: rendered.res, format: format, bytes: len(rendered.text)}, true
 }
 
+// boundContext is the context the caller's binding injects: the app's for
+// this integration, or the hosted agent's.
+func boundContext(integration Integration, appID string, grant AgentRunGrant) *BindingContext {
+	if grant.Context != nil {
+		return grant.Context
+	}
+	if binding, ok := integration.BindingContexts[appID]; ok && appID != "" {
+		return &binding
+	}
+	return nil
+}
+
 // logSkippedBinding records a bound call sent on without its context.
-func (h *Handler) logSkippedBinding(integration Integration, appID, ref, code string, err error) {
+func (h *Handler) logSkippedBinding(integration Integration, runKey, ref, code string, err error) {
 	if h.Log == nil {
 		return
 	}
-	attrs := []any{"account_id", integration.AccountID, "app_id", appID, "context", ref, "code", code}
+	attrs := []any{"account_id", integration.AccountID, "integration_id", integration.ID, "run", runKey, "context", ref, "code", code}
 	if err != nil {
 		attrs = append(attrs, "error", err)
 	}
