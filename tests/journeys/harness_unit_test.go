@@ -383,3 +383,18 @@ func TestHarnessWebhookSignersVerify(t *testing.T) {
 		}
 	}
 }
+
+// A deploy prints progress before its problem document; the code is still read.
+func TestHarnessProblemCode(t *testing.T) {
+	for stderr, want := range map[string]string{
+		"":                                       "",
+		"packing 4 file(s) from 001\n":           "",
+		`{"code":"release_frozen"}`:              "release_frozen",
+		"{\n  \"code\": \"release_frozen\"\n}\n": "release_frozen",
+		"packing 4 file(s) from 001\n{\"code\":\"release_frozen\"}\n": "release_frozen",
+	} {
+		if got := (cliResult{stderr: []byte(stderr)}).problemCode(); got != want {
+			t.Errorf("problemCode(%q) = %q, want %q", stderr, got, want)
+		}
+	}
+}

@@ -13,6 +13,7 @@ func TestAIGatewayFeaturesDefaultOff(t *testing.T) {
 		AIGatewayCostPerQualityPass,
 		AIGatewaySimulatedToolTrials,
 		AIGatewayFallbackAnalysis,
+		AIGatewayFreeAgents,
 	}
 	on := Definition{Enabled: true, Default: true}
 	base := NewSet(map[string]Definition{AIGateway: on})

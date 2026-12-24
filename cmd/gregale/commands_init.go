@@ -510,6 +510,8 @@ func docsURLForTemplate(name string) string {
 		return secretsDocsURL
 	case "durable-entity-node":
 		return "https://gregale.dev/docs/durable-entity-development"
+	case "web-agent":
+		return "https://gregale.dev/docs/deploy-ai-agent#put-an-agent-on-your-website"
 	case "flags-node":
 		return "https://gregale.dev/docs/flags"
 	case "web-watch":
@@ -618,6 +620,11 @@ func validateTemplateSecrets(tpl string, pairs []secretsPair) error {
 	if tpl == "web-watch" && len(missing) == 0 {
 		if len(strings.TrimSpace(values["WATCH_TOKEN"])) < 32 {
 			return errors.New("WATCH_TOKEN must contain at least 32 characters")
+		}
+	}
+	if tpl == "web-agent" && len(missing) == 0 {
+		if len(strings.TrimSpace(values["AGENT_SECRET"])) < 32 {
+			return errors.New("AGENT_SECRET must contain at least 32 characters")
 		}
 	}
 	if tpl == "ai-chat" {
@@ -856,6 +863,18 @@ func nextStepsFor(tpl string) []string {
 			"  (public on purpose: the sender cannot present a Gregale API key; the handler checks the sender's own secret or signature)",
 			"Wire the provider's webhook URL to https://<slug>.gregale.app/<your-path>.",
 			"After the app exists, rotate/add with `gregale env set --app <slug> ...`.",
+		}
+	case "web-agent":
+		return []string{
+			"Edit agent.md (instructions), knowledge/ and agent.json (name, sites that may show the chat), then:",
+			"  cd <dest> && gregale deploy --create-only --name <slug>",
+			"  ANTHROPIC_API_KEY=sk-ant-... gregale add ai --app <slug> --provider anthropic",
+			"Create a 0600 secrets file outside this directory with AGENT_SECRET=<output of openssl rand -hex 32>, and deploy:",
+			"  gregale deploy --name <slug> --secrets-file <secrets-file> --no-require-authn",
+			"Cap the spend with the integration ID that `gregale add ai` printed:",
+			"  gregale ai policy <integration-id> --daily-cost 5 --user-daily-tokens 200000",
+			"Then add this to your site, with the app's URL:",
+			"  <script src=\"https://<your-app-url>/agent.js\" defer></script>",
 		}
 	case "ai-chat":
 		return []string{
