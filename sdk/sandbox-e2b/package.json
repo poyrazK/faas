@@ -1,9 +1,12 @@
 {
   "name": "@gregale/sandbox-e2b",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "private": true,
-  "description": "An E2B-compatible client for Gregale sandbox sessions (ADR-20261027090013 §12). Written from E2B's public documentation; not affiliated with E2B. Not published until sandbox sessions launch.",
+  "description": "An E2B-compatible client for Gregale sandbox sessions. Written from E2B's public documentation; not affiliated with E2B.",
   "license": "Apache-2.0",
+  "homepage": "https://gregale.dev/docs/sandbox-beta",
+  "repository": {"type": "git", "url": "git+https://github.com/poyrazK/faas.git", "directory": "sdk/sandbox-e2b"},
+  "publishConfig": {"access": "public"},
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,7 +16,7 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": ["dist", "README.md", "LICENSE"],
   "engines": {
     "node": ">=22.10.0"
   },

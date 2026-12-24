@@ -2,7 +2,7 @@
 
 An E2B-compatible client for Gregale sandbox sessions. Code written against the E2B SDK moves by changing the import and the API key; supported calls keep their names and signatures.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013 §12). Written from E2B's public documentation; it copies no E2B code, and "E2B" is used only to describe compatibility.
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client). Written from E2B's public documentation; it copies no E2B code, and "E2B" is used only to describe compatibility.
 
 ```ts
 import { Sandbox } from '@gregale/sandbox-e2b';
@@ -16,7 +16,7 @@ await server.kill();
 await sbx.kill();
 ```
 
-`docs/sandbox-migration.md` lists every call and difference. In short:
+[The migration guide](https://github.com/poyrazK/faas/blob/main/docs/sandbox-migration.md) lists every call and difference. In short:
 
 - `getHost(port)` answers only for exposed ports: pass `ports` to `create`, or `await sandbox.exposePort(port)`.
 - `await sandbox.exposePort(5432, { tcp: true })` also gives the port a public TCP port (Gregale only); `sandbox.getTcpAddress(5432)` answers its `host:port`.
