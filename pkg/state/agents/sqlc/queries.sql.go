@@ -16572,6 +16572,55 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 	return items, nil
 }
 
+const listBlockedAccountsWithRunningSandboxSessions = `-- name: ListBlockedAccountsWithRunningSandboxSessions :many
+SELECT DISTINCT sb.account_id::text AS account_id, b.reason::text AS reason
+ FROM sandbox_sessions sb JOIN (
+  SELECT a.id, CASE WHEN a.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN a.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END AS reason
+   FROM accounts a WHERE a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending'
+    OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')
+  UNION ALL
+  SELECT o.id, CASE WHEN o.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN o.deleted_pending OR o.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END
+   FROM orgs o WHERE NOT o.personal_org AND (o.abuse_hold_at IS NOT NULL OR o.deleted_pending OR o.status='deleted_pending'
+    OR (o.status='suspended' AND o.suspended_reason IS DISTINCT FROM 'free_quota'))
+ ) b ON b.id=sb.account_id
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ LIMIT $1::integer
+`
+
+type ListBlockedAccountsWithRunningSandboxSessionsRow struct {
+	AccountID string
+	Reason    string
+}
+
+// ADR-20261224160500: accounts (or organizations) under an abuse hold,
+// waiting for deletion or suspended for another reason than a used-up Free
+// allowance, that still have a session StopAccountSandboxes would act on.
+// The reason is the outcome_code of the sessions it closes.
+func (q *Queries) ListBlockedAccountsWithRunningSandboxSessions(ctx context.Context, db DBTX, maxRows int32) ([]ListBlockedAccountsWithRunningSandboxSessionsRow, error) {
+	rows, err := db.Query(ctx, listBlockedAccountsWithRunningSandboxSessions, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBlockedAccountsWithRunningSandboxSessionsRow{}
+	for rows.Next() {
+		var i ListBlockedAccountsWithRunningSandboxSessionsRow
+		if err := rows.Scan(&i.AccountID, &i.Reason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClaimableAgentRunAccounts = `-- name: ListClaimableAgentRunAccounts :many
 
 WITH heads AS (
@@ -25403,6 +25452,22 @@ func (q *Queries) RunToolCallApproved(ctx context.Context, db DBTX, arg RunToolC
 	var approved bool
 	err := row.Scan(&approved)
 	return approved, err
+}
+
+const sandboxAccountBlocked = `-- name: SandboxAccountBlocked :one
+SELECT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=$1::text::uuid
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=$1::text::uuid AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))::boolean AS blocked
+`
+
+// ADR-20261224160500: whether the account (or organization) is suspended,
+// held for abuse or waiting for deletion. agentd starts none of its sessions.
+func (q *Queries) SandboxAccountBlocked(ctx context.Context, db DBTX, accountID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxAccountBlocked, accountID)
+	var blocked bool
+	err := row.Scan(&blocked)
+	return blocked, err
 }
 
 const sandboxActionByCall = `-- name: SandboxActionByCall :one

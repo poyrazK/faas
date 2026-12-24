@@ -20,6 +20,9 @@ abuse hold** (`FaasAccountAbuseHold`). A held account runs nothing: its apps
 park, its instances are destroyed without a snapshot, and every wake, job,
 execution, cron and deploy is refused with `account_abuse_hold` until an
 operator releases it. The customer sees the hold on `GET /v1/account`.
+Its sandboxes stop within about 30 seconds: ephemeral ones close with
+`account_abuse_hold`, persistent ones pause and keep their disk
+(ADR-20261224160500).
 
 ## Symptom
 
