@@ -83,6 +83,15 @@ const (
 	// CodeAgentBucketNotFound: a bucket delivery names a bucket the account
 	// does not have.
 	CodeAgentBucketNotFound = "agent_bucket_not_found"
+	// CodeAgentManaged: an app's gregale.yaml manages the agent, so only a
+	// deploy of that app changes it (ADR-20261223120000 §3).
+	CodeAgentManaged = "agent_managed"
+	// CodeAgentNotReleased: a run names no version, and no live release of
+	// the agent's app includes the agent.
+	CodeAgentNotReleased = "agent_not_released"
+	// CodeAgentEndpointNotFound: a webhook trigger of a gregale.yaml names
+	// an inbound endpoint the app does not have.
+	CodeAgentEndpointNotFound = "agent_endpoint_not_found"
 	// CodeIssueExplanationIntegration: an explanation needs one usable model
 	// integration, and the account has none or did not say which.
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
@@ -485,7 +494,14 @@ type Agent struct {
 	Version       *AgentVersion `json:"version,omitempty"`
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
+	// AppID is the app whose gregale.yaml manages the agent
+	// (ADR-20261223120000 §3).
+	AppID string `json:"app_id,omitempty"`
 }
+
+// IssueExplainerAgentPrefix names the agents the platform makes to explain
+// issues.
+const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
 // AgentList is a page of agents by name; NextAfter continues it.
 type AgentList struct {

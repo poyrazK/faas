@@ -1,0 +1,382 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+)
+
+const (
+	agentPullUsage  = "usage: gregale agent pull [name] [--path DIR] [--app SLUG] [--force] [--json]"
+	agentAdoptUsage = "usage: gregale agent adopt <name> --app SLUG [--json]"
+)
+
+type agentPullResult struct {
+	Manifest string   `json:"manifest"`
+	Agents   []string `json:"agents"`
+	Files    []string `json:"files"`
+}
+
+// agentNames turns the IDs an agent made through the API stores into the
+// names gregale.yaml uses.
+type agentNames struct {
+	integrations, buckets map[string]string
+}
+
+// cmdAgentPull writes agents made through the API into gregale.yaml
+// (ADR-20261223120000 §7). It changes local files only.
+func cmdAgentPull(args []string) int {
+	fs := newFlagSet("agents pull", flag.ContinueOnError)
+	dir := fs.String("path", ".", "directory with gregale.yaml")
+	app := fs.String("app", "", "app whose buckets the agents deliver to")
+	force := fs.Bool("force", false, "replace the agent's entry and its prompt file")
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() > 1 {
+		PrintUsage(os.Stderr, agentPullUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	result, err := pullAgents(context.Background(), client, *dir, fs.Arg(0), *app, *force)
+	if err != nil {
+		return printErr("Could not pull the agents", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(result))
+	}
+	for _, file := range result.Files {
+		PrintOK(osStdout, "Wrote %s", terminalSafe(file))
+	}
+	_, _ = fmt.Fprintln(osStdout, "Nothing on Gregale changed. To let an app manage an agent, run `gregale agent adopt <name> --app <app>`, then deploy.")
+	return 0
+}
+
+func pullAgents(ctx context.Context, client *Client, dir, name, app string, force bool) (agentPullResult, error) {
+	var result agentPullResult
+	agents, err := agentsToPull(ctx, client, name)
+	if err != nil {
+		return result, err
+	}
+	names, err := readAgentNames(ctx, client, agents, app)
+	if err != nil {
+		return result, err
+	}
+	edit, exists, err := manifestFileEdit(dir, "gregale agent pull edits gregale.yaml or gregale.yml; this project uses gregale.toml, which cannot declare agents")
+	if err != nil {
+		return result, err
+	}
+	configs := make([]gregalemanifest.AgentConfig, 0, len(agents))
+	for _, agent := range agents {
+		config, err := pulledAgent(agent, names)
+		if err != nil {
+			return result, fmt.Errorf("agent %s: %w", agent.Name, err)
+		}
+		configs = append(configs, config)
+		result.Agents = append(result.Agents, agent.Name)
+	}
+	if edit.after, err = mergeManifestAgents(edit.before, configs, force); err != nil {
+		return result, err
+	}
+	for _, config := range configs {
+		if err := writeAgentPrompt(dir, config, force); err != nil {
+			return result, err
+		}
+		result.Files = append(result.Files, config.Prompt)
+	}
+	if exists {
+		err = applyStartFileEdit(dir, edit)
+	} else {
+		err = createDevSetupManifest(edit)
+	}
+	if err != nil {
+		return result, fmt.Errorf("save gregale.yaml: %w", err)
+	}
+	result.Manifest = edit.path
+	result.Files = append(result.Files, filepath.Base(edit.path))
+	return result, nil
+}
+
+// agentsToPull reads the named agent, or every one no app manages.
+func agentsToPull(ctx context.Context, client *Client, name string) ([]api.Agent, error) {
+	if name != "" {
+		agent, err := client.GetAgent(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if agent.AppID != "" {
+			return nil, fmt.Errorf("agent %q is already managed by the gregale.yaml of an app", name)
+		}
+		return []api.Agent{agent}, nil
+	}
+	var out []api.Agent
+	for after := ""; ; {
+		page, err := client.ListAgents(ctx, after)
+		if err != nil {
+			return nil, err
+		}
+		for _, listed := range page.Items {
+			if listed.AppID != "" || strings.HasPrefix(listed.Name, api.IssueExplainerAgentPrefix) {
+				continue
+			}
+			agent, err := client.GetAgent(ctx, listed.Name)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, agent)
+		}
+		if after = page.NextAfter; after == "" {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the account has no agents made through the API")
+	}
+	return out, nil
+}
+
+func readAgentNames(ctx context.Context, client *Client, agents []api.Agent, app string) (agentNames, error) {
+	names := agentNames{integrations: map[string]string{}, buckets: map[string]string{}}
+	integrations := slices.ContainsFunc(agents, func(a api.Agent) bool { return a.Version != nil && len(a.Version.Integrations) > 0 })
+	buckets := slices.ContainsFunc(agents, func(a api.Agent) bool {
+		return a.Version != nil && slices.ContainsFunc(a.Version.Deliveries, func(d api.AgentDelivery) bool { return d.Bucket != "" })
+	})
+	if integrations {
+		list, err := client.ListOutboundIntegrationOffers(ctx)
+		if err != nil {
+			return names, fmt.Errorf("read AI integrations: %w", err)
+		}
+		for _, i := range list.Items {
+			names.integrations[i.ID] = i.Name
+		}
+	}
+	if buckets {
+		if app == "" {
+			return names, errors.New("an agent delivers to a bucket; name the app that owns it with --app")
+		}
+		list, err := client.ListObjectBuckets(ctx, app)
+		if err != nil {
+			return names, fmt.Errorf("read buckets: %w", err)
+		}
+		for _, b := range list.Items {
+			if b.Scope == "" || b.Scope == api.DefaultEnvScope {
+				names.buckets[b.ID] = b.Name
+			}
+		}
+	}
+	return names, nil
+}
+
+// pulledAgent is the gregale.yaml entry of an agent. It refuses a setting the
+// file cannot express instead of dropping it.
+func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig, error) {
+	v := agent.Version
+	if v == nil {
+		return gregalemanifest.AgentConfig{}, errors.New("it has no version")
+	}
+	if v.Harness.Image != "" {
+		return gregalemanifest.AgentConfig{}, errors.New("its image was built from another project; copy that folder and set harness.build")
+	}
+	switch {
+	case v.RecordContent:
+		return gregalemanifest.AgentConfig{}, errors.New("record_content cannot be written to gregale.yaml")
+	case v.KeepWorkspace:
+		return gregalemanifest.AgentConfig{}, errors.New("keep_workspace cannot be written to gregale.yaml")
+	}
+	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
+		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
+		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
+		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate}
+	for provider, id := range v.Integrations {
+		name, ok := names.integrations[id]
+		if !ok {
+			return out, fmt.Errorf("its %s integration %s no longer exists", provider, id)
+		}
+		if out.Models == nil {
+			out.Models = map[string]string{}
+		}
+		out.Models[provider] = name
+	}
+	for _, d := range v.Deliveries {
+		delivery := gregalemanifest.AgentDeliveryConfig{Type: d.Type, Field: d.Field, Prefix: d.Prefix}
+		if d.Bucket != "" {
+			name, ok := names.buckets[d.Bucket]
+			if !ok {
+				return out, fmt.Errorf("the app has no bucket %s, which the agent delivers to", d.Bucket)
+			}
+			delivery.Bucket = name
+		}
+		out.Deliver = append(out.Deliver, delivery)
+	}
+	return out, pullPolicy(&out, v.CapabilityPolicy)
+}
+
+func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPolicy) error {
+	if policy == nil {
+		return nil
+	}
+	switch {
+	case len(policy.Web) > 0:
+		return errors.New("capability_policy.web cannot be written to gregale.yaml")
+	case policy.Data != nil:
+		return errors.New("capability_policy.data cannot be written to gregale.yaml")
+	case policy.TaintMode != "":
+		return errors.New("capability_policy.taint_mode cannot be written to gregale.yaml")
+	}
+	for _, tool := range policy.Tools {
+		if !slices.Contains(api.AgentCapabilityTools, tool.Name) {
+			return fmt.Errorf("the tool %s cannot be written to gregale.yaml", tool.Name)
+		}
+		if out.Tools == nil {
+			out.Tools = map[string]string{}
+		}
+		out.Tools[tool.Name] = tool.Mode
+	}
+	for _, tool := range policy.Sensitive {
+		if policy.Lists(tool) {
+			out.Sensitive = append(out.Sensitive, tool)
+		}
+	}
+	if policy.Budgets != nil {
+		out.ToolCalls = policy.Budgets.ToolCalls
+	}
+	return nil
+}
+
+func manifestSeconds(seconds int) string {
+	switch {
+	case seconds == 0:
+		return ""
+	case seconds%60 == 0:
+		return fmt.Sprintf("%dm", seconds/60)
+	}
+	return fmt.Sprintf("%ds", seconds)
+}
+
+// manifestUSD writes millicents as an exact amount; one USD is 100,000.
+func manifestUSD(millicents int64) string {
+	if millicents == 0 {
+		return ""
+	}
+	fraction := strings.TrimRight(fmt.Sprintf("%05d", millicents%100_000), "0")
+	for len(fraction) < 2 {
+		fraction += "0"
+	}
+	return fmt.Sprintf("%d.%s", millicents/100_000, fraction)
+}
+
+// mergeManifestAgents adds the agents to the manifest's agents: list and
+// keeps the rest of the file. An agent it already declares is replaced only
+// with force.
+func mergeManifestAgents(before []byte, agents []gregalemanifest.AgentConfig, force bool) ([]byte, error) {
+	var document yaml.Node
+	if err := yaml.Unmarshal(before, &document); err != nil {
+		return nil, fmt.Errorf("read gregale.yaml: %w", err)
+	}
+	if len(document.Content) == 0 {
+		document = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, errors.New("gregale.yaml must be a YAML mapping")
+	}
+	list := devSetupMappingValue(root, "agents")
+	if list == nil {
+		list = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "agents"}, list)
+	}
+	if list.Kind != yaml.SequenceNode {
+		return nil, errors.New("gregale.yaml agents must be a list")
+	}
+	for _, agent := range agents {
+		var value yaml.Node
+		if err := value.Encode(agent); err != nil {
+			return nil, err
+		}
+		at := slices.IndexFunc(list.Content, func(n *yaml.Node) bool {
+			name := devSetupMappingValue(n, "name")
+			return name != nil && name.Value == agent.Name
+		})
+		switch {
+		case at < 0:
+			list.Content = append(list.Content, &value)
+		case force:
+			list.Content[at] = &value
+		default:
+			return nil, fmt.Errorf("gregale.yaml already declares agent %q; --force replaces it", agent.Name)
+		}
+	}
+	var output bytes.Buffer
+	encoder := yaml.NewEncoder(&output)
+	encoder.SetIndent(devSetupIndent(before))
+	if err := errors.Join(encoder.Encode(&document), encoder.Close()); err != nil {
+		return nil, err
+	}
+	manifest, err := gregalemanifest.ParseBytes(output.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("check gregale.yaml: %w", err)
+	}
+	if err := manifest.ValidateForPlan(api.PlanScale); err != nil {
+		return nil, fmt.Errorf("check gregale.yaml: %w", err)
+	}
+	return output.Bytes(), nil
+}
+
+// writeAgentPrompt writes the prompt file below dir, following no link that
+// leaves it. A file with other content is replaced only with force.
+func writeAgentPrompt(dir string, agent gregalemanifest.AgentConfig, force bool) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	file := filepath.FromSlash(agent.Prompt)
+	if err := root.Mkdir(filepath.Dir(file), 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	current, err := root.ReadFile(file)
+	switch {
+	case err == nil && string(current) == agent.PromptText:
+		return nil
+	case err == nil && !force:
+		return fmt.Errorf("%s exists with other content; --force replaces it", agent.Prompt)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	return root.WriteFile(file, []byte(agent.PromptText), 0o644)
+}
+
+// cmdAgentAdopt hands an agent made through the API to an app.
+func cmdAgentAdopt(args []string) int {
+	fs := newFlagSet("agents adopt", flag.ContinueOnError)
+	app := fs.String("app", "", "app whose gregale.yaml will manage the agent")
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || *app == "" {
+		PrintUsage(os.Stderr, agentAdoptUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	out, err := client.AdoptAgent(context.Background(), fs.Arg(0), *app)
+	if err != nil {
+		return printErr("Could not adopt the agent", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(out))
+	}
+	PrintOK(osStdout, "%s now belongs to %s. Runs keep version %d until the app's next release", terminalSafe(out.Agent), terminalSafe(out.App), out.Version)
+	return 0
+}

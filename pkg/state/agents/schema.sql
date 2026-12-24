@@ -105,7 +105,10 @@ CREATE TABLE agents (
  latest_version integer NOT NULL DEFAULT 0,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- deleted_at timestamptz
+ deleted_at timestamptz,
+ app_id uuid,
+ adopted_version integer,
+ adopted_at timestamptz
 );
 CREATE TABLE agent_versions (
  agent_id uuid NOT NULL,
@@ -126,6 +129,9 @@ CREATE TABLE agent_versions (
  capability_policy jsonb,
  record_content boolean NOT NULL DEFAULT false,
  keep_workspace boolean NOT NULL DEFAULT false,
+ spec_digest text,
+ triggers jsonb NOT NULL DEFAULT '[]',
+ tests jsonb NOT NULL DEFAULT '[]',
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -169,7 +175,9 @@ CREATE TABLE agent_runs (
  workflow_run_id uuid,
  workflow_step text,
  workflow_event text,
- input_untrusted boolean NOT NULL DEFAULT false
+ input_untrusted boolean NOT NULL DEFAULT false,
+ source_sha256 text,
+ source_bytes bigint
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,
@@ -259,6 +267,8 @@ CREATE TABLE object_buckets (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  app_id uuid NOT NULL,
+ name text NOT NULL,
+ scope text NOT NULL,
  state text NOT NULL
 );
 CREATE TABLE platform_mail_agent_run_observations (
@@ -980,7 +990,21 @@ CREATE TABLE deployments (
  error text,
  rootfs_key text NOT NULL DEFAULT '',
  deleted_at timestamptz,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ agents jsonb
+);
+CREATE FUNCTION app_released_deployment(p_app uuid, p_scope text) RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$;
+CREATE FUNCTION app_released_agents(p_app uuid, p_scope text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
+CREATE TABLE inbound_webhook_endpoints (
+ id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ provider text NOT NULL
+);
+CREATE TABLE workflow_webhook_bindings (
+ endpoint_id uuid NOT NULL,
+ workflow_name text NOT NULL
 );
 CREATE TABLE layer_artifact_retention (
  storage_key text PRIMARY KEY,
@@ -2146,3 +2170,39 @@ CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_typ
 RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;
 CREATE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
 RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;
+
+CREATE TABLE agent_dev_sources (
+ account_id uuid NOT NULL,
+ sha256 text NOT NULL,
+ bytes bigint NOT NULL,
+ ready_at timestamptz,
+ last_used_at timestamptz NOT NULL
+);
+
+CREATE TABLE deployment_agent_tests (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ deployment_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ agent_version integer NOT NULL,
+ agent_name text NOT NULL,
+ case_name text NOT NULL,
+ advisory boolean NOT NULL DEFAULT false,
+ state text NOT NULL DEFAULT 'pending',
+ attempt integer NOT NULL DEFAULT 0,
+ run_id uuid,
+ detail text,
+ next_check_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ UNIQUE (deployment_id, agent_id, case_name)
+);
+CREATE TABLE agent_images (
+ account_id uuid NOT NULL,
+ digest text NOT NULL,
+ app_id uuid NOT NULL,
+ deployment_id uuid,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, digest)
+);
