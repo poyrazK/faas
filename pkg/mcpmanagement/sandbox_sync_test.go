@@ -28,6 +28,12 @@ func TestSandboxSyncTool(t *testing.T) {
 			data, _ := json.Marshal(api.NewProblem(409, api.CodeSandboxSyncBulkDelete, "Sync would delete many files", "60 of 60 synced files"))
 			return LocalCLIResult{ExitCode: 1, Stderr: data}, nil
 		}
+		if slices.Contains(args, "--show-conflicts") {
+			return LocalCLIResult{Stdout: []byte(`{"conflicts":[{"path":"main.go","remote":"f:bb","places":[{"local":"mine","remote":"theirs"}]}]}`)}, nil
+		}
+		if args[2] == "undo" {
+			return LocalCLIResult{Stdout: []byte(`{"restored":1}`)}, nil
+		}
 		if conflict {
 			p := api.NewProblem(409, api.CodeSandboxSyncConflict, "Sync conflict", "1 path changed on both sides")
 			p.SyncConflicts = []api.SandboxSyncConflict{{Path: "main.go", Local: "f:aa", Remote: "f:bb", Base: "f:cc"}}
@@ -51,9 +57,24 @@ func TestSandboxSyncTool(t *testing.T) {
 	}
 	conflict = true
 	out = callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir}, false)
-	if string(out["applied"]) != "false" || !strings.Contains(string(out["code"]), api.CodeSandboxSyncConflict) || !strings.Contains(string(out["conflicts"]), "main.go") {
+	if string(out["applied"]) != "false" || !strings.Contains(string(out["code"]), api.CodeSandboxSyncConflict) || !strings.Contains(string(out["conflicts"]), "theirs") {
 		t.Fatalf("conflict result = %v", out)
 	}
+	conflict = false
+	callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir,
+		"resolved": []map[string]string{{"path": "main.go", "remote": "f:bb"}}}, false)
+	if last := calls[len(calls)-1]; !slices.Equal(last[len(last)-2:], []string{"--resolved", "f:bb=main.go"}) {
+		t.Fatalf("resolved args = %v", last)
+	}
+	if !listedTools(t, ctx, cs)[sandboxSyncUndoTool] {
+		t.Fatal("the undo tool is not listed")
+	}
+	out = callTool(t, ctx, cs, sandboxSyncUndoTool, map[string]any{"path": dir, "from": "latest", "file": "main.go"}, false)
+	if want := []string{"sandbox", "session", "undo", dir, "--from=latest", "--path=main.go"}; string(out["restored"]) != "1" || !slices.Equal(calls[len(calls)-1], want) {
+		t.Fatalf("undo = %v with %v", out, calls[len(calls)-1])
+	}
+	callTool(t, ctx, cs, sandboxSyncUndoTool, map[string]any{"path": dir, "force": true}, true)
+	calls = calls[:2]
 	bulk = true
 	out = callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir, "allow_deletes": true}, false)
 	if string(out["applied"]) != "false" || !strings.Contains(string(out["code"]), api.CodeSandboxSyncBulkDelete) || !slices.Contains(calls[2], "--allow-deletes") {
