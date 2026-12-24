@@ -1,6 +1,6 @@
--- filename: 20261224102155200_sandbox_browser_type_secret_validate.sql
+-- filename: 20261224121057200_sandbox_browser_type_secret_validate.sql
 -- migration-compat: expand
--- ADR-20261202083459 amendment 2: validates the CHECK 20261224102155100
+-- ADR-20261202083459 amendment 2: validates the CHECK 20261224121057100
 -- added, in its own transaction so the scan never blocks writes, before
 -- briefly locking to drop the narrower one it replaces.
 -- +goose NO TRANSACTION
@@ -15,7 +15,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v18_c
 
 -- +goose Down
 SET lock_timeout = '5s';
--- type_secret rows may exist until 20261224102155100 rolls back, so the
+-- type_secret rows may exist until 20261224121057100 rolls back, so the
 -- narrower CHECK comes back NOT VALID.
 -- +goose StatementBegin
 DO $secret$
