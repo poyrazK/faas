@@ -2620,6 +2620,71 @@ test('typed secrets are taken out in every form they show up in', () => {
   assert.throws(() => s.add('línea'), /printable ASCII/);
 });
 
+test('typed secrets are found however a page or server writes them', () => {
+  const s = capture.secretStore();
+  const v = 'pw"a|b&<9!~x';
+  s.add(v);
+  const strict = (t) => t.replace(/[^A-Za-z0-9~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  for (const f of ['pw\\"a|b\\u0026\\u003c9!~x', strict(v), strict(v).replace(/%/g, '%25'), 'pw%22a|b%26%3C9!~x', 'pw&quot;a|b&amp;&lt;9!~x',
+    'pw&#34;a&#x7c;b&#38;&#60;9&#33;~x', 'pw&amp;quot;a|b&amp;amp;&amp;lt;9!~x', JSON.stringify(JSON.stringify(v)).slice(3, -3), v.toUpperCase()]) {
+    assert.equal(s.scrub(`<${f}>`), '<[redacted]>', f);
+  }
+  // Inside a longer base64: a Basic credential, wherever the value starts.
+  for (const user of ['', 'a:', 'ab:', 'abc:', 'user:']) {
+    for (const url of [false, true]) {
+      let b = Buffer.from(user + v + '#tail').toString('base64');
+      b = url ? b.replace(/\+/g, '-').replace(/\//g, '_') : b;
+      const left = s.scrub(`Basic ${b}`).replace('[redacted]', '');
+      assert.ok(s.scrub(`Basic ${b}`).includes('[redacted]') && left.length <= 'Basic '.length + 18, `${user} ${s.scrub(b)}`);
+    }
+  }
+  // Values made of what the patterns themselves use, and the longest one.
+  for (const odd of ['%41%%25&amp;', '\\\\n\\"\\', '$&[x]*(a|b)', 'a  b + c', '\\'.repeat(200) + '"'.repeat(200), '%'.repeat(4096), '&"'.repeat(2048)]) {
+    const o = capture.secretStore();
+    o.add(odd);
+    for (const f of [odd, JSON.stringify(odd).slice(1, -1), encodeURIComponent(odd)]) {
+      assert.equal(o.scrub(`<${f}>`), '<[redacted]>', f.slice(0, 40));
+    }
+    const began = Date.now();
+    o.scrub(('\\'.repeat(500) + '%25'.repeat(500) + '&amp;'.repeat(500) + ' + ').repeat(40));
+    assert.ok(Date.now() - began < 5_000, `slow on ${odd.slice(0, 20)}`);
+  }
+});
+
+test('capture reads take typed secrets out before a filter, a cut and base64', async () => {
+  const secrets = capture.secretStore();
+  secrets.add('hunter22');
+  secrets.add('4821');
+  const store = capture.captureStore({ bodies: true, scrub: secrets.scrub, scrubBase64: secrets.scrubBase64 });
+  const one = (key, url, type, body, base64) => {
+    const e = store.request(key, 'T', { timestamp: 1, wallTime: 1, type: 'Document', request: { method: 'GET', url } });
+    store.response(key, { response: { status: 200, mimeType: type } });
+    store.finished(key, { timestamp: 2, encodedDataLength: 1 });
+    store.setBody(e, body, base64);
+  };
+  one('a', 'https://a.test/login?p=hunter22', 'application/octet-stream', Buffer.from('\x00\xffecho hunter22\x01', 'latin1').toString('base64'), true);
+  one('b', 'https://a.test/x.png', 'image/png', '/9j/AAAA4821BBBB', true);
+  const page = (urlContains) => store.networkPage({ urlContains }).entries.length;
+  assert.equal(page('a.test/login'), 1);
+  assert.equal(page('p=h'), 0, 'the filter confirms no guess');
+  const body = secrets.scrubCapture(store.body(1));
+  assert.equal(Buffer.from(body.body, 'base64').toString('latin1'), '\x00\xffecho [redacted]\x01');
+  assert.equal(secrets.scrubCapture(store.body(2)).body, '/9j/AAAA4821BBBB', 'a chance match in a picture');
+  const har = JSON.stringify(secrets.scrubCapture(store.har()));
+  assert.ok(har.includes('/9j/AAAA4821BBBB') && !har.includes('hunter22') && !har.includes(Buffer.from('hunter22').toString('base64').slice(0, 9)), har);
+});
+
+test('a saved profile leaves out what the browser kept of typed fields', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-psec-'));
+  mkdirSync(join(dir, 'a', 'Default', 'Sessions'), { recursive: true });
+  for (const f of ['Sessions/Session_1', 'Web Data', 'Web Data-journal', 'Cookies']) {
+    writeFileSync(join(dir, 'a', 'Default', f), 'hunter22');
+  }
+  capture.copyProfile(join(dir, 'a'), join(dir, 'b'));
+  assert.deepEqual(readdirSync(join(dir, 'b', 'Default')), ['Cookies']);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('act answers nothing unchecked once a secret was typed, and captures leave it out', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gb-sec-'));
   const socket = join(dir, 's');
@@ -2656,6 +2721,10 @@ test('type_secret types only into a field on the credential\'s own https pages, 
     'http://login.acme.test/': form,
     'https://evil.test/frame': `${form}<iframe src="https://login.acme.test/" style="width:500px;height:400px"></iframe>`,
     'https://www.acme.test/frame': `<iframe src="https://login.acme.test/" style="width:500px;height:400px"></iframe>`,
+    'https://login.acme.test/swap': `<style>input,button{display:block;width:300px}</style><div id=box><input type=password id=p aria-label=pass></div><button aria-label=show
+      onclick="const n=document.createElement('input');n.id='p';n.value=p.value;n.setAttribute('aria-label','pass');box.replaceChildren(n)">show</button><p id=echo></p><script>
+      window.state='';box.addEventListener('input',(e)=>{state=e.target.value;echo.textContent='Your code is '+state;});</script>`,
+    'https://login.acme.test/otp': `<input id=p aria-label=pass oninput="window.sent=(window.sent||'')+this.value;this.value=''"><input type=number id=n aria-label=num>`,
     'https://login.acme.test/srcdoc': `<iframe srcdoc='<input type=password aria-label=pass>' style="width:500px;height:400px"></iframe>`,
     'https://login.acme.test/sandboxed': `<iframe sandbox srcdoc='<input type=password aria-label=pass>' style="width:500px;height:400px"></iframe>`,
   };
@@ -2725,6 +2794,32 @@ test('type_secret types only into a field on the credential\'s own https pages, 
   out = await act('type', '--ref', String(user.ref), '--', 'plain');
   assert.equal(out.elements.find((e) => e.name === 'user').value, 'plain');
   assert.equal(await ev('getComputedStyle(u).webkitTextSecurity'), 'none');
+
+  // The page puts another field in its place: still dots. What it prints
+  // is taken out before the agent's cut, and a wait confirms no guess.
+  out = await tries('https://login.acme.test/swap', 'pass');
+  assert.equal(await ev('p.autocomplete'), 'off');
+  await act('click', '--ref', String(out.elements.find((e) => e.name === 'show').ref));
+  assert.equal(await ev('p.type + p.value'), `text${value}`);
+  assert.equal(await ev('getComputedStyle(p).webkitTextSecurity'), 'disc');
+  await ev("p.style.cssText = ''");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await ev('getComputedStyle(p).webkitTextSecurity'), 'disc');
+  const upTo = (await act('snapshot')).text.indexOf('Your code is ') + 'Your code is '.length;
+  for (const n of [1, 5, value.length]) {
+    const cutText = (await act('snapshot', '--max-chars', String(upTo + n))).text;
+    assert.equal(cutText.slice(upTo), '[redacted]'.slice(0, n));
+  }
+  assert.equal((await act('wait', '--for', 'text', '--timeout', '3', '--', 'code is H')).wait_met, false);
+  assert.equal((await act('wait', '--for', 'text', '--timeout', '3', '--', 'Your code is')).wait_met, true);
+  // Cleared, the page hears of it.
+  await act('type', '--ref', String((await act('snapshot')).elements.find((e) => e.name === 'pass').ref), '--', '');
+  assert.equal(await ev('p.value + state'), '');
+  // A field that takes a code and empties itself did take it.
+  out = await tries('https://login.acme.test/otp', 'pass');
+  assert.equal(out.typed_secret.site, 'login.acme.test');
+  assert.equal(await ev('sent'), value);
+  await assert.rejects(tries('https://login.acme.test/otp', 'num'), /did not take the text/);
 
   // Frames: every page up to the tab must be one of the sites.
   assert.equal((await tries('https://www.acme.test/frame', 'pass', ['*.acme.test'])).typed_secret.site, 'login.acme.test');
