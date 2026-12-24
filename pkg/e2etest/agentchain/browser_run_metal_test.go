@@ -161,7 +161,8 @@ func openBrowserShop(t *testing.T, ctx context.Context, d *desktopTool) string {
 	if got, err := d.exec(ctx, sb.ID, []string{"sh", "-c", write}, false, false, 20*time.Second); err != nil || got.ExitCode != 0 {
 		t.Fatalf("write the shop: %v %+v", err, got)
 	}
-	if _, err := d.exec(ctx, sb.ID, []string{"node", "/tmp/shop.cjs"}, false, true, 20*time.Second); err != nil {
+	// A background command also ends at its timeout: the shop outlives the runs.
+	if _, err := d.exec(ctx, sb.ID, []string{"node", "/tmp/shop.cjs"}, false, true, time.Hour); err != nil {
 		t.Fatalf("start the shop: %v", err)
 	}
 	up := "for i in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:8090/ && exit 0; sleep 0.2; done; exit 1"
