@@ -1,7 +1,7 @@
--- filename: 20261224172811400_platform_tenant_agent_keys_scope.sql
+-- filename: 20261224201203400_platform_tenant_agent_keys_scope.sql
 -- migration-compat: expand
 -- ADR-20261222164500 slices 3 and 4: tenant tokens gain the platform_tenant:agents:*
--- scopes. The v4 scope check replaces v3; 20261224172811500 validates it and drops v3.
+-- scopes. The v4 scope check replaces v3; 20261224201203500 validates it and drops v3.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

@@ -1,7 +1,7 @@
--- filename: 20261224172811500_platform_tenant_agent_keys_scope_validate.sql
+-- filename: 20261224201203500_platform_tenant_agent_keys_scope_validate.sql
 -- migration-compat: expand
 -- ADR-20261222164500 slice 3: validates the v4 tenant token scope check that
--- 20261224172811400 added NOT VALID and drops v3, which it replaces.
+-- 20261224201203400 added NOT VALID and drops v3, which it replaces.
 -- +goose NO TRANSACTION
 
 -- +goose Up
