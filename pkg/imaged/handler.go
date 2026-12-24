@@ -357,6 +357,10 @@ type Handler struct {
 	// guard they could concurrently rebuild the same ext4 and race the
 	// StorageBackend publication.
 	runtimeBaseMu sync.Mutex
+	// runtimeReleaseLocks serializes staging of one immutable runtime release
+	// input (ADR-736), apart from runtimeBaseMu: a release is staged under a
+	// private key and shares nothing with the mutable bases.
+	runtimeReleaseLocks runtimeReleaseLocks
 	// upstreamBaseMu serializes upstream base staging with upstream base GC
 	// (ADR-20261205152258), apart from runtimeBaseMu so a customer's base
 	// pull never delays platform runtime-base staging.
