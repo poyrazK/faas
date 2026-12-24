@@ -43,7 +43,9 @@ type Inputs struct {
 	SLOEpisodes []state.Customer360SLOEpisode
 	AppNames    map[string]string
 	// HealthScore is set when the health capability is on.
-	HealthScore     *api.Customer360HealthScore
+	HealthScore *api.Customer360HealthScore
+	// UpgradeSignal is set when the upgrade-signals capability is on.
+	UpgradeSignal   *api.CustomerUpgradeSignal
 	Start, End, Now time.Time
 	Unavailable     []string
 }
@@ -79,7 +81,7 @@ func Build(in Inputs) api.Customer360Response {
 	if in.UserHash != "" && !slices.Contains(in.Unavailable, PartUsers) {
 		out.User = user(in)
 	}
-	out.HealthScore = in.HealthScore
+	out.HealthScore, out.UpgradeSignal = in.HealthScore, in.UpgradeSignal
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(in.Unavailable)))
 	return out
 }

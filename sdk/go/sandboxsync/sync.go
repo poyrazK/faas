@@ -6,13 +6,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -89,6 +89,10 @@ type Options struct {
 	// AllowDeletes makes deletes a sync otherwise stops at: more than 50
 	// files on one side, or over a quarter of the synced files.
 	AllowDeletes bool
+	// NoMerge makes every path both sides edited a conflict. By default a
+	// two-way sync with OnConflict fail or keep-both merges a text file whose
+	// edits are on different lines.
+	NoMerge bool
 	// DryRun plans only.
 	DryRun bool
 	// StateDir holds the base files; "" is the CLI's, under the user cache
@@ -108,7 +112,7 @@ type Side struct {
 // PlannedOp is one change a sync makes.
 type PlannedOp struct {
 	Side string `json:"side"` // push or pull
-	Op   string `json:"op"`   // put or delete
+	Op   string `json:"op"`   // put, delete or merge
 	Path string `json:"path"`
 }
 
@@ -153,6 +157,11 @@ type Result struct {
 	Conflicts  []Conflict  `json:"conflicts,omitempty"`
 	LeftLocal  []string    `json:"left_local,omitempty"`
 	LeftRemote []string    `json:"left_remote,omitempty"`
+	// Merged are the files both sides edited that were merged, here and in
+	// the sandbox.
+	Merged []string `json:"merged,omitempty"`
+	// KeptAs names the local files this sync replaced or deleted, for Undo.
+	KeptAs string `json:"kept_as,omitempty"`
 }
 
 // APIError is a refused request.
@@ -175,6 +184,11 @@ var errChanged = errors.New("the sandbox changed while syncing; run the sync aga
 
 // Sync syncs localDir with a directory of the session's workspace.
 func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options) (Result, error) {
+	return c.sync(ctx, sandboxID, localDir, o, nil)
+}
+
+// sync is Sync; state, when set, is what a Watch keeps between its syncs.
+func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options, state *syncState) (Result, error) {
 	direction, policy := o.Direction, o.OnConflict
 	if direction == "" {
 		direction = DirectionBoth
@@ -206,10 +220,26 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 	if err != nil {
 		return Result{}, err
 	}
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true,
+	stateDir, err := stateDirOr(o.StateDir)
+	if err != nil {
+		return Result{}, err
+	}
+	// The hashes of the last scan, which the CLI shares: only files changed
+	// since are read.
+	var hashes *wsync.FileCache
+	if state != nil {
+		hashes = state.hashes
+		hashes.Begin()
+	} else {
+		hashes = openHashes(stateDir, local)
+	}
+	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes,
 		Limits: wsync.ScanLimits{MaxEntries: MaxEntries}})
 	if err != nil {
 		return Result{}, fmt.Errorf("read the local directory: %w", err)
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err == nil {
+		_ = hashes.Save() // without it the next sync reads every file again
 	}
 	s := &session{c: c, id: sandboxID}
 	// The scan's matcher holds the nested .gitignore patterns too.
@@ -218,17 +248,23 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 	if err != nil {
 		return Result{}, fmt.Errorf("read the sandbox directory: %w", err)
 	}
-	stateDir := o.StateDir
-	if stateDir == "" {
-		cache, err := os.UserCacheDir()
-		if err != nil {
-			return Result{}, err
-		}
-		stateDir = filepath.Join(cache, "gregale", "sync")
-	}
 	statePath := BasePath(stateDir, sandboxID, local, rel)
-	base, gitHead := loadBase(statePath, sandboxID, local, rel)
-	localIdx, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
+	agreed, gitHead := loadBase(statePath, sandboxID, local, rel)
+	before, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
+	if state != nil {
+		state.tree = maps.Clone(before)
+		state.matcher.Store(matcher)
+	}
+	bases := wsync.OpenBases(statePath)
+	merges := !o.NoMerge && direction == DirectionBoth && (policy == OnConflictFail || policy == OnConflictKeepBoth)
+	var m merged
+	if merges {
+		both := wsync.PlanSync(agreed, before, remoteIdx, direction, OnConflictFail).Conflicts
+		if m, err = s.merge(ctx, rel, root, bases, both, agreed, before, remoteIdx, stateDir); err != nil {
+			return Result{}, fmt.Errorf("merge the edits of both sides: %w", err)
+		}
+	}
+	base, localIdx := m.rebase(agreed, before, remoteIdx)
 	plan := wsync.PlanSync(base, localIdx, remoteIdx, direction, policy)
 	res := Result{SandboxID: sandboxID, Local: local, Remote: "/workspace/" + rel, Direction: direction, DryRun: o.DryRun,
 		InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote}
@@ -244,6 +280,10 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 	for _, p := range plan.KeepBoth {
 		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: wsync.OpPut, Path: wsync.ConflictCopy(p)})
 	}
+	for _, e := range sortedIndex(m.entries) {
+		res.Merged = append(res.Merged, e.Path)
+		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: "merge", Path: e.Path})
+	}
 	for _, op := range plan.Push {
 		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPush, Op: op.Kind, Path: op.Path})
 	}
@@ -255,20 +295,44 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 	if len(plan.Conflicts) > 0 || len(res.HeldDeletes) > 0 || o.DryRun {
 		return res, nil
 	}
+	preserve := wsync.OpenTrash(stateDir).Preserve(root, local, sandboxID, &res.KeptAs)
+	// savePulled keeps a base that records what the sync changed here, when
+	// it stops after that: the next one would otherwise see those paths as
+	// changed on both sides.
+	savePulled := func(base, here wsync.Index) error {
+		if res.Pulled.Written+res.Pulled.Deleted == 0 {
+			return nil
+		}
+		pulled := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, here, remoteIdx)
+		if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
+			Entries: sortedIndex(pulled), GitHead: gitHead}); err != nil {
+			return fmt.Errorf("the pulled files were written, but the sync's record could not be saved: %w", err)
+		}
+		return nil
+	}
 	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {
-		pulled, chunks, err := s.pull(ctx, rel, root, plan, remoteIdx, stateDir)
+		pulled, chunks, err := s.pull(ctx, rel, root, plan, remoteIdx, stateDir, preserve)
 		if err != nil {
 			return res, err
 		}
 		if !pulled.Applied {
-			// The pull applied to the local tree: Apply's "local" is the
-			// sandbox's version and its "remote" is what the tree holds.
-			for _, cf := range pulled.Conflicts {
-				res.Conflicts = append(res.Conflicts, Conflict{Path: cf.Path, Local: cf.Remote, Remote: cf.Local, Base: cf.Base})
-			}
+			res.Conflicts = localConflicts(pulled.Conflicts)
 			return res, nil
 		}
 		res.Pulled = Side{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes, Chunks: chunks}
+		state.pulled(plan, remoteIdx)
+	}
+	if len(m.entries) > 0 {
+		wrote, err := m.write(ctx, root, bases, before, preserve)
+		if err != nil {
+			return res, errors.Join(fmt.Errorf("write the merged files: %w", err), savePulled(agreed, before))
+		}
+		if !wrote.Applied {
+			res.Merged, res.Conflicts = nil, localConflicts(wrote.Conflicts)
+			return res, savePulled(agreed, before)
+		}
+		res.Pulled.Written += wrote.Written
+		state.wrote(m.entries)
 	}
 	if len(plan.Push) > 0 {
 		pushed, err := s.push(ctx, rel, root, plan.Push, remoteIdx)
@@ -280,17 +344,7 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 		}
 		if errors.As(err, &apiErr) && apiErr.Code == codeSyncConflict {
 			res.Conflicts = apiErr.Conflicts
-			if res.Pulled.Written+res.Pulled.Deleted > 0 {
-				// The pull already changed the local tree: keep a base that
-				// records it, so the next sync does not see those paths as
-				// changed on both sides.
-				pulled := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, localIdx, remoteIdx)
-				if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
-					Entries: sortedIndex(pulled), GitHead: gitHead}); err != nil {
-					return res, fmt.Errorf("the pulled files were written, but the sync's record could not be saved: %w", err)
-				}
-			}
-			return res, nil
+			return res, savePulled(base, localIdx)
 		}
 		if err != nil {
 			return res, err
@@ -298,11 +352,21 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 		res.Pushed = pushed
 	}
 	res.Applied = true
+	next := plan.NextBase(base, localIdx, remoteIdx)
 	if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
-		Entries: sortedIndex(plan.NextBase(base, localIdx, remoteIdx)), GitHead: gitHead}); err != nil {
+		Entries: sortedIndex(next), GitHead: gitHead}); err != nil {
 		return res, fmt.Errorf("the sync finished, but its record could not be saved (the next sync compares the trees afresh): %w", err)
 	}
+	if merges {
+		bases.Keep(root, next)
+	}
 	return res, nil
+}
+
+// openHashes opens the hashes kept for local, which the CLI shares.
+func openHashes(stateDir, local string) *wsync.FileCache {
+	sum := sha256.Sum256([]byte(local))
+	return wsync.OpenFileCache(filepath.Join(stateDir, hex.EncodeToString(sum[:16])+".hashes"))
 }
 
 func sortedIndex(idx wsync.Index) []wsync.Entry {
@@ -318,7 +382,8 @@ func sortedIndex(idx wsync.Index) []wsync.Entry {
 // fetches (keep-both copies renamed) and its deletes, each expecting the
 // local version the plan saw. Applying them together lets a directory the
 // sandbox replaced with a file (or a file with a directory) converge.
-func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsync.SyncPlan, remote wsync.Index, stateDir string) (wsync.ApplyResult, *Chunks, error) {
+func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsync.SyncPlan, remote wsync.Index, stateDir string,
+	preserve func([]wsync.Replaced) error) (wsync.ApplyResult, *Chunks, error) {
 	var fetch []string
 	var deletes []wsync.Op
 	want, expect, rename := map[string]string{}, map[string]string{}, map[string]string{}
@@ -338,8 +403,8 @@ func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsyn
 		rename[p] = wsync.ConflictCopy(p)
 		expect[wsync.ConflictCopy(p)] = wsync.Absent
 	}
-	opts := wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: len(fetch) + len(deletes),
-		Rename: rename, Expect: expect, Deletes: deletes}
+	opts := wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + wsync.NewID(), MaxEntries: len(fetch) + len(deletes),
+		Rename: rename, Expect: expect, Deletes: deletes, Preserve: preserve}
 	if len(fetch) == 0 {
 		var none bytes.Buffer
 		if err := wsync.WriteStream(&none, root, nil, false); err != nil {
@@ -462,7 +527,7 @@ func (s *session) mint(ctx context.Context) error {
 			return fmt.Errorf("read the session: %w", err)
 		}
 		if !liveStates[v.State] || v.CloseRequested != "" {
-			return fmt.Errorf("sandbox %s is %s", s.id, v.State)
+			return fmt.Errorf("sandbox %s is %s: %w", s.id, v.State, ErrSessionEnded)
 		}
 		if callableStates[v.State] && v.Token != "" {
 			s.token = v.Token
@@ -677,10 +742,4 @@ func workspaceRel(to string) (string, error) {
 		return "", errOutside
 	}
 	return clean, nil
-}
-
-func newID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }

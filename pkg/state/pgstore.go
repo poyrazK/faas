@@ -26398,7 +26398,7 @@ func (s *PgStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecret
 		return ErrConflict
 	}
 	if configChanged {
-		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID); err != nil {
+		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID, secret.Scope); err != nil {
 			return err
 		}
 	}
@@ -26440,7 +26440,7 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 	if tag.RowsAffected() == 0 {
 		return mapErr(tx.Commit(ctx))
 	}
-	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID); err != nil {
+	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID, scope); err != nil {
 		return err
 	}
 	return mapErr(tx.Commit(ctx))
@@ -26450,7 +26450,24 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 // invalidates every existing app snapshot inside the same transaction as a
 // managed PostgreSQL secret change. A later wake cannot restore credentials
 // from a snapshot captured before the binding mutation.
-func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID string) error {
+//
+// While nothing is live in a scope of its own, only that scope is touched: a
+// first production release (ADR-20261223170000) makes and removes production
+// credentials that the serving default deployments never read.
+func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID, scope string) error {
+	if scope != "" && scope != DefaultEnvScope {
+		q, app := sqlc.New(), mustPgUUID(appID)
+		live, err := q.AppScopeHasLiveDeployment(ctx, tx, sqlc.AppScopeHasLiveDeploymentParams{AppID: app, Scope: scope})
+		if err != nil {
+			return mapErr(err)
+		}
+		if !live {
+			if err := q.EnsureAppRuntimeConfigChange(ctx, tx, app); err != nil {
+				return mapErr(err)
+			}
+			return mapErr(q.InvalidateEnvBatchSnapshots(ctx, tx, sqlc.InvalidateEnvBatchSnapshotsParams{AppID: app, Scope: scope}))
+		}
+	}
 	if _, err := tx.Exec(ctx,
 		`insert into app_runtime_config_changes (app_id, changed_at) values ($1, now())
 		 on conflict (app_id) do update set changed_at = excluded.changed_at`,

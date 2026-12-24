@@ -2537,6 +2537,29 @@ const (
 	PlatformTenantFeatureFirstRetryAfter = 250 * time.Millisecond
 )
 
+// Refusals counted per platform tenant and UTC day (ADR-20261223121500 §2).
+const (
+	// PlatformTenantRefusalFlushInterval is how often a gateway writes the
+	// refusals it counted, and PlatformTenantRefusalFlushTimeout bounds one
+	// write.
+	PlatformTenantRefusalFlushInterval = 15 * time.Second
+	PlatformTenantRefusalFlushTimeout  = 5 * time.Second
+	// PlatformTenantRefusalBufferMax bounds the tenant, day, kind and
+	// feature counts a gateway holds between writes.
+	PlatformTenantRefusalBufferMax = 10_000
+	// PlatformTenantRefusalDays is how long the daily counts are kept.
+	PlatformTenantRefusalDays = 30
+)
+
+// Upgrade signals (ADR-20261223121500 §3): a customer refused on
+// UpgradeSignalMinDays of the last UpgradeSignalWindowDays UTC days, or
+// UpgradeSignalDayRefusals times in one of them, wants more than its plan.
+const (
+	UpgradeSignalWindowDays  = 7
+	UpgradeSignalMinDays     = 2
+	UpgradeSignalDayRefusals = 20
+)
+
 // Self-serve tenant plan changes (ADR-20261219084814).
 const (
 	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:
@@ -4306,9 +4329,10 @@ const (
 	// OutboundAICustomerThresholdPercent is the share of a customer's daily
 	// limit whose first crossing publishes ai.customer_limit_threshold;
 	// the once-a-day markers behind both customer limit events are kept
-	// OutboundAICustomerLimitEventRetentionDays.
+	// OutboundAICustomerLimitEventRetentionDays, so upgrade signals and
+	// customer health read their whole window.
 	OutboundAICustomerThresholdPercent        = 80
-	OutboundAICustomerLimitEventRetentionDays = 2
+	OutboundAICustomerLimitEventRetentionDays = UpgradeSignalWindowDays
 	// PlatformTenantAIMarkupMaxBasisPoints caps a tenant rate card's
 	// ai_markup_basis_points (ADR-20261212122309 slice 6): 100,000 basis
 	// points bills AI gateway cost at 11 times cost; 0 bills it at cost.
