@@ -1,0 +1,279 @@
+// adr: 20261223224611
+package agents_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+const triggerRepositoryID = 42
+
+type pullRequestRuns struct {
+	t    *testing.T
+	pool *pgxpool.Pool
+	*agents.Store
+}
+
+func newPullRequestRuns(t *testing.T, definitions ...string) *pullRequestRuns {
+	t.Helper()
+	pool := open(t)
+	f := &pullRequestRuns{t: t, pool: pool, Store: agents.New(pool)}
+	for _, name := range definitions {
+		if _, err := f.PutSandboxJobDefinition(t.Context(), account, name, api.CreateSandboxJobRequest{Command: []string{"make", name}}); err != nil {
+			t.Fatal(err)
+		}
+		trigger := api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}
+		if err := f.PutSandboxJobPullRequestTrigger(t.Context(), account, name, triggerRepositoryID, trigger, 32); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+func pullRequestSHA(c string) string { return strings.Repeat(c, 40) }
+
+func (f *pullRequestRuns) record(sha string, edit func(*agents.SandboxJobPullRequestEvent)) {
+	f.t.Helper()
+	e := agents.SandboxJobPullRequestEvent{Repository: "acme/api", RepositoryID: triggerRepositoryID, InstallationID: 7,
+		Number: 5, HeadSHA: sha, BaseBranch: "main", Start: true}
+	if edit != nil {
+		edit(&e)
+	}
+	if err := f.RecordSandboxJobPullRequest(f.t.Context(), account, e); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *pullRequestRuns) claim() agents.SandboxJobPullRequestRun {
+	f.t.Helper()
+	run, err := f.ClaimSandboxJobPullRequestRun(f.t.Context())
+	if err != nil {
+		f.t.Fatalf("claim: %v", err)
+	}
+	return run
+}
+
+func (f *pullRequestRuns) idle(what string) {
+	f.t.Helper()
+	if run, err := f.ClaimSandboxJobPullRequestRun(f.t.Context()); !errors.Is(err, agents.ErrNotFound) {
+		f.t.Fatalf("%s: claimed %+v %v, want nothing due", what, run, err)
+	}
+}
+
+func (f *pullRequestRuns) ok(err error) {
+	f.t.Helper()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// outcome reads one record as state/result/reason/generation.
+func (f *pullRequestRuns) outcome(name, sha string) string {
+	f.t.Helper()
+	var out string
+	err := f.pool.QueryRow(f.t.Context(), `SELECT concat_ws('/',state,COALESCE(result,'-'),reason,generation)
+		FROM sandbox_job_pull_request_runs WHERE account_id=$1 AND name=$2 AND head_sha=$3`, account, name, sha).Scan(&out)
+	if err != nil {
+		f.t.Fatalf("read the run of %s at %.4s: %v", name, sha, err)
+	}
+	return out
+}
+
+func (f *pullRequestRuns) count() int {
+	f.t.Helper()
+	var n int
+	f.ok(f.pool.QueryRow(f.t.Context(), `SELECT count(*) FROM sandbox_job_pull_request_runs`).Scan(&n))
+	return n
+}
+
+func (f *pullRequestRuns) start(run agents.SandboxJobPullRequestRun) agents.SandboxJob {
+	f.t.Helper()
+	job, err := f.CreateSandboxJob(f.t.Context(), sandboxAdmission(agents.SandboxAdmission{}), run.Key(), agents.SandboxJobInput{
+		CreateSandboxJobRequest: api.CreateSandboxJobRequest{Command: []string{"make"}},
+		Definition:              &api.SandboxJobDefinitionRef{Name: run.Definition, Revision: 1}, PullRequest: &run.SandboxJobPullRequestLink,
+	}, time.Now().Add(time.Hour))
+	f.ok(err)
+	f.ok(f.StartSandboxJobPullRequestRun(f.t.Context(), run, job))
+	return job
+}
+
+func (f *pullRequestRuns) endJob(job agents.SandboxJob, state string) {
+	f.t.Helper()
+	_, err := f.pool.Exec(f.t.Context(), `UPDATE sandbox_jobs SET state=$2 WHERE id=$1`, job.ID, state)
+	f.ok(err)
+}
+
+func TestSandboxJobPullRequestRecord(t *testing.T) {
+	f := newPullRequestRuns(t, "ci", "lint")
+	a := pullRequestSHA("a")
+	f.record(a, func(e *agents.SandboxJobPullRequestEvent) { e.RepositoryID = 43 })
+	f.record(a, func(e *agents.SandboxJobPullRequestEvent) { e.BaseBranch = "develop" })
+	f.record(a, func(e *agents.SandboxJobPullRequestEvent) { e.Start = false })
+	if n := f.count(); n != 0 {
+		t.Fatalf("%d runs for events no trigger matches", n)
+	}
+	// A renamed repository keeps its trigger, and the run uses the new name.
+	renamed := func(e *agents.SandboxJobPullRequestEvent) { e.Repository = "acme/backend" }
+	f.record(a, renamed)
+	f.record(a, renamed)
+	if n := f.count(); n != 2 {
+		t.Fatalf("%d runs after a redelivered event, want one per trigger", n)
+	}
+	if run := f.claim(); run.Repository != "acme/backend" || run.RepositoryID != triggerRepositoryID || run.Number != 5 || run.HeadSHA != a || !run.Recheck {
+		t.Fatalf("claimed %+v", run)
+	}
+
+	fork := pullRequestSHA("f")
+	f.record(fork, func(e *agents.SandboxJobPullRequestEvent) { e.Fork = true })
+	if got := f.outcome("ci", fork); got != "done/action_required/fork/0" {
+		t.Fatalf("fork run is %s", got)
+	}
+	if err := f.RecordSandboxJobPullRequest(t.Context(), other, agents.SandboxJobPullRequestEvent{Repository: "acme/api",
+		RepositoryID: triggerRepositoryID, InstallationID: 8, Number: 5, HeadSHA: a, BaseBranch: "main", Start: true}); err != nil || f.count() != 4 {
+		t.Fatalf("another account's event used this account's triggers: %v", err)
+	}
+}
+
+func TestSandboxJobPullRequestRunLimit(t *testing.T) {
+	f := newPullRequestRuns(t, "ci")
+	_, err := f.pool.Exec(t.Context(), `INSERT INTO sandbox_job_pull_request_runs (account_id,name,repository,repository_id,installation_id,pull_number,head_sha)
+		SELECT $1,'ci','acme/api',42,7,1000+n,repeat('c',40) FROM generate_series(1,$2::int) n`, account, api.SandboxJobPullRequestRunsWaitingMax)
+	f.ok(err)
+	a := pullRequestSHA("a")
+	f.record(a, nil)
+	if got := f.outcome("ci", a); got != "done/failure/SandboxJobPullRequestRunsWaitingMax/0" {
+		t.Fatalf("run over the limit is %s", got)
+	}
+	_, err = f.pool.Exec(t.Context(), `DELETE FROM sandbox_job_pull_request_runs WHERE pull_number>1000`)
+	f.ok(err)
+	f.record(a, nil)
+	if got := f.outcome("ci", a); got != "waiting/-//1" {
+		t.Fatalf("reopened below the limit, the run is %s", got)
+	}
+}
+
+func TestSandboxJobPullRequestRunLifecycle(t *testing.T) {
+	f := newPullRequestRuns(t, "ci")
+	ctx, a, b := t.Context(), pullRequestSHA("a"), pullRequestSHA("b")
+	f.record(a, nil)
+	run := f.claim()
+	f.idle("while claimed")
+	job := f.start(run)
+	if err := f.FinishSandboxJobPullRequestRun(ctx, run, agents.SandboxJobPullRequestSuccess, ""); !errors.Is(err, agents.ErrSandboxJobPullRequestRunLost) {
+		t.Fatalf("a used claim still writes: %v", err)
+	}
+	f.idle("while the job runs")
+
+	// A push makes the old run due, and the new one replaces it.
+	f.record(b, nil)
+	var older, newer agents.SandboxJobPullRequestRun
+	for range 2 {
+		if run := f.claim(); run.HeadSHA == a {
+			older = run
+		} else {
+			newer = run
+		}
+	}
+	if !older.Recheck || older.JobID != job.ID || older.State != agents.SandboxJobPullRequestRunning {
+		t.Fatalf("old run %+v", older)
+	}
+	older.Recheck = false
+	f.ok(f.DelaySandboxJobPullRequestRun(ctx, older, time.Minute, ""))
+	if live, err := f.ReplaceSandboxJobPullRequestRuns(ctx, newer); err != nil || live != 1 {
+		t.Fatalf("replace: %d %v", live, err)
+	}
+	f.ok(f.DelaySandboxJobPullRequestRun(ctx, newer, time.Minute, ""))
+	older = f.claim()
+	if older.HeadSHA != a || older.StopReason != agents.SandboxJobPullRequestSuperseded {
+		t.Fatalf("stopped run %+v", older)
+	}
+	f.endJob(job, api.SandboxJobCancelled)
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, older, agents.SandboxJobPullRequestCancelled, older.StopReason))
+	if got := f.outcome("ci", a); got != "done/cancelled/superseded/0" {
+		t.Fatalf("replaced run is %s", got)
+	}
+
+	// Pushing the old commit again tests it under a new key.
+	f.record(a, nil)
+	if got := f.outcome("ci", a); got != "waiting/-//1" {
+		t.Fatalf("restored commit is %s", got)
+	}
+}
+
+func TestSandboxJobPullRequestVerdictStays(t *testing.T) {
+	f := newPullRequestRuns(t, "ci")
+	a := pullRequestSHA("a")
+	f.record(a, nil)
+	run := f.claim()
+	f.endJob(f.start(run), api.SandboxJobFailed)
+	run = f.claim()
+	f.ok(f.FinishSandboxJobPullRequestRun(t.Context(), run, agents.SandboxJobPullRequestFailure, "command_exit"))
+	f.record(a, nil)
+	if got := f.outcome("ci", a); got != "done/failure/command_exit/0" {
+		t.Fatalf("a repeated event changed a tested commit to %s", got)
+	}
+}
+
+// Closing and reopening while the old job is still being torn down must test
+// the commit again, although its record was live when the event arrived.
+func TestSandboxJobPullRequestReopenedWhileStopping(t *testing.T) {
+	f := newPullRequestRuns(t, "ci")
+	ctx, a := t.Context(), pullRequestSHA("a")
+	f.record(a, nil)
+	job := f.start(f.claim())
+	f.record(a, func(e *agents.SandboxJobPullRequestEvent) { e.Start = false })
+	f.ok(f.StopSandboxJobPullRequestRun(ctx, f.claim(), agents.SandboxJobPullRequestClosed))
+	f.record(a, nil)
+	f.endJob(job, api.SandboxJobCancelled)
+	run := f.claim()
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, run, agents.SandboxJobPullRequestCancelled, run.StopReason))
+	if got := f.outcome("ci", a); got != "waiting/-//1" {
+		t.Fatalf("reopened run is %s", got)
+	}
+	if again := f.claim(); again.Key() == run.Key() || again.JobID != "" || again.StopReason != "" {
+		t.Fatalf("reopened run %+v reuses the stopped job's key", again)
+	}
+}
+
+func TestSandboxJobPullRequestRetryAndPrune(t *testing.T) {
+	f := newPullRequestRuns(t, "ci")
+	ctx, a := t.Context(), pullRequestSHA("a")
+	f.record(a, nil)
+	run := f.claim()
+	f.ok(f.DelaySandboxJobPullRequestRun(ctx, run, 0, "AgentRunQueuedPerAccount"))
+	run = f.claim()
+	if run.Attempts != 1 || run.Reason != "AgentRunQueuedPerAccount" {
+		t.Fatalf("delayed run %+v", run)
+	}
+	job := f.start(run)
+	f.endJob(job, api.SandboxJobFailed)
+	f.ok(f.RetrySandboxJobPullRequestRun(ctx, f.claim(), 0))
+	retry := f.claim()
+	if retry.State != agents.SandboxJobPullRequestWaiting || retry.InfrastructureRetry != 1 || retry.JobID != "" || retry.Key() == run.Key() {
+		t.Fatalf("retried run %+v", retry)
+	}
+	second := f.start(retry)
+	f.endJob(second, api.SandboxJobSucceeded)
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, f.claim(), agents.SandboxJobPullRequestSuccess, ""))
+
+	age := func() {
+		_, err := f.pool.Exec(ctx, `UPDATE sandbox_job_pull_request_runs SET updated_at=now()-interval '8 days'`)
+		f.ok(err)
+		f.ok(f.PruneSandboxJobs(ctx))
+	}
+	if age(); f.count() != 1 {
+		t.Fatal("pruned a run whose job still exists")
+	}
+	_, err := f.pool.Exec(ctx, `DELETE FROM sandbox_jobs WHERE id=$1`, second.ID)
+	f.ok(err)
+	if age(); f.count() != 0 {
+		t.Fatal("kept a run whose job is gone")
+	}
+}
