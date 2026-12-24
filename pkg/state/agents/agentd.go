@@ -42,13 +42,19 @@ type Claim struct {
 	TimeoutSec   int
 	Attempt      int
 	Harness      Harness
-	Template     string
+	// ImageKey is the storage key of the image Gregale built for the version
+	// (ADR-20261223120000 §6); "" for a preset, or when it is not stored.
+	ImageKey string
+	Template string
 	// Integrations and AIBudgetMillicents come from the version (ADR-20261027090010
 	// §7); a zero budget takes the plan's default.
 	Integrations       map[string]string
 	AIBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
 	Checkout *Checkout
+	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
+	// these or a checkout.
+	Source *RunSource
 	// Context is the agent context the run names, if any
 	// (ADR-20261027090019 §3).
 	Context    *RunContext
@@ -488,8 +494,11 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
-		QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls, RecordContent: row.RecordContent,
-		KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+	if row.SourceSha256.Valid {
+		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
+	}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String
 		c.Prompt = &prompt

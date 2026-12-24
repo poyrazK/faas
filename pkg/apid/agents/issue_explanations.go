@@ -42,7 +42,7 @@ type IssueToExplain struct {
 // its terms need each end user's own credential (ADR-20261027090010 §7).
 var explainerPresets = map[string]string{api.AgentModelOpenAI: "codex", api.AgentModelAnthropic: "opencode"}
 
-const explainerAgentPrefix = "gregale-issue-explainer-"
+const explainerAgentPrefix = api.IssueExplainerAgentPrefix
 
 // DecodeExplanationRequest reads the optional request body.
 func DecodeExplanationRequest(w http.ResponseWriter, r *http.Request) (api.CreateIssueExplanationRequest, bool) {
