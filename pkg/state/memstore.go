@@ -236,6 +236,8 @@ type MemStore struct {
 	abuseStrikes map[string][]AccountAbuseStrike
 	// signupFacts is each account's sign-up record (ADR-20261113160000).
 	signupFacts map[string]AccountSignupFacts
+	// docsFeedback is every docs page report (ADR-20261223190000).
+	docsFeedback []DocsFeedback
 	// heldLinks is each account's links to abuse-held accounts
 	// (ADR-20261114174600).
 	heldLinks map[string][]AccountHeldLink
@@ -26239,7 +26241,8 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 	}
 	delete(m.legalAcceptances, id) // ON DELETE CASCADE
 	delete(m.signupFacts, id)      // ON DELETE CASCADE
-	delete(m.heldLinks, id)        // ON DELETE CASCADE (as the new account)
+	m.docsFeedback = slices.DeleteFunc(m.docsFeedback, func(f DocsFeedback) bool { return f.AccountID == id })
+	delete(m.heldLinks, id) // ON DELETE CASCADE (as the new account)
 	for other, links := range m.heldLinks {
 		kept := links[:0]
 		for _, l := range links {

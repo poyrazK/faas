@@ -395,7 +395,7 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	}
 	m.toolNames[name] = true
 	m.toolWrites[name] = !readOnly
-	destructive := !readOnly && name != trackPreviewFixTool
+	destructive := !readOnly && name != trackPreviewFixTool && name != reportDocsProblemTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
 	if name == previewInspectionTool || name == verifyGitHubPushReleaseTool {
