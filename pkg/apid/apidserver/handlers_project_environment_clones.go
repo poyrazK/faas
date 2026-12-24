@@ -277,8 +277,7 @@ func cloneSourceRefusal(field, expected, got string) *api.Problem {
 
 // fullProjectEnvironmentCloneProblem refuses a full clone while admission is
 // closed. The registry gap is the whole platform's, not this project's, and
-// names internal tables of dark product areas, so only operators see it;
-// customers get the four resource categories.
+// names internal tables of dark product areas, so only operators see it.
 func (s *server) fullProjectEnvironmentCloneProblem(r *http.Request, acct state.Account, project state.Project) *api.Problem {
 	problem := fullProjectEnvironmentCloneUnavailable()
 	if operator, _ := s.adminAllows(acct); !operator {
