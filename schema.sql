@@ -25950,6 +25950,18 @@ $$;
 
 
 --
+-- Name: market_ledger_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.market_ledger_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'market_ledger_entries is append-only' USING ERRCODE = 'restrict_violation';
+END $$;
+
+
+--
 -- Name: mcp_admission_audit_kind_base(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -45193,7 +45205,7 @@ CREATE TABLE public.api_keys (
     org_role_chosen boolean DEFAULT false NOT NULL,
     CONSTRAINT api_keys_display_prefix_chk CHECK (((display_prefix IS NULL) OR (display_prefix ~ '^fp_[a-z]+_[0-9a-f]{8}$'::text))),
     CONSTRAINT api_keys_org_role_check CHECK (((org_role IS NULL) OR (org_role = ANY (ARRAY['owner'::text, 'admin'::text, 'developer'::text, 'viewer'::text, 'billing'::text])))),
-    CONSTRAINT api_keys_scopes_vocab_v8_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'apps:invoke'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'protected_environments:direct'::text, 'runs:read'::text, 'runs:write'::text, 'sandboxes:read'::text, 'sandboxes:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
+    CONSTRAINT api_keys_scopes_vocab_v9_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'apps:invoke'::text, 'market:call'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'protected_environments:direct'::text, 'runs:read'::text, 'runs:write'::text, 'sandboxes:read'::text, 'sandboxes:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
     CONSTRAINT api_keys_status_check CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
 );
 
@@ -64179,6 +64191,199 @@ CREATE TABLE public.managed_valkey_caches (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT managed_valkey_caches_eviction_policy_check CHECK ((eviction_policy = ANY (ARRAY['allkeys-lru'::text, 'allkeys-lfu'::text, 'allkeys-random'::text, 'volatile-lru'::text, 'volatile-lfu'::text, 'volatile-random'::text, 'volatile-ttl'::text, 'noeviction'::text]))),
     CONSTRAINT managed_valkey_caches_memory_mb_check CHECK ((((memory_mb >= 32) AND (memory_mb <= 4096)) AND ((memory_mb % 32) = 0)))
+);
+
+
+--
+-- Name: market_balances; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_balances (
+    account_id uuid NOT NULL,
+    balance_millicents bigint DEFAULT 0 NOT NULL,
+    reserved_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_balances_check CHECK ((balance_millicents >= reserved_millicents)),
+    CONSTRAINT market_balances_reserved_millicents_check CHECK ((reserved_millicents >= 0))
+);
+
+
+--
+-- Name: market_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_calls (
+    id uuid NOT NULL,
+    subscription_id uuid NOT NULL,
+    listing_id uuid NOT NULL,
+    buyer_account_id uuid NOT NULL,
+    publisher_account_id uuid NOT NULL,
+    listing_revision integer NOT NULL,
+    price_revision integer NOT NULL,
+    fee_basis_points integer NOT NULL,
+    tool text DEFAULT ''::text NOT NULL,
+    month date NOT NULL,
+    state text DEFAULT 'reserved'::text NOT NULL,
+    outcome text DEFAULT ''::text NOT NULL,
+    reserved_millicents bigint NOT NULL,
+    charged_millicents bigint DEFAULT 0 NOT NULL,
+    units bigint DEFAULT 0 NOT NULL,
+    metered boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    settled_at timestamp with time zone,
+    CONSTRAINT market_calls_charged_millicents_check CHECK ((charged_millicents >= 0)),
+    CONSTRAINT market_calls_check CHECK ((charged_millicents <= reserved_millicents)),
+    CONSTRAINT market_calls_check1 CHECK (((state = 'reserved'::text) = (settled_at IS NULL))),
+    CONSTRAINT market_calls_check2 CHECK (((state = 'reserved'::text) = (outcome = ''::text))),
+    CONSTRAINT market_calls_check3 CHECK (((state = ANY (ARRAY['charged'::text, 'refunded'::text])) OR (charged_millicents = 0))),
+    CONSTRAINT market_calls_fee_basis_points_check CHECK (((fee_basis_points >= 0) AND (fee_basis_points <= 10000))),
+    CONSTRAINT market_calls_listing_revision_check CHECK ((listing_revision >= 1)),
+    CONSTRAINT market_calls_month_check CHECK ((EXTRACT(day FROM month) = (1)::numeric)),
+    CONSTRAINT market_calls_outcome_check CHECK ((outcome = ANY (ARRAY[''::text, 'succeeded'::text, 'failed'::text, 'platform'::text, 'disconnected'::text, 'expired'::text]))),
+    CONSTRAINT market_calls_price_revision_check CHECK ((price_revision >= 1)),
+    CONSTRAINT market_calls_reserved_millicents_check CHECK ((reserved_millicents >= 0)),
+    CONSTRAINT market_calls_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'charged'::text, 'free'::text, 'refunded'::text]))),
+    CONSTRAINT market_calls_tool_check CHECK ((char_length(tool) <= 128)),
+    CONSTRAINT market_calls_units_check CHECK ((units >= 0))
+);
+
+
+--
+-- Name: market_ledger_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_ledger_entries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    kind text NOT NULL,
+    call_id uuid,
+    listing_id uuid,
+    buyer_account_id uuid NOT NULL,
+    publisher_account_id uuid,
+    buyer_millicents bigint NOT NULL,
+    publisher_millicents bigint DEFAULT 0 NOT NULL,
+    fee_millicents bigint DEFAULT 0 NOT NULL,
+    credit_millicents bigint DEFAULT 0 NOT NULL,
+    livemode boolean DEFAULT false NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_ledger_entries_kind_check CHECK ((kind = ANY (ARRAY['credit'::text, 'charge'::text, 'refund'::text]))),
+    CONSTRAINT market_ledger_entries_reason_check CHECK ((char_length(reason) <= 200)),
+    CONSTRAINT market_ledger_shape_chk CHECK (
+CASE kind
+    WHEN 'credit'::text THEN ((call_id IS NULL) AND (publisher_account_id IS NULL) AND (buyer_millicents > 0) AND (publisher_millicents = 0) AND (fee_millicents = 0))
+    WHEN 'charge'::text THEN ((call_id IS NOT NULL) AND (listing_id IS NOT NULL) AND (publisher_account_id IS NOT NULL) AND (buyer_millicents < 0) AND (publisher_millicents >= 0) AND (fee_millicents >= 0) AND (credit_millicents = 0))
+    ELSE ((call_id IS NOT NULL) AND (listing_id IS NOT NULL) AND (publisher_account_id IS NOT NULL) AND (buyer_millicents > 0) AND (publisher_millicents <= 0) AND (fee_millicents <= 0) AND (credit_millicents = 0))
+END),
+    CONSTRAINT market_ledger_test_money_chk CHECK ((NOT livemode)),
+    CONSTRAINT market_ledger_zero_sum_chk CHECK (((((buyer_millicents + publisher_millicents) + fee_millicents) + credit_millicents) = 0))
+);
+
+
+--
+-- Name: market_listing_revisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_listing_revisions (
+    listing_id uuid NOT NULL,
+    revision integer NOT NULL,
+    content jsonb NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_listing_revisions_content_check CHECK (((jsonb_typeof(content) = 'object'::text) AND (octet_length((content)::text) <= 131072))),
+    CONSTRAINT market_listing_revisions_revision_check CHECK ((revision >= 1))
+);
+
+
+--
+-- Name: market_listings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_listings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid,
+    name text NOT NULL,
+    kind text NOT NULL,
+    state text DEFAULT 'published'::text NOT NULL,
+    state_reason text DEFAULT ''::text NOT NULL,
+    revision integer DEFAULT 1 NOT NULL,
+    price_revision integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_listings_kind_check CHECK ((kind = ANY (ARRAY['route'::text, 'mcp'::text, 'agent'::text]))),
+    CONSTRAINT market_listings_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
+    CONSTRAINT market_listings_price_revision_check CHECK ((price_revision >= 1)),
+    CONSTRAINT market_listings_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT market_listings_state_check CHECK ((state = ANY (ARRAY['published'::text, 'unpublished'::text, 'suspended'::text]))),
+    CONSTRAINT market_listings_state_reason_check CHECK ((char_length(state_reason) <= 200))
+);
+
+
+--
+-- Name: market_price_revisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_price_revisions (
+    listing_id uuid NOT NULL,
+    revision integer NOT NULL,
+    price jsonb NOT NULL,
+    fee_basis_points integer NOT NULL,
+    existing_from timestamp with time zone,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_price_revisions_fee_basis_points_check CHECK (((fee_basis_points >= 0) AND (fee_basis_points <= 10000))),
+    CONSTRAINT market_price_revisions_price_check CHECK (((jsonb_typeof(price) = 'object'::text) AND (octet_length((price)::text) <= 16384))),
+    CONSTRAINT market_price_revisions_revision_check CHECK ((revision >= 1))
+);
+
+
+--
+-- Name: market_publishers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_publishers (
+    account_id uuid NOT NULL,
+    handle text NOT NULL,
+    display_name text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_publishers_display_name_check CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 100))),
+    CONSTRAINT market_publishers_handle_check CHECK ((handle ~ '^[a-z][a-z0-9-]{1,38}$'::text))
+);
+
+
+--
+-- Name: market_subscription_months; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_subscription_months (
+    subscription_id uuid NOT NULL,
+    month date NOT NULL,
+    reserved_millicents bigint DEFAULT 0 NOT NULL,
+    charged_millicents bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT market_subscription_months_charged_millicents_check CHECK ((charged_millicents >= 0)),
+    CONSTRAINT market_subscription_months_month_check CHECK ((EXTRACT(day FROM month) = (1)::numeric)),
+    CONSTRAINT market_subscription_months_reserved_millicents_check CHECK ((reserved_millicents >= 0))
+);
+
+
+--
+-- Name: market_subscriptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_subscriptions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    listing_id uuid NOT NULL,
+    buyer_account_id uuid NOT NULL,
+    buyer_org_id uuid NOT NULL,
+    joined_price_revision integer NOT NULL,
+    monthly_limit_millicents bigint NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ended_at timestamp with time zone,
+    CONSTRAINT market_subscriptions_joined_price_revision_check CHECK ((joined_price_revision >= 1)),
+    CONSTRAINT market_subscriptions_monthly_limit_millicents_check CHECK ((monthly_limit_millicents >= 0))
 );
 
 
@@ -95648,6 +95853,94 @@ ALTER TABLE ONLY public.managed_valkey_caches
 
 
 --
+-- Name: market_balances market_balances_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_balances
+    ADD CONSTRAINT market_balances_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: market_calls market_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_calls
+    ADD CONSTRAINT market_calls_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: market_ledger_entries market_ledger_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_ledger_entries
+    ADD CONSTRAINT market_ledger_entries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: market_listing_revisions market_listing_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_listing_revisions
+    ADD CONSTRAINT market_listing_revisions_pkey PRIMARY KEY (listing_id, revision);
+
+
+--
+-- Name: market_listings market_listings_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_listings
+    ADD CONSTRAINT market_listings_account_id_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: market_listings market_listings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_listings
+    ADD CONSTRAINT market_listings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: market_price_revisions market_price_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_price_revisions
+    ADD CONSTRAINT market_price_revisions_pkey PRIMARY KEY (listing_id, revision);
+
+
+--
+-- Name: market_publishers market_publishers_handle_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_publishers
+    ADD CONSTRAINT market_publishers_handle_key UNIQUE (handle);
+
+
+--
+-- Name: market_publishers market_publishers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_publishers
+    ADD CONSTRAINT market_publishers_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: market_subscription_months market_subscription_months_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_subscription_months
+    ADD CONSTRAINT market_subscription_months_pkey PRIMARY KEY (subscription_id, month);
+
+
+--
+-- Name: market_subscriptions market_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_subscriptions
+    ADD CONSTRAINT market_subscriptions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: mcp_bridge_leases mcp_bridge_leases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -114057,6 +114350,76 @@ CREATE INDEX managed_valkey_caches_account_idx ON public.managed_valkey_caches U
 
 
 --
+-- Name: market_calls_listing_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_calls_listing_idx ON public.market_calls USING btree (listing_id, created_at DESC);
+
+
+--
+-- Name: market_calls_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_calls_open_idx ON public.market_calls USING btree (expires_at) WHERE (state = 'reserved'::text);
+
+
+--
+-- Name: market_calls_subscription_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_calls_subscription_idx ON public.market_calls USING btree (subscription_id, created_at DESC);
+
+
+--
+-- Name: market_ledger_buyer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_ledger_buyer_idx ON public.market_ledger_entries USING btree (buyer_account_id, created_at DESC);
+
+
+--
+-- Name: market_ledger_call_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX market_ledger_call_idx ON public.market_ledger_entries USING btree (call_id, kind) WHERE (call_id IS NOT NULL);
+
+
+--
+-- Name: market_ledger_publisher_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_ledger_publisher_idx ON public.market_ledger_entries USING btree (publisher_account_id, created_at DESC) WHERE (publisher_account_id IS NOT NULL);
+
+
+--
+-- Name: market_listings_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_listings_app_idx ON public.market_listings USING btree (app_id) WHERE (app_id IS NOT NULL);
+
+
+--
+-- Name: market_subscriptions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_subscriptions_account_idx ON public.market_subscriptions USING btree (buyer_account_id, created_at);
+
+
+--
+-- Name: market_subscriptions_listing_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX market_subscriptions_listing_idx ON public.market_subscriptions USING btree (listing_id);
+
+
+--
+-- Name: market_subscriptions_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX market_subscriptions_live_idx ON public.market_subscriptions USING btree (buyer_org_id, listing_id) WHERE (ended_at IS NULL);
+
+
+--
 -- Name: mcp_contract_checks_live_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -127018,6 +127381,13 @@ CREATE TRIGGER managed_realtime_trigger_ready AFTER INSERT ON public.managed_rea
 --
 
 CREATE TRIGGER mark_started_migration_task_postgres_evidence AFTER UPDATE OF started_at ON public.app_tasks FOR EACH ROW WHEN (((old.started_at IS NULL) AND (new.started_at IS NOT NULL) AND (new.kind = ANY (ARRAY['release'::text, 'schema'::text])))) EXECUTE FUNCTION public.mark_started_migration_task_postgres_evidence();
+
+
+--
+-- Name: market_ledger_entries market_ledger_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER market_ledger_append_only BEFORE DELETE OR UPDATE ON public.market_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.market_ledger_append_only();
 
 
 --
@@ -143390,6 +143760,86 @@ ALTER TABLE ONLY public.managed_valkey_cache_samples
 
 ALTER TABLE ONLY public.managed_valkey_caches
     ADD CONSTRAINT managed_valkey_caches_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_balances market_balances_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_balances
+    ADD CONSTRAINT market_balances_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_listing_revisions market_listing_revisions_listing_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_listing_revisions
+    ADD CONSTRAINT market_listing_revisions_listing_id_fkey FOREIGN KEY (listing_id) REFERENCES public.market_listings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_listings market_listings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_listings
+    ADD CONSTRAINT market_listings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.market_publishers(account_id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_listings market_listings_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_listings
+    ADD CONSTRAINT market_listings_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: market_price_revisions market_price_revisions_listing_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_price_revisions
+    ADD CONSTRAINT market_price_revisions_listing_id_fkey FOREIGN KEY (listing_id) REFERENCES public.market_listings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_publishers market_publishers_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_publishers
+    ADD CONSTRAINT market_publishers_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_subscription_months market_subscription_months_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_subscription_months
+    ADD CONSTRAINT market_subscription_months_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.market_subscriptions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_subscriptions market_subscriptions_buyer_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_subscriptions
+    ADD CONSTRAINT market_subscriptions_buyer_account_id_fkey FOREIGN KEY (buyer_account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_subscriptions market_subscriptions_buyer_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_subscriptions
+    ADD CONSTRAINT market_subscriptions_buyer_org_id_fkey FOREIGN KEY (buyer_org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: market_subscriptions market_subscriptions_listing_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_subscriptions
+    ADD CONSTRAINT market_subscriptions_listing_id_fkey FOREIGN KEY (listing_id) REFERENCES public.market_listings(id) ON DELETE CASCADE;
 
 
 --

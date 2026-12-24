@@ -60,7 +60,7 @@ func open(t *testing.T) (*marketstore.Store, *pgxpool.Pool) {
 }
 
 func publication(price market.Price) marketstore.Publication {
-	return marketstore.Publication{AccountID: seller, AppID: app, Name: "doc-summary", Kind: market.KindRoute, Content: []byte(`{"title":"Summary"}`), Price: price, FeeBasisPoints: 1500}
+	return marketstore.Publication{AccountID: seller, App: "docs", Name: "doc-summary", Kind: market.KindRoute, Content: []byte(`{"title":"Summary"}`), Price: price, FeeBasisPoints: 1500}
 }
 
 func perCall(millicents int64) market.Price {
@@ -277,7 +277,7 @@ func TestListingRules(t *testing.T) {
 		t.Errorf("a taken handle: %v", err)
 	}
 	foreign := publication(perCall(1))
-	foreign.AppID = buyerApp
+	foreign.App = "web"
 	if _, err := s.Publish(ctx, foreign, now); !errors.Is(err, marketstore.ErrNotFound) {
 		t.Errorf("someone else's app: %v", err)
 	}
@@ -294,6 +294,12 @@ func TestListingRules(t *testing.T) {
 	}
 	if l, err := s.Listing(ctx, "acme", "doc-summary"); err != nil || l.ID != id || l.App != "docs" {
 		t.Errorf("listing %+v, %v", l, err)
+	}
+	if own, err := s.OwnListings(ctx, seller); err != nil || len(own) != 1 || own[0].Buyers != 1 || own[0].App != "docs" {
+		t.Errorf("own listings %+v, %v", own, err)
+	}
+	if subs, err := s.Subscriptions(ctx, org, now); err != nil || len(subs) != 1 || subs[0].Handle != "acme" || !subs[0].Available || subs[0].MonthlyLimit != 5000 {
+		t.Errorf("subscriptions %+v, %v", subs, err)
 	}
 	tm := terms(t, s, id, now)
 	if err := s.Suspend(ctx, id, "abuse"); err != nil {

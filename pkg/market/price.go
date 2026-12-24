@@ -113,6 +113,15 @@ func (p Price) Most(tool string) int64 {
 	return p.Millicents
 }
 
+// Highest is the most any call can cost, whichever tool it uses.
+func (p Price) Highest() int64 {
+	most := p.Most("")
+	for _, price := range p.Tools {
+		most = max(most, price)
+	}
+	return most
+}
+
 // Outcome is how a call ended.
 type Outcome string
 

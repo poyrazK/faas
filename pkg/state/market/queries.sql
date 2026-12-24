@@ -9,8 +9,8 @@ SELECT account_id::text AS account_id, handle, display_name, created_at FROM mar
 -- name: LockPublisher :one
 SELECT handle FROM market_publishers WHERE account_id=sqlc.arg(account_id)::text::uuid FOR UPDATE;
 
--- name: AppOwned :one
-SELECT EXISTS (SELECT 1 FROM apps WHERE id=sqlc.arg(app_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid)::boolean;
+-- name: OwnedApp :one
+SELECT id::text AS id FROM apps WHERE slug=sqlc.arg(slug) AND account_id=sqlc.arg(account_id)::text::uuid AND status<>'deleted';
 
 -- name: LockListingByName :one
 SELECT id::text AS id, kind, state, revision, price_revision FROM market_listings
@@ -192,3 +192,29 @@ SELECT b.account_id::text AS account_id, b.balance_millicents, COALESCE(l.total,
  LEFT JOIN (SELECT buyer_account_id, sum(reserved_millicents) AS total FROM market_calls WHERE state='reserved' GROUP BY 1) c ON c.buyer_account_id=b.account_id
  WHERE b.balance_millicents<>COALESCE(l.total,0) OR b.reserved_millicents<>COALESCE(c.total,0)
  ORDER BY b.account_id LIMIT sqlc.arg(max_rows);
+
+-- name: OwnListings :many
+SELECT l.id::text AS id, COALESCE(a.slug,'')::text AS app, l.name, l.kind, l.state, l.state_reason, l.revision, l.price_revision, l.updated_at,
+ r.content, pr.price, pr.fee_basis_points,
+ (SELECT count(*) FROM market_subscriptions s WHERE s.listing_id=l.id AND s.ended_at IS NULL)::bigint AS buyers
+ FROM market_listings l LEFT JOIN apps a ON a.id=l.app_id
+ JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ JOIN market_price_revisions pr ON pr.listing_id=l.id AND pr.revision=l.price_revision
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid ORDER BY l.name;
+
+-- name: CountListings :one
+SELECT count(*)::integer FROM market_listings WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: Subscriptions :many
+SELECT s.id::text AS id, s.listing_id::text AS listing_id, p.handle, l.name, l.kind, (l.state='published' AND l.app_id IS NOT NULL)::boolean AS available,
+ s.monthly_limit_millicents, s.created_at, COALESCE(m.reserved_millicents,0)::bigint AS reserved_millicents, COALESCE(m.charged_millicents,0)::bigint AS charged_millicents,
+ pr.price
+ FROM market_subscriptions s JOIN market_listings l ON l.id=s.listing_id JOIN market_publishers p ON p.account_id=l.account_id
+ LEFT JOIN market_subscription_months m ON m.subscription_id=s.id AND m.month=sqlc.arg(month)::date
+ JOIN LATERAL (SELECT x.price FROM market_price_revisions x WHERE x.listing_id=l.id
+  AND (x.revision=s.joined_price_revision OR (x.revision>s.joined_price_revision AND x.existing_from<=sqlc.arg(as_of)::timestamptz))
+  ORDER BY x.revision DESC LIMIT 1) pr ON true
+ WHERE s.buyer_org_id=sqlc.arg(org_id)::text::uuid AND s.ended_at IS NULL ORDER BY s.created_at, s.id;
+
+-- name: CountSubscriptions :one
+SELECT count(*)::integer FROM market_subscriptions WHERE buyer_org_id=sqlc.arg(org_id)::text::uuid AND ended_at IS NULL;

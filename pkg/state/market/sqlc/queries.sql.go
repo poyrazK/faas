@@ -34,22 +34,6 @@ func (q *Queries) AddBalance(ctx context.Context, db DBTX, arg AddBalanceParams)
 	return i, err
 }
 
-const appOwned = `-- name: AppOwned :one
-SELECT EXISTS (SELECT 1 FROM apps WHERE id=$1::text::uuid AND account_id=$2::text::uuid)::boolean
-`
-
-type AppOwnedParams struct {
-	AppID     string
-	AccountID string
-}
-
-func (q *Queries) AppOwned(ctx context.Context, db DBTX, arg AppOwnedParams) (bool, error) {
-	row := db.QueryRow(ctx, appOwned, arg.AppID, arg.AccountID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const balance = `-- name: Balance :one
 SELECT balance_millicents, reserved_millicents FROM market_balances WHERE account_id=$1::text::uuid
 `
@@ -110,6 +94,28 @@ func (q *Queries) BalanceDrift(ctx context.Context, db DBTX, maxRows int32) ([]B
 		return nil, err
 	}
 	return items, nil
+}
+
+const countListings = `-- name: CountListings :one
+SELECT count(*)::integer FROM market_listings WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) CountListings(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countListings, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSubscriptions = `-- name: CountSubscriptions :one
+SELECT count(*)::integer FROM market_subscriptions WHERE buyer_org_id=$1::text::uuid AND ended_at IS NULL
+`
+
+func (q *Queries) CountSubscriptions(ctx context.Context, db DBTX, orgID string) (int32, error) {
+	row := db.QueryRow(ctx, countSubscriptions, orgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const creditMatches = `-- name: CreditMatches :one
@@ -687,6 +693,82 @@ func (q *Queries) MonthState(ctx context.Context, db DBTX, arg MonthStateParams)
 	return i, err
 }
 
+const ownListings = `-- name: OwnListings :many
+SELECT l.id::text AS id, COALESCE(a.slug,'')::text AS app, l.name, l.kind, l.state, l.state_reason, l.revision, l.price_revision, l.updated_at,
+ r.content, pr.price, pr.fee_basis_points,
+ (SELECT count(*) FROM market_subscriptions s WHERE s.listing_id=l.id AND s.ended_at IS NULL)::bigint AS buyers
+ FROM market_listings l LEFT JOIN apps a ON a.id=l.app_id
+ JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ JOIN market_price_revisions pr ON pr.listing_id=l.id AND pr.revision=l.price_revision
+ WHERE l.account_id=$1::text::uuid ORDER BY l.name
+`
+
+type OwnListingsRow struct {
+	ID             string
+	App            string
+	Name           string
+	Kind           string
+	State          string
+	StateReason    string
+	Revision       int32
+	PriceRevision  int32
+	UpdatedAt      pgtype.Timestamptz
+	Content        []byte
+	Price          []byte
+	FeeBasisPoints int32
+	Buyers         int64
+}
+
+func (q *Queries) OwnListings(ctx context.Context, db DBTX, accountID string) ([]OwnListingsRow, error) {
+	rows, err := db.Query(ctx, ownListings, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OwnListingsRow{}
+	for rows.Next() {
+		var i OwnListingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.App,
+			&i.Name,
+			&i.Kind,
+			&i.State,
+			&i.StateReason,
+			&i.Revision,
+			&i.PriceRevision,
+			&i.UpdatedAt,
+			&i.Content,
+			&i.Price,
+			&i.FeeBasisPoints,
+			&i.Buyers,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ownedApp = `-- name: OwnedApp :one
+SELECT id::text AS id FROM apps WHERE slug=$1 AND account_id=$2::text::uuid AND status<>'deleted'
+`
+
+type OwnedAppParams struct {
+	Slug      string
+	AccountID string
+}
+
+func (q *Queries) OwnedApp(ctx context.Context, db DBTX, arg OwnedAppParams) (string, error) {
+	row := db.QueryRow(ctx, ownedApp, arg.Slug, arg.AccountID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const priceInForce = `-- name: PriceInForce :one
 SELECT revision, price, fee_basis_points FROM market_price_revisions
  WHERE listing_id=$1::text::uuid AND existing_from<=$2::timestamptz ORDER BY revision DESC LIMIT 1
@@ -943,6 +1025,70 @@ func (q *Queries) SubscriptionTerms(ctx context.Context, db DBTX, arg Subscripti
 		&i.FeeBasisPoints,
 	)
 	return i, err
+}
+
+const subscriptions = `-- name: Subscriptions :many
+SELECT s.id::text AS id, s.listing_id::text AS listing_id, p.handle, l.name, l.kind, (l.state='published' AND l.app_id IS NOT NULL)::boolean AS available,
+ s.monthly_limit_millicents, s.created_at, COALESCE(m.reserved_millicents,0)::bigint AS reserved_millicents, COALESCE(m.charged_millicents,0)::bigint AS charged_millicents,
+ pr.price
+ FROM market_subscriptions s JOIN market_listings l ON l.id=s.listing_id JOIN market_publishers p ON p.account_id=l.account_id
+ LEFT JOIN market_subscription_months m ON m.subscription_id=s.id AND m.month=$1::date
+ JOIN LATERAL (SELECT x.price FROM market_price_revisions x WHERE x.listing_id=l.id
+  AND (x.revision=s.joined_price_revision OR (x.revision>s.joined_price_revision AND x.existing_from<=$2::timestamptz))
+  ORDER BY x.revision DESC LIMIT 1) pr ON true
+ WHERE s.buyer_org_id=$3::text::uuid AND s.ended_at IS NULL ORDER BY s.created_at, s.id
+`
+
+type SubscriptionsParams struct {
+	Month pgtype.Date
+	AsOf  pgtype.Timestamptz
+	OrgID string
+}
+
+type SubscriptionsRow struct {
+	ID                     string
+	ListingID              string
+	Handle                 string
+	Name                   string
+	Kind                   string
+	Available              bool
+	MonthlyLimitMillicents int64
+	CreatedAt              pgtype.Timestamptz
+	ReservedMillicents     int64
+	ChargedMillicents      int64
+	Price                  []byte
+}
+
+func (q *Queries) Subscriptions(ctx context.Context, db DBTX, arg SubscriptionsParams) ([]SubscriptionsRow, error) {
+	rows, err := db.Query(ctx, subscriptions, arg.Month, arg.AsOf, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SubscriptionsRow{}
+	for rows.Next() {
+		var i SubscriptionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ListingID,
+			&i.Handle,
+			&i.Name,
+			&i.Kind,
+			&i.Available,
+			&i.MonthlyLimitMillicents,
+			&i.CreatedAt,
+			&i.ReservedMillicents,
+			&i.ChargedMillicents,
+			&i.Price,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const suspendListing = `-- name: SuspendListing :execrows

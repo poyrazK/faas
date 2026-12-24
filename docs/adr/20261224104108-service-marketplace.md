@@ -151,6 +151,8 @@ the failure rate and that cost.
 Checking the limit after a call would let 1,000 parallel calls pass a limit
 meant for one. Each call therefore reserves first:
 
+- The buyer's prepaid balance is one row per account, with the same kind of
+  reservation. A call needs room in both.
 - One counter row per subscription and UTC month holds `reserved` and
   `charged`. Admission adds the highest price to `reserved` only if
   `reserved + charged + price ≤ limit`, in one statement. Over the limit, the
@@ -163,27 +165,29 @@ meant for one. Each call therefore reserves first:
 - A reservation left by a dead gateway is released after the call's longest
   possible duration. Released calls are free.
 
-This adds two database writes to each paid call. A single busy subscription
-serializes on its counter row. Slice 3 measures this before any wider use; if
+This adds two short transactions to each paid call. One buyer's calls serialize
+on its counter and balance rows. Slice 3 measures this before any wider use; if
 it is too slow, a gateway can lease a block of budget instead of one call.
 
 ### 5. The ledger
 
-`market_ledger_entries` is append-only, and every charge writes three rows in
-one transaction that sum to zero:
+`market_ledger_entries` is append-only: a trigger refuses edits and deletes.
+Each movement of money is one row, and a database `CHECK` makes its amounts sum
+to zero:
 
-| Account | Amount for a $0.02 call at a 15% fee |
+| Column | Amount for a $0.02 call at a 15% fee |
 |---|---|
 | Buyer balance | −2,000 |
 | Publisher earnings | +1,700 |
 | Gregale fee | +300 |
+| Issued test credit | 0 |
 
 - The fee is the hot setting `market_fee_basis_points`, copied into each
   revision. **15% is a placeholder, not a decision.** The fee is rounded down,
   so rounding favors the publisher.
 - One call has at most one charge: the call ID is unique.
-- A refund writes three reversing rows. Nothing is edited or deleted, and the
-  rows outlive the app, the listing and the subscription.
+- A refund writes one reversing row. Nothing is edited or deleted, and the rows
+  outlive the app, the listing and the subscription.
 - A daily check compares calls, counters and ledger rows, and alerts on any
   difference.
 
@@ -196,7 +200,7 @@ consumer usage. A market handoff writes a ledger charge instead of an
 
 There is no checkout, payout or invoice.
 
-- An operator grants test credit: `gregalectl market credit grant`.
+- An operator grants test credit: `gregalectl accounts market-credit`.
 - Every ledger row has `livemode`, and a database `CHECK` keeps it `false`.
   Test balances can therefore never become real money by a configuration
   change. Real money needs a migration and its own ADR.

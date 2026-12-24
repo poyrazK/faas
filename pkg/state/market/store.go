@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/market"
 	"github.com/onebox-faas/faas/pkg/state/market/sqlc"
 )
@@ -39,6 +40,8 @@ var (
 	ErrCallExists = errors.New("market: call exists")
 	// ErrNotOpen means the call was settled, released or never reserved.
 	ErrNotOpen = errors.New("market: call is not open")
+	// ErrTooMany means the account or organization is at its limit.
+	ErrTooMany = errors.New("market: limit reached")
 	// ErrCreditReused means a credit ID was used for another grant.
 	ErrCreditReused = errors.New("market: credit id used for another grant")
 )
@@ -89,7 +92,7 @@ func (s *Store) Publisher(ctx context.Context, accountID string) (Publisher, err
 
 // Publication is one version of a listing.
 type Publication struct {
-	AccountID, AppID, Name, Kind, By string
+	AccountID, App, Name, Kind, By string
 	// Content is what the listing says and where its calls go, as JSON.
 	Content []byte
 	Price   market.Price
@@ -116,17 +119,21 @@ func (s *Store) Publish(ctx context.Context, p Publication, now time.Time) (Publ
 		if _, err := s.q.LockPublisher(ctx, tx, p.AccountID); err != nil {
 			return missing(err, "lock market publisher")
 		}
-		owned, err := s.q.AppOwned(ctx, tx, sqlc.AppOwnedParams{AppID: p.AppID, AccountID: p.AccountID})
+		appID, err := s.q.OwnedApp(ctx, tx, sqlc.OwnedAppParams{Slug: p.App, AccountID: p.AccountID})
 		if err != nil {
-			return fmt.Errorf("check market app owner: %w", err)
-		}
-		if !owned {
-			return ErrNotFound
+			return missing(err, "find market app")
 		}
 		old, err := s.q.LockListingByName(ctx, tx, sqlc.LockListingByNameParams{AccountID: p.AccountID, Name: p.Name})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			if out.ListingID, err = s.q.InsertListing(ctx, tx, sqlc.InsertListingParams{AccountID: p.AccountID, AppID: p.AppID, Name: p.Name, Kind: p.Kind}); err != nil {
+			n, err := s.q.CountListings(ctx, tx, p.AccountID)
+			if err != nil {
+				return fmt.Errorf("count market listings: %w", err)
+			}
+			if n >= api.MarketListingsPerAccount {
+				return ErrTooMany
+			}
+			if out.ListingID, err = s.q.InsertListing(ctx, tx, sqlc.InsertListingParams{AccountID: p.AccountID, AppID: appID, Name: p.Name, Kind: p.Kind}); err != nil {
 				return fmt.Errorf("insert market listing: %w", err)
 			}
 			return s.addRevision(ctx, tx, out, p)
@@ -144,7 +151,7 @@ func (s *Store) Publish(ctx context.Context, p Publication, now time.Time) (Publ
 		if err := s.addRevision(ctx, tx, out, p); err != nil {
 			return err
 		}
-		if err := s.q.UpdateListing(ctx, tx, sqlc.UpdateListingParams{ID: old.ID, AppID: p.AppID, Revision: int32(out.Revision), PriceRevision: int32(out.PriceRevision)}); err != nil {
+		if err := s.q.UpdateListing(ctx, tx, sqlc.UpdateListingParams{ID: old.ID, AppID: appID, Revision: int32(out.Revision), PriceRevision: int32(out.PriceRevision)}); err != nil {
 			return fmt.Errorf("update market listing: %w", err)
 		}
 		return nil
@@ -227,6 +234,62 @@ func (s *Store) Listing(ctx context.Context, handle, name string) (Listing, erro
 		Revision: int(r.Revision), PriceRevision: int(r.PriceRevision), FeeBasisPoints: int(r.FeeBasisPoints), Content: r.Content, Price: price}, nil
 }
 
+// OwnListing is a listing as its publisher sees it.
+type OwnListing struct {
+	ID, App, Name, Kind, State, StateReason string
+	Revision, PriceRevision, FeeBasisPoints int
+	Content                                 []byte
+	Price                                   market.Price
+	Buyers                                  int64
+	UpdatedAt                               time.Time
+}
+
+// OwnListings returns the account's listings in every state.
+func (s *Store) OwnListings(ctx context.Context, accountID string) ([]OwnListing, error) {
+	rows, err := s.q.OwnListings(ctx, s.pool, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list market listings: %w", err)
+	}
+	out := make([]OwnListing, 0, len(rows))
+	for _, r := range rows {
+		price, err := decodePrice(r.Price)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, OwnListing{ID: r.ID, App: r.App, Name: r.Name, Kind: r.Kind, State: r.State, StateReason: r.StateReason, Revision: int(r.Revision),
+			PriceRevision: int(r.PriceRevision), FeeBasisPoints: int(r.FeeBasisPoints), Content: r.Content, Price: price, Buyers: r.Buyers, UpdatedAt: r.UpdatedAt.Time})
+	}
+	return out, nil
+}
+
+// Subscription is a service an organization uses, with this month's spend.
+// Available is false while the service takes no calls.
+type Subscription struct {
+	ID, ListingID, Handle, Name, Kind string
+	Available                         bool
+	MonthlyLimit, Reserved, Charged   int64
+	Price                             market.Price
+	CreatedAt                         time.Time
+}
+
+// Subscriptions returns the services the organization uses.
+func (s *Store) Subscriptions(ctx context.Context, orgID string, now time.Time) ([]Subscription, error) {
+	rows, err := s.q.Subscriptions(ctx, s.pool, sqlc.SubscriptionsParams{OrgID: orgID, Month: monthOf(now), AsOf: ts(now)})
+	if err != nil {
+		return nil, fmt.Errorf("list market subscriptions: %w", err)
+	}
+	out := make([]Subscription, 0, len(rows))
+	for _, r := range rows {
+		price, err := decodePrice(r.Price)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Subscription{ID: r.ID, ListingID: r.ListingID, Handle: r.Handle, Name: r.Name, Kind: r.Kind, Available: r.Available,
+			MonthlyLimit: r.MonthlyLimitMillicents, Reserved: r.ReservedMillicents, Charged: r.ChargedMillicents, Price: price, CreatedAt: r.CreatedAt.Time})
+	}
+	return out, nil
+}
+
 // Subscribe lets an organization call the listing, up to monthlyLimit.
 func (s *Store) Subscribe(ctx context.Context, listingID, accountID, orgID, by string, monthlyLimit int64) (string, error) {
 	var id string
@@ -237,6 +300,13 @@ func (s *Store) Subscribe(ctx context.Context, listingID, accountID, orgID, by s
 		}
 		if l.AccountID == accountID {
 			return ErrOwnListing
+		}
+		n, err := s.q.CountSubscriptions(ctx, tx, orgID)
+		if err != nil {
+			return fmt.Errorf("count market subscriptions: %w", err)
+		}
+		if n >= api.MarketSubscriptionsPerOrg {
+			return ErrTooMany
 		}
 		id, err = s.q.InsertSubscription(ctx, tx, sqlc.InsertSubscriptionParams{ListingID: listingID, AccountID: accountID, OrgID: orgID,
 			PriceRevision: l.PriceRevision, MonthlyLimit: monthlyLimit, CreatedBy: text(by)})

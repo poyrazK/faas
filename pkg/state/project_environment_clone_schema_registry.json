@@ -30546,6 +30546,137 @@
     "kind": "operational"
   },
   {
+    "table": "market_publishers",
+    "columns": [
+      "account_id",
+      "created_at",
+      "display_name",
+      "handle"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_listings",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "id",
+      "kind",
+      "name",
+      "price_revision",
+      "revision",
+      "state",
+      "state_reason",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_listing_revisions",
+    "columns": [
+      "content",
+      "created_at",
+      "created_by",
+      "listing_id",
+      "revision"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_price_revisions",
+    "columns": [
+      "created_at",
+      "created_by",
+      "existing_from",
+      "fee_basis_points",
+      "listing_id",
+      "price",
+      "revision"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_subscriptions",
+    "columns": [
+      "buyer_account_id",
+      "buyer_org_id",
+      "created_at",
+      "created_by",
+      "ended_at",
+      "id",
+      "joined_price_revision",
+      "listing_id",
+      "monthly_limit_millicents"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_subscription_months",
+    "columns": [
+      "charged_millicents",
+      "month",
+      "reserved_millicents",
+      "subscription_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_balances",
+    "columns": [
+      "account_id",
+      "balance_millicents",
+      "reserved_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_calls",
+    "columns": [
+      "buyer_account_id",
+      "charged_millicents",
+      "created_at",
+      "expires_at",
+      "fee_basis_points",
+      "id",
+      "listing_id",
+      "listing_revision",
+      "metered",
+      "month",
+      "outcome",
+      "price_revision",
+      "publisher_account_id",
+      "reserved_millicents",
+      "settled_at",
+      "state",
+      "subscription_id",
+      "tool",
+      "units"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_ledger_entries",
+    "columns": [
+      "buyer_account_id",
+      "buyer_millicents",
+      "call_id",
+      "created_at",
+      "created_by",
+      "credit_millicents",
+      "fee_millicents",
+      "id",
+      "kind",
+      "listing_id",
+      "livemode",
+      "publisher_account_id",
+      "publisher_millicents",
+      "reason"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_task_charges",
     "columns": [
       "account_id",
