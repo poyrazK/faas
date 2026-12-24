@@ -37,6 +37,7 @@ from .filesystem import (
     WriteInfo,
 )
 from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
+from .synckeep import KeptSync, UndoSyncResult, kept_syncs, undo_sync
 from .volume import Volume
 from .wsync import BulkDelete as SyncBulkDelete
 from .wsync import Conflict as SyncConflict
@@ -95,6 +96,7 @@ __all__ = [
     "SnapshotInfo",
     "SYNC_MAX_ENTRIES",
     "SYNC_MAX_TRANSFER_BYTES",
+    "KeptSync",
     "SyncBulkDelete",
     "SyncConflict",
     "SyncConflictException",
@@ -102,7 +104,10 @@ __all__ = [
     "SyncResult",
     "SyncSide",
     "CheckpointInfo",
+    "UndoSyncResult",
     "Volume",
+    "kept_syncs",
+    "undo_sync",
     "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",

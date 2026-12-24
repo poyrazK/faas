@@ -722,14 +722,18 @@ class Sandbox:
         on_conflict: str = "fail",
         dry_run: bool = False,
         allow_deletes: bool = False,
+        merge: bool = True,
         state_dir: Optional[str] = None,
     ) -> SyncResult:
         """Gregale only: keeps local_dir and a /workspace directory (to, default
         /workspace) in step, three-way against the base the last sync agreed
         on, which the gregale CLI shares (ADR-20261218140941).
 
-        direction is both, push or pull. A path changed on both sides is a
-        conflict: on_conflict fail (default) reports it in the result and
+        direction is both, push or pull. A text file edited on both sides is
+        merged when the edits are on different lines (merge=False makes it a
+        conflict), and local files a sync replaces are kept for a week:
+        undo_sync(local_dir, from_id=result.kept_as) brings them back. Any
+        other path changed on both sides is a conflict: on_conflict fail (default) reports it in the result and
         changes nothing; local or remote picks a side; keep-both keeps the
         sandbox's copy as <path>.remote-conflict. A sync that would lose more
         than 50 files on one side, or over a quarter of the synced files,
@@ -739,9 +743,9 @@ class Sandbox:
         and nested .gitignore files; .git is never synced. An edit to a
         large file sends only the chunks around it; a sync holds up to
         SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
-        sync` for bigger ones, the git fast path and watching.
+        sync` for bigger ones, the git fast path and --watch.
         """
-        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, state_dir=state_dir)
+        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir)
 
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.

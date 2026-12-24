@@ -14,14 +14,17 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 import unittest
 from typing import Any, Callable, Dict, List, Optional
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException
+from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException, kept_syncs, undo_sync
 from gregale_sandbox_e2b import chunks as ch
 from gregale_sandbox_e2b import wsync as w
+from gregale_sandbox_e2b.synckeep import Bases, HashFile
+from gregale_sandbox_e2b.textmerge import merge_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "wsync_vectors.json"), encoding="utf-8") as _f:
@@ -131,6 +134,11 @@ class VectorsTest(unittest.TestCase):
             refs, whole = ch.chunk_file(f.name)
         self.assertEqual(whole, v["sha256"])
         self.assertEqual([(r.hash, r.size) for r in refs], [(c["Hash"], c["Size"]) for c in v["chunks"]])
+
+    def test_merges(self) -> None:
+        for m in V["merges"]:
+            want = m.get("merged", "").encode() if m["ok"] else None
+            self.assertEqual(merge_text(m["base"].encode(), m["local"].encode(), m["remote"].encode()), want, m)
 
     def test_push_stream(self) -> None:
         d = tempfile.mkdtemp()
@@ -465,6 +473,9 @@ class SandboxSyncTest(unittest.TestCase):
         for d in (self.local, self.remote, self.state):
             shutil.rmtree(d, ignore_errors=True)
 
+    def sync(self, **opts: Any) -> Any:
+        return Sandbox.connect(ID, **FakeSandbox(self.remote).opts()).sync(self.local, state_dir=self.state, **opts)
+
     def test_two_way_sync_conflicts_and_keep_both(self) -> None:
         put(self.local, "src/a.py", "a1")
         put(self.local, "node_modules/x/i.js", "skip")
@@ -518,7 +529,7 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertEqual(sb.sync(self.local, state_dir=self.state).planned, [])
 
         # The base file is the CLI's: same place, same shape.
-        files = os.listdir(self.state)
+        files = [f for f in os.listdir(self.state) if f.endswith(".json")]
         self.assertEqual(files, [os.path.basename(w.base_path(self.state, ID, os.path.abspath(self.local), "."))])
         with open(os.path.join(self.state, files[0])) as f:
             saved = json.load(f)
@@ -618,8 +629,114 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertFalse(r.applied)
         self.assertEqual(r.conflicts[0].path, "a.txt")
         self.assertEqual(read(self.remote, "a.txt"), "racing")
-        self.assertEqual(os.listdir(self.state), [], "no base is saved after a conflict")
+        self.assertEqual([f for f in os.listdir(self.state) if f.endswith(".json")], [], "no base is saved after a conflict")
         self.assertTrue(issubclass(SyncConflictException, Exception))
+
+    def test_merges_edits_on_different_lines_and_undoes_it(self) -> None:
+        put(self.local, "a.txt", "a\nb\nc\nd\n")
+        self.sync()
+        put(self.local, "a.txt", "LOCAL\nb\nc\nd\n")
+        put(self.remote, "a.txt", "a\nb\nc\nREMOTE\n")
+        self.assertEqual([c.path for c in self.sync(merge=False).conflicts], ["a.txt"])
+        self.assertEqual(self.sync(dry_run=True).merged, ["a.txt"])
+        self.assertEqual(read(self.local, "a.txt"), "LOCAL\nb\nc\nd\n")
+        r = self.sync()
+        self.assertEqual((r.applied, r.merged, r.conflicts), (True, ["a.txt"], []))
+        for side in (self.local, self.remote):
+            self.assertEqual(read(side, "a.txt"), "LOCAL\nb\nc\nREMOTE\n")
+        self.assertEqual(self.sync().planned, [])
+
+        kept = kept_syncs(self.local, state_dir=self.state)
+        self.assertEqual([(k.id, k.sandbox_id, k.replaced, k.deleted, k.paths) for k in kept], [(r.kept_as, ID, 1, 0, ["a.txt"])])
+        u = undo_sync(self.local, from_id=r.kept_as, state_dir=self.state)
+        self.assertEqual((u.applied, u.restored, u.from_id), (True, 1, r.kept_as))
+        self.assertEqual(read(self.local, "a.txt"), "LOCAL\nb\nc\nd\n")
+        # An undo can itself be undone.
+        undo_sync(self.local, from_id=u.kept_as, state_dir=self.state)
+        self.assertEqual(read(self.local, "a.txt"), "LOCAL\nb\nc\nREMOTE\n")
+
+    def test_edits_of_one_line_stay_a_conflict(self) -> None:
+        put(self.local, "a.txt", "a\nb\n")
+        put(self.local, "good.txt", "1\n2\n3\n")
+        self.sync()
+        put(self.local, "a.txt", "L\nb\n")
+        put(self.remote, "a.txt", "R\nb\n")
+        put(self.local, "good.txt", "L\n2\n3\n")
+        put(self.remote, "good.txt", "1\n2\nR\n")
+        r = self.sync()
+        self.assertEqual((r.applied, [c.path for c in r.conflicts], r.kept_as), (False, ["a.txt"], None))
+        self.assertEqual(read(self.local, "good.txt"), "L\n2\n3\n")
+
+    def test_undo_restores_deletes_with_their_mode_and_refuses_newer_edits(self) -> None:
+        for p in ("keep.txt", "dir/a.txt", "dir/b.txt"):
+            put(self.local, p, p)
+        self.sync()
+        os.chmod(os.path.join(self.local, "dir/a.txt"), 0o600)
+        os.remove(os.path.join(self.remote, "dir/a.txt"))
+        put(self.remote, "dir/b.txt", "new")
+        r = self.sync()
+        self.assertEqual((r.pulled.written, r.pulled.deleted), (1, 1))
+        put(self.local, "dir/b.txt", "edited since")
+        u = undo_sync(self.local, state_dir=self.state)
+        self.assertEqual((u.applied, u.restored, [c.path for c in u.conflicts]), (False, 0, ["dir/b.txt"]))
+        self.assertFalse(os.path.exists(os.path.join(self.local, "dir/a.txt")))
+        u = undo_sync(self.local, path="dir/a.txt", state_dir=self.state)
+        self.assertEqual((u.applied, u.restored), (True, 1))
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.local, "dir/a.txt")).st_mode), 0o600)
+        undo_sync(self.local, from_id=r.kept_as, force=True, state_dir=self.state)
+        self.assertEqual(read(self.local, "dir/b.txt"), "dir/b.txt")
+        with self.assertRaisesRegex(ValueError, "no sync"):
+            undo_sync(self.local, from_id="nope", state_dir=self.state)
+        with self.assertRaisesRegex(ValueError, "kept nothing"):
+            undo_sync(self.local, from_id=r.kept_as, path="other", state_dir=self.state)
+
+    def test_many_files_are_kept_in_one_pack(self) -> None:
+        for i in range(100):
+            put(self.local, f"f{i}", f"{i}\n")
+        self.sync()
+        bases = os.path.splitext(w.base_path(self.state, ID, self.local, "."))[0] + ".bases"
+        self.assertEqual(sorted(os.path.splitext(n)[1] for n in os.listdir(bases)), [".index", ".pack"])
+        for i in (3, 4):
+            put(self.local, f"f{i}", f"edit {i}\n")
+        self.sync()
+        store = Bases(w.base_path(self.state, ID, self.local, "."))
+        self.assertEqual([store.get(sha(s)) for s in ("edit 3\n", "50\n", "3\n")], [b"edit 3\n", b"50\n", b"3\n"])
+        self.assertEqual(len(os.listdir(bases)), 4)
+        for i in range(80):
+            put(self.local, f"f{i}", f"again {i}\n")
+        self.sync()
+        store = Bases(w.base_path(self.state, ID, self.local, "."))
+        self.assertEqual([store.get(sha(s)) for s in ("again 3\n", "90\n", "50\n")], [b"again 3\n", b"90\n", None])
+        self.assertEqual(sorted(os.path.splitext(n)[1] for n in os.listdir(bases)), [".index", ".pack"])
+
+    def test_a_scan_reads_again_only_what_changed(self) -> None:
+        put(self.local, "a.txt", "a")
+        put(self.local, "b.txt", "b")
+        read_again: List[str] = []
+
+        def scan() -> List[w.Entry]:
+            read_again.clear()
+            cache = HashFile(self.state, self.local)
+            real = cache.put
+            cache.put = lambda rel, st, h: (read_again.append(rel), real(rel, st, h))[1]  # type: ignore[method-assign]
+            found, _ = w.scan(self.local, w.Matcher([]), cache=cache)
+            cache.save()
+            return found
+
+        # Files changed just now are not saved: a slow clock could hide a write.
+        scan()
+        scan()
+        self.assertEqual(sorted(read_again), ["a.txt", "b.txt"])
+        time.sleep(2.1)
+        scan()
+        first = scan()
+        self.assertEqual(read_again, [])
+        # Same size and mtime, but the inode's change time tells.
+        put(self.local, "a.txt", "A")
+        os.utime(os.path.join(self.local, "a.txt"), (1, 1))
+        second = scan()
+        self.assertEqual(read_again, ["a.txt"])
+        self.assertNotEqual(first[0].hash, second[0].hash)
 
     def test_subdirectory_bad_options_and_async(self) -> None:
         put(self.local, "x.txt", "x")

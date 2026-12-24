@@ -434,7 +434,7 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer func() { _ = sub.Close() }()
-		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true, Chunks: f.chunk})
+		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + wsync.NewID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true, Chunks: f.chunk})
 		var applyErr *wsync.ApplyError
 		if errors.As(err, &applyErr) && applyErr.Code == wsync.ApplyCodeMissingChunk {
 			writeJSON(409, map[string]string{"code": "sandbox_sync_missing_chunks", "detail": err.Error()})
@@ -681,5 +681,81 @@ func TestSyncSendsWholeFilesToASandboxFromBeforeChunks(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(f.calls, func(s string) bool { return s != "POST /files:chunks-missing" })); n != 1 {
 		t.Errorf("asked %d times, want once: a refusal is not retried", n)
+	}
+}
+
+// TestSyncMergesAndUndo: edits on different lines of one file are joined on
+// both sides, and an undo, itself undoable, brings the local version back.
+func TestSyncMergesAndUndo(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	opts := Options{StateDir: state}
+	sync := func(o Options) Result {
+		t.Helper()
+		res, err := c.Sync(ctx, sandboxID, local, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	writeTree(t, local, map[string]string{"dir/a.txt": "a\nb\nc\nd\n", "b.txt": "b"})
+	sync(opts)
+	const mine, both = "LOCAL\nb\nc\nd\n", "LOCAL\nb\nc\nREMOTE\n"
+	writeTree(t, local, map[string]string{"dir/a.txt": mine})
+	writeTree(t, f.workspace, map[string]string{"dir/a.txt": "a\nb\nc\nREMOTE\n", "b.txt": "there"})
+	if res := sync(Options{StateDir: state, NoMerge: true}); res.Applied || len(res.Conflicts) != 1 {
+		t.Fatalf("NoMerge: %+v", res)
+	}
+	if res := sync(Options{StateDir: state, DryRun: true}); !reflect.DeepEqual(res.Merged, []string{"dir/a.txt"}) || readFile(t, local, "dir/a.txt") != mine {
+		t.Fatalf("dry run: %+v", res)
+	}
+	res := sync(opts)
+	if !res.Applied || !reflect.DeepEqual(res.Merged, []string{"dir/a.txt"}) || readFile(t, local, "dir/a.txt") != both || readFile(t, f.workspace, "dir/a.txt") != both {
+		t.Fatalf("merge: %+v", res)
+	}
+	if again := sync(opts); len(again.Planned) != 0 {
+		t.Fatalf("after the merge: %+v", again.Planned)
+	}
+
+	// One run holds what the pull and the merge replaced.
+	kept, err := Kept(local, state)
+	if err != nil || len(kept) != 1 || kept[0].ID != res.KeptAs || kept[0].Replaced != 2 || kept[0].SandboxID != sandboxID {
+		t.Fatalf("kept %+v, %v", kept, err)
+	}
+	u, err := Undo(ctx, local, UndoOptions{From: res.KeptAs, StateDir: state})
+	if err != nil || !u.Applied || u.Restored != 2 || readFile(t, local, "dir/a.txt") != mine || readFile(t, local, "b.txt") != "b" {
+		t.Fatalf("undo %+v, %v", u, err)
+	}
+	if u, err = Undo(ctx, local, UndoOptions{From: u.KeptAs, StateDir: state}); err != nil || readFile(t, local, "dir/a.txt") != both {
+		t.Fatalf("undo the undo %+v, %v", u, err)
+	}
+	writeTree(t, local, map[string]string{"b.txt": "since"})
+	if u, err = Undo(ctx, local, UndoOptions{From: res.KeptAs, StateDir: state}); err != nil || u.Applied || len(u.Conflicts) != 1 || readFile(t, local, "dir/a.txt") != both {
+		t.Fatalf("undo over a newer edit %+v, %v", u, err)
+	}
+	if u, err = Undo(ctx, local, UndoOptions{From: res.KeptAs, Path: "b.txt", Force: true, StateDir: state}); err != nil || u.Restored != 1 || readFile(t, local, "b.txt") != "b" {
+		t.Fatalf("forced undo %+v, %v", u, err)
+	}
+	if _, err = Undo(ctx, local, UndoOptions{From: "nope", StateDir: state}); err == nil {
+		t.Fatal("undid a sync that is not kept")
+	}
+}
+
+// TestSyncLeavesOneLineEditsAConflict: what a merge would guess at changes
+// nothing, beside a file that would merge.
+func TestSyncLeavesOneLineEditsAConflict(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	writeTree(t, local, map[string]string{"a.txt": "a\nb\n", "good.txt": "1\n2\n3\n"})
+	if res, err := c.Sync(ctx, sandboxID, local, Options{StateDir: state}); err != nil || !res.Applied {
+		t.Fatalf("%+v %v", res, err)
+	}
+	writeTree(t, local, map[string]string{"a.txt": "L\nb\n", "good.txt": "L\n2\n3\n"})
+	writeTree(t, f.workspace, map[string]string{"a.txt": "R\nb\n", "good.txt": "1\n2\nR\n"})
+	res, err := c.Sync(ctx, sandboxID, local, Options{StateDir: state})
+	if err != nil || res.Applied || len(res.Conflicts) != 1 || res.Conflicts[0].Path != "a.txt" || res.KeptAs != "" || readFile(t, local, "good.txt") != "L\n2\n3\n" {
+		t.Fatalf("%+v %v", res, err)
 	}
 }

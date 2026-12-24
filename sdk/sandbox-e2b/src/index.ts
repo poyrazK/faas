@@ -24,6 +24,8 @@ export {
   VolumeVersionBehindError,
 } from './errors.js';
 export { SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES } from './sync.js';
+export { keptSyncs, undoSync } from './synckeep.js';
+export type { KeptSync, UndoSyncOpts, UndoSyncResult } from './synckeep.js';
 export type { BulkDelete as SyncBulkDelete } from './wsync.js';
 export type { SyncOpts, SyncPlannedOp, SyncResult, SyncSide } from './sync.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';

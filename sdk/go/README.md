@@ -566,11 +566,20 @@ against the base the last sync agreed on, kept in the same file the
 `OnConflict` is fail (default), local, remote or keep-both; `DryRun`
 plans only. A sync that would lose more than 50 files on one side, or over a
 quarter of the synced files, changes nothing and reports them in
-`HeldDeletes`; `AllowDeletes` makes the deletes. It skips `node_modules/` and the like, `.gitignore` /
+`HeldDeletes`; `AllowDeletes` makes the deletes. A text file under 256 KiB
+edited on both sides is merged when the edits are on different lines
+(`Merged`; `NoMerge` makes it a conflict). The local files a sync replaces or
+deletes are kept for 7 days:
+
+```go
+u, err := sandboxsync.Undo(ctx, "./repo", sandboxsync.UndoOptions{From: res.KeptAs})
+```
+
+`Kept` lists those syncs. It skips `node_modules/` and the like, `.gitignore` /
 `.gregaleignore` patterns and `.git`. A file of 256 KiB or more travels as
 chunks, so an edit sends only what is around it and a sync cut short resumes
 (`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path and `--watch`.
-`internal/wsync` is a copy of the platform's `pkg/wsync`; rewrite it with
+`internal/wsync` and `internal/textmerge` are copies of the platform's packages; rewrite them with
 `python3 scripts/sync_wsync_sdk.py`, never by hand.
 
 ## Local development
