@@ -2179,7 +2179,11 @@ func (s *server) handler() http.Handler {
 	// Company project operations registered only under /v1/projects/{slug}
 	// (apps/projects review 2026-11-10, P1); see orgProjectMirror.
 	var orgProjectInner http.Handler
-	mux.Handle(orgProjectMirrorPattern, orgProjectMirror(func() http.Handler { return orgProjectInner }))
+	projectMirror := orgProjectMirror(func() http.Handler { return orgProjectInner })
+	mux.Handle(orgProjectMirrorPattern, projectMirror)
+	for _, name := range orgProjectReleaseSetNames {
+		mux.Handle("GET "+orgProjectMirrorPattern+"environments/{environment}/release-sets/"+name, projectMirror)
+	}
 	// Company storage operations registered only under /v1/apps/{slug}
 	// (object storage audit OS-4); see orgObjectMirror.
 	for _, pattern := range []string{orgBucketMirrorPattern, orgUploadRoutesMirrorPattern, orgUploadRouteMirrorPattern} {

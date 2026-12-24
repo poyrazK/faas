@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -130,18 +131,6 @@ func TestProjectReleaseStart(t *testing.T) {
 	}
 	_, err = store.DeleteReleaseApprovalPolicy(ctx, app.ID)
 	must(err)
-	// A protected environment refuses before any value is replaced.
-	srv.SetReleaseStartProbes(t, func(string) routeprobe.Outcome { return routeprobe.Success })
-	_, err = store.UpdateProjectEnvironmentProtection(ctx, acct.ID, project.ID, "production", true)
-	must(err)
-	if code, problem := call(http.MethodPost, path+"/start", replace, nil); code < 400 {
-		t.Fatalf("start in a protected environment = %d %s", code, problem)
-	}
-	if values, err := store.ListAppEnvInScope(ctx, acct.ID, app.ID, "production"); err != nil || len(values) != 1 || values[0].Value != "old" {
-		t.Fatalf("a refused start changed production values: %+v %v", values, err)
-	}
-	_, err = store.UpdateProjectEnvironmentProtection(ctx, acct.ID, project.ID, "production", false)
-	must(err)
 	must(store.DeleteAppEnvInScope(ctx, acct.ID, app.ID, "production", "MODE"))
 
 	plan = planned("")
@@ -234,5 +223,63 @@ func TestProjectReleaseStart(t *testing.T) {
 	}
 	if got := blockers(planned("")); !slices.Equal(got, []string{"already_started"}) {
 		t.Fatalf("blockers after the start = %v", got)
+	}
+}
+
+// A developer may not start releases in a protected production, and the
+// refusal comes before any production value is replaced.
+func TestProjectReleaseStartProtectedEnvironment(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store, acct, srv := *e.Store(), *e.Acct(), *e.S()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	*srv.RuntimeConfig() = apidserver.NewRuntimeConfigManager(nil)
+	srv.EnablePlatformFlagForAll(platformflags.ProtectedEnvironmentApprovals)
+	srv.SetRuntimeValueForTest(t, apidserver.RuntimeConfigProjectReleaseStart, json.RawMessage(`true`))
+	srv.SetReleaseStartProbes(t, func(string) routeprobe.Outcome { return routeprobe.Success })
+	org := apidserver.SeedSharedOrgWithOwner(t, e, "release-team", "Release Team", api.PlanPro)
+	_, developer := sharedAppMember(t, store, org, state.OrgRoleDeveloper, api.ScopesAdminOnly)
+	project, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, OrgID: org.ID, Slug: "team-shop"})
+	must(err)
+	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "team-shop-api", WorkloadName: "team-shop-api",
+		Type: state.AppTypeApp, RAMMB: 256, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
+	must(err)
+	source, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: "default", Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + strings.Repeat("d", 64)})
+	must(err)
+	must(store.SetDeploymentRootfs(ctx, source.ID, "/srv/first.ext4", "rootfs/first", 4096))
+	must(store.MarkDeploymentLive(ctx, source.ID))
+	must(store.UpsertAppEnvInScope(ctx, acct.ID, app.ID, "default", "MODE", "live"))
+	must(store.UpsertAppEnvInScope(ctx, acct.ID, app.ID, "production", "MODE", "old"))
+	_, err = store.UpdateProjectEnvironmentProtection(ctx, acct.ID, project.ID, "production", true)
+	must(err)
+
+	const sets = "/v1/orgs/release-team/projects/team-shop/environments/production/release-sets"
+	const path = sets + "/start"
+	var plan api.ProjectReleaseStartPlan
+	rec := e.Do(t, http.MethodGet, sets+"/verification-runs", nil, developer)
+	if strings.Contains(rec.Body.String(), "release must be a UUID") {
+		t.Fatalf("verification runs were read as a release: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.Do(t, http.MethodGet, path+"?replace_production_values=true", nil, developer)
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil || rec.Code != http.StatusOK || !plan.Ready {
+		t.Fatalf("plan = %d %s", rec.Code, rec.Body)
+	}
+	rec = e.Do(t, http.MethodPost, path, api.StartProjectReleaseRequest{PlanHash: plan.PlanHash, ReplaceProductionValues: true}, developer)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), api.CodeProjectEnvironmentApprovalRequired) {
+		t.Fatalf("a developer's start in a protected environment = %d %s", rec.Code, rec.Body)
+	}
+	values, err := store.ListAppEnvInScope(ctx, acct.ID, app.ID, "production")
+	if err != nil || len(values) != 1 || values[0].Value != "old" {
+		t.Fatalf("a refused start changed production values: %+v %v", values, err)
+	}
+	// The owner may start it, through the organization's path.
+	rec = e.Do(t, http.MethodPost, path, api.StartProjectReleaseRequest{PlanHash: plan.PlanHash, ReplaceProductionValues: true}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("the owner's start = %d %s", rec.Code, rec.Body)
 	}
 }
