@@ -331,6 +331,8 @@ type Store struct {
 	q        *sqlc.Queries
 	// market charges for skills sold on the marketplace.
 	market *marketstore.Store
+	// marketReleased: see WithMarketReleased.
+	marketReleased func(ctx context.Context, accountID string) bool
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
 	// chainHash: see WithA2AChainHash.
@@ -365,6 +367,13 @@ func (s *Store) WithAgentPayloadKeys(keys agentpayload.Keys) *Store {
 // FAAS_SANDBOX_EPHEMERAL_DETACH). Startup only.
 func (s *Store) WithSandboxEphemeralDetach(on bool) *Store {
 	s.ephemeralDetach = on
+	return s
+}
+
+// WithMarketReleased names the accounts that may buy and sell on the
+// marketplace; without it every account may. Startup only.
+func (s *Store) WithMarketReleased(released func(ctx context.Context, accountID string) bool) *Store {
+	s.marketReleased = released
 	return s
 }
 

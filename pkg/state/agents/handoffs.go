@@ -651,6 +651,9 @@ func (s *Store) handoffRoute(ctx context.Context, tx pgx.Tx, in HandoffOffer, no
 	if cr.market, err = s.market.HandoffTerms(ctx, tx, c.OrgID.String(), c.RecipientID.String(), in.Skill, now); err != nil {
 		return route, crossRoute{}, marketRefusal(err)
 	}
+	if cr.market != nil && s.marketReleased != nil && (!s.marketReleased(ctx, o.AccountID) || !s.marketReleased(ctx, c.RecipientAccount.String())) {
+		return route, crossRoute{}, marketRefusal(marketstore.ErrNotFound)
+	}
 	if cr.market == nil {
 		if cr.priceCents, err = s.priceHandoff(ctx, tx, c.RecipientID, c.AllowanceID, in.Skill, now); err != nil {
 			return route, crossRoute{}, err

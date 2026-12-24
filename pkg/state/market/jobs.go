@@ -96,7 +96,9 @@ func (s *Store) settleJobs(ctx context.Context, callID string, now time.Time, li
 // Call is one call as its buyer sees it. Running means it is not settled.
 // Result is a background job's answer while the platform keeps it.
 type Call struct {
-	ID, Outcome              string
+	ID, Outcome, Tool string
+	// SubscriptionID is set in a publisher's list only.
+	SubscriptionID           string
 	Running, Refunded        bool
 	Units, ChargedMillicents int64
 	CreatedAt                time.Time

@@ -679,7 +679,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/market/earnings":                                 true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/market/calls/{id}/refund":                       true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/services/{publisher}/{name}":              true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/services":                                 true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/market/listings/{name}/calls":                    true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/balance":                                  true, // ADR-20261224104108, internal capability service-marketplace
+	"GET /v1/orgs/{slug}/market-subscriptions/{id}/calls":     true, // ADR-20261224104108, internal capability service-marketplace
 	"POST /v1/orgs/{slug}/market-subscriptions":               true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/orgs/{slug}/market-subscriptions":                true, // ADR-20261224104108, internal capability service-marketplace
 	"PATCH /v1/orgs/{slug}/market-subscriptions/{id}":         true, // ADR-20261224104108, internal capability service-marketplace
@@ -868,6 +871,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/admin/ops/accounts/{id}/make-org-owner":               true, // operator-only org recovery (ADR-20261114170352)
 	"POST /v1/admin/ops/accounts/{id}/object-storage-ceiling":       true, // operator-only support grant (ADR-20261101214152)
 	"POST /v1/admin/ops/accounts/{id}/market-credit":                true, // operator-only marketplace test money (ADR-20261224104108)
+	"POST /v1/admin/ops/market/{publisher}/{name}/{action}":         true, // operator-only marketplace suspension (ADR-20261224104108)
 	"POST /v1/admin/ops/accounts/{id}/complimentary":                true, // operator-only complimentary plan (ADR-20261111140000)
 	"POST /v1/admin/ops/nodes/{name}/drain":                         true, // operator-only node lifecycle control
 	"POST /v1/admin/ops/nodes/{name}/force-drain":                   true, // operator-only destructive node lifecycle control

@@ -36,7 +36,7 @@ type accountMutationOutput struct {
 
 func cmdAccountsDispatch(args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(osStderr, "gregalectl accounts: missing subcommand; want list|find|attention|show|360|activity|suspend|restore|revoke-sessions|reset-mfa|revert-email|make-org-owner|object-storage-ceiling|complimentary|market-credit|abuse-hold|close-sandboxes|egress-flows|risk|held-links|app-name-report")
+		_, _ = fmt.Fprintln(osStderr, "gregalectl accounts: missing subcommand; want list|find|attention|show|360|activity|suspend|restore|revoke-sessions|reset-mfa|revert-email|make-org-owner|object-storage-ceiling|complimentary|market-credit|market-suspend|abuse-hold|close-sandboxes|egress-flows|risk|held-links|app-name-report")
 		return 2
 	}
 	switch args[0] {
@@ -58,6 +58,8 @@ func cmdAccountsDispatch(args []string) int {
 		return cmdAccountsObjectStorageCeiling(args[1:])
 	case "complimentary":
 		return cmdAccountsComplimentary(args[1:])
+	case "market-suspend":
+		return cmdAccountsMarketSuspend(args[1:])
 	case "market-credit":
 		return cmdAccountsMarketCredit(args[1:])
 	case "abuse-hold":

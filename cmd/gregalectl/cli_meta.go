@@ -948,6 +948,17 @@ var cliCommands = []cliCommand{
 				},
 			},
 			{
+				Name:  "market-suspend",
+				Short: "Stop new calls to a marketplace service, or lift that",
+				Flags: []cliFlag{
+					{Name: "service", Short: "service address, publisher/name", Req: true},
+					{Name: "restore", Short: "lift the suspension; the publisher then publishes the service again"},
+					{Name: "reason", Short: "audit reason slug ([a-z0-9_]{1,64})", Req: true},
+					{Name: "trace-id", Short: "OTel 32-char-hex trace id"},
+					{Name: "yes", Short: "acknowledge the change", Req: true},
+				},
+			},
+			{
 				Name:  "market-credit",
 				Short: "Give an account test money for the service marketplace",
 				Flags: []cliFlag{

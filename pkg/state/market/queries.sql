@@ -311,3 +311,43 @@ SELECT COALESCE(a.slug,'')::text AS app, sum(CASE WHEN c.state='reserved' THEN c
  FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id JOIN market_calls c ON c.id=t.handoff_id AND c.buyer_account_id=m.account_id
  LEFT JOIN apps a ON a.id=t.app_id
  WHERE t.mission_id=sqlc.arg(mission_id)::text::uuid GROUP BY 1 ORDER BY 1;
+
+-- name: SearchListings :many
+-- With q empty every service matches. The most used come first.
+SELECT l.id::text AS id, l.account_id::text AS account_id, p.handle, p.display_name, l.name, l.kind, a.slug AS app, r.content, pr.price,
+ (SELECT count(*) FROM market_subscriptions s WHERE s.listing_id=l.id AND s.ended_at IS NULL)::bigint AS buyers
+ FROM market_listings l JOIN market_publishers p ON p.account_id=l.account_id JOIN apps a ON a.id=l.app_id
+ JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ JOIN market_price_revisions pr ON pr.listing_id=l.id AND pr.revision=l.price_revision
+ WHERE l.state='published' AND (sqlc.arg(kind)::text='' OR l.kind=sqlc.arg(kind)::text)
+ AND (sqlc.arg(category)::text='' OR r.content->>'category'=sqlc.arg(category)::text)
+ AND strpos(lower(p.handle||'/'||l.name||' '||(r.content->>'title')||' '||(r.content->>'summary')), lower(sqlc.arg(q)::text))>0
+ ORDER BY buyers DESC, p.handle, l.name LIMIT sqlc.arg(max_rows);
+
+-- name: ListingMeasures :many
+-- How the listings' settled calls went. Calls the platform lost say nothing
+-- about the service. Latency leaves out background jobs and handoffs, which
+-- settle some time after they end.
+SELECT c.listing_id::text AS listing_id, count(*)::bigint AS calls,
+ count(*) FILTER (WHERE c.outcome IN ('succeeded','disconnected'))::bigint AS succeeded,
+ COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM c.settled_at-c.created_at)*1000) FILTER (WHERE j.call_id IS NULL AND l.kind<>'agent'),0)::bigint AS p50_ms,
+ COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM c.settled_at-c.created_at)*1000) FILTER (WHERE j.call_id IS NULL AND l.kind<>'agent'),0)::bigint AS p95_ms
+ FROM market_calls c JOIN market_listings l ON l.id=c.listing_id LEFT JOIN market_call_jobs j ON j.call_id=c.id
+ WHERE c.listing_id=ANY(sqlc.arg(listing_ids)::text[]::uuid[]) AND c.created_at>=sqlc.arg(since)::timestamptz AND c.outcome IN ('succeeded','failed','disconnected')
+ GROUP BY c.listing_id;
+
+-- name: BuyerCalls :many
+SELECT c.id::text AS id, c.state, c.outcome, c.tool, c.units, c.charged_millicents, c.created_at, c.settled_at
+ FROM market_calls c JOIN market_subscriptions s ON s.id=c.subscription_id
+ WHERE c.subscription_id=sqlc.arg(subscription_id)::text::uuid AND s.buyer_org_id=sqlc.arg(org_id)::text::uuid
+ ORDER BY c.created_at DESC, c.id LIMIT sqlc.arg(max_rows);
+
+-- name: PublisherCalls :many
+SELECT c.id::text AS id, c.subscription_id::text AS subscription_id, c.state, c.outcome, c.tool, c.units, c.charged_millicents, c.created_at, c.settled_at
+ FROM market_calls c JOIN market_listings l ON l.id=c.listing_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.name=sqlc.arg(name)
+ ORDER BY c.created_at DESC, c.id LIMIT sqlc.arg(max_rows);
+
+-- name: ListingID :one
+SELECT l.id::text AS id, l.account_id::text AS account_id FROM market_listings l JOIN market_publishers p ON p.account_id=l.account_id
+ WHERE p.handle=sqlc.arg(handle) AND l.name=sqlc.arg(name);

@@ -34,3 +34,29 @@ func TestAccountsMarketCredit(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountsMarketSuspend(t *testing.T) {
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("confirm") != "true" || r.URL.Query().Get("reason") != "abuse" {
+			t.Errorf("request %s", r.URL)
+		}
+		got = append(got, r.Method+" "+r.URL.Path)
+		writeTestJSON(w, http.StatusOK, api.ObsMarketListingResponse{Address: "acme/doc-summary"})
+	}))
+	defer server.Close()
+	installTestOperatorSession(t, server.URL, "opaque-session")
+	args := []string{"--service", "acme/doc-summary", "--reason", "abuse"}
+	if code := cmdAccountsMarketSuspend(args); code != 2 || len(got) != 0 {
+		t.Fatalf("without --yes: exit %d, %v", code, got)
+	}
+	if code := cmdAccountsMarketSuspend(append(args, "--yes")); code != 0 {
+		t.Fatalf("suspend: exit %d", code)
+	}
+	if code := cmdAccountsMarketSuspend(append(args, "--yes", "--restore")); code != 0 {
+		t.Fatalf("restore: exit %d", code)
+	}
+	if len(got) != 2 || got[0] != "POST /v1/admin/ops/market/acme/doc-summary/suspend" || got[1] != "POST /v1/admin/ops/market/acme/doc-summary/restore" {
+		t.Fatalf("requests %v", got)
+	}
+}

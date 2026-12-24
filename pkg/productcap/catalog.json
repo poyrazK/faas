@@ -6589,6 +6589,9 @@
       "routes": [
         "/v1/market",
         "/v1/orgs/{}/market-subscriptions"
+      ],
+      "cli": [
+        "market"
       ]
     },
     {

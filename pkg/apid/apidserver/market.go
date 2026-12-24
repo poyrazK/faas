@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -21,6 +22,8 @@ import (
 // prices published from now on (ADR-20261224104108 §5).
 const runtimeConfigMarketFee = "market_fee_basis_points"
 
+const marketCapability = "service-marketplace"
+
 func (s *server) configureMarket(pool *pgxpool.Pool) {
 	if pool == nil {
 		return
@@ -31,7 +34,56 @@ func (s *server) configureMarket(pool *pgxpool.Pool) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
 		FeeBasisPoints: func() int { return s.runtimeInt(runtimeConfigMarketFee, api.MarketFeeBasisPointsDefault) },
+		Released:       s.marketReleased,
+		Host:           api.MarketHostLabel + "." + s.domain,
+		Try:            s.tryMarketExample,
 	}
+}
+
+func (s *server) marketReleased(ctx context.Context, accountID string) bool {
+	if s.capGate == nil {
+		return true
+	}
+	acct, err := s.store.AccountByID(ctx, accountID)
+	return err == nil && s.capabilityEnabledFor(marketCapability, acct, state.App{})
+}
+
+// tryMarketExample runs one request on the publisher's app and waits for its
+// answer. It goes through the app's invocations, so it needs neither the
+// app's own sign-in nor the marketplace, and costs normal compute.
+func (s *server) tryMarketExample(ctx context.Context, acct state.Account, slug string, req api.InvokeRequest) *api.Problem {
+	failed := func(why string) *api.Problem {
+		return api.NewProblem(http.StatusConflict, api.CodeMarketListingConflict, "The example call failed", "Nothing was published. "+why)
+	}
+	app, err := s.store.AppBySlug(ctx, slug)
+	if err != nil || app.AccountID != acct.ID {
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "there is no such app in this account")
+	}
+	if !app.AcceptsRequestInvocations() || s.invocationCompletion == nil {
+		return failed("The app takes no requests.")
+	}
+	deadline := time.Now().Add(api.MarketExampleWait).UTC()
+	inv, problem := s.enqueuePreparedInvocation(ctx, state.Invocation{AppID: app.ID, AccountID: acct.ID, Source: state.InvocationAsyncInvoke,
+		Method: req.Method, Path: req.Path, Payload: req.Payload, DueAt: time.Now().UTC(), DeadlineAt: &deadline,
+		RetryPolicyJSON:      state.MarkSyncInvokeRetryPolicy(effectiveInvocationRetryPolicy(app, nil, 1)),
+		ResultRetentionUntil: retentionForRequest(nil, acct)}, "enqueue marketplace example")
+	if problem != nil {
+		return problem
+	}
+	_ = s.invocationCompletion.Wait(ctx, inv.ID, api.MarketExampleWait, func(ctx context.Context) bool {
+		row, err := s.store.InvocationByID(ctx, inv.ID)
+		return err == nil && invocationSettled(row.State)
+	})
+	final, err := s.store.InvocationByID(ctx, inv.ID)
+	switch {
+	case err != nil:
+		return api.ErrInternal("")
+	case !invocationSettled(final.State):
+		return failed("It had no answer after " + api.MarketExampleWait.String() + "; use an example that finishes sooner.")
+	case final.State != state.InvocationCompleted:
+		return failed("The app has to answer 2xx to content.example_input. Last error: " + final.LastError)
+	}
+	return nil
 }
 
 func (s *server) marketRoute(serve func(*market.Handler, http.ResponseWriter, *http.Request, state.Account)) accountHandler {
@@ -117,4 +169,40 @@ func (s *server) postObsMarketCredit(w http.ResponseWriter, r *http.Request, ope
 	}
 	s.audit.Emit(r.Context(), "market.credit_granted", &id, map[string]any{"operator_id": operator.ID, "grant_id": grantID, "millicents": amount, "reason": reason})
 	writeJSON(w, http.StatusOK, api.ObsMarketCreditResponse{AccountID: id, GrantID: grantID, Balance: market.BalanceAPI(b)})
+}
+
+// postObsMarketListing suspends a listing, so new calls stop at once, or
+// lifts its suspension. Its publisher then publishes it again.
+func (s *server) postObsMarketListing(w http.ResponseWriter, r *http.Request, operator state.Account) {
+	if allowed, prob := s.adminAllows(operator); !allowed {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if s.market == nil {
+		api.WriteProblem(w, api.ErrCapacity("the marketplace is not available on this host"))
+		return
+	}
+	publisher, name, action, reason := r.PathValue("publisher"), r.PathValue("name"), r.PathValue("action"), r.URL.Query().Get("reason")
+	if r.URL.Query().Get("confirm") != "true" || action != "suspend" && action != "restore" || len(reason) > obsOpsReasonMaxLen || !obsOpsReasonShape.MatchString(reason) {
+		api.WriteProblem(w, api.ErrValidation("expected suspend or restore, confirm=true and a reason matching [a-z0-9_]{1,64}"))
+		return
+	}
+	id, owner, err := s.market.Store.ListingID(r.Context(), publisher, name)
+	state := "suspended"
+	if err == nil && action == "suspend" {
+		err = s.market.Store.Suspend(r.Context(), id, reason)
+	} else if err == nil {
+		state, err = "unpublished", s.market.Store.LiftSuspension(r.Context(), id)
+	}
+	if errors.Is(err, marketstore.ErrNotFound) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Listing not found", "no listing has this address, or it is not suspended"))
+		return
+	}
+	if err != nil {
+		s.log.Error("change marketplace listing", "listing_id", id, "action", action, "err", err)
+		api.WriteProblem(w, api.ErrInternal(""))
+		return
+	}
+	s.audit.Emit(r.Context(), "market.listing_"+state, &owner, map[string]any{"operator_id": operator.ID, "listing_id": id, "reason": reason})
+	writeJSON(w, http.StatusOK, api.ObsMarketListingResponse{ID: id, Address: publisher + "/" + name, State: state})
 }

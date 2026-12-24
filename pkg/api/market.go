@@ -130,6 +130,38 @@ type MarketService struct {
 	Content     MarketServiceContent `json:"content"`
 	Price       MarketPrice          `json:"price"`
 	MostPerCall int64                `json:"most_per_call_millicents"`
+	// URL is where a "route" or "mcp" service takes calls.
+	URL string `json:"url,omitempty"`
+	// Measures covers the last 30 days. It is absent until the service had
+	// 100 calls in them.
+	Measures *MarketMeasures `json:"measures,omitempty"`
+}
+
+// MarketMeasures is how a service's calls went lately. Latency is absent for
+// agents and background jobs.
+type MarketMeasures struct {
+	Calls              int64 `json:"calls"`
+	SuccessBasisPoints int64 `json:"success_basis_points"`
+	P50Millis          int64 `json:"p50_ms,omitempty"`
+	P95Millis          int64 `json:"p95_ms,omitempty"`
+}
+
+// MarketServiceList is a catalog search's answer, most used first.
+type MarketServiceList struct {
+	Items []MarketService `json:"items"`
+}
+
+// MarketCallList is the newest calls of one service, newest first.
+type MarketCallList struct {
+	Items []MarketCall `json:"items"`
+}
+
+// ObsMarketListingResponse answers an operator who suspended a listing or
+// lifted its suspension.
+type ObsMarketListingResponse struct {
+	ID      string `json:"id"`
+	Address string `json:"address"`
+	State   string `json:"state"`
 }
 
 // CreateMarketSubscriptionRequest enables a service for an organization.
@@ -166,6 +198,9 @@ type MarketSubscriptionList struct {
 // https://market.<apps domain>/calls/<id>.
 type MarketCall struct {
 	ID string `json:"id"`
+	// SubscriptionID stands for the buyer in a publisher's list.
+	SubscriptionID string `json:"subscription_id,omitempty"`
+	Tool           string `json:"tool,omitempty"`
 	// State is running, succeeded, failed or refunded. Only a succeeded
 	// call costs anything.
 	State             string     `json:"state"`
@@ -260,6 +295,29 @@ func (c *Client) RefundMarketCall(ctx context.Context, callID string, req Refund
 func (c *Client) GetMarketService(ctx context.Context, publisher, name string) (MarketService, error) {
 	var out MarketService
 	return out, c.do(ctx, "GET", "/v1/market/services/"+url.PathEscape(publisher)+"/"+url.PathEscape(name), nil, &out)
+}
+
+// SearchMarketServices finds services by text, category and kind; empty ones
+// match everything.
+func (c *Client) SearchMarketServices(ctx context.Context, text, category, kind string) (MarketServiceList, error) {
+	var out MarketServiceList
+	q := url.Values{}
+	for name, value := range map[string]string{"q": text, "category": category, "kind": kind} {
+		if value != "" {
+			q.Set(name, value)
+		}
+	}
+	return out, c.do(ctx, "GET", "/v1/market/services?"+q.Encode(), nil, &out)
+}
+
+func (c *Client) ListMarketListingCalls(ctx context.Context, name string) (MarketCallList, error) {
+	var out MarketCallList
+	return out, c.do(ctx, "GET", "/v1/market/listings/"+url.PathEscape(name)+"/calls", nil, &out)
+}
+
+func (c *Client) ListMarketSubscriptionCalls(ctx context.Context, org, id string) (MarketCallList, error) {
+	var out MarketCallList
+	return out, c.do(ctx, "GET", marketSubscriptions(org)+"/"+url.PathEscape(id)+"/calls", nil, &out)
 }
 
 func (c *Client) GetMarketBalance(ctx context.Context) (MarketBalance, error) {

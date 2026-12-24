@@ -90,21 +90,7 @@ func (h *Handler) marketStatus(r *http.Request) (api.MarketCall, *api.Problem) {
 	if err != nil {
 		return api.MarketCall{}, h.marketProblem(err)
 	}
-	return marketCallView(call), nil
-}
-
-func marketCallView(c marketstore.Call) api.MarketCall {
-	out := api.MarketCall{ID: c.ID, State: "failed", Units: c.Units, ChargedMillicents: c.ChargedMillicents,
-		CreatedAt: c.CreatedAt, SettledAt: c.SettledAt, Result: c.Result}
-	switch {
-	case c.Running:
-		out.State = "running"
-	case c.Refunded:
-		out.State = "refunded"
-	case c.Outcome == string(market.Succeeded), c.Outcome == string(market.Disconnected):
-		out.State = "succeeded"
-	}
-	return out
+	return call.API(), nil
 }
 
 // WithMarketJob prepares the delivery of a job that serves a marketplace

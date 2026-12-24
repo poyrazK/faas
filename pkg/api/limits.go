@@ -24810,6 +24810,15 @@ const (
 	// MarketMCPAnswerMaxBytes bounds an MCP service's JSON answer, or one
 	// event of a stream: the gateway reads it before the buyer gets it.
 	MarketMCPAnswerMaxBytes = 4 << 20
+	// MarketCatalogPageMax bounds one catalog search and MarketCallListMax
+	// one list of calls. A service shows its success rate and latency over
+	// MarketMeasureWindow once it had MarketMeasuredCallsMin calls in it.
+	MarketCatalogPageMax   = 50
+	MarketCallListMax      = 100
+	MarketMeasureWindow    = 30 * 24 * time.Hour
+	MarketMeasuredCallsMin = 100
+	// MarketExampleWait is how long publishing waits for the example call.
+	MarketExampleWait = 60 * time.Second
 	// MarketStoreTimeout bounds one marketplace read or write on the request
 	// path, and MarketPaidRouteRefresh is how often a gateway reloads the
 	// routes that answer only marketplace calls.

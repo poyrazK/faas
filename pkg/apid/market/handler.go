@@ -33,6 +33,13 @@ type Handler struct {
 	// FeeBasisPoints is Gregale's fee for prices published from now on.
 	FeeBasisPoints func() int
 	Now            func() time.Time
+	// Released reports whether an account may publish and buy.
+	Released func(ctx context.Context, accountID string) bool
+	// Host is the market host, such as market.example.dev.
+	Host string
+	// Try runs one request on the account's app, as a background call that
+	// costs no buyer anything, and returns what went wrong with it.
+	Try func(ctx context.Context, acct state.Account, app string, req api.InvokeRequest) *api.Problem
 }
 
 var (
@@ -141,6 +148,10 @@ func (h *Handler) Publish(w http.ResponseWriter, r *http.Request, acct state.Acc
 		h.problem(w, "listing", err)
 		return
 	}
+	if problem := h.tryExample(r.Context(), acct, req); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	p, err := h.Store.Publish(r.Context(), marketstore.Publication{AccountID: acct.ID, App: req.App, Name: name, Kind: req.Kind, By: acct.ID,
 		Content: content, Price: market.Price(req.Price), Skill: req.Content.Skill, FeeBasisPoints: h.FeeBasisPoints()}, h.now())
 	if err != nil {
@@ -155,6 +166,19 @@ func (h *Handler) Publish(w http.ResponseWriter, r *http.Request, acct state.Acc
 	h.audit(r, "market.listing_published", acct.ID, map[string]any{"listing_id": p.ListingID, "name": name, "app": req.App, "revision": p.Revision,
 		"price_model": req.Price.Model, "price_millicents": req.Price.Millicents})
 	httpkit.WriteJSON(w, http.StatusOK, api.PublishedMarketListing{ID: p.ListingID, Address: pub.Handle + "/" + name, Revision: p.Revision, ExistingBuyersPayFrom: p.ExistingFrom})
+}
+
+// tryExample makes one real call to a route before it is offered. Tools and
+// agent skills are checked by name only.
+func (h *Handler) tryExample(ctx context.Context, acct state.Account, req api.PublishMarketListingRequest) *api.Problem {
+	if h.Try == nil || req.Kind != market.KindRoute {
+		return nil
+	}
+	call := api.InvokeRequest{Method: req.Content.Method, Path: req.Content.Path}
+	if call.Method == http.MethodPost {
+		call.Payload = req.Content.ExampleInput
+	}
+	return h.Try(ctx, acct, req.App, call)
 }
 
 func checkListing(name string, req api.PublishMarketListingRequest) string {
@@ -190,6 +214,9 @@ func checkListing(name string, req api.PublishMarketListingRequest) string {
 		return "an \"agent\" service takes a price per call: one completed handoff"
 	case req.Kind != market.KindAgent && !fixedPath(c.Path):
 		return "content.path must be one fixed path, such as /summarize, without parameters"
+	}
+	if req.Kind == market.KindRoute && c.Method == http.MethodPost && len(c.ExampleInput) == 0 {
+		return "content.example_input is required: publishing makes one real call with it"
 	}
 	for field, raw := range map[string]json.RawMessage{"input_schema": c.InputSchema, "example_input": c.ExampleInput, "example_output": c.ExampleOutput} {
 		if len(raw) > api.MarketExampleMaxBytes {
@@ -304,27 +331,6 @@ func (h *Handler) Refund(w http.ResponseWriter, r *http.Request, acct state.Acco
 	httpkit.WriteJSON(w, http.StatusOK, api.MarketRefund{CallID: id, RefundedMillicents: amount})
 }
 
-// GetService handles GET /v1/market/services/{publisher}/{name}.
-func (h *Handler) GetService(w http.ResponseWriter, r *http.Request, _ state.Account) {
-	l, err := h.Store.Listing(r.Context(), r.PathValue("publisher"), r.PathValue("name"))
-	if err != nil {
-		h.problem(w, "service", err)
-		return
-	}
-	out := api.MarketService{Address: l.Handle + "/" + l.Name, Publisher: api.MarketPublisher{Handle: l.Handle, DisplayName: l.DisplayName},
-		Kind: l.Kind, Price: api.MarketPrice(l.Price), MostPerCall: l.Price.Highest()}
-	if l.Kind == market.KindAgent {
-		out.Agent = l.App
-	}
-	if err := json.Unmarshal(l.Content, &out.Content); err != nil {
-		h.problem(w, "service", err)
-		return
-	}
-	// Where the app takes the call is the publisher's business.
-	out.Content.Path, out.Content.AllowDirect = "", false
-	httpkit.WriteJSON(w, http.StatusOK, out)
-}
-
 // GetBalance handles GET /v1/market/balance.
 func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	b, err := h.Store.Balance(r.Context(), acct.ID)
@@ -361,6 +367,9 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	l, err := h.Store.Listing(r.Context(), handle, name)
+	if err == nil && !h.released(r.Context(), l.AccountID) {
+		err = marketstore.ErrNotFound
+	}
 	if err != nil {
 		h.problem(w, "service", err)
 		return

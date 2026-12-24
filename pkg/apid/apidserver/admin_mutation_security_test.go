@@ -48,6 +48,7 @@ func TestAdminMutationRoutesRejectBearerKeys(t *testing.T) {
 		{http.MethodPost, "/v1/admin/ops/accounts/" + accountID + "/object-storage-ceiling"},
 		{http.MethodPost, "/v1/admin/ops/accounts/" + accountID + "/complimentary"},
 		{http.MethodPost, "/v1/admin/ops/accounts/" + accountID + "/market-credit"},
+		{http.MethodPost, "/v1/admin/ops/market/acme/doc-summary/suspend"},
 		{http.MethodPost, "/v1/admin/ops/nodes/security-test/drain"},
 		{http.MethodPost, "/v1/admin/ops/nodes/security-test/force-drain"},
 		{http.MethodPost, "/v1/admin/ops/nodes/security-test/activate"},

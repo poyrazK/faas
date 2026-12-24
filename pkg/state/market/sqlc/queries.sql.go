@@ -175,6 +175,59 @@ func (q *Queries) BuyerCall(ctx context.Context, db DBTX, arg BuyerCallParams) (
 	return i, err
 }
 
+const buyerCalls = `-- name: BuyerCalls :many
+SELECT c.id::text AS id, c.state, c.outcome, c.tool, c.units, c.charged_millicents, c.created_at, c.settled_at
+ FROM market_calls c JOIN market_subscriptions s ON s.id=c.subscription_id
+ WHERE c.subscription_id=$1::text::uuid AND s.buyer_org_id=$2::text::uuid
+ ORDER BY c.created_at DESC, c.id LIMIT $3
+`
+
+type BuyerCallsParams struct {
+	SubscriptionID string
+	OrgID          string
+	MaxRows        int32
+}
+
+type BuyerCallsRow struct {
+	ID                string
+	State             string
+	Outcome           string
+	Tool              string
+	Units             int64
+	ChargedMillicents int64
+	CreatedAt         pgtype.Timestamptz
+	SettledAt         pgtype.Timestamptz
+}
+
+func (q *Queries) BuyerCalls(ctx context.Context, db DBTX, arg BuyerCallsParams) ([]BuyerCallsRow, error) {
+	rows, err := db.Query(ctx, buyerCalls, arg.SubscriptionID, arg.OrgID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BuyerCallsRow{}
+	for rows.Next() {
+		var i BuyerCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.Outcome,
+			&i.Tool,
+			&i.Units,
+			&i.ChargedMillicents,
+			&i.CreatedAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const callOfJob = `-- name: CallOfJob :one
 SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=$1::text::uuid
 `
@@ -785,6 +838,80 @@ func (q *Queries) ListingByAddress(ctx context.Context, db DBTX, arg ListingByAd
 	return i, err
 }
 
+const listingID = `-- name: ListingID :one
+SELECT l.id::text AS id, l.account_id::text AS account_id FROM market_listings l JOIN market_publishers p ON p.account_id=l.account_id
+ WHERE p.handle=$1 AND l.name=$2
+`
+
+type ListingIDParams struct {
+	Handle string
+	Name   string
+}
+
+type ListingIDRow struct {
+	ID        string
+	AccountID string
+}
+
+func (q *Queries) ListingID(ctx context.Context, db DBTX, arg ListingIDParams) (ListingIDRow, error) {
+	row := db.QueryRow(ctx, listingID, arg.Handle, arg.Name)
+	var i ListingIDRow
+	err := row.Scan(&i.ID, &i.AccountID)
+	return i, err
+}
+
+const listingMeasures = `-- name: ListingMeasures :many
+SELECT c.listing_id::text AS listing_id, count(*)::bigint AS calls,
+ count(*) FILTER (WHERE c.outcome IN ('succeeded','disconnected'))::bigint AS succeeded,
+ COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM c.settled_at-c.created_at)*1000) FILTER (WHERE j.call_id IS NULL AND l.kind<>'agent'),0)::bigint AS p50_ms,
+ COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM c.settled_at-c.created_at)*1000) FILTER (WHERE j.call_id IS NULL AND l.kind<>'agent'),0)::bigint AS p95_ms
+ FROM market_calls c JOIN market_listings l ON l.id=c.listing_id LEFT JOIN market_call_jobs j ON j.call_id=c.id
+ WHERE c.listing_id=ANY($1::text[]::uuid[]) AND c.created_at>=$2::timestamptz AND c.outcome IN ('succeeded','failed','disconnected')
+ GROUP BY c.listing_id
+`
+
+type ListingMeasuresParams struct {
+	ListingIds []string
+	Since      pgtype.Timestamptz
+}
+
+type ListingMeasuresRow struct {
+	ListingID string
+	Calls     int64
+	Succeeded int64
+	P50Ms     int64
+	P95Ms     int64
+}
+
+// How the listings' settled calls went. Calls the platform lost say nothing
+// about the service. Latency leaves out background jobs and handoffs, which
+// settle some time after they end.
+func (q *Queries) ListingMeasures(ctx context.Context, db DBTX, arg ListingMeasuresParams) ([]ListingMeasuresRow, error) {
+	rows, err := db.Query(ctx, listingMeasures, arg.ListingIds, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListingMeasuresRow{}
+	for rows.Next() {
+		var i ListingMeasuresRow
+		if err := rows.Scan(
+			&i.ListingID,
+			&i.Calls,
+			&i.Succeeded,
+			&i.P50Ms,
+			&i.P95Ms,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockChargedCall = `-- name: LockChargedCall :one
 SELECT subscription_id::text AS subscription_id, buyer_account_id::text AS buyer_account_id, month, charged_millicents FROM market_calls
  WHERE id=$1::text::uuid AND publisher_account_id=$2::text::uuid AND state='charged' FOR UPDATE
@@ -1148,6 +1275,61 @@ func (q *Queries) Publisher(ctx context.Context, db DBTX, accountID string) (Pub
 	return i, err
 }
 
+const publisherCalls = `-- name: PublisherCalls :many
+SELECT c.id::text AS id, c.subscription_id::text AS subscription_id, c.state, c.outcome, c.tool, c.units, c.charged_millicents, c.created_at, c.settled_at
+ FROM market_calls c JOIN market_listings l ON l.id=c.listing_id
+ WHERE l.account_id=$1::text::uuid AND l.name=$2
+ ORDER BY c.created_at DESC, c.id LIMIT $3
+`
+
+type PublisherCallsParams struct {
+	AccountID string
+	Name      string
+	MaxRows   int32
+}
+
+type PublisherCallsRow struct {
+	ID                string
+	SubscriptionID    string
+	State             string
+	Outcome           string
+	Tool              string
+	Units             int64
+	ChargedMillicents int64
+	CreatedAt         pgtype.Timestamptz
+	SettledAt         pgtype.Timestamptz
+}
+
+func (q *Queries) PublisherCalls(ctx context.Context, db DBTX, arg PublisherCallsParams) ([]PublisherCallsRow, error) {
+	rows, err := db.Query(ctx, publisherCalls, arg.AccountID, arg.Name, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PublisherCallsRow{}
+	for rows.Next() {
+		var i PublisherCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubscriptionID,
+			&i.State,
+			&i.Outcome,
+			&i.Tool,
+			&i.Units,
+			&i.ChargedMillicents,
+			&i.CreatedAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const refundCall = `-- name: RefundCall :exec
 UPDATE market_calls SET state='refunded' WHERE id=$1::text::uuid
 `
@@ -1198,6 +1380,75 @@ func (q *Queries) ReserveMonth(ctx context.Context, db DBTX, arg ReserveMonthPar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const searchListings = `-- name: SearchListings :many
+SELECT l.id::text AS id, l.account_id::text AS account_id, p.handle, p.display_name, l.name, l.kind, a.slug AS app, r.content, pr.price,
+ (SELECT count(*) FROM market_subscriptions s WHERE s.listing_id=l.id AND s.ended_at IS NULL)::bigint AS buyers
+ FROM market_listings l JOIN market_publishers p ON p.account_id=l.account_id JOIN apps a ON a.id=l.app_id
+ JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ JOIN market_price_revisions pr ON pr.listing_id=l.id AND pr.revision=l.price_revision
+ WHERE l.state='published' AND ($1::text='' OR l.kind=$1::text)
+ AND ($2::text='' OR r.content->>'category'=$2::text)
+ AND strpos(lower(p.handle||'/'||l.name||' '||(r.content->>'title')||' '||(r.content->>'summary')), lower($3::text))>0
+ ORDER BY buyers DESC, p.handle, l.name LIMIT $4
+`
+
+type SearchListingsParams struct {
+	Kind     string
+	Category string
+	Q        string
+	MaxRows  int32
+}
+
+type SearchListingsRow struct {
+	ID          string
+	AccountID   string
+	Handle      string
+	DisplayName string
+	Name        string
+	Kind        string
+	App         string
+	Content     []byte
+	Price       []byte
+	Buyers      int64
+}
+
+// With q empty every service matches. The most used come first.
+func (q *Queries) SearchListings(ctx context.Context, db DBTX, arg SearchListingsParams) ([]SearchListingsRow, error) {
+	rows, err := db.Query(ctx, searchListings,
+		arg.Kind,
+		arg.Category,
+		arg.Q,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchListingsRow{}
+	for rows.Next() {
+		var i SearchListingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Handle,
+			&i.DisplayName,
+			&i.Name,
+			&i.Kind,
+			&i.App,
+			&i.Content,
+			&i.Price,
+			&i.Buyers,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setJobMeters = `-- name: SetJobMeters :execrows
