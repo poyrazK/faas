@@ -20,7 +20,7 @@
     {"path": "agent-approval-requests", "source": "docs/agent-approval-requests.md"},
     {"path": "agents-as-code", "source": "docs/agents-as-code.md", "unpublished": "internal capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-run-tools", "source": "docs/agent-run-tools.md", "unpublished": "internal capability (agents); published when hosted agent runs reach beta"},
-    {"path": "agent-connections", "source": "docs/agent-connections.md", "unpublished": "internal capability (agents); published when agent connections reach beta"},
+    {"path": "agent-connections", "source": "docs/agent-connections.md", "unpublished": "switched off (faas_agent_connections); published when agent connections are turned on"},
     {"path": "agent-mcp-actions", "source": "docs/agent-mcp-actions.md", "unpublished": "preview capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-budget", "source": "docs/agent-budget.md"},
     {"path": "agent-budget-pricing", "source": "docs/agent-budget-pricing.md"},
