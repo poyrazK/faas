@@ -197,16 +197,13 @@ func TestPgAgentUsageCharges(t *testing.T) {
 		PromptTemplate: "go", TimeoutSec: 60, RAMMB: 1024, AIBudgetMillicents: budget}, 5); err != nil {
 		t.Fatal(err)
 	}
-	offer := func(key string, failed bool) agents.Offer {
+	offer := func(failed bool) agents.Offer {
 		t.Helper()
 		spec := agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingUsage, ModelKey: api.AgentModelKeySeller,
 			AIMarkupBasisPoints: 2_000, ComputeMillicentsPerGBHour: 60_000, ChargeFailedRuns: failed}
 		out, _, err := store.PutOffer(ctx, account.ID, "triage", spec, 5)
 		if err != nil {
 			t.Fatal(err)
-		}
-		if key != api.AgentModelKeySeller {
-			exec(`UPDATE agent_offer_revisions SET model_key = $1, ai_markup_basis_points = 0 WHERE revision = $2`, key, out.Revision)
 		}
 		return out
 	}
@@ -245,7 +242,7 @@ func TestPgAgentUsageCharges(t *testing.T) {
 		capped bool
 	}
 	want := map[string]charge{}
-	first := offer(api.AgentModelKeySeller, true)
+	first := offer(true)
 	if first.MaxRunMillicents == nil || *first.MaxRunMillicents != most {
 		t.Fatalf("maximum = %v, want %d", first.MaxRunMillicents, most)
 	}
@@ -260,14 +257,17 @@ func TestPgAgentUsageCharges(t *testing.T) {
 	want[sell(run{"failed", "lease_lost", false, 10_000, gb})] = charge{0, "platform_fault", false}
 	want[sell(run{"failed", "invalid_result", true, 10_000, 0})] = charge{12_000, "unsuccessful", false}
 	want[sell(run{"failed", "invalid_result", false, 10_000, 0})] = charge{0, "platform_fault", false}
-	offer(api.AgentModelKeySeller, false)
+	offer(false)
 	want[sell(run{"failed", "", true, 10_000, gb})] = charge{0, "not_succeeded", false}
-	offer(api.AgentModelKeyCustomer, true)
+	own := offer(true)
 	want[sell(run{"succeeded", "", true, 10_000, gb})] = charge{1_000, "succeeded", false} // the customer paid its provider
 
 	// A run waits while one of its model calls can still settle.
 	waiting := sell(run{"succeeded", "", true, 10_000, 0})
 	exec(`INSERT INTO agent_run_ai_reservations (lease_id, run_id, reserved_millicents, expires_at) VALUES ('l', $1, 5, now() + interval '1 hour')`, waiting)
+	// The last offer is on the customer's own key; admitting such a run needs
+	// a stored key and an integration, which charging does not read.
+	exec(`UPDATE agent_offer_revisions SET model_key = 'customer', ai_markup_basis_points = 0 WHERE revision = $1`, own.Revision)
 	if n, err := s.ChargeFinishedAgentRuns(ctx, 100); err != nil || n != len(want) {
 		t.Fatalf("charged %d, %v; want %d", n, err, len(want))
 	}
