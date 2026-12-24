@@ -49,6 +49,7 @@ func TestGitOpsBuildArtifactReuseKeepsTargetConfigAndNeverQueuesBuild(t *testing
 							t.Fatal("source request", err)
 						}
 						archive := sourceArtifact(t, requests[0])
+						archive.AgentCard = []byte(`{"name":"Reviewer","description":"Reviews.","skills":[{"id":"review","description":"Review."}]}`)
 						candidates, err := prepare.PrepareEnvironmentGitOpsCandidates(ctx, originLease, plan, map[string]state.EnvironmentWorkloadSourceArtifact{"workload/api": archive})
 						if err != nil || len(candidates) != 1 {
 							t.Fatal("origin candidate", err)
@@ -57,6 +58,7 @@ func TestGitOpsBuildArtifactReuseKeepsTargetConfigAndNeverQueuesBuild(t *testing
 						if err != nil {
 							t.Fatal(err)
 						}
+						wantCandidateAgentCard(t, pool, origin.ID)
 						root, publication := publishReuseSourceArtifact(t, basic, origin, claimedRuntime)
 						origin, err = store.DeploymentByID(ctx, origin.ID)
 						if err != nil {
@@ -143,6 +145,7 @@ func TestGitOpsBuildArtifactReuseKeepsTargetConfigAndNeverQueuesBuild(t *testing
 						if err != nil {
 							t.Fatal(err)
 						}
+						wantCandidateAgentCard(t, pool, target.ID)
 						frozen, err := target.ScopedWorkloadRuntime()
 						if err != nil || frozen.BuiltArtifact == nil || frozen.BuiltArtifact.ID != root.ID || frozen.BuiltArtifact.Digest != root.Input.ArtifactDigest || frozen.BuiltArtifact.CommitSHA != origin.CommitSHA || target.RootfsKey != root.Input.StorageKey || target.BuildID != "" || !target.EnvironmentWorkloadHeld() || target.Status != state.DeploySnapshotting || frozen.Variables["MODE"] != "TARGET_PRIVATE" || string(frozen.Runtime["port"]) != "9080" || frozen.SourceArchive != nil {
 							t.Fatalf("borrowed identity/config: %+v %v", frozen, err)
@@ -294,6 +297,19 @@ func TestGitOpsBuildArtifactReuseKeepsTargetConfigAndNeverQueuesBuild(t *testing
 				})
 			}
 		})
+	}
+}
+
+// wantCandidateAgentCard checks that a candidate has the card its source
+// declares, or the reused build's (ADR-20261218143724 §2.1).
+func wantCandidateAgentCard(t *testing.T, pool *pgxpool.Pool, deployment string) {
+	t.Helper()
+	if pool == nil {
+		return // cards are in Postgres only
+	}
+	var name, search string
+	if err := pool.QueryRow(t.Context(), `SELECT card->>'name', search FROM agent_cards WHERE deployment_id=$1`, deployment).Scan(&name, &search); err != nil || name != "Reviewer" || search == "" {
+		t.Fatalf("candidate agent card %q %q: %v", name, search, err)
 	}
 }
 
