@@ -1,6 +1,6 @@
 # ADR-20261224104108 · Service marketplace: publishers sell routes, agents and MCP tools to other accounts
 
-- **Status:** proposed (owner decisions 2026-12-24); internal only
+- **Status:** accepted (owner, 2026-12-24); internal only
 - **Date:** 2026-12-24
 - **Builds on:** ADR-20261218143724 §3 (agents in other accounts, paid
   skills), ADR-20261126175800 (MCP listing), ADR-20261123192254 (MCP per-tool
