@@ -254,7 +254,10 @@ These are built but switched off. Write to us if you need one.
   `network.static_egress: "shared"` (Hobby and up) leaves from a short,
   published list of addresses you can allowlist. `GET
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
-  `registries` and does not combine with an egress proxy.
+  `registries` and does not combine with an egress proxy. In the CLI:
+  `gregale sandbox egress address list` and
+  `gregale sandbox session create --static-egress shared`. The list covers
+  IPv4 only; IPv6 connections leave from other addresses.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 
