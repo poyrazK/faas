@@ -24772,6 +24772,48 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
 }
 
+// Service marketplace (ADR-20261224104108). Amounts are USD millicents:
+// 100,000 is $1.00.
+const (
+	// MarketMaxCallMillicents bounds what one call can cost ($100).
+	MarketMaxCallMillicents = 10_000_000
+	// MarketMaxUnitsPerCall bounds a per-unit listing's max_units_per_call.
+	MarketMaxUnitsPerCall = 1_000_000_000
+	// MarketToolsPerListing bounds the tools an MCP listing sells.
+	MarketToolsPerListing = 64
+	// MarketMaxMonthlyLimitMillicents bounds a subscription's monthly limit
+	// ($100,000).
+	MarketMaxMonthlyLimitMillicents = 10_000_000_000
+	// MarketMaxCreditMillicents bounds one grant of test credit ($10,000).
+	MarketMaxCreditMillicents = 1_000_000_000
+	// MarketFeeBasisPointsDefault is Gregale's fee until an operator sets
+	// market_fee_basis_points: a placeholder of 15%.
+	MarketFeeBasisPointsDefault = 1500
+	MarketFeeBasisPointsMax     = 5000
+	// MarketListingsPerAccount and MarketSubscriptionsPerOrg bound one
+	// publisher's listings and one organization's enabled services.
+	MarketListingsPerAccount  = 50
+	MarketSubscriptionsPerOrg = 100
+	// MarketExampleMaxBytes bounds a listing's input schema, example input
+	// and example output, each.
+	MarketExampleMaxBytes = 16 << 10
+	// MarketSweepInterval is how often lost reservations are released, and
+	// MarketSweepBatch how many one pass takes.
+	MarketSweepInterval = time.Minute
+	// MarketReservationTTL is how long a call may hold its reservation. A
+	// call that runs longer is free.
+	MarketReservationTTL = 2 * time.Hour
+	// MarketStoreTimeout bounds one marketplace read or write on the request
+	// path, and MarketPaidRouteRefresh is how often a gateway reloads the
+	// routes that answer only marketplace calls.
+	MarketStoreTimeout     = 5 * time.Second
+	MarketPaidRouteRefresh = 10 * time.Second
+	MarketSweepBatch    = 500
+	// MarketPriceRiseNotice is how long buyers who already use a service
+	// keep its price after a rise.
+	MarketPriceRiseNotice = 14 * 24 * time.Hour
+)
+
 // Post-quantum age keys (ADR-20261203090749). A hybrid ML-KEM-768 + X25519
 // recipient is 1,959 characters where a classic one is 62, and its stanza
 // makes a sealed value 1,459 bytes longer. Columns and validators that store

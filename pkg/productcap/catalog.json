@@ -6578,6 +6578,20 @@
       ]
     },
     {
+      "id": "service-marketplace",
+      "name": "Service marketplace",
+      "category": "billing",
+      "description": "Publishers list a route of their app as a service; organizations in other accounts enable it with a monthly limit and call it with their own key. Only successful calls are charged, in test money.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224104108-service-marketplace",
+      "acceptance_test": "pkg/state/market/store_test.go::TestParallelCallsCannotPassALimit",
+      "routes": [
+        "/v1/market",
+        "/v1/orgs/{}/market-subscriptions"
+      ]
+    },
+    {
       "id": "service-migration",
       "name": "Service migration",
       "category": "delivery",
