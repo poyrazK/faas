@@ -20,6 +20,10 @@ export type ProjectReleaseStartApp = {
    */
   secrets: Array<string>;
   /**
+   * Environment keys of the managed Postgres bindings that get their own production login on the same database. Data is not copied.
+   */
+  postgres_bindings?: Array<string>;
+  /**
    * Names of the unused production variables the start replaces or removes.
    */
   replaced_variables?: Array<string>;

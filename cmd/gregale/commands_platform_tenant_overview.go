@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -71,6 +72,7 @@ func printCustomer360(out api.Customer360Response) {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Linked: %d consumers, %d surfaces\n", len(out.Identity.Consumers), len(out.Identity.Surfaces))
 	printCustomer360Health(out.HealthScore)
+	printCustomer360Upgrade(out.UpgradeSignal)
 	_, _ = fmt.Fprintln(osStdout)
 
 	_, _ = fmt.Fprintf(osStdout, "Usage: %d requests, %d errors, %d ms compute\n", out.Usage.Requests, out.Usage.Errors, out.Usage.ComputeMS)
@@ -196,5 +198,26 @@ func printCustomer360Health(h *api.Customer360HealthScore) {
 			line += " · owner only"
 		}
 		_, _ = fmt.Fprintln(osStdout, line)
+	}
+}
+
+// printCustomer360Upgrade prints what the customer was refused and the plan
+// that would help (ADR-20261223121500); nothing without refusals.
+func printCustomer360Upgrade(u *api.CustomerUpgradeSignal) {
+	if u == nil || len(u.Reasons) == 0 {
+		return
+	}
+	label := "Refused"
+	if u.Signal {
+		label = "Wants more: refused"
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s %d times on %d of the last %d days\n", label, u.Refusals, u.Days, api.UpgradeSignalWindowDays)
+	for _, r := range u.Reasons {
+		_, _ = fmt.Fprintf(osStdout, "  %s (%d)\n", strings.TrimSpace(r.Kind+" "+r.Feature), r.Refusals)
+	}
+	if u.SuggestedPlan != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Plan that would help: %s\n", u.SuggestedPlan.Name)
+	} else {
+		_, _ = fmt.Fprintln(osStdout, "  No self-serve plan would help")
 	}
 }

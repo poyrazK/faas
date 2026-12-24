@@ -152180,6 +152180,10 @@ components:
           type: array
           description: Names of the secrets copied to production.
           items: { type: string }
+        postgres_bindings:
+          type: array
+          description: Environment keys of the managed Postgres bindings that get their own production login on the same database. Data is not copied.
+          items: { type: string }
         replaced_variables:
           type: array
           description: Names of the unused production variables the start replaces or removes.
@@ -162845,6 +162849,7 @@ components:
       type: object
       required: [files, log_tail, log_truncated]
       properties:
+        partial: { type: boolean, description: "True when the run did not succeed: the result and files are what it left behind and may be incomplete. They are never delivered." }
         result: {}
         log_tail: { type: string }
         log_truncated: { type: boolean }
