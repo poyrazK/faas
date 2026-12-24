@@ -52,7 +52,8 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.enabled
 		   AND integration.owner_kind = 'customer'
 		   AND integration.ai_provider IS NOT NULL
-		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
+		   AND version.model_integrations ->> integration.ai_provider = integration.id::text
+		   AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = run.id AND o.test_command IS NOT NULL)`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID,
 	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.RecordContent)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -72,6 +73,9 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 	}
 	fits := false
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+		if fits, err := fanoutFits(ctx, tx, runID, reserve); err != nil || !fits {
+			return err
+		}
 		var spent int64
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO agent_run_ai_spend (run_id, account_id) VALUES ($1::uuid, $2::uuid)
@@ -103,6 +107,36 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 		return false, err
 	}
 	return fits, nil
+}
+
+// fanoutFits checks reserve against the budget the members of a fan-out
+// share, if there is one (ADR-20261224162000). It locks the fan-out first, so
+// its members' calls are admitted one at a time. A settlement moves a hold
+// to spend in one statement, and one statement reads both here.
+func fanoutFits(ctx context.Context, tx pgx.Tx, runID string, reserve int64) (bool, error) {
+	var fanout string
+	var budget int64
+	err := tx.QueryRow(ctx, `
+		SELECT f.run_id::text, f.ai_budget_millicents
+		  FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id = m.fanout_run_id
+		 WHERE m.run_id = $1::uuid AND f.ai_budget_millicents IS NOT NULL
+		   FOR UPDATE OF f`, runID).Scan(&fanout, &budget)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock fan-out budget: %w", err)
+	}
+	var used int64
+	if err := tx.QueryRow(ctx, `
+		SELECT (coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s
+		                    JOIN agent_run_fanout_members m ON m.run_id = s.run_id WHERE m.fanout_run_id = $1::uuid), 0)
+		      + coalesce((SELECT sum(r.reserved_millicents) FROM agent_run_ai_reservations r
+		                    JOIN agent_run_fanout_members m ON m.run_id = r.run_id
+		                   WHERE m.fanout_run_id = $1::uuid AND r.expires_at > clock_timestamp()), 0))::bigint`, fanout).Scan(&used); err != nil {
+		return false, fmt.Errorf("read fan-out spend: %w", err)
+	}
+	return used < budget && used+reserve <= budget, nil
 }
 
 // SettleAgentRunSpend adds the call's cost and drops its reservation in one

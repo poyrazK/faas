@@ -182,5 +182,13 @@ func (s *Store) RunTotals(ctx context.Context, accountID, runID string) (RunTota
 	if row.PeakPrivateMb.Valid {
 		out.PeakMemoryMB = &row.PeakPrivateMb.Int64
 	}
+	members, err := s.q.GetAgentRunFanoutTotals(ctx, s.pool, sqlc.GetAgentRunFanoutTotalsParams{RunID: runID, AccountID: accountID})
+	if err != nil {
+		return RunTotals{}, fmt.Errorf("read fan-out totals: %w", err)
+	}
+	if members.Members > 0 {
+		out.ModelSpendMillicents, out.ModelBudgetMillicents = members.SpentMillicents, members.BudgetMillicents
+		out.ModelCalls, out.ToolCalls, out.RefusedToolCalls = members.ModelCalls, int(members.ToolCalls), int(members.RefusedCalls)
+	}
 	return out, nil
 }

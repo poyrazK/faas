@@ -33,6 +33,9 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 	declared := make([]agentstore.DeployedAgent, 0, len(m.Agents))
 	for i := range m.Agents {
 		agent, prob := h.deployedAgent(&m.Agents[i], acct.Plan)
+		if prob == nil {
+			prob = h.fanoutProblem(acct, agent.Spec.Fanout)
+		}
 		if prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
 			return nil, prob
@@ -65,6 +68,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
 		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a)}
+	if in.Fanout, err = a.AgentFanout(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	if a.Harness.Build != "" {
 		if !agentimage.ValidDigest(a.Harness.BuildDigest) {
 			return agentstore.DeployedAgent{}, api.ErrValidation("harness.build: the content of the build folder is unknown")

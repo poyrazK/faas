@@ -854,6 +854,28 @@ type AgentRunEventContent struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+type AgentRunFanout struct {
+	RunID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Spec               []byte
+	AiBudgetMillicents pgtype.Int8
+	WinnerRunID        pgtype.UUID
+	PickedBy           pgtype.Text
+	Reason             pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	DecidedAt          pgtype.Timestamptz
+}
+
+type AgentRunFanoutMember struct {
+	RunID       pgtype.UUID
+	FanoutRunID pgtype.UUID
+	AccountID   pgtype.UUID
+	Role        string
+	Ordinal     int16
+	Verdict     pgtype.Text
+	Reason      pgtype.Text
+}
+
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID
@@ -871,6 +893,15 @@ type AgentRunOutput struct {
 	LogTail      string
 	LogTruncated bool
 	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunOverride struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	HarnessPreset pgtype.Text
+	TestCommand   pgtype.Text
+	KeepWorkspace bool
+	ModelsOnly    bool
 }
 
 type AgentRunSandboxSession struct {
@@ -985,6 +1016,7 @@ type AgentVersion struct {
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
+	Fanout                []byte
 }
 
 type AgentWebhookReceipt struct {

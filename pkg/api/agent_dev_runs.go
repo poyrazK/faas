@@ -80,6 +80,13 @@ type AgentDevSource struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+// CreateAgentRun starts a run of a deployed agent. A dedupe key that was used
+// before returns the run that holds it.
+func (c *Client) CreateAgentRun(ctx context.Context, agent string, req CreateAgentRunRequest) (AgentRun, error) {
+	var out AgentRun
+	return out, c.do(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(agent)+"/runs", req, &out)
+}
+
 // CreateAgentDevRun starts a dev run. A run whose working files are not
 // uploaded answers CodeAgentDevSourceMissing.
 func (c *Client) CreateAgentDevRun(ctx context.Context, agent string, req CreateAgentDevRunRequest) (AgentRun, error) {

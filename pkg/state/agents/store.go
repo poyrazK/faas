@@ -180,6 +180,9 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *api.AgentFanout `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -217,9 +220,13 @@ type Run struct {
 	Context      *RunContext
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next (ADR-20261223080000).
-	ContinuedFrom     string
-	Workspace         *Workspace
-	GitHub            *GitHubTarget
+	ContinuedFrom string
+	Workspace     *Workspace
+	GitHub        *GitHubTarget
+	// Fanout is set on a run that fans out, and Member on the runs it
+	// started; only Run reads them.
+	Fanout            *Fanout
+	Member            *api.AgentRunFanoutMember
 	State             string
 	RAMMB             int
 	TimeoutSec        int
@@ -250,13 +257,15 @@ type AdmitLimits struct {
 	QueuedMax     int
 	TimeoutMaxSec int
 	RAMMBMax      int
+	FanoutMax     int
 }
 
 // PlanLimits are plan's admission limits, from pkg/api/limits.go.
 func PlanLimits(plan api.Plan) AdmitLimits {
 	idx := plan.PlanIndex()
 	return AdmitLimits{RunsPerDay: api.AgentRunsPerDay[idx], QueuedMax: api.AgentRunQueuedPerAccount[idx],
-		TimeoutMaxSec: api.AgentRunTimeoutMaxSec[idx], RAMMBMax: api.AgentRunRAMMBMax[idx]}
+		TimeoutMaxSec: api.AgentRunTimeoutMaxSec[idx], RAMMBMax: api.AgentRunRAMMBMax[idx],
+		FanoutMax: api.AgentFanoutRunsMax[idx]}
 }
 
 // Admission is a run to admit.
@@ -290,8 +299,13 @@ type Admission struct {
 	// it answers (ADR-20261030125501 §4).
 	Callback *RunCallback
 	// Issue links a run to the issue it explains (ADR-20261223090000).
-	Issue  *IssueLink
+	Issue *IssueLink
+	// Fanout replaces the version's fan-out; a count of 1 runs once.
+	Fanout *api.AgentFanout
 	Limits AdmitLimits
+	// member is the fan-out this run belongs to; only AdmitRun and
+	// AdvanceFanouts set it.
+	member *fanoutMember
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -468,6 +482,10 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	fanout, err := encodeFanout(spec.Fanout)
+	if err != nil {
+		return Agent{}, Version{}, err
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -479,7 +497,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, Fanout: fanout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -649,6 +667,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		}
 		var from continued
 		if a.ContinueFrom != "" {
+			if a.ContinueFrom, err = s.continuable(ctx, tx, a.AccountID, a.ContinueFrom); err != nil {
+				return err
+			}
 			if from, err = s.continued(ctx, tx, a.AccountID, agent.ID, a.ContinueFrom); err != nil {
 				return err
 			}
@@ -702,7 +723,8 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err != nil {
 		return "", err
 	}
-	if err := s.checkAdmission(ctx, tx, a, version); err != nil {
+	fanout := a.fanout(version)
+	if err := s.checkAdmission(ctx, tx, a, version, fanout); err != nil {
 		return "", err
 	}
 	// A follow-up run gets the checkout with the workspace and fetches
@@ -717,11 +739,20 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
 		return "", err
 	}
+	id, err := s.insertLinkedRun(ctx, tx, a, agentID, version)
+	if err != nil || fanout == nil {
+		return id, err
+	}
+	return id, s.fanOut(ctx, tx, a, agentID, version, id, *fanout)
+}
+
+// insertLinkedRun inserts a run with its links.
+func (s *Store) insertLinkedRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version) (string, error) {
 	id, err := s.insertRun(ctx, tx, a, agentID, version)
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkContinuation, s.linkCallback} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkContinuation, s.linkCallback, s.linkFanout} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}
@@ -857,7 +888,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 // checkAdmission applies the tenant and plan checks of ADR-20261027090010 §4 and §5.
 // The plan may have changed since the version was written, so its size and
 // timeout are checked again here.
-func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Version) error {
+func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Version, fanout *api.AgentFanout) error {
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return err
 	}
@@ -867,19 +898,25 @@ func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Ve
 	if v.RAMMB > a.Limits.RAMMBMax {
 		return &LimitError{Limit: "AgentRunRAMMBMax", Max: a.Limits.RAMMBMax, Observed: v.RAMMB}
 	}
+	runs := 1
+	if fanout != nil {
+		if runs = fanout.Count; runs > a.Limits.FanoutMax {
+			return &LimitError{Limit: "AgentFanoutRunsMax", Max: a.Limits.FanoutMax, Observed: runs}
+		}
+	}
 	today, err := s.q.CountAgentRunsToday(ctx, tx, a.AccountID)
 	if err != nil {
 		return fmt.Errorf("count runs today: %w", err)
 	}
-	if int(today) >= a.Limits.RunsPerDay {
-		return &LimitError{Limit: "AgentRunsPerDay", Max: a.Limits.RunsPerDay, Observed: int(today)}
+	if int(today)+runs > a.Limits.RunsPerDay {
+		return &LimitError{Limit: "AgentRunsPerDay", Max: a.Limits.RunsPerDay, Observed: int(today) + runs - 1}
 	}
 	queued, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return fmt.Errorf("count queued runs: %w", err)
 	}
-	if int(queued) >= a.Limits.QueuedMax {
-		return &LimitError{Limit: "AgentRunQueuedPerAccount", Max: a.Limits.QueuedMax, Observed: int(queued)}
+	if int(queued)+runs > a.Limits.QueuedMax {
+		return &LimitError{Limit: "AgentRunQueuedPerAccount", Max: a.Limits.QueuedMax, Observed: int(queued) + runs - 1}
 	}
 	return nil
 }
@@ -897,7 +934,13 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 		return Run{}, fmt.Errorf("read agent run: %w", err)
 	}
 	run := runFrom(row)
-	run.Context, err = s.runContext(ctx, s.pool, id)
+	if run.Context, err = s.runContext(ctx, s.pool, id); err != nil {
+		return Run{}, err
+	}
+	if run.Fanout, err = s.readFanout(ctx, s.pool, accountID, id); err != nil {
+		return Run{}, err
+	}
+	run.Member, err = s.member(ctx, s.pool, id)
 	return run, err
 }
 
@@ -1036,6 +1079,10 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode capability policy: %w", err)
 		}
 	}
+	fanout, err := decodeFanout(row.Fanout)
+	if err != nil {
+		return Version{}, err
+	}
 	return Version{
 		Version: int(row.Version),
 		VersionSpec: VersionSpec{
@@ -1043,7 +1090,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Fanout: fanout,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil

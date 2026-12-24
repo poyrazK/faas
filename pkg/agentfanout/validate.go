@@ -1,0 +1,164 @@
+// Package agentfanout holds the rules of a fan-out of an agent run
+// (ADR-20261224162000): what a declaration may ask for, what to do next with
+// the candidates so far, and what the judge reads. It does no I/O.
+package agentfanout
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/onebox-faas/faas/pkg/agentpresets"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/verifycontract"
+)
+
+// Byte limits of a declaration's text.
+const (
+	TestCommandMaxBytes       = 4 << 10
+	JudgeInstructionsMaxBytes = 8 << 10
+)
+
+// LimitError is a fan-out with more candidates than the plan allows.
+type LimitError struct{ Max, Observed int }
+
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("fanout: %d runs exceed the plan's limit of %d", e.Observed, e.Max)
+}
+
+// Normalize checks f on its own and fills in its defaults. A fan-out of one
+// is kept, so that a run can turn its version's off.
+func Normalize(f api.AgentFanout, plan api.Plan) (api.AgentFanout, error) {
+	if f.Count == 0 {
+		f.Count = len(f.Variants)
+	}
+	if f.Pick == "" {
+		f.Pick = api.AgentFanoutPickCheapest
+	}
+	switch {
+	case f.Count < 1:
+		return f, errors.New("fanout: set count, variants or both")
+	case f.Count < len(f.Variants):
+		return f, fmt.Errorf("fanout.count %d is less than the %d variants", f.Count, len(f.Variants))
+	case f.Pick != api.AgentFanoutPickCheapest && f.Pick != api.AgentFanoutPickFirst && f.Pick != api.AgentFanoutPickJudge:
+		return f, fmt.Errorf("fanout.pick must be %s, %s or %s", api.AgentFanoutPickCheapest, api.AgentFanoutPickFirst, api.AgentFanoutPickJudge)
+	case f.Judge != nil && f.Pick != api.AgentFanoutPickJudge:
+		return f, fmt.Errorf("fanout.judge needs pick: %s", api.AgentFanoutPickJudge)
+	case f.AIBudgetMillicents < 0 || f.AIBudgetMillicents > api.MaxOutboundAICostMillicents:
+		return f, fmt.Errorf("the fan-out's budget must be between 1 and %d millicents, or omitted", api.MaxOutboundAICostMillicents)
+	case len(f.Test) > TestCommandMaxBytes || !text(f.Test):
+		return f, fmt.Errorf("fanout.test must be UTF-8 text of at most %d bytes", TestCommandMaxBytes)
+	case f.Test != "" && strings.TrimSpace(f.Test) == "":
+		return f, errors.New("fanout.test is blank")
+	}
+	seen := map[string]bool{}
+	for i, name := range f.Variants {
+		if err := knownPreset(fmt.Sprintf("fanout.variants[%d]", i), name); err != nil {
+			return f, err
+		}
+		if seen[name] {
+			return f, fmt.Errorf("fanout.variants: %s is listed twice; raise count to run it more often", name)
+		}
+		seen[name] = true
+	}
+	if f.Judge != nil {
+		if f.Judge.Preset != "" {
+			if err := knownPreset("fanout.judge.preset", f.Judge.Preset); err != nil {
+				return f, err
+			}
+		}
+		if len(f.Judge.Instructions) > JudgeInstructionsMaxBytes || !text(f.Judge.Instructions) {
+			return f, fmt.Errorf("fanout.judge.instructions must be UTF-8 text of at most %d bytes", JudgeInstructionsMaxBytes)
+		}
+	}
+	if err := validChecks(f.Checks); err != nil {
+		return f, err
+	}
+	if limit := api.AgentFanoutRunsMax[plan.PlanIndex()]; f.Count > max(limit, 1) {
+		return f, &LimitError{Max: limit, Observed: f.Count}
+	}
+	return f, nil
+}
+
+func text(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
+
+func knownPreset(field, name string) error {
+	if _, ok := agentpresets.Lookup(name); !ok {
+		return fmt.Errorf("%s %q is not one of %s", field, name, strings.Join(agentpresets.Names(), ", "))
+	}
+	return nil
+}
+
+func validChecks(checks []api.AgentTestExpect) error {
+	if len(checks) > api.AgentTestExpectMax {
+		return fmt.Errorf("fanout.checks: %d checks exceed the limit of %d", len(checks), api.AgentTestExpectMax)
+	}
+	for i, c := range checks {
+		if _, err := verifycontract.ParsePointer(c.Pointer); err != nil {
+			return fmt.Errorf("fanout.checks[%d].pointer: %w", i, err)
+		}
+		set := 0
+		for _, given := range []bool{len(c.Equals) > 0, c.Contains != "", c.Exists != nil} {
+			if given {
+				set++
+			}
+		}
+		if set != 1 {
+			return fmt.Errorf("fanout.checks[%d]: set exactly one of equals, contains and exists", i)
+		}
+	}
+	return nil
+}
+
+// Fits checks f against the agent it belongs to: basePreset is the agent's
+// preset, empty for an image of its own, and integrations its model
+// providers.
+func Fits(f api.AgentFanout, basePreset string, integrations map[string]string) error {
+	if basePreset == "" {
+		switch {
+		case len(f.Variants) > 0:
+			return errors.New("fanout.variants needs an agent with harness.preset")
+		case f.Pick == api.AgentFanoutPickJudge:
+			return errors.New("fanout.pick: judge needs an agent with harness.preset")
+		}
+	}
+	for _, name := range Presets(f) {
+		if name == basePreset {
+			continue
+		}
+		preset, _ := agentpresets.Lookup(name)
+		if !slices.ContainsFunc(providers(preset), func(p string) bool { return integrations[p] != "" }) {
+			return fmt.Errorf("fanout: %s needs a model integration of the agent for %s", name, strings.Join(providers(preset), " or "))
+		}
+	}
+	return nil
+}
+
+// Presets are the presets f names, for its candidates and its judge.
+func Presets(f api.AgentFanout) []string {
+	out := slices.Clone(f.Variants)
+	if f.Judge != nil && f.Judge.Preset != "" && !slices.Contains(out, f.Judge.Preset) {
+		out = append(out, f.Judge.Preset)
+	}
+	return out
+}
+
+func providers(p agentpresets.Preset) []string {
+	out := make([]string, 0, len(p.Models))
+	for name := range p.Models {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Variant is the preset of candidate i, counted from 0; empty for the
+// agent's own harness.
+func Variant(f api.AgentFanout, i int) string {
+	if len(f.Variants) == 0 {
+		return ""
+	}
+	return f.Variants[i%len(f.Variants)]
+}

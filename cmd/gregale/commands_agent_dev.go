@@ -121,22 +121,36 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	if req.Inputs, err = agentDevInputs(o.input); err != nil {
 		return req, err
 	}
-	if o.checkout != "" {
-		repository, commit, ok := strings.Cut(o.checkout, "@")
-		if !ok {
-			return req, errors.New("--checkout must be OWNER/REPO@COMMIT")
-		}
-		req.Checkout = &api.AgentCheckout{Repository: repository, Commit: commit}
+	if req.Checkout, err = agentCheckoutFlag(o.checkout); err != nil {
+		return req, err
 	}
-	if o.github != "" {
-		repository, raw, _ := strings.Cut(o.github, "#")
-		number, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || number < 1 {
-			return req, errors.New("--github must be OWNER/REPO#NUMBER")
-		}
-		req.GitHub = &api.AgentGitHubTarget{Repository: repository, Number: number}
+	req.GitHub, err = agentGitHubFlag(o.github)
+	return req, err
+}
+
+// agentCheckoutFlag reads --checkout; nil without one.
+func agentCheckoutFlag(value string) (*api.AgentCheckout, error) {
+	if value == "" {
+		return nil, nil
 	}
-	return req, nil
+	repository, commit, ok := strings.Cut(value, "@")
+	if !ok {
+		return nil, errors.New("--checkout must be OWNER/REPO@COMMIT")
+	}
+	return &api.AgentCheckout{Repository: repository, Commit: commit}, nil
+}
+
+// agentGitHubFlag reads --github; nil without one.
+func agentGitHubFlag(value string) (*api.AgentGitHubTarget, error) {
+	if value == "" {
+		return nil, nil
+	}
+	repository, raw, _ := strings.Cut(value, "#")
+	number, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || number < 1 {
+		return nil, errors.New("--github must be OWNER/REPO#NUMBER")
+	}
+	return &api.AgentGitHubTarget{Repository: repository, Number: number}, nil
 }
 
 func agentDevInputs(value string) (json.RawMessage, error) {
@@ -403,6 +417,7 @@ func printAgentDevResult(client *Client, id string) int {
 	for _, f := range outputs.Files {
 		_, _ = fmt.Fprintf(osStdout, "file %s (%d bytes)\n", terminalSafe(f.Name), f.Size)
 	}
+	printAgentRunFanout(osStdout, run.Fanout)
 	if run.Usage != nil {
 		_, _ = fmt.Fprintf(osStdout, "model spend %s, %d model call(s), %d tool call(s)\n",
 			financialMoney(run.Usage.ModelSpendMillicents), run.Usage.ModelCalls, run.Usage.ToolCalls)
