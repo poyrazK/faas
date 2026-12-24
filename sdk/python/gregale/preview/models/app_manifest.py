@@ -19,6 +19,7 @@ from ..models.app_manifest_execution_mode_type_3_type_1 import (
     AppManifestExecutionModeType3Type1,
     check_app_manifest_execution_mode_type_3_type_1,
 )
+from ..models.app_manifest_issue_capture import AppManifestIssueCapture, check_app_manifest_issue_capture
 from ..models.app_manifest_pause import AppManifestPause, check_app_manifest_pause
 from ..models.app_manifest_release_policy import AppManifestReleasePolicy, check_app_manifest_release_policy
 from ..models.app_manifest_restart_policy_type_1 import (
@@ -175,6 +176,8 @@ class AppManifest:
     pause: AppManifestPause | Unset = UNSET
     """The app's declared pause tier. Absent means the default for its type: between_requests for a function,
     when_idle for a request-mode app."""
+    issue_capture: AppManifestIssueCapture | Unset = UNSET
+    """The app's automatic issue capture setting. Absent means it was never chosen, which is off."""
     startup_deadline_s: int | None | Unset = UNSET
     """Upper bound on time-to-ready (seconds). Per-plan cap enforced by Validate. Default 0 means 'use plan
     default'."""
@@ -384,6 +387,10 @@ class AppManifest:
         if not isinstance(self.pause, Unset):
             pause = self.pause
 
+        issue_capture: str | Unset = UNSET
+        if not isinstance(self.issue_capture, Unset):
+            issue_capture = self.issue_capture
+
         startup_deadline_s: int | None | Unset
         if isinstance(self.startup_deadline_s, Unset):
             startup_deadline_s = UNSET
@@ -521,6 +528,8 @@ class AppManifest:
             field_dict["warmup"] = warmup
         if pause is not UNSET:
             field_dict["pause"] = pause
+        if issue_capture is not UNSET:
+            field_dict["issue_capture"] = issue_capture
         if startup_deadline_s is not UNSET:
             field_dict["startup_deadline_s"] = startup_deadline_s
         if max_retries is not UNSET:
@@ -911,6 +920,13 @@ class AppManifest:
         else:
             pause = check_app_manifest_pause(_pause)
 
+        _issue_capture = d.pop("issue_capture", UNSET)
+        issue_capture: AppManifestIssueCapture | Unset
+        if isinstance(_issue_capture, Unset):
+            issue_capture = UNSET
+        else:
+            issue_capture = check_app_manifest_issue_capture(_issue_capture)
+
         def _parse_startup_deadline_s(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -1046,6 +1062,7 @@ class AppManifest:
             before_checkpoint=before_checkpoint,
             warmup=warmup,
             pause=pause,
+            issue_capture=issue_capture,
             startup_deadline_s=startup_deadline_s,
             max_retries=max_retries,
             request_timeout_s=request_timeout_s,

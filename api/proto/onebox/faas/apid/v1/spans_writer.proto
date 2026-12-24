@@ -67,6 +67,14 @@ service SpansWriter {
   // stores the app's custom metrics. Outcomes ride on the response.
   rpc IngestGuestMetrics(IngestGuestSpansRequest) returns (IngestGuestMetricsResponse);
 
+  // IngestGuestIssue accepts one JSON issue event from the automatic capture
+  // hooks (ADR-20261223211542), for apps whose issue_capture is auto. Same
+  // host-owned identity as IngestGuestSpans; codec is JSON (issues signal bit
+  // cleared). apid checks the release flag and plan, then records the event
+  // exactly like POST /v1/apps/{slug}/issue-events. Outcomes ride on the
+  // response.
+  rpc IngestGuestIssue(IngestGuestSpansRequest) returns (IngestGuestIssueResponse);
+
   // IngestInstanceResourceMinutes stores what each app instance's cgroup
   // did per minute (ADR-20261121170000), as vmmd folded it from guest-init's
   // ten-second slots. Rows carry the host-owned identity; apid checks each
@@ -175,6 +183,12 @@ message IngestGuestMetricsResponse {
   int64 accepted_points = 2;
   int64 rejected_points = 3;
   int64 retry_after_ms = 4;
+}
+
+// IngestGuestIssueResponse outcome ∈ {accepted, rate_limited, disabled,
+// invalid, unavailable}, as for the other guest exports.
+message IngestGuestIssueResponse {
+  string outcome = 1;
 }
 
 // InstanceResourceMinute is one app instance's cgroup in one UTC minute.
