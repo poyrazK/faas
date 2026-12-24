@@ -42807,6 +42807,47 @@ CREATE TABLE public.agent_result_calls (
 
 
 --
+-- Name: agent_rollouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_rollouts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    from_version integer,
+    to_version integer NOT NULL,
+    state text NOT NULL,
+    reason text,
+    share_percent integer,
+    runs_wanted integer,
+    max_spend_increase integer,
+    runs_admitted bigint DEFAULT 0 NOT NULL,
+    runs_new bigint DEFAULT 0 NOT NULL,
+    evidence jsonb,
+    next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    notice_at timestamp with time zone,
+    notice_attempts integer DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_rollouts_counts_check CHECK (((runs_new >= 0) AND (runs_admitted >= runs_new) AND (notice_attempts >= 0))),
+    CONSTRAINT agent_rollouts_finished_check CHECK (((finished_at IS NULL) = (state = 'running'::text))),
+    CONSTRAINT agent_rollouts_from_check CHECK (((from_version IS NOT NULL) OR (state = 'completed'::text))),
+    CONSTRAINT agent_rollouts_reason_check CHECK (((reason IS NULL) OR (reason = ANY (ARRAY['failures'::text, 'spend'::text, 'person'::text])))),
+    CONSTRAINT agent_rollouts_settings_check CHECK (((state <> 'running'::text) OR ((share_percent IS NOT NULL) AND (runs_wanted > 0)))),
+    CONSTRAINT agent_rollouts_share_check CHECK (((share_percent IS NULL) OR ((share_percent >= 1) AND (share_percent <= 99)))),
+    CONSTRAINT agent_rollouts_spend_check CHECK (((max_spend_increase IS NULL) OR (max_spend_increase > 0))),
+    CONSTRAINT agent_rollouts_state_check CHECK ((state = ANY (ARRAY['running'::text, 'completed'::text, 'reverted'::text, 'superseded'::text])))
+);
+
+
+--
+-- Name: TABLE agent_rollouts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_rollouts IS 'ADR-20261223120000 §11: which version of a managed agent takes its runs, and versions on their way there.';
+
+
+--
 -- Name: agent_run_ai_reservations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43460,6 +43501,7 @@ CREATE TABLE public.agent_versions (
     spec_digest text,
     triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
+    rollout jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -86032,6 +86074,14 @@ ALTER TABLE ONLY public.agent_result_calls
 
 
 --
+-- Name: agent_rollouts agent_rollouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_rollouts
+    ADD CONSTRAINT agent_rollouts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_run_ai_reservations agent_run_ai_reservations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105930,6 +105980,34 @@ CREATE INDEX agent_result_calls_due_idx ON public.agent_result_calls USING btree
 
 
 --
+-- Name: agent_rollouts_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_rollouts_agent_idx ON public.agent_rollouts USING btree (agent_id, started_at DESC);
+
+
+--
+-- Name: agent_rollouts_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_rollouts_due_idx ON public.agent_rollouts USING btree (next_check_at) WHERE (state = 'running'::text);
+
+
+--
+-- Name: agent_rollouts_notice_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_rollouts_notice_idx ON public.agent_rollouts USING btree (notice_at) WHERE (notice_at IS NOT NULL);
+
+
+--
+-- Name: agent_rollouts_running_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_rollouts_running_idx ON public.agent_rollouts USING btree (agent_id) WHERE (state = 'running'::text);
+
+
+--
 -- Name: agent_run_ai_reservations_run_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106123,6 +106201,13 @@ CREATE INDEX agent_runs_queue_idx ON public.agent_runs USING btree (queued_at, i
 --
 
 CREATE INDEX agent_runs_source_idx ON public.agent_runs USING btree (account_id, source_sha256) WHERE ((source_sha256 IS NOT NULL) AND (finished_at IS NULL));
+
+
+--
+-- Name: agent_runs_version_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_version_finished_idx ON public.agent_runs USING btree (agent_id, agent_version, finished_at DESC) WHERE (finished_at IS NOT NULL);
 
 
 --
@@ -132076,6 +132161,14 @@ ALTER TABLE ONLY public.agent_result_calls
 
 ALTER TABLE ONLY public.agent_result_calls
     ADD CONSTRAINT agent_result_calls_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_rollouts agent_rollouts_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_rollouts
+    ADD CONSTRAINT agent_rollouts_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
 
 
 --
