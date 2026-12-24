@@ -11,12 +11,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routemonitor"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type scopedBudgetTestStore struct {
-	*state.MemStore
-	report api.RouteMonitorReport
-	scope  string
+	MemStore *state.MemStore
+	report   api.RouteMonitorReport
+	scope    string
 }
 
 func (s *scopedBudgetTestStore) ReadScopedRouteMonitor(_ context.Context, _, app, scope string) (api.RouteMonitorReport, error) {
@@ -49,7 +50,7 @@ func TestScopedRouteMonitoringHTTP(t *testing.T) {
 	}
 	routemonitor.Evaluate(&r, "")
 	reader := &scopedBudgetTestStore{MemStore: e.store, report: r}
-	e.s.store = reader
+	e.s.store = statetest.NewMem(reader)
 	response := e.do(t, http.MethodGet, "/v1/apps/scoped-monitor/operational-summary?environment=staging", nil, nil)
 	var out api.AppOperationalSummary
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &out) != nil || !out.Monitoring.Available || out.Monitoring.Status != "healthy" || out.Monitoring.RouteBudgets == nil || reader.scope != "staging" {

@@ -91,6 +91,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sessioncookie"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"net/url"
@@ -1088,7 +1089,8 @@ func (r *cloneCoordinatorFixture) Postgres() **managedpostgres.Service        { 
 func (r *cloneCoordinatorFixture) Database() **cloneDatabaseDeadlineProvider  { return &r.database }
 func (r *cloneCoordinatorFixture) Project() *state.Project                    { return &r.project }
 func (r *cloneCoordinatorFixture) Srv() **server                              { return &r.srv }
-func (r *cloneCoordinatorFixture) Store() **cloneCoordinatorFailureStore      { return &r.store }
+func (r *cloneCoordinatorFixture) Store() **statetest.Pg                      { return &r.store }
+func (r *cloneCoordinatorFixture) Faults() *cloneCoordinatorFailureStore      { return r.faults }
 func (r cloneCoordinatorFixture) Targets(p0 *testing.T) []state.ProjectEnvironmentCloneWorkload {
 	return r.targets(p0)
 }

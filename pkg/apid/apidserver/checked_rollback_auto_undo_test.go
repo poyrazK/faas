@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestCheckedRollbackAutoUndoAPI(t *testing.T) {
@@ -45,7 +46,7 @@ func TestCheckedRollbackAutoUndoAPI(t *testing.T) {
 				return 204, true, nil
 			}})
 			if scenario == "verify_recovery" {
-				e.s.store = &appRollbackTrafficStore{MemStore: e.store}
+				e.s.store = statetest.NewMem(&appRollbackTrafficStore{MemStore: e.store})
 				rev, budget := int64(0), int64(500)
 				_, err := e.store.SetRouteMonitor(ctx, app.AccountID, app.ID, api.SetRouteMonitorRequest{
 					Enabled: true, ExpectedRevision: &rev,
