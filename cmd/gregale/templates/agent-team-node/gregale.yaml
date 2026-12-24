@@ -2,6 +2,11 @@ function:
   runtime: node22
   handler: handler.handler
 
+# Your backend reads GET /threads/:id with the app's own AGENT_READ_TOKEN. A
+# private app would ask for a Gregale API key instead. The handler refuses
+# every other outside request.
+access: public
+
 # Other agents find this app by its card (gregale_find_agent) and hand it
 # work for the skill below. Remove the card from an app that should only
 # lead. Every agent in the account can read it: keep secrets out.

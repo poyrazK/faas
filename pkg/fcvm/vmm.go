@@ -1540,8 +1540,13 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 		}
 	}
 	if len(l.SandboxManifest) > 0 {
-		if err := v.stageSandboxManifestForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxManifest)); err != nil {
+		if err := v.stageImageMarkerForOwner(ctx, stagingOwner, l.Instance, sandboxManifestPath, []byte(l.SandboxManifest)); err != nil {
 			return fmt.Errorf("vmm: stage sandbox manifest: %w", err)
+		}
+	}
+	if l.AgentRunManifest != "" {
+		if err := v.stageImageMarkerForOwner(ctx, stagingOwner, l.Instance, agentRunManifestPath, []byte(l.AgentRunManifest)); err != nil {
+			return fmt.Errorf("vmm: stage agent run manifest: %w", err)
 		}
 	}
 	if len(l.SandboxEgressTrustBoot) > 0 {
@@ -1588,7 +1593,8 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 		if err = v.prepareJobExitListener(l); err != nil {
 			return fmt.Errorf("vmm: prepare job-exit listener: %w", err)
 		}
-	} else if !l.IsBuilder && !l.Networkless && cfg.VsockDevice != nil {
+	} else if !l.IsBuilder && !l.Networkless && l.sandboxCLI == nil && cfg.VsockDevice != nil {
+		// A sandbox session sends no startup report, so it gets no channel.
 		if err = v.prepareCharacterizationListener(l); err != nil {
 			return fmt.Errorf("vmm: prepare characterization listener: %w", err)
 		}

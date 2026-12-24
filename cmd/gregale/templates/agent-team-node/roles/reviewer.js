@@ -30,5 +30,7 @@ export function reviewer(history, message) {
 export function review(context) {
   const findings = Array.isArray(context?.findings) ? context.findings : [];
   const empty = findings.filter((f) => !(f?.words > 0)).length;
-  return { approved: findings.length > 0 && empty === 0, notes: `${findings.length} findings, ${empty} empty` };
+  const failed = context?.failed ?? 0; // items whose job failed
+  return { approved: findings.length > 0 && empty === 0 && failed === 0,
+    notes: `${findings.length} findings, ${empty} empty, ${failed} failed` };
 }

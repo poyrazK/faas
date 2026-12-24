@@ -38,6 +38,9 @@ type WorkflowAgentRunInput struct {
 	Inputs   json.RawMessage    `json:"inputs,omitempty"`
 	Checkout *AgentCheckout     `json:"checkout,omitempty"`
 	GitHub   *AgentGitHubTarget `json:"github,omitempty"`
+	// InputUntrusted marks the prompt and inputs as text an outsider may
+	// have written, as on the agent API: the run starts tainted.
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // WorkflowAgentStepOutput is an agent step's output once its run ended.

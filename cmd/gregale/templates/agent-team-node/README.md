@@ -45,7 +45,7 @@ gregale app <reviewer> restart --fresh
 The two apps can share a database: every thread has its own name.
 
 The lead finds the reviewer by its agent card in `gregale.yaml`. An agent
-never finds its own app. To choose the reviewer yourself, set
+never finds its own app, and the lead skips agents of other accounts. To choose the reviewer yourself, set
 `REVIEW_AGENT=<reviewer>` on the lead.
 
 ## Send a task
@@ -60,7 +60,7 @@ curl -X POST https://api.gregale.dev/v1/apps/<lead>/realtime/endpoints/<endpoint
   -d '{"data":"{\"text\":\"Count words\",\"items\":[\"one two\",\"three\"],\"budget_cents\":100}","metadata":{"thread_id":"t-1","message_id":"m-1","kind":"user"}}'
 ```
 
-A task takes up to 8 items. Read the thread with `GET /threads/t-1` and
+A task takes up to 8 items, each text of up to 240 bytes. Read the thread with `GET /threads/t-1` and
 `Authorization: Bearer $AGENT_READ_TOKEN`. Its last message has
 `"final": true` and the result.
 
@@ -76,6 +76,9 @@ gregale agent mission cancel <mission-id>
 When the mission's spend reaches its budget, the lead's next job or handoff
 waits until you raise the budget. Cancelling stops the queued jobs and open
 handoffs, and the lead writes that the mission stopped.
+
+A job that fails three times is listed under `failed` in the result, and the
+reviewer rejects an incomplete report.
 
 If a step is refused, the lead cancels the mission and writes the reason. If
 a thread fails five times on one message, it closes, and its mission ends at

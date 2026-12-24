@@ -37,8 +37,8 @@ class MemoryStore {
 
 // FakeGregale runs the tools. refuse maps a tool to the text it answers.
 class FakeGregale {
-  constructor({ refuse = {}, reviewer = true, timeouts = 0 } = {}) {
-    Object.assign(this, { refuse, reviewer, timeouts, inbox: [], log: [], revoked: [], jobs: [], n: 0, seen: new Set() });
+  constructor({ refuse = {}, reviewer = true, timeouts = 0, page = 16, broken = [], strangers = 0 } = {}) {
+    Object.assign(this, { refuse, reviewer, timeouts, page, broken, strangers, inbox: [], log: [], revoked: [], jobs: [], n: 0, seen: new Set() });
     this.store = new MemoryStore();
     this.deps = { store: this.store, next: nextStep, platform: this, tools: new GregaleTools({ platform: this }) };
   }
@@ -72,12 +72,12 @@ class FakeGregale {
 
   gregale_start_mission(args) { this.mission = { ...args, state: "open" }; return { mission_id: "mission-1", state: "open" }; }
   gregale_finish_mission() { this.mission.state = "finished"; return { mission_id: "mission-1", state: "finished" }; }
-  gregale_cancel_mission() { this.mission.state = "cancelled"; return { mission_id: "mission-1", state: "cancelled" }; }
+  gregale_cancel_mission() { this.poolAtCancel = this.pool; this.mission.state = "cancelled"; return { mission_id: "mission-1", state: "cancelled" }; }
   gregale_create_worker_pool(args) { this.pool = args; return { pool_id: "pool-1", status: "active" }; }
   gregale_delete_worker_pool(args) { assert.equal(args.pool_id, "pool-1"); this.pool = null; return { pool_id: "pool-1", status: "deleted" }; }
 
   gregale_enqueue_batch({ items }) {
-    this.jobs = items.map((payload, i) => ({ message_id: `job-${i}`, position: i, status: "pending", payload }));
+    this.jobs = items.map((payload, i) => ({ message_id: `job-${i}`, position: i + 1, status: "pending", payload }));
     this.after = () => this.jobs.forEach((_, i) => this.send(`pool-worker-${i}`, "user", { type: "worker_assignment", text: "claim-work jobs" }));
     return { queue: "jobs", status: "queued", batch_id: "batch-1", message_ids: this.jobs.map((j) => j.message_id) };
   }
@@ -88,7 +88,8 @@ class FakeGregale {
   }
 
   gregale_complete_work({ claim_id, result }) {
-    Object.assign(this.jobs[Number(claim_id.replace("claim-", ""))], { status: "completed", result });
+    const i = Number(claim_id.replace("claim-", ""));
+    Object.assign(this.jobs[i], this.broken.includes(i) ? { status: "dead_letter" } : { status: "completed", result });
     return { queue: "jobs", status: "completed" };
   }
 
@@ -97,11 +98,18 @@ class FakeGregale {
     return { queue: "jobs", batch_id, status: this.timeouts-- > 0 ? "timeout" : "ready" };
   }
 
-  gregale_get_batch() { return { batch_id: "batch-1", items: this.jobs.map(({ payload, ...job }) => job) }; }
+  gregale_get_batch({ after = 0 }) {
+    const rest = this.jobs.filter((j) => j.position > after).map(({ payload, ...job }) => job);
+    const items = rest.slice(0, this.page);
+    return { batch_id: "batch-1", items, ...(items.length < rest.length && { next_after: items.at(-1).position }) };
+  }
 
-  gregale_find_agent({ agent }) {
+  gregale_find_agent({ agent, after }) {
     const found = { agent: "acme-reviewer", name: "Reviewer", skills: [{ id: "review" }] };
     if (agent) return { ...found, agent };
+    if (this.strangers > 0 && !after) {
+      return { agents: Array.from({ length: this.strangers }, (_, i) => ({ ...found, agent: `aaa-${i}`, other_account: true })), next_after: "aaa-9" };
+    }
     return { agents: [{ agent: "other", name: "Other", skills: [{ id: "translate" }] }, ...(this.reviewer ? [found] : [])] };
   }
 
@@ -152,7 +160,7 @@ test("a mission queues jobs, collects them, gets a review and finishes", async (
   assert.equal(out.final, true);
   assert.equal(out.text, "Count words: 2 findings, approved");
   assert.deepEqual(out.result.findings, [{ item: "one two", words: 2 }, { item: "three four five", words: 3 }]);
-  assert.deepEqual(out.result.review.result, { approved: true, notes: "2 findings, 0 empty" });
+  assert.deepEqual(out.result.review.result, { approved: true, notes: "2 findings, 0 empty, 0 failed" });
   assert.equal(g.mission.budget_cents, 250);
   assert.equal(g.mission.state, "finished");
   assert.equal(g.pool, null);
@@ -183,6 +191,61 @@ test("no reviewer cancels the mission", async () => {
   await g.run();
   assert.equal(g.mission.state, "cancelled");
   assert.equal(g.answer().result.failed, true);
+});
+
+test("a stopped mission deletes its worker pool first", async () => {
+  const g = new FakeGregale({ reviewer: false });
+  g.send("t-1", "user", { text: "one job" });
+  await g.run();
+  assert.equal(g.mission.state, "cancelled");
+  assert.equal(g.poolAtCancel, null);
+});
+
+test("the pool lives as long as the mission", async () => {
+  const g = new FakeGregale();
+  const create = g.gregale_create_worker_pool;
+  let ttl;
+  g.gregale_create_worker_pool = function pool(args) { ttl = args.ttl_seconds; return create.call(this, args); };
+  g.send("t-1", "user", { text: "one job" });
+  await g.run();
+  assert.equal(`${ttl / 3600}h`, g.mission.expires_in);
+});
+
+test("every page of the results is read", async () => {
+  const g = new FakeGregale({ page: 2 });
+  g.send("t-1", "user", { text: "Count words", items: ["a", "b", "c", "d", "e"] });
+  await g.run();
+  assert.equal(g.answer().text, "Count words: 5 findings, approved");
+  assert.deepEqual(g.answer().result.findings.map((f) => f.item), ["a", "b", "c", "d", "e"]);
+});
+
+test("a failed job is reported and the report is rejected", async () => {
+  const g = new FakeGregale({ broken: [0] });
+  g.send("t-1", "user", { text: "Count words", items: ["lost", "kept"] });
+  await g.run();
+  assert.equal(g.answer().text, "Count words: 1 findings, 1 failed, rejected");
+  assert.deepEqual(g.answer().result.failed, ["lost"]);
+  assert.equal(g.offer.args.context.failed, 1);
+});
+
+test("a task whose jobs all failed stops", async () => {
+  const g = new FakeGregale({ broken: [0] });
+  g.send("t-1", "user", { text: "one job" });
+  await g.run();
+  assert.equal(g.mission.state, "cancelled");
+  assert.equal(g.offer, undefined);
+});
+
+test("another account's reviewer is not chosen", async () => {
+  const g = new FakeGregale({ strangers: 10 });
+  g.send("t-1", "user", { text: "one job" });
+  await g.run();
+  assert.equal(g.offer.args.agent, "acme-reviewer");
+  const alone = new FakeGregale({ strangers: 1, reviewer: false });
+  alone.send("t-1", "user", { text: "one job" });
+  await alone.run();
+  assert.equal(alone.offer, undefined);
+  assert.equal(alone.mission.state, "cancelled");
 });
 
 test("a refused tool stops the mission and says why", async () => {
@@ -226,6 +289,16 @@ test("too many items are refused before a mission starts", async () => {
   assert.equal(g.answer().final, true);
 });
 
+test("items that are not short texts are refused, not mangled", async () => {
+  for (const items of [[{ url: "a" }], ["ok", 7], { url: "a" }, ["x".repeat(241)]]) {
+    const g = new FakeGregale();
+    g.send("t-1", "user", { text: "Summarize", items });
+    await g.run();
+    assert.deepEqual(g.log, []);
+    assert.equal(g.answer().result.failed, true);
+  }
+});
+
 test("results of calls this thread did not make are kept and ignored", async () => {
   const g = new FakeGregale();
   g.send("t-2", "tool_result", { type: "tool_result", group_id: "t-2", id: "outside", text: "{}" });
@@ -262,7 +335,7 @@ test("the last attempt closes the thread instead of blocking it", async () => {
 
 test("a full handoff fits its 1,280 escaped bytes", async () => {
   const g = new FakeGregale();
-  g.send("t-1", "user", { text: "\"".repeat(200), items: Array(8).fill("\" ".repeat(200)) });
+  g.send("t-1", "user", { text: "\"".repeat(200), items: Array(8).fill("\" ".repeat(120)) });
   await g.run();
   const { task, context, skill } = g.offer.args;
   assert.ok(Buffer.byteLength(JSON.stringify(JSON.stringify({ skill, task, context }))) <= 1280);
