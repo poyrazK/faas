@@ -38,6 +38,7 @@ The command is whatever starts your agent in ACP mode, such as `opencode acp`, `
 - **Time limit.** The agent's process ends after `timeoutMs`, 300,000 ms by default. The plan caps it: 300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale.
 - **Stopping.** `stop()` ends the agent's input, waits 5 seconds (`{ timeoutMs }`) and then kills it. `kill()` does not wait. Neither closes the session.
 - **When it breaks.** `await agent.wait()` answers `{ exitCode, error }`, with the end of the agent's stderr in `error`. The connection fails rather than skipping a message if output was lost or a message is over `maxMessageBytes` (32 MiB).
+- **An agent must keep reading.** A message larger than about 64 KB, such as a prompt with an image, waits for the agent to read it. If the agent reads nothing for 5 seconds in the middle of one, the message is cut, so the connection fails and the agent is killed. Agents that read their input in the background, as most do, are not affected.
 
 ## Tests
 

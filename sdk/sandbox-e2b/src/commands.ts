@@ -5,6 +5,7 @@
 // polled like any background command's, and its input, end of input and
 // resizes go to POST …/exec/{handle}/input.
 
+import { randomUUID } from 'node:crypto';
 import { ApiError, type RequestArgs } from './api.js';
 import { sleep, type Connection } from './connection.js';
 import { CommandExitError, NotFoundError, SandboxError, TimeoutError, UnsupportedError, type CommandResult } from './errors.js';
@@ -59,8 +60,8 @@ const base64 = (data: string | Uint8Array) => Buffer.from(data).toString('base64
 type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number; skipped_output?: boolean };
 
 const POLL_MS = 200;
-// Failed polls in a row before a command's output is given up on, and the
-// waits between them.
+// The waits between failed polls or starts in a row; after the last, a
+// command is given up on.
 const RETRY_MS = [1_000, 2_000, 4_000, 8_000, 8_000];
 
 /** Whether a poll that failed this way may work when asked again. */
@@ -82,6 +83,28 @@ function runAs(user: Username | undefined): string | undefined {
 function resultOf(res: ExecResponse): CommandResult {
   const error = res.timed_out ? 'the command timed out' : res.killed ? 'the command was killed' : undefined;
   return { exitCode: res.exit_code, stdout: res.stdout, stderr: res.stderr, ...(error ? { error } : {}), ...(res.output_truncated ? { truncated: true } : {}) };
+}
+
+/** Asks until it is answered, refused or given up on. */
+async function askAgain<T>(ask: () => Promise<T>, stopped: () => boolean): Promise<T> {
+  for (let failures = 0; ; failures++) {
+    try {
+      return await ask();
+    } catch (err) {
+      if (failures >= RETRY_MS.length || stopped() || !transient(err)) throw err;
+      await sleep(RETRY_MS[failures]!);
+    }
+  }
+}
+
+/**
+ * Starts a background command and answers its handle. The key makes a start
+ * whose answer was lost find that command rather than start another.
+ */
+async function startCommand(conn: Connection, body: object, signal: AbortSignal | undefined): Promise<string> {
+  const json = { ...body, idempotency_key: randomUUID() };
+  const { handle } = await askAgain(() => conn.json<{ handle: string }>('POST', '/exec', { json, signal }), () => signal?.aborted ?? false);
+  return handle;
 }
 
 /** A background command, polled for its output. */
@@ -191,17 +214,9 @@ export class CommandHandle {
   }
 
   /** The output past the offsets. A dropped poll is asked again from the same place. */
-  async #poll(): Promise<ExecOutput> {
-    for (let failures = 0; ; failures++) {
-      try {
-        return await this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, {
-          query: { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset },
-        });
-      } catch (err) {
-        if (failures >= RETRY_MS.length || this.#disconnected || !transient(err)) throw err;
-        await sleep(RETRY_MS[failures]!);
-      }
-    }
+  #poll(): Promise<ExecOutput> {
+    const query = { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset };
+    return askAgain(() => this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, { query }), () => this.#disconnected);
   }
 
   async #follow(): Promise<CommandResult> {
@@ -299,7 +314,7 @@ export class Commands {
     };
     const req: RequestArgs = { json: body, signal: opts.signal };
     if (opts.background) {
-      const { handle } = await this.#conn.json<{ handle: string }>('POST', '/exec', req);
+      const handle = await startCommand(this.#conn, body, opts.signal);
       return new CommandHandle({ pid: this.#pid(handle), conn: this.#conn, handle, onStdout: opts.onStdout, onStderr: opts.onStderr });
     }
     const result =
@@ -390,7 +405,7 @@ export class Commands {
       rows: opts.rows,
       cols: opts.cols,
     };
-    const { handle } = await this.#conn.json<{ handle: string }>('POST', '/exec', { json: body, signal: opts.signal });
+    const handle = await startCommand(this.#conn, body, opts.signal);
     return new CommandHandle({ pid: this.#pid(handle), conn: this.#conn, handle, onData: opts.onData });
   }
 

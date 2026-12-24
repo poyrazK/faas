@@ -1034,6 +1034,30 @@ class ShimTest(unittest.TestCase):
                     sbx.commands.run("worker", background=True).wait()
                 self.assertEqual(len(asked), tries, refusal)
 
+    def test_a_background_start_whose_answer_was_lost_is_repeated_with_its_key(self) -> None:
+        inner = self.opts["transport"]
+        bodies: List[Any] = []
+
+        def lossy(method: str, url: str, headers: Any, body: Any, timeout: Any) -> Any:
+            res = inner(method, url, headers, body, timeout)
+            if method == "POST" and urlsplit(url).path.endswith("/exec"):
+                bodies.append(json.loads(body))
+                if len(bodies) in (1, 4):
+                    raise ConnectionResetError()
+            return res
+
+        sbx = Sandbox.create(**{**self.opts, "transport": lossy})
+        with mock.patch("gregale_sandbox_e2b.commands.RETRY_S", 0):
+            sbx.commands.run("worker", background=True)
+            sbx.commands.run("worker", background=True)
+            self.assertEqual(bodies[0], bodies[1])
+            self.assertNotEqual(bodies[1]["idempotency_key"], bodies[2]["idempotency_key"])
+            # A foreground command may have run, so it is never repeated.
+            with self.assertRaises(ConnectionResetError):
+                sbx.commands.run("once")
+        self.assertEqual(len(bodies), 4)
+        self.assertNotIn("idempotency_key", bodies[3])
+
     def test_lost_stdout_is_told_apart_from_lost_stderr(self) -> None:
         inner = self.opts["transport"]
         for stream, want in (("stdout", True), ("stderr", False)):

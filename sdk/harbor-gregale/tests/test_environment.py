@@ -20,7 +20,7 @@ from harbor.models.task.config import EnvironmentConfig, NetworkMode, NetworkPol
 from harbor.models.trial.paths import TrialPaths
 
 import harbor_gregale.environment as module
-from harbor_gregale import GregaleEnvironment
+from harbor_gregale import GregaleEnvironment, dockerfile
 
 from fake import FakeGregale
 
@@ -115,7 +115,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
         (self.task / "Dockerfile").write_text("FROM x\nENV PATH=/opt/conda/bin:$PATH LANG=C\nWORKDIR /app/src\n")
         async with self.started({"workdir": None, "env": {"LANG": "tr_TR.UTF-8"}}) as env:
             res = await env.exec("pwd; echo $PATH $LANG")
-            self.assertEqual(res.stdout, f"{self.fake.root}/app/src\n/opt/conda/bin:{module.DEFAULT_PATH} tr_TR.UTF-8\n")
+            self.assertEqual(res.stdout, f"{self.fake.root}/app/src\n/opt/conda/bin:{dockerfile.DEFAULT_PATH} tr_TR.UTF-8\n")
 
     def test_su_does_not_start_a_session_a_kill_would_miss(self):
         su = self.tmp / "su"
@@ -132,10 +132,35 @@ class Case(unittest.IsolatedAsyncioTestCase):
             return env._workdir, env._image_env
 
         base = "ARG V=3\nFROM python:$V AS Base\nENV A=1 PATH=/opt/x:$PATH\nWORKDIR /app\nFROM base AS mid\nWORKDIR src\n"
-        path = f"/opt/x:{module.DEFAULT_PATH}"
+        path = f"/opt/x:{dockerfile.DEFAULT_PATH}"
         self.assertEqual(parse(base + "FROM --platform=linux/amd64 mid\nENV B=$A"), ("/app/src", {"A": "1", "B": "1", "PATH": path}))
         self.assertEqual(parse(base + "ENV LATE=1\nFROM base\nENV B=2\n"), ("/app", {"A": "1", "B": "2", "PATH": path}))
         self.assertEqual(parse(base + "FROM debian\nENV B=2\nCOPY --from=base /a /a\n"), ("/", {"B": "2"}))
+
+    def test_dockerfile_values_expand_as_docker_expands_them(self):
+        for text, workdir, env in (
+            ("ENV APP=/app\nWORKDIR $APP\nWORKDIR sub/${APP:+x}", "/app/sub/x", {"APP": "/app"}),
+            ("ARG V=2\nENV Z=${V:-3} Y=${NO:-3} X=${NO:-${V}} W=a:${NO:-}", None, {"Z": "2", "Y": "3", "X": "2", "W": "a:"}),
+            ("ENV A=1\nENV A=2 B=$A", None, {"A": "2", "B": "1"}),
+            ("ENV A one  two\nENV B=\"x y\" C='$A' D=p\\ q E=\\$A", None, {"A": "one  two", "B": "x y", "C": "$A", "D": "p q", "E": "$A"}),
+            ("ENV A=1 \\\n  # why\n\n  B=2\nWORKDIR \"/my dir\"", "/my dir", {"A": "1", "B": "2"}),
+            ("ENV A=1\nWORKDIR /app\nRUN python3 <<EOF\nfrom os import path\nEOF\nENV B=2", "/app", {"A": "1", "B": "2"}),
+            ("WORKDIR /app\nCOPY <<-'ONE' <<TWO /x/\nenv PATH=/zzz\n\tONE\nworkdir /bad\nTWO\nENV B=2", "/app", {"B": "2"}),
+            ("RUN echo $((1 <<2)) \"<<EOF\"\nRUN cat <<NEVER\nENV B=2", None, {"B": "2"}),
+        ):
+            with self.subTest(text):
+                got = dockerfile.read(f"FROM x\n{text}\n")
+                self.assertEqual((got.workdir, got.env, got.problems, got.workdir_problem), (workdir, env, [], None))
+        got = dockerfile.read("FROM x\nENV L=/a:$NO M=${L%/*} N=1\n")
+        self.assertEqual(got.env, {"L": "/a:", "N": "1"})
+        self.assertEqual([p.split()[0] for p in got.problems], ["L", "M"])
+
+    def test_a_workdir_the_dockerfile_does_not_tell_is_refused_unless_given(self):
+        (self.task / "Dockerfile").write_text("FROM x\nWORKDIR $HOME/app\nWORKDIR src\n")
+        with self.assertRaisesRegex(ValueError, "HOME is not set in the Dockerfile"):
+            self.env({"workdir": None})
+        self.assertEqual(self.env({"workdir": None}, workdir="/root/app")._workdir, "/root/app")
+        self.assertEqual(self.env({"workdir": "/app"})._workdir, "/app")
 
     async def test_a_plan_with_a_lower_timeout_cap_is_learned_once(self):
         self.fake.cap_s = 300

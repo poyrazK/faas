@@ -52,7 +52,7 @@ The network policy holds for the whole session, so a task whose phases need diff
 
 **Command time.** Your plan caps how long one command may run: 300 seconds on Hobby, 1,800 on Pro and 3,600 on Scale. An installed agent (Claude Code, Codex) is one command, so on Hobby it stops after 5 minutes whatever the task allows. The log says so the first time. Use Pro or Scale for such agents.
 
-**The image's environment.** A session does not apply the image's own `ENV` and `WORKDIR` to commands. If the task has a `Dockerfile`, both come from its last stage, with what that stage inherits from earlier stages it is built `FROM`. If it has only an image, set them in `task.toml` (`[environment].workdir`, `[environment.env]`), which matters for an image that puts its tools on a `PATH` of its own.
+**The image's environment.** A session does not apply the image's own `ENV` and `WORKDIR` to commands. If the task has a `Dockerfile`, both come from its last stage, with what that stage inherits from earlier stages it is built `FROM`. A task whose `WORKDIR` uses a variable the `Dockerfile` does not set is refused until you set `[environment].workdir` or `--ek workdir`, and the log names each `ENV` that could not be read in full. If it has only an image, set them in `task.toml` (`[environment].workdir`, `[environment.env]`), which matters for an image that puts its tools on a `PATH` of its own.
 
 ## Tests
 

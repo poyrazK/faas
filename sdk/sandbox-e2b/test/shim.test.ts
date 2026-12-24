@@ -649,6 +649,26 @@ test('dropped polls are asked again, a refusal is not, and lost stdout is told a
   }
 });
 
+test('a background start whose answer was lost is repeated with its key; a foreground command is not', async () => {
+  const { opts } = setup();
+  const bodies: { idempotency_key?: string }[] = [];
+  const lossy = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const res = await opts.fetch(input, init);
+    if (init.method === 'POST' && new URL(String(input)).pathname.endsWith('/exec')) {
+      bodies.push(JSON.parse(String(init.body)));
+      if (bodies.length !== 2) throw new TypeError('fetch failed');
+    }
+    return res;
+  };
+  const sbx = await Sandbox.create({ ...opts, fetch: lossy });
+  await sbx.commands.run('worker', { background: true });
+  assert.ok(bodies[0]!.idempotency_key);
+  assert.deepEqual(bodies[0], bodies[1]);
+  await assert.rejects(sbx.commands.run('once'), /fetch failed/);
+  assert.equal(bodies.length, 3);
+  assert.equal(bodies[2]!.idempotency_key, undefined);
+});
+
 test('an image, domain rules and an argument list pass through', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create({ ...opts, image: 'ghcr.io/acme/task:1', allow: ['pypi.org'], deny: ['evil.test'] });

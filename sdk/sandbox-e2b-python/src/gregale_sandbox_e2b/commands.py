@@ -15,6 +15,7 @@ import http.client
 import json
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
@@ -23,7 +24,7 @@ from .connection import Connection
 from .errors import CommandExitException, CommandResult, NotFoundException, TimeoutException, UnsupportedException
 
 POLL_S = 0.2
-#: Failed polls in a row before a command's output is given up on, and the
+#: Failed polls or starts in a row before a command is given up on, and the
 #: wait after the first; it doubles up to RETRY_MAX_S.
 POLL_ATTEMPTS = 6
 RETRY_S = 1.0
@@ -76,6 +77,28 @@ def _transient(err: Exception) -> bool:
         return True
     cause = err.__cause__
     return isinstance(cause, ApiError) and cause.status >= 500
+
+
+def _ask_again(ask: Callable[[], Any], stopped: Callable[[], bool] = lambda: False) -> Any:
+    """Asks until it is answered, refused or given up on; None once stopped."""
+    failures = 0
+    while True:
+        try:
+            return ask()
+        except Exception as err:
+            failures += 1
+            if failures >= POLL_ATTEMPTS or not _transient(err):
+                raise
+            if stopped():
+                return None
+            time.sleep(min(RETRY_S * 2 ** (failures - 1), RETRY_MAX_S))
+
+
+def _start(conn: Connection, body: Dict[str, Any], request_timeout: Optional[float]) -> str:
+    """Starts a background command and answers its handle. The key makes a
+    start whose answer was lost find that command rather than start another."""
+    keyed = {**body, "idempotency_key": uuid.uuid4().hex}
+    return _ask_again(lambda: conn.json("POST", "/exec", json_body=keyed, timeout=request_timeout))["handle"]
 
 
 class CommandHandle:
@@ -143,17 +166,8 @@ class CommandHandle:
     def _poll(self) -> Optional[Dict[str, Any]]:
         """The output past the offsets. A dropped poll is asked again from the
         same place; None once disconnected."""
-        failures = 0
-        while True:
-            try:
-                return self._conn.json("GET", f"/exec/{self._handle}", query={"stdout_offset": self._offsets[0], "stderr_offset": self._offsets[1]})
-            except Exception as err:
-                failures += 1
-                if failures >= POLL_ATTEMPTS or not _transient(err):
-                    raise
-                if self._disconnected:
-                    return None
-                time.sleep(min(RETRY_S * 2 ** (failures - 1), RETRY_MAX_S))
+        query = {"stdout_offset": self._offsets[0], "stderr_offset": self._offsets[1]}
+        return _ask_again(lambda: self._conn.json("GET", f"/exec/{self._handle}", query=query), lambda: self._disconnected)
 
     def __iter__(self) -> Iterator[Tuple[Optional[str], Optional[str], Optional[bytes]]]:
         """Yields (stdout, stderr, pty) chunks until the command ends.
@@ -305,8 +319,7 @@ class Commands:
             "reseed_on_fork": True if reseed_on_fork else None,
         }
         if background:
-            res = self._conn.json("POST", "/exec", json_body=body, timeout=request_timeout)
-            handle = res["handle"]
+            handle = _start(self._conn, body, request_timeout)
             return CommandHandle(self._pid(handle), self._conn, handle, on_stdout, on_stderr)
         if on_stdout or on_stderr:
             result = self._stream(body, on_stdout, on_stderr, request_timeout)
@@ -402,7 +415,7 @@ class Commands:
             "rows": size.rows,
             "cols": size.cols,
         }
-        handle = self._conn.json("POST", "/exec", json_body=body, timeout=request_timeout)["handle"]
+        handle = _start(self._conn, body, request_timeout)
         return CommandHandle(self._pid(handle), self._conn, handle, tty=True)
 
 

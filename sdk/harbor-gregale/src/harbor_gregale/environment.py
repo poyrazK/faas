@@ -11,18 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import io
 import math
 import os
 import re
 import shlex
-import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, override
 
-from dockerfile_parse import DockerfileParser
-from dockerfile_parse.parser import image_from
 from gregale_sandbox_e2b import (
     AsyncSandbox,
     CommandExitException,
@@ -32,7 +28,7 @@ from pydantic import Field, model_validator
 
 from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.environments.capabilities import EnvironmentCapabilities, EnvironmentResourceCapabilities
-from harbor.environments.definition import COMPOSE_FILE_NAME, DOCKERFILE_NAME, parse_dockerfile_workdir
+from harbor.environments.definition import COMPOSE_FILE_NAME, DOCKERFILE_NAME
 from harbor.environments.options import EnvironmentOptions
 from harbor.environments.tar_transfer import (
     extract_dir_from_bytes,
@@ -44,8 +40,9 @@ from harbor.environments.tar_transfer import (
 from harbor.models.task.config import NetworkMode
 from harbor.models.trial.config import ResourceMode
 
+from . import dockerfile
+
 WORKSPACE = "/workspace"
-DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 RAM_STEP_MB = 512
 #: The longest any plan lets a command run (SandboxExecTimeoutMaxSec).
 MAX_COMMAND_S = 3600
@@ -93,11 +90,18 @@ class GregaleEnvironment(BaseEnvironment):
         super().__init__(*args, **kwargs)
         self._sandbox: Optional[AsyncSandbox] = None
         self._command_cap_s = MAX_COMMAND_S
-        dockerfile = _final_stage(self.environment_dir / DOCKERFILE_NAME)
         # A session does not apply the image's own ENV and WORKDIR to its
         # commands, so they come from the Dockerfile when the task has one.
-        self._workdir = self.task_env_config.workdir or _dockerfile_workdir(dockerfile) or self.options.workdir or "/"
-        self._image_env = _dockerfile_env(dockerfile)
+        path = self.environment_dir / DOCKERFILE_NAME
+        image = dockerfile.read(path.read_text(errors="replace")) if path.exists() else dockerfile.ImageConfig()
+        workdir = self.task_env_config.workdir or image.workdir or self.options.workdir
+        if not workdir and image.workdir_problem:
+            # Another directory would fail every trial without saying why.
+            raise ValueError(f"The image's working directory cannot be read from its Dockerfile ({image.workdir_problem}). Set [environment].workdir in task.toml, or pass --ek workdir=PATH.")
+        for problem in image.problems:
+            self.logger.warning("The image's environment, from its Dockerfile: %s. Set it in [environment.env] if a command needs it", problem)
+        self._workdir = workdir or "/"
+        self._image_env = image.env
 
     @staticmethod
     @override
@@ -335,40 +339,6 @@ class GregaleEnvironment(BaseEnvironment):
             await self._must(f"chmod 644 {staged}", f"download {source_dir}")
             data = await self._get(staged)
         await asyncio.to_thread(extract_dir_from_bytes, data, target_dir)
-
-
-def _final_stage(dockerfile: Path) -> bytes:
-    """A task's Dockerfile as the one stage its image ends up with: the last
-    stage, after the earlier stages it is built FROM. Empty without a file."""
-    if not dockerfile.exists():
-        return b""
-    preamble: List[str] = []
-    stages: List[List[str]] = []
-    named: Dict[str, List[str]] = {}
-    for step in DockerfileParser(fileobj=io.BytesIO(dockerfile.read_bytes())).structure:
-        if step["instruction"] == "FROM":
-            image, name = image_from(step["value"])
-            # Built from an earlier stage, it goes on from that stage's steps.
-            stages.append(list(named.get((image or "").lower(), [step["content"]])))
-            if name:
-                named[name.lower()] = stages[-1]
-        else:
-            (stages[-1] if stages else preamble).append(step["content"])
-    return "".join(line if line.endswith("\n") else line + "\n" for line in preamble + (stages[-1] if stages else [])).encode()
-
-
-def _dockerfile_workdir(dockerfile: bytes) -> Optional[str]:
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / DOCKERFILE_NAME
-        path.write_bytes(dockerfile)
-        return parse_dockerfile_workdir(path)
-
-
-def _dockerfile_env(dockerfile: bytes) -> Dict[str, str]:
-    """The stage's ENV. $PATH there means the image's usual one."""
-    if not dockerfile:
-        return {}
-    return dict(DockerfileParser(fileobj=io.BytesIO(dockerfile), parent_env={"PATH": DEFAULT_PATH}).envs)
 
 
 def _label(text: str) -> str:
