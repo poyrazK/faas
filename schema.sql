@@ -390,7 +390,6 @@ END $$;
 
 SET default_table_access_method = heap;
 
-
 --
 -- Name: instances; Type: TABLE; Schema: public; Owner: -
 --
