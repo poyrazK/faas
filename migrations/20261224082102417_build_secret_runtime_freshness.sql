@@ -1,4 +1,4 @@
--- filename: 20261223183552807_build_secret_runtime_freshness.sql
+-- filename: 20261224082102417_build_secret_runtime_freshness.sql
 -- migration-compat: expand
 -- A build-only secret is never delivered to a workload (ADR-20261209114649),
 -- so a runtime receipt never lists it. The freshness check counted it as
