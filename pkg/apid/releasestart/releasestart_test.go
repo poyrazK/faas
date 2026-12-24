@@ -104,9 +104,9 @@ func TestPlanHashCoversWhatThePlanShows(t *testing.T) {
 // startStore is a project whose apps have only database bindings.
 type startStore struct {
 	state.ProjectReleaseSetReader // only the active release is read
-	start      state.ProjectReleaseStart
-	discardErr error
-	discarded  []string
+	start                         state.ProjectReleaseStart
+	discardErr                    error
+	discarded                     []string
 }
 
 func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state.ProjectReleaseStart, error) {
