@@ -1,4 +1,4 @@
--- filename: 20261223212305100_platform_tenant_refusal_days.sql
+-- filename: 20261224123707100_platform_tenant_refusal_days.sql
 -- migration-compat: expand
 -- ADR-20261223121500: customers who want more than their plan.
 -- platform_tenant_refusal_days counts, per platform tenant and UTC day, the

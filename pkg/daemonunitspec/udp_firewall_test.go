@@ -89,12 +89,13 @@ print(Template(pathlib.Path(sys.argv[1]).read_text()).render(public_iface="eth0"
 		t.Fatalf("standard Jinja render failed: %v: %s", err, output)
 	}
 	rendered := string(output)
-	if strings.Contains(rendered, "iifname \"br-tenants\" accept\n") {
+	if strings.Contains(rendered, "iifname \"br-tenants\" accept\n") || strings.Contains(rendered, "ip daddr 10.100.0.0/16 accept\n") {
 		t.Fatalf("input chain still admits every packet from the tenant bridge:\n%s", rendered)
 	}
 	at := 0
 	for _, rule := range []string{
-		`iifname "br-tenants" ip daddr 10.100.0.0/16 accept`,
+		`iifname "br-tenants" ip daddr 10.100.0.0/16 tcp dport { 53,5354,5356,5357,10080,10081,10082,10083,10084,10085 } accept`,
+		`iifname "br-tenants" ip daddr 10.100.0.0/16 udp dport { 53,5354,5356,5357 } accept`,
 		`iifname "br-tenants" tcp dport { 80,443 } accept`,
 		`iifname "br-tenants" meta l4proto { icmp, ipv6-icmp } accept`,
 		`iifname "br-tenants" drop`,

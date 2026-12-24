@@ -211,6 +211,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261219195938150_sandbox_job_definition_protection.sql",
 		"20261219195938160_sandbox_job_definition_publications.sql",
 		"20261220145917100_sandbox_static_egress.sql",
+		// ADR-20261223224611: saved jobs on pull requests.
+		"20261224090133100_sandbox_job_pull_request_triggers.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -219,7 +221,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261221232534100_sandbox_tools.sql",
 		"20261223095508100_sandbox_tool_spend.sql", "20261223095508200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
-		"20261222073826100_sandbox_browser_payment_frames.sql",
+		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.

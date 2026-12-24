@@ -412,6 +412,9 @@ CREATE TABLE sandbox_sessions (
  network_live_lease text,
  network_ipv6 boolean NOT NULL DEFAULT false,
  static_egress text CHECK (static_egress IS NULL OR static_egress IN ('shared', 'dedicated')),
+ -- The admitted run time; agentd counts it from the claim that starts the
+ -- session (ADR-20261027090013 amendment 2026-12-24). NULL keeps expires_at as admitted.
+ lifetime_sec integer,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
@@ -1091,6 +1094,18 @@ CREATE TABLE sandbox_job_definitions (
     created_at timestamptz NOT NULL DEFAULT now(),
     protection_version uuid,
     PRIMARY KEY (account_id, name, revision)
+);
+
+CREATE TABLE sandbox_job_pull_request_triggers (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    repository text NOT NULL CHECK (repository <> ''),
+    repository_id bigint NOT NULL CHECK (repository_id > 0),
+    installation_id bigint NOT NULL CHECK (installation_id > 0),
+    base_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(base_branches) <= 16),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, name)
 );
 
 CREATE TABLE sandbox_job_definition_protections (

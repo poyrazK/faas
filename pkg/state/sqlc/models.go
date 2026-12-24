@@ -20392,6 +20392,8 @@ type RequestAnalyticsCoverageInterval struct {
 	SourceKind   string
 	CoveredSince pgtype.Timestamptz
 	CoveredUntil pgtype.Timestamptz
+	// The interval begins with a gateway that replaced one that stopped cleanly and had lost nothing it could not attribute; NULL before amendment 7 of ADR-20261103113952.
+	CleanStart pgtype.Bool
 }
 
 type RequestAnalyticsCoverageWatermark struct {
@@ -20400,6 +20402,7 @@ type RequestAnalyticsCoverageWatermark struct {
 	RegisteredAt     pgtype.Timestamptz
 	PreviousSourceAt pgtype.Timestamptz
 	SourceAt         pgtype.Timestamptz
+	CleanStartedAt   pgtype.Timestamptz
 }
 
 // Hourly request analytics rollups; added to only by apid, swept only by meterd (ADR-20261103113952 amendment 2).
@@ -20479,6 +20482,8 @@ type RequestAnalyticsRollupWindow struct {
 	AppID       pgtype.UUID
 	BucketStart pgtype.Timestamptz
 	State       string
+	// The minute had already been taken for writing when its first uncounted row arrived, so a minute row does not settle this marker; NULL from an older apid.
+	Late pgtype.Bool
 }
 
 type RequestAuditEvent struct {
@@ -22084,6 +22089,17 @@ type SandboxJobDefinitionPublication struct {
 	Gate        []byte
 }
 
+type SandboxJobPullRequestTrigger struct {
+	AccountID      pgtype.UUID
+	Name           string
+	Repository     string
+	RepositoryID   int64
+	InstallationID int64
+	BaseBranches   []string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type SandboxJobSecret struct {
 	ID            pgtype.UUID
 	EnvironmentID pgtype.UUID
@@ -22374,6 +22390,7 @@ type SandboxSession struct {
 	// ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
+	LifetimeSec              pgtype.Int4
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

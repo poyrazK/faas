@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/deploymentcheck"
 	"github.com/onebox-faas/faas/pkg/releasemetrics"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 type scheduledCacheCandidates interface {
@@ -60,7 +61,7 @@ func (s *server) startUpcomingCacheCandidates(ctx context.Context, store state.S
 }
 
 func (s *server) startScheduledCacheCandidate(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, app state.App, now time.Time) error {
-	candidates, ok := store.(scheduledCacheCandidates)
+	candidates, ok := optional.As[scheduledCacheCandidates](store)
 	if !ok {
 		return state.ErrInvalidArgument
 	}
