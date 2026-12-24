@@ -47,7 +47,7 @@ func TestAlertMetricsFollowTheirCapability(t *testing.T) {
 // A rollback rule used to be accepted, and to act, for an account that could
 // not read what it did: alert-rollbacks only hid the receipts.
 func TestAlertRollbackActionFollowsItsCapability(t *testing.T) {
-	e := apidserver.Setup(t, api.PlanPro)
+	e := apidserver.SetupAlerts(t, api.PlanPro)
 	srv := *e.S()
 	if err := srv.InstallCapabilityGate(); err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestAlertRollbackActionFollowsItsCapability(t *testing.T) {
 		t.Fatalf("create app: %d %s", r.Code, r.Body)
 	}
 	rollback := "rollback"
-	rule := api.CreateAlertRuleRequest{Name: "errors", Metric: "error_rate_pct", Comparison: "gt", Threshold: 5, WindowSpec: "5m", WebhookURL: "https://hooks.example.com/a", WebhookSecret: "shh"}
+	rule := api.CreateAlertRuleRequest{Name: "errors", Metric: "error_rate_pct", Comparison: "gt", Threshold: 5, WindowSpec: "5m", WebhookURL: "https://example.com/hook", WebhookSecret: "shh"}
 	r := e.Do(t, http.MethodPost, "/v1/apps/rollback-api/alerts", rule, nil)
 	var plain api.AlertRuleResponse
 	if r.Code != http.StatusCreated || json.Unmarshal(r.Body.Bytes(), &plain) != nil {
@@ -71,7 +71,7 @@ func TestAlertRollbackActionFollowsItsCapability(t *testing.T) {
 	}{
 		{"create", http.MethodPost, "/v1/apps/rollback-api/alerts", rule},
 		{"update", http.MethodPatch, "/v1/apps/rollback-api/alerts/" + plain.ID, api.UpdateAlertRuleRequest{Action: &rollback}},
-		{"preset", http.MethodPost, "/v1/apps/rollback-api/alert-presets/availability/enable", api.EnableAlertPresetRequest{Action: &rollback, WebhookURL: "https://hooks.example.com/a", WebhookSecret: "shh"}},
+		{"preset", http.MethodPost, "/v1/apps/rollback-api/alert-presets/availability/enable", api.EnableAlertPresetRequest{Action: &rollback, WebhookURL: "https://example.com/hook", WebhookSecret: "shh"}},
 	}
 	for _, c := range calls {
 		if r := e.Do(t, c.method, c.path, c.body, nil); !capabilityRefused(r) {

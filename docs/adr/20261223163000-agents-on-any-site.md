@@ -1,6 +1,6 @@
 # ADR-20261223163000: Put an agent on any site or app
 
-- **Status:** accepted (owner decisions 2026-12-23); slices 1 and 2 built
+- **Status:** accepted (owner decisions 2026-12-23); slices 1 to 4 built
 - **Date:** 2026-12-23
 - **Amends:** ADR-20261030125501 and ADR-20261027090010 on one point: owner
   decision D2 ("Gregale supplies the platform around the loop, not the loop")
@@ -105,11 +105,48 @@ the model or any header.
   `claude-opus-5-5`: on 2026-12-23 the catalog has no price for
   `claude-opus-5-6`. A test compares the two.
 
-### 5. Tools are read-only for anonymous visitors
+### 5. Tools that change something run in the visitor's page
 
-The starter's tools run on the server and take untrusted input. Tools that
-change something wait for slice 4, where they run in the visitor's own page
-with the visitor's own sign-in and confirmation.
+Tools on the server (`tools.js`) take untrusted input and stay read-only. A
+tool that changes something is a function of the site's page, with the
+visitor's own session, so the agent can do only what the visitor can.
+
+- **The page defines the tool** with `agent.tool(name, about, fn)`, next to the
+  function. The app checks names, sizes and shapes. A visitor who calls the
+  route directly can describe any tool, which reaches only their own chat, as
+  their messages do.
+- **The visitor approves each call by default.** The card shows the values the
+  function will get, never the model's description of them. `readOnly: true`
+  turns the question off. The unsafe direction is the one that needs typing.
+- **The answer pauses instead of holding a connection.** The stream ends with
+  the calls and a new `state`, and a second request brings the results. Any
+  instance can continue it, and the app can park while the visitor decides.
+- **The paused part is encrypted** (AES-256-GCM, a key derived from
+  `AGENT_SECRET`), unlike the rest of the state. It holds thinking blocks and
+  the results of server tools.
+- **One message keeps one trace and one model-call count** across its requests,
+  so replaying a paused state runs into the gateway's trace limits.
+- **A call never runs twice by itself.** The browser records it before it
+  starts. If the page went away, the agent is told that it probably finished.
+  If the visitor writes something else instead, the conversation records what
+  the page was asked to do.
+- **Page and chat talk over a `MessageChannel`** that only a document from the
+  agent's origin receives. `frame-ancestors` already limits the other side.
+
+### 6. The site's backend says who is signed in
+
+The backend signs a JWT (HS256, `sub` and `exp`, at most a day) with
+`AGENT_USER_SECRET`, a second secret, so the site never holds the one that
+signs conversations.
+
+- Server tools get the user. The model gets only the name, quoted as data, and
+  tools marked `signedIn` are not offered to anonymous visitors. No tool needs
+  to take a user ID from the model.
+- Limits then count per user, not per network address.
+- An anonymous chat may continue after sign-in. A signed-in chat continues only
+  with the same user; the chat page clears it for anyone else.
+- A bad or expired token is refused. Falling back to anonymous would hide a
+  broken setup.
 
 ## Slices
 
@@ -152,9 +189,9 @@ with the visitor's own sign-in and confirmation.
    - The daily count belongs to the integration, so deleting and creating it
      again starts a new one. The provider bills the developer's own key, so
      this costs Gregale only the proxying.
-4. **In-page tools and signed-in users.** `agent.tool(name, fn)` in the page, a
-   React component and hook, and a token from the site's backend that names the
-   user.
+4. **In-page tools and signed-in users** (built, decisions 5 and 6). Left for
+   later: a React component and hook, and server tools that the visitor
+   approves.
 5. **Gateway in previews,** so an agent in a pull request is capped too.
 6. **More places:** knowledge from a URL, Slack and Discord, native SDKs.
 
@@ -168,6 +205,12 @@ with the visitor's own sign-in and confirmation.
   gateway's OpenAI-format routes.
 
 ## Rejected alternatives
+
+- **Page tools described in the project, with only functions in the page.** The
+  descriptions would be the developer's alone, but every tool would live in two
+  places that release separately.
+- **Holding the stream open while the page works.** The result would have to
+  reach the same instance, and the app could not park while a visitor thinks.
 
 - **A hosted, multi-tenant agent service with an ID in the script tag.** It
   needs a public ingress, a conversation store and tenant isolation that apps
