@@ -3258,6 +3258,7 @@ from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
 from .hosted_agent_run_event import HostedAgentRunEvent
+from .hosted_agent_run_event_content import HostedAgentRunEventContent
 from .hosted_agent_run_event_data import HostedAgentRunEventData
 from .hosted_agent_run_event_list import HostedAgentRunEventList
 from .hosted_agent_run_event_type import HostedAgentRunEventType
@@ -3265,6 +3266,8 @@ from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
+from .hosted_agent_run_workspace import HostedAgentRunWorkspace
+from .hosted_agent_run_workspace_status import HostedAgentRunWorkspaceStatus
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -12670,6 +12673,7 @@ __all__ = (
     "HostedAgentRun",
     "HostedAgentRunCheckout",
     "HostedAgentRunEvent",
+    "HostedAgentRunEventContent",
     "HostedAgentRunEventData",
     "HostedAgentRunEventList",
     "HostedAgentRunEventType",
@@ -12677,6 +12681,8 @@ __all__ = (
     "HostedAgentRunList",
     "HostedAgentRunState",
     "HostedAgentRunUsage",
+    "HostedAgentRunWorkspace",
+    "HostedAgentRunWorkspaceStatus",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
