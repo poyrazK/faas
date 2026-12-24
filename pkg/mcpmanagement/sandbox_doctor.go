@@ -15,7 +15,7 @@ func (m *management) sandboxDoctor(ctx context.Context, a sandboxArgs) (any, err
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
-	return sandboxdoctor.Inspect(ctx, m.client, a.SandboxID, "")
+	return sandboxdoctor.Inspect(ctx, m.edgeClient(), a.SandboxID, "")
 }
 
 func (m *management) probeSandboxProvider(ctx context.Context, a sandboxProviderArgs) (any, error) {
@@ -25,5 +25,5 @@ func (m *management) probeSandboxProvider(ctx context.Context, a sandboxProvider
 	if a.Provider != sandboxdoctor.ProviderAnthropic {
 		return nil, invalid("invalid_argument", "provider must be anthropic")
 	}
-	return sandboxdoctor.Inspect(ctx, m.client, a.SandboxID, a.Provider)
+	return sandboxdoctor.Inspect(ctx, m.edgeClient(), a.SandboxID, a.Provider)
 }

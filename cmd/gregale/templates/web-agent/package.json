@@ -1,0 +1,17 @@
+{
+  "name": "web-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "handler.js",
+  "scripts": {
+    "start": "node handler.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
