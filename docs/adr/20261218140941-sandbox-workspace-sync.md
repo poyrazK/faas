@@ -272,6 +272,17 @@ follows. It adds no API: every call is one the CLI already makes.
 - It does not restart the program on a change: development servers watch
   their own files, which the sync writes.
 
+### `dev.sandbox` in gregale.yaml (amendment 7, owner 2026-12-24)
+
+The `dev.sandbox` block of the synced directory's `gregale.yaml` holds
+`sandbox dev`'s defaults for a team: `command` (run with `sh -c`), `ports`,
+`to`, `preset`, `template`, `ram_mb`, `network` and `docker`. A flag, or a
+program after `--`, wins over its key, and `--sync-only` runs no program. The
+keys that shape a session do not apply to one named with `--session`. A file
+that does not parse stops the command, rather than starting a session without
+the settings it names. Only the CLI reads the block; deploys validate and
+ignore it.
+
 ### Merging edits (amendment 5, owner 2026-12-23)
 
 A two-way CLI sync merges a file both sides edited, by lines against the

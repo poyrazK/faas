@@ -30,6 +30,28 @@ The command ends when the program does and returns its exit code, after
 bringing back the files it wrote. Only the program's output goes to stdout;
 messages about the sync go to stderr.
 
+## Save the settings for your team
+
+Put the command, the ports and the session's shape in the directory's
+`gregale.yaml`, and everyone starts the project the same way:
+
+```yaml
+# gregale.yaml
+dev:
+  sandbox:
+    command: npm install && npm run dev
+    ports: [3000]
+```
+
+```sh
+gregale sandbox dev
+```
+
+The block also takes `to`, `preset`, `template`, `ram_mb`, `network` and
+`docker`, which mean what the options below do. An option, or a program after
+`--`, wins over the file. `--sync-only` runs no program. With `--session`, the
+keys that shape a new session are ignored. Deploys ignore the block.
+
 ## Work beside an agent
 
 Without a program, `sandbox dev` only syncs and prints the session ID:
@@ -91,6 +113,7 @@ gregale sandbox session undo . --from latest   # bring back
 | `--docker` | Starts Docker Engine in the session. See [Run Docker in a sandbox](sandbox-docker.md). |
 | `--lifetime 2h` | Ends the session after this long. |
 | `--to DIR` | Syncs with a directory below `/workspace`. |
+| `--sync-only` | Runs no program, not even the one `gregale.yaml` names. |
 | `--git=false` | Sends the whole tree instead of letting the sandbox fetch your repository's commit from its origin. |
 
 A program runs for at most your plan's longest command time; `sandbox dev`
