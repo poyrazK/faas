@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // Exercise the real worker with the deployment weights supplied by the
@@ -53,7 +54,7 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
 	target, current := deploy(), deploy()
 	store := &stagedRollbackStore{appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store}, target: target.ID, current: current.ID}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	status := 204
 	e.s.WithRouteProbes(preparedRollbackSender{check: func(slug, id, token, method, path string) (int, bool, error) {
 		if slug != app.Slug || id != target.ID || token == "" || method != "GET" || path != "/ready" {
@@ -218,7 +219,7 @@ func TestCheckedRollbackRestorationsMakeIndependentProgress(t *testing.T) {
 			return nil
 		},
 	}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	if err := e.s.sweepCheckedRollbacks(ctx, ctx, workers); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +265,7 @@ func TestCheckedRollbackRestoreReachesLaterPendingPage(t *testing.T) {
 	store := &pagedStagedRollbackStore{stagedRollbackStore: &stagedRollbackStore{
 		appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
 	}}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	first := time.Now().Add(-time.Minute)
 	for i := 0; i <= api.ServiceBindingCheckBatchSize; i++ {
 		id := strconv.Itoa(i)
@@ -320,7 +321,7 @@ func TestCheckedRollbackProbesBypassRestorationBacklog(t *testing.T) {
 			return work.Err()
 		},
 	}}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	probed := make(chan struct{}, 1)
 	e.s.WithRouteProbes(preparedRollbackSender{check: func(_, _, _, method, path string) (int, bool, error) {
 		if method != "GET" || path != "/ready" {
@@ -396,7 +397,7 @@ func TestCheckedRollbackExpiryBypassesProbeBacklog(t *testing.T) {
 			},
 		},
 	}}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	older := time.Now().Add(-time.Minute)
 	for i := range 3 * api.ServiceBindingCheckBatchSize {
 		id := strconv.Itoa(i)
@@ -456,7 +457,7 @@ func TestCheckedRollbackDeadlineRestorationBypassesOlderRetries(t *testing.T) {
 			},
 		},
 	}}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	start := time.Now().Add(-time.Minute)
 	for i := range 3 * api.ServiceBindingCheckBatchSize {
 		id := strconv.Itoa(i)
@@ -564,7 +565,7 @@ func TestCheckedRollbackClaimsOnlyAvailableRestorationSlots(t *testing.T) {
 			finish <- got
 		},
 	}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	if err := e.s.sweepCheckedRollbacks(ctx, ctx, workers); err != nil {
 		t.Fatal(err)
 	}

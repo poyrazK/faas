@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type projectSinceActivationLedgerFixture struct {
@@ -259,7 +260,7 @@ func TestProjectReleaseChangesSinceOneActivation(t *testing.T) {
 			{DatabaseNow: at, LastEdgeRuleChangeID: 9, EdgeRulesObservedAt: at},
 			{DatabaseNow: at, LastEdgeRuleChangeID: 8, EdgeRulesObservedAt: at},
 		}}}
-	*(*e.S()).Store() = fixture
+	*(*e.S()).Store() = statetest.NewMem(fixture)
 
 	token, tokenHash, err := api.GenerateAPIKey()
 	if err != nil {
