@@ -22,7 +22,7 @@ import (
 // (X-Faas-Trace-Auth); customers read traces through /v1/account/traces.
 var publicHiddenPathPrefixes = []string{
 	// Task-canary planning, agent rehearsals and simulated trials stay
-	// private (ADR-20261223120000); the rest of the canary API is beta.
+	// private (ADR-20261223121730); the rest of the canary API is beta.
 	"/v1/apps/{slug}/ai-rollouts/plan",
 	"/v1/apps/{slug}/ai-rollouts/trials",
 	"/v1/apps/{slug}/ai-rollouts/agent-pins",
@@ -112,7 +112,7 @@ func publicSpec(raw []byte, v Visibility) []byte {
 // darkAIFields are the fields of the public AI evaluation schemas that
 // belong to features still in private testing: agent rehearsals and trials,
 // planning, quality cost, fallback analysis and the Free credential pilot
-// (ADR-20261223120000).
+// (ADR-20261223121730).
 var darkAIFields = map[string][]string{
 	"AITaskRolloutLaunch": {"agent_receipt"},
 	"AITaskRolloutConfig": {"max_pass_loss_pp"},

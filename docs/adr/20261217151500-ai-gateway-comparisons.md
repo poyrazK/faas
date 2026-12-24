@@ -43,4 +43,4 @@ Use an isolated migrated PostgreSQL database and local HTTP test providers. Exer
 ## Amendment 1 (2026-12-23): beta
 
 The feature is beta and its flag defaults to on; an estimate-only route joins the API. This replaces the release boundary above; see
-[ADR-20261223120000](20261223120000-ai-evaluation-beta.md) for the evidence and the rollout.
+[ADR-20261223121730](20261223121730-ai-evaluation-beta.md) for the evidence and the rollout.

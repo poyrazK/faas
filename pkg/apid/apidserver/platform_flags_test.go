@@ -65,7 +65,7 @@ var bootOnPlatformFlags = map[string]bool{
 	platformflags.FlagNotifications:            true,
 	platformflags.SavedInsights:                true,
 	platformflags.IssueRuntimeFailures:         true, // ADR-20261215205834
-	platformflags.AIGatewayModelComparisons:    true, // AI evaluation beta, ADR-20261223120000
+	platformflags.AIGatewayModelComparisons:    true, // AI evaluation beta, ADR-20261223121730
 	platformflags.AIGatewayDevCredentialsAndCI: true,
 	platformflags.AIGatewayTaskOutcomes:        true,
 	platformflags.AIGatewayTaskCanaries:        true,

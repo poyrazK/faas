@@ -524,7 +524,7 @@ func TestOrganicTelemetryIsWebsiteOnly(t *testing.T) {
 	}
 }
 
-// ADR-20261223120000 publishes model comparisons, task studies, task canaries
+// ADR-20261223121730 publishes model comparisons, task studies, task canaries
 // and development credentials, and keeps the features still in private
 // testing out of the served and SDK specs.
 func TestAIEvaluationSpec(t *testing.T) {

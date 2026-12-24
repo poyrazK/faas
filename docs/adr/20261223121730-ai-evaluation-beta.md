@@ -1,4 +1,4 @@
-# ADR-20261223120000: AI evaluation is beta
+# ADR-20261223121730: AI evaluation is beta
 
 - **Status:** proposed (owner decision 2026-12-23: beta with public SDK and MCP)
 - **Date:** 2026-12-23

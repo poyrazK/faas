@@ -661,6 +661,10 @@ var routeExclude = map[string]bool{
 	"POST /v1/agents/{agent}/versions":                        true,
 	"GET /v1/agents/{agent}/versions/{version}":               true,
 	"POST /v1/agents/{agent}/runs":                            true,
+	"POST /v1/agents/{agent}/adoption":                        true,
+	"GET /v1/agent-tests/{deployment}":                        true,
+	"POST /v1/agents/{agent}/dev-runs":                        true,
+	"PUT /v1/agents/{agent}/dev-sources/{sha256}":             true,
 	"GET /v1/agent-missions":                                  true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"GET /v1/agent-missions/{id}":                             true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/events":                      true, // ADR-20261218143724 slice 1b, dark behind agent_missions
@@ -3325,7 +3329,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 			"Metrics": "AITaskMetrics", "Group": "AITaskGroup", "Recommendation": "AITaskRecommendation", "Report": "AITaskReport",
 			"FallbackReview": "AITaskFallbackReview", "FallbackGroup": "AITaskFallbackGroup", "FallbackArm": "AITaskFallbackArm",
 			"QualityArm": "AITaskQualityArm", "QualityProjection": "AITaskQualityProjection", "QualityReview": "AITaskQualityReview",
-			"RolloutConfig": "AITaskRolloutConfig", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
+			"RolloutConfig": "AITaskRolloutConfig", "CIEvidence": "AITaskCIEvidence", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
 			"Decision": "AITaskRolloutDecision", "PlanRequest": "AITaskPlanRequest", "Plan": "AITaskPlan",
 		}},
 		{[]string{"pkg/aidev/store.go"}, map[string]string{

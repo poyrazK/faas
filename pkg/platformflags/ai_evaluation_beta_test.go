@@ -2,7 +2,7 @@ package platformflags
 
 import "testing"
 
-// ADR-20261223120000: the four AI evaluation features are beta, so with no
+// ADR-20261223121730: the four AI evaluation features are beta, so with no
 // operator write they are on for paid plans; the Free credential pilot and
 // the features still in private testing stay off.
 func TestAIEvaluationBetaDefaults(t *testing.T) {

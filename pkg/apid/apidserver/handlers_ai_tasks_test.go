@@ -10,7 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
-// With its switch off a beta feature answers 404 (ADR-20261223120000).
+// With its switch off a beta feature answers 404 (ADR-20261223121730).
 func TestTaskStudiesDark(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app := apidserver.CreateApp(t, e, "ai-task-study")
@@ -28,7 +28,7 @@ func TestTaskStudiesDark(t *testing.T) {
 	}
 }
 
-// With its switch off a beta feature answers 404 (ADR-20261223120000).
+// With its switch off a beta feature answers 404 (ADR-20261223121730).
 func TestRolloutDark(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app := apidserver.CreateApp(t, e, "ai-task-study")

@@ -338,7 +338,7 @@ var catalog = []Spec{
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217151500",
 		Attributes:  []Attribute{AttributePlan},
-		// Beta (ADR-20261223120000): on until an operator writes it. The handlers
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
 		// refuse plans without the AI gateway.
 		Default: Definition{Enabled: true, Default: true},
 	},
@@ -350,7 +350,7 @@ var catalog = []Spec{
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217191000",
 		Attributes:  []Attribute{AttributePlan},
-		// Beta (ADR-20261223120000): on until an operator writes it, except the
+		// Beta (ADR-20261223121730): on until an operator writes it, except the
 		// Free bring-your-own-key pilot, which stays off.
 		Default: Definition{Enabled: true, Default: true, Rules: []Rule{{ID: "no-free-pilot", Plans: []string{"free"}, Value: boolValue(false)}}},
 	},
@@ -362,7 +362,7 @@ var catalog = []Spec{
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217222500",
 		Attributes:  []Attribute{AttributePlan},
-		// Beta (ADR-20261223120000): on until an operator writes it. The handlers
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
 		// refuse plans without the AI gateway.
 		Default: Definition{Enabled: true, Default: true},
 	},
@@ -374,7 +374,7 @@ var catalog = []Spec{
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217234800",
 		Attributes:  []Attribute{AttributePlan},
-		// Beta (ADR-20261223120000): on until an operator writes it. The handlers
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
 		// refuse plans without the AI gateway.
 		Default: Definition{Enabled: true, Default: true},
 	},

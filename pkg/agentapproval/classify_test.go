@@ -50,7 +50,7 @@ func TestClassify(t *testing.T) {
 		{"POST /v1/apps/{slug}/event-recoveries", api.AgentApprovalProduction, TargetApp},
 		{"PUT /v1/apps/{slug}/consumers/{consumer_id}/spend-cap", api.AgentApprovalBilling, TargetNone},
 		{"PUT /v1/billing/budgets/{id}", api.AgentApprovalBilling, TargetNone},
-		// ADR-20261223120000: AI evaluation writes ask; estimates do not.
+		// ADR-20261223121730: AI evaluation writes ask; estimates do not.
 		{"POST /v1/apps/{slug}/ai-development/tokens", api.AgentApprovalCredentials, TargetNone},
 		{"POST /v1/apps/{slug}/ai-rollouts", api.AgentApprovalProduction, TargetApp},
 		{"POST /v1/apps/{slug}/ai-rollouts/{rollout}/decision", api.AgentApprovalProduction, TargetApp},

@@ -11,7 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// AI gateway evaluation for agents (ADR-20261223120000): find the routes,
+// AI gateway evaluation for agents (ADR-20261223121730): find the routes,
 // integrations and prompts, compare two models on examples, and launch,
 // follow, promote or stop a task canary. Writes are reviewed plans applied
 // with gregale_apply_reviewed_change. Runs, launches, promotions and stops

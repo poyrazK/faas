@@ -162,4 +162,4 @@ opt-in". The five routes stay out of the anonymous and SDK specifications.
 ## Amendment 2 (2026-12-23): beta
 
 The feature is beta for paid plans, its flag defaults to on and its routes are public. The Free pilot stays off. This replaces the release boundary above; see
-[ADR-20261223120000](20261223120000-ai-evaluation-beta.md) for the evidence and the rollout.
+[ADR-20261223121730](20261223121730-ai-evaluation-beta.md) for the evidence and the rollout.

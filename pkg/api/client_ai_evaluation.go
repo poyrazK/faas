@@ -1,7 +1,7 @@
 package api
 
 // SDK methods for the AI gateway's model comparisons, task studies, task
-// canaries and development credentials (beta, ADR-20261223120000). Task and
+// canaries and development credentials (beta, ADR-20261223121730). Task and
 // credential bodies stay raw JSON: their types belong to pkg/aitasks and
 // pkg/aidev, which import the database driver.
 
