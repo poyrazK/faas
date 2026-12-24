@@ -155,11 +155,19 @@ var ErrPreviewTokenTooLong = errors.New("sandboxtoken: the preview token is too 
 
 // SignPreview returns the preview token for c, or ErrPreviewTokenTooLong.
 func (i *Issuer) SignPreview(c PreviewClaims) (string, error) {
-	token, err := i.sign(previewPrefix, c)
-	if err == nil && len(token) > maxPreviewBytes {
+	// Without HTML escaping, which would turn each <, > and & of the user
+	// data into six bytes.
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(c); err != nil {
+		return "", err
+	}
+	token := i.signBody(previewPrefix, bytes.TrimSuffix(body.Bytes(), []byte("\n")))
+	if len(token) > maxPreviewBytes {
 		return "", ErrPreviewTokenTooLong
 	}
-	return token, err
+	return token, nil
 }
 
 // FileClaims is what a file link grants: reading (or, with Write, writing)
@@ -214,16 +222,16 @@ func (v *Verifier) VerifySnapshot(token string, now time.Time) (SnapshotClaims, 
 }
 
 func (i *Issuer) sign(format string, claims any) (string, error) {
-	// Without HTML escaping, which would turn each <, > and & of a user's
-	// data or a path into six bytes of a bounded token.
-	var body bytes.Buffer
-	enc := json.NewEncoder(&body)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(claims); err != nil {
+	body, err := json.Marshal(claims)
+	if err != nil {
 		return "", err
 	}
-	signed := format + "." + i.pub.ID + "." + encoding.EncodeToString(bytes.TrimSuffix(body.Bytes(), []byte("\n")))
-	return signed + "." + encoding.EncodeToString(ed25519.Sign(i.priv, []byte(signed))), nil
+	return i.signBody(format, body), nil
+}
+
+func (i *Issuer) signBody(format string, body []byte) string {
+	signed := format + "." + i.pub.ID + "." + encoding.EncodeToString(body)
+	return signed + "." + encoding.EncodeToString(ed25519.Sign(i.priv, []byte(signed)))
 }
 
 // Verifier checks tokens against the public keys it was given, which

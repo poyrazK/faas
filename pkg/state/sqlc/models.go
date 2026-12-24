@@ -20396,6 +20396,8 @@ type RequestAnalyticsCoverageInterval struct {
 	SourceKind   string
 	CoveredSince pgtype.Timestamptz
 	CoveredUntil pgtype.Timestamptz
+	// The interval begins with a gateway that replaced one that stopped cleanly and had lost nothing it could not attribute; NULL before amendment 7 of ADR-20261103113952.
+	CleanStart pgtype.Bool
 }
 
 type RequestAnalyticsCoverageWatermark struct {
@@ -20404,6 +20406,7 @@ type RequestAnalyticsCoverageWatermark struct {
 	RegisteredAt     pgtype.Timestamptz
 	PreviousSourceAt pgtype.Timestamptz
 	SourceAt         pgtype.Timestamptz
+	CleanStartedAt   pgtype.Timestamptz
 }
 
 // Hourly request analytics rollups; added to only by apid, swept only by meterd (ADR-20261103113952 amendment 2).
@@ -20483,6 +20486,8 @@ type RequestAnalyticsRollupWindow struct {
 	AppID       pgtype.UUID
 	BucketStart pgtype.Timestamptz
 	State       string
+	// The minute had already been taken for writing when its first uncounted row arrived, so a minute row does not settle this marker; NULL from an older apid.
+	Late pgtype.Bool
 }
 
 type RequestAuditEvent struct {
