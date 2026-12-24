@@ -339,8 +339,12 @@ func TestMemStoreExecutionAdmissionUsesStoredPlanAndCapsLeaseAtDeadline(t *testi
 		t.Fatalf("create free account: %v", err)
 	}
 	base := time.Now().UTC().Add(time.Second)
-	if _, err := store.CreateExecution(ctx, executionTestParams(t, free.ID, base, 0, "free")); !errors.Is(err, state.ErrExecutionsNotAllowed) {
-		t.Fatalf("free admission error = %v, want ErrExecutionsNotAllowed", err)
+	if _, err := store.CreateExecution(ctx, executionTestParams(t, free.ID, base, 0, "free")); err != nil {
+		t.Fatalf("free admission: %v", err)
+	}
+	var quota *state.ExecutionQuotaError
+	if _, err := store.CreateExecution(ctx, executionTestParams(t, free.ID, base, 0, "free-second")); !errors.As(err, &quota) || quota.Limit != 1 {
+		t.Fatalf("second free admission = %v, want the limit of 1", err)
 	}
 
 	hobby, err := store.CreateAccount(ctx, "execution-hobby@example.com", api.PlanHobby)
