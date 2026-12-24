@@ -132545,14 +132545,6 @@ ALTER TABLE ONLY public.agent_run_issues
 
 
 --
--- Name: agent_run_memories agent_run_memories_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.agent_run_memories
-    ADD CONSTRAINT agent_run_memories_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
-
-
---
 -- Name: agent_run_memories agent_run_memories_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 

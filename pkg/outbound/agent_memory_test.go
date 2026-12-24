@@ -258,15 +258,13 @@ func TestAgentMemoryLimits(t *testing.T) {
 		SELECT $1, $2, 'fact ' || n, 'active', gen_random_uuid(), now() - make_interval(days => 1, secs => n), now() + interval '1 day' FROM generate_series(1, $3) n`,
 		m.account, m.agent, most)
 	m.learn("", true, NewMemory{Text: "Pending."})
-	if got := len(m.list("")); got != most {
-		if got := len(m.list(api.AgentMemoryPending)); got != 1 {
-			t.Fatalf("%d pending", got)
-		}
+	if got := len(m.list(api.AgentMemoryPending)); got != 1 {
+		t.Fatalf("%d pending", got)
 	}
 	m.learn("", false, NewMemory{Text: "Newest."})
 	var active int
 	var oldest bool
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*), bool_or(body = 'fact ' || $2::text) FROM agent_run_memories WHERE agent_id = $1 AND state = 'active'`,
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*), bool_or(body = 'fact ' || $2::int) FROM agent_run_memories WHERE agent_id = $1 AND state = 'active'`,
 		m.agent, most).Scan(&active, &oldest); err != nil || active != most || oldest {
 		t.Fatalf("%d active, oldest kept %v, %v", active, oldest, err)
 	}
