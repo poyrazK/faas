@@ -7485,6 +7485,15 @@ type DeveloperSyncHistory struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type DocsFeedback struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Page      string
+	Section   string
+	Message   string
+	CreatedAt pgtype.Timestamptz
+}
+
 type DomainDoctorObservation struct {
 	Domain          interface{}
 	SurfaceID       pgtype.UUID
@@ -22066,6 +22075,44 @@ type SandboxJobDefinitionPublication struct {
 	PublishedBy string
 	Protection  []byte
 	Gate        []byte
+}
+
+type SandboxJobPullRequestCheck struct {
+	RunID     pgtype.UUID
+	CheckID   pgtype.Int8
+	Number    int32
+	Completed bool
+	Settled   bool
+	Seen      string
+	Delivered string
+	Attempts  int32
+	Claim     pgtype.UUID
+	NextAt    pgtype.Timestamptz
+}
+
+type SandboxJobPullRequestRun struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	Name                string
+	Repository          string
+	RepositoryID        int64
+	InstallationID      int64
+	PullNumber          int64
+	HeadSha             string
+	State               string
+	Result              pgtype.Text
+	Reason              string
+	StopReason          string
+	Recheck             bool
+	Generation          int32
+	InfrastructureRetry int32
+	Attempts            int32
+	Revision            pgtype.Int4
+	JobID               pgtype.UUID
+	Claim               pgtype.UUID
+	NextAt              pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
 }
 
 type SandboxJobPullRequestTrigger struct {

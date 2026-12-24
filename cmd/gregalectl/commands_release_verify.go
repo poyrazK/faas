@@ -71,7 +71,8 @@ func cmdReleaseVerify(args []string) int {
 // releaseVerify checks the current release's files against its signed
 // manifest, then every process running a binary under the platform tree:
 // it must run from an installed release that verifies, from a file that has
-// not been replaced since it started.
+// not been replaced since it started, unless the replaced file was the signed
+// release's own binary.
 func releaseVerify(releasesRoot, procRoot string) releaseVerifyReport {
 	var report releaseVerifyReport
 	current, err := releaseinstall.CurrentGitSHA(releasesRoot)
@@ -81,6 +82,7 @@ func releaseVerify(releasesRoot, procRoot string) releaseVerifyReport {
 	}
 	report.Release = current
 	verified := map[string]error{}
+	manifests := map[string]releaseinstall.Manifest{}
 	check := func(sha string) error {
 		if result, done := verified[sha]; done {
 			return result
@@ -92,7 +94,7 @@ func releaseVerify(releasesRoot, procRoot string) releaseVerifyReport {
 		if err == nil && sha == current {
 			report.ManifestDigest, err = releaseinstall.SignedManifestDigest(m)
 		}
-		verified[sha] = err
+		verified[sha], manifests[sha] = err, m
 		return err
 	}
 	if err := check(current); err != nil {
@@ -124,12 +126,23 @@ func releaseVerify(releasesRoot, procRoot string) releaseVerifyReport {
 			continue
 		}
 		report.Processes++
-		if path, deleted := strings.CutSuffix(exe, " (deleted)"); deleted {
-			report.Failures = append(report.Failures, fmt.Sprintf("pid %d runs %s, which was replaced or removed after it started", pid, path))
-			continue
-		}
+		exe, deleted := strings.CutSuffix(exe, " (deleted)")
 		rest, inReleases := strings.CutPrefix(exe, releasesPrefix)
 		sha, _, _ := strings.Cut(rest, string(filepath.Separator))
+		if deleted {
+			// Installing a release again replaces its files with the same
+			// bytes, and helpers that outlive their daemon (vmmd's stream
+			// bridges) keep running the old copy. Those bytes are still the
+			// signed release's; anything else was swapped.
+			same := false
+			if inReleases && exe == filepath.Join(releaseinstall.BinDir(releasesRoot, sha), filepath.Base(exe)) && check(sha) == nil {
+				same, _ = manifests[sha].MatchesBinary(filepath.Base(exe), filepath.Join(procRoot, entry.Name(), "exe"))
+			}
+			if !same {
+				report.Failures = append(report.Failures, fmt.Sprintf("pid %d runs %s, which was replaced or removed after it started", pid, exe))
+			}
+			continue
+		}
 		if !inReleases || sha == "" {
 			report.Failures = append(report.Failures, fmt.Sprintf("pid %d runs %s, outside any installed release", pid, exe))
 			continue

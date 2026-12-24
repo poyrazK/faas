@@ -1108,6 +1108,51 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     PRIMARY KEY (account_id, name)
 );
 
+CREATE TABLE sandbox_job_pull_request_runs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    repository text NOT NULL CHECK (repository <> ''),
+    repository_id bigint NOT NULL CHECK (repository_id > 0),
+    installation_id bigint NOT NULL CHECK (installation_id > 0),
+    pull_number bigint NOT NULL CHECK (pull_number > 0),
+    head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+    state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
+    result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
+    reason text NOT NULL DEFAULT '',
+    stop_reason text NOT NULL DEFAULT '' CHECK (stop_reason IN ('','superseded','pull_request_closed')),
+    recheck boolean NOT NULL DEFAULT true,
+    generation integer NOT NULL DEFAULT 0 CHECK (generation >= 0),
+    infrastructure_retry integer NOT NULL DEFAULT 0 CHECK (infrastructure_retry >= 0),
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    revision integer,
+    job_id uuid,
+    claim uuid,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (account_id, name, repository_id, pull_number, head_sha),
+    CHECK ((state = 'done') = (result IS NOT NULL)),
+    CHECK (state <> 'running' OR job_id IS NOT NULL)
+);
+CREATE INDEX sandbox_job_pull_request_runs_due_idx ON sandbox_job_pull_request_runs (next_at, id) WHERE state <> 'done';
+CREATE INDEX sandbox_job_pull_request_runs_done_idx ON sandbox_job_pull_request_runs (updated_at) WHERE state = 'done';
+-- githubd's delivery of a run's GitHub Check.
+CREATE TABLE sandbox_job_pull_request_checks (
+    run_id uuid PRIMARY KEY REFERENCES sandbox_job_pull_request_runs(id) ON DELETE CASCADE,
+    check_id bigint CHECK (check_id > 0),
+    number integer NOT NULL DEFAULT 1 CHECK (number > 0),
+    completed boolean NOT NULL DEFAULT false,
+    settled boolean NOT NULL DEFAULT false,
+    seen text NOT NULL DEFAULT '',
+    delivered text NOT NULL DEFAULT '',
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    claim uuid,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (NOT completed OR check_id IS NOT NULL)
+);
+CREATE INDEX sandbox_job_pull_request_checks_open_idx ON sandbox_job_pull_request_checks (run_id) WHERE NOT settled;
+
 CREATE TABLE sandbox_job_definition_protections (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name text NOT NULL,
