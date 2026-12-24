@@ -488,7 +488,9 @@ func (h *Handler) GetRunOutputs(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, outputsJSON(out))
+	body := outputsJSON(out)
+	body.Partial = run.State != agentstore.StateSucceeded && (len(body.Result) > 0 || len(body.Files) > 0)
+	httpkit.WriteJSON(w, http.StatusOK, body)
 }
 
 // GetRunOutputFile handles GET /v1/agent-runs/{id}/outputs/files/{name...}:

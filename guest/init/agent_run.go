@@ -13,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -116,8 +117,9 @@ type agentOutputs struct {
 // collectAgentOutputs reads dir after the harness has exited: result.json
 // becomes the inline result and every other regular file a bounded output
 // file. Symlinks and special files are skipped, never followed; os.Root keeps
-// every read inside dir.
-func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, error) {
+// every read inside dir. partial is for a run that did not succeed: it takes
+// what is valid and fits and leaves the rest, so it never has a failure code.
+func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (agentOutputs, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return agentOutputs{}, nil
@@ -130,6 +132,9 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 	total := 0
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if partial {
+				return nil // removed by a process still exiting, or unreadable
+			}
 			return walkErr
 		}
 		if name == "." || entry.IsDir() || !entry.Type().IsRegular() {
@@ -138,9 +143,15 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 		if name == agentResultName {
 			data, tooBig, err := readBounded(root, name, req.MaxResultBytes)
 			if err != nil {
+				if partial {
+					return nil
+				}
 				return err
 			}
 			if tooBig || !agentrunproto.IsJSONObject(data) {
+				if partial {
+					return nil
+				}
 				out.failureCode = agentrunproto.FailureInvalidResult
 				return fs.SkipAll
 			}
@@ -148,14 +159,23 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 			return nil
 		}
 		if agentrunproto.ValidRelativePath(name) != nil || len(out.files) == req.MaxOutputFiles {
+			if partial {
+				return nil
+			}
 			out.failureCode = agentrunproto.FailureOutputLimit
 			return fs.SkipAll
 		}
 		data, tooBig, err := readBounded(root, name, req.MaxOutputBytes-total)
 		if err != nil {
+			if partial {
+				return nil
+			}
 			return err
 		}
 		if tooBig {
+			if partial {
+				return nil
+			}
 			out.failureCode = agentrunproto.FailureOutputLimit
 			return fs.SkipAll
 		}
@@ -248,6 +268,18 @@ func agentRunEnv(home string, image, requested map[string]string) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+// agentRunDeadline adds the time the run is stopped at, in Unix seconds, when
+// the host said how long the run may take: the host cannot know when the
+// harness starts. Time a person takes to approve a tool call only moves the
+// real deadline later.
+func agentRunDeadline(env []string, requested map[string]string, now time.Time) []string {
+	seconds, err := strconv.Atoi(requested[api.AgentRunTimeoutEnv])
+	if err != nil || seconds < 1 {
+		return env
+	}
+	return append(env, api.AgentRunDeadlineEnv+"="+strconv.FormatInt(now.Add(time.Duration(seconds)*time.Second).Unix(), 10))
 }
 
 // agentContextLower is the overlay's lowerdir: source first, so it wins

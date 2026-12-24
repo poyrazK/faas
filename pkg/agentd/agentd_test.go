@@ -345,6 +345,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	}
 	result := agentrunproto.Result{Status: agentrunproto.StatusSucceeded, Result: json.RawMessage(`{"verdict":"ok"}`),
 		Files: []agentrunproto.OutputFile{agentrunproto.NewOutputFile("report.md", []byte("# ok"))}}
+	if run.Command[0] == "partial" {
+		result.Status, result.ExitCode = agentrunproto.StatusTimedOut, 143
+		if !run.PartialOutputs {
+			result.Result, result.Files = nil, nil
+		}
+	}
 	if run.Command[0] == "comment" {
 		result.Result = json.RawMessage(`{"verdict":"ok","comment":"Looks good."}`)
 	}
@@ -450,6 +456,27 @@ func TestRunSucceeds(t *testing.T) {
 	relay := fake.start.GetRelay()
 	if relay.GetLeaseToken() == "" || relay.GetAgentId() == "" || relay.GetAgentVersion() != 1 {
 		t.Fatalf("relay identity %+v", relay)
+	}
+}
+
+// adr: 20261027090010 amendment 2 — a run that did not succeed keeps what it
+// left behind only with the switch, and still ends as it did.
+func TestRunKeepsPartialOutputs(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		_, store := openStore(t)
+		fake := &fakeSchedd{}
+		id := queueRun(t, store, "partial")
+		a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.PartialOutputs = on })
+		if claimed, err := a.ClaimOnce(context.Background()); err != nil || !claimed {
+			t.Fatalf("claim %v %v", claimed, err)
+		}
+		if run := runState(t, store, id); run.State != agentstore.StateTimedOut || fake.run.PartialOutputs != on {
+			t.Fatalf("switch %v: asked %v, run %+v", on, fake.run.PartialOutputs, run)
+		}
+		out, err := store.RunOutputs(context.Background(), account, id)
+		if err != nil || (len(out.Result) > 0) != on || (len(out.Files) == 1) != on {
+			t.Fatalf("switch %v: outputs %+v %v", on, out, err)
+		}
 	}
 }
 
