@@ -34,7 +34,7 @@ GREGALE_FLAG_CONTEXT_HEADER = "X-Faas-Platform-Tenant-Id"
 GREGALE_FLAG_PROPAGATION_HEADER = "X-Faas-Flag-Context"
 GREGALE_CLIENT_COUNTRY_HEADER = "X-Faas-Client-Country"
 GREGALE_CLIENT_UA_FAMILY_HEADER = "X-Faas-Client-Ua-Family"
-_FLAG_CAPABILITIES = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1"
+_FLAG_CAPABILITIES = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1, identify-v1, profile-v1"
 # Conversion events for experiments (ADR 20261115163113).
 _EVENT_NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _EVENT_BATCH = 100
@@ -870,6 +870,8 @@ class GregaleFlags:
         self._events_url = urljoin(api_url.rstrip("/") + "/", "/v1/runtime/flags/events")
         self._events: list[dict[str, Any]] = []
         self._exposures: list[dict[str, Any]] = []
+        self._identities: list[dict[str, str]] = []
+        self._profiles: list[dict[str, Any]] = []
         self._exposed: dict[str, float] = {}
         self._events_dropped = 0
         self._identity: tuple[str, float] | None = None
@@ -1052,6 +1054,60 @@ class GregaleFlags:
         self._events.append(event)
         return True
 
+    def identify(self, anonymous_id: str, subject: str) -> bool:
+        """Say the anonymous identifier ``anonymous_id`` is the user ``subject``.
+
+        Use it when a visitor your front end tracked anonymously signs in.
+        Product analytics then counts the anonymous identifier's events, past
+        and future, as the user's; experiments are not affected. Only hashes
+        of both are stored. Returns False, and counts it in dropped_events(),
+        when either identifier is invalid or the local queue is full.
+        Identities are sent with the next event batch.
+        """
+        if (
+            not _valid_subject_id(anonymous_id)
+            or not _valid_subject_id(subject)
+            or len(self._identities) >= _EVENT_QUEUE_MAX
+        ):
+            self._events_dropped += 1
+            return False
+        self._identities.append({"anonymous_id": anonymous_id, "subject": subject})
+        return True
+
+    def set_profile(
+        self, subject: str, properties: dict[str, str] | None = None, unset: list[str] | tuple[str, ...] = ()
+    ) -> bool:
+        """Set values on a user's profile and remove the ``unset`` keys.
+
+        Other keys keep their values. A profile holds up to 10 current string
+        values, such as plan or company, that product analytics filters
+        subject queries by (``profile.plan``) and breaks them down by
+        (``profile:plan``). Keys and values follow event properties; only a
+        hash of ``subject`` is stored. Returns False, and counts it in
+        dropped_events(), when the subject, a key or a value is invalid, when
+        nothing is set or unset, or when the local queue is full. Profile
+        changes are sent with the next event batch.
+        """
+        properties = properties or {}
+        if (
+            not _valid_subject_id(subject)
+            or not _valid_event_properties(properties)
+            or not isinstance(unset, (list, tuple))
+            or len(unset) > _EVENT_MAX_PROPERTIES
+            or not all(isinstance(k, str) and _EVENT_PROPERTY_KEY.match(k) for k in unset)
+            or len(properties) + len(unset) == 0
+            or len(self._profiles) >= _EVENT_QUEUE_MAX
+        ):
+            self._events_dropped += 1
+            return False
+        change: dict[str, Any] = {"subject": subject}
+        if properties:
+            change["properties"] = dict(properties)
+        if unset:
+            change["unset"] = list(unset)
+        self._profiles.append(change)
+        return True
+
     def dropped_events(self) -> int:
         """Events dropped locally or refused by the API since this client started."""
         return self._events_dropped
@@ -1059,14 +1115,22 @@ class GregaleFlags:
     async def flush(self) -> None:
         """Send queued events now. A failed batch is dropped and counted, never retried."""
         async with self._flush_lock:
-            while self._events or self._exposures:
+            while self._events or self._exposures or self._identities or self._profiles:
                 batch = self._events[:_EVENT_BATCH]
                 del self._events[:_EVENT_BATCH]
                 exposures = self._exposures[:_EXPOSURE_BATCH]
                 del self._exposures[:_EXPOSURE_BATCH]
+                identities = self._identities[:_EVENT_BATCH]
+                del self._identities[:_EVENT_BATCH]
                 body: dict[str, Any] = {"events": batch}
                 if exposures:
                     body["exposures"] = exposures
+                if identities:
+                    body["identities"] = identities
+                profiles = self._profiles[:_EVENT_BATCH]
+                del self._profiles[:_EVENT_BATCH]
+                if profiles:
+                    body["profiles"] = profiles
                 try:
                     token = await self._identity_token()
                     response = await self._http_client().post(

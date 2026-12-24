@@ -198,6 +198,15 @@ func (h *Handler) toolset() rapToolset {
 	if h.scheduleHistory() != nil {
 		manifest.Tools = append(manifest.Tools, scheduleTools()...)
 	}
+	if h.missionStore() != nil {
+		manifest.Tools = append(manifest.Tools, missionTools()...)
+	}
+	if h.directoryStore() != nil {
+		manifest.Tools = append(manifest.Tools, directoryTools()...)
+	}
+	if h.missionChannelStore() != nil {
+		manifest.Tools = append(manifest.Tools, missionChannelTools()...)
+	}
 	return manifest
 }
 
@@ -328,12 +337,18 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.subscribeGitHub
 	case toolCreateWebhook, toolSubscribeEvent, toolListSubscriptions, toolGetEvents, toolCancelSubscription:
 		return h.eventTool
-	case toolHandoff, toolAcceptHandoff, toolGetHandoff, toolCompleteHandoff, toolCancelHandoff:
+	case toolHandoff, toolAcceptHandoff, toolGetHandoff, toolCompleteHandoff, toolCancelHandoff, toolDeclineHandoff, toolRequestInput, toolAnswerHandoff:
 		return h.handoffTool
 	case toolAskHuman, toolGetInput, toolCancelInput:
 		return h.inputTool
 	case toolAcquireLock, toolRenewLock, toolReleaseLock, toolGetLock:
 		return h.lockTool
+	case toolStartMission, toolGetMission, toolGetMissionTimeline, toolFinishMission, toolCancelMission:
+		return h.missionTool
+	case toolFindAgent:
+		return h.findAgentTool
+	case toolMissionPost, toolMissionRead, toolMissionSubscribe:
+		return h.missionChannelTool
 	case toolRemember, toolRecall, toolListMemories, toolSearchMemory, toolForget:
 		return h.memoryTool
 	case toolCreatePool, toolGetPool, toolScalePool, toolPausePool, toolDeletePool:

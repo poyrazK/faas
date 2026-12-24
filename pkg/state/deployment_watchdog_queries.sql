@@ -4,7 +4,8 @@
 -- Deployments that are in flight by design are never candidates: a prepared
 -- rollback target, a deployment under an MCP task promotion hold, a parked
 -- deployment, an environment workload runtime, or one waiting on a
--- dependency, build-dependency or hosting-verification gate. A running build
+-- dependency, build-dependency or hosting-verification gate, or on the images
+-- or test cases of its hosted agents. A running build
 -- belongs to builderd's reaper.
 
 -- name: ListStuckDeployments :many
@@ -24,6 +25,8 @@ WITH candidate AS (
         AND NOT (d.stage_state ? 'build_dependency_gate')
         AND NOT (d.stage_state ? 'hosting_verification')
         AND NOT EXISTS (SELECT 1 FROM deployment_mcp_task_holds h WHERE h.deployment_id = d.id)
+        -- ADR-20261223120000 §5, §6: apid and the build pipeline bound these waits.
+        AND NOT (d.status = 'snapshotting' AND deployment_waits_for_agents(d.id))
         -- ADR-20261020085706 amendments 12-13: a release that may be waiting
         -- for approval before its release command is in flight by design;
         -- imaged closes it at the policy's timeout. Left out here, it cannot

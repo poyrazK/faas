@@ -1,4 +1,7 @@
-package agentd
+// Package agentharness builds the command a hosted agent's harness runs: the
+// prompt and the model wiring. agentd uses it for runs on Gregale and the CLI
+// for `gregale agent dev --local`, so both start a harness the same way.
+package agentharness
 
 import (
 	"strconv"
@@ -36,18 +39,18 @@ var presetModelWirings = map[string]func(env map[string]string) []string{
 	},
 }
 
-// wireModels applies the preset's model wiring. presetCommand says the run
+// WireModels applies the preset's model wiring. presetCommand says the run
 // uses the preset's own command; a seller's command is left as written.
-func wireModels(env map[string]string, command []string, preset agentpresets.Preset, presetCommand bool) []string {
+func WireModels(env map[string]string, command []string, preset agentpresets.Preset, presetCommand bool) []string {
 	wiring, ok := presetModelWirings[preset.Name]
 	if !presetCommand || !ok {
 		return command
 	}
-	return prependArgs(command, wiring(env))
+	return PrependArgs(command, wiring(env))
 }
 
-// prependArgs puts args after the command's binary name.
-func prependArgs(command, args []string) []string {
+// PrependArgs puts args after the command's binary name.
+func PrependArgs(command, args []string) []string {
 	if len(args) == 0 {
 		return command
 	}

@@ -1500,11 +1500,11 @@ export class FlagsService {
      */
     propertyValue?: Array<string>,
     /**
-     * Breakdown: flag:KEY or property:KEY.
+     * Breakdown: flag:KEY or property:KEY, or with unit subject profile:KEY.
      */
     by?: string,
     /**
-     * Repeatable KEY:VALUE property filter.
+     * Repeatable KEY:VALUE property filter. With unit subject, profile.KEY:VALUE keeps users whose profile holds the value.
      */
     where?: Array<string>,
     /**

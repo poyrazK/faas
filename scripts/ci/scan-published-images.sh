@@ -32,6 +32,7 @@ images=(
   agent-base
   sandbox-code-interpreter
   sandbox-ubuntu
+  sandbox-desktop
 )
 
 mkdir -p "${output_dir}"
@@ -49,3 +50,19 @@ for image in "${images[@]}"; do
     ${config_args[@]+"${config_args[@]}"} \
     -o json > "${output_dir}/${image}.json"
 done
+
+# The python-data-v1 run profile boots a digest pinned in group_vars, which no
+# release moves, so a clean `:latest` says nothing about what nodes run.
+pin_file=${CVE_MONITOR_CODE_RUNS_VARS:-${repo_root}/deploy/ansible/group_vars/compute_nodes/code_runs.yml}
+pin_line=$(grep -E '^faas_code_runs_python_data_image:' "${pin_file}" || true)
+pin=$(sed -nE 's/^faas_code_runs_python_data_image: "?([^" ]+@sha256:[0-9a-f]{64})"?$/\1/p' <<<"${pin_line}")
+if [[ -n ${pin} ]]; then
+  echo "scanning ${pin} (${platform})"
+  "${grype_bin}" "registry:${pin}" \
+    --platform "${platform}" \
+    -c "${repo_root}/images/execution-python-data-v1.grype.yaml" \
+    -o json > "${output_dir}/execution-python-data-v1-pinned.json"
+elif [[ -n ${pin_line} && ${pin_line} != 'faas_code_runs_python_data_image: ""' ]]; then
+  echo "cannot read the pinned run profile image from ${pin_file}: ${pin_line}" >&2
+  exit 1
+fi
