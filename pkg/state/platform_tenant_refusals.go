@@ -177,7 +177,19 @@ func (m *MemStore) PlatformTenantUpgradeRefusals(ctx context.Context, accountID,
 			if r.LastRefusedAt.Before(started) || r.Kind == PlatformTenantRefusalFeature && len(r.Features) == 0 {
 				continue
 			}
-			out[id] = append(out[id], r)
+			// Rows that lacked different features may now lack the same ones.
+			same := slices.IndexFunc(out[id], func(o PlatformTenantRefusal) bool {
+				return o.Day.Equal(r.Day) && o.Kind == r.Kind && slices.Equal(o.Features, r.Features)
+			})
+			if same < 0 {
+				out[id] = append(out[id], r)
+				continue
+			}
+			merged := &out[id][same]
+			merged.Refusals += r.Refusals
+			if r.LastRefusedAt.After(merged.LastRefusedAt) {
+				merged.LastRefusedAt = r.LastRefusedAt
+			}
 		}
 	}
 	return out, nil

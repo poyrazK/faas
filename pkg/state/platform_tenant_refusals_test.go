@@ -159,7 +159,8 @@ func TestPlatformTenantUpgradeRefusalsPG(t *testing.T) {
 func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Context) (featureFixture, time.Time) {
 	f := newFeatureFixture(t, ctx, st)
 	rs := st.(state.PlatformTenantRefusalStore)
-	now := time.Now().UTC().Truncate(time.Hour)
+	// Yesterday noon: every time below falls on one UTC day.
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(-12 * time.Hour)
 	started := now.Add(-time.Hour)
 	add := func(at time.Time, kind, feature string) {
 		t.Helper()
@@ -190,7 +191,7 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 			t.Errorf("%s = %v, want %v", what, got, want)
 		}
 	}
-	add(now, state.PlatformTenantRefusalSpendCap, "")
+	add(started.Add(-2*time.Second), state.PlatformTenantRefusalSpendCap, "")
 	add(started.Add(-time.Second), state.PlatformTenantRefusalSpendCap, "")
 	want("without a plan", "spend_cap/=2")
 	small := f.plan(t, "small", []string{"sso"}).ID
@@ -199,10 +200,9 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 	add(now, state.PlatformTenantRefusalFeature, "exports")
 	add(now, state.PlatformTenantRefusalFeature, "sso") // since added to the plan
 	add(now, state.PlatformTenantRefusalFeature, "exports sso")
-	// Counts written before this plan existed stay with the old one, so a
-	// refusal under it does not bring them back.
-	want("counted before the plan", "feature/exports=2")
-	add(started.Add(-time.Second), state.PlatformTenantRefusalSpendCap, "")
+	want("since the plan started", "feature/exports=2")
+	// One spend cap refusal under this plan, on the same day, does not bring
+	// back the two before it.
 	add(started, state.PlatformTenantRefusalSpendCap, "")
 	want("on the small plan", "feature/exports=2", "spend_cap/=1")
 
