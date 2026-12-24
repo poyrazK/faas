@@ -70,7 +70,7 @@ func TestPgStoreGitHubAppPolicy(t *testing.T) {
 // A renamed organization moves its installation's bindings and projects; a
 // renamed repository moves its project too.
 func TestPgStoreRenameGitHubAccountAndRepository(t *testing.T) {
-	store, ctx := pgStore(t)
+	store, pool, ctx := pgStoreWithPool(t)
 	acct, err := store.CreateAccount(ctx, "github-rename-pg@example.com", api.PlanPro)
 	if err != nil {
 		t.Fatal(err)
@@ -95,9 +95,22 @@ func TestPgStoreRenameGitHubAccountAndRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_context_git_sources (account_id, name, installation_id, repository, branch)
+		VALUES ($1, 'shop', $2, 'Acme/web', 'main'), ($1, 'soft', $2, 'acmesoft/web', 'main')`, acct.ID, installation); err != nil {
+		t.Fatal(err)
+	}
+	followed := func(want string) {
+		t.Helper()
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT string_agg(repository, ' ' ORDER BY name) FROM agent_context_git_sources WHERE account_id = $1`, acct.ID).Scan(&got); err != nil || got != want {
+			t.Fatalf("context packages follow %q, %v; want %q", got, err, want)
+		}
+	}
+
 	if err := store.RenameGitHubAccount(ctx, installation, "acme", "acme-inc"); err != nil {
 		t.Fatal(err)
 	}
+	followed("acme-inc/web acmesoft/web")
 	if binding, err := store.GetGithubInstallBindingForApp(ctx, app.ID, acct.ID); err != nil || binding.RepoFullName != "acme-inc/api" {
 		t.Fatalf("binding = %+v, %v; want acme-inc/api", binding, err)
 	}
@@ -111,6 +124,7 @@ func TestPgStoreRenameGitHubAccountAndRepository(t *testing.T) {
 	if err := store.RenameGitHubRepository(ctx, installation, "acme-inc/web", "acme-inc/site"); err != nil {
 		t.Fatal(err)
 	}
+	followed("acme-inc/site acmesoft/web")
 	if got, err := store.ProjectByRepo(ctx, acct.ID, installation, "acme-inc/site"); err != nil || got.ID != project.ID {
 		t.Fatalf("project by the new name = %+v, %v", got, err)
 	}

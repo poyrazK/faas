@@ -24,7 +24,8 @@ func (s *server) runAgentContextGitSync(ctx context.Context) {
 		GetBranchHead(context.Context, string, int64, string, string) (string, bool, error)
 	})
 	bases, ok4 := s.githubd.(githubdgrpc.MergeBaseService)
-	if !ok || !ok1 || !ok2 || !ok3 || !ok4 {
+	pulls, ok5 := s.githubd.(githubdgrpc.CIPullRequestService)
+	if !ok || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
 		s.log.Warn("agent contexts: git sync is off; the store or the githubd client cannot serve it")
 		return
 	}
@@ -43,6 +44,10 @@ func (s *server) runAgentContextGitSync(ctx context.Context) {
 				}
 			}
 			return out, err
+		},
+		PullRequest: func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (agentcontextsapi.PullRequestHead, error) {
+			pr, err := pulls.GetCIPullRequest(ctx, accountID, installationID, repository, number)
+			return agentcontextsapi.PullRequestHead{Open: pr.State == "open", BaseBranch: pr.BaseBranch, Commit: pr.HeadSHA}, err
 		},
 		Comment: func(ctx context.Context, accountID string, installationID int64, repository string, number int64, marker, body string) error {
 			_, err := comments.UpsertIssueComment(ctx, accountID, installationID, repository, number, marker, body)

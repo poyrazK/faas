@@ -50,3 +50,17 @@ func TestWalkArchiveRefusesEveryCut(t *testing.T) {
 		t.Errorf("at the exact size: %d files, %v", files, err)
 	}
 }
+
+// A link that leads into itself makes ever longer paths.
+func TestLookForEndsOnALinkLoop(t *testing.T) {
+	x := &extractor{looked: map[string]bool{}, want: map[string]bool{}, parents: map[string]bool{},
+		links: map[string]string{"loop": "loop/a"}, fresh: []string{"loop"}}
+	x.lookFor([]string{"loop/x.md"})
+	if n := len(x.reads); n < 2 || n > extractorLooksMax {
+		t.Fatalf("%d paths looked for", n)
+	}
+	x.lookFor([]string{"loop/x.md"})
+	if x.lookFor([]string{"loop/x.md"}) {
+		t.Fatal("the same path is looked for again")
+	}
+}

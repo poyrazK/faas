@@ -24,7 +24,8 @@ own files are not changed and nothing is sent. It prints what it left out
 and why. Add documents with `--docs docs`.
 
 A file that `CLAUDE.md` or another root file imports with `@path` comes along,
-whatever its type. Rules in a subdirectory apply to that part of the tree, so
+whatever its type. Packages hold no hidden files, so `.github/style.md` is kept
+as `github/style.md`. Rules in a subdirectory apply to that part of the tree, so
 they go to `knowledge/`. When two skills share a name, the first one found is
 taken. Running `init` again with `--force` writes over the package and names
 the files that were already there and that it did not write.
@@ -107,7 +108,8 @@ ctx.outcome("success")
   and say what is missing. They call the Gregale API, so set
   `GREGALE_API_KEY` in the app. `headers()` does not need it.
 - `outcome()` records `success`, `failure` or `abandoned`. Canaries need it
-  to judge a version.
+  to judge a version. Record it when the first model call fails too: the run
+  is listed then, though no canary counts it.
 
 To give an app the package without changing its code, bind it instead:
 

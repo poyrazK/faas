@@ -3,11 +3,14 @@ package agentcontexts_test
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +109,8 @@ type gitCase struct {
 	base    string // the merge base when changes is nil
 	reads   []string
 	denied  bool
+	closed  bool
+	into    string // the branch the pull request merges into, when not main
 
 	push    string
 	finish  store.GitSyncResult
@@ -126,6 +131,20 @@ func TestGitWorker(t *testing.T) {
 			"CLAUDE.md": "-> docs/agents.md", "docs/agents.md": "Rules. @package.json @more.txt", "package.json": "{}", "more.txt": "@deep.yaml x", "deep.yaml": "a: b", "docs/other.md": "no"}},
 			push:   "instructions/claude.mdinstructions/imported/deep.yamlinstructions/imported/more.txtinstructions/imported/package.json",
 			finish: store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version, Reads: []string{"docs/agents.md", "package.json", "more.txt", "deep.yaml"}}},
+		{name: "imports through linked directories are found", trees: map[string]map[string]string{sha2: {
+			"CLAUDE.md": "Rules. @docs/api.md @docs/more.md", "docs": "-> content/en", "content/en": "-> ../real", "real/api.md": "API.", "real/more.md": "More."}},
+			push: "instructions/claude.mdinstructions/imported/docs/api.mdinstructions/imported/docs/more.md",
+			finish: store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version, Reads: []string{"docs/api.md", "docs/more.md", "docs", "content/en",
+				"content/en/api.md", "content/en/more.md", "real", "real/api.md", "real/more.md"}}},
+		{name: "a large text file is kept and an image is not", trees: map[string]map[string]string{sha2: {
+			".claude/skills/pdf/SKILL.md": "x", ".claude/skills/pdf/reference.txt": strings.Repeat("words ", 300_000), ".claude/skills/pdf/logo.png": "\x89PNG\x00"}},
+			push: "skills/pdf/SKILL.mdskills/pdf/reference.txt", finish: store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version}},
+		{name: "a package with a link says so", path: "ctx", trees: map[string]map[string]string{sha2: {
+			"ctx/context.yaml": "name: shop\n", "ctx/knowledge/a.md": "A", "ctx/knowledge/b.md": "-> a.md"}},
+			finish: store.GitSyncResult{ErrorCode: "agent_context_invalid_path"}},
+		{name: "a linked manifest does not make a partial package", path: "ctx", trees: map[string]map[string]string{sha2: {
+			"ctx/context.yaml": "-> config/context.yaml", "ctx/config/context.yaml": "name: shop\n", "ctx/instructions/a.md": "A", "ctx/skills/x/SKILL.md": "x"}},
+			finish: store.GitSyncResult{ErrorCode: "agent_context_invalid_path"}},
 		{name: "a repository full of documents is imported", trees: map[string]map[string]string{sha2: manyDocuments()},
 			push: "instructions/agents.md", finish: store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version}},
 		{name: "a change to an imported file is read", kind: "import", reads: []string{"package.json"}, synced: sha1,
@@ -153,6 +172,8 @@ func TestGitWorker(t *testing.T) {
 
 		{name: "a pull request gets a comment and no version", pr: true, path: "ctx", changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"ctx/instructions/a.md"}},
 			trees: map[string]map[string]string{sha1: pkg, sha3: edited}, comment: "| `instructions/a.md` | changed, always read | +5 |", finish: store.GitSyncResult{Commented: true}},
+		{name: "a closed pull request is left alone", pr: true, noted: true, path: "ctx", closed: true},
+		{name: "a pull request that moved to another branch is left alone", pr: true, path: "ctx", into: "dev"},
 		{name: "an unrelated pull request stays quiet", pr: true, path: "ctx", changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"src/main.go"}}},
 		{name: "a reverted change corrects the comment", pr: true, noted: true, path: "ctx", changes: &agentcontexts.ChangedPaths{MergeBase: sha1},
 			trees: map[string]map[string]string{sha1: pkg, sha3: pkg}, comment: "no longer changes", finish: store.GitSyncResult{Commented: true}},
@@ -184,6 +205,49 @@ func manyDocuments() map[string]string {
 	return files
 }
 
+// A process that ends during a sync leaves its download; the next worker
+// removes it once no sync can still be using it.
+func TestGitWorkerSweepsOldDownloads(t *testing.T) {
+	dir := t.TempDir()
+	scratch := filepath.Join(dir, "faas-agent-context-git")
+	for name, age := range map[string]time.Duration{"sync-old": time.Hour, "sync-new": time.Second} {
+		if err := os.MkdirAll(filepath.Join(scratch, name, "tree"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(scratch, name, "archive.tar.gz"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(filepath.Join(scratch, name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &agentcontexts.GitWorker{Store: claimFunc(func() { cancel() }), TempDir: dir}
+	w.Run(ctx)
+	left, err := os.ReadDir(scratch)
+	if err != nil || len(left) != 1 || left[0].Name() != "sync-new" {
+		t.Fatalf("left %v, %v", left, err)
+	}
+}
+
+// claimFunc is a store with no work that reports each claim.
+type claimFunc func()
+
+func (f claimFunc) ClaimGitSync(context.Context, string) (store.GitSyncWork, error) {
+	f()
+	return store.GitSyncWork{}, store.ErrNotFound
+}
+func (claimFunc) FinishGitSync(context.Context, store.GitSyncWork, store.GitSyncResult) error {
+	return nil
+}
+func (claimFunc) RetryGitSync(context.Context, store.GitSyncWork, time.Duration, string, string) error {
+	return nil
+}
+func (claimFunc) PushGitSync(context.Context, store.GitSyncWork, agentcontext.Bundle, string) (int, error) {
+	return 0, nil
+}
+
 // A source changed while its sync ran: the sync ends without a result.
 func TestGitWorkerDropsALostSync(t *testing.T) {
 	src := api.AgentContextGitSource{Package: "shop", Repository: "acme/shop", Branch: "main"}
@@ -202,7 +266,8 @@ func (tc gitCase) run(t *testing.T) {
 	src := api.AgentContextGitSource{Package: "shop", Repository: "acme/shop", Branch: "main", Path: tc.path, InstallationID: 7, Live: true, SyncedCommit: tc.synced}
 	f := &gitWorkFake{work: &store.GitSyncWork{AccountID: acctID, Plan: api.PlanPro, Source: src, SyncedKind: tc.kind, SyncedReads: tc.reads, Attempts: max(tc.tried, 1), Commented: tc.noted}}
 	if tc.pr {
-		f.work.PullRequest, f.work.Commit = 12, sha3
+		// The request names an older commit than the pull request has.
+		f.work.PullRequest, f.work.Commit = 12, sha2
 	}
 	comment := ""
 	w := &agentcontexts.GitWorker{Store: f, TempDir: t.TempDir(), Allowed: func(context.Context, string) (bool, error) { return !tc.denied, nil }}
@@ -222,6 +287,9 @@ func (tc gitCase) run(t *testing.T) {
 				return agentcontexts.ChangedPaths{}, errors.New("no comparison")
 			}
 			return *tc.changes, nil
+		},
+		PullRequest: func(_ context.Context, _ string, _ int64, _ string, number int64) (agentcontexts.PullRequestHead, error) {
+			return agentcontexts.PullRequestHead{Open: number == 12 && !tc.closed, BaseBranch: cmp.Or(tc.into, "main"), Commit: sha3}, nil
 		},
 		MergeBase: func(context.Context, string, int64, string, string, string) (string, error) {
 			if tc.base == "" {

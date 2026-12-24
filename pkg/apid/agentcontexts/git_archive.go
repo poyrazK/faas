@@ -2,6 +2,8 @@ package agentcontexts
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentcontext"
@@ -29,7 +32,14 @@ var errArchiveSize = &syncError{codeGitTooLarge, "the repository unpacks to more
 func readRepositoryArchive(ctx context.Context, archive io.ReadSeeker, name, dir, scratch string, max int64) (agentcontext.Tree, error) {
 	isPackage := false
 	err := walkArchive(ctx, archive, dir, max, func(p string, h *tar.Header, _ io.Reader) error {
-		isPackage = isPackage || p == agentcontext.ManifestPath && h.Typeflag == tar.TypeReg
+		if p != agentcontext.ManifestPath {
+			return nil
+		}
+		if h.Typeflag == tar.TypeSymlink {
+			// Followed, it would make a package of the few files an import reads.
+			return agentcontext.NewProblem("agent_context_invalid_path", p, "%s is a link; it must be a regular file", p)
+		}
+		isPackage = true
 		return nil
 	})
 	if err != nil {
@@ -43,13 +53,16 @@ func readRepositoryArchive(ctx context.Context, archive io.ReadSeeker, name, dir
 		return agentcontext.Tree{}, fmt.Errorf("agent context sync: scratch: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	x := &extractor{root: root, isPackage: isPackage, looked: map[string]bool{}, want: map[string]bool{}}
+	x := &extractor{root: root, isPackage: isPackage, looked: map[string]bool{}, want: map[string]bool{}, parents: map[string]bool{}, links: map[string]string{}}
 	for pass := 1; ; pass++ {
 		if err := walkArchive(ctx, archive, dir, max, x.take); err != nil {
 			return agentcontext.Tree{}, err
 		}
 		tree, err := agentcontext.ReadTree(name, root.FS())
-		if !x.lookFor(append(tree.Reads, x.links...)) || pass == importPassesMax {
+		if isPackage {
+			return tree, err
+		}
+		if !x.lookFor(tree.Reads) || pass == importPassesMax {
 			tree.Reads = x.reads
 			return tree, err
 		}
@@ -112,34 +125,66 @@ type extractor struct {
 	bytes     int64
 
 	// An import's first pass takes the files found by their path, each later
-	// one those in want. links are where the links taken so far lead, reads
-	// every path looked for.
-	later  bool
-	want   map[string]bool
-	looked map[string]bool
-	links  []string
-	reads  []string
+	// one those in want, and the links among their parent directories. links
+	// are the links taken so far and where they lead, fresh those of the last
+	// pass, reads every path looked for.
+	later   bool
+	want    map[string]bool
+	parents map[string]bool
+	looked  map[string]bool
+	links   map[string]string
+	fresh   []string
+	reads   []string
 }
 
-// lookFor makes paths the files of the next pass and reports whether any of
-// them is new.
+// extractorLooksMax and extractorPathMax end links that lead into
+// themselves: a -> a/b makes ever longer paths.
+const (
+	extractorLooksMax = 2 * api.AgentContextImportRefsMax
+	extractorPathMax  = 1024
+)
+
+// lookFor makes paths, and where links lead them, the files of the next pass
+// and reports whether any of them is new.
 func (x *extractor) lookFor(paths []string) bool {
-	x.later, x.links = true, nil
+	x.later = true
 	clear(x.want)
-	for _, p := range paths {
-		if !x.looked[p] {
-			x.looked[p], x.want[p] = true, true
-			x.reads = append(x.reads, p)
+	clear(x.parents)
+	todo := slices.Clone(paths)
+	for _, link := range x.fresh {
+		todo = append(todo, x.links[link])
+		for _, p := range x.reads {
+			if rest, ok := strings.CutPrefix(p, link+"/"); ok {
+				todo = append(todo, path.Join(x.links[link], rest))
+			}
+		}
+	}
+	x.fresh = nil
+	for len(todo) > 0 && len(x.looked) < extractorLooksMax {
+		p := todo[0]
+		todo = todo[1:]
+		if x.looked[p] || len(p) > extractorPathMax {
+			continue
+		}
+		x.looked[p], x.want[p] = true, true
+		x.reads = append(x.reads, p)
+		for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+			if target, ok := x.links[dir]; ok {
+				todo = append(todo, path.Join(target, strings.TrimPrefix(p, dir+"/")))
+			} else {
+				x.parents[dir] = true
+			}
 		}
 	}
 	return len(x.want) > 0
 }
 
 // wanted reports whether this pass of an import takes p.
-func (x *extractor) wanted(p string) bool {
+func (x *extractor) wanted(p string, link bool) bool {
 	if x.later {
-		// The first pass took it already.
-		return x.want[p] && !agentcontext.ImportCandidate(p)
+		// The first pass took a candidate already.
+		_, taken := x.links[p]
+		return !taken && !agentcontext.ImportCandidate(p) && (x.want[p] || link && x.parents[p])
 	}
 	return agentcontext.ImportCandidate(p)
 }
@@ -152,8 +197,17 @@ func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
 		}
 		// ReadTree names the file that is one too many.
 		maxFiles, maxBytes = api.AgentContextFilesMax+2, api.AgentContextVersionBytesMax+api.AgentContextVersionBytesMax/2
-	} else if !x.wanted(p) || h.Size > api.AgentContextGitImportFileMaxBytes {
-		return nil
+	} else {
+		if !x.wanted(p, h.Typeflag == tar.TypeSymlink) || h.Size > api.AgentContextVersionBytesMax {
+			return nil
+		}
+		// An import leaves out what is not text; a skill's images must not
+		// use up its limit.
+		head := bufio.NewReaderSize(r, 8<<10)
+		if start, _ := head.Peek(8 << 10); bytes.IndexByte(start, 0) >= 0 {
+			return nil
+		}
+		r = head
 	}
 	if x.files++; x.files > maxFiles {
 		return agentcontext.NewProblem("agent_context_too_large", p, "the repository holds more than %d files to read", maxFiles)
@@ -173,7 +227,13 @@ func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
 		}
 		target := path.Join(path.Dir(p), h.Linkname) //nolint:gosec // G305: a name to look for in the archive, never opened.
 		if !path.IsAbs(h.Linkname) && filepath.IsLocal(target) {
-			x.links = append(x.links, target)
+			x.links[p] = target
+			x.fresh = append(x.fresh, p)
+			if !x.looked[p] && !agentcontext.ImportCandidate(p) {
+				// A changed link changes what is behind it.
+				x.looked[p] = true
+				x.reads = append(x.reads, p)
+			}
 		}
 		return nil
 	}

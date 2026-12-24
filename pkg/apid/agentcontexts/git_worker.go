@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -41,6 +42,14 @@ type ChangedPaths struct {
 	Paths     []string
 }
 
+// PullRequestHead is an open or closed pull request's branch to merge into
+// and newest commit.
+type PullRequestHead struct {
+	Open       bool
+	BaseBranch string
+	Commit     string
+}
+
 // GitRepositories reads repositories through an account's installation.
 type GitRepositories struct {
 	Head func(ctx context.Context, accountID string, installationID int64, repository, branch string) (commit string, found bool, err error)
@@ -51,7 +60,9 @@ type GitRepositories struct {
 	// answers for those too.
 	Changes   func(ctx context.Context, accountID string, installationID int64, repository, base, head string) (ChangedPaths, error)
 	MergeBase func(ctx context.Context, accountID string, installationID int64, repository, base, head string) (string, error)
-	Comment   func(ctx context.Context, accountID string, installationID int64, repository string, number int64, marker, body string) error
+	// PullRequest returns a pull request as it is now.
+	PullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (PullRequestHead, error)
+	Comment     func(ctx context.Context, accountID string, installationID int64, repository string, number int64, marker, body string) error
 }
 
 // GitWorker syncs packages with their branches.
@@ -84,6 +95,7 @@ func (w *GitWorker) Run(ctx context.Context) {
 	ticker := time.NewTicker(api.AgentContextGitSyncPollSeconds * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
+		w.sweepScratch(time.Now())
 		for ctx.Err() == nil {
 			if err := w.Step(ctx); err != nil {
 				if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrGitSyncLost) && ctx.Err() == nil && w.Log != nil {
@@ -96,6 +108,33 @@ func (w *GitWorker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+	}
+}
+
+// scratch is the directory of the syncs' downloads.
+func (w *GitWorker) scratch() string {
+	dir := w.TempDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "faas-agent-context-git")
+}
+
+// sweepScratch removes downloads whose process ended before it could. No
+// sync outlives its lease, so an older directory is nobody's.
+func (w *GitWorker) sweepScratch(now time.Time) {
+	entries, err := os.ReadDir(w.scratch())
+	if err != nil {
+		return // Nothing was downloaded yet.
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || now.Sub(info.ModTime()) < api.AgentContextGitSyncLeaseSeconds*time.Second {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(w.scratch(), e.Name())); err != nil && w.Log != nil {
+			w.Log.Warn("agent contexts: remove an old download", "err", err)
 		}
 	}
 }
@@ -239,6 +278,15 @@ func touched(work store.GitSyncWork, paths []string) bool {
 
 func (w *GitWorker) pullRequest(ctx context.Context, work store.GitSyncWork, base string) (store.GitSyncResult, error) {
 	src := work.Source
+	// The commit of the request may be an old one: deliveries are retried.
+	pr, err := w.Repos.PullRequest(ctx, work.AccountID, src.InstallationID, src.Repository, int64(work.PullRequest))
+	if err != nil {
+		return store.GitSyncResult{}, refused(err, "pull request %d cannot be read", work.PullRequest)
+	}
+	if !pr.Open || pr.BaseBranch != src.Branch {
+		return store.GitSyncResult{}, nil
+	}
+	work.Commit = pr.Commit
 	c, err := w.Repos.Changes(ctx, work.AccountID, src.InstallationID, src.Repository, base, work.Commit)
 	if err != nil {
 		// A pull request with too many commits or files has no complete
@@ -291,7 +339,10 @@ func (w *GitWorker) read(ctx context.Context, work store.GitSyncWork, commit str
 		return agentcontext.Tree{}, refused(err, "%s cannot be downloaded at %s", src.Repository, commit)
 	}
 	defer func() { _ = body.Close() }()
-	dir, err := os.MkdirTemp(w.TempDir, "agent-context-git-*")
+	if err := os.MkdirAll(w.scratch(), 0o700); err != nil {
+		return agentcontext.Tree{}, fmt.Errorf("agent context sync: temp directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(w.scratch(), "sync-*")
 	if err != nil {
 		return agentcontext.Tree{}, fmt.Errorf("agent context sync: temp directory: %w", err)
 	}

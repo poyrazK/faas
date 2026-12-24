@@ -65,7 +65,7 @@ type Import struct {
 // .claude alone can hold worktrees, settings and transcripts.
 var importHidden = map[string][]string{
 	".agents": {"skills"},
-	".claude": {"rules", "skills"},
+	".claude": {"rules", "skills", "CLAUDE.md"},
 	".codex":  {"skills"},
 	".cursor": {"rules", "skills"},
 	".github": {"instructions", "skills", "copilot-instructions.md"},
@@ -79,6 +79,7 @@ var importIgnored = []string{"node_modules", "vendor", "dist", "build", "target"
 var importAlways = map[string]string{
 	"AGENTS.md":                       "agents.md",
 	"CLAUDE.md":                       "claude.md",
+	".claude/CLAUDE.md":               "claude-project.md",
 	"GEMINI.md":                       "gemini.md",
 	".cursorrules":                    "cursorrules.md",
 	".windsurfrules":                  "windsurfrules.md",
@@ -458,6 +459,11 @@ func (im *importer) takeSkill(src, rest string) error {
 	if !take {
 		return nil
 	}
+	if visiblePath(rest) != rest {
+		// The skill names its files, so this one cannot get another name.
+		im.skip(src, "packages hold no hidden files")
+		return nil
+	}
 	data, ok := im.read(src)
 	if !ok {
 		return nil
@@ -549,7 +555,7 @@ func (im *importer) read(src string) ([]byte, bool) {
 }
 
 func (im *importer) add(src, dst string, data []byte, always bool) error {
-	p, err := cleanPath(dst)
+	p, err := cleanPath(visiblePath(dst))
 	if err != nil {
 		return err
 	}
@@ -576,6 +582,18 @@ func (im *importer) add(src, dst string, data []byte, always bool) error {
 	im.files = append(im.files, f)
 	im.out.Files = append(im.out.Files, ImportedFile{Source: src, Path: p, Always: always, Tokens: f.Tokens})
 	return nil
+}
+
+// visiblePath drops the leading dots of p's segments: a push leaves hidden
+// files out, so .github/style.md is kept as github/style.md.
+func visiblePath(p string) string {
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		if bare := strings.TrimLeft(seg, "."); bare != "" {
+			segs[i] = bare
+		}
+	}
+	return strings.Join(segs, "/")
 }
 
 // importKind scopes duplicate detection: two skills may ship the same

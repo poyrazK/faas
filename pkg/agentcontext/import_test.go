@@ -80,6 +80,14 @@ func TestImportRepository(t *testing.T) {
 			"AGENTS.md": "x", ".claude/worktrees/a/AGENTS.md": "no", ".git/AGENTS.md": "no", "node_modules/p/AGENTS.md": "no",
 			"CLAUDE.local.md": "mine", "ctx/context.yaml": "name: ctx", "ctx/AGENTS.md": "no", "old/AGENTS.md": "no",
 		}, opts: ImportOptions{Skip: []string{"old"}}, want: "instructions/agents.md"},
+		{name: "Claude Code's project file is pinned with its imports", files: map[string]string{
+			".claude/CLAUDE.md": "Rules. @../docs/a.json @style.md", ".claude/style.md": "Style.", "docs/a.json": "{}",
+		}, want: "instructions/claude-project.md instructions/imported/claude/style.md instructions/imported/docs/a.json"},
+		{name: "no file lands on a path that a push leaves out", files: map[string]string{
+			"CLAUDE.md": "R @.github/style.md", ".github/style.md": "S", "web/.claude/CLAUDE.md": "W", ".claude/rules/.x.md": "X",
+			".claude/skills/pdf/SKILL.md": "P", ".claude/skills/pdf/.env.example": "A=1",
+		}, want: "instructions/claude.md instructions/imported/github/style.md instructions/rules/x.md knowledge/directories/web/claude/claude.md skills/pdf/SKILL.md",
+			skips: []string{".claude/skills/pdf/.env.example: packages hold no hidden files"}},
 		{name: "docs are knowledge", files: map[string]string{
 			"docs/api.md": "API", "docs/logo.svg": "<svg/>", "docs/.draft/x.md": "no", "NOTES.txt": "n",
 		}, opts: ImportOptions{Docs: []string{"./docs", "NOTES.txt"}}, want: "knowledge/NOTES.txt knowledge/docs/api.md"},
