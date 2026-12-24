@@ -10,7 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
-// adr: 20261027090010 — the agent API belongs to the internal agents
+// adr: 20261027090010 — the agent API belongs to the agents
 // capability (ADR-20261023115741): every agent route, any method, answers
 // like an unregistered route to an account the capability is not released
 // to. A released account reaches the routes. ADR-20261027090013's sandbox
@@ -61,7 +61,9 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 			e.do(t, http.MethodPut, sandboxSecret, nil, nil),
 		}
 	}
-	// The internal tier default: nobody.
+	// Released to nobody, as production's stored flag says until the open beta
+	// (ADR-20261222150000).
+	hideAgents(t, e.s)
 	for _, res := range requests() {
 		assertUnregisteredRoute(t, res)
 	}
@@ -91,6 +93,18 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 	}
 	assertUnregisteredRoute(t, e.do(t, http.MethodPut, sandbox, nil, nil))
 
+	// adr: 20261223120000 §8 — agents as code is released on its own.
+	dev := func() *httptest.ResponseRecorder {
+		return e.do(t, http.MethodPost, "/v1/agents/triage/dev-runs", nil, nil)
+	}
+	assertUnregisteredRoute(t, dev())
+	assertUnregisteredRoute(t, e.do(t, http.MethodPost, "/v1/agents/triage/adoption", nil, nil))
+	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agent-tests/00000000-0000-4000-8000-0000000000aa", nil, nil))
+	e.s.SeedPlatformFlag(capabilityFlag(t, "agents-as-code"), platformflags.Definition{Enabled: true, Default: true})
+	if res := dev(); res.Code == http.StatusNotFound {
+		t.Fatalf("released agents as code = %d %s", res.Code, res.Body.String())
+	}
+
 	// The kill switch hides the routes before authentication, from
 	// everyone, released accounts included.
 	e.s.SeedPlatformFlag(capabilityFlag(t, "agents"), platformflags.Definition{Enabled: false})
@@ -100,15 +114,23 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 }
 
 // installAgentGate installs the capability gate with the given capabilities
-// released to every account; agents keeps its internal default, hidden.
+// released to every account; agents is hidden unless it is one of them.
 func installAgentGate(t *testing.T, srv *apidserver.Server, released ...string) {
 	t.Helper()
 	if err := srv.InstallCapabilityGate(); err != nil {
 		t.Fatal(err)
 	}
+	hideAgents(t, srv)
 	for _, capability := range released {
 		srv.SeedPlatformFlag(capabilityFlag(t, capability), platformflags.Definition{Enabled: true, Default: true})
 	}
+}
+
+// hideAgents turns the agents capability off for every account, as an
+// operator's stored flag does.
+func hideAgents(t *testing.T, srv *apidserver.Server) {
+	t.Helper()
+	srv.SeedPlatformFlag(capabilityFlag(t, "agents"), platformflags.Definition{Enabled: true, Default: false})
 }
 
 // releaseAgentsTo releases the agents capability to accounts, as an

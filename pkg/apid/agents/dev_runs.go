@@ -1,0 +1,313 @@
+package agents
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/agenttests"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
+)
+
+// Dev runs (ADR-20261223120000 §7) run an agent as a gregale.yaml on the
+// caller's machine declares it, with their local working files.
+
+// DevRunStore is the store side of dev runs; *agentstore.Store implements it.
+type DevRunStore interface {
+	AdmitDevRun(ctx context.Context, a agentstore.Admission, target agentstore.DeployTarget, declared agentstore.DeployedAgent) (agentstore.Run, error)
+	ReserveDevSource(ctx context.Context, accountID string, source agentstore.RunSource, quota int64) (bool, error)
+	CompleteDevSource(ctx context.Context, accountID, sha256 string) error
+	SweepDevSources(ctx context.Context, accountID string, cutoff time.Time, limit int, remove agentstore.DevSourceRemover) (int, error)
+}
+
+// CreateDevRun handles POST /v1/agents/{agent}/dev-runs.
+func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := h.Store.(DevRunStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("dev runs are unavailable on this control-plane host"))
+		return
+	}
+	var body api.CreateAgentDevRunRequest
+	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentDevRunRequestMaxBytes) {
+		return
+	}
+	declared, prob := h.devAgent(r.PathValue("agent"), body, acct.Plan)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	admission, prob := devAdmission(body)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	target, prob := h.devTarget(r.Context(), acct, body.App)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := h.devImage(r.Context(), acct, declared.Spec, body.BuildSourceSHA256); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	admission.AccountID, admission.Agent, admission.Limits = acct.ID, declared.Name, agentstore.PlanLimits(acct.Plan)
+	run, err := store.AdmitDevRun(r.Context(), admission, target, declared)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent.dev_run", err))
+		return
+	}
+	h.Audit(r.Context(), "agent_run.created", acct.ID, map[string]any{"run_id": run.ID, "agent_id": run.AgentID,
+		"version": run.AgentVersion, "trigger": run.Trigger})
+	httpkit.WriteJSON(w, http.StatusAccepted, runJSON(run))
+}
+
+// devAgent reads one agent of the request's manifest with the checks of a
+// deploy. Triggers are dropped: only a release starts runs. Deliveries are
+// dropped too unless the caller asks for them.
+func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
+	invalid := func(err error) (agentstore.DeployedAgent, *api.Problem) {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
+	m, err := gregalemanifest.ParseBytes([]byte(body.Manifest))
+	if err != nil {
+		return invalid(err)
+	}
+	if err := m.ValidateForPlan(plan); err != nil {
+		return invalid(err)
+	}
+	for i := range m.Agents {
+		if m.Agents[i].Name != name {
+			continue
+		}
+		// Test cases run by name (gregale agent test), never with a dev run.
+		m.Agents[i].Tests = nil
+		one := gregalemanifest.Manifest{Agents: m.Agents[i : i+1]}
+		if err := one.ResolveAgents(func(string, int) ([]byte, error) { return []byte(body.Prompt), nil }); err != nil {
+			return invalid(err)
+		}
+		if err := one.ResolveAgentBuilds(map[string]string{one.Agents[0].BuildDir(): body.BuildDigest}); err != nil {
+			return invalid(err)
+		}
+		declared, prob := h.deployedAgent(&one.Agents[0], plan)
+		if prob != nil {
+			prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
+			return agentstore.DeployedAgent{}, prob
+		}
+		declared.Spec.Triggers = nil
+		if body.Test != nil {
+			if body.Deliver {
+				return agentstore.DeployedAgent{}, api.ErrValidation("a test run makes no deliveries")
+			}
+			declared.Spec.CapabilityPolicy = agenttests.Policy(declared.Spec.CapabilityPolicy, body.Test.AllowTools)
+		}
+		if !body.Deliver {
+			declared.Spec.Deliveries = nil
+		}
+		return declared, nil
+	}
+	return agentstore.DeployedAgent{}, api.NewProblem(http.StatusNotFound, api.CodeAgentNotFound, "Agent not found",
+		fmt.Sprintf("gregale.yaml declares no agent named %q", name))
+}
+
+func devAdmission(body api.CreateAgentDevRunRequest) (agentstore.Admission, *api.Problem) {
+	a, prob := runRequest(api.CreateAgentRunRequest{Inputs: body.Inputs, Checkout: body.Checkout, GitHub: body.GitHub})
+	if prob != nil {
+		return a, prob
+	}
+	a.Trigger = api.AgentRunTriggerDev
+	if body.SourceSHA256 == "" {
+		return a, nil
+	}
+	if body.Checkout != nil {
+		return a, api.ErrValidation("a dev run takes working files or a checkout, not both")
+	}
+	if !validDigest(body.SourceSHA256) {
+		return a, api.ErrValidation("source_sha256 must be a lowercase SHA-256")
+	}
+	a.Source = &agentstore.RunSource{SHA256: body.SourceSHA256}
+	return a, nil
+}
+
+// devTarget is the app whose buckets the manifest names.
+func (h *Handler) devTarget(ctx context.Context, acct state.Account, slug string) (agentstore.DeployTarget, *api.Problem) {
+	target := agentstore.DeployTarget{AccountID: acct.ID, Scope: api.DefaultEnvScope}
+	if slug == "" {
+		return target, nil
+	}
+	if h.AppBySlug == nil {
+		return target, api.ErrCapacity("could not read the app")
+	}
+	app, err := h.AppBySlug(ctx, slug)
+	if errors.Is(err, state.ErrNotFound) || err == nil && app.AccountID != acct.ID {
+		return target, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found", "the account has no such app")
+	}
+	if err != nil {
+		return target, api.ErrCapacity("could not read the app")
+	}
+	target.AppID = app.ID
+	return target, nil
+}
+
+// UploadDevSource handles PUT /v1/agents/{agent}/dev-sources/{sha256}. The
+// archive is stored as the input drive a checkout uses, without reading its
+// contents: only the run's VM unpacks it.
+func (h *Handler) UploadDevSource(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := h.Store.(DevRunStore)
+	if !ok || h.Files == nil {
+		api.WriteProblem(w, api.ErrCapacity("storage for working files is unavailable on this control-plane host"))
+		return
+	}
+	source, prob := devSource(r, acct.Plan)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxSourceUploadTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(deadline)
+	_ = controller.SetWriteDeadline(deadline.Add(5 * time.Second))
+	ready, err := h.reserveDevSource(ctx, store, acct, source)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent.dev_source", err))
+		return
+	}
+	status := http.StatusOK
+	if !ready {
+		status = http.StatusCreated
+		if prob := h.storeDevSource(ctx, acct.ID, source, http.MaxBytesReader(w, r.Body, source.Bytes)); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+		if err := store.CompleteDevSource(ctx, acct.ID, source.SHA256); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent.dev_source", err))
+			return
+		}
+	}
+	httpkit.WriteJSON(w, status, api.AgentDevSource{SHA256: source.SHA256, Bytes: source.Bytes})
+}
+
+// reserveDevSource makes room when the account's archives are at their limit
+// by removing the ones no unfinished run needs.
+func (h *Handler) reserveDevSource(ctx context.Context, store DevRunStore, acct state.Account, source agentstore.RunSource) (bool, error) {
+	quota := api.AgentDevSourceBytesPerAccount[acct.Plan.PlanIndex()]
+	ready, err := store.ReserveDevSource(ctx, acct.ID, source, quota)
+	var limit *agentstore.LimitError
+	if !errors.As(err, &limit) {
+		return ready, err
+	}
+	if _, err := store.SweepDevSources(ctx, acct.ID, time.Now(), api.AgentDevSourceSweepBatch, devSourceRemover(h.Files)); err != nil {
+		return false, err
+	}
+	return store.ReserveDevSource(ctx, acct.ID, source, quota)
+}
+
+func devSource(r *http.Request, plan api.Plan) (agentstore.RunSource, *api.Problem) {
+	source := agentstore.RunSource{SHA256: r.PathValue("sha256"), Bytes: r.ContentLength}
+	limit := api.AgentCheckoutArchiveMaxBytes[plan.PlanIndex()]
+	switch {
+	case limit == 0:
+		return source, api.ErrAgentLimit(plan, "AgentCheckoutArchiveMaxBytes", 0, 1)
+	case !validDigest(source.SHA256):
+		return source, api.ErrValidation("name the archive by its lowercase SHA-256")
+	case source.Bytes <= 0:
+		return source, api.ErrValidation("the working files require a positive Content-Length")
+	case source.Bytes > limit:
+		return source, api.ErrRequestBodyTooLarge(limit, source.Bytes)
+	}
+	return source, nil
+}
+
+// storeDevSource checks the archive against its declared size and digest in
+// a temporary file before anything reaches the store.
+func (h *Handler) storeDevSource(ctx context.Context, accountID string, source agentstore.RunSource, body io.Reader) *api.Problem {
+	file, err := os.CreateTemp("", "gregale-agent-dev-*")
+	if err != nil {
+		return api.ErrCapacity("could not stage the working files")
+	}
+	defer func() { _ = file.Close(); _ = os.Remove(file.Name()) }()
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(file, hash), body)
+	var local *os.PathError
+	if errors.As(err, &local) {
+		return api.ErrCapacity("could not stage the working files")
+	}
+	var sum [sha256.Size]byte
+	copy(sum[:], hash.Sum(nil))
+	if err != nil || n != source.Bytes || hex.EncodeToString(sum[:]) != source.SHA256 {
+		return api.ErrValidation("the working files do not match their declared size and SHA-256")
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return api.ErrCapacity("could not read the staged working files")
+	}
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(agentrunproto.WriteInputImage(pw, file, n, sum)) }()
+	err = h.Files.Put(ctx, agentrunproto.InputImageKey(accountID, source.SHA256), pr)
+	_ = pr.Close()
+	if err != nil {
+		h.Log.Warn("agents: store working files", "account_id", accountID, "err", err)
+		return api.ErrCapacity("could not store the working files")
+	}
+	return nil
+}
+
+func validDigest(digest string) bool {
+	raw, err := hex.DecodeString(digest)
+	return err == nil && len(raw) == sha256.Size && bytes.Equal([]byte(hex.EncodeToString(raw)), []byte(digest))
+}
+
+func devSourceRemover(files storage.StorageBackend) agentstore.DevSourceRemover {
+	return func(ctx context.Context, accountID, digest string) error {
+		if err := files.Delete(ctx, agentrunproto.InputImageKey(accountID, digest)); err != nil && !storage.IsNotFound(err) {
+			return err
+		}
+		return nil
+	}
+}
+
+// RunDevSourceSweeper removes working files past their retention until ctx
+// ends. Replicas share the work: each skips rows another holds.
+func (h *Handler) RunDevSourceSweeper(ctx context.Context) {
+	ticker := time.NewTicker(api.AgentDevSourceSweepInterval)
+	defer ticker.Stop()
+	for {
+		h.sweepDevSources(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (h *Handler) sweepDevSources(ctx context.Context, now time.Time) {
+	store, ok := h.Store.(DevRunStore)
+	if !ok || h.Files == nil {
+		return
+	}
+	for ctx.Err() == nil {
+		n, err := store.SweepDevSources(ctx, "", now.Add(-api.AgentDevSourceRetention), api.AgentDevSourceSweepBatch, devSourceRemover(h.Files))
+		if err != nil {
+			h.Log.Warn("agents: remove old working files", slog.Any("err", err))
+			return
+		}
+		if n < api.AgentDevSourceSweepBatch {
+			return
+		}
+	}
+}

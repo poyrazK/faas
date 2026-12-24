@@ -42,6 +42,9 @@ func DesktopToolSchemaHelp(on bool) string {
 	return t.Description + fmt.Sprint(t.InputSchema)
 }
 
+// CheckContext is checkContext for tests.
+var CheckContext = checkContext
+
 // SignA2AChainForTest signs a mission chain extension for app, as an
 // outbound send does (slice 5d), for its test.
 func SignA2AChainForTest(s *CallbackSigner, app string, depth int, ancestors []string, exp time.Time) string {

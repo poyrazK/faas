@@ -13,26 +13,6 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-func TestRenderPrompt(t *testing.T) {
-	prompt := "be brief"
-	inputs := json.RawMessage(`{"title":"PR 7","n":3,"labels":["a"]}`)
-	for _, tc := range []struct {
-		template string
-		prompt   *string
-		want     string
-	}{
-		{"Triage {{inputs.title}}: {{prompt}}", &prompt, "Triage PR 7: be brief"},
-		{"{{ event.title }} has {{inputs.n}} files, {{inputs.labels}}", nil, "PR 7 has 3 files, [\"a\"]"},
-		{"Missing {{inputs.nope}}.", nil, "Missing ."},
-		{"No placeholder", &prompt, "No placeholder\n\nbe brief"},
-		{"{{other}} stays", nil, "{{other}} stays"},
-	} {
-		if got := renderPrompt(tc.template, tc.prompt, inputs); got != tc.want {
-			t.Errorf("%q: %q, want %q", tc.template, got, tc.want)
-		}
-	}
-}
-
 func TestPrepare(t *testing.T) {
 	codex, _ := agentpresets.Lookup("codex")
 	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "hobby", TimeoutSec: 120,
@@ -63,7 +43,7 @@ func TestPrepare(t *testing.T) {
 	}
 	image := claim
 	image.Harness = agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"agent", "--task={prompt}"}}
-	if machine, req, err := prepare(image); err != nil || req.Env != nil || req.Command[1] != "--task=Fix #9" || machine.RAMMB != defaultImageRAMMB {
+	if machine, req, err := prepare(image); err != nil || req.Env != nil || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
 		t.Fatalf("image harness: %+v %+v %v", machine, req, err)
 	}
 	for name, mutate := range map[string]func(*agentstore.Claim){

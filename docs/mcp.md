@@ -1143,8 +1143,10 @@ A typical loop:
    On a local connection with writes, `gregale_sync_sandbox_workspace` keeps a
    local directory (an absolute `path`) and a workspace directory (`to`) in
    step instead, sending only what changed each way since the last sync, as
-   `gregale sandbox session sync` does (ADR-20261218140941). A path changed
-   on both sides answers `applied: false` with the `conflicts`; call again
+   `gregale sandbox session sync` does (ADR-20261218140941). A text
+   file edited on both sides is merged when the edits are on different lines
+   (`merged` lists such files). Any other path changed on both sides answers
+   `applied: false` with the `conflicts`; call again
    with `on_conflict` `local`, `remote` or `keep-both`. A sync
    that would delete more than 50 files on one side, or over a quarter of the
    synced files, changes nothing and answers `sandbox_sync_bulk_delete`; check
