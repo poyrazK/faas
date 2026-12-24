@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"maps"
 	"slices"
 	"strings"
@@ -27,10 +28,39 @@ type memAnalyticsEvent struct {
 }
 
 func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
-	if kind == AnalyticsUnitSubject {
+	if subject, _ := analyticsSubjectUnit(kind); subject {
 		return AnalyticsUnitRef{SubjectHash: e.subjectHash}, e.subjectHash != nil
 	}
 	return AnalyticsUnitRef{CustomerID: e.customerID}, true
+}
+
+// unitEventsLocked returns events with each subject replaced by the user
+// it links to when unit resolves links (ADR-20261220100138 §2), and with
+// that user's profile added to the event's properties under
+// AnalyticsProfilePrefix keys (§4), so matches and breakdowns read it.
+func (m *MemStore) unitEventsLocked(events []memAnalyticsEvent, unit string) []memAnalyticsEvent {
+	fe := m.flagEventsLocked()
+	if _, resolve := analyticsSubjectUnit(unit); !resolve || len(fe.subjectLinks)+len(fe.subjectProfiles) == 0 {
+		return events
+	}
+	out := make([]memAnalyticsEvent, len(events))
+	for i, e := range events {
+		if e.subjectHash != nil {
+			e.subjectHash = m.resolvedSubjectLocked(e.environmentID, e.subjectHash)
+			if p := fe.subjectProfiles[e.environmentID][hex.EncodeToString(e.subjectHash)]; p != nil && len(p.properties) > 0 {
+				props := maps.Clone(e.properties)
+				if props == nil {
+					props = map[string]string{}
+				}
+				for k, v := range p.properties {
+					props[AnalyticsProfilePrefix+k] = v
+				}
+				e.properties = props
+			}
+		}
+		out[i] = e
+	}
+	return out
 }
 
 func (e memAnalyticsEvent) hasProperties(want map[string]string) bool {
@@ -109,7 +139,7 @@ func (m *MemStore) AnalyticsEventCatalog(_ context.Context, environmentID string
 func (m *MemStore) AnalyticsEventSeries(_ context.Context, q AnalyticsSeriesQuery) ([]AnalyticsSeriesRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return memAnalyticsSeries(q, m.analyticsTrendEventsLocked(q.LiveCohortID)), nil
+	return memAnalyticsSeries(q, m.unitEventsLocked(m.analyticsTrendEventsLocked(q.LiveCohortID), q.Unit)), nil
 }
 
 func (m *MemStore) analyticsTrendEventsLocked(cohortID string) []memAnalyticsEvent {
@@ -152,6 +182,8 @@ func memAnalyticsSeries(q AnalyticsSeriesQuery, events []memAnalyticsEvent) []An
 			breakdown = valueOrNone(e.properties, q.ByKey)
 		case "flag":
 			breakdown = valueOrNone(e.flags, q.ByKey)
+		case "profile":
+			breakdown = valueOrNone(e.properties, AnalyticsProfilePrefix+q.ByKey)
 		}
 		k := key{start, breakdown}
 		if rows[k] == nil {
@@ -192,7 +224,7 @@ func (m *MemStore) AnalyticsEntries(_ context.Context, match AnalyticsMatch, uni
 
 func (m *MemStore) analyticsEntriesLocked(match AnalyticsMatch, unit string, maxUnits int, members map[string]struct{}) []AnalyticsEntry {
 	first := map[string]AnalyticsEntry{}
-	for _, e := range m.flagEventsLocked().analytics {
+	for _, e := range m.unitEventsLocked(m.flagEventsLocked().analytics, unit) {
 		if members != nil {
 			_, member := members[e.customerID]
 			_, exists := m.platformTenants[e.customerID]
@@ -224,7 +256,7 @@ func (m *MemStore) AnalyticsNextSteps(_ context.Context, match AnalyticsMatch, u
 		byKey[st.Unit.Key()] = st
 	}
 	out := map[string]time.Time{}
-	for _, e := range m.flagEventsLocked().analytics {
+	for _, e := range m.unitEventsLocked(m.flagEventsLocked().analytics, unit) {
 		u, ok := e.unit(unit)
 		if !ok || !e.matches(match, true) {
 			continue
@@ -250,7 +282,7 @@ func (m *MemStore) AnalyticsUnitFlags(_ context.Context, environmentID, unit, fl
 	}
 	out := map[string]string{}
 	earliest := map[string]time.Time{}
-	for _, e := range m.flagEventsLocked().analytics {
+	for _, e := range m.unitEventsLocked(m.flagEventsLocked().analytics, unit) {
 		u, ok := e.unit(unit)
 		v, has := e.flags[flag]
 		if !ok || !has || e.environmentID != environmentID || !want[u.Key()] || e.at.Before(from) || !e.at.Before(until) {
@@ -273,13 +305,15 @@ func (m *MemStore) AnalyticsReturns(_ context.Context, match AnalyticsMatch, uni
 		period    int
 	}
 	seen := map[key]map[string]bool{}
+	events := m.unitEventsLocked(m.flagEventsLocked().analytics, unit)
+	subjectUnit, _ := analyticsSubjectUnit(unit)
 	for _, cu := range units {
-		for _, e := range m.flagEventsLocked().analytics {
+		for _, e := range events {
 			u, ok := e.unit(unit)
 			if !ok || u.Key() != cu.Unit.Key() || !e.matches(match, true) || !e.at.After(cu.FirstAt) {
 				continue
 			}
-			if unit == AnalyticsUnitSubject && !bytes.Equal(u.SubjectHash, cu.Unit.SubjectHash) {
+			if subjectUnit && !bytes.Equal(u.SubjectHash, cu.Unit.SubjectHash) {
 				continue
 			}
 			k := int(e.at.Sub(cu.Cohort) / period)

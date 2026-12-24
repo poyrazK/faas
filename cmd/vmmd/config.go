@@ -190,6 +190,11 @@ type Config struct {
 	// not look in that slice, so it goes on only once every rollback target
 	// reads it. FAAS_SANDBOX_CPU_SLICE=1 overrides TOML.
 	SandboxCPUSlice bool `toml:"sandbox_cpu_slice"`
+	// SandboxCoreScheduling keeps sandbox session VMs from sharing a CPU
+	// core with anything but sessions of the same account
+	// (ADR-20261205174347 amendment 6). Off by default (built dark);
+	// FAAS_SANDBOX_CORE_SCHEDULING=1 overrides TOML.
+	SandboxCoreScheduling bool `toml:"sandbox_core_scheduling"`
 	// DisableReleaseConnectionsOnDestroy stops asking an app guest to reset
 	// its TCP connections before teardown destroys it (ADR-20261109130000).
 	// It is on by default; FAAS_RELEASE_CONNECTIONS_ON_DESTROY=0 overrides TOML.
@@ -1438,6 +1443,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_CPU_SLICE must be a boolean (got %q)", v)
 		}
 		c.SandboxCPUSlice = enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_CORE_SCHEDULING"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_CORE_SCHEDULING must be a boolean (got %q)", v)
+		}
+		c.SandboxCoreScheduling = enabled
 	}
 	if v := os.Getenv("FAAS_RELEASE_CONNECTIONS_ON_DESTROY"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

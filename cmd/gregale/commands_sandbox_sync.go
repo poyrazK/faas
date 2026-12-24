@@ -35,7 +35,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--dry-run] [--watch] [--git=false]"
+const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--allow-deletes] [--dry-run] [--watch] [--git=false]"
 
 // sandboxSyncStateDir is where sync bases are kept; tests move it.
 var sandboxSyncStateDir = func() (string, error) {
@@ -87,6 +87,9 @@ type sandboxSyncReport struct {
 	LeftLocal  []string                  `json:"left_local,omitempty"`
 	LeftRemote []string                  `json:"left_remote,omitempty"`
 	Git        *sandboxSyncGit           `json:"git,omitempty"`
+	// HeldDeletes are the sides whose deletes are over the bulk-delete
+	// limit: nothing was deleted there.
+	HeldDeletes []wsync.BulkDelete `json:"held_deletes,omitempty"`
 	// Totals counts every entry of a list the JSON report cut to
 	// sandboxSyncMaxListed, keyed by the list's JSON name.
 	Totals map[string]int `json:"totals,omitempty"`
@@ -115,6 +118,13 @@ func capSandboxSyncLists(r *sandboxSyncReport) {
 		r.Conflicts = r.Conflicts[:sandboxSyncMaxListed]
 		total("conflicts", n)
 	}
+	for i := range r.HeldDeletes {
+		h := &r.HeldDeletes[i]
+		if n := len(h.Paths); n > sandboxSyncMaxListed {
+			h.Paths = h.Paths[:sandboxSyncMaxListed]
+			total("held_deletes_"+h.Side, n)
+		}
+	}
 	for name, list := range map[string]*[]string{"kept_both": &r.KeptBoth, "left_local": &r.LeftLocal, "left_remote": &r.LeftRemote} {
 		if n := len(*list); n > sandboxSyncMaxListed {
 			*list = (*list)[:sandboxSyncMaxListed]
@@ -139,9 +149,10 @@ func cmdSandboxSessionSync(args []string) int {
 	direction := fs.String("direction", wsync.DirectionBoth, "both (default), push or pull")
 	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default), local, remote or keep-both")
 	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
+	allowDeletes := fs.Bool("allow-deletes", false, "delete any number of files; without it a sync that would lose many stops")
 	watch := fs.Bool("watch", false, "keep syncing as either side changes, until interrupted")
 	gitFast := fs.Bool("git", true, "let the sandbox fetch a repository's history from origin instead of sending the whole tree")
-	flags, positional := splitArgsForFlags(args, "dry-run", "watch", "git")
+	flags, positional := splitArgsForFlags(args, "allow-deletes", "dry-run", "watch", "git")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -170,7 +181,7 @@ func cmdSandboxSessionSync(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(sandboxSyncContext(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	opts := sandboxSyncOptions{ID: positional[0], Local: localDir, Rel: rel, Direction: *direction, OnConflict: *onConflict, DryRun: *dryRun, Git: *gitFast}
+	opts := sandboxSyncOptions{ID: positional[0], Local: localDir, Rel: rel, Direction: *direction, OnConflict: *onConflict, DryRun: *dryRun, Git: *gitFast, AllowDeletes: *allowDeletes}
 	if *watch {
 		if *dryRun {
 			return printErr("Invalid sync options", errors.New("--watch and --dry-run cannot be combined"))
@@ -185,6 +196,10 @@ type sandboxSyncOptions struct {
 	ID, Local, Rel        string
 	Direction, OnConflict string
 	DryRun                bool
+	// AllowDeletes makes deletes over the bulk-delete limit. Without it they
+	// stop the sync, or, with HoldDeletes (--watch), wait while the rest
+	// syncs.
+	AllowDeletes, HoldDeletes bool
 	// Resume resumes a paused session instead of refusing it (--watch).
 	Resume bool
 	// Cache keeps local hashes between syncs (--watch).
@@ -274,7 +289,11 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	}
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
 	plan := wsync.PlanSync(base, local, remote, direction, onConflict)
-	report := sandboxSyncReport{SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
+	held := heldSandboxSyncDeletes(plan, base, o, gitReport)
+	if o.HoldDeletes {
+		plan = plan.HoldDeletes(held)
+	}
+	report := sandboxSyncReport{HeldDeletes: held, SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
 		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, scanned: local}
 	if rel == "." {
 		report.Remote = "/workspace"
@@ -299,6 +318,9 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	}
 	if dryRun {
 		return printSandboxSyncReport(report)
+	}
+	if len(held) > 0 && !o.HoldDeletes {
+		return printSandboxSyncHeldDeletes(report)
 	}
 	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {
 		pulled, chunks, err := pullSandboxSync(ctx, client, session, rel, root, plan, remote)
@@ -341,7 +363,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	// The sandbox's HEAD follows the local one only when the local files went
 	// with it: after a pull-only sync its tree still holds the old commit's
 	// files, which a moved HEAD would show as uncommitted changes.
-	if isRepo && gitHead != "" && direction != wsync.DirectionPull && len(plan.LeftLocal) == 0 {
+	if isRepo && gitHead != "" && direction != wsync.DirectionPull && len(plan.LeftLocal) == 0 && len(held) == 0 {
 		moved := moveSandboxGitHead(ctx, client, session, rel, repo, gitHead)
 		if gitReport != nil {
 			moved.Fetched = gitReport.Fetched
@@ -354,6 +376,22 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
 	}
 	return printSandboxSyncReport(report)
+}
+
+// heldSandboxSyncDeletes answers the plan's deletes over the bulk-delete
+// limit. A sandbox that just fetched origin holds nothing but origin's
+// files, so what the local commits delete there is not held.
+func heldSandboxSyncDeletes(plan wsync.SyncPlan, base wsync.Index, o sandboxSyncOptions, git *sandboxSyncGit) []wsync.BulkDelete {
+	if o.AllowDeletes {
+		return nil
+	}
+	var held []wsync.BulkDelete
+	for _, b := range plan.BulkDeletes(base) {
+		if b.Side != wsync.DirectionPush || git == nil || git.Fetched == "" {
+			held = append(held, b)
+		}
+	}
+	return held
 }
 
 // pullSandboxSync applies the plan's pulls to the local tree in one Apply:
@@ -607,6 +645,43 @@ func printSandboxSyncConflicts(report sandboxSyncReport) int {
 	return 1
 }
 
+// sandboxSyncHeldListed is how many held paths a message names.
+const sandboxSyncHeldListed = 5
+
+// sandboxSyncHeldText says what one side's held deletes would lose.
+func sandboxSyncHeldText(b wsync.BulkDelete) string {
+	where := "in the sandbox"
+	if b.Side == wsync.DirectionPull {
+		where = "on this computer"
+	}
+	paths := b.Paths
+	more := ""
+	if n := len(paths) - sandboxSyncHeldListed; n > 0 {
+		paths, more = paths[:sandboxSyncHeldListed], fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Sprintf("%d of %d synced files %s would be deleted: %s%s", b.Lost, b.Of, where, strings.Join(paths, ", "), more)
+}
+
+// printSandboxSyncHeldDeletes reports deletes over the limit, which stopped
+// the sync before it changed anything.
+func printSandboxSyncHeldDeletes(report sandboxSyncReport) int {
+	var texts []string
+	for _, b := range report.HeldDeletes {
+		texts = append(texts, sandboxSyncHeldText(b))
+	}
+	if jsonOutput {
+		_ = writeJSONProblemTo(osStderr, *api.NewProblem(409, api.CodeSandboxSyncBulkDelete, "Sync would delete many files",
+			strings.Join(texts, "; ")+"; nothing was changed. Check that the files were meant to go, then sync with --allow-deletes"))
+		return 1
+	}
+	_, _ = fmt.Fprintln(osStderr, "Sync stopped before deleting many files. Nothing was changed.")
+	for _, t := range texts {
+		_, _ = fmt.Fprintf(osStderr, "  %s\n", t)
+	}
+	_, _ = fmt.Fprintln(osStderr, "If those files were meant to go, run again with --allow-deletes.")
+	return 1
+}
+
 func sandboxSyncConflictKind(c api.SandboxSyncConflict) string {
 	switch {
 	case c.Local == wsync.Absent:
@@ -637,6 +712,11 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 		for _, op := range report.Planned {
 			_, _ = fmt.Fprintf(osStdout, "  %-4s %-6s %s\n", op.Side, op.Op, op.Path)
 		}
+		for _, b := range report.HeldDeletes {
+			_, _ = fmt.Fprintf(osStdout, "This sync needs --allow-deletes: %s.\n", sandboxSyncHeldText(b))
+		}
+	case len(report.Planned) == 0 && len(report.HeldDeletes) > 0:
+		// Watching, with nothing but held deletes left: the watch says so.
 	case len(report.Planned) == 0:
 		_, _ = fmt.Fprintf(osStdout, "Already in sync: %s (%d files).\n", pair, report.InSync)
 	default:

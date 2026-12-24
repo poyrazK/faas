@@ -25940,10 +25940,12 @@
       "harness_models",
       "harness_preset",
       "harness_run",
+      "keep_workspace",
       "model_integrations",
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
+      "record_content",
       "timeout_sec",
       "version"
     ],
@@ -26833,6 +26835,8 @@
     "table": "agent_run_timelines",
     "columns": [
       "account_id",
+      "content_bytes",
+      "content_dropped",
       "created_at",
       "dropped",
       "finished_at",
@@ -26849,6 +26853,45 @@
       "run_id",
       "seq",
       "type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_workspaces",
+    "columns": [
+      "account_id",
+      "created_at",
+      "expires_at",
+      "has_session",
+      "reason",
+      "run_id",
+      "sha256",
+      "size_bytes",
+      "status",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_continuations",
+    "columns": [
+      "account_id",
+      "created_at",
+      "from_run_id",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_event_contents",
+    "columns": [
+      "created_at",
+      "input",
+      "input_truncated",
+      "output",
+      "output_truncated",
+      "run_id",
+      "seq"
     ],
     "kind": "operational"
   },
@@ -28541,6 +28584,37 @@
   },
   {
     "table": "analytics_property_keys",
+    "columns": [
+      "created_at",
+      "environment_id",
+      "key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_subject_links",
+    "columns": [
+      "anonymous_hash",
+      "environment_id",
+      "linked_at",
+      "source",
+      "subject_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_subject_profiles",
+    "columns": [
+      "environment_id",
+      "first_seen",
+      "last_seen",
+      "properties",
+      "subject_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_profile_keys",
     "columns": [
       "created_at",
       "environment_id",

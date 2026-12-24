@@ -692,6 +692,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-runs/{id}/approvals":                       true,
 	"POST /v1/agent-runs/{id}/approvals/{approval_id}":        true,
 	"GET /v1/agent-runs/{id}/events":                          true,
+	"GET /v1/agent-runs/{id}/events/{seq}/content":            true,
 	"GET /v1/agent-runs/{id}/outputs":                         true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":         true,
 	"GET /v1/agent-tools/pipelines/{id}/events":               true, // internal app/workload Agent progress
@@ -3298,8 +3299,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"AgentRun":                      "HostedAgentRun",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
+		"AgentRunWorkspace":             "HostedAgentRunWorkspace",
 		"AgentRunEvent":                 "HostedAgentRunEvent",
 		"AgentRunEventList":             "HostedAgentRunEventList",
+		"AgentRunEventContent":          "HostedAgentRunEventContent",
 		"AgentRunOutcome":               "HostedAgentOutcome",
 		"AgentRunOutputs":               "HostedAgentOutputs",
 		"AgentRunApproval":              "HostedAgentApproval",

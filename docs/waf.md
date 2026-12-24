@@ -54,7 +54,8 @@ gregale edge rule update <rule-id> --kind waf --waf-mode block
 Once a rule has run unchanged for a week, is at least 14 days old and its
 review shows nothing that looks like a false positive,
 `gregale edge rule suggest --app my-api` lists it under "WAF rules ready to
-block".
+block". If the rule also covers your other apps or previews, their detections
+count too.
 
 | Mode | Headers and URL | Request body |
 |---|---|---|

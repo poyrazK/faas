@@ -496,9 +496,14 @@ after a failed call ran; `schema_answer_retried` that an answer off the schema
 is asked for once more; `one_active_run_and_cancel` the refused second run
 (`sandbox_desktop_run_active`) and a cancel that sticks; `step_limit`
 (`sandbox_desktop_run_step_limit`), `unknown_integration_refused` and `list` the
-rest. `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
-skips where desktops or runs are not offered. It does not cover asking a person
-for help, OpenAI's computer tool or the account's active-run cap.
+rest. `help_and_hand_back` has a run ask for a person, takes the interactive
+live view over VNC, types there, and checks that the run waits until the view
+is left and then goes on; each time it sends the account holder's help
+notification. `openai_run` does a scripted run through an OpenAI integration
+and the Responses API's computer tool; the stand-in checks the history it gets. `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
+skips where desktops or runs are not offered. It does not cover OpenAI's own answer to these requests
+or the account's active-run cap, which
+`TestSandboxDesktopRunsActiveCapPerPlan` (`pkg/state/agents`) does.
 
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
