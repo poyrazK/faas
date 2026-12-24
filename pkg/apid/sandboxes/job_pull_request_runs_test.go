@@ -4,6 +4,7 @@ package sandboxes_test
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,7 @@ func newPullRequestTest(t *testing.T) *pullRequestTest {
 	f.h.OpenCheckout = func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (sandboxes.CheckoutArchive, *api.Problem) {
 		return sandboxes.CheckoutArchive{}, nil
 	}
+	f.h.PublishCheckout = func(context.Context, string, string, string, io.Reader) error { return nil }
 	f.h.JobPullRequest = func(_ context.Context, owner string, installation int64, repository string, number int64) (ci.PullRequestState, error) {
 		if owner != account || installation != 7 || repository != "acme/api" || number != 5 {
 			t.Errorf("read pull request %s %d %s %d", owner, installation, repository, number)
