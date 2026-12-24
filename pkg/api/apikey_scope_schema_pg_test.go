@@ -86,7 +86,7 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	}
 	// v9 (ADR-20261223213000) adds sandboxes:identity.
 	constraintFailure(insert(ScopeSandboxesIdentity))
-	upV9, downV9 := read("20261223210000200_api_key_sandboxes_identity_scope.sql")
+	upV9, downV9 := read("20261224090312200_api_key_sandboxes_identity_scope.sql")
 	for range 2 {
 		if _, err := pool.Exec(ctx, upV9); err != nil {
 			t.Fatal(err)

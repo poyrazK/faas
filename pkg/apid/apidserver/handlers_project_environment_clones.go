@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *server) createFullProjectEnvironmentClone(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -281,7 +282,7 @@ func (s *server) fullProjectEnvironmentCloneProblem(r *http.Request, acct state.
 	if operator, _ := s.adminAllows(acct); !operator {
 		return problem
 	}
-	store, ok := s.store.(state.ProjectEnvironmentCloneSchemaCoverageStore)
+	store, ok := optional.As[state.ProjectEnvironmentCloneSchemaCoverageStore](s.store)
 	if !ok {
 		return problem
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // gatewayControlFromRegistryEnv makes apid reach gatewayd-internal's private
@@ -95,9 +96,9 @@ func (s *server) cacheInspectionTargets(ctx context.Context) (cacheInspectionRos
 		}
 		return cacheInspectionRoster{targets: []responsecheck.CacheInspectionTarget{{GatewayID: "local", URL: s.gatewaydControlURL}}}, nil
 	}
-	store, ok := s.store.(interface {
+	store, ok := optional.As[interface {
 		ReadCacheInspectionRoster(context.Context) (state.CacheInspectionRoster, error)
-	})
+	}](s.store)
 	if !ok {
 		return cacheInspectionRoster{}, errors.New("cache inspection roster observation unavailable")
 	}
