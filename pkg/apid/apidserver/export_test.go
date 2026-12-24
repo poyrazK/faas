@@ -642,7 +642,13 @@ var LifecycleObserverLinkProblem = lifecycleObserverLinkProblem
 var LoadHostHMACKey = loadHostHMACKey
 var LoadManagedPostgres = loadManagedPostgres
 var LoadSessionManager = loadSessionManager
-var LoadSourceRefManifest = loadSourceRefManifest
+
+// LoadSourceRefManifest loads a manifest for an account that may use
+// everything about agents, or nothing.
+func LoadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agents bool) (*gregalemanifest.Manifest, *api.Problem) {
+	return loadSourceRefManifest(sourcePath, app, plan, manifestAgents{steps: agents, declared: agents})
+}
+
 var LookupPlanCache = lookupPlanCache
 var MakeFeatureFlagOutcomesResponse = makeFeatureFlagOutcomesResponse
 var ManagedExecutionWorkflowStepLabel = managedExecutionWorkflowStepLabel

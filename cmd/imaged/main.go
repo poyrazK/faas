@@ -57,6 +57,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretscan"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -627,6 +628,9 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		// An absent tree (every node without native runtime capture) leaves
 		// collection exactly as before.
 		WithNativeRuntimeSnapshotRoot(envOr("FAAS_NATIVE_RUNTIME_SNAPSHOT_ROOT", "/srv/fc/native-snap"))
+	if pool != nil {
+		h.WithAgentTests(agentstore.New(pool))
+	}
 	// ADR-20261112170911: reuse an app layer whose inputs are unchanged,
 	// off by default.
 	layerReuse, err := imaged.ParseLayerReuse(getenv(imaged.LayerReuseEnv))

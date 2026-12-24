@@ -26,6 +26,10 @@ func TestHandlers_AgentActivityLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Approvals are opt-in: this account asks for every category.
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, api.AgentApprovalCategories); err != nil {
+		t.Fatal(err)
+	}
 	stranger, err := store.CreateAccount(ctx, "activity-stranger@example.com", api.PlanPro)
 	if err != nil {
 		t.Fatal(err)

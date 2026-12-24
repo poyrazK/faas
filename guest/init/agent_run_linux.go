@@ -94,7 +94,12 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureWorkspace}, nil
 			}
 		}
-		env := agentRunEnv(home, req.Env)
+		imageEnv, err := agentImageEnv(os.DirFS("/"))
+		if err != nil {
+			log.Error("agent run: image environment", "err", err)
+			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
+		}
+		env := agentRunEnv(home, imageEnv, req.Env)
 		argv := append([]string(nil), req.Command...)
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
 		proc := jobProcess{Argv: argv, Env: env, Dir: agentWorkDir,
