@@ -138,6 +138,8 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-dev",
+        "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
         "sandbox-sdk",
@@ -146,6 +148,34 @@
       ],
       "consumers": [
         "schedd"
+      ]
+    },
+    {
+      "id": "agents-as-code",
+      "name": "Agents as code",
+      "category": "runtime",
+      "description": "Declare hosted agents in gregale.yaml, release them with the app, and try and test them from the repository.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223120000-agents-as-code",
+      "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgents",
+      "parent": "agents",
+      "settings": [
+        "manifest.agents"
+      ],
+      "routes": [
+        "/v1/agent-tests",
+        "/v1/agents/{}/adoption",
+        "/v1/agents/{}/dev-runs",
+        "/v1/agents/{}/dev-sources"
+      ],
+      "cli": [
+        "agents adopt",
+        "agents dev",
+        "agents pull",
+        "agents test",
+        "agents tests",
+        "agents validate"
       ]
     },
     {

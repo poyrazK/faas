@@ -278,6 +278,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 	if req.MinInstances != nil && req.ScalingPolicy != nil {
 		req.ScalingPolicy.MinInstances = *req.MinInstances
 	}
+	if app.Type == state.AppTypeAgents && req.ExecutionMode != nil && *req.ExecutionMode != api.ExecutionModeJob {
+		return api.ErrValidation("this app only releases agents and has no process, so its execution mode cannot change")
+	}
 	if req.RetryPolicy != nil {
 		if _, problem := marshalAppRetryPolicy(req.RetryPolicy); problem != nil {
 			return problem
@@ -3266,6 +3269,9 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 
 func (s *server) verifyRollbackTargetArtifact(ctx context.Context, target state.Deployment) *api.Problem {
 	if strings.TrimSpace(target.RootfsKey) == "" {
+		if app, err := s.store.AppByID(ctx, target.AppID); err == nil && app.Type == state.AppTypeAgents {
+			return nil // no artifact to restore (ADR-20261223120000 §9)
+		}
 		return api.ErrRollbackTargetUnavailable(fmt.Sprintf("deployment %q has no immutable rootfs artifact key", target.ID))
 	}
 	return s.verifyRollbackArtifact(ctx, target.ID, target.RootfsKey)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -100,7 +101,7 @@ func observeSafeReleaseLease(ctx context.Context, store state.SafeReleaseWorkerL
 }
 
 func (s *server) runSafeReleaseEmergencyAbort(ctx context.Context) {
-	store, ok := s.store.(state.SafeReleaseEmergencyRecoveryStore)
+	store, ok := optional.As[state.SafeReleaseEmergencyRecoveryStore](s.store)
 	if !ok {
 		s.log.Error("safe release emergency abort store is unavailable")
 		return
