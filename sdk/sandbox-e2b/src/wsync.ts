@@ -6,6 +6,7 @@
 // package writes, checks it.
 
 import { createHash, randomUUID } from 'node:crypto';
+import type { BigIntStats } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -399,7 +400,16 @@ export async function rootIgnore(root: string): Promise<string[]> {
 
 // ---- Manifests -----------------------------------------------------------
 
-export type ScanLimits = { maxEntries?: number; maxBytes?: number };
+/** Hashes of files whose stat has not changed, so a rescan reads only what did. */
+export interface HashCache {
+  get(rel: string, st: BigIntStats): string | undefined;
+  put(rel: string, st: BigIntStats, hash: string): void;
+}
+
+export type ScanLimits = { maxEntries?: number; maxBytes?: number; cache?: HashCache };
+
+/** Files hashed at once. */
+const HASH_WORKERS = 8;
 
 async function hashFile(file: string): Promise<string> {
   const h = createHash('sha256');
@@ -420,6 +430,7 @@ async function hashFile(file: string): Promise<string> {
 export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number }> {
   const entries: Entry[] = [];
   let bytes = 0;
+  const pending: { e: Entry; full: string; st: BigIntStats }[] = [];
   const walk = async (rel: string): Promise<void> => {
     const dir = rel === '' ? root : path.join(root, ...rel.split('/'));
     let names: import('node:fs').Dirent[];
@@ -448,26 +459,46 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
         await walk(r);
         continue;
       }
-      if (limits.maxEntries && entries.length >= limits.maxEntries) throw new Error(`the tree is over the sync limits: more than ${limits.maxEntries} files`);
+      if (limits.maxEntries && entries.length + pending.length >= limits.maxEntries) throw new Error(`the tree is over the sync limits: more than ${limits.maxEntries} files`);
       if (d.isSymbolicLink()) {
         entries.push({ path: r, type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
       } else if (d.isFile()) {
         let st;
         try {
-          st = await fsp.lstat(full);
+          st = await fsp.lstat(full, { bigint: true });
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed while walking
           throw err;
         }
-        bytes += st.size;
+        const size = Number(st.size);
+        bytes += size;
         if (limits.maxBytes && bytes > limits.maxBytes) throw new Error(`the tree is over the sync limits: more than ${limits.maxBytes} bytes`);
-        const e: Entry = { path: r, type: 'file', mode: st.mode & 0o777, hash: await hashFile(full) };
-        if (st.size > 0) e.size = st.size;
-        entries.push(e);
+        const e: Entry = { path: r, type: 'file', mode: Number(st.mode) & 0o777, hash: '' };
+        if (size > 0) e.size = size;
+        pending.push({ e, full, st });
       }
     }
   };
   await walk('');
+  let next = 0;
+  const worker = async () => {
+    for (let f = pending[next++]; f; f = pending[next++]) {
+      const known = limits.cache?.get(f.e.path, f.st);
+      if (known) {
+        f.e.hash = known;
+        continue;
+      }
+      try {
+        f.e.hash = await hashFile(f.full);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the walk
+        throw err;
+      }
+      limits.cache?.put(f.e.path, f.st, f.e.hash);
+    }
+  };
+  await Promise.all(Array.from({ length: HASH_WORKERS }, worker));
+  for (const f of pending) if (f.e.hash) entries.push(f.e);
   entries.sort((a, b) => compareBytes(a.path, b.path));
   return { entries, bytes };
 }
@@ -719,6 +750,8 @@ export type StreamOp = {
   base?: string;
   force: boolean;
   data?: Buffer;
+  /** A local file holding the contents, in place of data. */
+  source?: string;
   /** A file sent as its chunk list; data is empty until its chunks are here. */
   chunks?: { hash: string; size: number }[];
 };
@@ -870,16 +903,17 @@ export function readChunkTar(gz: Uint8Array, maxChunks: number): [string, Buffer
 
 // ---- The local side of a pull --------------------------------------------
 
-async function currentVersion(full: string): Promise<string | 'dir'> {
+/** What a path holds now: nothing, a directory (or special file), or a file or link. */
+async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | undefined> {
   let st;
   try {
     st = await fsp.lstat(full);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return ABSENT;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
     throw err;
   }
-  if (st.isSymbolicLink()) return version({ path: '', type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
-  if (st.isFile()) return version({ path: '', type: 'file', mode: st.mode & 0o777, hash: await hashFile(full) });
+  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await fsp.readlink(full)) };
+  if (st.isFile()) return { path: rel, type: 'file', mode: st.mode & 0o777, ...(st.size > 0 ? { size: st.size } : {}), hash: await hashFile(full) };
   return 'dir';
 }
 
@@ -983,6 +1017,9 @@ async function caseInsensitive(dir: string): Promise<boolean> {
   }
 }
 
+/** A local file or link a pull replaces or deletes, and the version it leaves there. */
+export type Replaced = Entry & { now: string };
+
 export type ApplyResult = { applied: boolean; written: number; deleted: number; bytes: number; conflicts: Conflict[] };
 
 /**
@@ -992,12 +1029,23 @@ export type ApplyResult = { applied: boolean; written: number; deleted: number; 
  * delete's base), then the deletes, then one rename per file. Doing both at
  * once lets a file replace a directory the deletes empty, and a directory
  * replace a file they remove. want are the versions the plan expects from
- * the sandbox; anything else means it changed.
+ * the sandbox; anything else means it changed. preserve sees every file about
+ * to be replaced or deleted once nothing else can stop the pull. An undo puts
+ * back this machine's own files: force skips the destination checks, and
+ * ownLinks allows links that leave the directory.
  */
 export async function applyPull(
   root: string,
   ops: StreamOp[],
-  args: { want: Map<string, string>; expect: Map<string, string>; rename: Map<string, string>; deletes?: Op[] },
+  args: {
+    want: Map<string, string>;
+    expect: Map<string, string>;
+    rename: Map<string, string>;
+    deletes?: Op[];
+    preserve?: (files: Replaced[]) => Promise<void>;
+    force?: boolean;
+    ownLinks?: boolean;
+  },
 ): Promise<ApplyResult> {
   const want = new Map(args.want);
   const deletes = args.deletes ?? [];
@@ -1015,16 +1063,17 @@ export async function applyPull(
       const dest = args.rename.get(op.path) ?? op.path;
       const tmp = path.join(staging, String(i));
       if (op.type === 'symlink') {
-        if (!linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
+        if (!args.ownLinks && !linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
         await fsp.symlink(op.target!, tmp);
       } else {
-        if (!op.data) throw new Error(`${op.path}: its chunks did not arrive`);
-        if (createHash('sha256').update(op.data!).digest('hex') !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
+        if (!op.data && !op.source) throw new Error(`${op.path}: its chunks did not arrive`);
+        if ((op.source ? await hashFile(op.source) : createHash('sha256').update(op.data!).digest('hex')) !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
         // Only the executable bit is synced; the rest of the sandbox's mode stays there.
         const mode = ((op.mode ?? 0) & 0o111) !== 0 ? 0o755 : 0o644;
-        await fsp.writeFile(tmp, op.data!, { mode });
+        if (op.source) await fsp.copyFile(op.source, tmp);
+        else await fsp.writeFile(tmp, op.data!, { mode });
         await fsp.chmod(tmp, mode);
-        res.bytes += op.data!.length;
+        res.bytes += op.data?.length ?? op.size;
       }
       staged.push({ dest, tmp, op });
     }
@@ -1051,19 +1100,25 @@ export async function applyPull(
     }
     const links = new Set(staged.filter((s) => s.op.type === 'symlink').map((s) => s.dest));
     for (const s of staged) {
-      if (s.op.type === 'symlink' && (await linkClimbsThroughLink(root, s.dest, s.op.target!, links, deleted))) {
+      if (!args.ownLinks && s.op.type === 'symlink' && (await linkClimbsThroughLink(root, s.dest, s.op.target!, links, deleted))) {
         throw new Error(`${s.dest}: the link climbs out of another link, which a sync does not take`);
       }
     }
+    const replaced: Replaced[] = [];
     for (const op of deletes) {
       await refuseLinkedParents(root, op.path, deleted);
-      const cur = await currentVersion(path.join(root, ...op.path.split('/')));
+      const held = await currentEntry(path.join(root, ...op.path.split('/')), op.path);
+      const cur = held === 'dir' ? held : version(held);
+      if (held && held !== 'dir') replaced.push({ ...held, now: ABSENT });
       if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
     }
     const emptied: string[] = [];
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
-      let cur = await currentVersion(path.join(root, ...s.dest.split('/')));
+      const held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      let cur = held === 'dir' ? held : version(held);
+      const now = streamOpVersion(s.op);
+      if (held && held !== 'dir' && cur !== now) replaced.push({ ...held, now });
       if (cur === 'dir') {
         // A directory replaced by a file: it counts as absent when the pull
         // deletes everything in it, which leaves it empty and pruned.
@@ -1074,9 +1129,10 @@ export async function applyPull(
         cur = ABSENT;
       }
       const exp = args.expect.get(s.dest) ?? ABSENT;
-      if (cur !== exp) res.conflicts.push({ path: s.dest, local: cur, remote: streamOpVersion(s.op), base: exp });
+      if (!args.force && cur !== exp) res.conflicts.push({ path: s.dest, local: cur, remote: now, base: exp });
     }
     if (res.conflicts.length > 0) return res;
+    await args.preserve?.(replaced);
     for (const op of deletes) {
       const full = path.join(root, ...op.path.split('/'));
       await fsp.rm(full, { force: true });

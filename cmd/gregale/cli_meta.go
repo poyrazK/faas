@@ -4885,7 +4885,7 @@ var cliCommands = []cliCommand{
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 			}},
 			{Name: "ranking", Short: "Rank customers by issues, cost, margin, revenue or requests", Notes: []string{"Margin ranks the lowest first; customers with no statement come last."}, Flags: []cliFlag{
-				{Name: "sort", Short: "what to rank by", Value: "ORDER", ClosedSet: []string{"impact", "cost", "margin", "revenue", "requests", "health"}},
+				{Name: "sort", Short: "what to rank by", Value: "ORDER", ClosedSet: []string{"impact", "cost", "margin", "revenue", "requests", "health", "upgrade"}},
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 				{Name: "limit", Short: "customers to show (1..200)", Value: "N"},
 			}},
@@ -6175,6 +6175,35 @@ var cliCommands = []cliCommand{
 					{Name: "from-stdin", Short: "read the credential value from stdin", Bool: true, Req: true},
 				}},
 				{Name: "revoke", Short: "Revoke a sandbox job credential, including for queued jobs", Positionals: []string{"<project/environment/key>"}},
+			}},
+			{Name: "definition", Short: "Save job definitions and run them by name", Subcommands: []cliSub{
+				{Name: subList, Short: "List saved definitions and their active revisions"},
+				{Name: subGet, Short: "Show a saved definition", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "revision", Short: "saved revision (default the active one)", Value: "N"},
+				}},
+				{Name: "set", Short: "Save a job file as a definition's next revision", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "file", Short: "version 1 JSON job definition without a source", Value: "PATH", Req: true},
+				}, Examples: []string{"gregale sandbox job definition set ci --file sandbox-job.json"}},
+				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO"},
+					{Name: "ref", Short: "branch, tag or commit", Value: "REF"},
+					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
+					{Name: "snapshot", Short: "use an existing workspace snapshot", Value: "ID"},
+					{Name: "revision", Short: "saved revision (default the active one)", Value: "N"},
+					{Name: "check", Short: "validate the job without starting it", Bool: true},
+					{Name: "detach", Short: "return the job ID immediately", Bool: true},
+					{Name: "key", Short: "reuse this key when retrying the same submission", Value: "KEY"},
+				}, Examples: []string{"gregale sandbox job definition run ci --repo acme/api --ref main"}},
+				{Name: "delete", Short: "Delete a definition and all its revisions", Positionals: []string{"<name>"}},
+			}},
+			{Name: "trigger", Short: "Run a saved definition on pull requests", Subcommands: []cliSub{
+				{Name: subGet, Short: "Show a definition's pull request trigger", Positionals: []string{"<definition>"}},
+				{Name: "set", Short: "Run a definition on a repository's pull requests", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO", Req: true},
+					{Name: "base", Short: "run only for pull requests into this branch (default every branch)", Value: "BRANCH", Repeatable: true},
+					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main"}},
+				{Name: "delete", Short: "Stop running a definition on pull requests", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download into a new local directory", Value: "PATH"},
