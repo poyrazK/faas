@@ -26,6 +26,9 @@ func TestDevSandboxConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := "dev:\n  sandbox:\n    " + strings.ReplaceAll(tc.src, "\n", "\n    ") + "\n"
 			m, err := ParseBytes([]byte(src))
+			if err == nil {
+				err = m.Dev.Validate()
+			}
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Fatalf("error %v, want %q", err, tc.err)

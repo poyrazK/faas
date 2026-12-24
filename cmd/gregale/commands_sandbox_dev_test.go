@@ -256,6 +256,16 @@ func TestSandboxDevManifest(t *testing.T) {
 	})
 }
 
+func TestSandboxDevRefusesBadManifest(t *testing.T) {
+	d, _, _, run, _, _, stderr := devFixture(t, map[string]string{"gregale.yaml": "dev:\n  sandbox:\n    ports: [70000]\n"})
+	if code := devExit(t, run("--sync-only"), stderr); code == 0 || !strings.Contains(stderr.String(), "70000 is not a port") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if d.create.Preset != "" {
+		t.Error("a session was started")
+	}
+}
+
 func TestSandboxDevRefusesOptions(t *testing.T) {
 	_, _, _, run, _, _, stderr := devFixture(t, nil)
 	for _, args := range [][]string{

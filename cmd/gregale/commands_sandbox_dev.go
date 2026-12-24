@@ -166,6 +166,9 @@ func (o *sandboxDevOptions) manifestDefaults(local string, fs *flag.FlagSet, net
 		return nil
 	}
 	c, set := manifest.Dev.Sandbox, map[string]bool{}
+	if err := c.Validate(); err != nil {
+		return fmt.Errorf("gregale.yaml: %w", err)
+	}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if len(o.command) == 0 && strings.TrimSpace(c.Command) != "" {
 		o.command = []string{"sh", "-c", c.Command}
