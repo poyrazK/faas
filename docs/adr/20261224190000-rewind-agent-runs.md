@@ -52,7 +52,7 @@ has exited.
    header that outboundd removes, and records as `step` in the `model_call`
    event. The run lists the steps that can be rewound to. The number comes from the guest, so
    it only labels: `from_step` is looked up among the run's own checkpoints.
-7. **Every step is kept, up to a size cap** (owner 2026-12-24). At the cap a run
+7. **Every step is kept, up to a size cap** (proposed; the owner has not confirmed it). At the cap a run
    goes on without further checkpoints, and says so. The workspace saved at the
    end is separate, so continuing from the end still works. Checkpoints expire
    with the workspace, after 7 days.
