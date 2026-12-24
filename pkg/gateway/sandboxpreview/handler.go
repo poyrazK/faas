@@ -10,8 +10,9 @@
 // do not read Postgres. A private port answers only requests carrying its
 // preview token (bearer, or the host-only cookie a browser gets by opening
 // the URL with ?gregale_preview_token=); a public port answers anyone.
-// Unknown hosts, ports that are not exposed and requests without a valid
-// token answer 404, like an absent route.
+// Unknown hosts, ports that are not exposed, requests without a valid token
+// and clients outside the port's IP allowlist (ADR-20261224140700) answer
+// 404, like an absent route.
 package sandboxpreview
 
 import (
@@ -22,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -56,6 +58,9 @@ type Route struct {
 	InstanceID string
 	// Ports maps each exposed port to its visibility.
 	Ports map[int]string
+	// AllowedIPs maps each port that has an allowlist to it
+	// (ADR-20261224140700); see api.SandboxClientAllowed.
+	AllowedIPs map[int][]netip.Prefix
 }
 
 // ErrNoRoute is a session that does not exist.
@@ -158,7 +163,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	visibility := route.Ports[port]
-	if !found || !route.Live || visibility == "" {
+	// The allowlist comes before the token, the rate limit and any resume: an
+	// address that is not on it learns nothing and wakes nothing.
+	if !found || !route.Live || visibility == "" || !api.SandboxClientAllowed(route.AllowedIPs, port, clientAddr(r)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -193,6 +200,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Set(sandboxtoken.PreviewModeHeader, mode)
 	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// clientAddr is the client address gatewayd-public pinned, or the zero Addr,
+// which no allowlist admits.
+func clientAddr(r *http.Request) netip.Addr {
+	ip, ok := gateway.TrustedClientIP(r)
+	if !ok {
+		return netip.Addr{}
+	}
+	addr, _ := netip.AddrFromSlice(ip)
+	return addr.Unmap()
 }
 
 // allowed applies the session's preview rate limit, answering 429 past it.

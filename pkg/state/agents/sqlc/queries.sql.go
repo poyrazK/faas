@@ -10975,13 +10975,16 @@ func (q *Queries) GetSandboxJobPullRequestTrigger(ctx context.Context, db DBTX, 
 const getSandboxPreviewRoute = `-- name: GetSandboxPreviewRoute :one
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports
+  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
+  coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  CROSS JOIN LATERAL (
    SELECT string_agg(p.port::text || ':' || CASE WHEN controls.private THEN 'private' ELSE p.visibility END,
      ',' ORDER BY p.port) AS ports,
      string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port)
-       FILTER (WHERE NOT controls.private) AS tcp_ports
+       FILTER (WHERE NOT controls.private) AS tcp_ports,
+     string_agg(p.port::text || '=' || array_to_string(p.allowed_ips, ' '), ',' ORDER BY p.port)
+       FILTER (WHERE cardinality(p.allowed_ips) > 0) AS port_allowed_ips
    FROM sandbox_ports p
    CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
       OR (sb.browser AND p.port=ANY($2::integer[]))) AS private) controls
@@ -10997,19 +11000,22 @@ type GetSandboxPreviewRouteParams struct {
 }
 
 type GetSandboxPreviewRouteRow struct {
-	AccountID  string
-	Plan       string
-	State      string
-	NodeID     string
-	InstanceID string
-	Ports      string
-	TcpPorts   string
+	AccountID      string
+	Plan           string
+	State          string
+	NodeID         string
+	InstanceID     string
+	Ports          string
+	TcpPorts       string
+	PortAllowedIps string
 }
 
 // What gatewayd-internal caches to route a preview host: the session's
 // placement, its plan, and its exposed ports as port:visibility pairs.
 // tcp_ports pairs each port that holds a public TCP port with it, so
 // gatewayd-public admits a connection only while the port still owns it.
+// port_allowed_ips lists each restricted port as port=range range…
+// (ADR-20261224140700).
 func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSandboxPreviewRouteParams) (GetSandboxPreviewRouteRow, error) {
 	row := db.QueryRow(ctx, getSandboxPreviewRoute, arg.DesktopPorts, arg.BrowserPorts, arg.SessionID)
 	var i GetSandboxPreviewRouteRow
@@ -11021,6 +11027,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 		&i.InstanceID,
 		&i.Ports,
 		&i.TcpPorts,
+		&i.PortAllowedIps,
 	)
 	return i, err
 }
@@ -17832,7 +17839,7 @@ func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg List
 
 const listSandboxPorts = `-- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
- p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
       OR (sb.browser AND p.port=ANY($2::integer[]))) AS private) controls
@@ -17851,6 +17858,7 @@ type ListSandboxPortsRow struct {
 	Visibility    string
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort int32
+	AllowedIps    []string
 }
 
 func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandboxPortsParams) ([]ListSandboxPortsRow, error) {
@@ -17872,6 +17880,7 @@ func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandbox
 			&i.Visibility,
 			&i.CreatedAt,
 			&i.TcpPublicPort,
+			&i.AllowedIps,
 		); err != nil {
 			return nil, err
 		}
@@ -29170,11 +29179,13 @@ func (q *Queries) UpsertDevAgent(ctx context.Context, db DBTX, arg UpsertDevAgen
 }
 
 const upsertSandboxPort = `-- name: UpsertSandboxPort :one
-INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
-VALUES ($1::text::uuid, $2::text::uuid, $3::integer, $4::text)
+INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility, allowed_ips)
+VALUES ($1::text::uuid, $2::text::uuid, $3::integer, $4::text,
+  coalesce($5::text[], '{}'))
 ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
-  tcp_public_port=CASE WHEN $5::boolean THEN sandbox_ports.tcp_public_port END
-RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port
+  tcp_public_port=CASE WHEN $6::boolean THEN sandbox_ports.tcp_public_port END,
+  allowed_ips=coalesce($5::text[], sandbox_ports.allowed_ips)
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port, allowed_ips
 `
 
 type UpsertSandboxPortParams struct {
@@ -29182,6 +29193,7 @@ type UpsertSandboxPortParams struct {
 	AccountID  string
 	Port       int32
 	Visibility string
+	AllowedIps []string
 	KeepTcp    bool
 }
 
@@ -29190,17 +29202,20 @@ type UpsertSandboxPortRow struct {
 	Visibility    string
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort int32
+	AllowedIps    []string
 }
 
 // Exposing an exposed port again changes its visibility; it keeps its
 // public TCP port when keep_tcp, and gives it up otherwise
-// (ADR-20261027090013 item 17).
+// (ADR-20261027090013 item 17). A NULL allowed_ips keeps the port's list
+// (ADR-20261224140700 §2).
 func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSandboxPortParams) (UpsertSandboxPortRow, error) {
 	row := db.QueryRow(ctx, upsertSandboxPort,
 		arg.SandboxID,
 		arg.AccountID,
 		arg.Port,
 		arg.Visibility,
+		arg.AllowedIps,
 		arg.KeepTcp,
 	)
 	var i UpsertSandboxPortRow
@@ -29209,6 +29224,7 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 		&i.Visibility,
 		&i.CreatedAt,
 		&i.TcpPublicPort,
+		&i.AllowedIps,
 	)
 	return i, err
 }

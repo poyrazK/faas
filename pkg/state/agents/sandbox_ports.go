@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,9 @@ type SandboxPort struct {
 	Visibility    string
 	CreatedAt     time.Time
 	TCPPublicPort int
+	// AllowedIPs are the only client addresses the port answers, in the form
+	// api.ParseSandboxAllowedIPs returns; empty is no restriction.
+	AllowedIPs []string
 }
 
 // ExposeSandboxPort exposes port on a live session of the account, or
@@ -44,9 +48,11 @@ type SandboxPort struct {
 //
 // A public TCP port the port holds is kept unless releaseTCP: exposing a
 // port again to change its visibility (as the SDKs' expose helpers do on
-// every call) must not hand its TCP address to another session.
-func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (SandboxPort, error) {
-	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, 0, tcpKeep(!releaseTCP))
+// every call) must not hand its TCP address to another session. For the same
+// reason a nil allowedIPs keeps the port's list; an empty one clears it
+// (ADR-20261224140700 §2).
+func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool) (SandboxPort, error) {
+	return s.exposePort(ctx, accountID, sandboxID, port, visibility, allowedIPs, max, 0, tcpKeep(!releaseTCP))
 }
 
 // ExposeSandboxTCPPort exposes port as ExposeSandboxPort does and gives it a
@@ -56,8 +62,8 @@ func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID stri
 // it is a *LimitError, as is a range with no free port. Allocations from ended
 // sessions and private control ports are reclaimed first. ExposeSandboxPort with releaseTCP on the
 // port gives its TCP port up.
-func (s *Store) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (SandboxPort, error) {
-	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, tcpMax, tcpAllocate)
+func (s *Store) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int) (SandboxPort, error) {
+	return s.exposePort(ctx, accountID, sandboxID, port, visibility, allowedIPs, max, tcpMax, tcpAllocate)
 }
 
 // tcpIntent is what exposing a port does to its public TCP port.
@@ -76,7 +82,7 @@ func tcpKeep(keep bool) tcpIntent {
 	return tcpRelease
 }
 
-func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int, tcp tcpIntent) (SandboxPort, error) {
+func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int, tcp tcpIntent) (SandboxPort, error) {
 	if !isUUID(sandboxID) {
 		return SandboxPort{}, ErrNotFound
 	}
@@ -97,11 +103,12 @@ func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, por
 			return &LimitError{Limit: "SandboxExposedPortsMax", Max: max, Observed: int(others)}
 		}
 		row, err := s.q.UpsertSandboxPort(ctx, tx, sqlc.UpsertSandboxPortParams{SandboxID: sandboxID, AccountID: accountID,
-			Port: int32(port), Visibility: visibility, KeepTcp: tcp != tcpRelease})
+			Port: int32(port), Visibility: visibility, KeepTcp: tcp != tcpRelease, AllowedIps: allowedIPsParam(allowedIPs)})
 		if err != nil {
 			return fmt.Errorf("upsert sandbox port: %w", err)
 		}
-		out = SandboxPort{Port: int(row.Port), Visibility: row.Visibility, CreatedAt: row.CreatedAt.Time.UTC(), TCPPublicPort: int(row.TcpPublicPort)}
+		out = SandboxPort{Port: int(row.Port), Visibility: row.Visibility, CreatedAt: row.CreatedAt.Time.UTC(), TCPPublicPort: int(row.TcpPublicPort),
+			AllowedIPs: row.AllowedIps}
 		if tcp != tcpAllocate || out.TCPPublicPort != 0 {
 			return nil
 		}
@@ -113,6 +120,14 @@ func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, por
 		return nil
 	})
 	return out, err
+}
+
+// allowedIPsParam is NULL, which keeps a port's list, for nil.
+func allowedIPsParam(list *[]string) []string {
+	if list == nil {
+		return nil
+	}
+	return append([]string{}, *list...)
 }
 
 // allocateTCPPort gives a session's port a free public TCP port, within the
@@ -209,7 +224,8 @@ func (s *Store) SandboxPorts(ctx context.Context, accountID, sandboxID string) (
 	}
 	out := make([]SandboxPort, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxPort{Port: int(r.Port), Visibility: r.Visibility, CreatedAt: r.CreatedAt.Time.UTC(), TCPPublicPort: int(r.TcpPublicPort)})
+		out = append(out, SandboxPort{Port: int(r.Port), Visibility: r.Visibility, CreatedAt: r.CreatedAt.Time.UTC(), TCPPublicPort: int(r.TcpPublicPort),
+			AllowedIPs: r.AllowedIps})
 	}
 	return out, nil
 }
@@ -241,6 +257,9 @@ type SandboxPreviewRoute struct {
 	Ports map[int]string
 	// TCPPorts maps each port that holds a public TCP port to it.
 	TCPPorts map[int]int
+	// AllowedIPs maps each port that has an allowlist to it. A port in the
+	// map with no ranges admits nobody (api.SandboxClientAllowed).
+	AllowedIPs map[int][]netip.Prefix
 }
 
 // PreviewRoute reads a session's route. ErrNotFound: no such session.
@@ -257,7 +276,8 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 		return SandboxPreviewRoute{}, fmt.Errorf("read sandbox preview route: %w", err)
 	}
 	r := SandboxPreviewRoute{AccountID: row.AccountID, Plan: row.Plan, State: row.State, NodeID: row.NodeID,
-		InstanceID: row.InstanceID, Ports: map[int]string{}, TCPPorts: map[int]int{}}
+		InstanceID: row.InstanceID, Ports: map[int]string{}, TCPPorts: map[int]int{},
+		AllowedIPs: parsePortAllowedIPs(row.PortAllowedIps)}
 	for _, pair := range strings.Split(row.Ports, ",") {
 		p, vis, ok := strings.Cut(pair, ":")
 		if n, err := strconv.Atoi(p); ok && err == nil {
@@ -273,4 +293,25 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 		}
 	}
 	return r, nil
+}
+
+// parsePortAllowedIPs reads GetSandboxPreviewRoute's port=range range… pairs.
+// A range it cannot read is left out, which only narrows the port's list.
+func parsePortAllowedIPs(pairs string) map[int][]netip.Prefix {
+	out := map[int][]netip.Prefix{}
+	for _, pair := range strings.Split(pairs, ",") {
+		p, ranges, _ := strings.Cut(pair, "=")
+		port, err := strconv.Atoi(p)
+		if err != nil {
+			continue
+		}
+		list := []netip.Prefix{}
+		for _, r := range strings.Fields(ranges) {
+			if prefix, err := netip.ParsePrefix(r); err == nil {
+				list = append(list, prefix)
+			}
+		}
+		out[port] = list
+	}
+	return out
 }

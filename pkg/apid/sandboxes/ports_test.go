@@ -22,7 +22,7 @@ import (
 
 const previewDomain = "preview.example.test"
 
-func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (agentstore.SandboxPort, error) {
+func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool) (agentstore.SandboxPort, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i, err := f.find(accountID, sandboxID)
@@ -36,22 +36,29 @@ func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID st
 		f.ports = map[string][]agentstore.SandboxPort{}
 	}
 	others, heldTCP := f.ports[sandboxID][:0:0], 0
+	var list []string
 	for _, p := range f.ports[sandboxID] {
 		if p.Port != port {
 			others = append(others, p)
-		} else if !releaseTCP {
+			continue
+		}
+		list = p.AllowedIPs
+		if !releaseTCP {
 			heldTCP = p.TCPPublicPort
 		}
 	}
 	if len(others) >= max {
 		return agentstore.SandboxPort{}, &agentstore.LimitError{Limit: "SandboxExposedPortsMax", Max: max, Observed: len(others)}
 	}
-	p := agentstore.SandboxPort{Port: port, Visibility: visibility, CreatedAt: f.now(), TCPPublicPort: heldTCP}
+	if allowedIPs != nil {
+		list = *allowedIPs
+	}
+	p := agentstore.SandboxPort{Port: port, Visibility: visibility, CreatedAt: f.now(), TCPPublicPort: heldTCP, AllowedIPs: list}
 	f.ports[sandboxID] = append(others, p)
 	return p, nil
 }
 
-func (f *fakeStore) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (agentstore.SandboxPort, error) {
+func (f *fakeStore) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int) (agentstore.SandboxPort, error) {
 	f.mu.Lock()
 	held, kept := 0, 0
 	for id, ports := range f.ports {
@@ -68,7 +75,7 @@ func (f *fakeStore) ExposeSandboxTCPPort(ctx context.Context, accountID, sandbox
 	if kept == 0 && held >= tcpMax {
 		return agentstore.SandboxPort{}, &agentstore.LimitError{Limit: "SandboxTCPPublicPortsMax", Max: tcpMax, Observed: held}
 	}
-	p, err := f.ExposeSandboxPort(ctx, accountID, sandboxID, port, visibility, max, false)
+	p, err := f.ExposeSandboxPort(ctx, accountID, sandboxID, port, visibility, allowedIPs, max, false)
 	if err != nil {
 		return p, err
 	}

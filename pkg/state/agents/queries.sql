@@ -2155,16 +2155,19 @@ SELECT state FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND
 -- name: UpsertSandboxPort :one
 -- Exposing an exposed port again changes its visibility; it keeps its
 -- public TCP port when keep_tcp, and gives it up otherwise
--- (ADR-20261027090013 item 17).
-INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
-VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(port)::integer, sqlc.arg(visibility)::text)
+-- (ADR-20261027090013 item 17). A NULL allowed_ips keeps the port's list
+-- (ADR-20261224140700 §2).
+INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility, allowed_ips)
+VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(port)::integer, sqlc.arg(visibility)::text,
+  coalesce(sqlc.narg(allowed_ips)::text[], '{}'))
 ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
-  tcp_public_port=CASE WHEN sqlc.arg(keep_tcp)::boolean THEN sandbox_ports.tcp_public_port END
-RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port;
+  tcp_public_port=CASE WHEN sqlc.arg(keep_tcp)::boolean THEN sandbox_ports.tcp_public_port END,
+  allowed_ips=coalesce(sqlc.narg(allowed_ips)::text[], sandbox_ports.allowed_ips)
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port, allowed_ips;
 
 -- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
- p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))
       OR (sb.browser AND p.port=ANY(sqlc.arg(browser_ports)::integer[]))) AS private) controls
@@ -2218,15 +2221,20 @@ DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND 
 -- placement, its plan, and its exposed ports as port:visibility pairs.
 -- tcp_ports pairs each port that holds a public TCP port with it, so
 -- gatewayd-public admits a connection only while the port still owns it.
+-- port_allowed_ips lists each restricted port as port=range range…
+-- (ADR-20261224140700).
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports
+  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
+  coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  CROSS JOIN LATERAL (
    SELECT string_agg(p.port::text || ':' || CASE WHEN controls.private THEN 'private' ELSE p.visibility END,
      ',' ORDER BY p.port) AS ports,
      string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port)
-       FILTER (WHERE NOT controls.private) AS tcp_ports
+       FILTER (WHERE NOT controls.private) AS tcp_ports,
+     string_agg(p.port::text || '=' || array_to_string(p.allowed_ips, ' '), ',' ORDER BY p.port)
+       FILTER (WHERE cardinality(p.allowed_ips) > 0) AS port_allowed_ips
    FROM sandbox_ports p
    CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))
       OR (sb.browser AND p.port=ANY(sqlc.arg(browser_ports)::integer[]))) AS private) controls

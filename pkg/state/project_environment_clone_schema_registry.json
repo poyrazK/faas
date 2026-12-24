@@ -21148,6 +21148,7 @@
     "table": "sandbox_ports",
     "columns": [
       "account_id",
+      "allowed_ips",
       "created_at",
       "port",
       "sandbox_id",

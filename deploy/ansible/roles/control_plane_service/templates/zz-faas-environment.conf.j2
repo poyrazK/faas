@@ -122,6 +122,10 @@ Environment=FAAS_SANDBOX_REPAIR=1
 # ADR-20261027090013 step 8: preview URLs under this domain
 # (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain }}
+{% if faas_sandbox_preview_allowlist | default(false) | bool %}
+# ADR-20261224140700 §6: allowed_ips on sandbox ports.
+Environment=FAAS_SANDBOX_PREVIEW_ALLOWLIST=1
+{% endif %}
 {% endif %}
 # ADR-20261027090016 amendment 4: a preset agent's default run tools
 # (group_vars/control_plane/agent_runs.yml); empty means no default.

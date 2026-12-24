@@ -1688,6 +1688,7 @@ type SandboxPort struct {
 	Visibility    string
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort pgtype.Int4
+	AllowedIps    []string
 }
 
 type SandboxRunningBillingNotice struct {
