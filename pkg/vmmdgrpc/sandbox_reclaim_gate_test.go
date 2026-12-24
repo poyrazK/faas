@@ -79,19 +79,23 @@ func TestSandboxFinishGate(t *testing.T) {
 		name                 string
 		reclaim              bool
 		watermark, ceilingMB int
-		want                 bool
+		want, readBack       bool
 	}{
-		{"reclaim off", false, 0, 300, false},
-		{"empty node", true, 0, 1000, false},
-		{"half full node", true, 0, 600, true},
-		{"above the watermark", true, 20, 1000, true},
-		{"below the watermark", true, 60, 600, false},
-		{"no ceiling", true, 0, 0, true},
+		{"reclaim off", false, 0, 300, false, false},
+		{"empty node", true, 0, 1000, false, true},
+		{"half full node", true, 0, 600, true, true},
+		{"node at the stop for new sessions", true, 0, 333, true, false},
+		{"above the watermark", true, 20, 1000, true, true},
+		{"below the watermark", true, 60, 600, false, true},
+		{"no ceiling", true, 0, 0, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := (&Server{}).WithSandboxFreezeReclaim(tc.reclaim).WithSandboxReclaimWatermark(tc.watermark, tc.ceilingMB)
 			if got := s.sandboxFinishNow(); got != tc.want {
 				t.Fatalf("sandboxFinishNow = %v, want %v", got, tc.want)
+			}
+			if got := s.sandboxReadBackNow(); got != tc.readBack {
+				t.Fatalf("sandboxReadBackNow = %v, want %v", got, tc.readBack)
 			}
 		})
 	}

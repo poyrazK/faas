@@ -63,6 +63,14 @@ func (s *Server) sandboxFinishNow() bool {
 	return s.sandboxFreezeReclaim && s.tenantMemoryAtLeast(percent)
 }
 
+// sandboxReadBackNow reports whether a thaw reads all of the session's
+// compressed memory back, which leaves it resident. A node at its stop for
+// new sessions keeps it compressed, and the guest faults in what it uses.
+func (s *Server) sandboxReadBackNow() bool {
+	return s.sandboxFreezeReclaim && s.sandboxReclaimCeilingBytes > 0 &&
+		!s.tenantMemoryAtLeast(100-api.SandboxThawHeadroomPercent)
+}
+
 // tenantMemoryAtLeast reports whether the tenant slice's charged memory is at
 // least percent of the admission ceiling, or either is unknown.
 func (s *Server) tenantMemoryAtLeast(percent int) bool {
