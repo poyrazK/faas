@@ -319,10 +319,14 @@ func AIOutboundRequestPolicyForPlan(plan Plan) (OutboundRequestPolicy, bool) {
 	if !ok || limits.OutboundRatePerSecondMax <= 0 {
 		return OutboundRequestPolicy{}, false
 	}
+	maxInFlight := limits.OutboundMaxInFlightMax
+	if limits.OutboundAIAgentIntegrationsMax > 0 {
+		maxInFlight = min(maxInFlight, limits.OutboundAIAgentMaxInFlightMax)
+	}
 	return OutboundRequestPolicy{
 		RatePerSecond:    limits.OutboundRatePerSecondMax,
 		Burst:            limits.OutboundBurstMax,
-		MaxInFlight:      limits.OutboundMaxInFlightMax,
+		MaxInFlight:      maxInFlight,
 		RequestTimeoutMS: limits.OutboundRequestTimeoutMSMax,
 	}, true
 }
