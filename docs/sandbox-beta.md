@@ -212,6 +212,9 @@ apply to it.
 | Saved browser profiles | — | 5 | 50 | 200 |
 | Free sandbox storage (paused sessions) | — | 10 GiB | 50 GiB | 250 GiB |
 
+A session's lifetime counts from when it starts. One that waits to start is
+given up after waiting that long, and ends with the outcome `lifetime`.
+
 A Free session is a plain one: an ephemeral session from a Gregale preset,
 with the package registries as its network. The browser, the desktop, `web`
 network mode, Docker, brokered credentials, templates, your own images,
@@ -257,8 +260,8 @@ These are built but switched off. Write to us if you need one.
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
   `registries` and does not combine with an egress proxy. In the CLI:
   `gregale sandbox egress address list` and
-  `gregale sandbox session create --static-egress shared`. The list covers
-  IPv4 only; IPv6 connections leave from other addresses.
+  `gregale sandbox session create --static-egress shared`. Allow the
+  `shared` (IPv4) and `shared6` (IPv6) addresses.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

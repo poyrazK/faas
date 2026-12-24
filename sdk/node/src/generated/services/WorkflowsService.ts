@@ -12,6 +12,7 @@ import type { HostedAgentApprovalList } from '../models/HostedAgentApprovalList.
 import type { HostedAgentDecision } from '../models/HostedAgentDecision.js';
 import type { HostedAgentOutputs } from '../models/HostedAgentOutputs.js';
 import type { HostedAgentRun } from '../models/HostedAgentRun.js';
+import type { HostedAgentRunEventContent } from '../models/HostedAgentRunEventContent.js';
 import type { HostedAgentRunEventList } from '../models/HostedAgentRunEventList.js';
 import type { HostedAgentRunList } from '../models/HostedAgentRunList.js';
 import type { InjectWorkflowEventRequest } from '../models/InjectWorkflowEventRequest.js';
@@ -3759,7 +3760,8 @@ export class WorkflowsService {
    * Read or follow a run's timeline.
    * The run's state changes, tool calls, approvals, model calls and
    * output volume in one order. Events hold metadata only: no prompts,
-   * tool arguments, results or output text. With `Accept:
+   * tool arguments, results or output text. An event with `has_content`
+   * has them at `/v1/agent-runs/{id}/events/{seq}/content`. With `Accept:
    * text/event-stream` the response follows the run: each event is sent
    * with its `seq` as the event ID, and an `end` event closes the stream
    * once the run has ended. A stream closes after 5 minutes; reconnect
@@ -3804,6 +3806,53 @@ export class WorkflowsService {
       query: {
         'after': after,
         'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read what one event of a run read and wrote.
+   * A tool's arguments or result, a model call's new messages and answer,
+   * or the text the harness printed. Only runs of an agent version with
+   * `record_content` have content. Credentials and common personal data
+   * are replaced before it is stored, each side is shortened to 32 KiB,
+   * and it is deleted after 7 days. Requires hosted agent access and
+   * read scope.
+   *
+   * @returns HostedAgentRunEventContent The event's redacted content.
+   * @throws ApiError
+   */
+  public static getHostedAgentRunEventContent({
+    id,
+    seq,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+    /**
+     * The timeline event's `seq`.
+     */
+    seq: number,
+  }): CancelablePromise<HostedAgentRunEventContent> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-runs/{id}/events/{seq}/content',
+      path: {
+        'id': id,
+        'seq': seq,
       },
       errors: {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,

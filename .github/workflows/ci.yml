@@ -1324,6 +1324,9 @@ jobs:
         if: matrix.id == 'b' || startsWith(matrix.id, 'd') || matrix.gates
         with:
           node-version: '22'
+      - name: automatic issue capture against real frameworks
+        if: matrix.gates
+        run: make test-issue-capture
       - name: scoped PostgreSQL rehearsal fault, permissions and recovery (no KVM)
         if: matrix.gates
         env:

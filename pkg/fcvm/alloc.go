@@ -114,7 +114,8 @@ type Lease struct {
 	// processGeneration distinguishes a failed restore from the replacement
 	// cold boot using the same instance ID and allocator slot.
 	processGeneration uint64
-	// sandboxCLI selects the sandbox-only guest-initiated channel.
+	// sandboxCLI marks a sandbox session: it opens the sandbox-only
+	// guest-initiated channel and closes the ones apps use (opensHostPort).
 	sandboxCLI *sandboxCLIIdentity
 	// sandboxDocker selects the Docker Hub cache's guest-initiated channel
 	// (ADR-20261207161113 §6).

@@ -80442,6 +80442,7 @@ CREATE TABLE public.sandbox_sessions (
     checkpoint_disk_only boolean DEFAULT false NOT NULL,
     checkpoint_disk_only_booted boolean DEFAULT false NOT NULL,
     browser_payment_frames boolean DEFAULT false NOT NULL,
+    lifetime_sec integer,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -82490,7 +82491,7 @@ CREATE TABLE public.static_egress_addresses (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'app'::text NOT NULL,
-    CONSTRAINT static_egress_addresses_ip_check CHECK (((family(ip) = 4) AND (masklen(ip) = 32))),
+    CONSTRAINT static_egress_addresses_family_check CHECK ((((family(ip) = 4) AND (masklen(ip) = 32)) OR ((family(ip) = 6) AND (masklen(ip) = 128) AND (kind = 'sandbox_pool'::text)))),
     CONSTRAINT static_egress_addresses_kind_check CHECK (((kind = ANY (ARRAY['app'::text, 'sandbox_pool'::text, 'sandbox_dedicated'::text])) AND ((kind <> 'sandbox_pool'::text) OR (account_id IS NULL)))),
     CONSTRAINT static_egress_addresses_note_check CHECK ((length(note) <= 200))
 );

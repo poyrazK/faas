@@ -184,6 +184,12 @@ func TestApprovalRequestSummary(t *testing.T) {
 		!strings.HasPrefix(long, req.ArgumentsSummary) || len(req.ArgumentsSHA256) != 64 {
 		t.Errorf("summary of %d bytes, valid=%v", len(req.ArgumentsSummary), utf8.ValidString(req.ArgumentsSummary))
 	}
+	for args, want := range map[string]bool{long: true, "\xff\xfe": true, "{\"q\":\"a\x00b\"}": true, `{"q":"é"}`: false} {
+		r := approvalRequest("web_fetch", []byte(args))
+		if got := api.AgentRunArgumentsIncomplete(r.ArgumentsSummary, r.ArgumentsSHA256); got != want {
+			t.Errorf("incomplete for %.20q = %v, want %v", args, got, want)
+		}
+	}
 	if got := approvalRequest("web_fetch", []byte{0xff, 0xfe}); got.ArgumentsSummary != "" {
 		t.Errorf("invalid UTF-8 kept: %q", got.ArgumentsSummary)
 	}
