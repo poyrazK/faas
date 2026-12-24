@@ -997,6 +997,35 @@ func syncFixture(t *testing.T, localFiles, remoteFiles map[string]string) (local
 	return local, remote, sb, sync, out, errOut
 }
 
+// TestSandboxSessionSyncKeepsHashes: hashes are kept between runs, and an
+// edit that keeps the size and modification time still syncs.
+func TestSandboxSessionSyncKeepsHashes(t *testing.T) {
+	local, remote, _, sync, _, stderr := syncFixture(t, map[string]string{"a.txt": "one", "b.txt": "two"}, nil)
+	time.Sleep(2100 * time.Millisecond) // hashes of files changed just now are not kept
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync: %s", stderr)
+	}
+	kept, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), "*", "*", "gregale", "sync", "*.hashes"))
+	if other, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_CACHE_HOME"), "gregale", "sync", "*.hashes")); len(kept)+len(other) == 0 {
+		t.Fatal("the sync kept no hashes")
+	}
+	file := filepath.Join(local, "a.txt")
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, local, map[string]string{"a.txt": "ONE"})
+	if err := os.Chtimes(file, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 {
+		t.Fatalf("second sync: %s", stderr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(remote, "app", "a.txt")); string(got) != "ONE" {
+		t.Fatalf("the sandbox holds %q, want the edit", got)
+	}
+}
+
 // bulkFiles are n files with different contents under dir.
 func bulkFiles(dir string, n int) map[string]string {
 	out := map[string]string{}

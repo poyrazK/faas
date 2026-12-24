@@ -73,7 +73,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`audit`](#audit) | Search your account&#39;s audit log |
 | [`alert`](#alert) | Manage alert rules, channels, incidents, SLOs and checks |
 | [`mcp`](#mcp) | Connect agents, host MCP servers, or call MCP tools |
-| [`agent`](#agent) | Configure hosted MCP, answer agent questions and manage missions |
+| [`agent`](#agent) | Put an agent on your site, configure hosted MCP and manage missions |
 | [`account`](#account) | Manage your account, MFA and data exports |
 | [`org`](#org) | Manage orgs, members and invitations |
 | [`key`](#key) | Manage your account&#39;s API keys |
@@ -164,7 +164,7 @@ Scaffold a project from a built-in template
 
 | Flag | Meaning | |
 |---|---|---|
-| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` |
+| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` · `web-agent` |
 | `--path <DIR>` | target directory (required unless --agents, which defaults to .) |  |
 | `--deploy` | deploy after scaffolding |  |
 | `--name <SLUG>` | app slug used with --deploy, or the app --agents deploys (default: the linked app, else the directory name) |  |
@@ -231,7 +231,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--github` | emit a GitHub Actions workflow snippet for the Gregale deploy action |  |
 | `--pinned-sha <SHA>` | with --github only, pin the generated Action to this full 40-character commit SHA |  |
 | `--pin-action` | with --github only, resolve the current v0 Action tag to its commit SHA |  |
-| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` |
+| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` · `web-agent` |
 | `--dockerfile` | build with the supplied Dockerfile inside --tarball |  |
 | `--issue-source-maps <PATH>` | publish a portable manifest from the selected source; requires zero production traffic |  |
 | `--issue-source-map-directory <PATH>` | deployed bundle directory corresponding to the manifest directory |  |
@@ -5419,7 +5419,7 @@ A changed file blocks the batch. Check per-file results if rollback is partial.
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5433,6 +5433,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--label <K=V>` | label K=V (repeatable) |  |
 | `--network <MODE>` | egress: none, registries (default) or web | one of `none` · `registries` · `web` |
 | `--egress-proxy <NAME>` | a web session leaves through this egress proxy (see sandbox browser proxies) |  |
+| `--static-egress <KIND>` | leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries | one of `shared` |
 | `--browser` | boot the sandbox browser in the session |  |
 | `--record` | record the browser session |  |
 | `--max-actions <N>` | the most browser actions the session runs (default: the plan&#39;s) |  |
@@ -5473,6 +5474,7 @@ gregale sandbox session create --network web --browser --locale de-DE --timezone
 gregale sandbox session create --network web --browser --device iphone-15
 gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile
 gregale sandbox session create --network web --egress-proxy office
+gregale sandbox session create --network web --static-egress shared
 gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m
 ```
 
@@ -5835,7 +5837,7 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--watch] <id> [local-directory]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5845,6 +5847,7 @@ Keep a local directory and a session&#39;s workspace directory in step
 | `--allow-deletes` | delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops |  |
 | `--dry-run` | print what would change without changing anything |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
+| `--merge` | merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict) |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
 
 Examples:
@@ -5854,7 +5857,28 @@ gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /worksp
 gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+
+#### sandbox session undo
+
+List or bring back local files a workspace sync replaced or deleted
+
+`gregale sandbox session undo [--from <ID>] [--path <PATH>] [--force] [local-directory]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ID>` | restore the files this sync replaced or deleted: an ID from the list, or latest |  |
+| `--path <PATH>` | restore this file or directory only |  |
+| `--force` | restore files that changed since that sync too; what they replace is kept as well |  |
+
+Examples:
+
+```sh
+gregale sandbox session undo .
+gregale sandbox session undo . --from latest --path src/main.go
+```
+
+A sync keeps the local files it replaces or deletes for 7 days on this computer, up to 2 GiB in all (the oldest go first). Without --from this lists them. A restore checks that each file is still as the sync left it and changes nothing when one is not. The next sync sends the restored files to the sandbox. Files a sync replaced or deleted in the sandbox are not kept, and neither are those the SDKs&#39; sync replaces.
 
 #### sandbox session port-forward
 
@@ -6816,7 +6840,7 @@ End an active run
 
 ### sandbox egress
 
-Read or change the account&#39;s default egress policy for web sessions
+policy · address
 
 #### sandbox egress policy
 
@@ -6856,6 +6880,27 @@ Remove the account&#39;s egress policy, so each session&#39;s own rules decide
 
 `gregale sandbox egress policy clear`
 
+#### sandbox egress address
+
+List the fixed addresses static egress sandbox sessions leave from
+
+`gregale sandbox egress address <list>`
+
+##### sandbox egress address list
+
+List the addresses to put in an allowlist
+
+`gregale sandbox egress address list`
+
+Examples:
+
+```sh
+gregale sandbox egress address list
+gregale sandbox egress address list --json
+```
+
+A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+
 ### sandbox sdk
 
 List or download the sandbox SDK packages (E2B clients, adapters)
@@ -6885,6 +6930,39 @@ gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl
 ```
 
 No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command.
+
+### sandbox dev
+
+Work on a local directory while it runs in a sandbox
+
+`gregale sandbox dev [--session <ID>] [--preset <PRESET>] [--template <TEMPLATE>] [--ram-mb <N>] [--network <MODE>] [--docker] [--lifetime <DURATION>] [--to <WORKSPACE_DIRECTORY>] [--port <N>] [--on-conflict <POLICY>] [--git] [--keep] [local-directory]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--session <ID>` | use this session instead of starting one; it is left running |  |
+| `--preset <PRESET>` | the new session&#39;s preset (default ubuntu) |  |
+| `--template <TEMPLATE>` | start the new session from this sandbox template&#39;s newest build |  |
+| `--ram-mb <N>` | the new session&#39;s memory in MB, within the plan |  |
+| `--network <MODE>` | the new session&#39;s egress: none, registries (default) or web | one of `none` · `registries` · `web` |
+| `--docker` | start a Docker Engine in the new session |  |
+| `--lifetime <DURATION>` | end the new session after this long (default: the plan&#39;s longest) |  |
+| `--to <WORKSPACE_DIRECTORY>` | directory inside the sandbox workspace to sync with (default /workspace) |  |
+| `--port <N>` | forward this local port to the same port in the sandbox (repeatable) |  |
+| `--on-conflict <POLICY>` | what a path changed on both sides does: fail (default), local, remote or keep-both | one of `fail` · `local` · `remote` · `keep-both` |
+| `--git` | let the sandbox fetch a repository&#39;s commit from origin and send only local changes (default true; --git=false sends the whole tree) |  |
+| `--keep` | leave the session this command starts running |  |
+
+Examples:
+
+```sh
+gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'
+gregale sandbox dev . -- npm test
+gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10
+```
+
+Starts a session, syncs the directory both ways while either side changes, and runs the program after -- with its output live. When the program exits, or on Ctrl-C, it syncs once more and closes the session it started. If that last sync fails or meets a conflict the session is left running and the command says how to go on.
+
+Ignored files (node_modules/, .venv/, .gitignore and .gregaleignore patterns) are not synced, so install dependencies in the sandbox: they are gone when the session closes, unless you pass --keep.
 
 ### sandbox list
 
@@ -22450,9 +22528,42 @@ Read observer configuration and heartbeat freshness
 
 ## agent
 
-Configure hosted MCP, answer agent questions and manage missions
+Put an agent on your site, configure hosted MCP and manage missions
 
 `gregale agent [<subcommand>]`
+
+### agent create
+
+Create and deploy an agent with a chat page and spending caps
+
+`gregale agent create [--path <DIR>] [--prompt <TEXT>] [--site <ORIGIN>] [--daily-cost <USD>] [--visitor-daily-tokens <N>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--integration <ID>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | project directory (default ./&lt;name&gt;) |  |
+| `--prompt <TEXT>` | the agent&#39;s instructions, written to agent.md |  |
+| `--site <ORIGIN>` | site that may show the chat, such as https://www.example.com (repeat) |  |
+| `--daily-cost <USD>` | what the agent may spend per UTC day, in USD (default 5) |  |
+| `--visitor-daily-tokens <N>` | tokens one visitor may use per UTC day (default 200000) |  |
+| `--key-env <NAME>` | environment variable holding the Anthropic key |  |
+| `--key-stdin` | read the Anthropic key from stdin |  |
+| `--key-file <PATH>` | file holding the Anthropic key |  |
+| `--integration <ID>` | existing Anthropic AI integration to use; its key and caps stay as they are |  |
+
+Examples:
+
+```sh
+gregale agent create support --site https://www.example.com
+gregale agent create support --prompt "Answer questions about our store." --daily-cost 2
+```
+
+Writes the agent to ./&lt;name&gt;, creates its app and an AI integration of its own, caps what it may spend, and deploys it.
+
+The app is public: visitors have no Gregale key. The caps and the starter&#39;s limits protect it.
+
+The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
+
+If it stops halfway, run the same command again.
 
 ### agent run
 

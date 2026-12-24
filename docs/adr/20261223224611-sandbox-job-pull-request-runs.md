@@ -80,11 +80,17 @@ DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger
 
 `opened`, `reopened`, `synchronize` and `ready_for_review` record a run for
 each matching trigger. The record is unique per trigger, pull request and head
-commit, so a redelivered webhook starts nothing twice.
+commit, so a redelivered webhook starts nothing twice. A commit whose run
+stopped before it gave a verdict (replaced, closed, a draft, over a limit)
+starts over when a later event names it again, so reopening the pull request
+or pushing the commit back tests it. A verdict is never replaced.
 
 An apid worker claims the record with a lease and reads the pull request again
 through githubd. It starts the job only if the pull request is still open, not
-a draft, from the same repository, and at the recorded commit.
+a draft, from the same repository, and at the recorded commit. An event is only
+a hint: the worker decides from that read, so a late or repeated delivery can't
+start an old commit. GitHub can show the previous head for a moment after a
+push, so a mismatch counts only once the record is a minute old.
 
 **Forks never run.** A fork's code comes from someone without write access,
 and would spend the account's compute and quota. The commit gets a Check with
@@ -117,7 +123,8 @@ readable by every writer.
 
 A cache key includes the requested ref. With a commit SHA as the ref, every
 push would miss. Pull request runs use `pull/<number>` as that part of the key
-instead. A second push reuses the first one's cache, and a pull request still
+instead. The key marks it as a pull request, so a branch with that name
+doesn't match. A second push reuses the first one's cache, and a pull request still
 can't write a cache that a branch or another pull request reads. Reading the
 base branch's cache on a first push is later work.
 
@@ -143,22 +150,30 @@ The Check is named `Gregale / <definition>`, so it can be a required check.
   text and no output values**, because Checks on a public repository are
   public.
 - apid owns the run record. githubd is the only writer to GitHub, and keeps
-  the Check ID, lease and last delivered version in its own delivery table.
-- A draft, or a base branch the trigger doesn't match, gets no Check.
+  the Check ID, lease and last delivered version in its own delivery table,
+  `sandbox_job_pull_request_checks`.
+- A draft, or a base branch the trigger doesn't match, gets no Check. If the
+  pull request changes that way while its Check is already open, the Check ends
+  as `cancelled`.
+- A completed Check is never reopened. A commit that runs again, for example
+  after the pull request is reopened, gets a new Check with the same name.
+- A Check is updated at most every 5 seconds, and only when its text changes.
+- While GitHub is down, githubd retries for about a day. When GitHub refuses
+  the Check, it stops after 10 attempts, until the run changes.
 
 ### 8. Limits
 
 These go in `pkg/api/limits.go`: triggers per account (32, and 0 on Free,
 where jobs are refused), base branches per trigger (16) and waiting pull
 request runs per account (100). At the last limit the Check fails and names
-it. Finished records are kept as long as job records.
+it. Finished records are kept as long as their job, and at least 7 days.
 
 ### 9. Switches
 
 `FAAS_SANDBOX_JOB_PULL_REQUESTS=1` on apid allows triggers and runs, and on
 githubd allows Checks. It defaults to off, on top of the `agents` capability.
-Turning it off stops new runs; running jobs finish and their Checks are still
-delivered.
+Turning it off stops new runs; running jobs finish and their open Checks still
+get a result.
 
 It also needs `FAAS_GITHUBD_AUTOMATION_EVENTS=1`. That switch does more than
 this feature: it publishes `gregale.github` events to every account with

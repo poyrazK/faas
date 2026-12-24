@@ -243,3 +243,6 @@ outbound_ai_tasks_unavailable
 
 # Service marketplace (internal, ADR-20261224104108).
 market_*
+
+# First production release of a project (dark, ADR-20261223170000).
+project_release_start_*
