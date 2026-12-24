@@ -70,13 +70,26 @@ func TestLookForEndsOnALinkLoop(t *testing.T) {
 // imports that goes through it.
 func TestReadArchiveWithALinkOutOfTheDirectory(t *testing.T) {
 	for _, target := range []string{"../../docs", "/docs"} {
-		archive := gitArchive(t, map[string]string{
-			"pkg/agent/AGENTS.md": "Rules. @docs/a.md @notes.md",
-			"pkg/agent/notes.md":  "Notes. @docs/b.md",
-			"pkg/agent/docs":      "-> " + target,
-			"docs/a.md":           "A", "docs/b.md": "B",
-		})
-		tree, err := readRepositoryArchive(t.Context(), bytes.NewReader(archive), "shop", "pkg/agent", t.TempDir()+"/tree", 1<<20)
+		var archive bytes.Buffer
+		zw := gzip.NewWriter(&archive)
+		tw := tar.NewWriter(zw)
+		for _, f := range [][2]string{
+			{"docs/a.md", "A"}, {"docs/b.md", "B"}, {"pkg/agent/AGENTS.md", "Rules. @docs/a.md @notes.md"}, {"pkg/agent/notes.md", "Notes. @docs/b.md"},
+		} {
+			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "r/" + f[0], Size: int64(len(f[1]))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(tw, f[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "r/pkg/agent/docs", Linkname: target}); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(tw.Close(), zw.Close()); err != nil {
+			t.Fatal(err)
+		}
+		tree, err := readRepositoryArchive(t.Context(), bytes.NewReader(archive.Bytes()), "shop", "pkg/agent", t.TempDir()+"/tree", 1<<20)
 		if err != nil {
 			t.Fatalf("%s: %v", target, err)
 		}
