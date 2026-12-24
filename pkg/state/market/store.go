@@ -334,6 +334,31 @@ func (s *Store) Unsubscribe(ctx context.Context, orgID, id string) error {
 	return found(n, err, "end market subscription")
 }
 
+// PersonalOrg is the organization a personal API key acts for.
+func (s *Store) PersonalOrg(ctx context.Context, accountID string) (string, error) {
+	id, err := s.q.PersonalOrg(ctx, s.pool, accountID)
+	if err != nil {
+		return "", missing(err, "read personal organization")
+	}
+	return id, nil
+}
+
+// PaidRoute is an app route that answers only marketplace calls.
+type PaidRoute struct{ AppID, Method, Path string }
+
+// PaidRoutes returns every such route.
+func (s *Store) PaidRoutes(ctx context.Context) ([]PaidRoute, error) {
+	rows, err := s.q.PaidRoutes(ctx, s.pool)
+	if err != nil {
+		return nil, fmt.Errorf("read paid market routes: %w", err)
+	}
+	out := make([]PaidRoute, len(rows))
+	for i, r := range rows {
+		out[i] = PaidRoute{AppID: r.AppID, Method: r.Method, Path: r.Path}
+	}
+	return out, nil
+}
+
 // Terms is what a call by one organization costs now.
 type Terms struct {
 	SubscriptionID, ListingID, BuyerAccountID, PublisherAccountID string

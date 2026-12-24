@@ -24800,6 +24800,14 @@ const (
 	// MarketSweepInterval is how often lost reservations are released, and
 	// MarketSweepBatch how many one pass takes.
 	MarketSweepInterval = time.Minute
+	// MarketReservationTTL is how long a call may hold its reservation. A
+	// call that runs longer is free.
+	MarketReservationTTL = 2 * time.Hour
+	// MarketStoreTimeout bounds one marketplace read or write on the request
+	// path, and MarketPaidRouteRefresh is how often a gateway reloads the
+	// routes that answer only marketplace calls.
+	MarketStoreTimeout     = 5 * time.Second
+	MarketPaidRouteRefresh = 10 * time.Second
 	MarketSweepBatch    = 500
 	// MarketPriceRiseNotice is how long buyers who already use a service
 	// keep its price after a rise.

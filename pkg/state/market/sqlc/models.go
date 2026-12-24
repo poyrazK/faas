@@ -124,5 +124,7 @@ type MarketSubscriptionMonth struct {
 }
 
 type Org struct {
-	ID pgtype.UUID
+	ID                     pgtype.UUID
+	PersonalOrg            bool
+	PersonalOwnerAccountID pgtype.UUID
 }

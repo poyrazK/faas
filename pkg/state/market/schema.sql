@@ -2,7 +2,7 @@
 -- read from accounts, apps and orgs. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);
-CREATE TABLE orgs (id uuid PRIMARY KEY);
+CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid);
 CREATE TABLE IF NOT EXISTS market_publishers (
     account_id   uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     handle       text NOT NULL UNIQUE CHECK (handle ~ '^[a-z][a-z0-9-]{1,38}$'),

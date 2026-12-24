@@ -102,14 +102,26 @@ The market host lives in the gateway because apid is not on the request path.
 name before slice 2 ships.
 
 **What the publisher sees.** The app gets `X-Faas-Market-Subscription`, an ID
-that is different for each publisher, so two publishers cannot match up a
-buyer. It also gets `X-Faas-Market-Call`, one ID per call. The gateway strips
-both from any request that did not come through the market host. The buyer's
-account, organization and email are not sent.
+that is different for each service, so two publishers cannot match up a buyer.
+It also gets `X-Faas-Market-Call`, one ID per call, which the buyer gets back
+too. The gateway strips both from any request that did not come through the
+market host. The buyer's account, organization and email are not sent.
 
-**Direct calls.** A listing can set `market_only`. Its route then refuses
-requests that arrive on the app's own host, so nobody can skip the price. This
-is the default for new route listings.
+Of the buyer's own headers only a fixed list passes: content type, encoding,
+length and language, the `Accept` headers and `Idempotency-Key`. In place of
+the buyer's address the app sees a private IPv6 address that is stable for one
+subscription, so per-address limits count each buyer on its own. An app that
+allows only listed addresses or countries therefore refuses market calls.
+Responses are never cached between buyers, and their cookies are removed.
+
+**Caller checks.** The market host has verified the buyer, so the app's own
+`require_authn`, public-auth and consumer-key checks do not apply to a paid
+call. Edge rules, such as a JWT rule, still do.
+
+**Direct calls.** By default the listed route refuses requests that arrive on
+the app's own hosts (`403 market_only_route`), so nobody can skip the price.
+`allow_direct` opens it. Gateways reload these routes every 10 seconds. A
+suspended listing keeps its route closed.
 
 **Agents** keep their built path. Enabling an `agent` listing creates the
 existing listing and allowance records, and the buyer calls the agent with
@@ -162,8 +174,8 @@ meant for one. Each call therefore reserves first:
 - The settlement is durable before the last response bytes are sent, as
   ADR-1505 does for consumer usage. If it cannot be stored, the response is
   aborted and nothing is charged.
-- A reservation left by a dead gateway is released after the call's longest
-  possible duration. Released calls are free.
+- A reservation left by a dead gateway is released after two hours. Released
+  calls are free, and so is a call that runs longer.
 
 This adds two short transactions to each paid call. One buyer's calls serialize
 on its counter and balance rows. Slice 3 measures this before any wider use; if
@@ -232,6 +244,8 @@ market one instead: `GET https://market.<apps domain>/calls/{call-id}`. Only
 the buying organization can read it. The reservation stays open until the job
 ends, and the job's final state decides the charge.
 
+Until slice 4 ships, a market call to such a route is refused and free.
+
 Async routes take JSON bodies only. A large document is passed as a signed URL
 to the buyer's own storage. File upload is not in this version.
 
@@ -251,7 +265,7 @@ to the buyer's own storage. File upload is not in this version.
 | # | Slice | Proves |
 |---|---|---|
 | 1 | Tables, revisions, ledger rules, test credit, flag | Rows sum to zero; a repeated settlement changes nothing |
-| 2 | Market host, `market:call`, subscriptions, `market_only`, routes with a per-call price | An account calls another account's route with its own key |
+| 2 | Market host, `market:call`, subscriptions, direct calls refused, routes with a per-call price | An account calls another account's route with its own key |
 | 3 | Per-unit pricing, streaming, disconnects, load test | The limit holds under parallel calls |
 | 4 | Async calls and the market status URL | A long document settles after its job ends |
 | 5 | MCP tools and agents | All three kinds write the same ledger |

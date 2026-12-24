@@ -20,6 +20,8 @@ var reservedAppSlugs = map[string]struct{}{
 	// edge origins.
 	"s3": {}, "ai": {}, "edge": {}, "get": {}, "identity": {}, "registry": {},
 	"origin": {}, "app-edge": {},
+	// The service marketplace (ADR-20261224104108).
+	MarketHostLabel: {},
 }
 
 // ValidAppSlug is the canonical public app-name contract shared by direct

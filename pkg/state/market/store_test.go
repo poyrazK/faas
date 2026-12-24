@@ -48,10 +48,10 @@ func open(t *testing.T) (*marketstore.Store, *pgxpool.Pool) {
 	}
 	for _, q := range []string{`CREATE TABLE accounts (id uuid PRIMARY KEY);
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
-		CREATE TABLE orgs (id uuid PRIMARY KEY);`, up, up, // the second run proves replay
+		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, personal_owner_account_id uuid);`, up, up, // the second run proves replay
 		`INSERT INTO accounts VALUES ('` + seller + `'),('` + buyer + `');
 		INSERT INTO apps (id,account_id,slug) VALUES ('` + app + `','` + seller + `','docs'),('` + buyerApp + `','` + buyer + `','web');
-		INSERT INTO orgs VALUES ('` + org + `'),('` + other + `');`} {
+		INSERT INTO orgs VALUES ('` + org + `',true,'` + buyer + `'),('` + other + `',false,NULL);`} {
 		if _, err := pool.Exec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}

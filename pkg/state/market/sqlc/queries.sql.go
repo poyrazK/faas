@@ -769,6 +769,52 @@ func (q *Queries) OwnedApp(ctx context.Context, db DBTX, arg OwnedAppParams) (st
 	return id, err
 }
 
+const paidRoutes = `-- name: PaidRoutes :many
+SELECT l.app_id::text AS app_id, (r.content->>'method')::text AS method, (r.content->>'path')::text AS path
+ FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ WHERE l.kind='route' AND l.state IN ('published','suspended') AND l.app_id IS NOT NULL
+ AND r.content->>'allow_direct' IS DISTINCT FROM 'true'
+`
+
+type PaidRoutesRow struct {
+	AppID  string
+	Method string
+	Path   string
+}
+
+// Routes that answer only marketplace calls. A suspended listing keeps its
+// route closed: its publisher never offered it for free.
+func (q *Queries) PaidRoutes(ctx context.Context, db DBTX) ([]PaidRoutesRow, error) {
+	rows, err := db.Query(ctx, paidRoutes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PaidRoutesRow{}
+	for rows.Next() {
+		var i PaidRoutesRow
+		if err := rows.Scan(&i.AppID, &i.Method, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const personalOrg = `-- name: PersonalOrg :one
+SELECT id::text AS id FROM orgs WHERE personal_owner_account_id=$1::text::uuid AND personal_org
+`
+
+func (q *Queries) PersonalOrg(ctx context.Context, db DBTX, accountID string) (string, error) {
+	row := db.QueryRow(ctx, personalOrg, accountID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const priceInForce = `-- name: PriceInForce :one
 SELECT revision, price, fee_basis_points FROM market_price_revisions
  WHERE listing_id=$1::text::uuid AND existing_from<=$2::timestamptz ORDER BY revision DESC LIMIT 1

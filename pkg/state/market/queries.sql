@@ -218,3 +218,14 @@ SELECT s.id::text AS id, s.listing_id::text AS listing_id, p.handle, l.name, l.k
 
 -- name: CountSubscriptions :one
 SELECT count(*)::integer FROM market_subscriptions WHERE buyer_org_id=sqlc.arg(org_id)::text::uuid AND ended_at IS NULL;
+
+-- name: PersonalOrg :one
+SELECT id::text AS id FROM orgs WHERE personal_owner_account_id=sqlc.arg(account_id)::text::uuid AND personal_org;
+
+-- name: PaidRoutes :many
+-- Routes that answer only marketplace calls. A suspended listing keeps its
+-- route closed: its publisher never offered it for free.
+SELECT l.app_id::text AS app_id, (r.content->>'method')::text AS method, (r.content->>'path')::text AS path
+ FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ WHERE l.kind='route' AND l.state IN ('published','suspended') AND l.app_id IS NOT NULL
+ AND r.content->>'allow_direct' IS DISTINCT FROM 'true';

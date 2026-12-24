@@ -19,6 +19,19 @@ const (
 	CodeMarketBalanceTooLow   = "market_balance_too_low"
 	CodeMarketHandleTaken     = "market_handle_taken"
 	CodeMarketListingConflict = "market_listing_conflict"
+	CodeMarketOnlyRoute       = "market_only_route"
+)
+
+// MarketHostLabel is the marketplace's host under the apps domain, where
+// buyers call services as /<publisher>/<service>.
+const MarketHostLabel = "market"
+
+// Headers an app gets with a marketplace call. The subscription ID differs
+// for each service, so publishers cannot match up a buyer. The buyer gets
+// the call ID back.
+const (
+	MarketSubscriptionHeader = "X-Faas-Market-Subscription"
+	MarketCallHeader         = "X-Faas-Market-Call"
 )
 
 // MarketPublisher is an account's public name as a seller. The handle is
