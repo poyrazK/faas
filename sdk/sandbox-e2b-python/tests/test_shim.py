@@ -74,6 +74,7 @@ class FakeGregale:
         self.controls: List[str] = []
         # ADR-20261209094558 amendment 1: resume bodies and agentd's refusal.
         self.resume_bodies: List[Dict[str, Any]] = []
+        self.pause_bodies: List[Dict[str, Any]] = []
         self.refuse_resume = False
         self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
@@ -149,6 +150,8 @@ class FakeGregale:
                     self.fork_req = json.loads(text)
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
+                if op == "/pause":
+                    self.pause_bodies.append(json.loads(text) if text else {})
                 if op == "/resume":
                     req = json.loads(text) if text else {}
                     self.resume_bodies.append(req)
@@ -816,6 +819,19 @@ class ShimTest(unittest.TestCase):
 
     # adr: 20261027090013 step 12 — a terminal is a background command on a
     # pty, driven through its input; background commands take stdin.
+    def test_a_filesystem_pause_sends_its_mode(self) -> None:
+        sbx = Sandbox.create(kind="persistent", **self.opts)
+        self.assertTrue(sbx.pause(mode="filesystem"))
+        Sandbox.connect(ID, **self.opts)
+        self.assertTrue(Sandbox.pause(ID, keep_memory=False, **self.opts))
+        Sandbox.connect(ID, **self.opts)
+        self.assertTrue(sbx.beta_pause())
+        self.assertEqual(self.fake.pause_bodies, [{"mode": "filesystem"}, {"mode": "filesystem"}, {}])
+        with self.assertRaises(InvalidArgumentException):
+            sbx.pause(mode="full", keep_memory=True)
+        with self.assertRaises(InvalidArgumentException):
+            sbx.pause(mode="disk")
+
     def test_a_persistent_session_pauses_resumes_on_connect_and_forks(self) -> None:
         sbx = Sandbox.create(kind="persistent", volume_gb=10, vcpu=2, **self.opts)
         assert self.fake.created is not None

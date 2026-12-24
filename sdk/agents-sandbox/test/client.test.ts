@@ -85,6 +85,7 @@ class FakeGregale {
   recordingsDeleted = 0;
   /** ADR-20261209094558: checkpoints, named volumes and the resume refusal. */
   resumeBodies: Record<string, unknown>[] = [];
+  pauseBodies: Record<string, unknown>[] = [];
   refuseResume = false;
   outcome?: { code: string; message?: string };
   checkpointReads = 0;
@@ -216,6 +217,7 @@ class FakeGregale {
         }
         this.outcome = undefined;
       }
+      if (path.endsWith('/pause')) this.pauseBodies.push(text ? JSON.parse(text) : {});
       this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
       return json(202, this.view());
     }
@@ -827,6 +829,13 @@ test('state serializes to its identity and resumes only on this API', async () =
   assert.equal(fake.deleted, 1);
   assert.equal(await resumed.running(), false);
   await assert.rejects(client.resume(state), /is closed/);
+});
+
+test('a filesystem pause sends its mode', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent' } });
+  assert.equal(await session.pause({ mode: 'filesystem' }), true);
+  assert.deepEqual(fake.pauseBodies, [{ mode: 'filesystem' }]);
 });
 
 test('a persistent session pauses on stop and resume resumes it', async () => {

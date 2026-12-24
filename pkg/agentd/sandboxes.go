@@ -658,7 +658,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		start.WorkspaceKey = ""
 		start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
 			FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, Fork: true, RequireNode: localFork(claim),
-			ForkedFrom: claim.ForkOf, DiskOnly: claim.DiskOnly}
+			ForkedFrom: claim.ForkOf, DiskOnly: claim.DiskOnly || c.DiskOnly}
 		if claim.CheckpointID != "" {
 			// Nodes that started this checkpoint lately likely still cache
 			// its capture (ADR-20261218142233 §8).
@@ -679,7 +679,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			// capture's node too (ADR-20261209094558 §2.5).
 			pinned := !pinnedSince.IsZero()
 			start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
-				FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, RequireNode: !c.Remote || pinned}
+				FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, RequireNode: !c.Remote || pinned, DiskOnly: c.DiskOnly}
 			if pinned && s.now().Sub(pinnedSince) > time.Duration(api.SandboxPinnedResumeWaitSec)*time.Second {
 				// That node has not taken it back (drained or gone). Booting
 				// from the newest version without the capture loses what the
@@ -1213,9 +1213,12 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	ss.mu.Lock()
 	ss.pausing, ss.captureID, ss.pauseAsked, ss.pauseVersions = true, captureID, s.now(), nil
 	base := deltaBaseKey(ss.restoredFrom)
+	// A fork waiting for this capture asked for the session's memory, so the
+	// pause keeps it (ADR-20261224185300).
+	diskOnly := ss.lease.PauseRequested && ss.lease.PauseDiskOnly && !ss.lease.ForkRequested
 	ss.mu.Unlock()
-	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
-	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base}
+	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID, "disk_only", diskOnly)
+	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base, DiskOnly: diskOnly}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: pause}}); err != nil {
 		s.pauseRefused(ctx, ss, "send failed")
 	}
@@ -1226,7 +1229,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 // SandboxCaptureDeltaChainMax deep (ADR-20261122132055 memory delta
 // amendment). vmmd uses it only with its switch on and for a small Diff.
 func deltaBaseKey(restored *agentstore.SandboxCapture) string {
-	if restored == nil || restored.DeltaDepth >= api.SandboxCaptureDeltaChainMax {
+	if restored == nil || restored.DiskOnly || restored.DeltaDepth >= api.SandboxCaptureDeltaChainMax {
 		return ""
 	}
 	return restored.StorageKey
@@ -1257,7 +1260,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	retention := time.Duration(api.SandboxPausedRetentionDays[plan.PlanIndex()]) * 24 * time.Hour
 	capture := agentstore.SandboxCapture{ID: captureID, NodeID: node, StorageKey: p.GetStorageKey(), VMStateStorageKey: p.GetVmstateStorageKey(),
 		FCVersion: p.GetFcVersion(), MemBytes: p.GetMemBytes(), VMStateBytes: p.GetVmstateBytes(), HasBacking: p.GetHasBacking(),
-		VolumeBackupID: p.GetVolumeBackupId()}
+		VolumeBackupID: p.GetVolumeBackupId(), DiskOnly: p.GetDiskOnly()}
 	if b := p.GetDeltaBaseKey(); b != "" {
 		// vmmd uploads the memory as a delta only against the base this
 		// replica named; anything else is a broken vmmd.
@@ -1294,7 +1297,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	s.metrics.sandboxPausedIn(s.now().Sub(asked))
 	s.metrics.sandboxCaptureDepth(capture.DeltaDepth)
 	s.log.Info("agentd: sandbox paused", "sandbox_id", ss.claim.ID, "node", node, "capture_id", captureID,
-		"mem_bytes", p.GetMemBytes(), "pause_ms", p.GetPauseMs())
+		"disk_only", capture.DiskOnly, "mem_bytes", p.GetMemBytes(), "pause_ms", p.GetPauseMs())
 	return nil
 }
 
@@ -1393,6 +1396,8 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 		source, reason = resumeRemote, ""
 	case ss.acceptedOlderVolumes:
 		reason = coldOlderVolumeAccepted
+	case ss.claim.Resume != nil && ss.claim.Resume.DiskOnly:
+		reason = coldFilesystemPause
 	case ss.claim.Resume != nil:
 		reason = "restore_failed"
 	}
@@ -1475,11 +1480,7 @@ func (s *Sandboxes) sweepCaptures(ctx context.Context) error {
 	for _, c := range captures {
 		snap := state.Snapshot{StorageKey: c.StorageKey}
 		if s.now().Sub(c.CreatedAt) < sandboxCaptureUploadWindow {
-			uploaded := []string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}
-			if c.HasBacking {
-				uploaded = append(uploaded, state.SnapshotBackingKey(snap))
-			}
-			held, err := s.storeHoldsAll(ctx, uploaded)
+			held, err := s.storeHoldsAll(ctx, captureObjectKeys(c))
 			if err != nil {
 				errs = append(errs, fmt.Errorf("check capture %s: %w", c.ID, err))
 				continue
@@ -1509,6 +1510,21 @@ func (s *Sandboxes) sweepCaptures(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// captureObjectKeys are the objects vmmd wrote for a capture: memory,
+// vmstate, private drive and the backing identity, or the drive alone for a
+// filesystem pause's (ADR-20261224185300).
+func captureObjectKeys(c agentstore.SandboxCapture) []string {
+	snap := state.Snapshot{StorageKey: c.StorageKey}
+	if c.DiskOnly {
+		return []string{state.SnapshotDriveKey(snap)}
+	}
+	keys := []string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}
+	if c.HasBacking {
+		keys = append(keys, state.SnapshotBackingKey(snap))
+	}
+	return keys
+}
+
 // sweepDurability marks a paused session's durability remote once the
 // shared store holds its whole capture (ADR-20261122132055 §2): vmmd writes a
 // capture to its node first and uploads it after the pause.
@@ -1529,12 +1545,8 @@ func (s *Sandboxes) sweepDurability(ctx context.Context) error {
 		}
 	}()
 	for _, c := range captures {
-		snap := state.Snapshot{StorageKey: c.StorageKey}
 		// A delta capture rebuilds from its bases, so they count too.
-		keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
-		if c.HasBacking {
-			keys = append(keys, state.SnapshotBackingKey(snap))
-		}
+		keys := append(captureObjectKeys(c), c.DeltaChainKeys...)
 		if c.HasVolume {
 			// Another node restores the capture only with the session's
 			// volume as the capture left it (ADR-20261122132055 §4).

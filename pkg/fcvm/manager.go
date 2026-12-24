@@ -7036,7 +7036,7 @@ func (m *Manager) parkCapture(ctx context.Context, instance string, spec Snapsho
 	if err := errors.Join(snapshotErr, cleanupErr); err != nil {
 		return SnapshotInfo{}, cleanupErr == nil, fmt.Errorf("park %s: %w", instance, err)
 	}
-	if spec.nativeRuntime == nil {
+	if spec.nativeRuntime == nil && !spec.diskOnly {
 		// The native producer already published the backing object exclusively.
 		// A sealed park (slice 3d-3) publishes its backing through the sealing
 		// store too, as WarmSnapshot does.

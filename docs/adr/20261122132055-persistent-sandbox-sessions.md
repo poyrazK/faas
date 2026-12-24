@@ -48,6 +48,7 @@ The parts exist. Firecracker captures and restores a VM's memory. Captures are s
   - guest-init's resume hook runs as for any restore. Network connections the guest held are gone, as after any pause; listening sockets survive.
 - **A capture is used once.** Resuming consumes the capture, and the next pause makes a new one. Nothing else may restore a session capture; fork has its own (§3).
 - **Cold boot still works (ADR-005).** A capture that cannot be restored (lost, stale Firecracker version, a CPU the node cannot carry, a failed integrity check) resumes the session by cold-booting its image on its workspace volume, and the session reports `resumed_cold: true`. Memory state is lost then, never the volume. **Invariant (new, enforced like invariant 3):** a paused session always has a restorable capture or a backed-up workspace volume, never neither.
+- **Files alone.** ADR-20261224185300 (proposed) adds a pause that leaves the memory out.
 - **Diffs.** After the first full capture, later pauses capture only the pages written since the last restore (Firecracker diff snapshots), merged into a full image in the background. This shortens pause and upload; restores always use a full image.
 
 ### 3. Fork

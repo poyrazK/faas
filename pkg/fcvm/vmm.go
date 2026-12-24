@@ -4026,6 +4026,9 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		return SnapshotInfo{}, fmt.Errorf("vmm: pause: %w", err)
 	}
 	timer.mark("pause")
+	if spec.diskOnly {
+		return v.captureDrive(ctx, l, spec, root, timer)
+	}
 	restoreSnapshotLimit, snapshotErr := v.widenSnapshotFence(l)
 	if snapshotErr != nil {
 		return SnapshotInfo{}, snapshotErr
@@ -4300,17 +4303,8 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	timer.mark("publish_mem")
 
 	if driveKey != "" {
-		// nolint:forbidigo // frozenDrivePath is a vmmd-created immutable clone.
-		f, oerr := os.Open(frozenDrivePath)
-		if oerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot private drive for publish: %w", oerr)
-		}
-		if perr := store.Put(ctx, driveKey, storage.WithDriveDeltaBase(f, v.driveBaseKey(l.Instance))); perr != nil {
-			_ = f.Close()
-			return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot private drive: %w", perr)
-		}
-		if cerr := f.Close(); cerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: close snapshot private drive: %w", cerr)
+		if err := v.publishFrozenDrive(ctx, store, l.Instance, driveKey, frozenDrivePath); err != nil {
+			return SnapshotInfo{}, err
 		}
 	}
 	timer.mark("publish_drive")
@@ -4343,6 +4337,51 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	// responsible caller (Manager.WarmSnapshot → vmm.WarmSnapshot
 	// → vmmdgrpc.WarmSnapshot) MUST fire ResumeVM on success.
 	return SnapshotInfo{MemBytes: memBytes, VMStateBytes: stateBytes, StoredBytes: storedBytes}, nil
+}
+
+// publishFrozenDrive stores a drive freezeSnapshotDrive cloned under key.
+func (v *JailerVMM) publishFrozenDrive(ctx context.Context, store storage.StorageBackend, instance, key, path string) error {
+	// nolint:forbidigo // path is a vmmd-created immutable clone.
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("vmm: open snapshot private drive for publish: %w", err)
+	}
+	if err := store.Put(ctx, key, storage.WithDriveDeltaBase(f, v.driveBaseKey(instance))); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("vmm: publish snapshot private drive: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("vmm: close snapshot private drive: %w", err)
+	}
+	return nil
+}
+
+// captureDrive publishes the paused VM's private drive alone
+// (ADR-20261224185300): Firecracker writes no snapshot, so the capture costs
+// the drive's reflink and upload, whatever the guest's memory size. The
+// caller synced the guest first; writes after that are lost, as in a power
+// cut, and ext4 replays its journal at the next boot.
+func (v *JailerVMM) captureDrive(ctx context.Context, l Lease, spec SnapshotSpec, root string, timer *captureTimer) (SnapshotInfo, error) {
+	store := v.storage
+	if spec.Storage != nil {
+		store = spec.Storage
+	}
+	key := state.SnapshotDriveKey(state.Snapshot{StorageKey: spec.StorageKey})
+	if key == "" || store == nil {
+		return SnapshotInfo{}, errors.New("vmm: a disk-only capture needs a v2 capture key and a storage backend")
+	}
+	path, size, written, err := v.freezeSnapshotDrive(root, l.Instance)
+	if err != nil {
+		return SnapshotInfo{}, fmt.Errorf("vmm: freeze snapshot private drive: %w", err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	timer.mark("freeze_drive")
+	if err := v.publishFrozenDrive(ctx, store, l.Instance, key, path); err != nil {
+		return SnapshotInfo{}, err
+	}
+	timer.mark("publish_drive")
+	logSnapshotCaptureTiming(l.Instance, spec.StorageKey, false, 0, written, timer)
+	return SnapshotInfo{StoredBytes: snapshotDriveStoredBytes(written, path, size)}, nil
 }
 
 // freezeSnapshotDrive creates an immutable copy of the private drive backing

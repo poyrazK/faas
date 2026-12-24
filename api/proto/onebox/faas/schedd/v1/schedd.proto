@@ -1428,6 +1428,10 @@ message SandboxRunPause {
   // base its memory may upload as a delta against (ADR-20261122132055
   // memory delta amendment). Empty uploads the whole image.
   string delta_base_key = 2;
+  // disk_only: capture the session's disk without its memory (filesystem
+  // pause, ADR-20261224185300). A node from before it, or one whose guest
+  // could not sync, captures the memory too; the answer's disk_only tells.
+  bool disk_only = 3;
 }
 
 // SandboxRunResume restores a paused session from its capture
@@ -1449,7 +1453,8 @@ message SandboxRunResume {
   // fork restores (GREGALE_FORKED_FROM, §3). Only with fork.
   string forked_from = 8;
   // disk_only: boot the capture's disk without its memory
-  // (ADR-20261218142233 §5). Only with fork.
+  // (ADR-20261218142233 §5), also when the capture has none
+  // (ADR-20261224185300).
   bool disk_only = 9;
   // warm_node_ids are nodes that recently started sessions from the same
   // checkpoint, newest first: their node caches likely hold the capture,
@@ -1940,6 +1945,9 @@ message SandboxRunPaused {
   // delta_base_key is the base vmmd handed the capture's memory upload, or
   // empty when it uploads whole (memory delta amendment).
   string delta_base_key = 9;
+  // disk_only: the capture holds the disk alone (ADR-20261224185300): its
+  // memory keys name no object and its sizes are zero.
+  bool disk_only = 10;
 }
 
 message SandboxRunPauseRefused {

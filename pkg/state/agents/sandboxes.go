@@ -111,8 +111,11 @@ type Sandbox struct {
 	ResumeRequestedAt *time.Time
 	PausedAt          *time.Time
 	Durability        string
-	ResumedCold       bool
-	ForkedFrom        string
+	// PauseMode is what a paused session's capture holds, api.SandboxPause*,
+	// or empty without one (ADR-20261224185300).
+	PauseMode   string
+	ResumedCold bool
+	ForkedFrom  string
 	// CheckpointID is the checkpoint the session started from
 	// (ADR-20261209094558 §1.4).
 	CheckpointID string
@@ -644,23 +647,33 @@ var ErrSandboxVolumeVersionBehind = errors.New("the sandbox's newest named volum
 // (ADR-20261122132055 §1). A session already pausing or paused is answered
 // as it is.
 func (s *Store) PauseSandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
-	return s.requestPauseOrResume(ctx, accountID, id, true, false)
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{pause: true})
+}
+
+// PauseSandboxFilesystem is PauseSandbox keeping the session's disk without
+// its memory (ADR-20261224185300): the resume boots it cold.
+func (s *Store) PauseSandboxFilesystem(ctx context.Context, accountID, id string) (Sandbox, error) {
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{pause: true, diskOnly: true})
 }
 
 // ResumeSandbox asks agentd to resume a paused persistent session. A
 // session already resuming or running is answered as it is.
 func (s *Store) ResumeSandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
-	return s.requestPauseOrResume(ctx, accountID, id, false, false)
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{})
 }
 
 // ResumeSandboxAccepting is ResumeSandbox for an owner who accepts that a
 // session refused with ErrSandboxVolumeVersionBehind boots from its written
 // volumes' newest stored versions, without its capture.
 func (s *Store) ResumeSandboxAccepting(ctx context.Context, accountID, id string) (Sandbox, error) {
-	return s.requestPauseOrResume(ctx, accountID, id, false, true)
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{acceptOlder: true})
 }
 
-func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, pause, acceptOlder bool) (Sandbox, error) {
+// pauseRequest is a pause (of the disk alone with diskOnly), or a resume
+// (accepting older volume versions with acceptOlder).
+type pauseRequest struct{ pause, diskOnly, acceptOlder bool }
+
+func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, req pauseRequest) (Sandbox, error) {
 	if !isUUID(id) {
 		return Sandbox{}, ErrNotFound
 	}
@@ -672,12 +685,12 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		return sb, ErrSandboxNotPausable
 	}
 	var n int64
-	if pause {
+	if req.pause {
 		switch sb.State {
 		case SandboxPausing, SandboxPaused:
 			return sb, nil
 		}
-		n, err = s.q.RequestSandboxSessionPause(ctx, s.pool, sqlc.RequestSandboxSessionPauseParams{SessionID: id, AccountID: accountID})
+		n, err = s.q.RequestSandboxSessionPause(ctx, s.pool, sqlc.RequestSandboxSessionPauseParams{DiskOnly: req.diskOnly, SessionID: id, AccountID: accountID})
 	} else {
 		switch sb.State {
 		case SandboxResuming, SandboxReady, SandboxFrozen, SandboxQueued, SandboxStarting:
@@ -690,7 +703,7 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		if plan := api.Plan(load.Plan); !plan.Valid() || api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
 			return sb, ErrSandboxPlanNoPersistent
 		}
-		if err := s.checkResumeVolumes(ctx, accountID, id, acceptOlder); err != nil {
+		if err := s.checkResumeVolumes(ctx, accountID, id, req.acceptOlder); err != nil {
 			return sb, err
 		}
 		n, err = s.q.RequestSandboxSessionResume(ctx, s.pool, sqlc.RequestSandboxSessionResumeParams{SessionID: id, AccountID: accountID})
@@ -701,7 +714,7 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 	if n == 0 {
 		return sb, ErrSandboxNotPausable
 	}
-	if pause {
+	if req.pause {
 		s.nudgeSandboxSession(ctx, id)
 	}
 	return s.Sandbox(ctx, accountID, id)
@@ -772,7 +785,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
-		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
+		Durability: row.Durability, PauseMode: row.PauseMode, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,
