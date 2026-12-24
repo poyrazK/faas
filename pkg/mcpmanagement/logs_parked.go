@@ -41,7 +41,7 @@ func (m *management) parkedLogs(ctx context.Context, args logsArgs, limit int) (
 	if !ok {
 		return nil, m.noParkedLogs(ctx, args.App)
 	}
-	body, err := m.logsClient().StreamAppArchivedLogs(ctx, args.App, selector)
+	body, err := m.edgeClient().StreamAppArchivedLogs(ctx, args.App, selector)
 	if err != nil {
 		return nil, err
 	}
