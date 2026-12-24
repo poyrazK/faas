@@ -107,7 +107,7 @@ func TestMetalSandboxFreezeFinishBench(t *testing.T) {
 		if browser {
 			exec(freezeFinishPage)
 			act("navigate", "--timeout", "60", "--", "http://127.0.0.1:8772/")
-			work = func() { act("screenshot") }
+			work = func() { act("snapshot") }
 			work()
 		} else {
 			exec(freezeFinishProcess)
