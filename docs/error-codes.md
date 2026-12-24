@@ -154,7 +154,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached; Too many event batches; Too many requests
+HTTP 429 Too Many Requests · Too many requests; API rate limit reached; Too many event batches
 
 See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
