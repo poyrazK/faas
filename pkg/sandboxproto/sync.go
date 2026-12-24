@@ -88,6 +88,9 @@ type FetchResult struct {
 type ManifestResult struct {
 	Entries int   `json:"entries"`
 	Bytes   int64 `json:"bytes"`
+	// Dirs says the manifest lists directories, as asked, and that
+	// file_apply takes wsync.OpMakeDir and OpRemoveDir.
+	Dirs bool `json:"dirs,omitempty"`
 }
 
 func (r Request) validateManifest() error {
