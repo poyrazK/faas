@@ -208,7 +208,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261221232534100_sandbox_tools.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
-		"20261224145952100_sandbox_session_identity.sql",
+		"20261224181130100_sandbox_session_identity.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
