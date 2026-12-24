@@ -57,7 +57,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 		// ADR-20261223120000: agents released with an app.
 		"20261223202430200_agents_as_code.sql", "20261223202430500_agent_dev_runs.sql",
-		"20261223202430600_agent_release_tests.sql", "20261223202430800_agent_images.sql"} {
+		"20261223202430600_agent_release_tests.sql", "20261223202430800_agent_images.sql",
+		"20261224190100100_agent_run_results.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -140,8 +141,20 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		}
 		return fits
 	}
-	if !reserve("lease-a", 600, expires) || reserve("lease-b", 600, expires) {
+	refusedLast := func() bool {
+		t.Helper()
+		var set bool
+		if err := pool.QueryRow(ctx, `SELECT refused_at IS NOT NULL FROM agent_run_ai_spend WHERE run_id = $1`, run.ID).Scan(&set); err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	if !reserve("lease-a", 600, expires) || refusedLast() || reserve("lease-b", 600, expires) {
 		t.Fatal("two reservations passed the cap together")
+	}
+	// adr: 20261224190100 — the latest call's refusal is kept, until one fits.
+	if !refusedLast() {
+		t.Fatal("the refusal was not recorded")
 	}
 	if err := a.SettleAgentRunSpend(ctx, run.ID, "lease-a", 300); err != nil {
 		t.Fatal(err)
@@ -154,6 +167,9 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 	}
 	if !reserve("lease-e", 600, time.Now().Add(-time.Second)) || !reserve("lease-f", 700, expires) {
 		t.Fatal("a lapsed reservation still held the cap")
+	}
+	if refusedLast() {
+		t.Fatal("a call that fits did not clear the refusal")
 	}
 	if err := a.SettleAgentRunSpend(ctx, run.ID, "lease-f", 700); err != nil {
 		t.Fatal(err)

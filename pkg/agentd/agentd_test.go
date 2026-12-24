@@ -214,6 +214,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261223202430200_agents_as_code.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
+		// ADR-20261224190100: checked results, GitHub results, budget stops.
+		"20261224190100100_agent_run_results.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -286,6 +288,9 @@ type fakeSchedd struct {
 	// one; badWorkspace makes it report another digest.
 	workspace    []byte
 	badWorkspace bool
+	// result and files, when set, replace those of a run that succeeds.
+	result json.RawMessage
+	files  []agentrunproto.OutputFile
 }
 
 func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
@@ -339,6 +344,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	}
 	result := agentrunproto.Result{Status: agentrunproto.StatusSucceeded, Result: json.RawMessage(`{"verdict":"ok"}`),
 		Files: []agentrunproto.OutputFile{agentrunproto.NewOutputFile("report.md", []byte("# ok"))}}
+	if f.result != nil {
+		result.Result = f.result
+	}
+	if f.files != nil {
+		result.Files = f.files
+	}
 	if run.Command[0] == "partial" {
 		result.Status, result.ExitCode = agentrunproto.StatusTimedOut, 143
 		if !run.PartialOutputs {

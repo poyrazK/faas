@@ -229,7 +229,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223120000: agents released with an app.
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
-		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql"} {
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
+		// ADR-20261224190100: checked results, GitHub results, budget stops.
+		"20261224190100100_agent_run_results.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
