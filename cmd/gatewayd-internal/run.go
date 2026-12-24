@@ -98,6 +98,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/trafficdeadline"
 	"github.com/onebox-faas/faas/pkg/trafficrevocation"
@@ -3393,6 +3394,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	handler.WithEdgeFlags(deps.platformFlags)
 	handler.WithTrafficRevocationFenceFlags(deps.platformFlags)
 	handler.WithCapabilities(deps.capabilityAllowed)
+	if deps.pool != nil {
+		handler.WithMarket(marketstore.New(deps.pool))
+		go handler.WatchMarket(ctx)
+	}
 	// ADR-978: order the warm-capacity queue by route priority. Rules are
 	// read only for requests that have to queue, through a 30 s cache.
 	if pgStore := deps.pgStore; pgStore != nil {

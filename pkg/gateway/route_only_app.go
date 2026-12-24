@@ -18,7 +18,7 @@ import (
 // own deployment smoke and route probes still reach it.
 func (h *Handler) refuseDirectRouteApp(w http.ResponseWriter, r *http.Request, app App) bool {
 	if !directRouteAppRequest(r, app) {
-		return false
+		return h.refuseUnpaidMarketRoute(w, r, app)
 	}
 	keepFromSharedCaches(w)
 	api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not served here",
