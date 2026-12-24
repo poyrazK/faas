@@ -257,9 +257,8 @@ type SandboxPreviewRoute struct {
 	Ports map[int]string
 	// TCPPorts maps each port that holds a public TCP port to it.
 	TCPPorts map[int]int
-	// AllowedIPs maps each port that has an allowlist to it. A port in the
-	// map with no ranges admits nobody (api.SandboxClientAllowed).
-	AllowedIPs map[int][]netip.Prefix
+	// AllowedIPs are the account's and the ports' IP allowlists.
+	AllowedIPs api.SandboxAllowlists
 }
 
 // PreviewRoute reads a session's route. ErrNotFound: no such session.
@@ -277,7 +276,10 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 	}
 	r := SandboxPreviewRoute{AccountID: row.AccountID, Plan: row.Plan, State: row.State, NodeID: row.NodeID,
 		InstanceID: row.InstanceID, Ports: map[int]string{}, TCPPorts: map[int]int{},
-		AllowedIPs: parsePortAllowedIPs(row.PortAllowedIps)}
+		AllowedIPs: api.SandboxAllowlists{Ports: parsePortAllowedIPs(row.PortAllowedIps)}}
+	if len(row.AccountAllowedIps) > 0 {
+		r.AllowedIPs.Account = parsePrefixes(row.AccountAllowedIps)
+	}
 	for _, pair := range strings.Split(row.Ports, ",") {
 		p, vis, ok := strings.Cut(pair, ":")
 		if n, err := strconv.Atoi(p); ok && err == nil {
@@ -296,7 +298,6 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 }
 
 // parsePortAllowedIPs reads GetSandboxPreviewRoute's port=range range… pairs.
-// A range it cannot read is left out, which only narrows the port's list.
 func parsePortAllowedIPs(pairs string) map[int][]netip.Prefix {
 	out := map[int][]netip.Prefix{}
 	for _, pair := range strings.Split(pairs, ",") {
@@ -305,13 +306,44 @@ func parsePortAllowedIPs(pairs string) map[int][]netip.Prefix {
 		if err != nil {
 			continue
 		}
-		list := []netip.Prefix{}
-		for _, r := range strings.Fields(ranges) {
-			if prefix, err := netip.ParsePrefix(r); err == nil {
-				list = append(list, prefix)
-			}
-		}
-		out[port] = list
+		out[port] = parsePrefixes(strings.Fields(ranges))
 	}
 	return out
+}
+
+// parsePrefixes reads a stored allowlist; never nil. A range it cannot read
+// is left out, which only narrows the list.
+func parsePrefixes(ranges []string) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(ranges))
+	for _, r := range ranges {
+		if prefix, err := netip.ParsePrefix(r); err == nil {
+			out = append(out, prefix)
+		}
+	}
+	return out
+}
+
+// SandboxPreviewPolicy reads the account's default IP allowlist of sandbox
+// ports (ADR-20261224140700 §2), empty when it has none.
+func (s *Store) SandboxPreviewPolicy(ctx context.Context, accountID string) ([]string, error) {
+	row, err := s.q.GetSandboxPreviewPolicy(ctx, s.pool, accountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read sandbox preview policy: %w", err)
+	}
+	return row.AllowedIps, nil
+}
+
+// PutSandboxPreviewPolicy replaces the account's default IP allowlist, in the
+// form api.ParseSandboxAllowedIPs returns. The gateways check it on live
+// sessions too.
+func (s *Store) PutSandboxPreviewPolicy(ctx context.Context, accountID string, allowedIPs []string) ([]string, error) {
+	row, err := s.q.PutSandboxPreviewPolicy(ctx, s.pool, sqlc.PutSandboxPreviewPolicyParams{AccountID: accountID,
+		AllowedIps: append([]string{}, allowedIPs...)})
+	if err != nil {
+		return nil, fmt.Errorf("put sandbox preview policy: %w", err)
+	}
+	return row.AllowedIps, nil
 }

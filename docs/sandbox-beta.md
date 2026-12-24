@@ -102,6 +102,8 @@ SDK) from their public registries.
   default. In a browser, open the URL with `?gregale_preview_token=`. From
   code, send the token as `Authorization: Bearer`. The CLI forwards a local
   port to a TCP port in the session (`gregale sandbox session port-forward`).
+  Paid plans can limit a port, or every port, to IP addresses you list
+  ([how](sandbox-migration.md#limit-who-reaches-a-port-by-ip-address)).
 - **Browser** (Hobby and up, `web` network, at least 1024 MB):
   - Chromium over CDP, and browser actions.
   - A live view you can watch or take over.

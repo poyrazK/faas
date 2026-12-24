@@ -2222,12 +2222,15 @@ DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND 
 -- tcp_ports pairs each port that holds a public TCP port with it, so
 -- gatewayd-public admits a connection only while the port still owns it.
 -- port_allowed_ips lists each restricted port as port=range range…
--- (ADR-20261224140700).
+-- (ADR-20261224140700); account_allowed_ips is the account's own list, which
+-- holds on every port besides the port's.
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
   coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
-  coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips
+  coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips,
+  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ LEFT JOIN sandbox_preview_policies pol ON pol.account_id=sb.account_id
  CROSS JOIN LATERAL (
    SELECT string_agg(p.port::text || ':' || CASE WHEN controls.private THEN 'private' ELSE p.visibility END,
      ',' ORDER BY p.port) AS ports,
@@ -2715,6 +2718,16 @@ UPDATE sandbox_actions SET pdf_key = NULL WHERE id = sqlc.arg(id)::text::uuid;
 -- name: GetSandboxEgressPolicy :one
 -- ADR-20261117091026 §2: the account's default web-mode domain policy.
 SELECT allow_rules, deny_rules, updated_at FROM sandbox_egress_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: GetSandboxPreviewPolicy :one
+-- The account's default IP allowlist of sandbox ports (ADR-20261224140700).
+SELECT allowed_ips, updated_at FROM sandbox_preview_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: PutSandboxPreviewPolicy :one
+INSERT INTO sandbox_preview_policies (account_id, allowed_ips)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(allowed_ips)::text[])
+ON CONFLICT (account_id) DO UPDATE SET allowed_ips = EXCLUDED.allowed_ips, updated_at = now()
+RETURNING allowed_ips, updated_at;
 
 -- name: PutSandboxEgressPolicy :one
 INSERT INTO sandbox_egress_policies (account_id, allow_rules, deny_rules)

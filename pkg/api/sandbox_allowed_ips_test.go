@@ -22,7 +22,7 @@ func TestParseSandboxAllowedIPs(t *testing.T) {
 	}
 }
 
-func TestSandboxClientAllowed(t *testing.T) {
+func TestSandboxAllowlists(t *testing.T) {
 	lists := map[int][]netip.Prefix{
 		3000: {netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("2001:db8::/32")},
 		4000: {},
@@ -46,8 +46,32 @@ func TestSandboxClientAllowed(t *testing.T) {
 		if tc.client != "" {
 			client = netip.MustParseAddr(tc.client)
 		}
-		if got := SandboxClientAllowed(lists, tc.port, client); got != tc.want {
+		if got := (SandboxAllowlists{Ports: lists}).Allows(tc.port, client); got != tc.want {
 			t.Errorf("port %d from %q = %v, want %v", tc.port, tc.client, got, tc.want)
 		}
+	}
+}
+
+// A client must be on the account's list and on the port's.
+func TestSandboxAllowlistsAccount(t *testing.T) {
+	l := SandboxAllowlists{Account: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
+		Ports: map[int][]netip.Prefix{3000: {netip.MustParsePrefix("203.0.113.7/32"), netip.MustParsePrefix("198.51.100.0/24")}}}
+	for _, tc := range []struct {
+		port   int
+		client string
+		want   bool
+	}{
+		{3000, "203.0.113.7", true},
+		{3000, "203.0.113.8", false},
+		{3000, "198.51.100.7", false},
+		{8080, "203.0.113.8", true},
+		{8080, "198.51.100.7", false},
+	} {
+		if got := l.Allows(tc.port, netip.MustParseAddr(tc.client)); got != tc.want {
+			t.Errorf("port %d from %s = %v, want %v", tc.port, tc.client, got, tc.want)
+		}
+	}
+	if l.Allows(8080, netip.Addr{}) || (SandboxAllowlists{Account: []netip.Prefix{}}).Allows(8080, netip.MustParseAddr("203.0.113.7")) {
+		t.Error("an unknown client or an unreadable account list was admitted")
 	}
 }

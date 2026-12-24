@@ -1729,6 +1729,12 @@ type SandboxPort struct {
 	AllowedIps    []string
 }
 
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type SandboxRunningBillingNotice struct {
 	AccountID pgtype.UUID
 	LiveDate  pgtype.Date

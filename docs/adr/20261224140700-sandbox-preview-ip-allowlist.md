@@ -28,7 +28,7 @@ A preview token travels in a URL, so it leaks through chat, logs and browser his
 
 - **Per port:** `ports[].allowed_ips` when a session is created, `allowed_ips` on `POST /v1/sandboxes/{id}/ports`, and `allowed_ips` on `POST /v1/sandboxes/{id}/live` for the browser's live view port. Port views show it.
 - **Left out, the port keeps the list it has.** SDK helpers expose a port again on every call, and that must not open a restricted port. `"allowed_ips": []` clears it.
-- **Account default (slice 2):** `GET` and `PUT /v1/sandbox-preview-policy`, `{"allowed_ips": [...]}`. The gateways check it on every port of every session *as well as* the port's own list: a client must be on both. So a port can narrow the account's list and never widen it, a change reaches live sessions, and nothing has to be compared when a port is exposed.
+- **Account default:** `GET` and `PUT /v1/sandbox-preview-policy`, `{"allowed_ips": [...]}`. The gateways check it on every port of every session *as well as* the port's own list: a client must be on both. So a port can narrow the account's list and never widen it, a change reaches live sessions, and nothing has to be compared when a port is exposed. A `PUT` without the field is refused, so a forgotten field never opens every port. It is written with the same key scopes as the account's egress policy.
 
 ### 3. Who may set it
 
@@ -52,14 +52,15 @@ A client whose network has IPv6 usually arrives over IPv6, so a list with only t
 
 ### 6. Rollout and skew
 
-- Expand-only: `sandbox_ports.allowed_ips text[] NOT NULL DEFAULT '{}'`. An older apid leaves the column alone when it exposes a port again.
+- Expand-only: `sandbox_ports.allowed_ips text[] NOT NULL DEFAULT '{}'` and the table `sandbox_preview_policies` (one row per account that set a list). An older apid leaves the column alone when it exposes a port again.
 - **An older gateway ignores the list and serves the port to anyone.** So apid refuses a non-empty list as `sandbox_unsupported` until `FAAS_SANDBOX_PREVIEW_ALLOWLIST=1`, which is set only once `gatewayd-public` and every `gatewayd-internal` run this release. Rolling a gateway back past it needs the switch off and the stored lists reviewed first.
 - The gateways always enforce stored lists, whatever the switch says. Turning it off stops new lists and opens nothing.
 
-### 7. Slices
+### 7. Surfaces
 
-1. The per-port list: API, storage and enforcement on every entry point.
-2. The account default, the CLI, SDK and MCP surfaces, docs and a journey.
+- CLI: `gregale sandbox preview policy get|set|clear` for the account's list. The CLI has no command that exposes a port, so a port's list is set through the API, the SDKs and MCP.
+- SDKs: `allowedIps` / `allowed_ips` on the E2B clients' expose call and `portAllowedIps` on the Agents SDK client. They fail when the answer does not show the list, because a control plane that ignores the field leaves the port open.
+- MCP: `allowed_ips` on `gregale_expose_sandbox_port`. The question before a public port names the addresses, and an answer given for one list does not carry to another.
 
 ## Rejected alternatives
 

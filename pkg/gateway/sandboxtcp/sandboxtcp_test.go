@@ -337,7 +337,7 @@ func TestTargetsCheckTheAllowlist(t *testing.T) {
 	route := tcpd.Route{AppID: sandboxID, GuestPort: 5432, PublicPort: 50001, ListenerName: "port-5432", Protocol: "tcp"}
 	targets := &sandboxtcp.Targets{Store: &fakeStore{route: agentstore.SandboxPreviewRoute{Plan: string(api.PlanPro), State: agentstore.SandboxReady,
 		NodeID: "n", InstanceID: "i", Ports: map[int]string{5432: "public"}, TCPPorts: map[int]int{5432: 50001},
-		AllowedIPs: map[int][]netip.Prefix{5432: {netip.MustParsePrefix("203.0.113.0/24")}}}}}
+		AllowedIPs: api.SandboxAllowlists{Ports: map[int][]netip.Prefix{5432: {netip.MustParsePrefix("203.0.113.0/24")}}}}}}
 	if _, err := targets.ResolveTarget(ingressroute.WithPeer(context.Background(), netip.MustParseAddr("203.0.113.7")), route); err != nil {
 		t.Errorf("an allowed client: %v", err)
 	}

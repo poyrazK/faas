@@ -839,6 +839,13 @@ type SandboxEgressPolicy struct {
 	Deny  []string `json:"deny"`
 }
 
+// SandboxPreviewPolicy is the account's default IP allowlist of sandbox
+// ports (ADR-20261224140700 §2): a client must be on it, besides a port's own
+// list, to reach any port of any session. Empty is no restriction.
+type SandboxPreviewPolicy struct {
+	AllowedIPs []string `json:"allowed_ips"`
+}
+
 // SandboxEgress is a session's egress record (ADR-20261117091026 §4): the
 // policy it was admitted under and the domains it was granted or refused.
 type SandboxEgress struct {

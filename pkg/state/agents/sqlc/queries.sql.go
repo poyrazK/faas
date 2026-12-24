@@ -11232,12 +11232,31 @@ func (q *Queries) GetSandboxJobPullRequestTrigger(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const getSandboxPreviewPolicy = `-- name: GetSandboxPreviewPolicy :one
+SELECT allowed_ips, updated_at FROM sandbox_preview_policies WHERE account_id = $1::text::uuid
+`
+
+type GetSandboxPreviewPolicyRow struct {
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
+}
+
+// The account's default IP allowlist of sandbox ports (ADR-20261224140700).
+func (q *Queries) GetSandboxPreviewPolicy(ctx context.Context, db DBTX, accountID string) (GetSandboxPreviewPolicyRow, error) {
+	row := db.QueryRow(ctx, getSandboxPreviewPolicy, accountID)
+	var i GetSandboxPreviewPolicyRow
+	err := row.Scan(&i.AllowedIps, &i.UpdatedAt)
+	return i, err
+}
+
 const getSandboxPreviewRoute = `-- name: GetSandboxPreviewRoute :one
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
   coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
-  coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips
+  coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips,
+  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ LEFT JOIN sandbox_preview_policies pol ON pol.account_id=sb.account_id
  CROSS JOIN LATERAL (
    SELECT string_agg(p.port::text || ':' || CASE WHEN controls.private THEN 'private' ELSE p.visibility END,
      ',' ORDER BY p.port) AS ports,
@@ -11260,14 +11279,15 @@ type GetSandboxPreviewRouteParams struct {
 }
 
 type GetSandboxPreviewRouteRow struct {
-	AccountID      string
-	Plan           string
-	State          string
-	NodeID         string
-	InstanceID     string
-	Ports          string
-	TcpPorts       string
-	PortAllowedIps string
+	AccountID         string
+	Plan              string
+	State             string
+	NodeID            string
+	InstanceID        string
+	Ports             string
+	TcpPorts          string
+	PortAllowedIps    string
+	AccountAllowedIps []string
 }
 
 // What gatewayd-internal caches to route a preview host: the session's
@@ -11275,7 +11295,8 @@ type GetSandboxPreviewRouteRow struct {
 // tcp_ports pairs each port that holds a public TCP port with it, so
 // gatewayd-public admits a connection only while the port still owns it.
 // port_allowed_ips lists each restricted port as port=range range…
-// (ADR-20261224140700).
+// (ADR-20261224140700); account_allowed_ips is the account's own list, which
+// holds on every port besides the port's.
 func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSandboxPreviewRouteParams) (GetSandboxPreviewRouteRow, error) {
 	row := db.QueryRow(ctx, getSandboxPreviewRoute, arg.DesktopPorts, arg.BrowserPorts, arg.SessionID)
 	var i GetSandboxPreviewRouteRow
@@ -11288,6 +11309,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 		&i.Ports,
 		&i.TcpPorts,
 		&i.PortAllowedIps,
+		&i.AccountAllowedIps,
 	)
 	return i, err
 }
@@ -22309,6 +22331,30 @@ func (q *Queries) PutSandboxPipelineAppPolicy(ctx context.Context, db DBTX, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const putSandboxPreviewPolicy = `-- name: PutSandboxPreviewPolicy :one
+INSERT INTO sandbox_preview_policies (account_id, allowed_ips)
+VALUES ($1::text::uuid, $2::text[])
+ON CONFLICT (account_id) DO UPDATE SET allowed_ips = EXCLUDED.allowed_ips, updated_at = now()
+RETURNING allowed_ips, updated_at
+`
+
+type PutSandboxPreviewPolicyParams struct {
+	AccountID  string
+	AllowedIps []string
+}
+
+type PutSandboxPreviewPolicyRow struct {
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) PutSandboxPreviewPolicy(ctx context.Context, db DBTX, arg PutSandboxPreviewPolicyParams) (PutSandboxPreviewPolicyRow, error) {
+	row := db.QueryRow(ctx, putSandboxPreviewPolicy, arg.AccountID, arg.AllowedIps)
+	var i PutSandboxPreviewPolicyRow
+	err := row.Scan(&i.AllowedIps, &i.UpdatedAt)
+	return i, err
 }
 
 const putSandboxToolBillingPolicy = `-- name: PutSandboxToolBillingPolicy :exec

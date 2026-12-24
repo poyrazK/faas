@@ -22031,6 +22031,15 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_preview_policies",
+    "columns": [
+      "account_id",
+      "allowed_ips",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_policies",
     "columns": [
       "account_id",

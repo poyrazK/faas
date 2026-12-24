@@ -22255,6 +22255,13 @@ type SandboxPort struct {
 	AllowedIps []string
 }
 
+// ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type SandboxRegistryCredentialSealAudit struct {
 	ID            int64
 	AccountID     pgtype.UUID

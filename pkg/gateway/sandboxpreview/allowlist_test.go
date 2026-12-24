@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/netip"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestAllowlistOnPreviews(t *testing.T) {
 	f := newFixture(t)
 	office := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
-	f.routes.route.AllowedIPs = map[int][]netip.Prefix{3000: office, 8080: office}
+	f.routes.route.AllowedIPs = api.SandboxAllowlists{Account: office, Ports: map[int][]netip.Prefix{3000: office}}
 	bearer := "Bearer " + f.token(t, sandboxID, 3000)
 	for _, tc := range []struct {
 		name   string
@@ -39,7 +41,7 @@ func TestAllowlistComesBeforeTheResume(t *testing.T) {
 	resumer := &fakeResumer{}
 	f.h.Resumer = resumer
 	f.routes.route.Paused, f.routes.route.NodeID, f.routes.route.InstanceID = true, "", ""
-	f.routes.route.AllowedIPs = map[int][]netip.Prefix{3000: {netip.MustParsePrefix("203.0.113.0/24")}}
+	f.routes.route.AllowedIPs.Ports = map[int][]netip.Prefix{3000: {netip.MustParsePrefix("203.0.113.0/24")}}
 	rec := f.do(t, host(3000, sandboxID), "/", "X-Forwarded-For", "198.51.100.7", "Authorization", "Bearer "+f.token(t, sandboxID, 3000))
 	if rec.Code != http.StatusNotFound || len(resumer.tokens) != 0 {
 		t.Fatalf("answer %d after %d resumes, want 404 and none", rec.Code, len(resumer.tokens))

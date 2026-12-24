@@ -58,9 +58,9 @@ type Route struct {
 	InstanceID string
 	// Ports maps each exposed port to its visibility.
 	Ports map[int]string
-	// AllowedIPs maps each port that has an allowlist to it
-	// (ADR-20261224140700); see api.SandboxClientAllowed.
-	AllowedIPs map[int][]netip.Prefix
+	// AllowedIPs are the account's and the ports' IP allowlists
+	// (ADR-20261224140700).
+	AllowedIPs api.SandboxAllowlists
 }
 
 // ErrNoRoute is a session that does not exist.
@@ -165,7 +165,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	visibility := route.Ports[port]
 	// The allowlist comes before the token, the rate limit and any resume: an
 	// address that is not on it learns nothing and wakes nothing.
-	if !found || !route.Live || visibility == "" || !api.SandboxClientAllowed(route.AllowedIPs, port, clientAddr(r)) {
+	if !found || !route.Live || visibility == "" || !route.AllowedIPs.Allows(port, clientAddr(r)) {
 		http.NotFound(w, r)
 		return
 	}

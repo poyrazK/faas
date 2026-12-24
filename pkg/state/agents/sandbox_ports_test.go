@@ -178,8 +178,8 @@ func TestSandboxPortAllowedIPs(t *testing.T) {
 		t.Fatalf("TCP port = %+v, %v", p, err)
 	}
 	route, err := s.PreviewRoute(ctx, sb.ID)
-	if err != nil || len(route.AllowedIPs) != 2 || len(route.AllowedIPs[3000]) != 2 || len(route.AllowedIPs[5432]) != 1 ||
-		route.AllowedIPs[5432][0].String() != "198.51.100.7/32" {
+	if err != nil || route.AllowedIPs.Account != nil || len(route.AllowedIPs.Ports) != 2 || len(route.AllowedIPs.Ports[3000]) != 2 ||
+		len(route.AllowedIPs.Ports[5432]) != 1 || route.AllowedIPs.Ports[5432][0].String() != "198.51.100.7/32" {
 		t.Fatalf("route allowlists = %+v, %v", route.AllowedIPs, err)
 	}
 	if p, err = s.ExposeSandboxPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, &[]string{}, 5, false); err != nil || len(p.AllowedIPs) != 0 {
@@ -188,5 +188,37 @@ func TestSandboxPortAllowedIPs(t *testing.T) {
 	ports, err := s.SandboxPorts(ctx, account, sb.ID)
 	if err != nil || len(ports) != 3 || len(ports[0].AllowedIPs) != 0 || len(ports[1].AllowedIPs) != 1 {
 		t.Fatalf("ports = %+v, %v", ports, err)
+	}
+}
+
+// adr: 20261224140700 §2 — the account's list reaches live sessions' routes
+// at once, only that account's, and an empty one clears it.
+func TestSandboxPreviewPolicy(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{})
+	if got, err := s.SandboxPreviewPolicy(ctx, account); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("no policy = %v, %v", got, err)
+	}
+	if got, err := s.PutSandboxPreviewPolicy(ctx, other, []string{"192.0.2.0/24"}); err != nil || len(got) != 1 {
+		t.Fatalf("another account's put = %v, %v", got, err)
+	}
+	if route, err := s.PreviewRoute(ctx, sb.ID); err != nil || route.AllowedIPs.Account != nil {
+		t.Fatalf("route took another account's list: %+v, %v", route.AllowedIPs, err)
+	}
+	if _, err := s.PutSandboxPreviewPolicy(ctx, account, []string{"203.0.113.0/24"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SandboxPreviewPolicy(ctx, account); err != nil || len(got) != 1 || got[0] != "203.0.113.0/24" {
+		t.Fatalf("policy = %v, %v", got, err)
+	}
+	if route, err := s.PreviewRoute(ctx, sb.ID); err != nil || len(route.AllowedIPs.Account) != 1 {
+		t.Fatalf("route = %+v, %v", route.AllowedIPs, err)
+	}
+	if _, err := s.PutSandboxPreviewPolicy(ctx, account, nil); err != nil {
+		t.Fatal(err)
+	}
+	if route, err := s.PreviewRoute(ctx, sb.ID); err != nil || route.AllowedIPs.Account != nil {
+		t.Fatalf("route after clear = %+v, %v", route.AllowedIPs, err)
 	}
 }

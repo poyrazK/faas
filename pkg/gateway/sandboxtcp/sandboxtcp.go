@@ -176,7 +176,7 @@ func (t *Targets) ResolveTarget(ctx context.Context, route tcpd.Route) (gateway.
 	// The port's allowlist holds for its TCP port as for its preview
 	// (ADR-20261224140700 §4); an unknown peer is not on it.
 	peer, _ := ingressroute.PeerFrom(ctx)
-	if !api.SandboxClientAllowed(r.AllowedIPs, route.GuestPort, peer) {
+	if !r.AllowedIPs.Allows(route.GuestPort, peer) {
 		return gateway.Target{}, fmt.Errorf("%w: client is not on sandbox port %d's IP allowlist", ingressroute.ErrRefused, route.GuestPort)
 	}
 	// The route may come from a snapshot older than the port's release, and

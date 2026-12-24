@@ -26,14 +26,27 @@ func ParseSandboxAllowedIPs(raw []string) ([]string, error) {
 	return slices.Compact(out), nil
 }
 
-// SandboxClientAllowed reports whether client may reach port, given the
-// ports that have an allowlist. A port with a list, even an empty one,
-// refuses an unknown client address (ADR-20261224140700 §4).
-func SandboxClientAllowed(lists map[int][]netip.Prefix, port int, client netip.Addr) bool {
-	list, restricted := lists[port]
-	if !restricted {
-		return true
+// SandboxAllowlists are the IP allowlists a gateway checks before it serves
+// a session's port (ADR-20261224140700 §2, §4).
+type SandboxAllowlists struct {
+	// Account holds on every port of every session; nil is no restriction.
+	Account []netip.Prefix
+	// Ports maps each port that has its own list to it.
+	Ports map[int][]netip.Prefix
+}
+
+// Allows reports whether client may reach port: it must be on the account's
+// list and on the port's, where they exist. A list that exists but is empty
+// admits nobody, and no list admits an unknown client address.
+func (l SandboxAllowlists) Allows(port int, client netip.Addr) bool {
+	if l.Account != nil && !sandboxListHolds(l.Account, client) {
+		return false
 	}
+	list, restricted := l.Ports[port]
+	return !restricted || sandboxListHolds(list, client)
+}
+
+func sandboxListHolds(list []netip.Prefix, client netip.Addr) bool {
 	client = client.Unmap().WithZone("")
 	return client.IsValid() && slices.ContainsFunc(list, func(p netip.Prefix) bool { return p.Contains(client) })
 }

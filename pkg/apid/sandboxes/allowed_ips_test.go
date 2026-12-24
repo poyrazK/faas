@@ -4,8 +4,10 @@
 package sandboxes_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -88,5 +90,58 @@ func TestLiveViewAllowedIPs(t *testing.T) {
 	}
 	if ports := f.store.ports["sbx-agent"]; len(ports) != 1 || !slices.Equal(ports[0].AllowedIPs, []string{"203.0.113.7/32"}) {
 		t.Fatalf("ports %+v", ports)
+	}
+}
+
+// policyStore is fakeStore with the account policies' store.
+type policyStore struct {
+	*fakeStore
+	list []string
+	puts int
+}
+
+func (s *policyStore) SandboxPreviewPolicy(context.Context, string) ([]string, error) {
+	return s.list, nil
+}
+
+func (s *policyStore) PutSandboxPreviewPolicy(_ context.Context, _ string, list []string) ([]string, error) {
+	s.list, s.puts = list, s.puts+1
+	return list, nil
+}
+
+func TestPreviewPolicy(t *testing.T) {
+	f := newFixture(t)
+	store := &policyStore{fakeStore: f.store}
+	f.h.Store, f.h.PreviewDomain = store, previewDomain
+	put := func(acct state.Account, body string) (int, string) {
+		w := httptest.NewRecorder()
+		f.h.PutPreviewPolicy(w, httptest.NewRequest(http.MethodPut, "/v1/sandbox-preview-policy", strings.NewReader(body)), acct)
+		return w.Code, strings.TrimSpace(w.Body.String())
+	}
+	if code, body := put(pro(), `{"allowed_ips":["203.0.113.7"]}`); code == http.StatusOK || !strings.Contains(body, api.CodeSandboxUnsupported) {
+		t.Fatalf("while off = %d %s", code, body)
+	}
+	f.h.PreviewAllowlist = true
+	if code, body := put(pro(), `{"allowed_ips":["203.0.113.9/24"]}`); code != http.StatusOK || body != `{"allowed_ips":["203.0.113.0/24"]}` {
+		t.Fatalf("put = %d %s", code, body)
+	}
+	for _, bad := range []string{`{}`, `{"allowed_ips":null}`, `{"allowed_ips":["0.0.0.0/0"]}`} {
+		if code, body := put(pro(), bad); code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s, want 400", bad, code, body)
+		}
+	}
+	w := httptest.NewRecorder()
+	f.h.GetPreviewPolicy(w, httptest.NewRequest(http.MethodGet, "/v1/sandbox-preview-policy", nil), pro())
+	if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusOK || got != `{"allowed_ips":["203.0.113.0/24"]}` || store.puts != 1 {
+		t.Fatalf("get = %d %s after %d puts", w.Code, got, store.puts)
+	}
+	// An account that moved to Free may still clear its list, not set one.
+	free := pro()
+	free.Plan = api.PlanFree
+	if code, body := put(free, `{"allowed_ips":["203.0.113.7"]}`); code == http.StatusOK || !strings.Contains(body, api.CodeAgentLimit) {
+		t.Fatalf("Free put = %d %s", code, body)
+	}
+	if code, body := put(free, `{"allowed_ips":[]}`); code != http.StatusOK || body != `{"allowed_ips":[]}` {
+		t.Fatalf("Free clear = %d %s", code, body)
 	}
 }
