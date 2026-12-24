@@ -14248,10 +14248,18 @@ const (
 	SandboxJobPullRequestRecordDays            = 7
 	SandboxJobPullRequestClaimSeconds          = 30
 	SandboxJobPullRequestInfrastructureRetries = 1
-	SandboxJobOutputFileMaxBytes               = 16 << 10
-	SandboxJobOutputFieldsMax                  = 64
-	SandboxJobOutputNumberMaxBytes             = 1024
-	SandboxJobOutputReadSec                    = 5
+	// Their GitHub Checks: how old an ended run may be to get its first one,
+	// the least time between two updates, and the attempts before githubd
+	// gives up while GitHub is down or when it refuses the Check.
+	SandboxJobCheckDiscoverHours   = 24
+	SandboxJobCheckClaimSeconds    = 60
+	SandboxJobCheckIntervalSeconds = 5
+	SandboxJobCheckAttemptsMax     = 100
+	SandboxJobCheckRefusalsMax     = 10
+	SandboxJobOutputFileMaxBytes   = 16 << 10
+	SandboxJobOutputFieldsMax      = 64
+	SandboxJobOutputNumberMaxBytes = 1024
+	SandboxJobOutputReadSec        = 5
 
 	// SandboxJobPatch limits bound two source archives, retained text, and
 	// the result returned to CLI and MCP clients.
