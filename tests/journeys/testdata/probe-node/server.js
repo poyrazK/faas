@@ -44,6 +44,10 @@
 //                     lower-case words hashed into buckets, so texts sharing
 //                     words are near and a query equal to a row's text is
 //                     nearest
+//   POST /v1/messages  Anthropic Messages stand-in for desktop runs: a model
+//                     that plays scripted computer-use turns
+//                     (desktop-model.js)
+//   POST /v1/responses  the same for OpenAI's Responses API
 //   GET  /ai?max_tokens=N&customer=C  calls the AI gateway the way the
 //                     OpenAI SDK does, at OPENAI_BASE_URL with OPENAI_API_KEY
 //                     (set by gregale add ai), on a fixed request, and
@@ -69,12 +73,20 @@ import net from "node:net";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import os from "node:os";
+import { fakeMessages, fakeResponses } from "./desktop-model.js";
+import v8 from "node:v8";
+import vm from "node:vm";
 
 const version = readFileSync(new URL("./version.txt", import.meta.url), "utf8").trim();
 const started = Date.now();
 let cronHits = 0;
 // Memory /grow holds until /release.
 let retained = [];
+const retainedMB = () => retained.reduce((n, b) => n + b.length, 0) / (1024 * 1024);
+// An idle app is paused before the engine collects on its own, so /release
+// collects itself; otherwise the memory stays resident across the pause.
+v8.setFlagsFromString("--expose-gc");
+const collect = vm.runInNewContext("gc");
 const vmMB = () => Math.round(os.totalmem() / (1024 * 1024));
 
 // In-process secret reload (docs/secrets.md): on SIGHUP reread the atomic
@@ -450,6 +462,12 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/v1/embeddings" && req.method === "POST") {
     return fakeEmbeddings(req, res);
   }
+  if (url.pathname === "/v1/messages" && req.method === "POST") {
+    return fakeMessages(req, res);
+  }
+  if (url.pathname === "/v1/responses" && req.method === "POST") {
+    return fakeResponses(req, res);
+  }
   if (url.pathname.startsWith("/outbound-echo/")) {
     const auth = req.headers.authorization;
     return json(res, 200, {
@@ -496,21 +514,26 @@ const server = http.createServer((req, res) => {
     }
     case "/grow": {
       const mb = Math.min(Math.max(Math.trunc(Number(url.searchParams.get("mb")) || 0), 1), 128);
-      const add = Math.min(mb, 384 - retained.length);
-      for (let i = 0; i < add; i++) {
+      const add = Math.min(mb, 384 - retainedMB());
+      if (add > 0) {
         // fill() touches every page, so the memory is resident, not reserved.
-        retained.push(Buffer.alloc(1024 * 1024).fill(i + 1));
+        // One block per call: a large block goes back to the system when
+        // /release frees it, many small ones stay with the allocator.
+        retained.push(Buffer.alloc(add * 1024 * 1024).fill(1));
       }
       // The marker's log line shows which app served the request.
       const marker = url.searchParams.get("marker") || "";
       if (/^[a-z0-9-]{1,64}$/.test(marker)) {
         console.log(`e2e-probe-marker ${marker}`);
       }
-      return json(res, 200, { retained_mb: retained.length, vm_mb: vmMB(), version });
+      return json(res, 200, { retained_mb: retainedMB(), vm_mb: vmMB(), version });
     }
     case "/release":
       retained = [];
-      return json(res, 200, { retained_mb: 0, vm_mb: vmMB(), version });
+      collect();
+      // buffers_mb is what the engine still holds, so a journey can tell
+      // freed memory from memory only dropped.
+      return json(res, 200, { retained_mb: 0, buffers_mb: Math.round(process.memoryUsage().arrayBuffers / (1024 * 1024)), vm_mb: vmMB(), version });
     case "/status": {
       // Answers with the requested status, so a release can fail its
       // requests while its health check passes (automatic 5xx rollback).

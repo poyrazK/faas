@@ -30,6 +30,7 @@ const defaultPageSize = 50
 // Store is the state the handlers need; *agentstore.Store implements it.
 type Store interface {
 	CreateAgent(ctx context.Context, accountID, name, description string, spec agentstore.VersionSpec, maxAgents int) (agentstore.Agent, agentstore.Version, error)
+	ResolveDeployment(ctx context.Context, target agentstore.DeployTarget, declared []agentstore.DeployedAgent, maxAgents int) (map[string]int, error)
 	AddVersion(ctx context.Context, accountID, name string, spec agentstore.VersionSpec, maxVersions int) (agentstore.Agent, agentstore.Version, error)
 	Agent(ctx context.Context, accountID, name string) (agentstore.Agent, agentstore.Version, error)
 	Version(ctx context.Context, accountID, name string, version int) (agentstore.Version, error)
@@ -41,6 +42,7 @@ type Store interface {
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
+	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
@@ -58,7 +60,14 @@ type Handler struct {
 	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files       storage.StorageBackend
+	Files storage.StorageBackend
+	// AppBySlug reads the app a dev run names (dev_runs.go).
+	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// Account reads the account whose plan bounds a release's test runs
+	// (release_tests.go).
+	Account func(ctx context.Context, id string) (state.Account, error)
+	// ImageBuilds builds the images of agents (images.go).
+	ImageBuilds ImageBuilds
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics
@@ -75,12 +84,27 @@ type Handler struct {
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
+	// A2APushClient delivers A2A push notifications (slice 5b-3); nil uses
+	// the shared egress-guarded webhook client.
+	A2APushClient *http.Client
+	// A2AOAuth verifies tokens of a listing's external OAuth issuer
+	// (slice 5a-2); nil uses JWKS over the egress-guarded client.
+	A2AOAuth A2ATokenVerifier
+	// A2AClient calls outside A2A agents for outbound tasks (slice 5c); nil
+	// uses the shared egress-guarded client without redirects.
+	A2AClient     *http.Client
+	a2aTokens     a2aTokenCache
+	a2aStreams    a2aStreamSet
+	AgentsEnabled func(ctx context.Context, accountID string) (bool, error)
 	// RunContextsEnabled reports whether the account's runs may name an
 	// agent context (the agent_run_contexts platform flag, on once every
 	// agent node attaches context drives); nil refuses them.
 	RunContextsEnabled func(acct state.Account) bool
-	Now                func() time.Time
+	// RunWorkspacesEnabled reports whether the account's versions may keep
+	// workspaces and its runs continue one (the agent_run_workspaces
+	// platform flag, on once every agent node saves and restores them).
+	RunWorkspacesEnabled func(acct state.Account) bool
+	Now                  func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -110,8 +134,40 @@ type Handler struct {
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
-	taskDeliveryMu         sync.Mutex
-	taskCallbackCursor     string
+	// MissionsReleased decides the agent_missions platform flag
+	// (ADR-20261218143724). Nil leaves the mission tools off.
+	MissionsReleased MissionsReleasedFunc
+	// DirectoryReleased decides the agent_directory platform flag
+	// (ADR-20261218143724 §2). Nil leaves the directory off.
+	DirectoryReleased DirectoryReleasedFunc
+	// MissionChannelReleased decides the agent_mission_channel platform
+	// flag (ADR-20261218143724 §4). Nil leaves the channel off.
+	MissionChannelReleased MissionsReleasedFunc
+	// CrossAccountReleased decides the agent_cross_account platform flag
+	// (ADR-20261218143724 §3). Nil keeps handoffs inside the account.
+	CrossAccountReleased MissionsReleasedFunc
+	// A2AOutboundReleased decides the agent_a2a platform flag for a sending
+	// app (ADR-20261218143724 §5.2). Nil leaves outside agents unreachable.
+	A2AOutboundReleased MissionsReleasedFunc
+	// ResumeCaller rebuilds the app credential of a call that waited for a
+	// mission budget decision (slice 1d); nil resumes without one.
+	ResumeCaller ResumeCallerFunc
+	// MissionReviewBase is the mission budget review page URL that a
+	// mission ID completes (slice 1d); empty sends no notices.
+	MissionReviewBase string
+	// A2AMissions decides the agent_missions flag for the account owning
+	// an A2A agent; inbound tasks then join context missions (slice 5d).
+	A2AMissions A2AMissionsFunc
+	// OpenA2ACredential has secretd open the secret group value an
+	// organization sends to an outside agent (amendment 14); nil refuses
+	// remotes whose credential is a secret group value.
+	OpenA2ACredential A2ACredentialOpener
+	// A2ASecretOwner authorizes naming an organization's secret group value
+	// as an outside agent's credential and returns the groups' owner
+	// account; it writes the refusal itself. nil refuses.
+	A2ASecretOwner     func(w http.ResponseWriter, r *http.Request, orgID string) (string, bool)
+	taskDeliveryMu     sync.Mutex
+	taskCallbackCursor string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore
@@ -158,6 +214,10 @@ type Handler struct {
 	// (ADR-20261211201414 §6), FAAS_SANDBOX_BROWSER_FORM_ACTIONS. Unset, the
 	// tool neither lists nor takes them.
 	BrowserFormActions bool
+	// BrowserHelp offers gregale_browser's request_help (ADR-20261202083459
+	// amendment 1), FAAS_SANDBOX_BROWSER_HELP with the live view on. Unset,
+	// the action is refused.
+	BrowserHelp bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration
@@ -207,7 +267,10 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan, true)
+	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
+	if prob == nil {
+		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -279,7 +342,10 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 		}
 		body.CapabilityPolicy = policy
 	}
-	spec, prob := h.versionSpec(body, acct.Plan, false)
+	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
+	if prob == nil {
+		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -335,6 +401,9 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	admission, prob := runRequest(body)
 	if prob == nil {
 		prob = h.runContextProblem(acct, admission)
+	}
+	if prob == nil {
+		prob = h.runWorkspaceProblem(acct, admission.ContinueFrom != "")
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -523,10 +592,23 @@ func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) 
 		"runs cannot name an agent context until every agent node attaches context drives")
 }
 
+// runWorkspaceProblem refuses keeping or continuing a workspace while it is
+// not released: an agent node of the previous release would keep nothing.
+func (h *Handler) runWorkspaceProblem(acct state.Account, asked bool) *api.Problem {
+	if !asked || h.RunWorkspacesEnabled != nil && h.RunWorkspacesEnabled(acct) {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunWorkspacesUnavailable, "Run workspaces are not available yet",
+		"runs cannot keep or continue a workspace until every agent node supports it")
+}
+
 // problem maps a store error to the customer's problem.
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var integration *agentstore.IntegrationError
+	if p := deployProblem(err); p != nil {
+		return p
+	}
 	switch {
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
@@ -541,6 +623,17 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))
 	case errors.Is(err, agentstore.ErrNotFound):
 		return notFound(operation)
+	case errors.Is(err, agentstore.ErrNoContent):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunContentNotFound, "No recorded content",
+			fmt.Sprintf("the event has no recorded content: its agent version does not set record_content, a content limit was reached, or it is older than %d days",
+				api.AgentRunContentRetentionDays))
+	case errors.Is(err, agentstore.ErrNotFinished):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFinished, "Run not finished",
+			"the run in continue_from has not finished; wait for it to end, or cancel it")
+	case errors.Is(err, agentstore.ErrWorkspaceUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunWorkspaceUnavailable, "Run cannot be continued",
+			fmt.Sprintf("the run in continue_from has no kept workspace: its agent version does not set keep_workspace, its files could not be kept, or they expired (%d days, or sooner when newer runs took their place)",
+				api.AgentRunWorkspaceRetentionDays))
 	case errors.Is(err, agentstore.ErrNameTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentNameTaken, "Agent name taken", "the account already has an agent of that name")
 	case errors.Is(err, agentstore.ErrBusy):
@@ -573,7 +666,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 // notFound names what was missing: a run, or an agent or its version.
 func notFound(operation string) *api.Problem {
 	switch operation {
-	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events":
+	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events", "agent_run.content":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",

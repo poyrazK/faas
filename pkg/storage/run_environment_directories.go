@@ -33,13 +33,29 @@ func (l *LocalStorageBackend) prepareRunEnvironmentDirectory(key string) error {
 			return errors.New("storage: environment directory is not owned storage")
 		}
 		if info.Mode().Perm()&0070 != 0070 {
-			if err := root.Chmod(rel, 0770|os.ModeSetgid); err != nil {
+			if err := shareRunEnvironmentDirectory(func(mode os.FileMode) error { return root.Chmod(rel, mode) }); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
 }
+
+// shareRunEnvironmentDirectory gives a directory the umask narrowed its group
+// access back. builderd's unit sets RestrictSUIDSGID, which refuses a mode
+// with setgid; plain 0770 is enough there, because both writers create
+// entries with the same primary group.
+func shareRunEnvironmentDirectory(chmod func(os.FileMode) error) error {
+	setgidErr := chmod(0770 | os.ModeSetgid)
+	if setgidErr == nil {
+		return nil
+	}
+	if err := chmod(0770); err != nil {
+		return errors.Join(setgidErr, err)
+	}
+	return nil
+}
+
 func (l *LocalStorageBackend) pruneRunEnvironmentDirectories(key string) {
 	root, err := os.OpenRoot(l.root)
 	if err != nil {

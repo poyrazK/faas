@@ -156,6 +156,71 @@ what a model call cost. They never hold prompts, tool arguments, results or
 output text. `GET /v1/agent-runs/{id}` also returns `usage`, the run's totals:
 model spend and cap, model and tool calls, boot time and peak memory.
 
+### Record what a run read and wrote
+
+Set `"record_content": true` on an agent version to also keep the content of its
+runs. Events with `has_content` then have it at
+`GET /v1/agent-runs/{id}/events/{seq}/content`:
+
+| Event | `input` | `output` |
+|---|---|---|
+| `tool_started` | the tool's arguments | |
+| `tool_finished` | | its result |
+| `model_call` | the messages added since the model's last answer | the answer and its tool calls |
+| `output` | | the text the harness printed |
+
+It is off by default, and versions are immutable: create a new version to turn
+it on or off. Anyone who can read the run can read its content.
+
+Gregale replaces known key formats, values with secret names, email addresses,
+card numbers and IBANs before it stores anything. This is best effort: a recorded
+text can still hold personal data in other forms. Pictures and files are never
+kept, only their type or size. System prompts and tool declarations are left out.
+
+Content is deleted after 7 days, even when the timeline stays longer. Each side
+of an event is shortened to 32 KiB, and one run keeps 4 MiB. Past a limit the
+events continue without content, and `content_dropped` counts them.
+
+## Continue a run
+
+A run starts from nothing and its machine is destroyed when it ends. Set
+`"keep_workspace": true` on an agent version to keep what its runs leave behind,
+so a new run can carry on from there: answer its question, ask for a change, or
+pick up after a failure or a timeout.
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agents/triage/runs \
+  -d '{"continue_from": "'$RUN_ID'", "prompt": "The tests still fail. Fix them."}'
+```
+
+The new run gets the working directory, `output/` (without `result.json`) and the
+checkout as the earlier run left them. With a preset harness and its own command
+it also resumes the conversation, and your prompt is sent as the next message. With an
+image or a command of your own it starts a new conversation on the same files, with the
+version's prompt template; `GREGALE_CONTINUED_FROM` holds the earlier run's ID.
+The same happens with a preset when the earlier run ended before it called a model.
+
+- `continue_from` needs a `prompt`. The version, tenant, checkout and GitHub
+  target come from the earlier run, and so do its inputs unless you send new ones.
+- The earlier run must have ended; how does not matter. It can be continued more
+  than once, and each new run works on its own copy.
+- If the earlier run had read untrusted content, the new one starts tainted.
+- Files left in `output/` are returned and delivered again.
+- Anything outside those directories is lost: installed system packages,
+  running processes and caches. So are files whose names are not valid UTF-8.
+- Removing the GitHub App afterwards does not delete kept files, and the run can
+  still be continued until they expire.
+
+`GET /v1/agent-runs/{id}` shows `continued_from`, and `workspace` once the run has
+ended: `kept` with its size and `expires_at`, `expired`, or `not_kept` with a
+`reason`. A workspace that cannot be kept never changes how the run ended. Runs
+with an agent `context` keep none.
+
+Kept files are deleted after 7 days, or sooner when your account holds more than its
+plan allows: the oldest go first. They are stored as the run left them and are not
+redacted, so leave the option off if your agent writes secrets to disk.
+
 ## Explain an issue
 
 A [Gregale issue](issues.md) can be explained by an agent run. The run gets the
@@ -192,8 +257,11 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 |---|---|---|---|---|
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
+| Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
+| Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |
+| Recorded content of the last day's runs, in MiB (`AgentRunContentDayMaxBytes`) | 0 | 32 | 256 | 1,024 |
 | Longest `gregale_sandbox` command, in seconds (`AgentRunToolExecTimeoutSec`) | 0 | 45 | 100 | 100 |
 
 One tool result is at most 256 KiB, and longer results are shortened. A

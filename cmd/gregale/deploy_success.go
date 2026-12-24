@@ -280,7 +280,7 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 	switch {
 	case darkDeploy:
 	case noHTTP:
-		printDeployNoHTTPSentence(app.Manifest.ExecutionMode, appSlug)
+		printDeployNoHTTPSentence(app.Type, app.Manifest.ExecutionMode, appSlug)
 	default:
 		printDeployColdWakeSentence()
 	}

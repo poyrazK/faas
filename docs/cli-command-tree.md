@@ -194,19 +194,50 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts package` | `gregale agent package` |
 | `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
 | `gregale agent-contexts versions` | `gregale agent context version list` |
+| `gregale agents adopt` | `gregale agent adopt` |
+| `gregale agents allowances create` | `gregale agent allowance create` |
+| `gregale agents allowances list` | `gregale agent allowance list` |
+| `gregale agents allowances revoke` | `gregale agent allowance revoke` |
+| `gregale agents allowances update` | `gregale agent allowance update` |
+| `gregale agents approvals approve` | `gregale agent approval approve` |
+| `gregale agents approvals deny` | `gregale agent approval deny` |
+| `gregale agents approvals list` | `gregale agent approval list` |
 | `gregale agents connections get` | `gregale agent connection get` |
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents dev` | `gregale agent dev` |
+| `gregale agents directory get` | `gregale agent directory get` |
+| `gregale agents directory list` | `gregale agent directory list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
+| `gregale agents listings accept` | `gregale agent listing accept` |
+| `gregale agents listings create` | `gregale agent listing create` |
+| `gregale agents listings list` | `gregale agent listing list` |
+| `gregale agents listings pending` | `gregale agent listing pending` |
+| `gregale agents listings reject` | `gregale agent listing reject` |
+| `gregale agents listings revoke` | `gregale agent listing revoke` |
 | `gregale agents mcp-generate` | `gregale agent mcp generate` |
+| `gregale agents missions budget` | `gregale agent mission budget` |
+| `gregale agents missions cancel` | `gregale agent mission cancel` |
+| `gregale agents missions events` | `gregale agent mission events` |
+| `gregale agents missions get` | `gregale agent mission get` |
+| `gregale agents missions list` | `gregale agent mission list` |
+| `gregale agents missions read` | `gregale agent mission read` |
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
 | `gregale agents oauth-clients list` | `gregale agent oauth client list` |
+| `gregale agents pull` | `gregale agent pull` |
+| `gregale agents remotes create` | `gregale agent remote create` |
+| `gregale agents remotes list` | `gregale agent remote list` |
+| `gregale agents remotes revoke` | `gregale agent remote revoke` |
+| `gregale agents remotes update` | `gregale agent remote update` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
+| `gregale agents test` | `gregale agent test` |
+| `gregale agents tests` | `gregale agent tests` |
+| `gregale agents validate` | `gregale agent validate` |
 | `gregale ai app-limit` | `gregale ai app-limit get` |
 | `gregale ai app-limit` | `gregale ai app-limit set` |
 | `gregale ai content-policy` | `gregale ai content-policy get` |
