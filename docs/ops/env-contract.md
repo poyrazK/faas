@@ -568,6 +568,8 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_GITLAB_OAUTH_CLIENT_ID` | apid | `secrets-env` |  |  | `` | optional GitLab.com GitOps OAuth application; delivered by /etc/faas/sealed.env on apid |
 | `FAAS_GITLAB_OAUTH_CLIENT_SECRET` | apid | `secrets-env` |  |  | `` | optional GitLab.com GitOps OAuth application secret; delivered by /etc/faas/sealed.env on apid |
 | `FAAS_GITLAB_OAUTH_REDIRECT_URI` | apid | `secrets-env` |  |  | `` | optional HTTPS callback ending in /v1/gitlab/callback; delivered by /etc/faas/sealed.env on apid |
+| `FAAS_GPU_ENDPOINTS_CONFIG` | apid, outboundd, shared | `default` |  |  | `` | optional GPU backend JSON path (ADR-20261224103256); unset leaves GPU endpoints out of the daemon |
+| `FAAS_GPU_ENDPOINTS_URL` | apid | `default` |  |  | `` | public base URL of outboundd's /gpu path, shown as each GPU endpoint's address (ADR-20261224103256) |
 | `FAAS_GRACE_INTERVAL` | apid | `default` |  |  | `` |  |
 | `FAAS_GRPC_DEFAULT_DEADLINE` | shared | `default` |  |  | `` | ADR-190; unary gRPC deadline applied when the caller set none (default 60s, 0 disables the bound but keeps the counter) |
 | `FAAS_GRYPE_BIN` | imaged, shared | `default` |  |  | `` |  |
@@ -882,6 +884,10 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_POLAR_EGRESS_METER_ID` | shared | `secrets-env` |  |  | `` | separate Polar meter UUID; delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
 | `FAAS_POLAR_EGRESS_MILLICENTS_PER_GIB` | shared | `secrets-env` |  |  | `` | whole-cent price per GiB; delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
 | `FAAS_POLAR_EGRESS_USAGE_EVENT_NAME` | shared | `secrets-env` |  |  | `` | defaults to faas_egress_usage; delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
+| `FAAS_POLAR_GPU_ENDPOINT_BILLING_FROM` | shared | `secrets-env` |  |  | `` | first UTC month GPU endpoint usage is charged (ADR-20261224103256); delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
+| `FAAS_POLAR_GPU_ENDPOINT_BILLING_MODE` | shared | `secrets-env` |  |  | `` | off (default) or live; apid charges GPU endpoint usage; delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
+| `FAAS_POLAR_GPU_ENDPOINT_METER_ID` | shared | `secrets-env` |  |  | `` | separate Polar meter UUID summing charge_millicents; delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
+| `FAAS_POLAR_GPU_ENDPOINT_USAGE_EVENT_NAME` | shared | `secrets-env` |  |  | `` | defaults to faas_gpu_endpoint_usage; delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
 | `FAAS_POLAR_HOBBY_INCLUDED_EGRESS_GIB` | shared | `secrets-env` |  |  | `` | Hobby monthly allowance; delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |
 | `FAAS_POLAR_HOBBY_PRODUCT_ID` | shared | `secrets-env` |  |  | `` | delivered by /etc/faas/secrets/meterd/billing.env (meterd) and /etc/faas/sealed.env (apid) |
 | `FAAS_POLAR_MANAGED_POSTGRES_BILLING_FROM` | shared | `secrets-env` |  |  | `` | UTC-month activation boundary for managed PostgreSQL overage (ADR-20261031110037); delivered by /etc/faas/secrets/meterd/billing.env and /etc/faas/sealed.env |

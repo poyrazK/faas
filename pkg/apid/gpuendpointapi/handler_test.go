@@ -88,8 +88,8 @@ func client(t *testing.T, service *gpuendpoints.Service, account string) *api.Cl
 
 func wantStatus(t *testing.T, err error, status int) {
 	t.Helper()
-	var problem *api.Problem
-	if !errors.As(err, &problem) || problem.Status != status {
+	var failure *api.APIError
+	if !errors.As(err, &failure) || failure.Problem.Status != status {
 		t.Fatalf("err = %v, want status %d", err, status)
 	}
 }
