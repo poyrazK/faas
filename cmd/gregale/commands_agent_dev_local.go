@@ -45,6 +45,8 @@ type agentLocalRun struct {
 	image   string
 	dir     string
 	command []string
+	// noFiles is a run without a copy of the working files.
+	noFiles bool
 	// env is set in the container; secrets are the variables it takes from
 	// this process, by name, so their values never enter an argument list.
 	env     map[string]string
@@ -120,7 +122,7 @@ func newAgentLocalRun(o agentDevOptions) (*agentLocalRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	run := &agentLocalRun{agent: m.Agents[0]}
+	run := &agentLocalRun{agent: m.Agents[0], noFiles: o.noFiles}
 	if err := run.refuseRoot(runtime.GOOS, os.Getuid()); err != nil {
 		return nil, err
 	}
@@ -179,7 +181,15 @@ func (r *agentLocalRun) wire(prompt string, lookup func(string) (string, bool)) 
 			r.env[variable], wiring[variable] = p.base, p.base
 		}
 	}
-	command = agentharness.WireModels(wiring, command, preset, isPreset && slices.Equal(command, preset.Run))
+	presetCommand := isPreset && slices.Equal(command, preset.Run)
+	command = agentharness.WirePermissions(r.env, command, preset, presetCommand)
+	command = agentharness.WireModels(wiring, command, preset, presetCommand)
+	var notes []string
+	if presetCommand && !r.noFiles {
+		command = agentharness.StartInRepository(command)
+		notes = append(notes, agentharness.RepositoryNote)
+	}
+	prompt = agentharness.PromptArgument(prompt, notes...)
 	r.command = make([]string, len(command))
 	for i, arg := range command {
 		r.command[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
