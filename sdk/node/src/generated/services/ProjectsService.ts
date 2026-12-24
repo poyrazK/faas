@@ -116,6 +116,7 @@ import type { ProjectReleaseSecretStageResponse } from '../models/ProjectRelease
 import type { ProjectReleaseSetListResponse } from '../models/ProjectReleaseSetListResponse.js';
 import type { ProjectReleaseSetResponse } from '../models/ProjectReleaseSetResponse.js';
 import type { ProjectReleaseStage } from '../models/ProjectReleaseStage.js';
+import type { ProjectReleaseStartPlan } from '../models/ProjectReleaseStartPlan.js';
 import type { ProjectResponse } from '../models/ProjectResponse.js';
 import type { ProjectRollbackHistory } from '../models/ProjectRollbackHistory.js';
 import type { ProjectRollbackOperation } from '../models/ProjectRollbackOperation.js';
@@ -143,6 +144,8 @@ import type { SetProjectEnvironmentSharedSecretRequest } from '../models/SetProj
 import type { StageProjectReleaseRequest } from '../models/StageProjectReleaseRequest.js';
 import type { StartProjectBackupScheduleRecoveryRequest } from '../models/StartProjectBackupScheduleRecoveryRequest.js';
 import type { StartProjectEnvironmentBackupBatchRequest } from '../models/StartProjectEnvironmentBackupBatchRequest.js';
+import type { StartProjectReleaseRequest } from '../models/StartProjectReleaseRequest.js';
+import type { StartProjectReleaseResponse } from '../models/StartProjectReleaseResponse.js';
 import type { UpdateProjectEnvironmentConfigRequest } from '../models/UpdateProjectEnvironmentConfigRequest.js';
 import type { UpdateProjectEnvironmentEdgePolicyRequest } from '../models/UpdateProjectEnvironmentEdgePolicyRequest.js';
 import type { UpdateProjectEnvironmentRequest } from '../models/UpdateProjectEnvironmentRequest.js';
@@ -3870,6 +3873,101 @@ export class ProjectsService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Plan a project's first production release set (preview).
+   * Lists the running deployment each app keeps, the names of the variables and secrets copied with it, and everything that blocks the start. It changes nothing and returns no value.
+   * @returns ProjectReleaseStartPlan The plan, with the plan_hash that confirms it.
+   * @throws ApiError
+   */
+  public static planProjectReleaseStart({
+    slug,
+    environment,
+    replaceProductionValues = false,
+  }: {
+    /**
+     * Project that starts using production releases.
+     */
+    slug: string,
+    /**
+     * Always production; other environments are refused.
+     */
+    environment: 'production',
+    /**
+     * Plan to replace production values that no deployment reads today and that differ from the served ones.
+     */
+    replaceProductionValues?: boolean,
+  }): CancelablePromise<ProjectReleaseStartPlan> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/start',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'replace_production_values': replaceProductionValues,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Publish a project's first production release set (preview).
+   * Copies each app's running deployment, variables and secrets to a production release without a build, waits until every public web app's copy answers, then moves production to all copies in one step. A failure before that step leaves production as it was. The request waits for the copies, up to two minutes. Replacing production values also needs the secrets:write and env:write scopes.
+   * @returns StartProjectReleaseResponse The project's first production release set, now serving.
+   * @throws ApiError
+   */
+  public static startProjectRelease({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Project that starts using production releases.
+     */
+    slug: string,
+    /**
+     * Always production; other environments are refused.
+     */
+    environment: 'production',
+    requestBody: StartProjectReleaseRequest,
+  }): CancelablePromise<StartProjectReleaseResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/start',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses

@@ -82491,7 +82491,7 @@ CREATE TABLE public.static_egress_addresses (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'app'::text NOT NULL,
-    CONSTRAINT static_egress_addresses_ip_check CHECK (((family(ip) = 4) AND (masklen(ip) = 32))),
+    CONSTRAINT static_egress_addresses_family_check CHECK ((((family(ip) = 4) AND (masklen(ip) = 32)) OR ((family(ip) = 6) AND (masklen(ip) = 128) AND (kind = 'sandbox_pool'::text)))),
     CONSTRAINT static_egress_addresses_kind_check CHECK (((kind = ANY (ARRAY['app'::text, 'sandbox_pool'::text, 'sandbox_dedicated'::text])) AND ((kind <> 'sandbox_pool'::text) OR (account_id IS NULL)))),
     CONSTRAINT static_egress_addresses_note_check CHECK ((length(note) <= 200))
 );
