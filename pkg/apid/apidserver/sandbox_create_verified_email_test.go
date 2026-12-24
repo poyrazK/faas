@@ -1,6 +1,6 @@
 // A sandbox session runs the account's code on a platform VM, as a deploy
 // does: starting one needs a verified email address, on every route that
-// starts one.
+// starts one. A code run does too (ADR-20261224120000).
 package apidserver_test
 
 import (
@@ -19,7 +19,7 @@ import (
 
 func TestSandboxStartNeedsVerifiedEmail(t *testing.T) {
 	const session = "/v1/sandboxes/00000000-0000-4000-8000-0000000000aa"
-	routes := []string{"/v1/sandboxes", "/v1/sandboxes:batch_create", session + "/fork", "/v1/sandbox-jobs"}
+	routes := []string{"/v1/sandboxes", "/v1/sandboxes:batch_create", session + "/fork", "/v1/sandbox-jobs", "/v1/executions", "/v2/executions"}
 	for _, tc := range []struct {
 		name     string
 		unproven bool
