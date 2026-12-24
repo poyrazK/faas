@@ -429,9 +429,9 @@ every restored Run still spent about 1.7 s of CPU importing NumPy and pandas.
 5. A warm interpreter leaves without tearing its libraries down. In a restored
    guest each page of them is read back from the template when first touched,
    and teardown touches all of them: 0.6 s of a 0.8 s Run. It still waits for
-   the program's threads, runs its exit handlers, finalizes what the program's
-   own module holds, writes out regular files that anything else still holds
-   and flushes its output. It does not run `__del__` on other objects that are
+   the program's threads, runs its exit handlers, writes out the
+   regular files left open, finalizes what the program's own module holds and
+   flushes its output. It does not run `__del__` on other objects that are
    alive at the end, which Python does not promise either. A program that raises or calls `sys.exit` exits as
    usual.
 

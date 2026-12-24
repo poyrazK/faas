@@ -1,8 +1,12 @@
 package executor
 
 import (
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -152,8 +156,9 @@ def main(input, context):
 	}
 }
 
-// What a program leaves open, or does to its standard streams, ends the same
-// way in a warm interpreter as in one of the Run's own.
+// What a program leaves open, or does to its standard streams, ends no worse in
+// a warm interpreter than in one of the Run's own. An ordinary interpreter may
+// close a file in a cycle before its buffer, so that case runs only warm.
 func TestWarmInterpreterExitMatchesAnOrdinaryOne(t *testing.T) {
 	const path = `os.path.join(context["output_dir"], "out")`
 	for name, tc := range map[string]struct{ source, artifact, stdout string }{
@@ -181,10 +186,12 @@ def main(input, context):
     json.kept = open(` + path + `, "w")
     json.kept.write("data")
 `, artifact: "data"},
-		"finalizer that uses a global": {source: `import os
+		"finalizer that uses its module": {source: `import os
+def put(path):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT)
+    os.write(fd, b"data")
 class Late:
-    def __del__(self):
-        with open(target, "w") as f: f.write("data")
+    def __del__(self): put(target)
 def main(input, context):
     global late, target
     late, target = Late(), ` + path + `
@@ -224,6 +231,9 @@ def main(input, context): ctypes.CDLL(None).printf(b"shown")
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, warm := range []bool{false, true} {
+				if !warm && name == "file in a cycle" {
+					continue
+				}
 				e := warmTestExecutor(t, fakeWarmImports)
 				if warm && !<-e.Warm() {
 					t.Fatal("the interpreter did not become ready")
@@ -257,6 +267,45 @@ def main(input, context): ctypes.CDLL(None).printf(b"shown")
 				}
 			}
 		})
+	}
+}
+
+// Archives left open get what only closing them writes.
+func TestWarmInterpreterCompletesOpenArchives(t *testing.T) {
+	e := warmTestExecutor(t, fakeWarmImports)
+	if !<-e.Warm() {
+		t.Fatal("the interpreter did not become ready")
+	}
+	req := dataProfileRequest()
+	req.TimeoutMS = 10_000
+	req.OutputFiles = []string{"a.zip", "b.gz"}
+	req.Source = `import gzip, os, zipfile
+def main(input, context):
+    global z, g
+    z = zipfile.ZipFile(os.path.join(context["output_dir"], "a.zip"), "w")
+    z.writestr("name", "data")
+    g = gzip.open(os.path.join(context["output_dir"], "b.gz"), "wt")
+    g.write("data")
+`
+	result, err := e.Handle(t.Context(), req, nil, nil)
+	if err != nil || result.Status != api.ExecutionStatusSucceeded || len(result.Artifacts) != 2 {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	for _, artifact := range result.Artifacts {
+		content := bytes.NewReader(artifact.Content)
+		if artifact.Name == "a.zip" {
+			if z, err := zip.NewReader(content, content.Size()); err != nil || len(z.File) != 1 {
+				t.Fatalf("a.zip: %v", err)
+			}
+			continue
+		}
+		g, err := gzip.NewReader(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, err := io.ReadAll(g); err != nil || string(body) != "data" {
+			t.Fatalf("b.gz = %q, %v", body, err)
+		}
 	}
 }
 

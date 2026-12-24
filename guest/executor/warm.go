@@ -34,11 +34,12 @@ import (
 // is read back from the template when first touched: a garbage collection and
 // the interpreter's teardown both visit every imported object. The imports are
 // therefore frozen out of collections, and warmPythonExit tears down only what
-// the Run made. In order: its threads and exit handlers; its module, whose
-// objects are finalized as the interpreter would (an open file is written out,
-// a ZipFile gets its directory); regular files something else still holds, such
-// as an imported helper module; and the standard streams, the original ones
-// too when the program replaced them. Pipes in that third step are left alone:
+// the Run made. In order: its threads and exit handlers; every regular file it
+// left open, because a collection may close a file before its buffer; its
+// module's own objects, one at a time while the other globals still exist (a
+// ZipFile writes its directory then), and the rest of the module; and the
+// standard streams, the original ones too when the program replaced them. Open
+// pipes are not written out:
 // a daemon thread may hold their lock for good. A program that raises or calls
 // sys.exit exits as usual.
 const (
@@ -90,13 +91,19 @@ del _chunks, _chunk, _run, _null, _out, _err
 	warmPythonExit = `
 _threading._shutdown()
 _atexit._run_exitfuncs()
-del spec, module, handler, value, _kind
+def _write_files():
+    for held in _gc.get_objects():
+        if issubclass(type(held), _io._IOBase):
+            try:
+                if _stat.S_ISREG(os.fstat(held.fileno()).st_mode): held.flush()
+            except Exception: pass
+_write_files()
+_globals = vars(module)
+for _name in list(_globals):
+    if hasattr(type(_globals[_name]), "__del__"): del _globals[_name]
+del spec, module, handler, value, _kind, _globals
 _gc.collect()
-for _file in _gc.get_objects():
-    if issubclass(type(_file), _io._IOBase):
-        try:
-            if _stat.S_ISREG(os.fstat(_file.fileno()).st_mode): _file.flush()
-        except Exception: pass
+_write_files()
 for _stream in (sys.stdout, sys.stderr):
     if _stream is not None and not getattr(_stream, "closed", False): _stream.flush()
 for _stream in _std:
