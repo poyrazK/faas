@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -88,6 +89,20 @@ func TestAgentLocalRunSandboxProfile(t *testing.T) {
 	for _, call := range []string{"clone", "clone3", "unshare", "mount", "pivot_root", "umount2"} {
 		if slices.Contains(refused, call) {
 			t.Errorf("the profile refuses %s, which bubblewrap needs", call)
+		}
+	}
+}
+
+// Docker's own failure is not blamed on Codex's sandbox.
+func TestAgentLocalSandboxError(t *testing.T) {
+	for code, want := range map[string]string{
+		"125": "docker could not start the container: Error response from daemon: no bridge",
+		"1":   "Ubuntu 24.04",
+	} {
+		err := exec.Command("sh", "-c", "exit "+code).Run() //nolint:noctx // a test's one-shot.
+		got := agentLocalSandboxError(err, "docker: Error response from daemon: no bridge\n\nRun 'docker run --help' for more information\n")
+		if !strings.Contains(got.Error(), want) || strings.Contains(got.Error(), "\x1b") {
+			t.Errorf("exit %s: %v, want %q", code, got, want)
 		}
 	}
 }

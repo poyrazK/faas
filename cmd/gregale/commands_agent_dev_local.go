@@ -69,7 +69,7 @@ func cmdAgentDevLocal(o agentDevOptions) int {
 		return printErr("Could not build the agent's image", err)
 	}
 	if err := run.checkSandbox(ctx); err != nil {
-		return printErr("Codex cannot run commands in a container on this machine", err)
+		return printErr("Could not start Codex's sandbox", err)
 	}
 	report, err := run.start(ctx)
 	if ctx.Err() != nil {
@@ -293,7 +293,19 @@ func (r *agentLocalRun) checkSandbox(ctx context.Context) error {
 	if err == nil || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return agentLocalSandboxError(err, string(out))
+}
+
+// agentLocalDockerFailed is docker run's exit code when Docker itself could
+// not run the container, as opposed to the command in it.
+const agentLocalDockerFailed = 125
+
+func agentLocalSandboxError(err error, output string) error {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == agentLocalDockerFailed {
+		return fmt.Errorf("docker could not start the container: %s", terminalSafe(strings.TrimPrefix(lines[0], "docker: ")))
+	}
 	return fmt.Errorf("its sandbox did not start: %s\nLinux distributions that restrict user namespaces with AppArmor, such as Ubuntu 24.04, refuse it; run without --local",
 		terminalSafe(lines[len(lines)-1]))
 }
