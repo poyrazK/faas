@@ -18,8 +18,8 @@ type TenantRefusalStore interface {
 
 // TenantRefusals counts the requests this gateway refused because a
 // customer reached what it bought (ADR-20261223120000 §2), per customer,
-// minute, kind and missing features: plans start on the minute, so no count
-// spans a plan change. Counting never waits for the store. The counts
+// minute, kind, missing features and limit: plans start on the minute, so no
+// count spans a plan or limit change. Counting never waits for the store. The counts
 // inform the owner and are not billing: a crash loses up to one interval,
 // and a write whose answer was lost counts twice.
 type TenantRefusals struct {
@@ -39,6 +39,7 @@ type TenantRefusals struct {
 type tenantRefusalKey struct {
 	accountID, tenantID, kind string
 	features                  string // comma-joined
+	limit                     int64
 	minute                    time.Time
 }
 
@@ -56,16 +57,16 @@ func NewTenantRefusals(store TenantRefusalStore, log *slog.Logger) *TenantRefusa
 		counts: map[tenantRefusalKey]tenantRefusalCount{}}
 }
 
-// record counts one refusal; features is every key the request lacked, for a
-// feature refusal only. A nil receiver counts nothing.
-func (t *TenantRefusals) record(accountID, tenantID, kind string, features ...string) {
+// record counts one refusal by limit; for a feature refusal limit is 0 and
+// features is every key the request lacked. A nil receiver counts nothing.
+func (t *TenantRefusals) record(accountID, tenantID, kind string, limit int64, features ...string) {
 	if t == nil || accountID == "" || tenantID == "" {
 		return
 	}
 	now := t.now().UTC()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.addLocked(tenantRefusalKey{accountID: accountID, tenantID: tenantID, kind: kind,
+	t.addLocked(tenantRefusalKey{accountID: accountID, tenantID: tenantID, kind: kind, limit: limit,
 		features: strings.Join(features, ","), minute: now.Truncate(time.Minute)}, tenantRefusalCount{refusals: 1, last: now})
 }
 
@@ -100,7 +101,7 @@ func (t *TenantRefusals) Flush(ctx context.Context) error {
 	rows := make([]state.PlatformTenantRefusal, 0, len(batch))
 	for key, c := range batch {
 		row := state.PlatformTenantRefusal{AccountID: key.accountID, TenantID: key.tenantID, Day: key.minute.Truncate(24 * time.Hour),
-			Kind: key.kind, Refusals: c.refusals, LastRefusedAt: c.last}
+			Kind: key.kind, Limit: key.limit, Refusals: c.refusals, LastRefusedAt: c.last}
 		if key.features != "" {
 			row.Features = strings.Split(key.features, ",")
 		}

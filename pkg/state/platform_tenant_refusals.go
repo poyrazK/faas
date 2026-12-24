@@ -33,10 +33,14 @@ type PlatformTenantRefusal struct {
 	Features      []string
 	Refusals      int64
 	LastRefusedAt time.Time
-	// PlanLimit is set on an AI limit the customer's plan set, not one of
-	// its own or an integration's. DefaultLimit is the lowest limit its
-	// integrations give a customer whose plan sets none; 0 is no limit.
-	PlanLimit    bool
+	// Limit is the request budget or spend cap (millicents) that refused;
+	// PlatformTenantUpgradeRefusals gives the limit now in force instead.
+	// It is 0 for a feature.
+	Limit int64
+	// OwnLimit is set on an AI limit given to this customer, which outranks
+	// its plan's. DefaultLimit is the lowest AI limit its integrations give
+	// a customer whose plan sets none; 0 is no limit.
+	OwnLimit     bool
 	DefaultLimit int64
 }
 
@@ -50,13 +54,13 @@ type PlatformTenantUpgradeMark struct {
 // PlatformTenantRefusalStore keeps the daily refusal counts.
 type PlatformTenantRefusalStore interface {
 	// AddPlatformTenantRefusals adds a batch to the stored counts, each
-	// row under the plan the tenant had at LastRefusedAt. A row must not
+	// row under its Limit and the plan the tenant had at LastRefusedAt. A row must not
 	// span a plan change, which is always on the minute. Rows of a deleted
 	// tenant are skipped.
 	AddPlatformTenantRefusals(ctx context.Context, rows []PlatformTenantRefusal) error
 	// AccountPlatformTenantRefusals lists the account's counts from since's
-	// UTC day by tenant ID, oldest day first; a day with a plan change has
-	// a row per plan.
+	// UTC day by tenant ID, oldest day first; a day has a row per plan
+	// and limit.
 	AccountPlatformTenantRefusals(ctx context.Context, accountID string, since time.Time) (map[string][]PlatformTenantRefusal, error)
 	// PrunePlatformTenantRefusals deletes counts before before's UTC day.
 	PrunePlatformTenantRefusals(ctx context.Context, before time.Time) (int64, error)
@@ -64,8 +68,9 @@ type PlatformTenantRefusalStore interface {
 	// PlatformTenantUpgradeRefusals lists, by tenant ID and oldest day
 	// first, the refusals from since's UTC day that still say a tenant wants
 	// more than it has: those under its current plan, AI limits included,
-	// with only the features it lacks at now. A tenant that is suspended or
-	// has a plan that starts after now has none. An empty tenantID reads the whole account.
+	// by a limit not raised since, with only the features it lacks at now
+	// and a route needs. A tenant that is suspended or about to change plan
+	// has none. An empty tenantID reads the whole account.
 	PlatformTenantUpgradeRefusals(ctx context.Context, accountID, tenantID string, since, now time.Time) (map[string][]PlatformTenantRefusal, error)
 	// PlatformTenantUpgradeSignals is the last upgrade signal published for
 	// each of the account's tenants.
@@ -84,6 +89,7 @@ type memTenantRefusalKey struct {
 	tenantID       string
 	day, planFrom  time.Time
 	kind, features string
+	limit          int64
 }
 
 func (m *MemStore) AddPlatformTenantRefusals(_ context.Context, rows []PlatformTenantRefusal) error {
@@ -99,7 +105,7 @@ func (m *MemStore) AddPlatformTenantRefusals(_ context.Context, rows []PlatformT
 		r.Day, r.LastRefusedAt = healthDay(r.Day), r.LastRefusedAt.UTC()
 		r.Features = slices.Clone(r.Features)
 		planFrom, _ := m.tenantPlanStartLocked(r.TenantID, r.LastRefusedAt)
-		key := memTenantRefusalKey{r.TenantID, r.Day, planFrom, r.Kind, strings.Join(r.Features, ",")}
+		key := memTenantRefusalKey{r.TenantID, r.Day, planFrom, r.Kind, strings.Join(r.Features, ","), r.Limit}
 		if old, ok := m.platformTenantRefusals[key]; ok {
 			r.Refusals += old.Refusals
 			if old.LastRefusedAt.After(r.LastRefusedAt) {
@@ -131,6 +137,9 @@ func (m *MemStore) AccountPlatformTenantRefusals(_ context.Context, accountID st
 			}
 			if c := slices.Compare(a.Features, b.Features); c != 0 {
 				return c < 0
+			}
+			if a.Limit != b.Limit {
+				return a.Limit < b.Limit
 			}
 			return a.LastRefusedAt.Before(b.LastRefusedAt)
 		})
@@ -170,13 +179,20 @@ func (m *MemStore) PlatformTenantUpgradeRefusals(ctx context.Context, accountID,
 		if !wants {
 			continue
 		}
+		needed, limits := m.tenantLimitsNow(accountID, id)
 		for _, r := range rows {
 			r.Features = slices.DeleteFunc(slices.Clone(r.Features), func(f string) bool {
-				return !features.Restricted || slices.Contains(features.Plan, f) || slices.Contains(features.Granted, f)
+				return !features.Restricted || slices.Contains(features.Plan, f) || slices.Contains(features.Granted, f) || !needed[f]
 			})
-			if r.LastRefusedAt.Before(started) || r.Kind == PlatformTenantRefusalFeature && len(r.Features) == 0 {
+			limit, limited := limits[r.Kind]
+			lifted := !limited || limit > r.Limit
+			if r.Kind == PlatformTenantRefusalFeature {
+				lifted = len(r.Features) == 0
+			}
+			if lifted || r.LastRefusedAt.Before(started) {
 				continue
 			}
+			r.Limit = limit
 			// Rows that lacked different features may now lack the same ones.
 			same := slices.IndexFunc(out[id], func(o PlatformTenantRefusal) bool {
 				return o.Day.Equal(r.Day) && o.Kind == r.Kind && slices.Equal(o.Features, r.Features)
@@ -196,12 +212,40 @@ func (m *MemStore) PlatformTenantUpgradeRefusals(ctx context.Context, accountID,
 }
 
 // tenantWantsMore is when the tenant's plan at now started, zero without
-// one, and false when the tenant is suspended or has a plan about to start.
+// one, and false when the tenant is suspended or about to change plan.
 func (m *MemStore) tenantWantsMore(tenantID string, now time.Time) (time.Time, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	started, next := m.tenantPlanStartLocked(tenantID, now)
+	for _, c := range m.platformTenantPlanChanges {
+		next = next || c.TenantID == tenantID && c.Status == PlatformTenantPlanChangePending
+	}
 	return started, !next && m.platformTenants[tenantID].Status != PlatformTenantSuspended
+}
+
+// tenantLimitsNow is the features the account's routes need, and the
+// tenant's request budgets and spend cap by refusal kind; an unlimited one is
+// absent.
+func (m *MemStore) tenantLimitsNow(accountID, tenantID string) (needed map[string]bool, limits map[string]int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	needed, limits = map[string]bool{}, map[string]int64{}
+	for _, r := range m.platformTenantFeatureRoutes {
+		if r.AccountID == accountID && m.apps[r.AppID].Status != AppDeleted {
+			needed[r.FeatureKey] = true
+		}
+	}
+	budget := m.platformTenantBudgets[tenantID]
+	if budget.MaxRequestsPerMinute > 0 {
+		limits[PlatformTenantRefusalRequestsMinute] = budget.MaxRequestsPerMinute
+	}
+	if budget.MaxRequestsPerDay > 0 {
+		limits[PlatformTenantRefusalRequestsDay] = budget.MaxRequestsPerDay
+	}
+	if spendCap, ok := m.platformTenantSpendCaps[tenantID]; ok {
+		limits[PlatformTenantRefusalSpendCap] = spendCap.MonthlyCapMillicents
+	}
+	return needed, limits
 }
 
 // tenantPlanStartLocked is when the tenant's plan at at started, zero

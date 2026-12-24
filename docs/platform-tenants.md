@@ -439,9 +439,11 @@ signals are internal while they are being built (ADR-20261223120000).
 
 A customer is a signal when it was refused on at least 2 of the last 7 UTC
 days, or at least 20 times in one of them. Refusals from before its current
-plan started do not count, nor do refusals of a feature you have since given
-it. A request that lacks several features counts once, and every one of them
-is listed. An overdue invoice is not a signal, and a suspended customer never is one.
+plan started do not count, nor do refusals by a limit you have since raised or
+removed, or of a feature the customer now has or no route needs any more. A
+request that lacks several features counts once, and every one of them is
+listed. An overdue invoice is not a signal, and a customer that is suspended
+or has a plan change scheduled never is one.
 
 ```sh
 gregale api tenant ranking list --sort upgrade           # who wants more
@@ -452,7 +454,7 @@ The overview's `upgrade_signal` lists what the customer was refused and
 `suggested_plan`: the smallest self-serve plan that would have allowed all of
 it. It is `null` when none would, for example when the customer is on your
 biggest plan. A spend cap is the customer's own limit, so no plan is suggested
-for it, nor for an AI limit you set on the customer or on the integration.
+for it, nor for an AI limit you set on the customer itself.
 
 The ranking carries each refused customer's `upgrade_signal` and accepts
 `sort=upgrade`: signals first, most refusals first. It always covers the last

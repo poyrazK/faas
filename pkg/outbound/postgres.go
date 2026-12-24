@@ -240,18 +240,18 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		// ADR-20261212122309: the customer's first refused call of the day
 		// publishes ai.customer_limit_reached, through the marker's trigger.
 		// Later ones only move last_refused_at, once a minute: plans start on
-		// the minute, so upgrade signals see which plan refused it
+		// the minute, so upgrade signals see which plan and limit refused it
 		// (ADR-20261223120000 §2).
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO outbound_ai_customer_limit_events AS marker
-			    (integration_id, platform_tenant_id, usage_date, limit_kind, event, last_refused_at, from_plan)
+			    (integration_id, platform_tenant_id, usage_date, limit_kind, event, last_refused_at, limit_value)
 			VALUES ($1, $2, $3::date, $4, 'reached', $5, $6)
 			ON CONFLICT (integration_id, platform_tenant_id, usage_date, limit_kind, event) DO UPDATE
-			    SET last_refused_at = EXCLUDED.last_refused_at, from_plan = EXCLUDED.from_plan
+			    SET last_refused_at = EXCLUDED.last_refused_at, limit_value = EXCLUDED.limit_value
 			  WHERE marker.last_refused_at IS NULL
 			     OR date_trunc('minute', marker.last_refused_at) < date_trunc('minute', EXCLUDED.last_refused_at)
-			     OR marker.from_plan IS DISTINCT FROM EXCLUDED.from_plan`,
-			integrationID, customer, today, customerRefusal.Kind, now, customerRefusal.FromPlan); err != nil {
+			     OR marker.limit_value IS DISTINCT FROM EXCLUDED.limit_value`,
+			integrationID, customer, today, customerRefusal.Kind, now, customerRefusal.Limit); err != nil {
 			return Decision{}, err
 		}
 	}

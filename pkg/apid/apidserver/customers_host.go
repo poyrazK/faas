@@ -57,6 +57,9 @@ func (h customersHost) UpgradeSignalsEnabled(r *http.Request, acct state.Account
 }
 
 func (h customersHost) SuggestPlan(ctx context.Context, acct state.Account, tenantID string, reasons []api.CustomerUpgradeReason) (*api.CustomerUpgradePlan, error) {
+	if !acct.Plan.APIProductsAllowed() {
+		return nil, nil // its customers cannot pick a plan
+	}
 	return h.s.tenantPlans.SuggestPlan(ctx, acct.ID, tenantID, reasons)
 }
 

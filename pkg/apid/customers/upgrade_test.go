@@ -59,18 +59,19 @@ func TestUpgradeSignal(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — a reason's days are distinct days, and one AI limit
-// that the plan did not set keeps the plan from being the fix.
+// adr: 20261223120000 — a reason's days are distinct days, and one limit of
+// the customer's own keeps a plan from being the fix.
 func TestUpgradeSignalReasons(t *testing.T) {
 	plan, own := refusal(22, "ai_tokens", "", 1), refusal(23, "ai_tokens", "", 1)
-	plan.PlanLimit, plan.DefaultLimit, own.DefaultLimit = true, 500, 200
+	plan.Limit, plan.DefaultLimit = 300, 500
+	own.Limit, own.DefaultLimit, own.OwnLimit = 100, 200, true
 	got := customers.UpgradeSignal([]state.PlatformTenantRefusal{refusal(22, "feature", "sso", 1), refusal(22, "feature", "exports,sso", 1), plan})
 	for _, r := range got.Reasons {
-		if r.Days != 1 || r.Feature == "sso" && r.Refusals != 2 || r.Kind == "ai_tokens" && (!r.PlanLimit || r.DefaultLimit != 500) {
+		if r.Days != 1 || r.Feature == "sso" && r.Refusals != 2 || r.Kind == "ai_tokens" && (r.OwnLimit || r.Limit != 300 || r.DefaultLimit != 500) {
 			t.Errorf("reason = %+v", r)
 		}
 	}
-	if got = customers.UpgradeSignal([]state.PlatformTenantRefusal{plan, own}); got.Reasons[0].PlanLimit || got.Reasons[0].DefaultLimit != 200 {
+	if got = customers.UpgradeSignal([]state.PlatformTenantRefusal{plan, own}); !got.Reasons[0].OwnLimit || got.Reasons[0].Limit != 300 || got.Reasons[0].DefaultLimit != 200 {
 		t.Errorf("mixed limits = %+v", got.Reasons)
 	}
 }

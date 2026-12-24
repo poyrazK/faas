@@ -17312,10 +17312,10 @@
     "columns": [
       "created_at",
       "event",
-      "from_plan",
       "integration_id",
       "last_refused_at",
       "limit_kind",
+      "limit_value",
       "percent",
       "platform_tenant_id",
       "usage_date"
@@ -18085,6 +18085,7 @@
       "features",
       "kind",
       "last_refused_at",
+      "limit_value",
       "plan_from",
       "refusals",
       "tenant_id"

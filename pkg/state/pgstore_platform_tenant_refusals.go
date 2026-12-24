@@ -20,7 +20,7 @@ func (s *PgStore) AddPlatformTenantRefusals(ctx context.Context, rows []Platform
 	var p sqlc.AddPlatformTenantRefusalsParams
 	for _, r := range rows {
 		tenant, account := issueUUID(r.TenantID), issueUUID(r.AccountID)
-		if !tenant.Valid || !account.Valid || r.Refusals <= 0 {
+		if !tenant.Valid || !account.Valid || r.Refusals <= 0 || r.Limit < 0 {
 			return ErrInvalidArgument
 		}
 		p.TenantIds = append(p.TenantIds, tenant)
@@ -29,6 +29,7 @@ func (s *PgStore) AddPlatformTenantRefusals(ctx context.Context, rows []Platform
 		p.Kinds = append(p.Kinds, r.Kind)
 		p.Features = append(p.Features, strings.Join(r.Features, ","))
 		p.Refusals = append(p.Refusals, r.Refusals)
+		p.LimitValues = append(p.LimitValues, r.Limit)
 		p.LastRefusedAts = append(p.LastRefusedAts, issueTime(r.LastRefusedAt.UTC()))
 	}
 	if err := sqlc.New().AddPlatformTenantRefusals(ctx, s.pool, p); err != nil {
@@ -49,7 +50,8 @@ func (s *PgStore) AccountPlatformTenantRefusals(ctx context.Context, accountID s
 	}
 	for _, r := range rows {
 		out[r.TenantID] = append(out[r.TenantID], PlatformTenantRefusal{AccountID: accountID, TenantID: r.TenantID,
-			Day: healthDay(r.Day.Time), Kind: r.Kind, Features: r.Features, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC()})
+			Day: healthDay(r.Day.Time), Kind: r.Kind, Features: r.Features, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC(),
+			Limit: r.LimitValue})
 	}
 	return out, nil
 }
@@ -71,7 +73,7 @@ func (s *PgStore) PlatformTenantUpgradeRefusals(ctx context.Context, accountID, 
 	for _, r := range rows {
 		out[r.TenantID] = append(out[r.TenantID], PlatformTenantRefusal{AccountID: accountID, TenantID: r.TenantID,
 			Day: healthDay(r.Day.Time), Kind: r.Kind, Features: r.Features, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC(),
-			PlanLimit: r.PlanLimit, DefaultLimit: r.DefaultLimit})
+			Limit: r.LimitValue, OwnLimit: r.OwnLimit, DefaultLimit: r.DefaultLimit})
 	}
 	return out, nil
 }

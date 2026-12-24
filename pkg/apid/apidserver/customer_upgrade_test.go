@@ -20,6 +20,11 @@ func TestCustomerUpgradeSignal(t *testing.T) {
 	store, acct := *e.Store(), *e.Acct()
 	ctx, now := context.Background(), time.Now().UTC()
 	createFeatures(t, e, "exports", "sso")
+	if _, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "shop", Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1}); err != nil {
+		t.Fatal(err)
+	}
+	tenantJSON[api.CreatePlatformTenantFeatureRouteResponse](t, e, http.MethodPost, "/v1/apps/shop/tenant-feature-routes",
+		api.CreatePlatformTenantFeatureRouteRequest{Path: "/exports/**", Feature: "exports"}, http.StatusCreated)
 	budget := func(perDay int64) *api.PlatformTenantPlanBudget {
 		return &api.PlatformTenantPlanBudget{MaxRequestsPerMinute: 10, MaxRequestsPerDay: perDay}
 	}
@@ -39,13 +44,16 @@ func TestCustomerUpgradeSignal(t *testing.T) {
 	quiet, keen := create("quiet"), create("keen")
 	tenantJSON[api.PlatformTenantPlanAssignmentResponse](t, e, http.MethodPost, accountTenantPath+"/"+keen+"/plan-assignments",
 		api.AssignPlatformTenantPlanRequest{PlanID: small}, http.StatusCreated)
+	if _, err := store.PutPlatformTenantSpendCap(ctx, state.PlatformTenantSpendCap{TenantID: keen, AccountID: acct.ID, Currency: "USD", MonthlyCapMillicents: 100}); err != nil {
+		t.Fatal(err)
+	}
 	// The plan starts at the next minute; refusals after that count.
 	at := now.Add(3 * time.Minute)
 	(*e.S()).SetCustomersNowForTest(func() time.Time { return at })
 	refuse := func(kind, feature string, n int64) {
 		t.Helper()
 		if err := store.AddPlatformTenantRefusals(ctx, []state.PlatformTenantRefusal{{AccountID: acct.ID, TenantID: keen, Day: at,
-			Kind: kind, Features: strings.Fields(feature), Refusals: n, LastRefusedAt: at}}); err != nil {
+			Kind: kind, Features: strings.Fields(feature), Refusals: n, Limit: 100, LastRefusedAt: at}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -92,6 +100,17 @@ func TestCustomerUpgradeSignal(t *testing.T) {
 	at = at.Add(time.Hour)
 	if got := signals(); !got[keen].PublishedAt.Equal(first) {
 		t.Fatalf("published again without a new refusal: %v", got)
+	}
+
+	// An owner whose plan has no API products can sell none.
+	if err := store.UpdateAccountPlan(ctx, acct.ID, api.PlanFree); err != nil {
+		t.Fatal(err)
+	}
+	if u := overview(keen); u == nil || !u.Signal || u.SuggestedPlan != nil {
+		t.Fatalf("on Free = %+v", u)
+	}
+	if err := store.UpdateAccountPlan(ctx, acct.ID, api.PlanPro); err != nil {
+		t.Fatal(err)
 	}
 
 	// Granted the feature: only the budget and the cap are left.

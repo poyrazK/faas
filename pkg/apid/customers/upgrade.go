@@ -38,15 +38,15 @@ func UpgradeSignal(rows []state.PlatformTenantRefusal) api.CustomerUpgradeSignal
 			if !ok {
 				i = len(out.Reasons)
 				at[key] = i
-				out.Reasons = append(out.Reasons, api.CustomerUpgradeReason{Kind: r.Kind, Feature: feature,
-					PlanLimit: r.PlanLimit, DefaultLimit: r.DefaultLimit})
+				out.Reasons = append(out.Reasons, api.CustomerUpgradeReason{Kind: r.Kind, Feature: feature})
 				reasonDays = append(reasonDays, map[time.Time]bool{})
 			}
 			reason := &out.Reasons[i]
 			reason.Refusals += r.Refusals
 			reasonDays[i][r.Day] = true
 			reason.Days = len(reasonDays[i])
-			reason.PlanLimit = reason.PlanLimit && r.PlanLimit
+			reason.Limit = max(reason.Limit, r.Limit)
+			reason.OwnLimit = reason.OwnLimit || r.OwnLimit
 			if r.DefaultLimit > 0 && (reason.DefaultLimit == 0 || r.DefaultLimit < reason.DefaultLimit) {
 				reason.DefaultLimit = r.DefaultLimit
 			}

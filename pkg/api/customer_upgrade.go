@@ -39,9 +39,10 @@ type CustomerUpgradeReason struct {
 	Feature  string `json:"feature,omitempty"`
 	Refusals int64  `json:"refusals"`
 	Days     int    `json:"days"`
-	// PlanLimit and DefaultLimit describe an AI limit for the plan
+	// Limit, OwnLimit and DefaultLimit describe the limit for the plan
 	// suggestion (state.PlatformTenantRefusal); not part of the response.
-	PlanLimit    bool  `json:"-"`
+	Limit        int64 `json:"-"`
+	OwnLimit     bool  `json:"-"`
 	DefaultLimit int64 `json:"-"`
 }
 

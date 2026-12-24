@@ -130,17 +130,17 @@ func TestPostgresAICustomerDailyLimits(t *testing.T) {
 		t.Fatalf("acme past its day = %+v (%+v)", decision, decision.AICustomerLimit)
 	}
 	// A later refusal moves the marker, so an upgrade signal sees which plan
-	// refused it (ADR-20261223120000).
-	marker := func() (last time.Time, fromPlan bool) {
+	// and limit refused it (ADR-20261223120000).
+	marker := func() (last time.Time, limit int64) {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT last_refused_at, from_plan FROM outbound_ai_customer_limit_events
-			WHERE platform_tenant_id = $1 AND event = 'reached'`, acme.ID).Scan(&last, &fromPlan); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT last_refused_at, limit_value FROM outbound_ai_customer_limit_events
+			WHERE platform_tenant_id = $1 AND event = 'reached'`, acme.ID).Scan(&last, &limit); err != nil {
 			t.Fatal(err)
 		}
-		return last, fromPlan
+		return last, limit
 	}
-	if _, fromPlan := marker(); fromPlan {
-		t.Fatal("an integration's limit was marked as the plan's")
+	if _, limit := marker(); limit != 60 {
+		t.Fatalf("marked limit %d, want 60", limit)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE outbound_ai_customer_limit_events SET last_refused_at = now() - interval '2 minutes' WHERE event = 'reached'`); err != nil {
 		t.Fatal(err)

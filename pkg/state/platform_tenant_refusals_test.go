@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -126,30 +127,48 @@ func TestPlatformTenantUpgradeRefusalsPG(t *testing.T) {
 		'customer_sealed','customer','openai')`, integration, f.account); err != nil {
 		t.Fatal(err)
 	}
-	// The next plan has started. Tokens: refused under it by the limit it
-	// set. Cost: marked by an outboundd that does not record these.
+	// The next plan has started. Tokens: refused under it by a limit of 70.
+	// Cost: marked by an outboundd that records no limit.
 	at := now.Add(3 * time.Minute)
 	if _, err := pool.Exec(ctx, `INSERT INTO outbound_ai_customer_limit_events
-		(integration_id, platform_tenant_id, usage_date, limit_kind, event, created_at, last_refused_at, from_plan)
-		VALUES ($1, $2, $3, 'tokens', 'reached', $4, $5, true), ($1, $2, $3, 'cost', 'reached', $5, NULL, NULL)`,
+		(integration_id, platform_tenant_id, usage_date, limit_kind, event, created_at, last_refused_at, limit_value)
+		VALUES ($1, $2, $3, 'tokens', 'reached', $4, $5, 70), ($1, $2, $3, 'cost', 'reached', $5, NULL, NULL)`,
 		integration, f.tenant, day, now, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE outbound_integrations SET ai_customer_daily_token_limit = 70 WHERE id = $1`, integration); err != nil {
-		t.Fatal(err)
+	type limits struct {
+		limit, fallback int64
+		own             bool
 	}
-	got, err := s.PlatformTenantUpgradeRefusals(ctx, f.account, f.tenant, now, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ai := map[string]state.PlatformTenantRefusal{}
-	for _, r := range got[f.tenant] {
-		ai[r.Kind] = r
-	}
-	tokens, cost := ai[state.PlatformTenantRefusalAITokens], ai[state.PlatformTenantRefusalAICost]
-	if len(ai) != 2 || tokens.Refusals != 1 || !tokens.PlanLimit || tokens.DefaultLimit != 70 || !tokens.LastRefusedAt.Equal(at) ||
-		cost.Refusals != 1 || cost.PlanLimit || cost.DefaultLimit != 0 {
-		t.Errorf("AI limits = %+v", got[f.tenant])
+	for _, tc := range []struct {
+		name string
+		sql  string
+		want map[string]limits
+	}{
+		{"no limit is in force", `SELECT 1`, map[string]limits{}},
+		{"the integration's default", `UPDATE outbound_integrations SET ai_customer_daily_token_limit = 70, ai_customer_daily_cost_limit_millicents = 9 WHERE id = '` + integration + `'`,
+			map[string]limits{"ai_tokens": {70, 70, false}, "ai_cost": {9, 9, false}}},
+		{"the plan's limit", `UPDATE platform_tenant_plans SET ai_customer_daily_token_limit = 60 WHERE account_id = '` + f.account + `'`,
+			map[string]limits{"ai_tokens": {60, 70, false}, "ai_cost": {9, 9, false}}},
+		{"the plan's limit, raised", `UPDATE platform_tenant_plans SET ai_customer_daily_token_limit = 80 WHERE account_id = '` + f.account + `'`,
+			map[string]limits{"ai_cost": {9, 9, false}}},
+		{"the customer's own", `INSERT INTO outbound_ai_customer_limits (integration_id, platform_tenant_id, daily_token_limit) VALUES ('` + integration + `', '` + f.tenant + `', 50)`,
+			map[string]limits{"ai_tokens": {50, 70, true}, "ai_cost": {9, 9, false}}},
+	} {
+		if _, err := pool.Exec(ctx, tc.sql); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		got, err := s.PlatformTenantUpgradeRefusals(ctx, f.account, f.tenant, now, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ai := map[string]limits{}
+		for _, r := range got[f.tenant] {
+			ai[r.Kind] = limits{r.Limit, r.DefaultLimit, r.OwnLimit}
+		}
+		if !maps.Equal(ai, tc.want) {
+			t.Errorf("%s = %+v, want %+v", tc.name, ai, tc.want)
+		}
 	}
 }
 
@@ -162,10 +181,15 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 	// Yesterday noon: every time below falls on one UTC day.
 	now := time.Now().UTC().Truncate(24 * time.Hour).Add(-12 * time.Hour)
 	started := now.Add(-time.Hour)
+	limit := int64(500)
 	add := func(at time.Time, kind, feature string) {
 		t.Helper()
+		limit := limit
+		if kind == state.PlatformTenantRefusalFeature {
+			limit = 0
+		}
 		if err := rs.AddPlatformTenantRefusals(ctx, []state.PlatformTenantRefusal{{AccountID: f.account, TenantID: f.tenant, Day: at,
-			Kind: kind, Features: strings.Fields(feature), Refusals: 1, LastRefusedAt: at}}); err != nil {
+			Kind: kind, Features: strings.Fields(feature), Limit: limit, Refusals: 1, LastRefusedAt: at}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,6 +215,27 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 			t.Errorf("%s = %v, want %v", what, got, want)
 		}
 	}
+	routes := map[string]string{}
+	for _, key := range []string{"exports", "sso", "reports"} {
+		if key == "reports" {
+			if _, err := f.features.CreatePlatformTenantFeature(ctx, state.PlatformTenantFeature{AccountID: f.account, Key: key, Name: key}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		route, err := f.features.CreatePlatformTenantFeatureRoute(ctx, state.PlatformTenantFeatureRoute{AccountID: f.account, AppID: f.app, Path: "/" + key, FeatureKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		routes[key] = route.ID
+	}
+	setCap := func(millicents int64) {
+		t.Helper()
+		if _, err := st.(state.PlatformTenantSpendCapStore).PutPlatformTenantSpendCap(ctx, state.PlatformTenantSpendCap{
+			TenantID: f.tenant, AccountID: f.account, Currency: "USD", MonthlyCapMillicents: millicents}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setCap(500)
 	add(started.Add(-2*time.Second), state.PlatformTenantRefusalSpendCap, "")
 	add(started.Add(-time.Second), state.PlatformTenantRefusalSpendCap, "")
 	want("without a plan", "spend_cap/=2")
@@ -213,6 +258,45 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 	want("granted the feature", "spend_cap/=1")
 	add(now, state.PlatformTenantRefusalFeature, "exports reports")
 	want("lacking one of two features", "feature/reports=1", "spend_cap/=1")
+
+	if err := f.features.DeletePlatformTenantFeatureRoute(ctx, f.account, f.app, routes["reports"]); err != nil {
+		t.Fatal(err)
+	}
+	want("no longer locking the other", "spend_cap/=1")
+	budgets := st.(state.PlatformTenantRequestBudgetStore)
+	add(now, state.PlatformTenantRefusalRequestsDay, "")
+	for _, tc := range []struct {
+		name string
+		day  int64
+		want []string
+	}{
+		{"the budget that refused", 500, []string{"requests_day/=1", "spend_cap/=1"}},
+		{"a smaller budget", 400, []string{"requests_day/=1", "spend_cap/=1"}},
+		{"a raised budget", 501, []string{"spend_cap/=1"}},
+		{"no budget", 0, []string{"spend_cap/=1"}},
+	} {
+		if _, err := budgets.SetPlatformTenantRequestBudget(ctx, f.account, f.tenant, 0, tc.day); err != nil {
+			t.Fatal(err)
+		}
+		want(tc.name, tc.want...)
+	}
+	// Refused once by the raised cap: that one counts, not the one before.
+	setCap(600)
+	want("a raised cap")
+	limit = 600
+	add(now, state.PlatformTenantRefusalSpendCap, "")
+	want("refused by the raised cap", "spend_cap/=1")
+
+	changes := st.(state.PlatformTenantPlanChangeStore)
+	if _, err := changes.RecordPlatformTenantPlanChange(ctx, state.PlatformTenantPlanChange{AccountID: f.account, TenantID: f.tenant, PlanID: small,
+		Kind: state.PlatformTenantPlanChangeDowngrade, Via: state.PlatformTenantPlanChangeViaAPI, Status: state.PlatformTenantPlanChangePending,
+		EffectiveAt: now.AddDate(0, 1, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	want("a downgrade is scheduled")
+	if err := changes.CancelPendingPlatformTenantPlanChange(ctx, f.account, f.tenant); err != nil {
+		t.Fatal(err)
+	}
 
 	app := json.RawMessage(`{}`)
 	if _, _, err := st.(state.EventSubscriptionStore).UpsertEventSubscription(ctx, f.account, f.app, api.CustomerEventSource, "customer.*", app); err != nil {
