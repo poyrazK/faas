@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	// readyTimeout bounds the wait for the copies to answer; a cold boot is a
-	// few seconds. The whole start must answer within
-	// api.ProjectReleaseStartTimeout.
+	// readyTimeout bounds making the database bindings and copies and the wait
+	// for the copies to answer; a cold boot is a few seconds. The whole start
+	// must answer within api.ProjectReleaseStartTimeout.
 	readyTimeout   = 75 * time.Second
 	cleanupTimeout = 15 * time.Second
 	checkParallel  = 8
@@ -43,6 +43,12 @@ type Steps struct {
 	Admit func(ctx context.Context, app state.App) *api.Problem
 	// NeedsApproval reports whether the app's releases wait for approval.
 	NeedsApproval func(ctx context.Context, app state.App) (bool, error)
+	// Bind gives the app a production binding like the default one with
+	// sourceID, on the same database. It returns the binding it created, also
+	// beside a problem, and nothing for one that existed.
+	Bind func(ctx context.Context, app state.App, sourceID string) (string, *api.Problem)
+	// Unbind deletes a binding Bind created.
+	Unbind func(ctx context.Context, app state.App, bindingID string) error
 	// Copy creates a live deployment of the source's artifact in production
 	// that takes no traffic.
 	Copy func(ctx context.Context, source state.Deployment) (state.Deployment, error)
@@ -100,6 +106,11 @@ func (s Service) Preview(ctx context.Context, project state.Project, limits api.
 		}
 		view := api.ProjectReleaseStartApp{App: item.Slug, DeploymentID: item.SourceDeploymentID, Checked: checkable(app),
 			Variables: append([]string{}, item.Variables...), Secrets: append([]string{}, item.Secrets...)}
+		for _, b := range item.Postgres {
+			if b.SourceID != "" {
+				view.PostgresBindings = append(view.PostgresBindings, b.EnvironmentKey)
+			}
+		}
 		if replace {
 			view.ReplacedVariables, view.ReplacedSecrets = item.ChangedVariables, item.ChangedSecrets
 		}
@@ -125,7 +136,7 @@ func checkable(app state.App) bool {
 }
 
 var connectionNames = map[string]string{
-	"postgres": "a managed Postgres database", "object_storage": "an object storage bucket", "managed_secret": "a managed secret",
+	"object_storage": "an object storage bucket", "managed_secret": "a managed secret",
 	"secret_group": "a secret group", "secret_sync": "a secret sync", "operations": "operations",
 	"mcp_readiness": "an MCP readiness policy", "binding_policy": "an enforced binding policy",
 }
@@ -170,6 +181,7 @@ func appBlockers(app state.ProjectReleaseStartApp, limits api.Limits, replace bo
 		}
 		add("connection_not_supported", app.Slug, "the app uses %s, which a release start cannot move yet", name)
 	}
+	postgresBlockers(app, limits, add)
 	if changed := append(append([]string{}, app.ChangedVariables...), app.ChangedSecrets...); len(changed) > 0 && !replace {
 		add("production_values_differ", app.Slug, "production has other values for %s, which no deployment reads today; replace them with --replace-production-values", strings.Join(changed, ", "))
 	}
@@ -182,6 +194,25 @@ func appBlockers(app state.ProjectReleaseStartApp, limits api.Limits, replace bo
 	}
 	if secrets > limits.SecretCountMax {
 		add("secret_limit", app.Slug, "the copy needs room for %d secrets and the plan allows %d", secrets, limits.SecretCountMax)
+	}
+}
+
+func postgresBlockers(app state.ProjectReleaseStartApp, limits api.Limits, add func(code, app, format string, args ...any)) {
+	for _, b := range app.Postgres {
+		switch b.Blocked {
+		case "":
+		case state.ReleaseStartBindingNotReady:
+			add("database_binding_not_ready", app.Slug, "the database binding %s is being created, rotated, switched or deleted; try again when it is ready", b.EnvironmentKey)
+		case state.ReleaseStartBindingDiffers:
+			add("production_binding_differs", app.Slug, "production has another database binding under %s, which no deployment uses today; delete binding %s first", b.EnvironmentKey, b.ProductionID)
+		case state.ReleaseStartBindingTimeouts:
+			add("connection_not_supported", app.Slug, "the database binding %s has its own timeouts, which a release start cannot move yet", b.EnvironmentKey)
+		default:
+			add("connection_not_supported", app.Slug, "the database binding %s is a %s login, which a release start cannot move yet", b.EnvironmentKey, b.Access)
+		}
+	}
+	if len(app.Postgres) > 0 && app.PostgresBindingCount > limits.PostgresBindingsPerAppMax {
+		add("database_binding_limit", app.Slug, "the start needs room for %d database bindings and the plan allows %d per app", app.PostgresBindingCount, limits.PostgresBindingsPerAppMax)
 	}
 }
 
@@ -205,7 +236,13 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 	if err != nil {
 		return state.ProjectReleaseSet{}, s.unavailable("copy production values", err)
 	}
-	members, problem := s.prepare(ctx, preview)
+	var members []state.ProjectReleaseMember
+	prepareCtx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	bound, problem := s.bind(prepareCtx, preview)
+	if problem == nil {
+		members, problem = s.prepare(prepareCtx, preview)
+	}
 	if problem == nil {
 		var release state.ProjectReleaseSet
 		release, err = s.Starts.PublishFirstProjectRelease(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Plan.TTLSeconds, members)
@@ -220,7 +257,79 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 			problem = s.unavailable("publish the release", err)
 		}
 	}
-	return s.settle(ctx, project, copied, members, problem)
+	return s.settle(ctx, project, copied, bound, members, problem)
+}
+
+type boundDatabase struct {
+	app state.App
+	id  string
+}
+
+// bind gives every app its production database bindings and returns the ones
+// it created. Bindings of one database are made one after another, because a
+// provider runs one operation on a database at a time.
+func (s Service) bind(ctx context.Context, preview Preview) ([]boundDatabase, *api.Problem) {
+	type request struct {
+		app    state.App
+		source string
+	}
+	databases := map[string][]request{}
+	for _, item := range preview.Start.Apps {
+		for _, b := range item.Postgres {
+			if b.ProductionID == "" {
+				databases[b.DatabaseID] = append(databases[b.DatabaseID], request{preview.apps[item.AppID], b.SourceID})
+			}
+		}
+	}
+	var (
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		bound []boundDatabase
+		first *api.Problem
+	)
+	slots := make(chan struct{}, checkParallel)
+	for _, requests := range databases {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			for _, r := range requests {
+				mu.Lock()
+				failed := first != nil
+				mu.Unlock()
+				if failed {
+					return
+				}
+				id, problem := s.Steps.Bind(ctx, r.app, r.source)
+				mu.Lock()
+				if id != "" {
+					bound = append(bound, boundDatabase{r.app, id})
+				}
+				if problem != nil && first == nil {
+					first = problem
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return bound, first
+}
+
+// unbind deletes the bindings a failed start created. One whose delete the
+// provider has not finished stays "deleting" and is retried in the background.
+func (s Service) unbind(ctx context.Context, bound []boundDatabase) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, checkParallel)
+	for _, b := range bound {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if err := s.Steps.Unbind(ctx, b.app, b.id); err != nil {
+				s.Steps.Warn("project release start could not delete a database binding", "binding_id", b.id, "err", err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func (s Service) unavailable(step string, err error) *api.Problem {
@@ -230,7 +339,7 @@ func (s Service) unavailable(step string, err error) *api.Problem {
 
 // settle removes a failed start's copies. When the publication's result was
 // lost but it did commit, the release is active and nothing is removed.
-func (s Service) settle(ctx context.Context, project state.Project, copied state.ProjectReleaseStartCopy, members []state.ProjectReleaseMember, problem *api.Problem) (state.ProjectReleaseSet, *api.Problem) {
+func (s Service) settle(ctx context.Context, project state.Project, copied state.ProjectReleaseStartCopy, bound []boundDatabase, members []state.ProjectReleaseMember, problem *api.Problem) (state.ProjectReleaseSet, *api.Problem) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	active, err := s.Active.ActiveProjectReleaseSet(ctx, project.AccountID, project.ID, "production")
@@ -250,6 +359,7 @@ func (s Service) settle(ctx context.Context, project state.Project, copied state
 	if err := s.Starts.DiscardProjectReleaseStartValues(ctx, project.AccountID, project.ID, copied); err != nil && !errors.Is(err, state.ErrConflict) {
 		s.Steps.Warn("project release start could not remove copied values", "project_id", project.ID, "err", err)
 	}
+	s.unbind(ctx, bound)
 	return state.ProjectReleaseSet{}, problem
 }
 
@@ -298,8 +408,6 @@ func (s Service) prepare(ctx context.Context, preview Preview) ([]state.ProjectR
 
 // check returns the slugs whose copy did not answer in time.
 func (s Service) check(ctx context.Context, preview Preview, members []state.ProjectReleaseMember) []string {
-	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
-	defer cancel()
 	results := make([]string, len(members))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, checkParallel)

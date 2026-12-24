@@ -10,7 +10,12 @@ import (
 
 // adr: 20261223170000
 func TestBlockers(t *testing.T) {
-	limits := api.Limits{EnvVarsMax: 2, SecretCountMax: 2}
+	limits := api.Limits{EnvVarsMax: 2, SecretCountMax: 2, PostgresBindingsPerAppMax: 2}
+	database := func(blocked string, count int) state.ProjectReleaseStart {
+		app := state.ProjectReleaseStartApp{AppID: "a", Slug: "api", SourceDeploymentID: "d", RoutedDeployments: 1, RetentionSeconds: 60,
+			Postgres: []state.ProjectReleaseStartPostgres{{SourceID: "b", EnvironmentKey: "DATABASE_URL", Blocked: blocked}}, PostgresBindingCount: count}
+		return state.ProjectReleaseStart{Apps: []state.ProjectReleaseStartApp{app}}
+	}
 	ready := func(change func(*state.ProjectReleaseStartApp)) state.ProjectReleaseStart {
 		app := state.ProjectReleaseStartApp{AppID: "a", Slug: "api", SourceDeploymentID: "d", RoutedDeployments: 1, RetentionSeconds: 60, VariableCount: 2, SecretCount: 2}
 		change(&app)
@@ -30,7 +35,13 @@ func TestBlockers(t *testing.T) {
 		{name: "not deployed", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 0 }), want: []string{"not_deployed"}},
 		{name: "split traffic", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 2 }), want: []string{"rollout_in_progress"}},
 		{name: "no pin window", start: ready(func(a *state.ProjectReleaseStartApp) { a.RetentionSeconds = 0 }), want: []string{"retention_required"}},
-		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"postgres", "secret_group"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
+		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"object_storage", "secret_group"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
+		{name: "database", start: database("", 2)},
+		{name: "platform database login", start: database(state.ReleaseStartBindingAccess, 2), want: []string{"connection_not_supported"}},
+		{name: "database timeouts", start: database(state.ReleaseStartBindingTimeouts, 2), want: []string{"connection_not_supported"}},
+		{name: "database rotating", start: database(state.ReleaseStartBindingNotReady, 2), want: []string{"database_binding_not_ready"}},
+		{name: "other production database", start: database(state.ReleaseStartBindingDiffers, 2), want: []string{"production_binding_differs"}},
+		{name: "no room for a database login", start: database("", 3), want: []string{"database_binding_limit"}},
 		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
 		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},
 		{name: "no room for copies", start: ready(func(a *state.ProjectReleaseStartApp) { a.VariableCount, a.SecretCount = 3, 3 }), want: []string{"variable_limit", "secret_limit"}},

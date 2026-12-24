@@ -102,12 +102,18 @@ SELECT a.id::text AS app_id, a.slug,
   coalesce((SELECT jsonb_agg(jsonb_build_object('scope', e.scope, 'key', e.key, 'digest', md5(e.value)) ORDER BY e.scope, e.key)
     FROM app_envs e WHERE e.app_id = a.id AND e.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS variables,
   coalesce((SELECT jsonb_agg(jsonb_build_object('scope', s.scope, 'key', s.key, 'digest', coalesce(s.value_hash, md5(s.ciphertext)),
-      'managed', s.managed_postgres_binding_id IS NOT NULL OR s.managed_object_storage_credential_id IS NOT NULL) ORDER BY s.scope, s.key)
+      'managed', CASE WHEN s.managed_postgres_binding_id IS NOT NULL THEN 'postgres' WHEN s.managed_object_storage_credential_id IS NOT NULL THEN 'object_storage' ELSE '' END) ORDER BY s.scope, s.key)
     FROM app_secrets s WHERE s.app_id = a.id AND s.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS secrets,
   (SELECT count(*) FROM app_envs e WHERE e.app_id = a.id)::int AS variable_count,
-  (SELECT count(*) FROM app_secrets s WHERE s.app_id = a.id)::int AS secret_count,
+  (SELECT count(*) FROM app_secrets s WHERE s.app_id = a.id
+    AND s.managed_postgres_binding_id IS NULL AND s.managed_object_storage_credential_id IS NULL)::int AS secret_count,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('id', b.id, 'scope', b.scope, 'key', b.environment_key, 'database', b.database_id, 'access', b.access,
+      'blocked', CASE WHEN b.access NOT IN ('read_write', 'read_only', 'replica_only', 'migration', 'session') THEN 'access'
+        WHEN EXISTS (SELECT 1 FROM native_postgres_binding_timeouts t WHERE t.binding_id = b.id) THEN 'timeouts'
+        WHEN b.state <> 'ready' OR b.rotation_previous_generation IS NOT NULL OR b.cutover_id IS NOT NULL THEN 'not_ready' ELSE '' END) ORDER BY b.scope, b.environment_key)
+    FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.scope IN ('default', 'production') AND b.state <> 'deleted'), '[]'::jsonb)::jsonb AS postgres_bindings,
+  (SELECT count(*) FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.state <> 'deleted')::int AS postgres_binding_count,
   array_remove(ARRAY[
-    CASE WHEN EXISTS (SELECT 1 FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.scope IN ('default', 'production') AND b.state <> 'deleted') THEN 'postgres' END,
     CASE WHEN EXISTS (SELECT 1 FROM object_storage_s3_credentials c WHERE c.managed_app_id = a.id AND c.managed_scope IN ('default', 'production') AND c.status = 'active') THEN 'object_storage' END,
     CASE WHEN EXISTS (SELECT 1 FROM secret_group_links l WHERE l.app_id = a.id AND l.scope IN ('default', 'production')) THEN 'secret_group' END,
     CASE WHEN EXISTS (SELECT 1 FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')) THEN 'secret_sync' END,

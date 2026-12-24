@@ -828,6 +828,13 @@ func (s *server) createManagedPostgresBinding(w http.ResponseWriter, r *http.Req
 		"binding_id": binding.ID, "database_id": binding.DatabaseID, "app_id": binding.AppID,
 		"scope": binding.Scope, "access": binding.Access,
 	})
+	// The project's first production release started meanwhile: its
+	// deployments do not read the scope this binding landed in.
+	if now, prob := s.requestedAppScope(r.Context(), app, req.Scope); prob == nil && now != scope {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Production release started",
+			"the project's first production release started while this binding was created, so production does not have it; create it again and delete binding "+binding.ID))
+		return
+	}
 	writeJSON(w, http.StatusCreated, managedPostgresBindingView(binding))
 }
 
