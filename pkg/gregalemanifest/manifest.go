@@ -2606,8 +2606,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 			return fmt.Errorf("trigger[%d]: unsupported trigger kind %q (supported kinds: %s)",
 				i, t.Kind, supportedKindsList())
 		}
-		// App is universal — every kind binds to one app.
-		if t.App == "" {
+		// Every kind binds to one app. Like a realtime endpoint, a realtime
+		// trigger may leave it out for the app being deployed.
+		if t.App == "" && (t.Kind != TriggerKindRealtime || len(m.Functions) > 0) {
 			return fmt.Errorf("trigger[%d]: app is required", i)
 		}
 		// Slug is required for non-cron kinds (the cron path derives

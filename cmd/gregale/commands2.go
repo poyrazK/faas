@@ -1978,7 +1978,7 @@ func validateSingleAppManifestTargets(cwd, slug string) error {
 		return err
 	}
 	for i, trigger := range m.Triggers {
-		if trigger.App != slug {
+		if !trigger.Targets(slug) {
 			return fmt.Errorf("trigger %d targets app %q, but this single-app deploy targets %q; fix the app name or use --project", i+1, trigger.App, slug)
 		}
 		if trigger.Kind != gregalemanifest.TriggerKindCron && trigger.Kind != gregalemanifest.TriggerKindRealtime {

@@ -53,7 +53,7 @@ func TestProjectEnvironmentCloneDeploymentPreparationActivatesDarkWithoutPrime(t
 	}
 	notifier := &capturingNotifier{}
 	srv.notif = notifier
-	cards := &cardCopyStore{Store: store, copied: map[string]string{}}
+	cards := &cardCopyStore{MemStore: store, copied: map[string]string{}}
 	srv.store = cards
 	updated, ready, err := srv.prepareProjectEnvironmentCloneDeployments(ctx, op)
 	srv.store = store
