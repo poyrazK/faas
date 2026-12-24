@@ -403,7 +403,7 @@ func marketCalls(ctx context.Context, c marketCommand) error {
 	}
 	rows := [][]string{{"CALL", "STARTED", "STATE", "TOOL", "UNITS", "PRICE"}}
 	for _, call := range calls.Items {
-		rows = append(rows, []string{call.ID, call.CreatedAt.UTC().Format(time.RFC3339), call.State, dash(call.Tool), fmt.Sprint(call.Units), formatMillicentsUSD(call.ChargedMillicents)})
+		rows = append(rows, []string{call.ID, call.CreatedAt.UTC().Format(time.RFC3339), call.State, orDash(call.Tool), fmt.Sprint(call.Units), formatMillicentsUSD(call.ChargedMillicents)})
 	}
 	return marketOut(calls, "No calls yet.", rows...)
 }

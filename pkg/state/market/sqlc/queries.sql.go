@@ -1390,7 +1390,7 @@ SELECT l.id::text AS id, l.account_id::text AS account_id, p.handle, p.display_n
  JOIN market_price_revisions pr ON pr.listing_id=l.id AND pr.revision=l.price_revision
  WHERE l.state='published' AND ($1::text='' OR l.kind=$1::text)
  AND ($2::text='' OR r.content->>'category'=$2::text)
- AND strpos(lower(p.handle||'/'||l.name||' '||(r.content->>'title')||' '||(r.content->>'summary')), lower($3::text))>0
+ AND strpos(lower(p.handle||'/'||l.name||' '||COALESCE(r.content->>'title','')||' '||COALESCE(r.content->>'summary','')), lower($3::text))>0
  ORDER BY buyers DESC, p.handle, l.name LIMIT $4
 `
 
