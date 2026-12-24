@@ -19,11 +19,15 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/textmerge"
 )
 
 var updateVectors = flag.Bool("update", false, "rewrite testdata/vectors.json and the SDK copies")
@@ -150,6 +154,51 @@ func chunkVectorData(seeds, zeros int) []byte {
 	return append(data, make([]byte, zeros)...)
 }
 
+// vectorMerge is what pkg/textmerge answers for three versions of a text.
+type vectorMerge struct {
+	Base   string `json:"base"`
+	Local  string `json:"local"`
+	Remote string `json:"remote"`
+	OK     bool   `json:"ok"`
+	Merged string `json:"merged,omitempty"`
+}
+
+// mergeVectors are fixed cases, then random texts of few distinct lines,
+// where alignments are ambiguous and every tie an SDK breaks shows.
+func mergeVectors() []vectorMerge {
+	const base = "a\nb\nc\nd\ne\n"
+	out := []vectorMerge{
+		{Base: base, Local: "A\nb\nc\nd\ne\n", Remote: "a\nb\nc\nd\nE\n"},
+		{Base: base, Local: "a\nL\nc\nd\ne\n", Remote: "a\nR\nc\nd\ne\n"},
+		{Base: "a\r\nb\r\nc", Local: "A\r\nb\r\nc", Remote: "a\r\nb\r\nC\n"},
+		{Base: base, Local: "", Remote: base},
+		{Base: "é\nş\n\ufeffx\n", Local: "É\nş\n\ufeffx\n", Remote: "é\nş\n\ufeffx\n😀\n"},
+		{Base: base, Local: strings.Repeat("x\n", 2100), Remote: base + "f\n"},
+	}
+	rng := rand.New(rand.NewPCG(5, 6))
+	text := func() string {
+		var b strings.Builder
+		for range rng.IntN(14) {
+			b.WriteString(strconv.Itoa(rng.IntN(4)) + "\n")
+		}
+		return b.String()
+	}
+	edit := func(s string) string {
+		lines := strings.SplitAfter(s, "\n")
+		lines[rng.IntN(len(lines))] = strconv.Itoa(rng.IntN(9)) + "\n"
+		return strings.Join(lines, "")
+	}
+	for range 150 {
+		b := text()
+		out = append(out, vectorMerge{Base: b, Local: edit(b), Remote: edit(b)}, vectorMerge{Base: b, Local: text(), Remote: edit(b)})
+	}
+	for i := range out {
+		merged, ok := textmerge.Merge([]byte(out[i].Base), []byte(out[i].Local), []byte(out[i].Remote))
+		out[i].OK, out[i].Merged = ok, string(merged)
+	}
+	return out
+}
+
 type vectors struct {
 	DefaultIgnore []string           `json:"default_ignore"`
 	StagingPrefix string             `json:"staging_prefix"`
@@ -160,6 +209,7 @@ type vectors struct {
 	Scan          vectorScan         `json:"scan"`
 	Fetch         vectorFetch        `json:"fetch"`
 	Chunks        vectorChunks       `json:"chunks"`
+	Merges        []vectorMerge      `json:"merges"`
 }
 
 func buildVectors(t *testing.T) vectors {
@@ -336,6 +386,7 @@ func buildVectors(t *testing.T) vectors {
 	v.Fetch = vectorFetch{Stream: base64.StdEncoding.EncodeToString(buf.Bytes()), Ops: readVectorStream(t, buf.Bytes())}
 
 	// Chunk cutting.
+	v.Merges = mergeVectors()
 	v.Chunks = vectorChunks{Seeds: 32768, Zeros: 600 << 10}
 	data := chunkVectorData(v.Chunks.Seeds, v.Chunks.Zeros)
 	sum := sha256.Sum256(data)

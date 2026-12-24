@@ -29,6 +29,10 @@ faas_agentd_deliveries: true
 # Off until every agent node runs a guest with the 7,200 s timeout ceiling
 # and a vmmd and schedd that forward the credit.
 faas_agentd_approval_deadline_credit: false
+# ADR-20261027090010 amendment 2: keep what a run that did not succeed left in
+# output/. Off until every agent node's schedd, vmmd and guest know the request
+# field; before that these runs fail.
+faas_agentd_partial_outputs: false
 
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""

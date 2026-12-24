@@ -9,25 +9,32 @@ export const limits = {
   modelCallsPerMessage: 6,
   outputTokensPerCall: 16_000,
   messagesPerMinute: 10,
+  pageStepsPerMinute: 40, // answers continued after a tool ran in the page
+  pageTools: 20,
+  pageToolChars: 20_000,
+  pageResultChars: 20_000,
   concurrentPerVisitor: 2,
 };
 
 export class VisitorLimiter {
-  constructor({ perMinute = limits.messagesPerMinute, concurrent = limits.concurrentPerVisitor, now = Date.now } = {}) {
-    Object.assign(this, { perMinute, concurrent, now });
+  constructor({ perMinute = limits.messagesPerMinute, stepsPerMinute = limits.pageStepsPerMinute, concurrent = limits.concurrentPerVisitor, now = Date.now } = {}) {
+    Object.assign(this, { perMinute, stepsPerMinute, concurrent, now });
     this.visitors = new Map();
   }
 
-  // enter admits one message and returns the function that ends it, or null.
-  enter(id) {
+  // enter admits one message, or one step that continues a message, and returns
+  // the function that ends it, or null.
+  enter(id, step = false) {
     const now = this.now();
     for (const [key, v] of this.visitors) {
       if (v.active === 0 && now - v.since >= 60_000) this.visitors.delete(key);
     }
-    const visitor = this.visitors.get(id) ?? { since: now, count: 0, active: 0 };
-    if (now - visitor.since >= 60_000) Object.assign(visitor, { since: now, count: 0 });
-    if (visitor.count >= this.perMinute || visitor.active >= this.concurrent) return null;
-    visitor.count++;
+    const visitor = this.visitors.get(id) ?? { since: now, count: 0, steps: 0, active: 0 };
+    if (now - visitor.since >= 60_000) Object.assign(visitor, { since: now, count: 0, steps: 0 });
+    const full = step ? visitor.steps >= this.stepsPerMinute : visitor.count >= this.perMinute;
+    if (full || visitor.active >= this.concurrent) return null;
+    if (step) visitor.steps++;
+    else visitor.count++;
     visitor.active++;
     this.visitors.set(id, visitor);
     let left = false;

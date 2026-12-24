@@ -34,8 +34,12 @@ type RankInputs struct {
 	// (ADR-20261220191127 §4).
 	Health   map[string]state.PlatformTenantHealth
 	HealthOn bool
-	Sort     string
-	Limit    int
+	// Upgrades is each refused tenant's summary, read when UpgradeOn
+	// (ADR-20261223121500 §5).
+	Upgrades  map[string]api.CustomerUpgradeSummary
+	UpgradeOn bool
+	Sort      string
+	Limit     int
 }
 
 // Rank orders the customers by Sort, most first, and keeps Limit of them.
@@ -54,6 +58,9 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		out[i].Issues, out[i].OpenIssues = c.Issues, c.OpenIssues
 		if h, ok := in.Health[out[i].Customer.ID]; ok && h.Owner.Band != api.CustomerHealthUnknown {
 			out[i].Health = &api.CustomerHealthSummary{Score: h.Owner.Score, Band: h.Owner.Band}
+		}
+		if u, ok := in.Upgrades[out[i].Customer.ID]; ok {
+			out[i].UpgradeSignal = &u
 		}
 	}
 	for _, u := range in.Usage {
@@ -114,6 +121,8 @@ func compareBy(sort string, a, b api.Customer360ListEntry) int {
 		return cmp.Compare(b.RevenueMillicents, a.RevenueMillicents)
 	case api.Customer360SortRequests:
 		return cmp.Compare(b.Requests, a.Requests)
+	case api.Customer360SortUpgrade:
+		return compareUpgrade(a.UpgradeSignal, b.UpgradeSignal)
 	case api.Customer360SortHealth:
 		switch {
 		case a.Health == nil && b.Health == nil:
@@ -153,7 +162,8 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	in, problem := rankQuery(r.URL.Query())
 	if problem == nil {
 		in.HealthOn = s.Host.HealthEnabled(r, acct)
-		if in.Sort == api.Customer360SortHealth && !in.HealthOn {
+		in.UpgradeOn = s.Host.UpgradeSignalsEnabled(r, acct)
+		if in.Sort == api.Customer360SortHealth && !in.HealthOn || in.Sort == api.Customer360SortUpgrade && !in.UpgradeOn {
 			problem = api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
 		}
 	}
@@ -184,6 +194,7 @@ func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, n
 	l.revenue()
 	l.issues()
 	l.health()
+	l.upgrades()
 	out.Customers = Rank(in)
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(out.Unavailable)))
 	return out, true
@@ -191,7 +202,7 @@ func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, n
 
 func rankQuery(q url.Values) (RankInputs, *api.Problem) {
 	in := RankInputs{Sort: cmp.Or(q.Get("sort"), api.Customer360SortImpact), Limit: api.Customer360ListDefault}
-	if !slices.Contains(sorts, in.Sort) && in.Sort != api.Customer360SortHealth {
+	if !slices.Contains(sorts, in.Sort) && in.Sort != api.Customer360SortHealth && in.Sort != api.Customer360SortUpgrade {
 		return in, api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
 	}
 	if raw := q.Get("limit"); raw != "" {

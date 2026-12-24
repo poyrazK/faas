@@ -6121,7 +6121,7 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] <id> [local-directory]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6132,6 +6132,8 @@ Keep a local directory and a session&#39;s workspace directory in step
 | `--dry-run` | print what would change without changing anything |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
 | `--merge` | merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict) |  |
+| `--show-conflicts` | print the conflicting lines of each path both sides changed, without changing anything |  |
+| `--resolved <VERSION=PATH>` | the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
 
 Examples:
@@ -6447,6 +6449,109 @@ Provision or rotate a sandbox job credential
 Revoke a sandbox job credential, including for queued jobs
 
 `gregale sandbox job secret revoke <project/environment/key>`
+
+#### sandbox job definition
+
+Save job definitions and run them by name
+
+`gregale sandbox job definition <list|get|set|run|delete>`
+
+##### sandbox job definition list
+
+List saved definitions and their active revisions
+
+`gregale sandbox job definition list`
+
+##### sandbox job definition get
+
+Show a saved definition
+
+`gregale sandbox job definition get <name> [--revision <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--revision <N>` | saved revision (default the active one) |  |
+
+##### sandbox job definition set
+
+Save a job file as a definition&#39;s next revision
+
+`gregale sandbox job definition set <name> --file <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | version 1 JSON job definition without a source | required |
+
+Examples:
+
+```sh
+gregale sandbox job definition set ci --file sandbox-job.json
+```
+
+##### sandbox job definition run
+
+Start a saved definition and follow the job
+
+`gregale sandbox job definition run <name> [--repo <OWNER/REPO>] [--ref <REF>] [--install-id <ID>] [--snapshot <ID>] [--revision <N>] [--check] [--detach] [--key <KEY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <OWNER/REPO>` | connected GitHub repository |  |
+| `--ref <REF>` | branch, tag or commit |  |
+| `--install-id <ID>` | GitHub App installation to use |  |
+| `--snapshot <ID>` | use an existing workspace snapshot |  |
+| `--revision <N>` | saved revision (default the active one) |  |
+| `--check` | validate the job without starting it |  |
+| `--detach` | return the job ID immediately |  |
+| `--key <KEY>` | reuse this key when retrying the same submission |  |
+
+Examples:
+
+```sh
+gregale sandbox job definition run ci --repo acme/api --ref main
+```
+
+##### sandbox job definition delete
+
+Delete a definition and all its revisions
+
+`gregale sandbox job definition delete <name>`
+
+#### sandbox job trigger
+
+Run a saved definition on pull requests
+
+`gregale sandbox job trigger <get|set|delete>`
+
+##### sandbox job trigger get
+
+Show a definition&#39;s pull request trigger
+
+`gregale sandbox job trigger get <definition>`
+
+##### sandbox job trigger set
+
+Run a definition on a repository&#39;s pull requests
+
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--install-id <ID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <OWNER/REPO>` | connected GitHub repository | required |
+| `--base <BRANCH>` | run only for pull requests into this branch (default every branch) |  |
+| `--install-id <ID>` | GitHub App installation to use |  |
+
+Examples:
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --base main
+```
+
+##### sandbox job trigger delete
+
+Stop running a definition on pull requests
+
+`gregale sandbox job trigger delete <definition>`
 
 #### sandbox job report
 

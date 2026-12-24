@@ -20,12 +20,14 @@ import (
 // to syncSandbox.
 type devSandbox struct {
 	*syncSandbox
-	mu       sync.Mutex
-	create   api.CreateSandboxRequest
-	command  []string
-	workdir  string
-	signals  []string
-	closed   bool
+	mu      sync.Mutex
+	create  api.CreateSandboxRequest
+	command []string
+	workdir string
+	signals []string
+	closed  bool
+	// noUbuntu refuses the ubuntu preset, as a platform without its image does.
+	noUbuntu bool
 	exited   chan struct{}
 	exitCode int
 	// onTerm runs before a TERM ends the command.
@@ -37,8 +39,13 @@ func (d *devSandbox) handle(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes":
+		d.create = api.CreateSandboxRequest{}
 		if err := json.NewDecoder(r.Body).Decode(&d.create); err != nil {
 			d.t.Errorf("create: %v", err)
+		}
+		if d.noUbuntu && d.create.Preset == api.SandboxPresetUbuntu {
+			api.WriteProblem(w, api.ErrSandboxUnsupported("preset", "the Ubuntu sandbox is not available on this platform yet"))
+			return
 		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(api.Sandbox{ID: commandSandboxID, State: "requested"})
@@ -170,6 +177,20 @@ func TestSandboxDevCommandExits(t *testing.T) {
 
 // TestSandboxDevInterrupted: Ctrl-C stops the command before the last
 // sync, which carries what the command wrote while stopping.
+// TestSandboxDevWithoutUbuntu: where the platform has no Ubuntu image, the
+// default gives way to the platform's own, and one asked for does not.
+func TestSandboxDevWithoutUbuntu(t *testing.T) {
+	d, _, _, run, _, _, stderr := devFixture(t, map[string]string{"a.txt": "a"})
+	d.noUbuntu = true
+	close(d.exited)
+	if code := devExit(t, run("--preset", "ubuntu", "--", "true"), stderr); code == 0 || !strings.Contains(stderr.String(), "not available") {
+		t.Fatalf("an ubuntu session asked for: %d %s", code, stderr)
+	}
+	if code := devExit(t, run("--", "true"), stderr); code != 0 || d.create.Preset != "" || !d.closed {
+		t.Fatalf("%d, preset %q, closed %t: %s", code, d.create.Preset, d.closed, stderr)
+	}
+}
+
 func TestSandboxDevInterrupted(t *testing.T) {
 	d, local, remote, run, cancel, stdout, stderr := devFixture(t, map[string]string{"a.txt": "a"})
 	d.onTerm = func() { writeFiles(t, remote, map[string]string{"app/saved.txt": "on the way out"}) }
