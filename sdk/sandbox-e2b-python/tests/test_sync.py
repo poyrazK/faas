@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -14,15 +15,17 @@ import os
 import queue
 import shutil
 import stat
+import tarfile
 import tempfile
 import time
 import unittest
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException, kept_syncs, undo_sync
 from gregale_sandbox_e2b import chunks as ch
+from gregale_sandbox_e2b import syncdirs as sd
 from gregale_sandbox_e2b import wsync as w
 from gregale_sandbox_e2b.synckeep import Bases, HashFile
 from gregale_sandbox_e2b.textmerge import merge_text
@@ -141,6 +144,18 @@ class VectorsTest(unittest.TestCase):
             want = m.get("merged", "").encode() if m["ok"] else None
             self.assertEqual(merge_text(m["base"].encode(), m["local"].encode(), m["remote"].encode()), want, m)
 
+    def test_dirs(self) -> None:
+        def files(paths: Optional[List[str]]) -> w.Index:
+            return w.new_index(w.Entry(path=p, type="file", hash=w.hash_link(p)) for p in paths or [])
+
+        def side(s: Dict[str, Any]) -> sd.DirSide:
+            return sd.DirSide(s["dirs"], files(s["files"]), files(s["after"]))
+
+        self.assertTrue(V["dirs"])
+        for c in V["dirs"]:
+            got = sd.plan_dirs(c["base"] or [], files(c["base_files"]), side(c["local"]), side(c["remote"]), c["direction"])
+            self.assertEqual(vars(got), {k: v or [] for k, v in c["plan"].items()}, c["name"])
+
     def test_push_stream(self) -> None:
         d = tempfile.mkdtemp()
         try:
@@ -173,12 +188,17 @@ class VectorsTest(unittest.TestCase):
                 {"kind": "delete", "path": "gone.txt", "base": old},
             ]
             self.assertEqual([stream_op_json(o) for o in w.read_stream(stream)], want)
+            dir_ops = [("rmdir", "old"), ("mkdir", long[:121])]
+            dir_stream = w.write_stream(d, [], dir_ops)
+            dirs = {"stream": base64.b64encode(dir_stream).decode(), "ops": [{"kind": k, "path": p} for k, p in dir_ops]}
             fixture = os.path.join(HERE, "wsync_push_stream.json")
             if os.environ.get("UPDATE_WSYNC_FIXTURES") == "1":
                 with open(fixture, "w") as fh:
-                    fh.write(json.dumps({"stream": base64.b64encode(stream).decode(), "ops": want}, separators=(",", ":")) + "\n")
+                    fh.write(json.dumps({"stream": base64.b64encode(stream).decode(), "ops": want, "dirs": dirs}, separators=(",", ":")) + "\n")
             with open(fixture) as fh:
                 saved = json.load(fh)
+            self.assertEqual(saved["dirs"]["ops"], dirs["ops"])
+            self.assertEqual(gzip.decompress(base64.b64decode(saved["dirs"]["stream"])), gzip.decompress(dir_stream))
             self.assertEqual(saved["ops"], want, "wsync_push_stream.json is stale: rerun with UPDATE_WSYNC_FIXTURES=1")
             self.assertEqual([stream_op_json(o) for o in w.read_stream(base64.b64decode(saved["stream"]))], want)
             # The TypeScript SDK's stream reads the same here.
@@ -390,6 +410,19 @@ class _Events:
         self._lines.put(None)
 
 
+def take_dirs(gz: bytes) -> Tuple[bytes, List[str], List[str]]:
+    """Takes the directory entries out of a push stream; read_stream, which pulls read with, refuses them."""
+    files, remove, make = io.BytesIO(), [], []
+    with tarfile.open(fileobj=io.BytesIO(gz), mode="r:gz") as tr, tarfile.open(fileobj=files, mode="w:gz", format=tarfile.PAX_FORMAT) as tw:
+        for ti in tr:
+            if ti.isdir():
+                assert "GREGALE.sync.base" not in ti.pax_headers
+                (remove if ti.pax_headers["GREGALE.sync.op"] == "rmdir" else make).append(ti.name)
+            else:
+                tw.addfile(ti, tr.extractfile(ti) if ti.isreg() else None)
+    return files.getvalue(), remove, make
+
+
 class FakeSandbox:
     """A session whose /workspace is a real directory, applying pushes the way guest-init does."""
 
@@ -402,6 +435,9 @@ class FakeSandbox:
         self.sent_bytes = 0
         #: False for a sandbox from before chunks.
         self.chunked = True
+        #: How it takes empty directories: "refused" by a gateway from before
+        #: them, "unknown" to its guest.
+        self.dirs = "synced"
         self.state = "ready"
         #: The open files:watch streams.
         self.watches: List["_Events"] = []
@@ -436,10 +472,22 @@ class FakeSandbox:
         if sub in self.fail:
             self.fail.remove(sub)
             return _json(503, {})
+        if self.state == "closed":
+            return _json(404, {"status": 404, "code": "sandbox_not_found", "detail": "closed"})
         if sub == "/files:manifest":
             req = json.loads(body or b"{}")
-            got, total = w.scan(os.path.join(self.workspace, req["path"]), w.Matcher(req["ignore"]))
-            lines = [json.dumps(e.to_json()) for e in got] + [json.dumps({"end": {"entries": len(got), "bytes": total}})]
+            if req.get("dirs") and self.dirs == "refused":
+                return _json(400, {"status": 400, "code": "validation_failed", "detail": 'unknown field "dirs"'})
+            if not os.path.isdir(os.path.join(self.workspace, req["path"])):
+                return _json(404, {"status": 404, "code": "sandbox_entry_not_found", "detail": "no such directory"})
+            dirs: w.Dirs = {}
+            got, total = w.scan(os.path.join(self.workspace, req["path"]), w.Matcher(req["ignore"]), dirs=dirs)
+            lines = [json.dumps(e.to_json()) for e in got]
+            end: Dict[str, Any] = {"entries": len(got), "bytes": total}
+            if req.get("dirs") and self.dirs == "synced":
+                lines += [json.dumps({"path": p, "type": "dir", "hash": "", "size": int(skips)}) for p, skips in dirs.items()]
+                end["dirs"] = True
+            lines.append(json.dumps({"end": end}))
             return _Response(200, ("\n".join(lines) + "\n").encode())
         d = os.path.join(self.workspace, parse_qs(u.query).get("path", ["."])[0])
         if sub == "/files:fetch":
@@ -468,7 +516,10 @@ class FakeSandbox:
         if sub == "/files:sync":
             if self.before_sync:
                 self.before_sync()
-            ops = w.read_stream(body or b"")
+            files, remove, make = take_dirs(body or b"")
+            assert self.dirs == "synced" or not remove + make
+            os.makedirs(d, exist_ok=True)
+            ops = w.read_stream(files)
             for o in ops:
                 if o.chunks is None:
                     continue
@@ -480,6 +531,7 @@ class FakeSandbox:
             if not applied.applied:
                 return _json(409, {"status": 409, "code": "sandbox_sync_conflict", "detail": "changed", "sync_conflicts": [c.to_json() for c in applied.conflicts]})
             deleted = w.apply_deletes(d, [w.Op("delete", o.path, o.base or w.ABSENT) for o in ops if o.kind == "delete"])
+            sd.apply_dirs(d, remove, make)
             return _json(200, {"written": applied.written, "deleted": deleted.deleted, "bytes": applied.bytes})
         return _json(404, {"code": "not_found"})
 
@@ -504,8 +556,10 @@ class SandboxSyncTest(unittest.TestCase):
         for d in (self.local, self.remote, self.state):
             shutil.rmtree(d, ignore_errors=True)
 
-    def sync(self, **opts: Any) -> Any:
-        return Sandbox.connect(ID, **FakeSandbox(self.remote).opts()).sync(self.local, state_dir=self.state, **opts)
+    def sync(self, *, dirs: str = "synced", **opts: Any) -> Any:
+        fake = FakeSandbox(self.remote)
+        fake.dirs = dirs
+        return Sandbox.connect(ID, **fake.opts()).sync(self.local, state_dir=self.state, **opts)
 
     def test_two_way_sync_conflicts_and_keep_both(self) -> None:
         put(self.local, "src/a.py", "a1")
@@ -685,6 +739,62 @@ class SandboxSyncTest(unittest.TestCase):
         # An undo can itself be undone.
         undo_sync(self.local, from_id=u.kept_as, state_dir=self.state)
         self.assertEqual(read(self.local, "a.txt"), "LOCAL\nb\nc\nREMOTE\n")
+
+    def test_empty_directories_are_made_and_removed_on_both_sides(self) -> None:
+        def has(root: str, d: str) -> bool:
+            return os.path.exists(os.path.join(root, d))
+
+        os.makedirs(os.path.join(self.local, "here/deep"))
+        os.makedirs(os.path.join(self.remote, "there"))
+        put(self.local, ".gitignore", "*.log\n")
+        put(self.local, "logs/x.log", "x")
+        r = self.sync()
+        self.assertEqual([(o.side, o.op, o.path) for o in r.planned], [("push", "put", ".gitignore"), ("pull", "mkdir", "there"), ("push", "mkdir", "here/deep")])
+        self.assertTrue(has(self.remote, "here/deep") and has(self.local, "there") and not has(self.remote, "logs"))
+        self.assertEqual(self.sync().planned, [])
+
+        # Removed on one side, removed on the other.
+        shutil.rmtree(os.path.join(self.local, "here"))
+        shutil.rmtree(os.path.join(self.remote, "there"))
+        r = self.sync()
+        self.assertEqual([(o.side, o.op, o.path) for o in r.planned], [("pull", "rmdir", "there"), ("push", "rmdir", "here/deep")])
+        self.assertTrue(not has(self.remote, "here") and not has(self.local, "there") and has(self.local, "logs/x.log"))
+        self.assertEqual(self.sync().planned, [])
+
+        # A directory whose last file is deleted stays where it was left.
+        put(self.local, "kept/f", "f")
+        self.sync()
+        os.remove(os.path.join(self.local, "kept/f"))
+        self.sync()
+        self.assertTrue(has(self.remote, "kept") and not has(self.remote, "kept/f"))
+
+        # The sandbox directory does not exist yet.
+        self.assertTrue(self.sync(to="fresh").applied)
+        self.assertTrue(has(self.remote, "fresh/kept"))
+
+    def test_a_session_from_before_empty_directories_is_sent_none(self) -> None:
+        os.makedirs(os.path.join(self.local, "empty"))
+        put(self.local, "a.txt", "a")
+        for old in ("refused", "unknown"):
+            for to in (f"{old}-there", f"{old}-fresh"):
+                if to.endswith("there"):
+                    os.makedirs(os.path.join(self.remote, to))
+                r = self.sync(to=to, dirs=old)
+                self.assertEqual((r.applied, [(o.op, o.path) for o in r.planned]), (True, [("put", "a.txt")]))
+                self.assertFalse(os.path.exists(os.path.join(self.remote, to, "empty")))
+
+    def test_directories_pass_through_no_link(self) -> None:
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        os.makedirs(os.path.join(outside, "d"))
+        os.symlink(outside, os.path.join(self.local, "link"))
+        put(self.local, "file", "x")
+        put(self.local, "full/f", "x")
+        sd.apply_dirs(self.local, ["full", "link", "link/d"], ["link/new", "file", "file/under"])
+        self.assertEqual(os.listdir(outside), ["d"])
+        self.assertTrue(os.path.exists(os.path.join(self.local, "full/f")) and os.path.islink(os.path.join(self.local, "link")))
+        with self.assertRaises(ValueError):
+            sd.apply_dirs(self.local, ["../x"], [])
 
     def test_edits_of_one_line_stay_a_conflict(self) -> None:
         put(self.local, "a.txt", "a\nb\n")
