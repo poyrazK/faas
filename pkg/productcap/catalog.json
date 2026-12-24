@@ -165,6 +165,8 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-dev",
+        "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
         "sandbox-sdk",

@@ -1,4 +1,4 @@
--- filename: 20261223222439200_agent_offers.sql
+-- filename: 20261224131912200_agent_offers.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 

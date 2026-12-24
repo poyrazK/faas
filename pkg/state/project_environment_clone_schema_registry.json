@@ -21373,6 +21373,20 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_job_pull_request_triggers",
+    "columns": [
+      "account_id",
+      "base_branches",
+      "created_at",
+      "installation_id",
+      "name",
+      "repository",
+      "repository_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_job_waiters",
     "columns": [
       "account_id",
@@ -21582,6 +21596,7 @@
       "lease_expires_at",
       "lease_owner",
       "lease_token",
+      "lifetime_sec",
       "locale",
       "max_actions",
       "network_applied_revision",
@@ -28093,6 +28108,7 @@
       "app_id",
       "bucket_start",
       "id",
+      "late",
       "state"
     ],
     "kind": "operational"
@@ -28100,6 +28116,7 @@
   {
     "table": "request_analytics_coverage_watermarks",
     "columns": [
+      "clean_started_at",
       "node_name",
       "previous_source_at",
       "registered_at",
@@ -28111,6 +28128,7 @@
   {
     "table": "request_analytics_coverage_intervals",
     "columns": [
+      "clean_start",
       "covered_since",
       "covered_until",
       "node_name",

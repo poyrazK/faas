@@ -107,7 +107,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
-		"20261223222439200_agent_offers.sql", "20261223222439300_platform_tenant_model_keys.sql", "20261223222439600_agent_customer_starts.sql"} {
+		"20261224131912200_agent_offers.sql", "20261224131912300_platform_tenant_model_keys.sql", "20261224131912600_agent_customer_starts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -213,7 +213,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261218142233: sandbox tools; disk-only checkpoint boots.
 		"20261221232534100_sandbox_tools.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
-		"20261222073826100_sandbox_browser_payment_frames.sql",
+		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.

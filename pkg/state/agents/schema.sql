@@ -413,6 +413,9 @@ CREATE TABLE sandbox_sessions (
  network_live_lease text,
  network_ipv6 boolean NOT NULL DEFAULT false,
  static_egress text CHECK (static_egress IS NULL OR static_egress IN ('shared', 'dedicated')),
+ -- The admitted run time; agentd counts it from the claim that starts the
+ -- session (ADR-20261027090013 amendment 2026-12-24). NULL keeps expires_at as admitted.
+ lifetime_sec integer,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
@@ -1092,6 +1095,18 @@ CREATE TABLE sandbox_job_definitions (
     created_at timestamptz NOT NULL DEFAULT now(),
     protection_version uuid,
     PRIMARY KEY (account_id, name, revision)
+);
+
+CREATE TABLE sandbox_job_pull_request_triggers (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    repository text NOT NULL CHECK (repository <> ''),
+    repository_id bigint NOT NULL CHECK (repository_id > 0),
+    installation_id bigint NOT NULL CHECK (installation_id > 0),
+    base_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(base_branches) <= 16),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, name)
 );
 
 CREATE TABLE sandbox_job_definition_protections (
@@ -2060,7 +2075,7 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
--- ADR-20261222164500 slice 2 (migration 20261223222439200).
+-- ADR-20261222164500 slice 2 (migration 20261224131912200).
 ALTER TABLE agent_runs ADD COLUMN offer_revision integer;
 ALTER TABLE agent_runs ADD COLUMN customer_started boolean NOT NULL DEFAULT false;
 CREATE TABLE agent_offers (
@@ -2121,7 +2136,7 @@ CREATE TABLE platform_tenant_plan_agents (
  max_concurrent integer,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
--- ADR-20261222164500 slice 4 (migration 20261223222439600).
+-- ADR-20261222164500 slice 4 (migration 20261224131912600).
 CREATE TABLE agent_customer_settings (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -2304,7 +2319,7 @@ CREATE TABLE agent_images (
  PRIMARY KEY (account_id, digest)
 );
 
--- migrations/20261223222913100_agent_page_sessions.sql
+-- migrations/20261224131912800_agent_page_sessions.sql
 CREATE TABLE agent_page_sessions (
  id uuid NOT NULL,
  account_id uuid NOT NULL,

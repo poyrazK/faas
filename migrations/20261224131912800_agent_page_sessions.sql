@@ -1,4 +1,4 @@
--- filename: 20261223222913100_agent_page_sessions.sql
+-- filename: 20261224131912800_agent_page_sessions.sql
 -- migration-compat: expand
 -- ADR-20261222164500 slice 5: the links a seller mints for one customer's
 -- agents page, and the browser sessions they become. apid writes both.

@@ -1665,6 +1665,17 @@ type SandboxJobDefinitionPublication struct {
 	Gate        []byte
 }
 
+type SandboxJobPullRequestTrigger struct {
+	AccountID      pgtype.UUID
+	Name           string
+	Repository     string
+	RepositoryID   int64
+	InstallationID int64
+	BaseBranches   []string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type SandboxJobSecret struct {
 	ID            pgtype.UUID
 	EnvironmentID pgtype.UUID
@@ -1910,6 +1921,7 @@ type SandboxSession struct {
 	NetworkLiveLease            pgtype.Text
 	NetworkIpv6                 bool
 	StaticEgress                pgtype.Text
+	LifetimeSec                 pgtype.Int4
 }
 
 type SandboxSessionBilling struct {

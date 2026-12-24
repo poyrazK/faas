@@ -77,12 +77,22 @@ class Conflict:
         return {"path": self.path, "local": self.local, "remote": self.remote, "base": self.base}
 
 
+@dataclass(frozen=True)
+class ChunkRef:
+    """Names one chunk of a file."""
+
+    hash: str
+    size: int
+
+
 @dataclass
 class Op:
     kind: str  # "put" or "delete"
     path: str
     base: str
     entry: Optional[Entry] = None
+    #: When set, a put file is sent as its chunk list (chunks.py).
+    chunks: Optional[List[ChunkRef]] = None
 
 
 @dataclass
@@ -661,6 +671,10 @@ def next_base(plan: SyncPlan, base: Index, local: Index, remote: Index) -> Index
 _PAX_OP = "GREGALE.sync.op"
 _PAX_BASE = "GREGALE.sync.base"
 _PAX_HASH = "GREGALE.sync.hash"
+_PAX_CHUNKED = "GREGALE.sync.chunked"
+_PAX_SIZE = "GREGALE.sync.size"
+#: The largest chunk (chunks.py).
+CHUNK_MAX = 256 << 10
 
 
 def write_stream(root: str, ops: List[Op]) -> bytes:
@@ -688,6 +702,12 @@ def write_stream(root: str, ops: List[Op]) -> bytes:
                 ti.type, ti.mode, ti.linkname, ti.pax_headers = tarfile.SYMTYPE, 0o777, target, records
                 tw.addfile(ti)
                 continue
+            if op.chunks is not None:
+                listed = "".join(f"{c.hash} {c.size}\n" for c in op.chunks).encode()
+                records.update({_PAX_HASH: e.hash, _PAX_CHUNKED: "1", _PAX_SIZE: str(e.size)})
+                ti.type, ti.mode, ti.size, ti.pax_headers = tarfile.REGTYPE, (e.mode or 0o644) & 0o777, len(listed), records
+                tw.addfile(ti, io.BytesIO(listed))
+                continue
             with open(full, "rb") as f:
                 data = f.read()
             if len(data) != e.size or hashlib.sha256(data).hexdigest() != e.hash:
@@ -712,6 +732,8 @@ class StreamOp:
     base: Optional[str] = None
     force: bool = False
     data: bytes = b""
+    #: A file sent as its chunk list; data is empty until its chunks are here.
+    chunks: Optional[List[ChunkRef]] = None
 
 
 def stream_op_version(op: StreamOp) -> str:
@@ -721,7 +743,7 @@ def stream_op_version(op: StreamOp) -> str:
     return version(Entry(path=op.path, type=op.type, mode=op.mode, hash=hash_link(op.target) if op.type == "symlink" else op.hash))
 
 
-def _gunzip(data: bytes, max_bytes: int) -> bytes:
+def gunzip(data: bytes, max_bytes: int) -> bytes:
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
     limit = max_bytes + (64 << 20)
     try:
@@ -733,14 +755,28 @@ def _gunzip(data: bytes, max_bytes: int) -> bytes:
     return out
 
 
+def _parse_chunk_list(data: bytes) -> Optional[List[ChunkRef]]:
+    """A chunked file's body: "hash size" per line."""
+    out = []
+    for line in data.decode("ascii", "replace").split("\n"):
+        if line == "":
+            continue
+        m = re.fullmatch(r"([0-9a-f]{64}) ([1-9][0-9]{0,6})", line)
+        if m is None or int(m[2]) > CHUNK_MAX:
+            return None
+        out.append(ChunkRef(m[1], int(m[2])))
+    return out
+
+
 def read_stream(data: bytes, max_bytes: int = sys.maxsize >> 8) -> List[StreamOp]:
     """Reads an apply stream (gzip tar) as pkg/wsync's StreamReader does."""
 
     def bad(msg: str) -> ValueError:
         return ValueError(f"not a valid sync stream: {msg}")
 
-    tar = _gunzip(data, max_bytes)
+    tar = gunzip(data, max_bytes)
     ops: List[StreamOp] = []
+    total = 0
     try:
         tr = tarfile.open(fileobj=io.BytesIO(tar), mode="r:", encoding="utf-8", errors="strict")
     except tarfile.TarError as err:
@@ -770,12 +806,19 @@ def read_stream(data: bytes, max_bytes: int = sys.maxsize >> 8) -> List[StreamOp
                     op.hash = m.pax_headers.get(_PAX_HASH, "")
                     if not valid_hash(op.hash):
                         raise bad(f"{name}: a file needs its content hash")
-                    if m.pax_headers.get("GREGALE.sync.chunked") == "1":
-                        raise bad(f"{name}: chunked files are not read here")
                     f = tr.extractfile(m)
                     op.data = f.read() if f else b""
                     if len(op.data) != m.size:
                         raise bad("cut short")
+                    if m.pax_headers.get(_PAX_CHUNKED) == "1":
+                        op.chunks, op.data = _parse_chunk_list(op.data), b""
+                        size = m.pax_headers.get(_PAX_SIZE, "")
+                        if op.chunks is None or str(sum(c.size for c in op.chunks)) != size:
+                            raise bad(f"{name}: a bad chunk list")
+                        op.size = int(size)
+                    total += op.size
+                    if total > max_bytes:
+                        raise ValueError(f"the changed files are over {max_bytes} bytes; sync a smaller directory or use the gregale CLI, which streams them")
                 elif m.type == tarfile.SYMTYPE:
                     op.type, op.target = "symlink", m.linkname
                     if op.target == "" or "\0" in op.target or len(op.target.encode()) > 4096:
