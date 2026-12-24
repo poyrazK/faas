@@ -439,9 +439,12 @@ Agents: execute, exit status, write, edit, read, grep, glob, upload and
 download in and outside `/workspace`), `openai-agents-gregale` (the Agents
 SDK: a manifest file, exec with client envs and as root, workspace persist with
 a root-owned file and hydrate, state with neither token nor envs, resume, a
-private preview port with and without its token) and `@gregale/mastra-sandbox`
+private preview port with and without its token), `@gregale/mastra-sandbox`
 (commands, the workspace filesystem, a background process and a private
-preview URL). The TypeScript adapters skip without `node`; preview checks skip
+preview URL), `acp-gregale` and `@gregale/acp-sandbox` (an ACP agent process:
+handshake, updates, a 2 MB prompt, a refused file request, stop) and
+`harbor-gregale` (a Harbor environment from a public image: workdir, env, users,
+exit status, a timeout, file modes, an allowlist). The TypeScript adapters skip without `node`; preview checks skip
 when previews are off. The TypeScript Agents SDK client
 (`@gregale/agents-sandbox`) is not driven here yet. `TestSandboxBrowserAccess`
 (ADR-20261202083459, full tier) drives a browser session over Gregale MCP
