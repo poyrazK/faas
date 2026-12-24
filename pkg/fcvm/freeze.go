@@ -755,11 +755,12 @@ func (v *JailerVMM) PauseVM(ctx context.Context, l Lease) error {
 // A memory.reclaim write can stay in the kernel for minutes: on the n2 node
 // the kernel kept retrying pages it could not free, with and without swap.
 // ReclaimVMMemory therefore asks only for reclaimable pages, in chunks, stops
-// at the first EAGAIN, and interrupts a write still running at reclaimBudget.
-const (
-	reclaimChunkBytes = 16 << 20
-	reclaimBudget     = 2 * time.Second
-)
+// at the first EAGAIN, and interrupts a write still running at reclaimBudget
+// or when a call waits for the guest.
+const reclaimBudget = 2 * time.Second
+
+// reclaimChunkBytes is one write's request; a variable for the metal bench.
+var reclaimChunkBytes int64 = 16 << 20
 
 // procMeminfoPath is replaced in tests.
 var procMeminfoPath = "/proc/meminfo"
@@ -776,8 +777,8 @@ func (v *JailerVMM) VMResidentBytes(l Lease) (int64, error) {
 }
 
 // ReclaimVMMemory asks the kernel to reclaim the VM cgroup's file pages, and
-// its anonymous pages too when the cgroup can swap. It stops between chunks
-// once ctx ends, and reports what it had reclaimed by then.
+// its anonymous pages too when the cgroup can swap. It stops once ctx
+// ends, and reports what it had reclaimed by then.
 func (v *JailerVMM) ReclaimVMMemory(ctx context.Context, l Lease) (VMMemoryReclaim, error) {
 	scope := vmCgroupScope(l)
 	var r VMMemoryReclaim
@@ -802,8 +803,8 @@ func (v *JailerVMM) ReclaimVMMemory(ctx context.Context, l Lease) (VMMemoryRecla
 			r.Unfinished = true
 			break
 		}
-		n := min(int64(reclaimChunkBytes), target-requested)
-		err := writeMemoryReclaim(filepath.Join(scope, "memory.reclaim"), n, remaining)
+		n := min(reclaimChunkBytes, target-requested)
+		err := writeMemoryReclaim(ctx, filepath.Join(scope, "memory.reclaim"), n, remaining)
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
 			// Nothing more to reclaim, or the budget ran out mid-write.
 			r.Unfinished = errors.Is(err, syscall.EINTR)

@@ -61,6 +61,11 @@ func TestMetalSandboxFreezeFinishBench(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("FAAS_TEST_SANDBOX_BENCH_N")); err == nil && v > 0 {
 		n = v
 	}
+	if mb, err := strconv.ParseInt(os.Getenv("FAAS_TEST_SANDBOX_BENCH_CHUNK_MB"), 10, 64); err == nil && mb > 0 {
+		saved := reclaimChunkBytes
+		reclaimChunkBytes = mb << 20
+		t.Cleanup(func() { reclaimChunkBytes = saved })
+	}
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 	if !frozenSwapReady(ParentCgroupFor(api.PlanPro)) {
 		t.Skip("no memory-only swap on this host")
