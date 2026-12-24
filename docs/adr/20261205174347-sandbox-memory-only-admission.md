@@ -447,16 +447,14 @@ Measured on production hardware (bhs-2, Xeon E-2388G, 16 threads, zswap zstd): a
 |---|---|---|---|---|
 | read back 850 MB | 1252 ms | 643 ms | 326 ms | 198 ms |
 
-**Decision.** `ThawOptions.ReadBack`, which vmmd sets on a sandbox session's thaw. For 2 s after the resume vmmd watches how much memory the guest takes back by itself. Once that is 96 MB, up to 8 threads (at most half the host's CPUs) read the rest through `process_vm_readv`, which maps it in the Firecracker process.
-- A call that needs little leaves the rest compressed: a browser action on a loaded page took 60–90 MB of 860 MB. Reading everything back at once made it slower on the test host (1361 ms against 1129 ms, n=3) and gave up the memory amendment 7 saved.
-- Not with less than 128 MB in swap. Reading small sessions back made their first call slower (2026-12-20).
+**Decision.** `ThawOptions.ReadBack`: as the guest resumes, up to 8 threads (at most half the host's CPUs) read its swapped pages through `process_vm_readv`, which maps them in the Firecracker process. vmmd asks for it on a sandbox session's thaw.
+- Only for a guest with at least 128 MB swapped. Reading small sessions back made their first call slower (2026-12-20).
 - Not on a node at the 90% stop for new sessions: the read-back makes the whole session resident, so there the guest faults in only what it uses.
 - It is a head start only. A failure is logged and the guest faults its pages as before.
 - vmmd already holds `CAP_SYS_PTRACE`, which it needs.
 
-**What it costs.** A call that uses much memory brings the whole session back, and the next freeze compresses all of it again.
+**What it costs.** A short call brings the whole session back, and the next freeze compresses all of it again.
 
 **Rejected (amendment 8).**
-- Reading everything back at every heavy thaw: above.
 - lz4 in place of zstd: it decompresses a page in 0.9 µs against 3.6 µs on the same node, but a loaded browser froze to 379 MB against 262 MB, and the compressor is host-wide.
 - Leaving the 250 MB used last uncompressed: with zstd the browser's call took 1.8 s against 2.1 s on the test host, for 170 MB more per idle session.
