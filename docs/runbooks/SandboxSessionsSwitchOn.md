@@ -209,7 +209,7 @@ sudo ip netns exec faas-agentgw curl -4 -sS https://1.1.1.1/cdn-cgi/trace | grep
 
 A node with tenant IPv6 (manifest `egress.tenant_ipv6`) also gives its
 sessions IPv6, so add its IPv6 address the same way (`--ip <IPv6 address>`,
-once apid runs a release with migration `20261224092600100`). Without that
+once apid runs a release with migration `20261224120926100`). Without that
 row, a session's IPv6 traffic leaves from an address customers cannot find.
 Read the address on the node:
 

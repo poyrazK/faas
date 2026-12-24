@@ -1,4 +1,4 @@
--- filename: 20261224092600100_static_egress_ipv6_pool.sql
+-- filename: 20261224120926100_static_egress_ipv6_pool.sql
 -- migration-compat: expand
 -- ADR-20261220090000 §4: the published sandbox pool also names the nodes' own
 -- public IPv6 addresses. The new address CHECK keeps IPv4 for every kind and
