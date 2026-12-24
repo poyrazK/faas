@@ -39,7 +39,7 @@ func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
 	t.Setenv("FAAS_APPS_DOMAIN", "gregale.dev")
 	var got *http.Request
 	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.Clone(context.Background())
+		got = r.Clone(r.Context())
 		_, _ = w.Write([]byte("control-plane"))
 	}))
 	defer controlPlane.Close()

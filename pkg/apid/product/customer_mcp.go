@@ -45,7 +45,7 @@ func (s *Service) CustomerMCP(w http.ResponseWriter, r *http.Request, _ state.Ac
 	// The tools follow the plan as it is now. When that cannot be read the
 	// request fails with the read's own answer: a list without the start
 	// tools would look like a plan with no features.
-	srv, status, body := call.server()
+	srv, status, body := call.server(r.Context())
 	if status != http.StatusOK {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(status)
@@ -181,7 +181,7 @@ var mcpNoInputSchema = map[string]any{"type": "object", "additionalProperties": 
 // start, and the tools to follow a run.
 // server builds the caller's tools. A status other than 200 is the answer
 // of the plan read that failed, with its body.
-func (c *customerMCPCall) server() (*mcp.Server, int, []byte) {
+func (c *customerMCPCall) server(ctx context.Context) (*mcp.Server, int, []byte) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "product-" + c.slug, Version: "1"}, nil)
 	permissions := c.id.Access.Permissions
 	srv.AddTool(&mcp.Tool{Name: "get_product", InputSchema: mcpNoInputSchema,
@@ -209,7 +209,7 @@ func (c *customerMCPCall) server() (*mcp.Server, int, []byte) {
 	srv.AddTool(&mcp.Tool{Name: "cancel_run", InputSchema: mcpRunIDSchema,
 		Description: "Ask to cancel a run that has not finished. A run that already succeeded stays charged."},
 		c.runTool(http.MethodPost, "/cancel"))
-	view, status, body := c.portal(c.r.Context())
+	view, status, body := c.portal(ctx)
 	if status != http.StatusOK {
 		return nil, status, body
 	}
@@ -225,7 +225,7 @@ func (c *customerMCPCall) runTool(method, suffix string) mcp.ToolHandler {
 			RunID string `json:"run_id"`
 		}
 		if json.Unmarshal(req.Params.Arguments, &in) != nil || uuid.Validate(in.RunID) != nil {
-			return mcpText("run_id must be the id a start tool returned", true), nil
+			return mcpText("run_id must be the id a start tool returned", true), nil //nolint:nilerr // Bad arguments are the tool's answer to the agent, not a server error.
 		}
 		return mcpAnswer(c.do(ctx, method, "/operations/"+in.RunID+suffix, nil, "")), nil
 	}
@@ -262,7 +262,7 @@ func (c *customerMCPCall) startTool(feature string) mcp.ToolHandler {
 			IdempotencyKey string          `json:"idempotency_key"`
 		}
 		if err := json.Unmarshal(req.Params.Arguments, &in); err != nil || in.MaxPrice == nil || *in.MaxPrice < 0 || len(in.Input) == 0 || len(in.IdempotencyKey) > api.ProductControlMCPIdempotencyKeyMaxBytes {
-			return mcpText(fmt.Sprintf("input and max_price_millicents (0 or more) are required; idempotency_key is at most %d bytes", api.ProductControlMCPIdempotencyKeyMaxBytes), true), nil
+			return mcpText(fmt.Sprintf("input and max_price_millicents (0 or more) are required; idempotency_key is at most %d bytes", api.ProductControlMCPIdempotencyKeyMaxBytes), true), nil //nolint:nilerr // Bad arguments are the tool's answer to the agent, not a server error.
 		}
 		retry := in.IdempotencyKey != ""
 		if !retry {
