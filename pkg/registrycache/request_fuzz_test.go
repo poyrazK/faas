@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -19,7 +21,7 @@ func TestRefusesAnOversizedAccept(t *testing.T) {
 	up := newFakeRegistry(t)
 	up.setTag("latest", []byte(`{"schemaVersion":2}`))
 	c := newTestCache(t, 1<<20, up)
-	if rec := get(t, c, http.MethodGet, "/v2/library/app/manifests/latest", manifestTypes+", "+strings.Repeat("a", maxAcceptBytes)); rec.Code != http.StatusRequestHeaderFieldsTooLarge {
+	if rec := get(t, c, http.MethodGet, "/v2/library/app/manifests/latest", manifestTypes+", "+strings.Repeat("a", api.SandboxRegistryCacheAcceptMaxBytes)); rec.Code != http.StatusRequestHeaderFieldsTooLarge {
 		t.Fatalf("status %d", rec.Code)
 	}
 	if calls := up.callLog(); len(calls) != 0 || c.tags != nil {
@@ -57,7 +59,7 @@ func FuzzServeHTTP(f *testing.F) {
 			if _, _, _, ok := parsePath(r.URL.Path); !ok || strings.Contains(r.URL.Path, "..") && !strings.Contains(r.URL.Path, "/manifests/") {
 				t.Errorf("upstream path %q", r.URL.Path)
 			}
-			if len(r.Header.Get("Accept")) > maxAcceptBytes {
+			if len(r.Header.Get("Accept")) > api.SandboxRegistryCacheAcceptMaxBytes {
 				t.Errorf("forwarded a %d-byte Accept", len(r.Header.Get("Accept")))
 			}
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
@@ -74,7 +76,7 @@ func FuzzServeHTTP(f *testing.F) {
 		c.ServeHTTP(httptest.NewRecorder(), req)
 		if c.tags != nil {
 			for key := range c.tags.items {
-				if len(key) > maxAcceptBytes+512 {
+				if len(key) > api.SandboxRegistryCacheAcceptMaxBytes+512 {
 					t.Errorf("remembered a %d-byte key", len(key))
 				}
 			}

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -128,6 +129,14 @@ func TestGuestArchiveIsRecordedAsTheHostCountedIt(t *testing.T) {
 	}
 }
 
+func TestAMisreportedArchiveIsNotBlamedOnTheStore(t *testing.T) {
+	s, store := hostileServer(t, guestStream("archive", `{"bytes":1,"entries":1}`))
+	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: ".", MaxBytes: 8}
+	if _, err := s.writeGuestArchive(t.Context(), "vm", "sbx", req, store, "a/b"); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestGuestFileIsKeptOnlyWithinItsLimit(t *testing.T) {
 	if !checkGuestFile(t, guestStream("image", `{"bytes":5}`), 5) {
 		t.Fatal("an honest file was refused")
@@ -156,12 +165,20 @@ func TestExecFileReadStopsAtTheHostsLimit(t *testing.T) {
 	}
 }
 
-func TestRecordingSegmentWithAFalseFrameCountIsDropped(t *testing.T) {
+// A segment the store can never take is dropped, not retried: a retry holds
+// up every later segment of the recording.
+func TestImpossibleRecordingSegmentIsDropped(t *testing.T) {
 	s, _ := hostileServer(t, nil)
-	for _, frames := range []int{-1, math.MaxInt32 + 1} {
-		dropped, err := s.uploadRecordingSegment(t.Context(), fcvm.SandboxWakeRequest{}, nil, recordingSegmentMeta{N: 1, Frames: frames})
+	for _, seg := range []recordingSegmentMeta{
+		{N: 1, Frames: -1},
+		{N: 1, Frames: math.MaxInt32 + 1},
+		{N: 1, StartMS: -1},
+		{N: 1, StartMS: 2, EndMS: 1},
+		{N: 1, Bytes: math.MaxInt64},
+	} {
+		dropped, err := s.uploadRecordingSegment(t.Context(), fcvm.SandboxWakeRequest{}, nil, seg)
 		if !dropped || err != nil {
-			t.Fatalf("frames %d: dropped %v, err %v", frames, dropped, err)
+			t.Fatalf("%+v: dropped %v, err %v", seg, dropped, err)
 		}
 	}
 }

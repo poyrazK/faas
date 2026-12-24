@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
 
@@ -44,10 +45,6 @@ const (
 	TagStaleTTL = time.Hour
 	// MaxManifestBytes bounds a manifest the cache reads into memory.
 	MaxManifestBytes = 4 << 20
-	// maxAcceptBytes bounds the media types a request lists. They are part of
-	// a tag's in-memory key, so a guest must not choose their size; Docker
-	// and containerd send well under 1 KiB.
-	maxAcceptBytes = 4 << 10
 	// maxTags bounds the in-memory tag resolutions.
 	maxTags = 20_000
 	// maxConfirmed bounds the remembered (repository, object) pairs the
@@ -226,7 +223,7 @@ func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		registryError(w, http.StatusNotFound, "NAME_UNKNOWN", "the Docker Hub cache serves only manifests and blobs")
 		return
 	}
-	if kind == "manifests" && len(requestAccept(r)) > maxAcceptBytes {
+	if kind == "manifests" && len(requestAccept(r)) > api.SandboxRegistryCacheAcceptMaxBytes {
 		registryError(w, http.StatusRequestHeaderFieldsTooLarge, "UNSUPPORTED", "the Accept header lists too many media types")
 		return
 	}

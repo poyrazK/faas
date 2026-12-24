@@ -298,7 +298,7 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 		return err
 	}, &result)
 	if guestErr == nil && (result.Entries < 0 || (result.UnpackedBytes != nil && *result.UnpackedBytes < 0)) {
-		guestErr = errors.New("the guest reported a negative archive size")
+		guestErr = fmt.Errorf("%w: a negative count", sandboxproto.ErrDownloadMismatch)
 	}
 	result.Bytes, result.SHA256 = received, hex.EncodeToString(sum.Sum(nil))
 	_ = pw.CloseWithError(guestErr)
@@ -311,6 +311,10 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 	switch {
 	case errors.As(guestErr, &refused):
 		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(sandboxproto.Problem(sandboxproto.ErrorFrame{Code: refused.Code, Message: refused.Message}))
+	case errors.Is(guestErr, sandboxproto.ErrDownloadMismatch):
+		// The store failed too, but only because its input ended with guestErr.
+		s.log.Warn("sandbox: guest misreported its archive; not kept", "instance", instance, "err", guestErr)
+		return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the sandbox reported a size that does not match the archive it sent; it was not kept")
 	case guestErr != nil && ctx.Err() == nil && storeErr == nil:
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the sandbox session closed before the archive was written")
 	case ctx.Err() != nil:
