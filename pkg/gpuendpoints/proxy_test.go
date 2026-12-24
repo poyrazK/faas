@@ -48,8 +48,14 @@ func call(t *testing.T, url, token string) *http.Response {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = response.Body.Close() })
 	return response
+}
+
+func status(t *testing.T, url, token string) int {
+	t.Helper()
+	response := call(t, url, token)
+	defer func() { _ = response.Body.Close() }()
+	return response.StatusCode
 }
 
 func TestProxySwapsCredentialsAndStreams(t *testing.T) {
@@ -68,6 +74,7 @@ func TestProxySwapsCredentialsAndStreams(t *testing.T) {
 		_, _ = io.WriteString(w, "second\n")
 	}, testSpec())
 	response := call(t, front.URL+"/gpu/ep/v1/a%2Fb?x=1", "good")
+	defer func() { _ = response.Body.Close() }()
 	reader := bufio.NewReader(response.Body)
 	if line, err := reader.ReadString('\n'); err != nil || line != "first\n" {
 		t.Fatalf("the first chunk was held back: %q %v", line, err)
@@ -90,7 +97,7 @@ func TestProxyRefusals(t *testing.T) {
 		"no token": {"/gpu/ep/x", "", 401}, "wrong token": {"/gpu/ep/x", "bad", 401},
 		"other endpoint": {"/gpu/other/x", "good", 401}, "no path": {"/gpu/ep", "good", 404},
 	} {
-		if got := call(t, front.URL+test.path, test.token).StatusCode; got != test.want {
+		if got := status(t, front.URL+test.path, test.token); got != test.want {
 			t.Errorf("%s: %d, want %d", name, got, test.want)
 		}
 	}
@@ -103,11 +110,12 @@ func TestProxyTimeoutAndFailureHideTheProvider(t *testing.T) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		<-r.Context().Done()
 	}, spec)
-	if got := call(t, front.URL+"/gpu/ep/x", "good").StatusCode; got != http.StatusGatewayTimeout {
+	if got := status(t, front.URL+"/gpu/ep/x", "good"); got != http.StatusGatewayTimeout {
 		t.Fatalf("timeout answered %d", got)
 	}
 	proxy.transport = failingTransport{}
 	response := call(t, front.URL+"/gpu/ep/x", "good")
+	defer func() { _ = response.Body.Close() }()
 	body, _ := io.ReadAll(response.Body)
 	if response.StatusCode != http.StatusBadGateway || strings.Contains(string(body), "provider.internal") {
 		t.Fatalf("failure answered %d: %s", response.StatusCode, body)
