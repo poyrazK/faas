@@ -12,14 +12,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type slowRoutesTestStore struct {
-	*state.MemStore // teststorecheck:allow implements the optional slow-route readers the handler type-asserts
-	param           sqlc.RequestTelemetrySlowRoutesParams
-	calls           int
-	impactParam     sqlc.RequestAnalyticsRegressionImpactParams
-	impactCalls     int
+	MemStore    *state.MemStore
+	param       sqlc.RequestTelemetrySlowRoutesParams
+	calls       int
+	impactParam sqlc.RequestAnalyticsRegressionImpactParams
+	impactCalls int
 }
 
 func (s *slowRoutesTestStore) RequestTelemetrySlowRoutes(_ context.Context, arg sqlc.RequestTelemetrySlowRoutesParams) ([]sqlc.RequestTelemetrySlowRoutesRow, error) {
@@ -39,7 +40,7 @@ func TestSlowRoutesPersonalProjectAndBudget(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	standalone := seedApp(t, e, "standalone")
 	store := &slowRoutesTestStore{MemStore: e.store}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	e.h = e.s.handler()
 
 	resp := e.do(t, http.MethodGet, "/v1/analytics/slow-routes?project=_standalone&budget_ms=750", nil, nil)
@@ -92,7 +93,7 @@ func TestSlowRoutesWorkspaceUsesMemberScopeAndAppOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &slowRoutesTestStore{MemStore: e.store}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	e.h = e.s.handler()
 
 	for _, tc := range []struct {
@@ -168,7 +169,7 @@ func TestSlowRoutesRegressionImpactScopesAndPinsWindows(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	standalone := seedApp(t, e, "impact-api")
 	store := &slowRoutesTestStore{MemStore: e.store}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	e.h = e.s.handler()
 	response := e.do(t, http.MethodGet, "/v1/analytics/slow-routes?project=_standalone&view=regression_impact&budget_ms=550", nil, nil)
 	var out api.SlowRoutesResponse

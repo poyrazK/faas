@@ -9,11 +9,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // rollbackOn5xxTestStore adds the Postgres-only request summary to MemStore.
 type rollbackOn5xxTestStore struct {
-	*state.MemStore
+	MemStore               *state.MemStore
 	requests, serverErrors int64
 	known                  int64
 	reads                  int
@@ -77,7 +78,7 @@ func TestRollbackOn5xxSweepRollsBackAFailingRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store())}
-	(*(*e.S()).Store()) = store
+	(*(*e.S()).Store()) = statetest.NewMem(store)
 	read := func(id string) state.Deployment {
 		t.Helper()
 		d, err := (*e.Store()).DeploymentByID(ctx, id)
@@ -160,7 +161,7 @@ func TestRollbackOn5xxRecordsABreachItCannotRollBack(t *testing.T) {
 	}
 	runRelease(ctx, t, mem, (*e.Acct()).ID, app.ID, release.ID)
 	store := &rollbackOn5xxTestStore{MemStore: mem, requests: 40, serverErrors: 38}
-	(*(*e.S()).Store()) = store
+	(*(*e.S()).Store()) = statetest.NewMem(store)
 	sweep := func() {
 		t.Helper()
 		if err := (*e.S()).RollbackOn5xxSweep(ctx, rollbackOn5xxSweepAt()); err != nil {
@@ -224,7 +225,7 @@ func TestRollbackOn5xxSweepReadsOnlyClosedMinutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store()), requests: 6, serverErrors: 6}
-	(*(*e.S()).Store()) = store
+	(*(*e.S()).Store()) = statetest.NewMem(store)
 
 	if err := (*e.S()).RollbackOn5xxSweep(ctx, created.CreatedAt.Add(10*time.Second)); err != nil {
 		t.Fatal(err)
@@ -273,7 +274,7 @@ func TestRollbackOn5xxLeavesOut5xxThePredecessorAlsoReturned(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store()), requests: 6, serverErrors: 5, known: 5}
-	(*(*e.S()).Store()) = store
+	(*(*e.S()).Store()) = statetest.NewMem(store)
 	sweep := func() {
 		t.Helper()
 		if err := (*e.S()).RollbackOn5xxSweep(ctx, rollbackOn5xxSweepAt()); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -152,7 +153,7 @@ func previousRouteTrafficWindow(current requestAnalyticsWindow, retention time.D
 }
 
 func (s *server) readRouteTraffic(ctx context.Context, accountID string, window requestAnalyticsWindow, out *api.RouteTraffic) *api.Problem {
-	reader, ok := s.store.(routeTrafficReader)
+	reader, ok := optional.As[routeTrafficReader](s.store)
 	if !ok {
 		return nil
 	}

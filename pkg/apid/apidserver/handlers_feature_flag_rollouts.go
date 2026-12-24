@@ -7,6 +7,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -162,7 +163,7 @@ func (s *server) promoteFeatureFlagRollout(w http.ResponseWriter, r *http.Reques
 			params.AppIds = append(params.AppIds, stringToPgUUID(app.ID))
 		}
 	}
-	evidenceStore, ok := s.store.(state.FeatureFlagEvidenceStore)
+	evidenceStore, ok := optional.As[state.FeatureFlagEvidenceStore](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrInternal("rollout promotion requires retained request evidence"))
 		return

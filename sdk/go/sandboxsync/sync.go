@@ -28,11 +28,14 @@ import (
 const (
 	// MaxEntries is the most files a synced tree may hold.
 	MaxEntries = 1_000_000
-	// MaxTransferBytes is the most bytes one sync moves each way.
+	// MaxTransferBytes is the most bytes of changed files one sync pulls, and
+	// of files it pushes whole (those of 256 KiB or more go in chunks).
 	MaxTransferBytes int64 = 1 << 30
 
 	codeEntryNotFound = "sandbox_entry_not_found"
 	codeSyncConflict  = "sandbox_sync_conflict"
+	codeMissingChunks = "sandbox_sync_missing_chunks"
+	codeUnsupported   = "sandbox_unsupported"
 	codeNotReady      = "sandbox_not_ready"
 )
 
@@ -98,6 +101,8 @@ type Side struct {
 	Written int   `json:"written"`
 	Deleted int   `json:"deleted"`
 	Bytes   int64 `json:"bytes"`
+	// Chunks counts the files of 256 KiB or more; nil when there were none.
+	Chunks *Chunks `json:"chunks,omitempty"`
 }
 
 // PlannedOp is one change a sync makes.
@@ -251,7 +256,7 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 		return res, nil
 	}
 	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {
-		pulled, err := s.pull(ctx, rel, root, plan, remoteIdx)
+		pulled, chunks, err := s.pull(ctx, rel, root, plan, remoteIdx, stateDir)
 		if err != nil {
 			return res, err
 		}
@@ -263,11 +268,16 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 			}
 			return res, nil
 		}
-		res.Pulled = Side{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes}
+		res.Pulled = Side{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes, Chunks: chunks}
 	}
 	if len(plan.Push) > 0 {
-		pushed, err := s.push(ctx, rel, root, plan.Push)
+		pushed, err := s.push(ctx, rel, root, plan.Push, remoteIdx)
 		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Code == codeMissingChunks {
+			// The sandbox dropped a chunk it had (an edit there, a full
+			// store): send again once.
+			pushed, err = s.push(ctx, rel, root, plan.Push, remoteIdx)
+		}
 		if errors.As(err, &apiErr) && apiErr.Code == codeSyncConflict {
 			res.Conflicts = apiErr.Conflicts
 			if res.Pulled.Written+res.Pulled.Deleted > 0 {
@@ -308,7 +318,7 @@ func sortedIndex(idx wsync.Index) []wsync.Entry {
 // fetches (keep-both copies renamed) and its deletes, each expecting the
 // local version the plan saw. Applying them together lets a directory the
 // sandbox replaced with a file (or a file with a directory) converge.
-func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsync.SyncPlan, remote wsync.Index) (wsync.ApplyResult, error) {
+func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsync.SyncPlan, remote wsync.Index, stateDir string) (wsync.ApplyResult, *Chunks, error) {
 	var fetch []string
 	var deletes []wsync.Op
 	want, expect, rename := map[string]string{}, map[string]string{}, map[string]string{}
@@ -333,18 +343,18 @@ func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsyn
 	if len(fetch) == 0 {
 		var none bytes.Buffer
 		if err := wsync.WriteStream(&none, root, nil, false); err != nil {
-			return wsync.ApplyResult{}, err
+			return wsync.ApplyResult{}, nil, err
 		}
-		return wsync.Apply(ctx, root, ".", &none, opts)
+		res, err := wsync.Apply(ctx, root, ".", &none, opts)
+		return res, nil, err
 	}
 	sort.Strings(fetch)
-	body, err := s.data(ctx, http.MethodPost, "/files:fetch", url.Values{"path": {rel}}, "text/plain", "application/gzip",
-		[]byte(strings.Join(fetch, "\n")+"\n"))
+	f, err := s.fetch(ctx, rel, root, fetch, stateDir)
 	if err != nil {
-		return wsync.ApplyResult{}, err
+		return wsync.ApplyResult{}, nil, err
 	}
-	defer func() { _ = body.Close() }()
-	opts.MaxBytes, opts.ConfineLinks = MaxTransferBytes, true
+	defer f.Close()
+	opts.MaxBytes, opts.ConfineLinks, opts.Chunks = MaxTransferBytes, true, f.source
 	opts.OnOp = func(op wsync.StreamOp) error {
 		v, asked := want[op.Path]
 		if !asked {
@@ -356,21 +366,31 @@ func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsyn
 		delete(want, op.Path)
 		return nil
 	}
-	res, err := wsync.Apply(ctx, root, ".", body, opts)
+	res, err := wsync.Apply(ctx, root, ".", f.file, opts)
 	if err != nil || !res.Applied {
-		return res, err
+		return res, nil, err
 	}
 	if len(want) > 0 {
-		return res, fmt.Errorf("the sandbox did not send every file asked for: %w", errChanged)
+		return res, nil, fmt.Errorf("the sandbox did not send every file asked for: %w", errChanged)
 	}
-	return res, nil
+	if f.store != nil {
+		f.store.Remove(f.hashes)
+	}
+	return res, f.chunks, nil
 }
 
-// push sends the plan's pushes as one apply stream.
-func (s *session) push(ctx context.Context, rel string, root *os.Root, ops []wsync.Op) (Side, error) {
+// push sends the plan's pushes as one apply stream, after the chunks its
+// large files need.
+func (s *session) push(ctx context.Context, rel string, root *os.Root, ops []wsync.Op, remote wsync.Index) (Side, error) {
+	chunks, err := s.pushChunks(ctx, rel, root, ops, remote)
+	if err != nil {
+		return Side{}, err
+	}
 	var size int64
 	for _, op := range ops {
-		size += op.Entry.Size
+		if op.Chunks == nil {
+			size += op.Entry.Size
+		}
 	}
 	if size > MaxTransferBytes {
 		return Side{}, fmt.Errorf("the changed files are over %d bytes; sync a smaller directory or use the gregale CLI, which streams them", MaxTransferBytes)
@@ -388,6 +408,7 @@ func (s *session) push(ctx context.Context, rel string, root *os.Root, ops []wsy
 	if err := json.NewDecoder(body).Decode(&out); err != nil {
 		return Side{}, fmt.Errorf("read the sync answer: %w", err)
 	}
+	out.Chunks = chunks
 	return out, nil
 }
 

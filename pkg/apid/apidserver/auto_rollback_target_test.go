@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/canary"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 // seedAbortedCanary stores a canary candidate aborted before it completed,
@@ -76,17 +77,17 @@ func TestRollbackOn5xxSkipsAnAbortedCanary(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store()), requests: 40, serverErrors: 2}
-	(*(*e.S()).Store()) = store
+	(*(*e.S()).Store()) = statetest.NewMem(store)
 	for _, errors := range []int64{2, 38} { // healthy first wake, then failing
 		store.serverErrors = errors
 		if err := (*e.S()).RollbackOn5xxSweep(ctx, rollbackOn5xxSweepAt()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, _ := store.DeploymentByID(ctx, previous.ID); got.Status != state.DeploySnapshotting {
+	if got, _ := store.MemStore.DeploymentByID(ctx, previous.ID); got.Status != state.DeploySnapshotting {
 		t.Fatalf("predecessor status = %s, want the readiness-gated %s", got.Status, state.DeploySnapshotting)
 	}
-	if got, _ := store.DeploymentByID(ctx, aborted.ID); got.Status != state.DeploySuperseded {
+	if got, _ := store.MemStore.DeploymentByID(ctx, aborted.ID); got.Status != state.DeploySuperseded {
 		t.Fatalf("aborted canary status = %s, want it left superseded", got.Status)
 	}
 }

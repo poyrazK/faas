@@ -2021,8 +2021,40 @@ the account the journeys sign in as.
    GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 scripts/e2e-journeys.sh --tier full --run '^TestProductControlKeys$'
    ```
 
+6. **Customer MCP server.** Needs the same, and
+   `product_control_customer_mcp_enabled` on. Without the second variable the
+   journey skips where the server is not released:
+
+   ```sh
+   GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 GREGALE_JOURNEY_REQUIRE_PRODUCT_MCP=1 \
+     scripts/e2e-journeys.sh --tier full --run '^TestProductControlMCP$'
+   ```
+
 Leave `product_control_signup_enabled` off: self-serve signup with a card stays
 internal until a live provider is qualified (see Provider qualification).
+
+Leave `product_control_customer_mcp_enabled` off until every apid replica
+runs a release with ADR-20261223083954: an older replica drops a catalog's
+`mcp` block when it republishes the catalog. While it is off, a catalog with
+the block is refused (`product_customer_mcp_unavailable`) and the customer
+MCP route answers as missing.
+
+The server's address on the product app's own domain is served by
+`gatewayd-public`: an edge that runs an older release leaves `/mcp` with the
+app, so the address works on every node only after the edge lane has the
+release too. The API route works as soon as apid does. An edge that cannot
+read the route (database unavailable) keeps a host's last answer for 5 seconds
+at a time and logs `product MCP route lookup failed`. Turning the setting off
+also gives the path back to the app at the edge, within seconds.
+
+Sign-in to the server (OAuth) needs three things beyond the setting: the
+edge release (it serves `/.well-known/oauth-protected-resource<mcp path>` on
+the app's domain), the product's Auth app redeployed from a CLI of this
+release (`gregale auth create … --resume`), and the owner's `gregale auth config <auth app> --oauth-server on
+--oauth-registration on --oauth-org-resources <address>`. Until then a
+sign-in answers 403 `product_customer_mcp_sign_in_unavailable` and customer
+keys work as before. apid asks the Auth app for the member's organizations on
+every MCP request, as the portal does for a session; it keeps no token.
 
 **Turning it off.** `gregalectl flags revoke --key product_control --account-id <owner>`
 returns the owner account to 404s; set either pricing setting to `false` to

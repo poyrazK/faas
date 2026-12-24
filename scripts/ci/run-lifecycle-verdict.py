@@ -81,12 +81,13 @@ NATIVE_RECOVERY_UNIT_TESTS = (
     "TestNativeImageInventoryLoadsAnEpochPublishedAfterItsDirectorySnapshot",
 )
 # The native snapshot opens rerun inside faas-vmmd.service's sandbox, where
-# RestrictSUIDSGID answers openat2 with ENOSYS (rc.411). One log, three
-# packages.
+# RestrictSUIDSGID answers openat2 with ENOSYS (rc.411); so does the bridge
+# socket sharing, whose modes it filters too. One log, four packages.
 UNIT_SANDBOX_CHECKS = {
     "pkg/openat2": ("TestWalkUnderVMMDUnit",),
     "pkg/storage": ("TestExclusiveStorageUnderVMMDUnit",),
     "pkg/fcvm": ("TestNativeSnapshotPublicationUnderVMMDUnit",),
+    "pkg/vmmdgrpc": ("TestForwardGroupSharingUnderVMMDUnit",),
 }
 # pkg/e2etest.VMMDUnitEvidencePrefix: the harness vmmd ran as a transient
 # service carrying the production unit's sandbox.

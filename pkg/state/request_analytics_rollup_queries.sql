@@ -372,8 +372,9 @@ WITH audit AS (
  VALUES(sqlc.arg(app_id)::uuid,clock_timestamp()) ON CONFLICT(app_id) DO NOTHING
  RETURNING app_id
 )
-INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state)
-VALUES(sqlc.arg(id)::uuid,sqlc.arg(app_id)::uuid,sqlc.arg(bucket_start)::timestamptz,sqlc.arg(state)::text)
+INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state,late)
+VALUES(sqlc.arg(id)::uuid,sqlc.arg(app_id)::uuid,sqlc.arg(bucket_start)::timestamptz,sqlc.arg(state)::text,
+ sqlc.arg(late)::boolean OR EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=sqlc.arg(app_id)::uuid AND m.bucket_start=sqlc.arg(bucket_start)::timestamptz))
 ON CONFLICT(id) DO NOTHING;
 
 -- name: CompleteRequestAnalyticsWindow :exec
@@ -461,7 +462,7 @@ WITH scope AS (
  -- minute was never counted. An hour row proves nothing about one minute.
  SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
  WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
- WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
+ WHEN w.late IS NOT TRUE AND EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
  ELSE 'telemetry_window_incomplete' END
  FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE sqlc.arg(rollups)::boolean
  AND w.bucket_start<sqlc.arg(window_until)::timestamptz AND w.bucket_start+interval '1 minute'>sqlc.arg(window_from)::timestamptz

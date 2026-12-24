@@ -1194,7 +1194,15 @@ const (
 	// Customer API keys (ADR-20261216185411): live keys per workspace, name
 	// bytes, lifetime in days (default and maximum), the keys a list shows
 	// and how often a key's last use is recorded.
-	ProductControlMaxKeysPerWorkspace    = 20
+	ProductControlMaxKeysPerWorkspace = 20
+	// ProductControlMCPIdempotencyKeyMaxBytes bounds the idempotency_key a
+	// customer MCP start tool takes (ADR-20261223083954).
+	ProductControlMCPIdempotencyKeyMaxBytes = 128
+	// ProductControlMCPPathMaxBytes bounds a catalog's mcp.path.
+	ProductControlMCPPathMaxBytes = 64
+	// ProductControlMCPWorkspaceChoices bounds the workspaces the customer
+	// MCP server lists when a signed-in member must choose one.
+	ProductControlMCPWorkspaceChoices    = 20
 	ProductControlKeyNameMaxBytes        = 64
 	ProductControlKeyDefaultDays         = 90
 	ProductControlKeyMaxDays             = 365
@@ -10605,6 +10613,16 @@ const (
 	// that stays down, or a build that keeps taking vmmd down, cannot hold
 	// its deployment in "building".
 	BuildVMMInterruptionMaxWait = 15 * time.Minute
+	// BuildBaseScanRetryDelay is how long builderd waits, after vmmd refused
+	// a builder VM because the builder base has no finished vulnerability
+	// scan, before it returns the build to the queue. A release that carries
+	// a new builder base is in that state from the base's publication until
+	// its scan ends (about 1 to 6 minutes on production).
+	BuildBaseScanRetryDelay = 30 * time.Second
+	// BuildBaseScanMaxWait is how long after that first refusal a build is
+	// still returned to the queue on the next one. Past it the scan has
+	// failed or hangs, and the build fails as a build infrastructure failure.
+	BuildBaseScanMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal
@@ -14046,6 +14064,9 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// SandboxJobPullRequestTriggersMax caps the saved job definitions an
+	// account runs on pull requests (ADR-20261223224611). Free runs no jobs.
+	SandboxJobPullRequestTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
 	// platform-managed app counted in this pool instead of DeployedApps
@@ -14199,6 +14220,8 @@ const (
 	SandboxJobGroupWaitSec             = 12
 	SandboxJobDefinitionNamesMax       = 128
 	SandboxJobDefinitionRevisionsMax   = 256
+	SandboxJobTriggerBaseBranchesMax   = 16
+	SandboxJobTriggerBranchMaxBytes    = 200
 	SandboxJobOutputFileMaxBytes       = 16 << 10
 	SandboxJobOutputFieldsMax          = 64
 	SandboxJobOutputNumberMaxBytes     = 1024
@@ -14440,6 +14463,11 @@ const (
 	// A tenant has TenantConnectionStartTTLSec to open a connection link and
 	// finish signing in with it.
 	TenantConnectionStartTTLSec = 600
+	// TenantConnectionPageMissesPerMinute bounds the well-formed links, and
+	// apart from them the provider answers, one address may send that match
+	// no sign-in. An office shares an address, so it is well above what
+	// people reach by reloading a used link.
+	TenantConnectionPageMissesPerMinute = 60
 	// TenantConnectionReturnWaitSec is how long the browser waits for
 	// outboundd's exchange before it goes back to the seller.
 	TenantConnectionReturnWaitSec = 8
@@ -21099,6 +21127,9 @@ const (
 	AuthMaxRequestBytes = 1 << 20
 	// AuthMaxRedirectURLs bounds GOTRUE_URI_ALLOW_LIST entries.
 	AuthMaxRedirectURLs = 50
+	// AuthMaxOAuthOrgResources bounds AUTH_OAUTH_ORG_RESOURCES: the OAuth
+	// resources whose client tokens may list their user's organizations.
+	AuthMaxOAuthOrgResources = 10
 	// AuthMigrationStatementTimeoutMS replaces the login default for the
 	// release task's GoTrue migrations, which may rewrite large user tables.
 	AuthMigrationStatementTimeoutMS = 600000
@@ -24093,7 +24124,10 @@ const MaxObjectKeyScopeBytes = 512
 
 // Execution template capture is platform work, bounded independently of caller payloads.
 const (
-	ExecutionTemplateCaptureTimeout     = 90 * time.Second
+	ExecutionTemplateCaptureTimeout = 90 * time.Second
+	// ExecutionTemplateWarmTimeout bounds how long a capture waits for a data
+	// guest's imports (about 2 s of CPU) before capturing it without them.
+	ExecutionTemplateWarmTimeout        = 30 * time.Second
 	ExecutionTemplateVMStateMaxBytes    = 16 << 20
 	ExecutionTemplateBackingMaxBytes    = 64 << 10
 	ExecutionTemplateCaptureConcurrency = 1

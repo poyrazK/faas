@@ -479,6 +479,7 @@ from .app_costs_response import AppCostsResponse
 from .app_deploy_settings_condition import AppDeploySettingsCondition
 from .app_deploy_settings_condition_expected_settings import AppDeploySettingsConditionExpectedSettings
 from .app_effective_limits import AppEffectiveLimits
+from .app_effective_limits_issue_capture import AppEffectiveLimitsIssueCapture
 from .app_effective_limits_pause import AppEffectiveLimitsPause
 from .app_env_list_response import AppEnvListResponse
 from .app_env_list_response_env_by_scope import AppEnvListResponseEnvByScope
@@ -556,6 +557,7 @@ from .app_manifest_execution_mode_type_1 import AppManifestExecutionModeType1
 from .app_manifest_execution_mode_type_2_type_1 import AppManifestExecutionModeType2Type1
 from .app_manifest_execution_mode_type_3_type_1 import AppManifestExecutionModeType3Type1
 from .app_manifest_healthcheck import AppManifestHealthcheck
+from .app_manifest_issue_capture import AppManifestIssueCapture
 from .app_manifest_pause import AppManifestPause
 from .app_manifest_release_policy import AppManifestReleasePolicy
 from .app_manifest_restart_policy_type_1 import AppManifestRestartPolicyType1
@@ -1292,6 +1294,7 @@ from .create_app_request_cpu_millicores import CreateAppRequestCpuMillicores
 from .create_app_request_crawler_policy import CreateAppRequestCrawlerPolicy
 from .create_app_request_eviction_priority import CreateAppRequestEvictionPriority
 from .create_app_request_execution_mode import CreateAppRequestExecutionMode
+from .create_app_request_issue_capture import CreateAppRequestIssueCapture
 from .create_app_request_managed_kind import CreateAppRequestManagedKind
 from .create_app_request_pause import CreateAppRequestPause
 from .create_app_request_release_policy import CreateAppRequestReleasePolicy
@@ -3254,6 +3257,7 @@ from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
 from .hosted_agent_run_event import HostedAgentRunEvent
+from .hosted_agent_run_event_content import HostedAgentRunEventContent
 from .hosted_agent_run_event_data import HostedAgentRunEventData
 from .hosted_agent_run_event_list import HostedAgentRunEventList
 from .hosted_agent_run_event_type import HostedAgentRunEventType
@@ -3261,6 +3265,8 @@ from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
+from .hosted_agent_run_workspace import HostedAgentRunWorkspace
+from .hosted_agent_run_workspace_status import HostedAgentRunWorkspaceStatus
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -6009,6 +6015,7 @@ from .plan_managed_not_provisioned_reason import PlanManagedNotProvisionedReason
 from .plan_managed_provision import PlanManagedProvision
 from .plan_platform_tenant_reconciliation_request import PlanPlatformTenantReconciliationRequest
 from .plan_project_backup_schedule_change_request import PlanProjectBackupScheduleChangeRequest
+from .plan_project_release_start_environment import PlanProjectReleaseStartEnvironment
 from .plan_response import PlanResponse
 from .plan_response_scan_source import PlanResponseScanSource
 from .plan_source_host import PlanSourceHost
@@ -7045,6 +7052,9 @@ from .project_release_stabilization_status import ProjectReleaseStabilizationSta
 from .project_release_stage import ProjectReleaseStage
 from .project_release_stage_member import ProjectReleaseStageMember
 from .project_release_stage_status import ProjectReleaseStageStatus
+from .project_release_start_app import ProjectReleaseStartApp
+from .project_release_start_blocker import ProjectReleaseStartBlocker
+from .project_release_start_plan import ProjectReleaseStartPlan
 from .project_release_verification import ProjectReleaseVerification
 from .project_release_verification_actions_item import ProjectReleaseVerificationActionsItem
 from .project_release_verification_percent import ProjectReleaseVerificationPercent
@@ -8711,6 +8721,9 @@ from .start_managed_postgres_restore_drill_request import StartManagedPostgresRe
 from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
 from .start_project_backup_schedule_recovery_request import StartProjectBackupScheduleRecoveryRequest
 from .start_project_environment_backup_batch_request import StartProjectEnvironmentBackupBatchRequest
+from .start_project_release_environment import StartProjectReleaseEnvironment
+from .start_project_release_request import StartProjectReleaseRequest
+from .start_project_release_response import StartProjectReleaseResponse
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .startup_probe_failure import StartupProbeFailure
@@ -9085,6 +9098,7 @@ from .update_app_request_execution_mode_type_2_type_1 import UpdateAppRequestExe
 from .update_app_request_execution_mode_type_3_type_1 import UpdateAppRequestExecutionModeType3Type1
 from .update_app_request_function_callables_type_0 import UpdateAppRequestFunctionCallablesType0
 from .update_app_request_function_input_schema_type_0 import UpdateAppRequestFunctionInputSchemaType0
+from .update_app_request_issue_capture import UpdateAppRequestIssueCapture
 from .update_app_request_pause import UpdateAppRequestPause
 from .update_app_request_release_policy_type_1 import UpdateAppRequestReleasePolicyType1
 from .update_app_request_release_policy_type_2_type_1 import UpdateAppRequestReleasePolicyType2Type1
@@ -9980,6 +9994,7 @@ __all__ = (
     "AppDeploySettingsCondition",
     "AppDeploySettingsConditionExpectedSettings",
     "AppEffectiveLimits",
+    "AppEffectiveLimitsIssueCapture",
     "AppEffectiveLimitsPause",
     "AppEnvListResponse",
     "AppEnvListResponseEnvByScope",
@@ -10152,6 +10167,7 @@ __all__ = (
     "AppManifestExecutionModeType2Type1",
     "AppManifestExecutionModeType3Type1",
     "AppManifestHealthcheck",
+    "AppManifestIssueCapture",
     "AppManifestPause",
     "AppManifestReleasePolicy",
     "AppManifestRestartPolicyType1",
@@ -10781,6 +10797,7 @@ __all__ = (
     "CreateAppRequestCrawlerPolicy",
     "CreateAppRequestEvictionPriority",
     "CreateAppRequestExecutionMode",
+    "CreateAppRequestIssueCapture",
     "CreateAppRequestManagedKind",
     "CreateAppRequestPause",
     "CreateAppRequestReleasePolicy",
@@ -12662,6 +12679,7 @@ __all__ = (
     "HostedAgentRun",
     "HostedAgentRunCheckout",
     "HostedAgentRunEvent",
+    "HostedAgentRunEventContent",
     "HostedAgentRunEventData",
     "HostedAgentRunEventList",
     "HostedAgentRunEventType",
@@ -12669,6 +12687,8 @@ __all__ = (
     "HostedAgentRunList",
     "HostedAgentRunState",
     "HostedAgentRunUsage",
+    "HostedAgentRunWorkspace",
+    "HostedAgentRunWorkspaceStatus",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
@@ -15228,6 +15248,7 @@ __all__ = (
     "PlanManagedProvision",
     "PlanPlatformTenantReconciliationRequest",
     "PlanProjectBackupScheduleChangeRequest",
+    "PlanProjectReleaseStartEnvironment",
     "PlanResponse",
     "PlanResponseScanSource",
     "PlanSourceHost",
@@ -16192,6 +16213,9 @@ __all__ = (
     "ProjectReleaseStage",
     "ProjectReleaseStageMember",
     "ProjectReleaseStageStatus",
+    "ProjectReleaseStartApp",
+    "ProjectReleaseStartBlocker",
+    "ProjectReleaseStartPlan",
     "ProjectReleaseVerification",
     "ProjectReleaseVerificationActionsItem",
     "ProjectReleaseVerificationPercent",
@@ -17796,6 +17820,9 @@ __all__ = (
     "StartPostgresAppRehearsalRequest",
     "StartProjectBackupScheduleRecoveryRequest",
     "StartProjectEnvironmentBackupBatchRequest",
+    "StartProjectReleaseEnvironment",
+    "StartProjectReleaseRequest",
+    "StartProjectReleaseResponse",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StartupProbeFailure",
@@ -18160,6 +18187,7 @@ __all__ = (
     "UpdateAppRequestExecutionModeType3Type1",
     "UpdateAppRequestFunctionCallablesType0",
     "UpdateAppRequestFunctionInputSchemaType0",
+    "UpdateAppRequestIssueCapture",
     "UpdateAppRequestPause",
     "UpdateAppRequestReleasePolicyType1",
     "UpdateAppRequestReleasePolicyType2Type1",
