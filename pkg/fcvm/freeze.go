@@ -765,6 +765,10 @@ const reclaimBudget = 2 * time.Second
 // with 4 MB up to 0.9 s. A variable for the metal bench.
 var reclaimChunkBytes int64 = 4 << 20
 
+// reclaimKeepBytes is how much of a frozen guest's memory stays
+// uncompressed for its next call. A variable for the metal bench.
+var reclaimKeepBytes int64
+
 // procMeminfoPath is replaced in tests.
 var procMeminfoPath = "/proc/meminfo"
 
@@ -797,7 +801,9 @@ func (v *JailerVMM) ReclaimVMMemory(ctx context.Context, l Lease) (VMMemoryRecla
 	// go to swap.
 	target := stat["file"] - stat["shmem"]
 	if canSwap(scope) {
-		target += stat["anon"] + stat["shmem"]
+		// The kernel takes the coldest pages first, so what is kept is what
+		// the guest used last.
+		target += max(stat["anon"]+stat["shmem"]-reclaimKeepBytes, 0)
 	}
 	deadline := time.Now().Add(reclaimBudget)
 	for requested := int64(0); requested < target; {
