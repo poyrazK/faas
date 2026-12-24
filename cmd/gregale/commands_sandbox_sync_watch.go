@@ -97,6 +97,8 @@ type sandboxSyncWatch struct {
 	// failed is set by a sync that stopped for a reason other than
 	// conflicts (a dropped connection, a 5xx): it is tried again.
 	failed bool
+	// held names the deletes the last sync held, so they are told once.
+	held string
 	// kick reopens the remote watch after a sync.
 	kick   chan struct{}
 	remote chan api.SandboxWatchEvent
@@ -121,7 +123,7 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 		cache: wsync.NewMemoryCache(sandboxSyncWatchCacheEntries), echoes: map[string]time.Time{},
 		kick: make(chan struct{}, 1), opened: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
 	w.matcher.Store(matcher)
-	w.opts.Resume, w.opts.Cache = true, w.cache
+	w.opts.Resume, w.opts.HoldDeletes, w.opts.Cache = true, true, w.cache
 	// A first sync that never reached the sandbox ends the watch; one that
 	// stopped on conflicts waits for them to be resolved.
 	if code, reached := w.sync(ctx, true); code != 0 && !reached {
@@ -209,6 +211,7 @@ func (w *sandboxSyncWatch) sync(ctx context.Context, kick bool) (code int, reach
 	o := w.opts
 	o.Report = &report
 	code = runSandboxSync(ctx, w.client, o)
+	w.tellHeld(report)
 	until := time.Now().Add(sandboxSyncEchoWindow)
 	for _, op := range report.Planned {
 		if op.Side == wsync.DirectionPush && report.Applied {
@@ -232,6 +235,37 @@ func (w *sandboxSyncWatch) sync(ctx context.Context, kick bool) (code int, reach
 		}
 	}
 	return code, report.SandboxID != ""
+}
+
+// tellHeld says which deletes the watch holds, once for each set: the rest
+// keeps syncing, and the files stay on the side that still has them.
+func (w *sandboxSyncWatch) tellHeld(report sandboxSyncReport) {
+	if !report.Applied {
+		return
+	}
+	var key strings.Builder
+	for _, b := range report.HeldDeletes {
+		_, _ = fmt.Fprintf(&key, "%s\x00%s\x00", b.Side, strings.Join(b.Paths, "\x00"))
+	}
+	if key.String() == w.held {
+		return
+	}
+	w.held = key.String()
+	for _, b := range report.HeldDeletes {
+		_, _ = fmt.Fprintf(osStderr, "Holding deletes; everything else keeps syncing. %s.\n", sandboxSyncHeldText(b))
+	}
+	if len(report.HeldDeletes) > 0 {
+		_, _ = fmt.Fprintf(osStderr, "To make them, run this once in another terminal: %s\n", w.allowCommand())
+	}
+}
+
+// allowCommand is the one-time sync that makes the held deletes.
+func (w *sandboxSyncWatch) allowCommand() string {
+	to := "/workspace"
+	if w.opts.Rel != "." {
+		to += "/" + w.opts.Rel
+	}
+	return fmt.Sprintf("gregale sandbox session sync %s %q --to %q --direction %s --allow-deletes", w.opts.ID, w.opts.Local, to, w.opts.Direction)
 }
 
 // treeTheSyncLeft is the local tree as a sync left it: now, a scan taken

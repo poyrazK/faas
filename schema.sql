@@ -68063,6 +68063,8 @@ CREATE TABLE public.outbound_ai_customer_limit_events (
     event text NOT NULL,
     percent integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_refused_at timestamp with time zone,
+    from_plan boolean,
     CONSTRAINT outbound_ai_customer_limit_events_event_chk CHECK ((((event = 'threshold'::text) AND ((percent >= 0) AND (percent <= 1000000))) OR ((event = 'reached'::text) AND (percent IS NULL)))),
     CONSTRAINT outbound_ai_customer_limit_events_kind_chk CHECK ((limit_kind = ANY (ARRAY['tokens'::text, 'cost'::text])))
 );
@@ -70095,11 +70097,12 @@ CREATE TABLE public.platform_tenant_refusal_days (
     tenant_id uuid NOT NULL,
     day date NOT NULL,
     kind text NOT NULL,
-    feature text DEFAULT ''::text NOT NULL,
+    features text[] DEFAULT '{}'::text[] NOT NULL,
+    plan_from timestamp with time zone DEFAULT '1970-01-01 00:00:00+00'::timestamp with time zone NOT NULL,
     account_id uuid NOT NULL,
     refusals bigint NOT NULL,
     last_refused_at timestamp with time zone NOT NULL,
-    CONSTRAINT platform_tenant_refusal_days_feature_chk CHECK ((((kind = 'feature'::text) = (feature <> ''::text)) AND (char_length(feature) <= 40))),
+    CONSTRAINT platform_tenant_refusal_days_features_chk CHECK (((kind = 'feature'::text) = (cardinality(features) > 0))),
     CONSTRAINT platform_tenant_refusal_days_kind_chk CHECK ((kind = ANY (ARRAY['feature'::text, 'requests_minute'::text, 'requests_day'::text, 'spend_cap'::text]))),
     CONSTRAINT platform_tenant_refusal_days_refusals_chk CHECK ((refusals > 0))
 );
@@ -70323,7 +70326,8 @@ COMMENT ON TABLE public.platform_tenant_trials IS 'A platform tenant''s free tri
 CREATE TABLE public.platform_tenant_upgrade_signals (
     tenant_id uuid NOT NULL,
     account_id uuid NOT NULL,
-    published_at timestamp with time zone NOT NULL
+    published_at timestamp with time zone NOT NULL,
+    refused_through timestamp with time zone NOT NULL
 );
 
 
@@ -98045,7 +98049,7 @@ ALTER TABLE ONLY public.platform_tenant_reconciliation_receipts
 --
 
 ALTER TABLE ONLY public.platform_tenant_refusal_days
-    ADD CONSTRAINT platform_tenant_refusal_days_pkey PRIMARY KEY (tenant_id, day, kind, feature);
+    ADD CONSTRAINT platform_tenant_refusal_days_pkey PRIMARY KEY (tenant_id, day, kind, features, plan_from);
 
 
 --

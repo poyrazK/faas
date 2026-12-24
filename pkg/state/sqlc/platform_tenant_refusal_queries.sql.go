@@ -12,15 +12,21 @@ import (
 )
 
 const addPlatformTenantRefusals = `-- name: AddPlatformTenantRefusals :exec
-INSERT INTO platform_tenant_refusal_days (tenant_id, day, kind, feature, account_id, refusals, last_refused_at)
-SELECT r.tenant_id, r.day, r.kind, r.feature, t.account_id, r.refusals, r.last_refused_at
+INSERT INTO platform_tenant_refusal_days (tenant_id, day, kind, features, plan_from, account_id, refusals, last_refused_at)
+SELECT r.tenant_id, r.day, r.kind, string_to_array(r.features, ','), COALESCE(plan.effective_from, 'epoch'), t.account_id,
+       sum(r.refusals)::bigint, max(r.last_refused_at)
 FROM (SELECT unnest($1::uuid[]) AS tenant_id, unnest($2::uuid[]) AS account_id,
              unnest($3::date[]) AS day, unnest($4::text[]) AS kind,
-             unnest($5::text[]) AS feature, unnest($6::bigint[]) AS refusals,
+             unnest($5::text[]) AS features, unnest($6::bigint[]) AS refusals,
              unnest($7::timestamptz[]) AS last_refused_at) r
 JOIN platform_tenants t ON t.id = r.tenant_id AND t.account_id = r.account_id
-ORDER BY r.tenant_id, r.day, r.kind, r.feature
-ON CONFLICT (tenant_id, day, kind, feature) DO UPDATE SET
+LEFT JOIN LATERAL (
+    SELECT a.effective_from FROM platform_tenant_plan_assignments a
+    WHERE a.tenant_id = r.tenant_id AND a.effective_from <= r.last_refused_at
+    ORDER BY a.effective_from DESC LIMIT 1) plan ON true
+GROUP BY 1, 2, 3, 4, 5, 6
+ORDER BY 1, 2, 3, 4, 5
+ON CONFLICT (tenant_id, day, kind, features, plan_from) DO UPDATE SET
     refusals = platform_tenant_refusal_days.refusals + EXCLUDED.refusals,
     last_refused_at = GREATEST(platform_tenant_refusal_days.last_refused_at, EXCLUDED.last_refused_at)
 `
@@ -35,9 +41,10 @@ type AddPlatformTenantRefusalsParams struct {
 	LastRefusedAts []pgtype.Timestamptz
 }
 
-// Adds one gateway's batch to the daily counts (ADR-20261223120000 §2).
-// A tenant deleted since it was refused is skipped. Rows are locked in key
-// order, so two gateways' batches cannot deadlock.
+// Adds one gateway's batch to the daily counts (ADR-20261223120000 §2), each
+// row under the plan the tenant had at its last refusal. features holds
+// comma-joined keys. A tenant deleted since it was refused is skipped. Rows
+// are locked in key order, so two gateways' batches cannot deadlock.
 func (q *Queries) AddPlatformTenantRefusals(ctx context.Context, db DBTX, arg AddPlatformTenantRefusalsParams) error {
 	_, err := db.Exec(ctx, addPlatformTenantRefusals,
 		arg.TenantIds,
@@ -105,10 +112,10 @@ func (q *Queries) DeletePlatformTenantRefusalsBefore(ctx context.Context, db DBT
 }
 
 const listAccountPlatformTenantRefusals = `-- name: ListAccountPlatformTenantRefusals :many
-SELECT tenant_id::text AS tenant_id, day, kind, feature, refusals, last_refused_at
+SELECT tenant_id::text AS tenant_id, day, kind, features, refusals, last_refused_at
 FROM platform_tenant_refusal_days
 WHERE account_id = $1 AND day >= $2
-ORDER BY tenant_id, day, kind, feature
+ORDER BY tenant_id, day, kind, features, plan_from
 `
 
 type ListAccountPlatformTenantRefusalsParams struct {
@@ -120,12 +127,12 @@ type ListAccountPlatformTenantRefusalsRow struct {
 	TenantID      string
 	Day           pgtype.Date
 	Kind          string
-	Feature       string
+	Features      []string
 	Refusals      int64
 	LastRefusedAt pgtype.Timestamptz
 }
 
-// An account's daily refusal counts from since, by tenant and day.
+// An account's daily refusal counts from since, by tenant, day and plan.
 func (q *Queries) ListAccountPlatformTenantRefusals(ctx context.Context, db DBTX, arg ListAccountPlatformTenantRefusalsParams) ([]ListAccountPlatformTenantRefusalsRow, error) {
 	rows, err := db.Query(ctx, listAccountPlatformTenantRefusals, arg.AccountID, arg.Since)
 	if err != nil {
@@ -139,7 +146,7 @@ func (q *Queries) ListAccountPlatformTenantRefusals(ctx context.Context, db DBTX
 			&i.TenantID,
 			&i.Day,
 			&i.Kind,
-			&i.Feature,
+			&i.Features,
 			&i.Refusals,
 			&i.LastRefusedAt,
 		); err != nil {
@@ -158,60 +165,76 @@ WITH current AS (
     SELECT DISTINCT ON (a.tenant_id) a.tenant_id, a.effective_from, p.features
     FROM platform_tenant_plan_assignments a
     JOIN platform_tenant_plans p ON p.id = a.plan_id
-    WHERE a.account_id = $1::uuid AND a.effective_from <= $3::timestamptz
+    WHERE a.account_id = $1::uuid AND a.effective_from <= $2::timestamptz
     ORDER BY a.tenant_id, a.effective_from DESC, a.created_at DESC
 ), refused AS (
-    SELECT d.tenant_id, d.day, d.kind, d.feature, d.refusals, d.last_refused_at
+    SELECT d.tenant_id, d.day, d.kind, d.features, d.refusals, d.last_refused_at,
+           false AS plan_limit, NULL::bigint AS default_limit
     FROM platform_tenant_refusal_days d
-    WHERE d.account_id = $1::uuid AND d.day >= $4::date
+    WHERE d.account_id = $1::uuid AND d.day >= $3::date
     UNION ALL
-    SELECT e.platform_tenant_id, e.usage_date, 'ai_' || e.limit_kind, '', count(*)::bigint, max(e.created_at)
+    SELECT e.platform_tenant_id, e.usage_date, 'ai_' || e.limit_kind, '{}'::text[], 1::bigint,
+           COALESCE(e.last_refused_at, e.created_at), COALESCE(e.from_plan, false),
+           CASE e.limit_kind WHEN 'tokens' THEN i.ai_customer_daily_token_limit ELSE i.ai_customer_daily_cost_limit_millicents END
     FROM outbound_ai_customer_limit_events e
     JOIN outbound_integrations i ON i.id = e.integration_id
-    WHERE i.account_id = $1::uuid AND e.event = 'reached' AND e.usage_date >= $4::date
-    GROUP BY e.platform_tenant_id, e.usage_date, e.limit_kind
+    WHERE i.account_id = $1::uuid AND e.event = 'reached' AND e.usage_date >= $3::date
+), lacking AS (
+    SELECT r.tenant_id, r.day, r.kind, r.refusals, r.last_refused_at, r.plan_limit, r.default_limit,
+           ARRAY(SELECT f FROM unnest(r.features) f
+                 WHERE c.features IS NOT NULL AND NOT (f = ANY (c.features))
+                   AND NOT EXISTS (SELECT 1 FROM platform_tenant_feature_grants g
+                                   WHERE g.tenant_id = r.tenant_id AND g.feature_key = f
+                                     AND (g.expires_at IS NULL OR g.expires_at > $2::timestamptz))
+                 ORDER BY f)::text[] AS features
+    FROM refused r
+    JOIN platform_tenants t ON t.id = r.tenant_id AND t.account_id = $1::uuid AND t.status <> 'suspended'
+    LEFT JOIN current c ON c.tenant_id = r.tenant_id
+    WHERE ($4::uuid IS NULL OR r.tenant_id = $4::uuid)
+      AND (c.effective_from IS NULL OR r.last_refused_at >= c.effective_from)
+      AND NOT EXISTS (SELECT 1 FROM platform_tenant_plan_assignments next
+                      WHERE next.tenant_id = r.tenant_id AND next.effective_from > $2::timestamptz)
 )
-SELECT r.tenant_id::text AS tenant_id, r.day::date AS day, r.kind::text AS kind, r.feature::text AS feature,
-       r.refusals::bigint AS refusals, r.last_refused_at::timestamptz AS last_refused_at
-FROM refused r
-JOIN platform_tenants t ON t.id = r.tenant_id AND t.account_id = $1::uuid AND t.status <> 'suspended'
-LEFT JOIN current c ON c.tenant_id = r.tenant_id
-WHERE ($2::uuid IS NULL OR r.tenant_id = $2::uuid)
-  AND (c.effective_from IS NULL OR r.last_refused_at > c.effective_from)
-  AND (r.kind <> 'feature' OR (
-       c.features IS NOT NULL AND NOT (r.feature = ANY (c.features))
-       AND NOT EXISTS (SELECT 1 FROM platform_tenant_feature_grants g
-                       WHERE g.tenant_id = r.tenant_id AND g.feature_key = r.feature
-                         AND (g.expires_at IS NULL OR g.expires_at > $3::timestamptz))))
-ORDER BY r.tenant_id, r.day, r.kind, r.feature
+SELECT l.tenant_id::text AS tenant_id, l.day::date AS day, l.kind::text AS kind, l.features,
+       sum(l.refusals)::bigint AS refusals, max(l.last_refused_at)::timestamptz AS last_refused_at,
+       bool_and(l.plan_limit)::boolean AS plan_limit, COALESCE(min(l.default_limit), 0)::bigint AS default_limit
+FROM lacking l
+WHERE l.kind <> 'feature' OR cardinality(l.features) > 0
+GROUP BY l.tenant_id, l.day, l.kind, l.features
+ORDER BY l.tenant_id, l.day, l.kind, l.features
 `
 
 type ListPlatformTenantUpgradeRefusalsParams struct {
 	AccountID pgtype.UUID
-	TenantID  pgtype.UUID
 	Now       pgtype.Timestamptz
 	Since     pgtype.Date
+	TenantID  pgtype.UUID
 }
 
 type ListPlatformTenantUpgradeRefusalsRow struct {
 	TenantID      string
 	Day           pgtype.Date
 	Kind          string
-	Feature       string
+	Features      []string
 	Refusals      int64
 	LastRefusedAt pgtype.Timestamptz
+	PlanLimit     bool
+	DefaultLimit  int64
 }
 
 // Refusals from since that still say a tenant wants more than it has
-// (ADR-20261223120000 §3): those after its current plan started, except of a
-// feature it has now. AI limits come from outboundd's once-a-day marks. A
-// suspended tenant has none. tenant_id limits the read to one tenant.
+// (ADR-20261223120000 §3): those under its current plan, with only the
+// features it still lacks. AI limits come from outboundd's once-a-day marks:
+// plan_limit is whether the plan set every one of them, default_limit the
+// lowest limit an integration gives a customer whose plan sets none. A tenant
+// that is suspended or whose next plan is about to start has none. tenant_id
+// limits the read to one tenant.
 func (q *Queries) ListPlatformTenantUpgradeRefusals(ctx context.Context, db DBTX, arg ListPlatformTenantUpgradeRefusalsParams) ([]ListPlatformTenantUpgradeRefusalsRow, error) {
 	rows, err := db.Query(ctx, listPlatformTenantUpgradeRefusals,
 		arg.AccountID,
-		arg.TenantID,
 		arg.Now,
 		arg.Since,
+		arg.TenantID,
 	)
 	if err != nil {
 		return nil, err
@@ -224,9 +247,11 @@ func (q *Queries) ListPlatformTenantUpgradeRefusals(ctx context.Context, db DBTX
 			&i.TenantID,
 			&i.Day,
 			&i.Kind,
-			&i.Feature,
+			&i.Features,
 			&i.Refusals,
 			&i.LastRefusedAt,
+			&i.PlanLimit,
+			&i.DefaultLimit,
 		); err != nil {
 			return nil, err
 		}
@@ -239,17 +264,19 @@ func (q *Queries) ListPlatformTenantUpgradeRefusals(ctx context.Context, db DBTX
 }
 
 const listPlatformTenantUpgradeSignals = `-- name: ListPlatformTenantUpgradeSignals :many
-SELECT tenant_id::text AS tenant_id, published_at
+SELECT tenant_id::text AS tenant_id, published_at, refused_through
 FROM platform_tenant_upgrade_signals
 WHERE account_id = $1
 `
 
 type ListPlatformTenantUpgradeSignalsRow struct {
-	TenantID    string
-	PublishedAt pgtype.Timestamptz
+	TenantID       string
+	PublishedAt    pgtype.Timestamptz
+	RefusedThrough pgtype.Timestamptz
 }
 
-// When each of the account's tenants last had customer.upgrade_signal.
+// When each of the account's tenants last had customer.upgrade_signal, and
+// the last refusal it counted.
 func (q *Queries) ListPlatformTenantUpgradeSignals(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListPlatformTenantUpgradeSignalsRow, error) {
 	rows, err := db.Query(ctx, listPlatformTenantUpgradeSignals, accountID)
 	if err != nil {
@@ -259,7 +286,7 @@ func (q *Queries) ListPlatformTenantUpgradeSignals(ctx context.Context, db DBTX,
 	items := []ListPlatformTenantUpgradeSignalsRow{}
 	for rows.Next() {
 		var i ListPlatformTenantUpgradeSignalsRow
-		if err := rows.Scan(&i.TenantID, &i.PublishedAt); err != nil {
+		if err := rows.Scan(&i.TenantID, &i.PublishedAt, &i.RefusedThrough); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -271,22 +298,28 @@ func (q *Queries) ListPlatformTenantUpgradeSignals(ctx context.Context, db DBTX,
 }
 
 const upsertPlatformTenantUpgradeSignal = `-- name: UpsertPlatformTenantUpgradeSignal :execrows
-INSERT INTO platform_tenant_upgrade_signals (tenant_id, account_id, published_at)
-SELECT t.id, t.account_id, $1::timestamptz
+INSERT INTO platform_tenant_upgrade_signals (tenant_id, account_id, published_at, refused_through)
+SELECT t.id, t.account_id, $1::timestamptz, $2::timestamptz
 FROM platform_tenants t
-WHERE t.id = $2 AND t.account_id = $3
-ON CONFLICT (tenant_id) DO UPDATE SET published_at = EXCLUDED.published_at
+WHERE t.id = $3 AND t.account_id = $4
+ON CONFLICT (tenant_id) DO UPDATE SET published_at = EXCLUDED.published_at, refused_through = EXCLUDED.refused_through
 `
 
 type UpsertPlatformTenantUpgradeSignalParams struct {
-	PublishedAt pgtype.Timestamptz
-	TenantID    pgtype.UUID
-	AccountID   pgtype.UUID
+	PublishedAt    pgtype.Timestamptz
+	RefusedThrough pgtype.Timestamptz
+	TenantID       pgtype.UUID
+	AccountID      pgtype.UUID
 }
 
 // Marks the tenant's signal published; no row when the tenant is gone.
 func (q *Queries) UpsertPlatformTenantUpgradeSignal(ctx context.Context, db DBTX, arg UpsertPlatformTenantUpgradeSignalParams) (int64, error) {
-	result, err := db.Exec(ctx, upsertPlatformTenantUpgradeSignal, arg.PublishedAt, arg.TenantID, arg.AccountID)
+	result, err := db.Exec(ctx, upsertPlatformTenantUpgradeSignal,
+		arg.PublishedAt,
+		arg.RefusedThrough,
+		arg.TenantID,
+		arg.AccountID,
+	)
 	if err != nil {
 		return 0, err
 	}

@@ -125,9 +125,10 @@ type Querier interface {
 	// sends each instance-minute once per batch.
 	AddInstanceResourceMinutes(ctx context.Context, db DBTX, arg AddInstanceResourceMinutesParams) error
 	AddInstanceRouteMinutes(ctx context.Context, db DBTX, arg AddInstanceRouteMinutesParams) error
-	// Adds one gateway's batch to the daily counts (ADR-20261223120000 §2).
-	// A tenant deleted since it was refused is skipped. Rows are locked in key
-	// order, so two gateways' batches cannot deadlock.
+	// Adds one gateway's batch to the daily counts (ADR-20261223120000 §2), each
+	// row under the plan the tenant had at its last refusal. features holds
+	// comma-joined keys. A tenant deleted since it was refused is skipped. Rows
+	// are locked in key order, so two gateways' batches cannot deadlock.
 	AddPlatformTenantRefusals(ctx context.Context, db DBTX, arg AddPlatformTenantRefusalsParams) error
 	// ADR-20261103113952 amendment 2: the same flush folded to UTC hours, in
 	// the same shape as AddRequestAnalyticsMinutes.
@@ -5000,7 +5001,7 @@ type Querier interface {
 	ListAccountPlatformTenantHealth(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountPlatformTenantHealthRow, error)
 	// Every daily point of an account from since, by tenant and day.
 	ListAccountPlatformTenantHealthDays(ctx context.Context, db DBTX, arg ListAccountPlatformTenantHealthDaysParams) ([]ListAccountPlatformTenantHealthDaysRow, error)
-	// An account's daily refusal counts from since, by tenant and day.
+	// An account's daily refusal counts from since, by tenant, day and plan.
 	ListAccountPlatformTenantRefusals(ctx context.Context, db DBTX, arg ListAccountPlatformTenantRefusalsParams) ([]ListAccountPlatformTenantRefusalsRow, error)
 	// Dashboard + GET /v1/apps/{slug}/debug/regressions read pattern.
 	// `since` is an interval (e.g. '1 hour') clamped handler-side to the
@@ -5682,11 +5683,15 @@ type Querier interface {
 	// trial started.
 	ListPlatformTenantTrialsEnding(ctx context.Context, db DBTX, arg ListPlatformTenantTrialsEndingParams) ([]ListPlatformTenantTrialsEndingRow, error)
 	// Refusals from since that still say a tenant wants more than it has
-	// (ADR-20261223120000 §3): those after its current plan started, except of a
-	// feature it has now. AI limits come from outboundd's once-a-day marks. A
-	// suspended tenant has none. tenant_id limits the read to one tenant.
+	// (ADR-20261223120000 §3): those under its current plan, with only the
+	// features it still lacks. AI limits come from outboundd's once-a-day marks:
+	// plan_limit is whether the plan set every one of them, default_limit the
+	// lowest limit an integration gives a customer whose plan sets none. A tenant
+	// that is suspended or whose next plan is about to start has none. tenant_id
+	// limits the read to one tenant.
 	ListPlatformTenantUpgradeRefusals(ctx context.Context, db DBTX, arg ListPlatformTenantUpgradeRefusalsParams) ([]ListPlatformTenantUpgradeRefusalsRow, error)
-	// When each of the account's tenants last had customer.upgrade_signal.
+	// When each of the account's tenants last had customer.upgrade_signal, and
+	// the last refusal it counted.
 	ListPlatformTenantUpgradeSignals(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListPlatformTenantUpgradeSignalsRow, error)
 	// ADR-1445: post-release watch.
 	// Completed live releases that kept automatic rollback, finished within the
