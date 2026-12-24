@@ -2519,6 +2519,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_safe_release.go"),
 		filepath.Join(root, "pkg", "api", "project_release_configuration.go"),
 		filepath.Join(root, "pkg", "api", "project_release_command.go"),
+		filepath.Join(root, "pkg", "api", "project_release_start.go"), // ADR-20261223170000 first production release.
 		filepath.Join(root, "pkg", "api", "project_release_worker.go"),
 		filepath.Join(root, "pkg", "api", "project_release_additions.go"),
 		filepath.Join(root, "pkg", "api", "project_release_control.go"),

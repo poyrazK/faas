@@ -3834,6 +3834,9 @@ export type { ProjectReleaseSetResponse } from './models/ProjectReleaseSetRespon
 export type { ProjectReleaseStabilization } from './models/ProjectReleaseStabilization.js';
 export type { ProjectReleaseStage } from './models/ProjectReleaseStage.js';
 export type { ProjectReleaseStageMember } from './models/ProjectReleaseStageMember.js';
+export type { ProjectReleaseStartApp } from './models/ProjectReleaseStartApp.js';
+export type { ProjectReleaseStartBlocker } from './models/ProjectReleaseStartBlocker.js';
+export type { ProjectReleaseStartPlan } from './models/ProjectReleaseStartPlan.js';
 export type { ProjectReleaseVerification } from './models/ProjectReleaseVerification.js';
 export type { ProjectReleaseWorker } from './models/ProjectReleaseWorker.js';
 export type { ProjectReleaseWorkloadConfigAdoption } from './models/ProjectReleaseWorkloadConfigAdoption.js';
@@ -4799,6 +4802,8 @@ export type { StartManagedPostgresRestoreDrillRequest } from './models/StartMana
 export type { StartPostgresAppRehearsalRequest } from './models/StartPostgresAppRehearsalRequest.js';
 export type { StartProjectBackupScheduleRecoveryRequest } from './models/StartProjectBackupScheduleRecoveryRequest.js';
 export type { StartProjectEnvironmentBackupBatchRequest } from './models/StartProjectEnvironmentBackupBatchRequest.js';
+export type { StartProjectReleaseRequest } from './models/StartProjectReleaseRequest.js';
+export type { StartProjectReleaseResponse } from './models/StartProjectReleaseResponse.js';
 export type { StartStoredWorkflowLiveSuiteRequest } from './models/StartStoredWorkflowLiveSuiteRequest.js';
 export type { StartStoredWorkflowLiveVerificationRequest } from './models/StartStoredWorkflowLiveVerificationRequest.js';
 export type { StartupProbeFailure } from './models/StartupProbeFailure.js';
