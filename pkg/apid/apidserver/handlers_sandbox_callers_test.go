@@ -60,6 +60,10 @@ func TestSandboxCallerEnvironmentsCreateAndPatch(t *testing.T) {
 // settings keep showing the app's current list.
 func TestSandboxCallerEnvironmentsAreTheWholeApps(t *testing.T) {
 	srv, store, account, project, app := apidserver.NewProjectLifecycleFixture(t)
+	ram, concurrency := 256, 2
+	if _, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{RAMMB: &ram, MaxConcurrency: &concurrency}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.CreateProjectEnvironment(t.Context(), state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "staging"}); err != nil {
 		t.Fatal(err)
 	}
