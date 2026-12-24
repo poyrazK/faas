@@ -53,6 +53,11 @@ results or rollout metrics, which decide releases; they are analytics only.
 A server key is a secret held by the customer's own backend and is trusted
 like the app's workload identity.
 
+Experiments also read raw events: funnel and retention conversions, every
+conversion of a subject experiment and the CUPED pre-period. Those reads leave
+out browser events too (fixed 2026-12-24; until then they were counted).
+Conversions and pre-period values already recorded are kept.
+
 ### 2. Public ingest endpoint
 
 `POST /v1/events` takes `Authorization: Bearer gik_...` and the same event
