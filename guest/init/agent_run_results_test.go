@@ -84,8 +84,8 @@ func TestAgentBaselineStaysWithTheWorkspace(t *testing.T) {
 }
 
 func TestAddRepositoryChanges(t *testing.T) {
-	repo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repo, "new.txt"), []byte("new"), 0o600); err != nil {
+	repo, content := t.TempDir(), strings.Repeat("n", 150)
+	if err := os.WriteFile(filepath.Join(repo, "new.txt"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	req := agentRequest()
@@ -105,10 +105,10 @@ func TestAddRepositoryChanges(t *testing.T) {
 	}
 	// The run's own file of that name gives way.
 	got, n, err := add(agentrunproto.NewOutputFile(api.AgentRepositoryChangesFile, []byte("mine")), agentrunproto.NewOutputFile("a", []byte("a")))
-	if err != nil || n != 2 || len(got.Files) != 1 || got.Files[0].Path != "new.txt" || string(got.Files[0].Content) != "new" {
+	if err != nil || n != 2 || len(got.Files) != 1 || got.Files[0].Path != "new.txt" || string(got.Files[0].Content) != content {
 		t.Fatalf("changes %+v in %d files, %v", got, n, err)
 	}
-	if got, _, err := add(agentrunproto.NewOutputFile("a", make([]byte, 320))); err != nil || len(got.Files) != 0 || !strings.Contains(got.Error, "do not fit") {
+	if got, _, err := add(agentrunproto.NewOutputFile("a", make([]byte, 300))); err != nil || len(got.Files) != 0 || !strings.Contains(got.Error, "do not fit") {
 		t.Fatalf("without room for the changes: %+v %v", got, err)
 	}
 	if _, _, err := add(agentrunproto.NewOutputFile("a", nil), agentrunproto.NewOutputFile("b", nil)); err == nil {
