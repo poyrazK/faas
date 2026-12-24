@@ -15015,6 +15015,10 @@ const (
 	// call capped to fit it takes one share when that holds a useful answer,
 	// so the run's parallel calls find room too (ADR-20261224143815).
 	AgentRunAICappedCallShare = 2
+	// AgentRunRequeueDelaySec is how long a run that went back to the queue,
+	// such as one no node had room for, waits before agentd claims it again
+	// (ADR-20261027090010 §4). Other accounts' runs are claimed meanwhile.
+	AgentRunRequeueDelaySec = 2
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000

@@ -36,7 +36,7 @@ import (
 // Store is the agent_runs surface agentd writes; *agentstore.Store
 // implements it.
 type Store interface {
-	ClaimRun(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (agentstore.Claim, bool, error)
+	ClaimRunShared(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int, maxStarted int) (agentstore.Claim, bool, error)
 	MarkRunning(ctx context.Context, runID, token, nodeID, instanceID string, aiBudgetMillicents int64) error
 	RecordBoot(ctx context.Context, runID, token string, boot time.Duration) error
 	RecordUsage(ctx context.Context, runID, token string, u agentstore.Usage) error
@@ -260,14 +260,16 @@ func (a *Agentd) ClaimOnce(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// claim leaves one slot no single account can take, so an account whose plan
+// allows more runs than this replica has slots cannot hold them all.
 func (a *Agentd) claim(ctx context.Context) (agentstore.Claim, bool, error) {
-	return a.store.ClaimRun(ctx, a.cfg.Owner, uuid.NewString(), a.cfg.LeaseTTL, func(plan string) int {
+	return a.store.ClaimRunShared(ctx, a.cfg.Owner, uuid.NewString(), a.cfg.LeaseTTL, func(plan string) int {
 		p := api.Plan(plan)
 		if !p.Valid() {
 			return 0
 		}
 		return api.AgentRunConcurrentPerAccount[p.PlanIndex()]
-	})
+	}, a.cfg.Concurrency-1)
 }
 
 // SweepOnce handles expired leases once and refreshes the queue gauges.
@@ -727,8 +729,14 @@ func (r *run) streamEnded(ctx context.Context, err error) {
 	}
 }
 
+// requeue puts a run back in the queue; it is not claimed again for
+// api.AgentRunRequeueDelaySec. A run no node has room for says nothing about
+// the next one, which may be smaller or go to another pool, so only another
+// cause pauses this replica's claims.
 func (a *Agentd) requeue(ctx context.Context, claim agentstore.Claim, cause error) {
-	a.holdOff()
+	if status.Code(cause) != codes.ResourceExhausted {
+		a.holdOff()
+	}
 	if err := a.store.Requeue(ctx, claim.RunID, claim.LeaseToken); err != nil {
 		a.log.Warn("agentd: requeue", "run_id", claim.RunID, "err", err)
 		return

@@ -222,23 +222,25 @@ func (q *Queries) AcceptSandboxOlderVolumeVersions(ctx context.Context, db DBTX,
 }
 
 const accountAgentLoad = `-- name: AccountAgentLoad :one
-SELECT a.plan,
-  ((SELECT count(*) FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering'))
-   + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
- FROM accounts a WHERE a.id=$1::text::uuid
+SELECT a.plan, runs.started::integer AS started_runs,
+  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
+ FROM accounts a CROSS JOIN LATERAL
+  (SELECT count(*) AS started FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
+ WHERE a.id=$1::text::uuid
 `
 
 type AccountAgentLoadRow struct {
-	Plan string
-	Live int32
+	Plan        string
+	StartedRuns int32
+	Live        int32
 }
 
 // Live sandbox sessions share the account's concurrency with live runs
-// (ADR-20261027090013 §7).
+// (ADR-20261027090013 §7). started_runs counts the runs alone.
 func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID string) (AccountAgentLoadRow, error) {
 	row := db.QueryRow(ctx, accountAgentLoad, accountID)
 	var i AccountAgentLoadRow
-	err := row.Scan(&i.Plan, &i.Live)
+	err := row.Scan(&i.Plan, &i.StartedRuns, &i.Live)
 	return i, err
 }
 
@@ -16570,32 +16572,48 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 	return items, nil
 }
 
-const listClaimableAgentRuns = `-- name: ListClaimableAgentRuns :many
+const listClaimableAgentRunAccounts = `-- name: ListClaimableAgentRunAccounts :many
 
-SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT $1::integer FOR UPDATE SKIP LOCKED
+WITH heads AS (
+ SELECT DISTINCT ON (r.account_id) r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+  WHERE r.state='queued' ORDER BY r.account_id, r.queued_at, r.id
+)
+SELECT h.account_id::text AS account_id FROM heads h
+ CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
+  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
+ WHERE h.updated_at <= h.queued_at OR h.cancel_requested_at IS NOT NULL
+  OR h.updated_at <= now()-make_interval(secs=>$1::double precision)
+ ORDER BY live.started, h.queued_at, h.id LIMIT $2::integer
 `
 
-type ListClaimableAgentRunsRow struct {
-	ID        string
-	AccountID string
+type ListClaimableAgentRunAccountsParams struct {
+	RetryDelaySeconds float64
+	MaxRows           int32
 }
 
 // agentd (ADR-20261027090014 §1) owns every transition after queued.
-// Oldest first. Rows another replica holds are skipped, not waited on.
-func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListClaimableAgentRunsRow, error) {
-	rows, err := db.Query(ctx, listClaimableAgentRuns, maxRows)
+// The accounts with a run to start: the fewest started runs first, then the
+// longest wait. One row per account, so one account's backlog neither fills
+// the claim window nor takes a slot before an account with fewer runs.
+// An account's runs keep their order. When its oldest run went back to the
+// queue (which moves updated_at), the account waits retry_delay_seconds, so
+// a run no node can place does not take every turn. A queued run asked to
+// cancel, as when its issue is erased, does not wait: claiming it ends it.
+// The list locks nothing: ClaimRun takes the account's lock and reads its
+// oldest run again with ReadClaimableAgentRunHead.
+func (q *Queries) ListClaimableAgentRunAccounts(ctx context.Context, db DBTX, arg ListClaimableAgentRunAccountsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listClaimableAgentRunAccounts, arg.RetryDelaySeconds, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListClaimableAgentRunsRow{}
+	items := []string{}
 	for rows.Next() {
-		var i ListClaimableAgentRunsRow
-		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, account_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -22340,6 +22358,27 @@ func (q *Queries) ReadAgentMemories(ctx context.Context, db DBTX, arg ReadAgentM
 		return nil, err
 	}
 	return items, nil
+}
+
+const readClaimableAgentRunHead = `-- name: ReadClaimableAgentRunHead :one
+SELECT h.id::text AS id FROM (SELECT r.id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+  WHERE r.account_id=$1::text::uuid AND r.state='queued' ORDER BY r.queued_at, r.id LIMIT 1) h
+ WHERE h.updated_at <= h.queued_at OR h.cancel_requested_at IS NOT NULL
+  OR h.updated_at <= now()-make_interval(secs=>$2::double precision)
+`
+
+type ReadClaimableAgentRunHeadParams struct {
+	AccountID         string
+	RetryDelaySeconds float64
+}
+
+// The account's oldest queued run, unless it waits for its next try. Read
+// under the account's lock, so it sees every claim committed before it.
+func (q *Queries) ReadClaimableAgentRunHead(ctx context.Context, db DBTX, arg ReadClaimableAgentRunHeadParams) (string, error) {
+	row := db.QueryRow(ctx, readClaimableAgentRunHead, arg.AccountID, arg.RetryDelaySeconds)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const readClaimableSandboxHead = `-- name: ReadClaimableSandboxHead :one
