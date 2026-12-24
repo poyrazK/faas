@@ -1184,9 +1184,10 @@ func (s *Scheduler) SetAlwaysOn(ctx context.Context, id string, alwaysOn bool) (
 	return s.store.Get(ctx, id)
 }
 
-// KeepWarm keeps always-on databases running: it wakes those found parked
-// and recovers those whose VM vmmd no longer runs (a node reboot). It
-// reports how many it woke.
+// KeepWarm recovers running databases whose VM vmmd no longer runs (a node
+// reboot, a dead guest) and keeps always-on databases running: it wakes
+// those it finds parked. It reports how many it woke. A scale-to-zero
+// database it recovers is only parked, for its next connection to boot.
 func (s *Scheduler) KeepWarm(ctx context.Context) (int, error) {
 	vms, err := s.store.List(ctx, StateParked, StateRunning)
 	if err != nil {
@@ -1194,10 +1195,10 @@ func (s *Scheduler) KeepWarm(ctx context.Context) (int, error) {
 	}
 	woke := 0
 	for _, vm := range vms {
-		if !vm.AlwaysOn || !vm.Bootstrapped || s.refusal(ctx, vm) != nil {
+		if !vm.Bootstrapped || vm.State == StateRunning && !s.vmLost(ctx, vm) {
 			continue
 		}
-		if vm.State == StateRunning && !s.vmLost(ctx, vm) {
+		if !vm.AlwaysOn || s.refusal(ctx, vm) != nil {
 			continue
 		}
 		if _, err := s.Wake(ctx, vm.DatabaseID); err != nil {
@@ -1268,27 +1269,47 @@ func (s *Scheduler) SettleLostNodes(ctx context.Context) (int, error) {
 	return settled, nil
 }
 
+// vmProbeTimeout bounds one liveness probe, so a guest that does not answer
+// cannot hold up the sweep.
+const vmProbeTimeout = 5 * time.Second
+
 // vmLost probes a running database and, when vmmd reports no VM, parks the
-// record so the next wake boots it again. Any other failure (an
-// unreachable node) leaves it alone: restarting a healthy database on a
-// network blip would be worse than waiting.
+// record so the next wake boots it again. Nothing else would: Wake hands a
+// running record out unprobed, and each connection it fails still restarts
+// the idle clock, so a retrying client kept its database down. Any other
+// failure (an unreachable node) leaves it alone: restarting a healthy
+// database on a network blip would be worse than waiting.
 func (s *Scheduler) vmLost(ctx context.Context, vm VM) bool {
-	node, err := s.node(ctx, vm.NodeID)
-	if err != nil {
-		return false
-	}
-	_, err = s.vmm.Control(ctx, node, vm.DatabaseID, dbguest.Request{Op: dbguest.OpStatus})
-	if !errors.Is(err, ErrVMNotRunning) {
+	if !s.vmMissing(ctx, vm) {
 		return false
 	}
 	unlock := s.lock(vm.DatabaseID)
 	defer unlock()
+	// The database may have parked, or parked and booted again, since the
+	// sweep listed it: only what holds under its lock counts.
+	vm, err := s.store.Get(ctx, vm.DatabaseID)
+	if err != nil || vm.State != StateRunning || !s.vmMissing(ctx, vm) {
+		return false
+	}
 	if err := s.store.Transition(ctx, vm.DatabaseID, []State{StateRunning}, StateParked, TransitionOptions{LastError: errCodeVMLost}); err != nil {
 		return false
 	}
 	s.stopStandby(ctx, vm, false)
-	s.log.Warn("dbsched: running database had no VM; rebooting it", "database_id", vm.DatabaseID, "node_id", vm.NodeID)
+	s.freed.signal(vm.NodeID)
+	s.log.Warn("dbsched: running database had no VM; its next wake boots it", "database_id", vm.DatabaseID, "node_id", vm.NodeID)
 	return true
+}
+
+// vmMissing reports whether vmmd answered that it runs no VM for vm.
+func (s *Scheduler) vmMissing(ctx context.Context, vm VM) bool {
+	node, err := s.node(ctx, vm.NodeID)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, vmProbeTimeout)
+	defer cancel()
+	_, err = s.vmm.Control(ctx, node, vm.DatabaseID, dbguest.Request{Op: dbguest.OpStatus})
+	return errors.Is(err, ErrVMNotRunning)
 }
 
 // Recover settles transitions a previous schedd process left in flight:

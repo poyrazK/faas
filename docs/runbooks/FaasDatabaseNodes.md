@@ -490,6 +490,17 @@ during which clients wait in pgproxyd and idle sessions drop. A parked
 database is left as it is: its next wake boots the current base. A
 database moving, waking, parking or failed is refused (`conflict`).
 
+## A database VM that died
+
+schedd checks every running database each sweep (5 seconds). When vmmd runs
+no VM for one (the node rebooted, or Firecracker was killed), schedd logs
+`running database had no VM; its next wake boots it` and parks the record as
+`vm_lost`. The next connection boots the database, and an always-on one boots
+at once. Clients get `57P03` for those few seconds, and PostgreSQL replays its
+WAL. vmmd logs `cleaning up a database VM that exited on its own` for a VM
+that died while vmmd ran. Look for the cause in `journalctl -k | grep -i oom`
+on the node.
+
 ## Setting up a recovery region
 
 Choose a recovery region with its own native database nodes, writable

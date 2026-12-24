@@ -228,6 +228,7 @@ func (w *VolumeImport) Abort() {
 // hold claims a stopped volume for an offline operation and blocks starts
 // until the operation releases it.
 func (r *Runtime) hold(id string) (func(), error) {
+	r.reapExited(id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.vms[id]; ok {

@@ -84,6 +84,64 @@ func TestKeepWarmRecoversLostVMsButNotUnreachableNodes(t *testing.T) {
 	}
 }
 
+// A scale-to-zero database that lost its VM recovers too, while a client
+// keeps retrying: every attempt restarts the idle clock, so idle parking
+// never clears the stale record.
+func TestKeepWarmRecoversLostScaleToZeroVMUnderRetries(t *testing.T) {
+	s, store, vmm := newTestScheduler(t, 4096)
+	ctx := context.Background()
+	vm := provision(t, s)
+	if _, err := s.Wake(ctx, vm.DatabaseID); err != nil {
+		t.Fatal(err)
+	}
+	starts := vmm.callCount("start")
+
+	vmm.controlErr = errors.New("connection refused")
+	if n, err := s.KeepWarm(ctx); err != nil || n != 0 {
+		t.Fatalf("unreachable node: KeepWarm = %d, %v", n, err)
+	}
+	if got, _ := store.Get(ctx, vm.DatabaseID); got.State != StateRunning {
+		t.Fatalf("unreachable node: state = %s, want running", got.State)
+	}
+	vmm.controlErr = nil
+
+	vmm.mu.Lock()
+	delete(vmm.running, vm.DatabaseID) // the node rebooted
+	vmm.mu.Unlock()
+	if _, err := s.Wake(ctx, vm.DatabaseID); err != nil { // a client retries
+		t.Fatal(err)
+	}
+	if n, _ := s.ParkIdle(ctx); n != 0 {
+		t.Fatalf("ParkIdle = %d, want 0: the retry restarted the idle clock", n)
+	}
+	if n, err := s.KeepWarm(ctx); err != nil || n != 0 {
+		t.Fatalf("lost VM: KeepWarm = %d, %v, want it parked, not woken", n, err)
+	}
+	if got, _ := store.Get(ctx, vm.DatabaseID); got.State != StateParked || got.LastError != errCodeVMLost {
+		t.Fatalf("lost VM: state = %s, last error %q", got.State, got.LastError)
+	}
+	got, err := s.Wake(ctx, vm.DatabaseID)
+	if err != nil || got.State != StateRunning || vmm.callCount("start") != starts+1 {
+		t.Fatalf("next wake = %+v, %v, starts %d", got, err, vmm.callCount("start"))
+	}
+}
+
+// The sweep's listing goes stale while it runs: a database that parked and
+// booted again since keeps its new VM's record.
+func TestVMLostIgnoresAStaleListing(t *testing.T) {
+	s, store, _ := newTestScheduler(t, 4096)
+	ctx := context.Background()
+	vm := provision(t, s)
+	listed := vm
+	listed.State = StateRunning
+	if s.vmLost(ctx, listed) {
+		t.Fatal("a parked database counted as lost")
+	}
+	if got, _ := store.Get(ctx, vm.DatabaseID); got.State != StateParked || got.LastError != "" {
+		t.Fatalf("a parked database's record changed: %s, %q", got.State, got.LastError)
+	}
+}
+
 func TestSetAlwaysOnTogglesIdleParking(t *testing.T) {
 	s, store, _ := newTestScheduler(t, 4096)
 	ctx := context.Background()

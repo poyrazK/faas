@@ -15,6 +15,7 @@ func TestScheddServerVerifierAcceptsRegisteredNodesAndServiceClients(t *testing.
 	for _, cn := range []string{
 		"fsn-2.faas",
 		"agentd.faas",
+		"apid.faas",
 		"gatewayd.faas",
 		"meterd.faas",
 		"pgproxyd.faas",

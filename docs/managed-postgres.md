@@ -631,8 +631,8 @@ them.
 | Setting | Meaning |
 | --- | --- |
 | `host_suffix` (required) | The `managed_postgres.host_suffix` of the manifest. Clients connect to `<database-id>.<suffix>`. |
-| `schedd_target` | Where apid reaches schedd. Default `unix:///run/faas/schedd.sock`. |
-| `schedd_client_cert_path`, `schedd_client_key_path`, `schedd_client_ca_path` | apid's client certificate for a TCP `schedd_target`. Leave them empty on the unix socket. |
+| `schedd_target` | Where apid reaches schedd: the manifest's schedd address as `tcp://schedd.faas:<port>`. schedd serves one address, and with database nodes that is TCP, so the default `unix:///run/faas/schedd.sock` works only where schedd still listens on it. |
+| `schedd_client_cert_path`, `schedd_client_key_path`, `schedd_client_ca_path` | apid's client certificate for a TCP `schedd_target`: `/etc/faas/tls/apid/githubd-client.crt`, `/etc/faas/tls/apid/githubd-client.key` and `/etc/faas/tls/ca/ca.crt`. The first is apid's one client identity (`apid.faas`), whatever its file name says. Leave them empty on the unix socket. |
 | `max_storage_bytes` | The largest volume a spec may ask for. Default 100 GiB, minimum 1 GiB. |
 | `max_restore_window_seconds` | Point-in-time restore, on when positive. Set it only where every database node runs dbbackupd. |
 | `postgres_majors` | Comma-separated majors offered. Default `14,15,16,17,18`. |

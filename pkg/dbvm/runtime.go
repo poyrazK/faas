@@ -216,6 +216,9 @@ type databaseVM struct {
 	console *os.File
 	base    string
 	record  vmRecord
+	// released makes teardown run once: a second caller must not remove
+	// the jail of the VM that has since taken this one's place.
+	released sync.Once
 }
 
 // NewRuntime validates cfg and resolves the Firecracker binary, whose real
@@ -331,6 +334,7 @@ func (r *Runtime) DeleteVolume(_ context.Context, id string) error {
 	if err := validID(id); err != nil {
 		return err
 	}
+	r.reapExited(id)
 	r.mu.Lock()
 	_, running := r.vms[id]
 	r.mu.Unlock()
@@ -391,15 +395,27 @@ func (r *Runtime) Running(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	vm, ok := r.vms[id]
-	if !ok {
-		return false
-	}
+	return ok && !vm.hasExited()
+}
+
+func (vm *databaseVM) hasExited() bool {
 	select {
 	case <-vm.exited:
-		return false
-	default:
 		return true
+	default:
+		return false
 	}
+}
+
+// reapExited releases a VM that ended on its own (killed for memory, a
+// Firecracker crash), so its database can boot again.
+func (r *Runtime) reapExited(id string) {
+	vm, err := r.known(id)
+	if err != nil || !vm.hasExited() {
+		return
+	}
+	r.logWarn("dbvm: cleaning up a database VM that exited on its own", "database_id", id)
+	r.teardown(id, vm)
 }
 
 // Start boots the database VM and returns once guest-init answers on the
@@ -442,6 +458,7 @@ func (r *Runtime) Start(ctx context.Context, req BootRequest) (err error) {
 	if _, err := os.Stat(volume); err != nil {
 		return ErrVolumeNotFound
 	}
+	r.reapExited(req.ID)
 	if req.RestoreTarget.IsZero() && req.Primary == nil && !req.Promote && req.UpgradeFrom == 0 && !req.QueryInsights && r.startFromSpare(ctx, req) {
 		return nil
 	}
@@ -677,7 +694,22 @@ func (r *Runtime) dialData(ctx context.Context, id string, port uint32) (net.Con
 	return Dial(ctx, r.udsPath(vm), port)
 }
 
+// running returns the database's live VM. One that exited on its own is not
+// running: callers then see ErrNotRunning, which schedd's sweep takes as a
+// lost VM, instead of a dead control socket's error, which it ignores.
 func (r *Runtime) running(id string) (*databaseVM, error) {
+	vm, err := r.known(id)
+	if err != nil {
+		return nil, err
+	}
+	if vm.hasExited() {
+		return nil, ErrNotRunning
+	}
+	return vm, nil
+}
+
+// known returns the database's VM, live or exited but not yet torn down.
+func (r *Runtime) known(id string) (*databaseVM, error) {
 	if err := validID(id); err != nil {
 		return nil, err
 	}
@@ -694,7 +726,7 @@ func (r *Runtime) running(id string) (*databaseVM, error) {
 // teardown. A VM that does not exit within StopTimeout is killed; PostgreSQL
 // then recovers from its WAL on the next boot.
 func (r *Runtime) Stop(ctx context.Context, id string) error {
-	vm, err := r.running(id)
+	vm, err := r.known(id)
 	if err != nil {
 		return err
 	}
@@ -716,8 +748,12 @@ func (r *Runtime) Stop(ctx context.Context, id string) error {
 }
 
 // teardown releases everything Start acquired. It is safe on a partially
-// started VM.
+// started VM, and concurrent calls return once the one release is done.
 func (r *Runtime) teardown(id string, vm *databaseVM) {
+	vm.released.Do(func() { r.release(id, vm) })
+}
+
+func (r *Runtime) release(id string, vm *databaseVM) {
 	if vm.archive != nil {
 		_ = vm.archive.Close()
 	}

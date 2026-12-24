@@ -2494,3 +2494,41 @@ parameter. Measured on the pinned images:
 `TestMetalMajorUpgrade` found this because its PostgreSQL 17 base was still
 17.11. The VM tests now use the release's own image, and a failed upgrade
 test logs the guest's console.
+
+## Amendment: a full node rehearsal and lost-VM recovery (2026-12-24)
+
+A database node was installed with `database_node.yml` on a clean machine,
+served databases to clients through pgproxyd, and took releases with
+`database_node_release.yml`. It found five defects.
+
+**Installing.** A node without disk encryption could not be installed: the
+`firecracker` role needs the `faas` group before any role created it. vmmd did
+not start because its unit binds `/etc/faas/secrets`, `/run/netns`,
+`/var/log/faas` and `/var/lib/faas/cache`, which only the control-plane and
+compute roles create. pgproxyd could not reach its certificates because
+`/etc/faas/tls` took the 0700 mode of the bundle's staging directory. The
+database roles now create all of them, `/run` paths through tmpfiles.d, since
+a reboot empties `/run`.
+
+**Lost VMs.** A database whose VM died stayed down for as long as a client
+kept retrying:
+
+- schedd probed only always-on databases for a missing VM. A scale-to-zero
+  database kept its `running` record after a node reboot. Each connection
+  attempt restarted its idle clock, so idle parking never cleared the record.
+  The sweep now probes every running database, checks again under the
+  database's lock, and parks the record as `vm_lost`. The next connection
+  boots it.
+- vmmd kept a VM whose Firecracker process had died (killed for memory, a
+  crash) as running and answered probes with a control error, which schedd
+  rightly ignores. That hit always-on databases as well. An exited VM is now
+  not running, and the next boot, resize or delete releases what it left.
+
+**apid's address for schedd.** schedd serves one address. With database nodes
+that is TCP, so the documented default socket does not exist there.
+`docs/managed-postgres.md` now gives the TCP settings.
+
+Measured with a client writing every 100 ms: a release drops each session
+twice (vmmd, then pgproxyd) with at most 0.5 s between writes, and PostgreSQL
+does not restart. A release whose vmmd cannot start is rolled back by itself
+after a 3 s gap. No acknowledged write was lost in either case.

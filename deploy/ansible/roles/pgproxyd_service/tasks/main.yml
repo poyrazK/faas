@@ -88,6 +88,17 @@
   no_log: true
   notify: restart faas-pgproxyd
 
+# A bundle's staging directory is 0700, and copying it in gives the TLS root
+# that mode, which shuts pgproxyd out of its own leaves. The keys below keep
+# their owner-only modes.
+- name: pgproxyd_service — let services traverse the TLS root
+  ansible.builtin.file:
+    path: /etc/faas/tls
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 # The issuer stores private keys root-only. Grant pgproxyd its own two
 # client leaves and nothing else.
 - name: pgproxyd_service — let pgproxyd reach its client leaves
