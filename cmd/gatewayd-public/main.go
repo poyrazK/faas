@@ -347,13 +347,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	hstsFlag := runtimeconfig.NewBoolFlag(httpsec.HSTSEnabledFromEnv(hstsEnabledFromEnv))
 	s3Flag := runtimeconfig.NewBoolFlag(false)
 	tenantSurfacesFlag := runtimeconfig.NewBoolFlag(api.TenantSurfacesEnabled())
+	productMCPFlag := runtimeconfig.NewBoolFlag(false)
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// gatewayd-public owns the outer response headers, so it must consume the
 	// same durable HSTS flag as apid and gatewayd-internal. This keeps a hot
 	// operator change from producing different security headers at the edge.
 	runtimeCtx, runtimeCancel := context.WithCancel(ctx)
 	defer runtimeCancel()
-	watcher := runtimeconfig.New(pgStore, pool, []string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3, runtimeconfig.KeyTenantSurfaces},
+	watcher := runtimeconfig.New(pgStore, pool, []string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3, runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyProductControlCustomerMCP},
 		func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
 			enabled, err := runtimeconfig.Bool(value)
 			if err != nil {
@@ -368,6 +369,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			if key == runtimeconfig.KeyTenantSurfaces {
 				tenantSurfacesFlag.Store(enabled)
+			}
+			if key == runtimeconfig.KeyProductControlCustomerMCP {
+				productMCPFlag.Store(enabled)
 			}
 			return nil
 		}, log)
@@ -652,6 +656,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("gatewayd-public: control-plane API proxy: %w", err)
 	}
+	if cp, ok := controlPlaneHandler.(*controlPlaneProxy); ok {
+		// ADR-20261223083954: a product app's domains serve its customer
+		// MCP server at the path its catalog names.
+		if cp.productMCP = newProductMCPRoutes(pgStore, log); cp.productMCP != nil {
+			cp.productMCP.enabled = productMCPFlag.Load
+		}
+	}
 	// ADR-1343 §2: a compute edge sends requests that need control-plane
 	// credentials or sockets to the control plane's edge.
 	var edgeForward http.Handler
@@ -662,6 +673,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		// ADR-20261103163954 §4: bounded however many clients send them.
 		edgeForward = edgeLimits.forwards(edgeForward, trustedIngressCIDRs)
+		if cp, ok := controlPlaneHandler.(*controlPlaneProxy); ok {
+			cp.productMCPForward = edgeForward
+		}
 	}
 	traceMux := http.NewServeMux()
 	var tenantRoot http.Handler

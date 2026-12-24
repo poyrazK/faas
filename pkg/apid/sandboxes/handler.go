@@ -69,6 +69,9 @@ type Handler struct {
 	JobSecrets        *SandboxJobSecretService
 	// JobTemplates is enabled after agentd and schedd honor pinned builds.
 	JobTemplates bool
+	// JobPullRequests admits triggers that run saved jobs on pull requests
+	// (ADR-20261223224611).
+	JobPullRequests bool
 	// JobSteps gates admission until all apid workers understand step progress.
 	JobSteps          bool
 	JobQueue          bool
@@ -94,10 +97,13 @@ type Handler struct {
 	// installation into the account's workspace using its sandbox token.
 	OpenCheckout     func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (CheckoutArchive, *api.Problem)
 	CheckJobCheckout func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem)
-	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
-	Store            Store
-	Tokens           *sandboxtoken.Issuer
-	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
+	// TriggerRepository resolves a repository the account can read to GitHub's
+	// spelling, its installation and GitHub's repository ID.
+	TriggerRepository func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, int64, *api.Problem)
+	PublishCheckout   func(context.Context, string, string, string, io.Reader) error
+	Store             Store
+	Tokens            *sandboxtoken.Issuer
+	Audit             func(ctx context.Context, action, accountID string, fields map[string]any)
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
