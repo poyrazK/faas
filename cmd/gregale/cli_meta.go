@@ -6212,6 +6212,8 @@ var cliCommands = []cliCommand{
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
+				{Name: "static-egress", Short: "leave from a published IPv4 address you can allowlist (see sandbox egress address list); uses web unless --network says registries", Value: "KIND",
+					ClosedSet: []string{api.SandboxStaticEgressSharedMode}},
 				{Name: "browser", Short: "boot the sandbox browser in the session", Bool: true},
 				{Name: "record", Short: "record the browser session", Bool: true},
 				{Name: "max-actions", Short: "the most browser actions the session runs (default: the plan's)", Value: "N"},
@@ -6254,6 +6256,7 @@ var cliCommands = []cliCommand{
 				"gregale sandbox session create --network web --browser --device iphone-15",
 				"gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile",
 				"gregale sandbox session create --network web --egress-proxy office",
+				"gregale sandbox session create --network web --static-egress shared",
 				"gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m"}},
 			{Name: "open", Short: "Start a web-enabled sandbox and launch Claude Code in this terminal",
 				Flags: []cliFlag{
@@ -6787,6 +6790,17 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "only the npm or the python files", Value: "npm|python"},
 			}, Notes: []string{"No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command."},
 				Examples: []string{"gregale sandbox sdk download --kind npm --dir ./vendor", "gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl"}},
+		},
+	},
+	{
+		// ADR-20261220090000 §2.
+		Name:    "sandbox-egress-addresses",
+		DocSlug: "sandbox-egress-addresses",
+		Short:   "List the fixed addresses static egress sandbox sessions leave from",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the addresses to put in an allowlist",
+				Notes:    []string{"A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them. The list covers IPv4 only: a session may reach a host that has an IPv6 address over IPv6, so connect to it over IPv4. Other customers' sandboxes leave from them too: keep your own authentication in place."},
+				Examples: []string{"gregale sandbox egress address list", "gregale sandbox egress address list --json"}},
 		},
 	},
 	{
