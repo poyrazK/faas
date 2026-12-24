@@ -9,8 +9,10 @@ import { existsSync, promises as fsp, readFileSync, statSync, writeFileSync } fr
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { Sandbox, SyncConflictError } from '../src/index.js';
+import { Sandbox, SyncConflictError, keptSyncs, undoSync } from '../src/index.js';
 import { CHUNK_MAX, CHUNK_THRESHOLD, chunkFile } from '../src/chunks.js';
+import { Bases, HashFile } from '../src/synckeep.js';
+import { mergeText } from '../src/textmerge.js';
 import * as w from '../src/wsync.js';
 
 const FIXTURES = path.join(process.cwd(), 'test', 'fixtures');
@@ -180,6 +182,12 @@ function fakeSandbox(workspace: string) {
   /** The chunk store guest-init keeps, and what it has been sent. */
   const store = new Map<string, Buffer>();
   const sent = { chunks: 0, bytes: 0 };
+  /** The session's state, and its open files:watch streams. */
+  const session = { state: 'ready' };
+  const watches = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const emit = (event: string, data: unknown) => {
+    for (const c of watches) c.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  };
   const index = async (file: string) => {
     if (!existsSync(file) || !statSync(file).isFile()) return;
     const data = readFileSync(file);
@@ -195,12 +203,25 @@ function fakeSandbox(workspace: string) {
     const p = url.pathname;
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     if (method === 'GET' && p === `/v1/sandboxes/${ID}`) {
-      return json(200, { id: ID, state: 'ready', kind: 'ephemeral', token: 'tok', token_expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+      return json(200, { id: ID, state: session.state, kind: 'ephemeral', token: 'tok', token_expires_at: new Date(Date.now() + 3_600_000).toISOString() });
     }
     if (p === `/v1/sandboxes/${ID}/ports`) return json(200, { items: [] });
     const sub = p.slice(`/v1/sandboxes/${ID}`.length);
     calls.push(`${method} ${sub}`);
     const body = init.body as Uint8Array | string | undefined;
+    if (sub === '/files:watch') {
+      calls.push(url.search);
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          watches.add(c);
+          init.signal?.addEventListener('abort', () => {
+            if (watches.delete(c)) c.error(new Error('aborted'));
+          });
+          c.enqueue(new TextEncoder().encode('event: ready\ndata: {}\n\n'));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    }
     if (sub === '/files:manifest') {
       const req = JSON.parse(String(body));
       const m = new w.Matcher(req.ignore);
@@ -259,7 +280,7 @@ function fakeSandbox(workspace: string) {
     }
     return json(404, { code: 'not_found' });
   };
-  return { calls, store, sent, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
+  return { calls, store, sent, session, watches, emit, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
 }
 
 async function put(root: string, rel: string, content: string) {
@@ -334,7 +355,7 @@ test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it'
     assert.equal((await sb.sync(local, { stateDir: state })).planned.length, 0);
 
     // The base file is the CLI's: same place, same shape.
-    const files = await fsp.readdir(state);
+    const files = (await fsp.readdir(state)).filter((f) => f.endsWith('.json'));
     assert.equal(files.length, 1);
     const saved = JSON.parse(await fsp.readFile(path.join(state, files[0]!), 'utf8'));
     assert.equal(saved.version, 1);
@@ -502,7 +523,7 @@ test('Sandbox.sync reports a conflict the sandbox found while applying', async (
     assert.equal(r.applied, false);
     assert.equal(r.conflicts[0]?.path, 'a.txt');
     assert.equal(await read(remote, 'a.txt'), 'racing');
-    assert.deepEqual(await fsp.readdir(state), [], 'no base is saved after a conflict');
+    assert.deepEqual((await fsp.readdir(state)).filter((f) => f.endsWith('.json')), [], 'no base is saved after a conflict');
   } finally {
     for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
   }
@@ -677,4 +698,206 @@ test('a nested ignore file in a directory named with glob characters applies to 
     const m = new w.Matcher(w.parseIgnoreFile(dir, data));
     assert.equal(m.ignored(p, isDir), want, `${dir} ${p}`);
   }
+});
+
+test('texts merge the way pkg/textmerge merges them', () => {
+  for (const v of V.merges as { base: string; local: string; remote: string; ok: boolean; merged?: string }[]) {
+    assert.equal(mergeText(v.base, v.local, v.remote), v.ok ? (v.merged ?? '') : undefined, JSON.stringify(v));
+  }
+});
+
+/** A synced pair of directories, removed when fn ends. */
+async function pair(files: Record<string, string>, fn: (e: { local: string; remote: string; state: string; sb: Sandbox; f: ReturnType<typeof fakeSandbox> }) => Promise<void>) {
+  const [local, remote, state] = [await tmpdir(), await tmpdir(), await tmpdir()];
+  try {
+    for (const [p, c] of Object.entries(files)) await put(local, p, c);
+    const f = fakeSandbox(remote);
+    const sb = await Sandbox.connect(ID, f.opts);
+    assert.equal((await sb.sync(local, { stateDir: state })).applied, true);
+    await fn({ local, remote, state, sb, f });
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+}
+
+test('Sandbox.sync merges edits on different lines and undo brings the local version back', async () => {
+  await pair({ 'a.txt': 'a\nb\nc\nd\n', 'x.txt': 'x' }, async ({ local, remote, state, sb }) => {
+    await put(local, 'a.txt', 'LOCAL\nb\nc\nd\n');
+    await put(remote, 'a.txt', 'a\nb\nc\nREMOTE\n');
+    assert.deepEqual((await sb.sync(local, { stateDir: state, merge: false })).conflicts.map((c) => c.path), ['a.txt']);
+    const plan = await sb.sync(local, { stateDir: state, dryRun: true });
+    assert.deepEqual([plan.merged, plan.conflicts], [['a.txt'], []]);
+    assert.equal(await read(local, 'a.txt'), 'LOCAL\nb\nc\nd\n');
+
+    const r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.merged, r.conflicts], [true, ['a.txt'], []]);
+    for (const side of [local, remote]) assert.equal(await read(side, 'a.txt'), 'LOCAL\nb\nc\nREMOTE\n');
+    assert.equal((await sb.sync(local, { stateDir: state })).planned.length, 0);
+
+    assert.deepEqual((await keptSyncs(local, { stateDir: state })).map((k) => [k.id, k.sandboxId, k.replaced, k.deleted, k.paths]), [[r.keptAs, ID, 1, 0, ['a.txt']]]);
+    const u = await undoSync(local, { stateDir: state, from: r.keptAs });
+    assert.deepEqual([u.applied, u.restored, u.from], [true, 1, r.keptAs]);
+    assert.equal(await read(local, 'a.txt'), 'LOCAL\nb\nc\nd\n');
+    // An undo can itself be undone.
+    await undoSync(local, { stateDir: state, from: u.keptAs });
+    assert.equal(await read(local, 'a.txt'), 'LOCAL\nb\nc\nREMOTE\n');
+  });
+});
+
+test('Sandbox.sync leaves edits of one line a conflict, and a JSON file a merge would break', async () => {
+  const base = '{\n"a": 1,\n"b": 2\n}\n';
+  await pair({ 'a.txt': 'a\nb\n', 'p.json': base }, async ({ local, remote, state, sb }) => {
+    await put(local, 'a.txt', 'L\nb\n');
+    await put(remote, 'a.txt', 'R\nb\n');
+    // One side drops the last member's line, the other the first's: joined, a comma is left over.
+    await put(local, 'p.json', '{\n"b": 2\n}\n');
+    await put(remote, 'p.json', '{\n"a": 1,\n"b": 2,\n"c": 3\n}\n');
+    const r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, false);
+    assert.ok(r.conflicts.some((c) => c.path === 'a.txt'));
+    assert.equal(await read(local, 'a.txt'), 'L\nb\n');
+    assert.equal(r.keptAs, undefined);
+  });
+});
+
+test('undo restores deleted files with their mode, and refuses files edited since', async () => {
+  await pair({ 'keep.txt': 'k', 'dir/a.txt': 'one', 'dir/b.txt': 'two' }, async ({ local, remote, state, sb }) => {
+    await fsp.chmod(path.join(local, 'dir/a.txt'), 0o600);
+    await fsp.rm(path.join(remote, 'dir/a.txt'));
+    await put(remote, 'dir/b.txt', 'new two');
+    const r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.equal(existsSync(path.join(local, 'dir/a.txt')), false);
+
+    await put(local, 'dir/b.txt', 'edited since');
+    let u = await undoSync(local, { stateDir: state });
+    assert.deepEqual([u.applied, u.restored, u.conflicts.map((c) => c.path)], [false, 0, ['dir/b.txt']]);
+    assert.equal(existsSync(path.join(local, 'dir/a.txt')), false);
+
+    u = await undoSync(local, { stateDir: state, path: 'dir/a.txt' });
+    assert.deepEqual([u.applied, u.restored], [true, 1]);
+    assert.equal(statSync(path.join(local, 'dir/a.txt')).mode & 0o777, 0o600);
+    assert.equal(await read(local, 'dir/b.txt'), 'edited since');
+
+    u = await undoSync(local, { stateDir: state, from: r.keptAs, force: true });
+    assert.equal(await read(local, 'dir/b.txt'), 'two');
+    await assert.rejects(undoSync(local, { stateDir: state, from: 'nope' }), /no sync/);
+    await assert.rejects(undoSync(local, { stateDir: state, from: r.keptAs, path: 'other' }), /kept nothing/);
+  });
+});
+
+test('a scan reads again only the files that changed', async () => {
+  await pair({ 'a.txt': 'a', 'b.txt': 'b' }, async ({ local, state }) => {
+    const old = new Date(Date.now() - 60_000);
+    let hashed: string[] = [];
+    const run = async () => {
+      hashed = [];
+      const file = await HashFile.open(state, local);
+      const { entries } = await w.scan(local, new w.Matcher(), {
+        cache: { get: (p, st) => file.get(p, st), put: (p, st, h) => (hashed.push(p), file.put(p, st, h)) },
+      });
+      await file.save();
+      return entries;
+    };
+    // Files changed just now are not saved: a slow clock could hide a write.
+    await run();
+    await run();
+    assert.deepEqual(hashed.sort(), ['a.txt', 'b.txt']);
+    await new Promise((r) => setTimeout(r, 2100));
+    await run();
+    const first = await run();
+    assert.deepEqual(hashed, []);
+    // Same size and mtime, but the inode's change time tells.
+    await put(local, 'a.txt', 'A');
+    await fsp.utimes(path.join(local, 'a.txt'), old, old);
+    const second = await run();
+    assert.deepEqual(hashed, ['a.txt']);
+    assert.notEqual(first[0]!.hash, second[0]!.hash);
+  });
+});
+
+test('many files are kept for merging in one pack, replaced once mostly out of date', async () => {
+  await pair(Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`f${i}`, `${i}\n`])), async ({ local, state, sb }) => {
+    const file = w.basePath(state, ID, local, '.');
+    const names = async () => (await fsp.readdir(file.replace('.json', '.bases'))).map((n) => path.extname(n)).sort();
+    const holds = (texts: string[]) => {
+      const store = new Bases(file);
+      return Promise.all(texts.map(async (t) => (await store.get(sha(t)))?.toString()));
+    };
+    assert.deepEqual(await names(), ['.index', '.pack']);
+    for (const i of [3, 4]) await put(local, `f${i}`, `edit ${i}\n`);
+    await sb.sync(local, { stateDir: state });
+    assert.deepEqual(await names(), ['', '', '.index', '.pack']);
+    assert.deepEqual(await holds(['edit 3\n', '50\n']), ['edit 3\n', '50\n']);
+    for (let i = 0; i < 80; i++) await put(local, `f${i}`, `again ${i}\n`);
+    await sb.sync(local, { stateDir: state });
+    assert.deepEqual(await names(), ['.index', '.pack']);
+    assert.deepEqual(await holds(['again 3\n', '90\n', '50\n']), ['again 3\n', '90\n', undefined]);
+  });
+});
+
+/** Waits up to 10 s for cond. */
+async function until(what: string, cond: () => boolean | Promise<boolean>): Promise<void> {
+  for (const end = Date.now() + 10_000; Date.now() < end; ) {
+    if (await cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+const holds = (root: string, rel: string, want: string) => async () => existsSync(path.join(root, rel)) && (await read(root, rel)) === want;
+
+test('Sandbox.syncWatch follows changes on both sides until stopped', async () => {
+  await pair({ 'a.txt': 'a1', '.gitignore': 'out/\n' }, async ({ local, remote, state, sb, f }) => {
+    await put(local, 'a.txt', 'a2');
+    const seen: string[][] = [];
+    const watch = await sb.syncWatch(local, { stateDir: state, pollMs: 20, onSync: (r) => void seen.push(r.planned.map((p) => `${p.side} ${p.op} ${p.path}`)) });
+    assert.equal(watch.first.pushed.written, 1);
+    await until('the sandbox watch', () => f.watches.size === 1);
+    assert.ok(f.calls.includes('?path=.&recursive=true&passive=true&timeout_ms=0'), f.calls.join(' '));
+
+    await put(local, 'src/b.txt', 'b');
+    await until('a local file there', holds(remote, 'src/b.txt', 'b'));
+    await put(remote, 'c.txt', 'c');
+    f.emit('change', { name: 'c.txt', type: 'create' });
+    await until("the sandbox's file here", holds(local, 'c.txt', 'c'));
+    await fsp.rm(path.join(local, 'a.txt'));
+    await until('a delete there', () => !existsSync(path.join(remote, 'a.txt')));
+
+    // Its own writes, and changes the sync ignores, start no sync.
+    await until('the last sync', () => seen.length === 4);
+    f.calls.length = 0;
+    f.emit('change', { name: 'out/x', type: 'write' });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(seen, [['push put a.txt'], ['push put src/b.txt'], ['pull put c.txt'], ['push delete a.txt']]);
+
+    await watch.stop();
+    await watch.done;
+    assert.equal(f.watches.size, 0);
+  });
+});
+
+test('Sandbox.syncWatch reports a conflict, goes on, and ends with the session', async () => {
+  await pair({ 'a.txt': 'a' }, async ({ local, remote, state, sb, f }) => {
+    const conflicts: string[][] = [];
+    const errors: unknown[] = [];
+    const watch = await sb.syncWatch(local, { stateDir: state, pollMs: 20, merge: false, onSync: (r) => void conflicts.push(r.conflicts.map((c) => c.path)), onError: (e) => void errors.push(e) });
+    await until('the sandbox watch', () => f.watches.size === 1);
+    await put(remote, 'a.txt', 'theirs');
+    await put(local, 'a.txt', 'ours');
+    await until('the conflict', () => conflicts.length > 0);
+    assert.deepEqual(conflicts[0], ['a.txt']);
+    await put(local, 'a.txt', 'theirs');
+    await put(local, 'b.txt', 'b');
+    await until('the next change', holds(remote, 'b.txt', 'b'));
+
+    f.session.state = 'closed';
+    await fsp.rm(remote, { recursive: true });
+    await put(local, 'c.txt', 'c');
+    await assert.rejects(watch.done);
+    assert.equal(errors.length, 1);
+    await watch.stop();
+    await fsp.mkdir(remote);
+  });
 });
