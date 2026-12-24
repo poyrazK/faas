@@ -74,6 +74,10 @@ type Config struct {
 	// wait (ADR-20261027090016 amendment 3). It stays off until every node
 	// runs a guest that accepts the higher timeout ceiling.
 	ApprovalDeadlineCredit bool
+	// PartialOutputs keeps what a run that did not succeed left in output/
+	// (ADR-20261027090010 amendment 2). It stays off until every node's
+	// schedd, vmmd and guest know the request field.
+	PartialOutputs bool
 	// CreditPoll is how often a credited run's approval waits are read;
 	// zero: AgentRunApprovalCreditPollSec.
 	CreditPoll time.Duration
@@ -119,15 +123,17 @@ const recvMaxBytes = (api.AgentRunOutputFilesMaxBytes+agentrunproto.MaxResultByt
 
 // Agentd is one replica.
 type Agentd struct {
-	store      Store
-	schedd     Schedd
-	cfg        Config
-	log        *slog.Logger
-	checkouts  *Checkouts
-	contexts   RunContextStore
-	deliverer  *Deliverer
-	outputs    *OutputFiles
-	workspaces *Workspaces
+	store     Store
+	schedd    Schedd
+	cfg       Config
+	log       *slog.Logger
+	checkouts *Checkouts
+	// pullRequests is nil on a replica without githubd.
+	pullRequests PullRequests
+	contexts     RunContextStore
+	deliverer    *Deliverer
+	outputs      *OutputFiles
+	workspaces   *Workspaces
 	// workspaceCleanup deletes expired workspaces.
 	workspaceCleanup *workspaceCleanup
 	metrics          *Metrics
@@ -402,6 +408,16 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			OutcomeMessage: "the agent's image is not stored any more; deploy the app again to build it"})
 		return
 	}
+	req.PartialOutputs = a.cfg.PartialOutputs
+	if claim.GitHub != nil && a.pullRequests != nil {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			a.addPullRequest(ctx, claim, &req)
+			return nil
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	inputKey, err := a.wireWorkspace(claim, &req)
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeWorkspaceUnavailable, OutcomeMessage: err.Error()})
@@ -497,16 +513,28 @@ func (a *Agentd) prepareCheckout(ctx context.Context, claim agentstore.Claim) (s
 	if a.checkouts == nil {
 		return "", agentrunproto.Checkout{}, &CheckoutError{Code: outcomeCheckoutFailed, Err: errors.New("this agentd has no checkout source")}
 	}
-	prepCtx, stop := context.WithCancel(ctx)
+	var key string
+	var checkout agentrunproto.Checkout
+	err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
+		key, checkout, err = a.checkouts.Prepare(ctx, claim)
+		return err
+	})
+	return key, checkout, err
+}
+
+// whileLeased runs do while renewing the starting run's lease. A lost lease
+// or a requested cancel ends do's context and is the error returned.
+func (a *Agentd) whileLeased(ctx context.Context, claim agentstore.Claim, do func(context.Context) error) error {
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	held := make(chan error, 1)
-	go func() { held <- a.holdLease(prepCtx, claim, stop) }()
-	key, checkout, err := a.checkouts.Prepare(prepCtx, claim)
+	go func() { held <- a.holdLease(ctx, claim, stop) }()
+	err := do(ctx)
 	stop()
 	if leaseErr := <-held; leaseErr != nil {
-		return "", agentrunproto.Checkout{}, leaseErr
+		return leaseErr
 	}
-	return key, checkout, err
+	return err
 }
 
 // holdLease renews a starting run's lease until ctx ends. It stops the
@@ -697,6 +725,12 @@ func (r *run) result(ctx context.Context, body []byte) {
 	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
+		if err != nil && result.Status != agentrunproto.StatusSucceeded {
+			// The run's own end matters more than what it left behind.
+			r.a.log.Warn("agentd: keep partial outputs", "run_id", r.claim.RunID, "err", err)
+			r.finish(ctx, f)
+			return
+		}
 		if err != nil {
 			r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeOutputsUnavailable,
 				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated,

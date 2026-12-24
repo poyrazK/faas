@@ -197,6 +197,14 @@ it again.
 A run that ends by itself, times out or runs out of memory is not started again.
 To pick it up from its files, continue it.
 
+## Results of a run that did not succeed
+
+When partial results are available, a run that failed, timed out or was cancelled
+still returns what it had written to `output/`.
+`GET /v1/agent-runs/{id}/outputs` then has `"partial": true`: the result and files
+may be incomplete. A `result.json` that is not valid JSON and files over the limits
+are left out. Partial results are never delivered or passed to a workflow step.
+
 ## Continue a run
 
 A run starts from nothing and its machine is destroyed when it ends. Set

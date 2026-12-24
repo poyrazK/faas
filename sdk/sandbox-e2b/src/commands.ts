@@ -5,9 +5,10 @@
 // polled like any background command's, and its input, end of input and
 // resizes go to POST …/exec/{handle}/input.
 
-import { type RequestArgs } from './api.js';
+import { randomUUID } from 'node:crypto';
+import { ApiError, type RequestArgs } from './api.js';
 import { sleep, type Connection } from './connection.js';
-import { CommandExitError, NotFoundError, UnsupportedError, type CommandResult } from './errors.js';
+import { CommandExitError, NotFoundError, SandboxError, TimeoutError, UnsupportedError, type CommandResult } from './errors.js';
 
 /** User a command runs as: "root", or the session's unprivileged user. */
 export type Username = string;
@@ -37,7 +38,7 @@ export type ProcessInfo = { pid: number; tag?: string; cmd: string; args: string
 export type { CommandResult };
 
 type ExecResponse = { stdout: string; stderr: string; exit_code: number; timed_out?: boolean; killed?: boolean; output_truncated?: boolean; wall_time_s: number };
-type GuestCommand = { handle: string; argv: string[]; running: boolean; tty?: boolean; exit_code?: number; signal?: number };
+type GuestCommand = { handle: string; argv: string[]; running: boolean; tty?: boolean; exit_code?: number; signal?: number; timed_out?: boolean };
 
 /** A terminal's size. */
 export type PtySize = { cols: number; rows: number };
@@ -56,9 +57,22 @@ export type PtyCreateOpts = CommandRequestOpts &
 type InputBody = { data?: string; eof?: boolean; rows?: number; cols?: number };
 
 const base64 = (data: string | Uint8Array) => Buffer.from(data).toString('base64');
-type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number };
+type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number; skipped_output?: boolean };
 
 const POLL_MS = 200;
+// The waits between failed polls or starts in a row; after the last, a
+// command is given up on.
+const RETRY_MS = [1_000, 2_000, 4_000, 8_000, 8_000];
+
+/** Whether a poll that failed this way may work when asked again. */
+function transient(err: unknown): boolean {
+  if (!(err instanceof SandboxError)) return true; // the network, or an answer cut short
+  return err instanceof TimeoutError || (err.cause instanceof ApiError && err.cause.status >= 500);
+}
+
+// A poll can end in the middle of a character, so each stream keeps the cut
+// bytes for its next chunk.
+const utf8 = () => new TextDecoder('utf-8', { ignoreBOM: true });
 
 function runAs(user: Username | undefined): string | undefined {
   if (user === undefined || user === 'user' || user === 'app') return undefined;
@@ -71,6 +85,28 @@ function resultOf(res: ExecResponse): CommandResult {
   return { exitCode: res.exit_code, stdout: res.stdout, stderr: res.stderr, ...(error ? { error } : {}), ...(res.output_truncated ? { truncated: true } : {}) };
 }
 
+/** Asks until it is answered, refused or given up on. */
+async function askAgain<T>(ask: () => Promise<T>, stopped: () => boolean): Promise<T> {
+  for (let failures = 0; ; failures++) {
+    try {
+      return await ask();
+    } catch (err) {
+      if (failures >= RETRY_MS.length || stopped() || !transient(err)) throw err;
+      await sleep(RETRY_MS[failures]!);
+    }
+  }
+}
+
+/**
+ * Starts a background command and answers its handle. The key makes a start
+ * whose answer was lost find that command rather than start another.
+ */
+async function startCommand(conn: Connection, body: object, signal: AbortSignal | undefined): Promise<string> {
+  const json = { ...body, idempotency_key: randomUUID() };
+  const { handle } = await askAgain(() => conn.json<{ handle: string }>('POST', '/exec', { json, signal }), () => signal?.aborted ?? false);
+  return handle;
+}
+
 /** A background command, polled for its output. */
 export class CommandHandle {
   readonly pid: number;
@@ -81,9 +117,14 @@ export class CommandHandle {
   readonly #onData?: PtyCreateOpts['onData'];
   #stdout = '';
   #stderr = '';
+  readonly #stdoutText = utf8();
+  readonly #stderrText = utf8();
+  #truncated = false;
+  #stdoutTruncated = false;
   #stdoutOffset = 0;
   #stderrOffset = 0;
   #exitCode?: number;
+  #error?: string;
   #signal?: number;
   #disconnected = false;
   #wait?: Promise<CommandResult>;
@@ -121,13 +162,27 @@ export class CommandHandle {
     return this.#exitCode;
   }
 
+  /** Set when the command ended at its timeout. */
   get error(): string | undefined {
-    return undefined;
+    return this.#error;
   }
 
   /** Gregale only: the signal that ended the command, once it has ended by one. */
   get signal(): number | undefined {
     return this.#signal;
+  }
+
+  /**
+   * Gregale only: whether output was dropped because the command wrote more
+   * than the session keeps between two polls (the plan's output cap).
+   */
+  get truncated(): boolean {
+    return this.#truncated;
+  }
+
+  /** Gregale only: truncated, for stdout alone. */
+  get stdoutTruncated(): boolean {
+    return this.#stdoutTruncated;
   }
 
   /** Waits for the command to end. A non-zero exit throws CommandExitError. */
@@ -158,16 +213,25 @@ export class CommandHandle {
     await sendInput(this.#conn, this.#handle, { data: base64(data) }, opts);
   }
 
+  /** The output past the offsets. A dropped poll is asked again from the same place. */
+  #poll(): Promise<ExecOutput> {
+    const query = { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset };
+    return askAgain(() => this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, { query }), () => this.#disconnected);
+  }
+
   async #follow(): Promise<CommandResult> {
     for (;;) {
-      const out = await this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, {
-        query: { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset },
-      });
+      const out = await this.#poll();
       const raw = out.stdout ? Buffer.from(out.stdout, 'base64') : undefined;
+      if (out.skipped_output) this.#truncated = true;
+      // Offsets count every byte written, so a jump past the bytes that came
+      // with it is output the session no longer had.
+      if (out.stdout_offset - this.#stdoutOffset > (raw?.length ?? 0)) this.#stdoutTruncated = true;
       if (raw && this.#onData) await this.#onData(new Uint8Array(raw));
-      const stdout = raw ? raw.toString('utf8') : '';
-      const stderr = out.stderr ? Buffer.from(out.stderr, 'base64').toString('utf8') : '';
       const progressed = out.stdout_offset !== this.#stdoutOffset || out.stderr_offset !== this.#stderrOffset;
+      const ended = !out.running && !progressed;
+      const stdout = this.#stdoutText.decode(raw, { stream: !ended });
+      const stderr = this.#stderrText.decode(out.stderr ? Buffer.from(out.stderr, 'base64') : undefined, { stream: !ended });
       this.#stdoutOffset = out.stdout_offset;
       this.#stderrOffset = out.stderr_offset;
       if (stdout) {
@@ -178,12 +242,13 @@ export class CommandHandle {
         this.#stderr += stderr;
         await this.#onStderr?.(stderr);
       }
-      if (!out.running && !progressed) {
+      if (ended) {
         if (out.signal) this.#signal = out.signal;
         // A finished command always carries exit_code; without one, report
         // the signal's code rather than a success.
+        if (out.timed_out) this.#error = 'the command timed out';
         this.#exitCode = out.exit_code ?? (out.signal ? 128 + out.signal : -1);
-        return { exitCode: this.#exitCode, stdout: this.#stdout, stderr: this.#stderr };
+        return { exitCode: this.#exitCode, stdout: this.#stdout, stderr: this.#stderr, ...(this.#error ? { error: this.#error } : {}), ...(this.#truncated ? { truncated: true } : {}) };
       }
       if (this.#disconnected) return { exitCode: -1, stdout: this.#stdout, stderr: this.#stderr, error: 'disconnected' };
       if (out.running) await sleep(POLL_MS);
@@ -224,12 +289,13 @@ export class Commands {
   /**
    * Runs a shell command. In the foreground it answers the result, and a
    * non-zero exit throws CommandExitError; with `background: true` it
-   * answers a handle at once.
+   * answers a handle at once. An argument list (Gregale only) runs as it is,
+   * without the login shell, whose profile can reset an image's PATH.
    */
-  run(cmd: string, opts: CommandStartOpts & { background: true }): Promise<CommandHandle>;
-  run(cmd: string, opts?: CommandStartOpts & { background?: false }): Promise<CommandResult>;
-  run(cmd: string, opts?: CommandStartOpts): Promise<CommandHandle | CommandResult>;
-  async run(cmd: string, opts: CommandStartOpts = {}): Promise<CommandHandle | CommandResult> {
+  run(cmd: string | string[], opts: CommandStartOpts & { background: true }): Promise<CommandHandle>;
+  run(cmd: string | string[], opts?: CommandStartOpts & { background?: false }): Promise<CommandResult>;
+  run(cmd: string | string[], opts?: CommandStartOpts): Promise<CommandHandle | CommandResult>;
+  async run(cmd: string | string[], opts: CommandStartOpts = {}): Promise<CommandHandle | CommandResult> {
     if (opts.stdin && !opts.background) {
       throw new UnsupportedError('commands.run({ stdin: true })', 'only background commands take input; run it with background: true and use sendStdin');
     }
@@ -238,7 +304,7 @@ export class Commands {
     }
     const envs = { ...this.#conn.envs, ...opts.envs };
     const body = {
-      cmd: ['/bin/bash', '-l', '-c', cmd],
+      cmd: typeof cmd === 'string' ? ['/bin/bash', '-l', '-c', cmd] : cmd,
       workdir: opts.cwd,
       env: Object.keys(envs).length > 0 ? envs : undefined,
       run_as: runAs(opts.user),
@@ -248,7 +314,7 @@ export class Commands {
     };
     const req: RequestArgs = { json: body, signal: opts.signal };
     if (opts.background) {
-      const { handle } = await this.#conn.json<{ handle: string }>('POST', '/exec', req);
+      const handle = await startCommand(this.#conn, body, opts.signal);
       return new CommandHandle({ pid: this.#pid(handle), conn: this.#conn, handle, onStdout: opts.onStdout, onStderr: opts.onStderr });
     }
     const result =
@@ -339,7 +405,7 @@ export class Commands {
       rows: opts.rows,
       cols: opts.cols,
     };
-    const { handle } = await this.#conn.json<{ handle: string }>('POST', '/exec', { json: body, signal: opts.signal });
+    const handle = await startCommand(this.#conn, body, opts.signal);
     return new CommandHandle({ pid: this.#pid(handle), conn: this.#conn, handle, onData: opts.onData });
   }
 

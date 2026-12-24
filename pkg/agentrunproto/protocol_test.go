@@ -121,6 +121,21 @@ func TestGuestRefusesBadResults(t *testing.T) {
 	}
 }
 
+// adr: 20261027090010 amendment 2
+func TestPartialOutputs(t *testing.T) {
+	req := request()
+	req.PartialOutputs = true
+	want := agentrunproto.Result{Status: agentrunproto.StatusTimedOut, ExitCode: 143, Result: json.RawMessage(`{"a":1}`),
+		Files: []agentrunproto.OutputFile{agentrunproto.NewOutputFile("a.txt", []byte("a"))}}
+	if err := want.Validate(req); err != nil {
+		t.Fatal(err)
+	}
+	want.Files[0].SHA256 = "sha256:" + strings.Repeat("0", 64)
+	if err := want.Validate(req); err == nil {
+		t.Fatal("a partial output's digest is not checked")
+	}
+}
+
 func TestRequestValidation(t *testing.T) {
 	for name, mutate := range map[string]func(*agentrunproto.Request){
 		"version":    func(r *agentrunproto.Request) { r.Version = 9 },

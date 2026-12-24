@@ -41,8 +41,8 @@ SDK = ROOT / "sdk"
 VERSION_FILE = SDK / "SANDBOX_SDK_VERSION"
 
 # The E2B clients first: the adapters build and install on top of them.
-NPM = ["sandbox-e2b", "agents-sandbox", "deepagents-sandbox", "mastra-sandbox"]
-PYTHON = ["sandbox-e2b-python", "openai-agents-gregale", "langchain-gregale"]
+NPM = ["sandbox-e2b", "agents-sandbox", "deepagents-sandbox", "mastra-sandbox", "acp-sandbox"]
+PYTHON = ["sandbox-e2b-python", "openai-agents-gregale", "langchain-gregale", "acp-gregale", "harbor-gregale"]
 NPM_SHIM, PY_SHIM = "@gregale/sandbox-e2b", "gregale-sandbox-e2b"
 SHIM_LINK = "file:../sandbox-e2b"
 # Directories never packed.
@@ -148,16 +148,16 @@ def verify(out: Path, live: bool) -> None:
         run([sys.executable, "-m", "venv", str(venv)], Path(tmp))
         py = str(venv / "bin" / "python")
         run([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", *whl], Path(tmp))
-        run([py, "-I", "-c", "import gregale_sandbox_e2b, gregale_sandbox_e2b.aio, openai_agents_gregale, langchain_gregale; print('wheels import')"], Path(tmp))
+        run([py, "-I", "-c", "import gregale_sandbox_e2b, gregale_sandbox_e2b.aio, openai_agents_gregale, langchain_gregale, gregale_acp, harbor_gregale; print('wheels import')"], Path(tmp))
 
         if live:
             # -I: the smoke imports the installed wheels, never the repo's src.
-            for name in ("openai-agents-gregale", "langchain-gregale"):
+            for name in ("openai-agents-gregale", "langchain-gregale", "acp-gregale", "harbor-gregale"):
                 run([py, "-I", str(SDK / name / "smoke" / "live.py")], Path(tmp))
             # The smokes compile in the repo, against the repo's E2B client.
             run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], SDK / "sandbox-e2b")
             run(["npm", "run", "build"], SDK / "sandbox-e2b")
-            for name in ("deepagents-sandbox", "mastra-sandbox"):
+            for name in ("deepagents-sandbox", "mastra-sandbox", "acp-sandbox"):
                 live_smoke(SDK / name, node, json.loads((SDK / name / "package.json").read_text())["name"])
 
 
