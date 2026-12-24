@@ -57,3 +57,15 @@
   - `deploy_preflight.py`'s `main` check and `unit_watch.py` read push runs of ci-light. They find none and treat that as "has not failed", so the watch no longer rolls back on a red `main`. The code stays, so restoring the push trigger restores the signal.
   - The function source-artifact smoke no longer runs for a change to a package outside its pull request filter; the nightly suite runs those packages' tests.
 - **Rejected:** a cron for the cache run. This repository's scheduled runs started five to eight hours late every day from 2026-12-17 to 2026-12-22.
+
+## Amendment 3 (2026-12-24): more suites leave pull requests, and the cache fits its budget
+
+- **Decision:**
+  - `ci-light.yml` loses `workflow_dispatch`, so CI runs on pull requests only, as the owner decided in amendment 2. `main-caches.yml` calls it on `main` to save the caches; `warm_main_caches.py` dispatches that file. A guard inside `ci-light.yml` would not do: a skipped job reports success under the required check's name.
+  - `mcp-contract.yml` runs only its task-binding checks on pull requests. The management client and starter jobs join the race suites: nightly, by dispatch, or with the label `run-mcp-contract`. `starter` no longer waits for `starter-contracts`, whose timeout skipped it in the 2026-12-23 nightly run.
+  - `edge-store.yml` and `ai-sdk-compat.yml` leave pull requests. Both run nightly.
+  - The durable entity Go suites move to `durable-entity-go.yml`, which matches their own packages, not `sdk/node/**`. The generated-client drift check stays on `sdk/node/**`. ci-light shard 1 now checks the generated CLI reference whenever `cmd/gregale` changes; the Go suite was the only pull request check for it.
+  - The first-preview FastAPI acceptance moves to shard 3 and uses that shard's cache, which holds the package it tests. It no longer runs for `cmd/gregale` changes: its tests are in `pkg/apid/apidserver`, which does not import that command.
+  - Only ci-light saves Go caches among the suites that run on hosted runners nightly or per pull request. The others restore shard 1's read-only. ci-light deletes the entries a run did not use before saving (`scripts/ci/trim_go_cache.sh`).
+- **Why:** measured from 2026-12-23 12:00 UTC for a day, CI used about 390 runner-hours (estimated from half the runs). Dispatched ci-light runs took 15%; 40 of 44 were on feature branches without a pull request. `mcp-contract.yml` took 10%, `durable-entity-developer-workflow.yml` 3.5%, `edge-store.yml` 2%. In the eight days to 2026-12-24 the MCP jobs moved here failed 14 pull request runs and `edge-store.yml` 3 of 1,494. The caches held 11.4 GB against a 10 GB budget, so GitHub evicted `go-lint` and lint ran cold.
+- **Consequences:** a break that only a moved suite catches shows up the next night, and nothing notifies anyone when a nightly run fails. Label a pull request that changes the MCP client contract or the starters. `ci.yml` can still be dispatched on a branch.
