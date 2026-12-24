@@ -215,7 +215,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261224185300: filesystem pauses.
-		"20261224185345940_sandbox_filesystem_pause.sql", "20261224185750890_sandbox_filesystem_pause_validate.sql",
+		"20261224215924100_sandbox_filesystem_pause.sql", "20261224215924200_sandbox_filesystem_pause_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

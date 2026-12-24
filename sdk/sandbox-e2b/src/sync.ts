@@ -12,12 +12,14 @@ import { type ChunkCounts, pullChunks, pushChunks } from './chunks.js';
 import { type Connection } from './connection.js';
 import { Bases, HashFile, Keeper, MERGE_MAX_BYTES, defaultStateDir, isText, mergeable, readEntry, sha256, sortedEntries } from './synckeep.js';
 import { mergeText } from './textmerge.js';
-import { NotFoundError, SyncConflictError } from './errors.js';
+import { InvalidArgumentError, NotFoundError, SyncConflictError } from './errors.js';
+import { type DirPlan, applyDirs, dirOps, filesAfter, planDirs, syncableRemoteDir, treeOf } from './syncdirs.js';
 import {
   type BulkDelete,
   type Conflict,
   type ConflictPolicy,
   type Direction,
+  type Dirs,
   type Entry,
   type Index,
   type Op,
@@ -78,7 +80,8 @@ export type SyncOpts = {
 
 /** chunks counts the large files' pieces, and how many the other side already had. */
 export type SyncSide = { written: number; deleted: number; bytes: number; chunks?: ChunkCounts };
-export type SyncPlannedOp = { side: 'push' | 'pull'; op: 'put' | 'delete' | 'merge'; path: string };
+/** mkdir and rmdir are for empty directories. */
+export type SyncPlannedOp = { side: 'push' | 'pull'; op: 'put' | 'delete' | 'merge' | 'mkdir' | 'rmdir'; path: string };
 
 export type SyncResult = {
   sandboxId: string;
@@ -108,31 +111,53 @@ export type SyncResult = {
   heldDeletes: BulkDelete[];
 };
 
-type ManifestLine = Partial<Entry> & { end?: { entries: number; bytes: number } };
+type ManifestLine = Partial<Omit<Entry, 'type'>> & { type?: Entry['type'] | 'dir'; end?: { entries: number; bytes: number; dirs?: boolean } };
+/** dirs is unset when the session cannot sync empty directories. */
+type RemoteTree = { entries: Entry[]; dirs?: Dirs };
 
-async function remoteManifest(conn: Connection, rel: string, matcher: Matcher, signal?: AbortSignal): Promise<Entry[]> {
-  let text: string;
+/**
+ * The sandbox directory's manifest; one that does not exist yet is empty,
+ * and whether its session syncs empty directories is then asked only when
+ * wantDirs.
+ */
+async function remoteManifest(conn: Connection, rel: string, matcher: Matcher, wantDirs: boolean, signal?: AbortSignal): Promise<RemoteTree> {
   try {
-    const res = await conn.call('POST', '/files:manifest', { json: { path: rel, ignore: matcher.patterns }, accept: 'application/x-ndjson', signal });
-    text = await res.text();
+    try {
+      return await readManifest(conn, { path: rel, ignore: matcher.patterns, dirs: true }, matcher, signal);
+    } catch (err) {
+      // A gateway from before directory lists refuses the field.
+      if (!(err instanceof InvalidArgumentError) || !err.message.includes('validation_failed')) throw err;
+      return await readManifest(conn, { path: rel, ignore: matcher.patterns }, matcher, signal);
+    }
   } catch (err) {
-    if (err instanceof NotFoundError && String(err.message).includes('sandbox_entry_not_found')) return [];
-    throw err;
+    if (!(err instanceof NotFoundError) || !err.message.includes('sandbox_entry_not_found')) throw err;
   }
+  if (!wantDirs) return { entries: [] };
+  const probe = await readManifest(conn, { path: '.', ignore: ['*'], dirs: true }, matcher, signal).catch(() => undefined);
+  signal?.throwIfAborted();
+  return { entries: [], dirs: probe?.dirs && new Map() };
+}
+
+async function readManifest(conn: Connection, ask: { path: string; ignore: string[]; dirs?: true }, matcher: Matcher, signal?: AbortSignal): Promise<RemoteTree> {
+  const res = await conn.call('POST', '/files:manifest', { json: ask, accept: 'application/x-ndjson', signal });
+  const text = await res.text();
   const entries: Entry[] = [];
-  let ended = false;
+  const dirs: Dirs = new Map();
+  let end: ManifestLine['end'];
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue;
     const l = JSON.parse(line) as ManifestLine;
     if (l.end) {
-      ended = true;
-      continue;
+      end = l.end;
+    } else if (l.type === 'dir') {
+      if (syncableRemoteDir(l.path, matcher)) dirs.set(l.path, (l.size ?? 0) > 0);
+    } else {
+      const e: Entry = { path: l.path!, type: l.type!, mode: l.mode, size: l.size, hash: l.hash! };
+      if (syncableRemoteEntry(e, matcher)) entries.push(e);
     }
-    const e: Entry = { path: l.path!, type: l.type!, mode: l.mode, size: l.size, hash: l.hash! };
-    if (syncableRemoteEntry(e, matcher)) entries.push(e);
   }
-  if (!ended) throw new Error('the sandbox manifest was cut short; sync again');
-  return entries;
+  if (!end) throw new Error('the sandbox manifest was cut short; sync again');
+  return end.dirs ? { entries, dirs } : { entries };
 }
 
 async function fetchFiles(conn: Connection, rel: string, paths: string[], signal?: AbortSignal): Promise<StreamOp[]> {
@@ -207,8 +232,8 @@ const emptySide = (): SyncSide => ({ written: 0, deleted: 0, bytes: 0 });
 /** What a watch (syncwatch.ts) keeps between its syncs. */
 export type SyncState = {
   hashes: HashFile;
-  /** The local tree as the last sync left it: what it read, with what it wrote. An edit saved meanwhile is not in it. */
-  tree: Index;
+  /** The local tree (treeOf) as the last sync left it: what it read, with what it wrote. An edit saved meanwhile is not in it. */
+  tree: Map<string, string>;
   /** The last scan's, with the nested .gitignore patterns. */
   matcher: Matcher;
 };
@@ -226,13 +251,13 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   hashes.begin();
   const scanned = await scan(local, matcher, { maxEntries: SYNC_MAX_ENTRIES, cache: hashes });
   await hashes.save();
-  const remoteEntries = await remoteManifest(conn, rel, matcher, opts.signal);
+  const remote = await remoteManifest(conn, rel, matcher, scanned.dirs.size > 0, opts.signal);
   const stateFile = basePath(stateDir, conn.sandboxId, local, rel);
-  const { base: agreed, gitHead } = await loadBase(stateFile, conn.sandboxId, local, rel);
+  const { base: agreed, dirs: agreedDirs, gitHead } = await loadBase(stateFile, conn.sandboxId, local, rel);
   const before = newIndex(scanned.entries);
-  const tree = new Map(before);
+  const tree = treeOf(before, scanned.dirs);
   if (state) Object.assign(state, { tree, matcher });
-  const remoteIdx = newIndex(remoteEntries);
+  const remoteIdx = newIndex(remote.entries);
   const bases = new Bases(stateFile);
   const merges = opts.merge !== false && direction === 'both' && (policy === 'fail' || policy === 'keep-both');
   const merged = merges
@@ -247,6 +272,12 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     localIdx.set(p, m.entry);
   }
   const plan = planSync(base, localIdx, remoteIdx, direction, policy);
+  let dirs: DirPlan = { pushMake: [], pushRemove: [], pullMake: [], pullRemove: [], base: agreedDirs };
+  if (remote.dirs) {
+    const after = filesAfter(plan, localIdx, remoteIdx);
+    dirs = planDirs(agreedDirs, base, { dirs: scanned.dirs, files: localIdx, after: after.local }, { dirs: remote.dirs, files: remoteIdx, after: after.remote }, direction);
+  }
+  const pushDirs = dirOps(dirs.pushRemove, dirs.pushMake);
   const result: SyncResult = {
     sandboxId: conn.sandboxId,
     local,
@@ -262,6 +293,8 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
       ...plan.keepBoth.map((p) => ({ side: 'pull' as const, op: 'put' as const, path: conflictCopy(p) })),
       ...[...merged.keys()].map((p) => ({ side: 'pull' as const, op: 'merge' as const, path: p })),
       ...plan.push.map((op) => ({ side: 'push' as const, op: op.kind, path: op.path })),
+      ...dirOps(dirs.pullRemove, dirs.pullMake).map((op) => ({ side: 'pull' as const, op: op.kind, path: op.path })),
+      ...pushDirs.map((op) => ({ side: 'push' as const, op: op.kind, path: op.path })),
     ],
     keptBoth: plan.keepBoth,
     merged: [...merged.keys()],
@@ -278,7 +311,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const savePulled = async (b: Index, l: Index) => {
     if (result.pulled.written + result.pulled.deleted === 0) return;
     const entries = sortedEntries(nextBase({ ...plan, push: [] }, b, l, remoteIdx));
-    await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries, git_head: gitHead });
+    await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries, dirs: agreedDirs, git_head: gitHead });
   };
 
   if (plan.pull.length > 0 || plan.keepBoth.length > 0) {
@@ -310,10 +343,10 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     if (!applied.applied) return { ...result, conflicts: applied.conflicts };
     result.pulled = { written: applied.written, deleted: applied.deleted, bytes: applied.bytes, ...(chunks?.chunks ? { chunks } : {}) };
     for (const op of plan.pull) {
-      if (op.entry) tree.set(op.path, op.entry);
+      if (op.entry) tree.set(op.path, version(op.entry));
       else tree.delete(op.path);
     }
-    for (const p of plan.keepBoth) tree.set(conflictCopy(p), { ...remoteIdx.get(p)!, path: conflictCopy(p) });
+    for (const p of plan.keepBoth) tree.set(conflictCopy(p), version(remoteIdx.get(p)));
   }
 
   if (merged.size > 0) {
@@ -336,12 +369,21 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     }
     result.keptAs = keeper.id;
     result.pulled.written += applied.written;
-    for (const [p, m] of merged) tree.set(p, m.entry);
+    for (const [p, m] of merged) tree.set(p, version(m.entry));
     // Should the push fail, the next sync merges from these.
     for (const m of merged.values()) await bases.put(sha256(m.theirs), m.theirs).catch(() => {});
   }
 
-  if (plan.push.length > 0) {
+  try {
+    await applyDirs(local, dirs.pullRemove, dirs.pullMake);
+  } catch (err) {
+    await savePulled(base, localIdx);
+    throw err;
+  }
+  for (const d of dirs.pullRemove) tree.delete(`${d}/`);
+  for (const d of dirs.pullMake) tree.set(`${d}/`, 'dir');
+
+  if (plan.push.length + pushDirs.length > 0) {
     const replaces = (p: string) => remoteIdx.get(p)?.type === 'file';
     const send = async () => {
       const chunks = await pushChunks(conn, rel, local, plan.push, replaces, opts.signal);
@@ -351,7 +393,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
       }
       const res = await conn.json<{ written: number; deleted: number; bytes: number }>('POST', '/files:sync', {
         query: { path: rel },
-        body: await writeStream(local, plan.push),
+        body: await writeStream(local, [...plan.push, ...pushDirs]),
         contentType: 'application/gzip',
         signal: opts.signal,
       });
@@ -373,7 +415,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   }
   result.applied = true;
   const next = sortedEntries(nextBase(plan, base, localIdx, remoteIdx));
-  await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries: next, git_head: gitHead });
+  await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries: next, dirs: dirs.base, git_head: gitHead });
   if (merges) await bases.keep(local, next);
   return result;
 }
