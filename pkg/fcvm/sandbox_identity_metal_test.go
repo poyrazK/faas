@@ -212,7 +212,7 @@ func TestMetalSandboxIdentity(t *testing.T) {
 	}
 
 	wake(request(plain, sandboxRootLayer(t)))
-	refused(plain, mint, "this session has no identity", 1)
+	refused(plain, mint, "no identity for this session", 1)
 	if err := m.Destroy(ctx, plain.instance); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestMetalSandboxIdentity(t *testing.T) {
 
 	// Closing the session or switching identities off stops the next token.
 	store.set()
-	refused(runner, mint, "this session has no identity", 1)
+	refused(runner, mint, "no identity for this session", 1)
 	if err := m.Destroy(ctx, runner.instance); err != nil {
 		t.Fatal(err)
 	}

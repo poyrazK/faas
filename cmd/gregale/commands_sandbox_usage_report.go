@@ -18,7 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxUsageUsage = "usage: gregale sandbox session usage <id> | gregale sandbox session usage [--by <label>] [--from TIME] [--to TIME]"
+const sandboxUsageUsage = "usage: gregale sandbox session usage <id> | gregale sandbox session usage {--by <label> | --from TIME | --to TIME}..."
 
 func cmdSandboxSessionUsageReport(args []string) int {
 	fs := newFlagSet("sandbox session usage", flag.ContinueOnError, os.Stderr)
@@ -28,7 +28,9 @@ func cmdSandboxSessionUsageReport(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 0 {
+	// Without a flag it is a session whose ID is missing, as from an unset
+	// variable, not a request for the whole account.
+	if fs.NArg() != 0 || fs.NFlag() == 0 {
 		PrintUsage(os.Stderr, sandboxUsageUsage, "sandbox-sessions")
 		return 1
 	}

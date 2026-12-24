@@ -125,17 +125,27 @@ func TestIdentitySessionIsClosedToOtherKeys(t *testing.T) {
 	}
 }
 
-func TestCreateNamesIdentity(t *testing.T) {
-	for body, want := range map[string]bool{
+// adr: 20261223213000 — only a create that names an identity gets a stored
+// response of its own; every other keeps the key an older apid stored it under.
+func TestIdentityIdempotencyKey(t *testing.T) {
+	keyFor := func(caller *state.APIKey, body string) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(body))
+		r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), caller, nil))
+		got := sandboxes.IdentityIdempotencyKey(r, pro(), "k")
+		if left, err := io.ReadAll(r.Body); err != nil || string(left) != body {
+			t.Errorf("%.40s: the handler reads %d bytes, %v", body, len(left), err)
+		}
+		return got
+	}
+	writer, both := identityKey(api.ScopeSandboxesWrite), identityKey(api.ScopeSandboxesWrite, api.ScopeSandboxesIdentity)
+	for body, own := range map[string]bool{
 		`{}`: false, `{"preset":"codex"}`: false, `{"identity":""}`: false, `{"count":2,"identity":"ci-runner"}`: true,
 		`{"IDENTITY":"ci-runner"}`: true, `{"identity":"ci-runner"`: true, `{"a":"` + strings.Repeat("x", 17<<10) + `"}`: true,
 	} {
-		r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(body))
-		if got := sandboxes.CreateNamesIdentity(r); got != want {
-			t.Errorf("%.40s = %v", body, got)
-		}
-		if left, err := io.ReadAll(r.Body); err != nil || string(left) != body {
-			t.Errorf("%.40s: the handler reads %d bytes, %v", body, len(left), err)
+		plain, allowed := keyFor(writer, body), keyFor(both, body)
+		if (plain != "k") != own || (allowed != "k") != own || (plain != allowed) != own {
+			t.Errorf("%.40s: keys %q and %q", body, plain, allowed)
 		}
 	}
 }

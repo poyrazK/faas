@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -26,7 +27,7 @@ type SandboxIdentityStore interface {
 }
 
 // CanUseIdentity reports whether the caller may start and enter sessions with
-// an identity. It also partitions idempotent responses that created one.
+// an identity.
 func CanUseIdentity(r *http.Request, acct state.Account) bool {
 	actor, key, ok := middleware.AccountFromContext(r)
 	return ok && actor.ID == acct.ID && middleware.HasScope(r, api.ScopesSandboxesIdentitySurface...) &&
@@ -58,10 +59,22 @@ func linkedAppAccess(r *http.Request, acct state.Account, sb agentstore.Sandbox)
 	return nil
 }
 
-// CreateNamesIdentity reports whether a create request's body names an
+// IdentityIdempotencyKey keeps the stored responses of creates that name an
+// identity apart. They carry the session's token, which a key that may not
+// use identities must not get by replaying one. Other creates keep the key
+// they had before identities, so a retry across that release still finds its
+// response instead of starting a second session.
+func IdentityIdempotencyKey(r *http.Request, acct state.Account, key string) string {
+	if !createNamesIdentity(r) {
+		return key
+	}
+	return fmt.Sprintf("sandbox with identity, allowed %t\n%s", CanUseIdentity(r, acct), key)
+}
+
+// createNamesIdentity reports whether a create request's body names an
 // identity, or cannot be read as one that does not. It leaves the body for
 // the handler.
-func CreateNamesIdentity(r *http.Request) bool {
+func createNamesIdentity(r *http.Request) bool {
 	if r.Body == nil || r.Body == http.NoBody {
 		return false
 	}

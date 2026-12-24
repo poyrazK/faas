@@ -30,7 +30,7 @@ func (m *Manager) mintSandboxIdentity(ctx context.Context, lease Lease, nodeID s
 	name, err := bindings.SandboxIdentityBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
-		return sandboxproto.CLIReply{Error: "this session has no identity; create it with --identity NAME"}
+		return sandboxproto.CLIReply{Error: "no identity for this session: it was created without --identity, is closing, or the platform has identities switched off"}
 	case err != nil || !m.ownsSandboxCLILease(lease):
 		return sandboxproto.CLIReply{Error: "the sandbox session is unavailable"}
 	}

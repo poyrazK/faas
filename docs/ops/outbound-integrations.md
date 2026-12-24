@@ -1942,7 +1942,7 @@ newly captured calls (ADR-20261223220000): outboundd starts the due runs, and
   | `outbound_ai_evaluation_target_changed` | A scheduled run's target changed before it started. |
   | `outbound_ai_evaluation_judge_unavailable` | The judge's integration is gone. |
   | `outbound_ai_evaluation_judge_failed` | More than half the samples got no verdict. |
-  | `outbound_ai_evaluation_interrupted` | It ran for more than 90 minutes. |
+  | `outbound_ai_evaluation_interrupted` | It ran for more than 90 minutes, or than its sample size plus 10 minutes when that is longer. |
 - **Cost:** candidate and judge calls run in process through their
   integrations, so caps, rate limits and price lists apply. They appear in
   usage under the caller `evaluation`. Four samples run at a time, and each

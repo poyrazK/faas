@@ -45,6 +45,9 @@ func TestSandboxUsageReport(t *testing.T) {
 	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage", "--from", "yesterday"); code == 0 || query != "unread" {
 		t.Errorf("a bad --from = %d, query %q", code, query)
 	}
+	if code, out := runSessionCLI(t, srv, "--json", "sandbox", "session", "usage"); code == 0 || query != "unread" {
+		t.Errorf("usage without an ID = %d %q, query %q", code, out, query)
+	}
 }
 
 // adr: 20261223210000 §1 — preview-token sends the user data as given and
