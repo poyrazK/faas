@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -94,6 +95,8 @@ func (s *Service) advance(ctx context.Context, split state.RouteSplit) {
 		s.advanceDeploying(ctx, acct, split)
 	case state.RouteSplitRuleLive:
 		s.advanceRuleLive(ctx, acct, split)
+	case state.RouteSplitDone:
+		s.advanceUndo(ctx, acct, split)
 	}
 }
 
@@ -363,8 +366,10 @@ func (s *Service) target(ctx context.Context, acct state.Account, split state.Ro
 
 // Undo reverses a finished split: the app gets its previous size back
 // first (it serves the route again once the rules go), then the rules and
-// the route's app are deleted. A failed step leaves the split done, so undo
-// can be retried.
+// the route's app are deleted. Instances already running keep the smaller
+// size, so while there are any the undo is recorded and the worker finishes
+// it once they are replaced (amendment 9). A failed step leaves the split
+// done, so undo can be retried.
 func (s *Service) Undo(ctx context.Context, acct state.Account, source state.App, split state.RouteSplit) (state.RouteSplit, *api.Problem) {
 	if split.Phase == state.RouteSplitUndone || split.Phase == state.RouteSplitRolledBack {
 		return split, nil
@@ -386,12 +391,95 @@ func (s *Service) Undo(ctx context.Context, acct state.Account, source state.App
 			s.log().Warn("route split: release failed", "split", claimed.ID, "err", err)
 		}
 	}()
-	split = claimed
+	return s.undoStep(ctx, acct, source, claimed)
+}
+
+// undoStep moves a claimed undo as far as it goes now: to undone, or to
+// waiting for the app's instances.
+func (s *Service) undoStep(ctx context.Context, acct state.Account, source state.App, split state.RouteSplit) (state.RouteSplit, *api.Problem) {
 	if split.MainResized {
-		if prob := s.Host.ResizeApp(ctx, acct, source, split.PreviousRAMMB); prob != nil {
+		if !split.Undoing() || source.RAMMB < split.PreviousRAMMB {
+			if prob := s.Host.ResizeApp(ctx, acct, source, split.PreviousRAMMB); prob != nil {
+				return state.RouteSplit{}, prob
+			}
+		}
+		undersized, prob := s.undersized(ctx, source, split.PreviousRAMMB)
+		if prob != nil {
 			return state.RouteSplit{}, prob
 		}
+		if undersized {
+			return s.awaitReplacement(ctx, acct, source, split)
+		}
 	}
+	return s.finishUndo(ctx, acct, source, split)
+}
+
+// undersized reports whether app has an instance smaller than ramMB that a
+// request could still reach. A draining one takes no new requests.
+func (s *Service) undersized(ctx context.Context, app state.App, ramMB int) (bool, *api.Problem) {
+	instances, err := state.ListLiveInstancesForApp(ctx, s.Store, app.ID)
+	if err != nil {
+		return false, api.ErrCapacity("could not read the app's instances")
+	}
+	return slices.ContainsFunc(instances, func(i state.Instance) bool {
+		return state.IsLive(i.State) && i.State != string(state.StateDraining) && i.RAMMB < ramMB
+	}), nil
+}
+
+// awaitReplacement records the undo and asks for the app's instances to be
+// replaced. A refused request (a restart or a park under way) is asked again
+// on the next pass while an undersized instance is left.
+func (s *Service) awaitReplacement(ctx context.Context, acct state.Account, source state.App, split state.RouteSplit) (state.RouteSplit, *api.Problem) {
+	if !split.Undoing() {
+		split.UndoRequestedAt, split.Warning = s.now().UTC(), ""
+		recorded, err := s.Store.AdvanceRouteSplit(ctx, split, state.RouteSplitDone)
+		if errors.Is(err, state.ErrConflict) {
+			return s.undoneOrBusy(ctx, split)
+		}
+		if err != nil {
+			return state.RouteSplit{}, api.ErrCapacity("could not record the undo")
+		}
+		split = recorded
+	}
+	if prob := s.Host.ReplaceInstances(ctx, acct, source); prob != nil {
+		s.log().Info("route split: undo waits to replace the app's instances", "split", split.ID, "app", source.ID, "detail", prob.Detail)
+	}
+	return split, nil
+}
+
+// advanceUndo moves a recorded undo. One that does not finish within
+// RouteSplitUndoTimeout is dropped with a warning: the route stays on its own
+// app, which has the memory for it, and undo can be asked for again.
+func (s *Service) advanceUndo(ctx context.Context, acct state.Account, split state.RouteSplit) {
+	if !split.Undoing() {
+		return
+	}
+	reason := "the app's instances were not replaced at " + strconv.Itoa(split.PreviousRAMMB) + " MB in time"
+	source, err := s.Store.AppByID(ctx, split.SourceAppID)
+	if err != nil {
+		reason = "the app could not be read"
+	} else {
+		out, prob := s.undoStep(ctx, acct, source, split)
+		if prob == nil && out.Phase == state.RouteSplitUndone {
+			return
+		}
+		if prob != nil {
+			reason = prob.Detail
+			s.log().Warn("route split: undo step failed", "split", split.ID, "detail", prob.Detail)
+		}
+	}
+	if s.now().Sub(split.UndoRequestedAt) < api.RouteSplitUndoTimeout {
+		return // a later pass retries
+	}
+	split.UndoRequestedAt = time.Time{}
+	split.Warning = truncate("the undo did not finish: " + reason + "; undo the split again")
+	if _, err := s.Store.AdvanceRouteSplit(ctx, split, state.RouteSplitDone); err != nil && !errors.Is(err, state.ErrConflict) {
+		s.log().Warn("route split: could not record the undo's end", "split", split.ID, "err", err)
+	}
+}
+
+// finishUndo sends the route back to the app and deletes the route's app.
+func (s *Service) finishUndo(ctx context.Context, acct state.Account, source state.App, split state.RouteSplit) (state.RouteSplit, *api.Problem) {
 	if prob := s.removeRules(ctx, acct, source, split); prob != nil {
 		return state.RouteSplit{}, prob
 	}
@@ -404,7 +492,7 @@ func (s *Service) Undo(ctx context.Context, acct state.Account, source state.App
 			return state.RouteSplit{}, prob
 		}
 	}
-	split.Phase = state.RouteSplitUndone
+	split.Phase, split.UndoRequestedAt = state.RouteSplitUndone, time.Time{}
 	out, err := s.Store.AdvanceRouteSplit(ctx, split, state.RouteSplitDone)
 	if errors.Is(err, state.ErrConflict) {
 		return s.undoneOrBusy(ctx, split)
@@ -417,13 +505,13 @@ func (s *Service) Undo(ctx context.Context, acct state.Account, source state.App
 }
 
 // undoneOrBusy answers an undo that lost the race: the split as it is when
-// the other request undid it, or 409 while that one still runs.
+// the other request undid it or left it to the worker, or 409 while that one still runs.
 func (s *Service) undoneOrBusy(ctx context.Context, split state.RouteSplit) (state.RouteSplit, *api.Problem) {
 	current, err := s.Store.RouteSplit(ctx, split.AccountID, split.ID)
 	if err != nil {
 		return state.RouteSplit{}, api.ErrCapacity("could not read the split")
 	}
-	if current.Phase == state.RouteSplitUndone {
+	if current.Phase == state.RouteSplitUndone || current.Undoing() {
 		return current, nil
 	}
 	return state.RouteSplit{}, api.NewProblem(http.StatusConflict, api.CodeRouteSplitInFlight, "Undo in progress",

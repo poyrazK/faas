@@ -83,6 +83,9 @@ type Options struct {
 	// reports it and changes nothing; local or remote picks a side;
 	// keep-both keeps the sandbox's copy as <path>.remote-conflict.
 	OnConflict string
+	// AllowDeletes makes deletes a sync otherwise stops at: more than 50
+	// files on one side, or over a quarter of the synced files.
+	AllowDeletes bool
 	// DryRun plans only.
 	DryRun bool
 	// StateDir holds the base files; "" is the CLI's, under the user cache
@@ -113,6 +116,16 @@ type Conflict struct {
 	Base   string `json:"base"`
 }
 
+// HeldDelete is one side's deletes that stopped the sync: Side is push for
+// files in the sandbox and pull for local ones, Lost how many of the Of
+// synced files would be gone, and Paths every delete planned there.
+type HeldDelete struct {
+	Side  string   `json:"side"`
+	Lost  int      `json:"lost"`
+	Of    int      `json:"of"`
+	Paths []string `json:"paths"`
+}
+
 // Result is what a sync did, or would do on a dry run.
 type Result struct {
 	SandboxID string `json:"sandbox_id"`
@@ -120,7 +133,10 @@ type Result struct {
 	Remote    string `json:"remote"`
 	Direction string `json:"direction"`
 	DryRun    bool   `json:"dry_run,omitempty"`
-	// Applied is false when conflicts stopped the sync. Nothing changed,
+	// HeldDeletes are deletes over the limit; unless AllowDeletes is set
+	// they stop the sync before it changes anything.
+	HeldDeletes []HeldDelete `json:"held_deletes,omitempty"`
+	// Applied is false when conflicts or held deletes stopped the sync. Nothing changed,
 	// except that a conflict met by the push comes after the pull: Pulled
 	// counts what it changed locally, and those changes are kept.
 	Applied    bool        `json:"applied"`
@@ -226,7 +242,12 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 	for _, op := range plan.Push {
 		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPush, Op: op.Kind, Path: op.Path})
 	}
-	if len(plan.Conflicts) > 0 || o.DryRun {
+	if !o.AllowDeletes {
+		for _, b := range plan.BulkDeletes(base) {
+			res.HeldDeletes = append(res.HeldDeletes, HeldDelete(b))
+		}
+	}
+	if len(plan.Conflicts) > 0 || len(res.HeldDeletes) > 0 || o.DryRun {
 		return res, nil
 	}
 	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {

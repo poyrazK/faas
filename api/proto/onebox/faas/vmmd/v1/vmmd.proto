@@ -3158,6 +3158,11 @@ message RunAgentStart {
   // (ADR-20261218233807 §2): a read-only drive after the others. Empty (or
   // an older schedd): none. It needs context_src_key.
   string context_pkg_key = 17;
+  // image_key is the storage key of the agent's own image (ADR-20261223120000
+  // §6), a full root filesystem booted as drive1 in place of layer_key; vmmd
+  // stages the agent run marker on the VM's private copy. Empty (or an older
+  // schedd): the preset layer. It is refused together with a snapshot.
+  string image_key = 18;
 }
 
 // AgentRunSnapshot locates a preset snapshot CaptureAgentSnapshot made.
@@ -4148,6 +4153,10 @@ message CaptureSandboxSnapshotRequest {
   // waits for, stops it and deletes its profile) before the capture, so
   // nothing that runs is in the snapshot (ADR-20261116182615 §2).
   bool browser = 13;
+  // docker captures the Docker shape: vmmd reads the Docker Engine's
+  // binaries into the guest's page cache before the capture and starts none
+  // of them (ADR-20261207161113 §13).
+  bool docker = 14;
 }
 
 // RunSandboxFreeze asks vmmd to freeze the idle VM in place (ADR-1151),

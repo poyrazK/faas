@@ -33,6 +33,9 @@ func (s *toolStore) CreateSandboxToolCall(_ context.Context, a agentstore.Sandbo
 	if s.version == nil || s.version.ID != a.VersionID || s.version.State != api.SandboxToolReady {
 		return agentstore.SandboxToolCall{}, false, agentstore.ErrNotFound
 	}
+	if s.capped && a.GrantID != "" {
+		return agentstore.SandboxToolCall{}, false, agentstore.ErrSandboxToolSpendCap
+	}
 	c := &agentstore.SandboxToolCall{ID: s.nextID("call"), AccountID: a.AccountID, CallerAccountID: a.CallerAccountID,
 		GrantID: a.GrantID, ToolID: s.version.ToolID, VersionID: a.VersionID,
 		ToolName: s.version.ToolName, N: s.version.N, State: api.SandboxToolCallQueued, Input: a.Input,
@@ -144,6 +147,49 @@ func runToolCall(t *testing.T, f *fixture, ts *toolStore, id string) agentstore.
 	c, _ := ts.SandboxToolCall(t.Context(), account, id)
 	t.Fatalf("the call did not finish: %+v", c)
 	return c
+}
+
+// A wait longer than the request has left answers with the unfinished call,
+// not with nothing (which the request budget turns into an error).
+func TestToolCallWaitAnswersWithinTheRequestBudget(t *testing.T) {
+	f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+	var first api.SandboxToolCall
+	if code := callTool(t, f, `{"input":{"ticker":"ACME"}}`, "k-wait", &first); code != http.StatusAccepted {
+		t.Fatalf("call = %d", code)
+	}
+	for _, tc := range []struct {
+		name, method, path, body string
+		serve                    func(http.ResponseWriter, *http.Request)
+		want                     int
+	}{
+		{"get", http.MethodGet, "/v1/sandbox-tools/analyze-report/calls/" + first.ID, "",
+			func(w http.ResponseWriter, r *http.Request) { f.h.GetToolCall(w, r, pro()) }, http.StatusOK},
+		{"post", http.MethodPost, "/v1/sandbox-tools/analyze-report/calls", `{"input":{"ticker":"BETA"}}`,
+			func(w http.ResponseWriter, r *http.Request) { f.h.CallTool(w, r, pro()) }, http.StatusAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+			defer cancel()
+			r := httptest.NewRequest(tc.method, tc.path+"?wait=20", strings.NewReader(tc.body)).WithContext(ctx)
+			r.SetPathValue("name", "analyze-report")
+			r.SetPathValue("id", first.ID)
+			w := httptest.NewRecorder()
+			tc.serve(w, r)
+			var got api.SandboxToolCall
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != tc.want || got.State != api.SandboxToolCallQueued {
+				t.Fatalf("answer = %d %q, want %d with the queued call", w.Code, w.Body, tc.want)
+			}
+			if ctx.Err() != nil {
+				t.Fatal("the answer came after the request's budget ended")
+			}
+		})
+	}
+	if len(ts.calls) != 2 {
+		t.Fatalf("%d calls, want 2", len(ts.calls))
+	}
+	if time.Duration(api.SandboxToolCallWaitMaxSec)*time.Second+time.Second > api.RequestBudgetMax {
+		t.Fatalf("SandboxToolCallWaitMaxSec (%d) does not fit in RequestBudgetMax (%s)", api.SandboxToolCallWaitMaxSec, api.RequestBudgetMax)
+	}
 }
 
 func TestToolCallRunsOnceFromTheReadyCheckpoint(t *testing.T) {

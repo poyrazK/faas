@@ -1,7 +1,7 @@
 package imaged
 
-// adr: 171 — amendment 1: imaged publishes the platform drive1 every
-// standard-profile code run boots with.
+// adr: 171 — amendment 1: imaged publishes the platform drive1 every code
+// run boots with.
 
 import (
 	"context"
@@ -25,16 +25,18 @@ const ExecutionMarkerLayersEnv = "FAAS_EXECUTION_MARKER_LAYERS"
 // /upper and surfaces as /etc/faas/execution.json in the guest.
 const executionMarker = `{"kind":"execution","version":1,"profile":"standard"}`
 
+// pythonDataExecutionMarker names the dependency profile, so the guest's
+// overlay does not turn the profile's base into a standard run.
+const pythonDataExecutionMarker = `{"kind":"execution","version":1,"profile":"python-data-v1"}`
+
 var executionMarkerRuntimes = []api.ExecutionRuntime{
 	api.ExecutionRuntimeNode22, api.ExecutionRuntimeNode24,
 	api.ExecutionRuntimePython312, api.ExecutionRuntimePython313,
 }
 
 // EnsureExecutionMarkerLayers publishes layers/run-<runtime>.ext4 for every
-// code-run runtime that lacks one. An existing layer is never replaced: a
-// captured execution template restores with this exact drive attached, and
-// fresh mkfs bytes (new filesystem UUID) under a restored mount would corrupt
-// the guest's view. It returns the keys it published.
+// code-run runtime that lacks one and returns the keys it published. A
+// dependency profile's layer comes with its base (StageExecutionProfiles).
 func (h *Handler) EnsureExecutionMarkerLayers(ctx context.Context, envLookup func(string) string) ([]string, error) {
 	if envLookup == nil || envLookup(ExecutionMarkerLayersEnv) != "1" {
 		return nil, nil
@@ -45,23 +47,38 @@ func (h *Handler) EnsureExecutionMarkerLayers(ctx context.Context, envLookup fun
 	}
 	var published []string
 	for _, rt := range executionMarkerRuntimes {
-		key := storagekey.ExecutionMarkerLayer(string(rt))
-		exists, err := storageObjectExists(ctx, backend, key)
+		key, err := h.ensureExecutionMarkerLayer(ctx, backend, string(rt), executionMarker)
 		if err != nil {
-			return published, fmt.Errorf("imaged: check execution marker layer %s: %w", key, err)
+			return published, err
 		}
-		if exists {
-			continue
+		if key != "" {
+			published = append(published, key)
 		}
-		if err := h.publishExecutionMarkerLayer(ctx, backend, key); err != nil {
-			return published, fmt.Errorf("imaged: publish execution marker layer %s: %w", key, err)
-		}
-		published = append(published, key)
 	}
 	return published, nil
 }
 
-func (h *Handler) publishExecutionMarkerLayer(ctx context.Context, backend storage.StorageBackend, key string) error {
+// ensureExecutionMarkerLayer publishes layers/run-<name>.ext4 when it is
+// missing and returns its key, or "" when it was already there. An existing
+// layer is never replaced: a captured execution template restores with this
+// exact drive attached, and fresh mkfs bytes (new filesystem UUID) under a
+// restored mount would corrupt the guest's view.
+func (h *Handler) ensureExecutionMarkerLayer(ctx context.Context, backend storage.StorageBackend, name, marker string) (string, error) {
+	key := storagekey.ExecutionMarkerLayer(name)
+	exists, err := storageObjectExists(ctx, backend, key)
+	if err != nil {
+		return "", fmt.Errorf("imaged: check execution marker layer %s: %w", key, err)
+	}
+	if exists {
+		return "", nil
+	}
+	if err := h.publishExecutionMarkerLayer(ctx, backend, key, marker); err != nil {
+		return "", fmt.Errorf("imaged: publish execution marker layer %s: %w", key, err)
+	}
+	return key, nil
+}
+
+func (h *Handler) publishExecutionMarkerLayer(ctx context.Context, backend storage.StorageBackend, key, marker string) error {
 	staging, err := rootfs.MkdirBaseStaging()
 	if err != nil {
 		return err
@@ -77,7 +94,7 @@ func (h *Handler) publishExecutionMarkerLayer(ctx context.Context, backend stora
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "execution.json"), []byte(executionMarker), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "execution.json"), []byte(marker), 0o644); err != nil {
 		return err
 	}
 	_, err = h.builder.BuildBaseFromStaging(ctx, staging, rootfs.BaseBuildInput{Storage: backend, StorageKey: key})

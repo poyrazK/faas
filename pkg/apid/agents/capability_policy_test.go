@@ -70,8 +70,7 @@ func TestCreateAgentCapabilityPolicy(t *testing.T) {
 // adr: 20261027090016 amendment 4 rollout step 7 — the first version of a
 // preset agent created without a capability policy stores the default, with
 // the tools the operator switched on and a bounded budget; an empty policy,
-// an image agent, a later version and an operator who named no tools store
-// none.
+// a later version and an operator who named no tools store none.
 func TestCreateAgentPresetDefaultPolicy(t *testing.T) {
 	tools := []string{api.AgentCapabilityBrowse}
 	for _, tc := range []struct {
@@ -85,7 +84,6 @@ func TestCreateAgentPresetDefaultPolicy(t *testing.T) {
 				Budgets: &api.AgentCapabilityBudgets{ToolCalls: api.AgentPresetDefaultToolCalls}}},
 		{"no tools switched on", `{"name":"t","harness":{"preset":"claude-code"},"prompt_template":"p"}`, nil, false, nil},
 		{"preset with empty policy", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","capability_policy":{}}`, tools, false, nil},
-		{"image without policy", `{"name":"t","harness":{"image":"ghcr.io/acme/agent:1","run":["agent"]},"prompt_template":"p"}`, tools, false, nil},
 		{"later version without policy", `{"harness":{"preset":"codex"},"prompt_template":"p"}`, tools, true, nil},
 	} {
 		store := &fakeStore{}
@@ -111,7 +109,7 @@ func TestCreateAgentPresetDefaultPolicy(t *testing.T) {
 // sensitive, and its budget is under every paid plan's ceiling.
 func TestPresetDefaultPolicyIsReadOnlyWeb(t *testing.T) {
 	p := agents.PresetDefaultPolicy(agents.PresetDefaultTools)
-	if len(p.Sensitive) > 0 || p.TaintMode != "" || len(p.Web) > 0 || len(p.Data) > 0 || len(p.Tools) != len(agents.PresetDefaultTools) {
+	if len(p.Sensitive) > 0 || p.TaintMode != "" || len(p.Web) > 0 || p.Data != nil || len(p.Tools) != len(agents.PresetDefaultTools) {
 		t.Fatalf("PresetDefaultPolicy() = %+v, want tools and a budget only", p)
 	}
 	if p.Budgets == nil || p.Budgets.ToolCalls != api.AgentPresetDefaultToolCalls || api.AgentPresetDefaultToolCalls > api.AgentToolCallsPerRunMax[1] {
@@ -202,10 +200,5 @@ func TestPresetVersionWithoutPolicyReadsBackEmpty(t *testing.T) {
 		`{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","capability_policy":{}}`, nil)
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"capability_policy":{}`) {
 		t.Fatalf("status %d, body %s; want capability_policy {}", rec.Code, rec.Body)
-	}
-	image := serve(h.CreateAgent, api.Plan("pro"), http.MethodPost, "/v1/agents",
-		`{"name":"i","harness":{"image":"ghcr.io/acme/agent:1","run":["agent"]},"prompt_template":"p"}`, nil)
-	if strings.Contains(image.Body.String(), "capability_policy") {
-		t.Errorf("image version body %s names a policy; it gets no default to opt out of", image.Body)
 	}
 }

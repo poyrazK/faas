@@ -40,8 +40,13 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	// content is what RunEventContent answers.
+	content agentstore.RunEventContent
 	// latest is the agent's latest version, as Agent answers it.
 	latest agentstore.VersionSpec
+	// target and declared are what a deploy asked to resolve.
+	target   agentstore.DeployTarget
+	declared []agentstore.DeployedAgent
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
@@ -61,6 +66,15 @@ func (f *fakeStore) DecideRunApproval(_ context.Context, _, runID, approvalID, d
 func (f *fakeStore) CreateAgent(_ context.Context, _, name, description string, spec agentstore.VersionSpec, maxAgents int) (agentstore.Agent, agentstore.Version, error) {
 	f.spec, f.maxAgents = spec, maxAgents
 	return agentstore.Agent{ID: "a1", Name: name, Description: description, LatestVersion: 1}, agentstore.Version{Version: 1, VersionSpec: spec}, f.err
+}
+
+func (f *fakeStore) ResolveDeployment(_ context.Context, target agentstore.DeployTarget, declared []agentstore.DeployedAgent, maxAgents int) (map[string]int, error) {
+	f.target, f.declared, f.maxAgents = target, declared, maxAgents
+	pins := map[string]int{}
+	for i, d := range declared {
+		pins[d.Name] = i + 1
+	}
+	return pins, f.err
 }
 
 func (f *fakeStore) AddVersion(_ context.Context, _, name string, spec agentstore.VersionSpec, _ int) (agentstore.Agent, agentstore.Version, error) {
@@ -141,7 +155,8 @@ func TestCreateAgentValidation(t *testing.T) {
 		code             string
 	}{
 		{"preset", "pro", codexAgent, http.StatusCreated, ""},
-		{"image", "pro", `{"name":"mine","harness":{"image":"ghcr.io/acme/agent:1.4","run":["agent","{prompt}"],"models":{"openai":"OPENAI_BASE_URL"}},"prompt_template":"p","ram_mb":2048,"timeout_sec":900}`, http.StatusCreated, ""},
+		// ADR-20261223120000 §6: images are built from a source, never named.
+		{"image", "pro", `{"name":"mine","harness":{"image":"ghcr.io/acme/agent:1.4","run":["agent","{prompt}"],"models":{"openai":"OPENAI_BASE_URL"}},"prompt_template":"p","ram_mb":2048,"timeout_sec":900}`, http.StatusBadRequest, api.CodeValidation},
 		{"free plan", "free", codexAgent, http.StatusForbidden, api.CodeAgentLimit},
 		{"bad name", "pro", `{"name":"Triage","harness":{"preset":"codex"},"prompt_template":"p"}`, http.StatusBadRequest, api.CodeValidation},
 		{"both harnesses", "pro", `{"name":"t","harness":{"preset":"codex","image":"x:1","run":["x"]},"prompt_template":"p"}`, http.StatusBadRequest, api.CodeValidation},
@@ -280,6 +295,8 @@ func TestStoreErrorsMapToProblems(t *testing.T) {
 		{agentstore.ErrGitHubUnavailable, http.StatusUnprocessableEntity, api.CodeAgentGitHubUnavailable},
 		{agentstore.ErrDeliveryTargetMissing, http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing},
 		{agentstore.ErrBucketNotFound, http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound},
+		{agentstore.ErrNotReleased, http.StatusConflict, api.CodeAgentNotReleased},
+		{&agentstore.ManagedError{Agent: "triage", App: "shop"}, http.StatusConflict, api.CodeAgentManaged},
 	} {
 		rec := serve(newHandler(&fakeStore{err: tc.err}).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{}`, map[string]string{"agent": "triage"})
 		if rec.Code != tc.status || problemCode(t, rec) != tc.code {
@@ -430,6 +447,7 @@ func TestGetVersionRejectsBadNumbers(t *testing.T) {
 func TestIsAgentPath(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/v1/agents": true, "/v1/agents/triage/runs": true, "/v1/agent-runs/" + runID: true,
+		"/v1/oauth-clients": true, "/v1/tenant-connections/" + runID: true, "/v1/tenant-connectionsx": false,
 		"/v1/agentsx": false, "/v1/agent-runsy": false, "/v1/apps": false,
 		"/v1/apps/shop/session-agents": true, "/v1/apps/shop/session-agentsx": false,
 		"/v1/apps/shop/workflows/review/agent-sessions/id": true, "/v1/apps/shop/workflows/review/runs": false,

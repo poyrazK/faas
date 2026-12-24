@@ -18,6 +18,7 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -37,7 +38,7 @@ func archiveRequirement() copyinventory.DatabaseExport {
 	}
 }
 
-func encryptArchivePayload(t *testing.T, key *age.X25519Identity, rawHeader []byte, dump []byte, prefixMagic string, size uint32) []byte {
+func encryptArchivePayload(t *testing.T, key *agekey.Identity, rawHeader []byte, dump []byte, prefixMagic string, size uint32) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	w, err := age.Encrypt(&out, key.Recipient())
@@ -56,12 +57,12 @@ func encryptArchivePayload(t *testing.T, key *age.X25519Identity, rawHeader []by
 
 func TestArchiveOpenAuthenticatesEveryScopeAndDatabaseField(t *testing.T) {
 	d := archiveRequirement()
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	raw, _ := json.Marshal(databaseHeader(d))
 	dump := append([]byte("PGDMP"), bytes.Repeat([]byte("private-row-value"), 9000)...)
 	cipher := encryptArchivePayload(t, key, raw, dump, magic, uint32(len(raw)))
-	other, _ := age.GenerateX25519Identity()
-	opened, err := Open([]*age.X25519Identity{other, nil, key}, d, bytes.NewReader(cipher))
+	other, _ := agekey.GenerateClassicIdentity()
+	opened, err := Open([]*agekey.Identity{other, nil, key}, d, bytes.NewReader(cipher))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestArchiveOpenAuthenticatesEveryScopeAndDatabaseField(t *testing.T) {
 	if err != nil || !bytes.Equal(actual, dump) {
 		t.Fatalf("rotated key read: %v", err)
 	}
-	if _, err := Open([]*age.X25519Identity{other}, d, bytes.NewReader(cipher)); !errors.Is(err, pgerrors.ErrConflict) {
+	if _, err := Open([]*agekey.Identity{other}, d, bytes.NewReader(cipher)); !errors.Is(err, pgerrors.ErrConflict) {
 		t.Fatalf("wrong key: %v", err)
 	}
 	// Every header pin is compared. A substituted outer requirement cannot
@@ -125,7 +126,7 @@ func TestArchiveOpenAuthenticatesEveryScopeAndDatabaseField(t *testing.T) {
 				if changed.Scope.Validate() != nil || !validRequirement(changed) {
 					t.Fatal("substitution fixture must remain valid")
 				}
-				if _, err := Open([]*age.X25519Identity{key}, changed, bytes.NewReader(cipher)); !errors.Is(err, pgerrors.ErrConflict) {
+				if _, err := Open([]*agekey.Identity{key}, changed, bytes.NewReader(cipher)); !errors.Is(err, pgerrors.ErrConflict) {
 					t.Fatalf("accepted substituted pin: %v", err)
 				}
 			})
@@ -133,7 +134,7 @@ func TestArchiveOpenAuthenticatesEveryScopeAndDatabaseField(t *testing.T) {
 	}
 	zoned := d
 	zoned.Scope.CapturePoint = zoned.Scope.CapturePoint.In(time.FixedZone("different-zone", 3*60*60))
-	if _, err := Open([]*age.X25519Identity{key}, zoned, bytes.NewReader(cipher)); err != nil {
+	if _, err := Open([]*agekey.Identity{key}, zoned, bytes.NewReader(cipher)); err != nil {
 		t.Fatalf("same instant in another zone: %v", err)
 	}
 	for _, private := range []string{d.Database.Name, d.Database.Owner, "private-row-value"} {
@@ -149,7 +150,7 @@ func slicesUUIDField(name string) bool {
 
 func TestArchiveOpenRejectsMalformedHeadersAndRequiresCompleteAgeStream(t *testing.T) {
 	d := archiveRequirement()
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	raw, _ := json.Marshal(databaseHeader(d))
 	for _, tc := range []struct {
 		name, magic  string
@@ -169,7 +170,7 @@ func TestArchiveOpenRejectsMalformedHeadersAndRequiresCompleteAgeStream(t *testi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cipher := encryptArchivePayload(t, key, tc.header, tc.dump, tc.magic, tc.size)
-			if _, err := Open([]*age.X25519Identity{key}, d, bytes.NewReader(cipher)); !errors.Is(err, tc.want) {
+			if _, err := Open([]*agekey.Identity{key}, d, bytes.NewReader(cipher)); !errors.Is(err, tc.want) {
 				t.Fatalf("malformed header: %v", err)
 			}
 		})
@@ -184,7 +185,7 @@ func TestArchiveOpenRejectsMalformedHeadersAndRequiresCompleteAgeStream(t *testi
 			} else {
 				broken[len(broken)-1] ^= 1
 			}
-			reader, err := Open([]*age.X25519Identity{key}, d, bytes.NewReader(broken))
+			reader, err := Open([]*agekey.Identity{key}, d, bytes.NewReader(broken))
 			if err != nil {
 				t.Fatalf("fixture must authenticate header before damaged tail: %v", err)
 			}
@@ -193,7 +194,7 @@ func TestArchiveOpenRejectsMalformedHeadersAndRequiresCompleteAgeStream(t *testi
 			}
 		})
 	}
-	for _, identities := range [][]*age.X25519Identity{nil, {nil}} {
+	for _, identities := range [][]*agekey.Identity{nil, {nil}} {
 		if _, err := Open(identities, d, bytes.NewReader(cipher)); err == nil {
 			t.Fatal("missing identity accepted")
 		}

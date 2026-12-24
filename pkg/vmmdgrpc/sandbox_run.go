@@ -1124,6 +1124,12 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		s.log.Warn("sandbox: thaw before a pause failed", "instance", instance, "err", err)
 		return refuse("failed")
 	}
+	// The pause's named volume versions read the drives alone, for readers
+	// and for a session that ends without resuming. A guest that cannot sync
+	// is paused anyway: its capture's memory still holds the writes.
+	if len(act.namedWriters) > 0 {
+		s.syncSandboxGuest(ctx, instance, act)
+	}
 	started := time.Now()
 	captured, kept, err := pauser.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: act.sandboxID,
 		AccountID: act.accountID, CaptureID: p.GetCaptureId(), DeltaBaseKey: p.GetDeltaBaseKey()})
@@ -1357,7 +1363,7 @@ func (s *Server) CaptureSandboxSnapshot(ctx context.Context, req *vmmdpb.Capture
 	wake, problem := sandboxStartFromProto(&vmmdpb.RunSandboxStart{Instance: req.GetInstance(), SandboxId: req.GetCaptureId(),
 		AccountId: req.GetAccountId(), Plan: req.GetPlan(), BaseKey: req.GetBaseKey(), LayerKey: req.GetLayerKey(),
 		ImageKey: req.GetImageKey(), VcpuCount: req.GetVcpuCount(), MemSizeMib: req.GetMemSizeMib(),
-		CpuMillicores: req.GetCpuMillicores(), NetworkMode: req.GetNetworkMode(), Browser: req.GetBrowser()})
+		CpuMillicores: req.GetCpuMillicores(), NetworkMode: req.GetNetworkMode(), Browser: req.GetBrowser(), Docker: req.GetDocker()})
 	if problem == nil {
 		if req.GetNamespace() != storagekey.SandboxSnapshotNamespace(wake.AccountID, wake.ImageKey != "") {
 			problem = api.NewProblem(int(codes.InvalidArgument), api.CodeValidation, "Invalid sandbox capture",
@@ -1478,7 +1484,16 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	case a.GetMaxChars() < 1 || int(a.GetMaxChars()) > api.SandboxBrowseMaxChars:
 		return nil, 0, 0, "max_chars is out of range"
 	}
-	argv = []string{sandboxBrowserCmd, "act", a.GetKind(), "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
+	command := a.GetKind()
+	if command == api.SandboxBrowserActionRequestHelp {
+		// ADR-20261202083459 amendment 1: agentd asks the person; the guest
+		// only answers the page they are asked about.
+		if problem := api.ValidateSandboxBrowserHelp(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		command = "snapshot"
+	}
+	argv = []string{sandboxBrowserCmd, "act", command, "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
 		"--timeout", strconv.Itoa(int(timeout.Seconds()))}
 	if a.GetScreenshot() {
 		path, ok := sandboxScreenshotPath(a.GetActionId())
@@ -1653,7 +1668,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, "direction must be up or down"
 		}
 		argv = append(argv, "--direction", a.GetDirection())
-	case "back", "snapshot":
+	case "back", "snapshot", api.SandboxBrowserActionRequestHelp:
 	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole, api.SandboxBrowserActionNetworkBody, api.SandboxBrowserActionHAR:
 		// ADR-20261206083500 §4: each field is a flag the kind takes, the URL
 		// filter one value after "--".

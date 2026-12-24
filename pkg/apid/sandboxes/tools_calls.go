@@ -34,6 +34,10 @@ var toolCallRequestMaxBytes = int64(api.SandboxToolInputMaxBytes + 4<<10)
 // toolCallWaitPoll paces a request's wait for its call.
 var toolCallWaitPoll = 250 * time.Millisecond
 
+// toolCallAnswerReserve is what a waiting request keeps of its time budget,
+// so it answers with the unfinished call instead of being cut without one.
+const toolCallAnswerReserve = time.Second
+
 // CallTool handles POST /v1/sandbox-tools/{name}/calls: a queued call of
 // the tool's newest ready version (or the version named), answered at once
 // or, with ?wait=N, once it is done or N seconds have passed.
@@ -141,6 +145,9 @@ func (h *Handler) toolCallCreate(ctx context.Context, store ToolStore, acct stat
 		if prob != nil {
 			return toolCall{}, prob
 		}
+		if prob := h.granteeOverdueProblem(ctx, store, acct, grant, name); prob != nil {
+			return toolCall{}, prob
+		}
 		out.version, out.payer, out.GrantID, out.GrantCallsPerDay = v, owner, grant.ID, grant.CallsPerDay
 		// The price is agreed now: a later price change leaves this call's.
 		out.PriceMillicents = grant.Price(v.PriceMillicents)
@@ -210,6 +217,9 @@ func (h *Handler) toolCallNamed(ctx context.Context, acct state.Account, c agent
 func (h *Handler) writeToolCall(w http.ResponseWriter, r *http.Request, store ToolStore, c agentstore.SandboxToolCall,
 	wait time.Duration, created bool) {
 	deadline := time.Now().Add(wait)
+	if end, ok := r.Context().Deadline(); ok && end.Add(-toolCallAnswerReserve).Before(deadline) {
+		deadline = end.Add(-toolCallAnswerReserve)
+	}
 	for !toolCallDone(c) && time.Now().Before(deadline) {
 		select {
 		case <-r.Context().Done():
@@ -363,11 +373,11 @@ func (h *Handler) RunToolCalls(ctx context.Context) {
 }
 
 // runToolCallWorker steps leased calls until ctx ends; the one that prunes
-// also drops old calls every hour.
+// also drops old calls every hour and settles finished grantee calls.
 func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes bool) {
 	ticker := time.NewTicker(toolPollDelay)
 	defer ticker.Stop()
-	var nextPrune time.Time
+	var nextPrune, nextSettle time.Time
 	for ctx.Err() == nil {
 		if prunes && !h.now().Before(nextPrune) {
 			pruneCtx, stop := context.WithTimeout(ctx, 3*time.Second)
@@ -375,6 +385,10 @@ func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes
 				nextPrune = h.now().Add(time.Hour)
 			}
 			stop()
+		}
+		if prunes && !h.now().Before(nextSettle) {
+			nextSettle = h.now().Add(toolSettleInterval)
+			h.settleToolCalls(ctx, store)
 		}
 		err := h.ProcessToolCall(ctx, store)
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxToolCallLeaseLost) &&
@@ -392,6 +406,25 @@ func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes
 				return
 			case <-ticker.C:
 			}
+		}
+	}
+}
+
+// toolSettleInterval paces settling finished grantee calls: until then a
+// call holds its most possible use against the tool's spend cap.
+const toolSettleInterval = 15 * time.Second
+
+func (h *Handler) settleToolCalls(ctx context.Context, store ToolStore) {
+	ss, ok := store.(ToolSpendStore)
+	if !ok {
+		return
+	}
+	settleCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	if err := ss.SettleSandboxToolCalls(settleCtx); err != nil && ctx.Err() == nil {
+		h.ToolMetrics.workerFailed(toolWorkerCall)
+		if h.Log != nil {
+			h.Log.WarnContext(ctx, "settle sandbox tool calls", "err", err)
 		}
 	}
 }

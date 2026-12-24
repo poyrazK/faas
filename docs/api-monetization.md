@@ -927,6 +927,19 @@ gregale consumers signup-set my-api --display-name "Weather API" --plans free,pr
   tell the person. The answer carries `X-Faas-Error-Code:
   consumer_plan_limit_exceeded` and `Retry-After`.
 
+### Agents in other accounts pay per task
+
+When your agent's card prices a skill and another account's organization
+hands it work (see [Paid skills](agent-handoffs.md#paid-skills)), that
+organization becomes a consumer of your app with the external reference
+`gregale-org:<org-id>`. Each completed paid handoff appears on its
+statements as an `agent_tasks` line at the card price, in USD. If the app's
+rate cards use another currency, usage and agent tasks go on separate
+statements: after you finalize the period's usage statement, create the
+period's statement again (or run billing for the month again) to get one in
+USD with the agent tasks.
+Invoice exports show one line per skill and price.
+
 ### MCP callers become customers
 
 For an MCP server behind OAuth (`gregale mcp server auth enable --mode
@@ -1605,6 +1618,10 @@ that includes the feature.
   `-` for none. Clients cannot set it. It is absent when the features could
   not be read, so treat a missing header as "no". Asynchronous runs carry it
   too; calls between your own apps do not.
+- **Ask in code.** `tenantHasFeature(request, 'exports')` in Node,
+  `tenant_has_feature(request, "exports")` in Python and
+  `faas.TenantHasFeature(r, "exports")` in Go read that header, for example to
+  hide a button. They answer "no" when it is missing.
 - **Asynchronous requests** are checked when they are accepted, not when they
   run. WebSockets and streams are checked when they open. Calls between your
   own apps are not checked.
@@ -1628,7 +1645,10 @@ that includes the feature.
   Leave out `--expires` for a grant that does not end. It outlives plan
   changes; `feature revoke` removes it.
 - **What a customer has.** `gregale api tenant feature get --id TENANT_ID`
-  lists each feature, whether the customer has it, and why.
+  lists each feature, whether the customer has it, and why. The customer reads
+  its own with a tenant token that has `platform_tenant:plan:read`:
+  `GET /v1/platform-tenant-self/features` lists what it has and what a plan it
+  can pick would add. The hosted upgrade page names each plan's features.
 - **Deleting.** A feature that a plan or route uses cannot be deleted
   (`409 platform_tenant_feature_in_use`). A deleted app keeps its routes until
   it is purged.

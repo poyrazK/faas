@@ -49,7 +49,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
-			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
+			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text,
+			name text NOT NULL DEFAULT '');
 		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
 		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
 			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
@@ -59,7 +60,8 @@ func open(t *testing.T) *pgxpool.Pool {
 			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
-		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
+		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready',
+			name text NOT NULL DEFAULT '', scope text NOT NULL DEFAULT 'default');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
 			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz,
@@ -80,7 +82,11 @@ func open(t *testing.T) *pgxpool.Pool {
 			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
+		CREATE TABLE inbound_webhook_endpoints (id uuid PRIMARY KEY, app_id uuid NOT NULL, account_id uuid NOT NULL, name text NOT NULL, provider text NOT NULL);
+		CREATE TABLE workflow_webhook_bindings (endpoint_id uuid PRIMARY KEY, workflow_name text NOT NULL);
+		CREATE TABLE compute_node_db_logins (login text PRIMARY KEY, node_name text NOT NULL);
 		CREATE TABLE stored_workflows (app_id uuid NOT NULL, name text NOT NULL, draft jsonb NOT NULL, published jsonb);`); err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +185,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
 		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
 		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
+		"20261211195818300_sandbox_desktop_help_challenges.sql", "20261211195818400_sandbox_desktop_help_challenges_validate.sql",
 		// ADR-20261211201414: drag and check (kind CHECK v14).
 		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
 		// ADR-20261214102716: browser request rules (kind CHECK v15).
@@ -210,8 +217,15 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261221110913200_agent_run_sandbox_sessions.sql",
 		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
 		"20261221232534100_sandbox_tools.sql",
+		"20261223095508100_sandbox_tool_spend.sql", "20261223095508200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
-		"20261222073826100_sandbox_browser_payment_frames.sql"} {
+		"20261222073826100_sandbox_browser_payment_frames.sql",
+		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
+		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
+		// ADR-20261223120000: agents released with an app.
+		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
+		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -255,7 +269,8 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042010_agent_event_subscriptions.sql", "20261217122042020_agent_platform_events.sql",
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
-	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"}
+	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
+	"20261223191826010_agent_missions.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

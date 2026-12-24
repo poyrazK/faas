@@ -2,6 +2,7 @@
 """Unit tests for tested_tree.py (docs/adr/20261122170000-continuous-unit-lane.md)."""
 import importlib.util
 import pathlib
+import re
 import unittest
 
 HERE = pathlib.Path(__file__).parent
@@ -83,6 +84,28 @@ class DecideTest(unittest.TestCase):
                 self.assertEqual(got["paths"], ["pkg/apid/a.go"])
 
 
+class SinceTest(unittest.TestCase):
+    def test_commits_since(self):
+        self.assertEqual(tt.commits_since("", T), [T])
+        self.assertEqual(tt.commits_since("s", T, revs=[T, "b", "a"]), [T, "b", "a"])
+
+    def test_an_earlier_merge_that_needs_a_run_makes_the_release_run(self):
+        # A and B break pkg/sched together; B never shipped; T is up to date.
+        tested = decide()
+        b = {"verdict": "run", "reason": "#6: B", "pull": 6, "head": "b", "paths": ["pkg/sched/b.go"],
+             "interaction": {"own": ["pkg/sched/b.go"], "others": ["pkg/sched/a.go"]}}
+        got = tt.combine([tested, b])
+        self.assertEqual((got["verdict"], got["reason"], got["paths"]), ("run", "#6: B", ["pkg/sched/b.go"]))
+        self.assertEqual(got["pull"], 7)
+
+    def test_every_commit_tested_is_tested(self):
+        self.assertEqual(tt.combine([decide(), decide()])["verdict"], "tested")
+
+    def test_the_released_commit_alone_keeps_its_plan(self):
+        plan = decide(light=False)
+        self.assertEqual(tt.combine([plan]), plan)
+
+
 class MergedPullTest(unittest.TestCase):
     def test_only_the_pull_this_commit_merged(self):
         class GH:
@@ -95,6 +118,39 @@ class MergedPullTest(unittest.TestCase):
     def test_normalise(self):
         self.assertEqual(tt.normalise("./pkg/apid"), "github.com/onebox-faas/faas/pkg/apid")
         self.assertEqual(tt.normalise("github.com/onebox-faas/faas/cmd/x"), "github.com/onebox-faas/faas/cmd/x")
+
+
+class BuildMemoryTest(unittest.TestCase):
+    """The build job stays inside the build runner's memory limit: at that
+    limit the kernel throttles the job instead of failing it, and from
+    2026-12-22 nearly every unit build hung there until its timeout."""
+
+    def setUp(self):
+        root = HERE.parent.parent
+        workflow = (root / ".github/workflows/release-units.yml").read_text(encoding="utf-8")
+        self.build = workflow[workflow.index("\n  build:\n"):workflow.index("\n  warm-build-cache:\n")]
+        makefile = (root / "Makefile").read_text(encoding="utf-8")
+        self.heavy = re.search(r"^TEST_HEAVY_PKGS \?= (.+)$", makefile, re.M).group(1).split()
+
+    def test_every_step_compiles_under_the_soft_limit(self):
+        job_env = self.build[self.build.index("\n    env:\n"):self.build.index("\n    steps:\n")]
+        self.assertRegex(job_env, r"\n      GOMEMLIMIT: 3GiB\n")
+        self.assertRegex(job_env, r"\n      GOFLAGS: -p=2\n")
+
+    def test_tests_compile_one_package_at_a_time_and_end(self):
+        runs = re.findall(r"^.*\bgo test\b.*$", self.build, re.M)
+        commands = [r.strip() for r in runs if not r.strip().startswith(("#", "echo"))]
+        self.assertEqual(commands, ['timeout -k 30s "$left" go test -p 1 -ldflags=-w -count=1 "$@" || rc=$?'])
+        # Inside the job's timeout, and never 0, which `timeout` reads as "no limit".
+        self.assertIn("left=$(( 1500 - SECONDS ))", self.build)
+        self.assertIn("(( left > 0 )) || left=1", self.build)
+        self.assertGreater(int(re.search(r"^    timeout-minutes: (\d+)$", self.build, re.M).group(1)) * 60, 1500)
+
+    def test_heavy_test_packages_compile_bounded(self):
+        flags = re.search(r"^ +GOFLAGS: '(.+)'$", self.build, re.M).group(1)
+        for package in [*self.heavy, "pkg/api", "pkg/api_test"]:
+            with self.subTest(package=package):
+                self.assertIn(f'"-gcflags=github.com/onebox-faas/faas/{package}=-dwarf=false -c=1"', flags)
 
 
 if __name__ == "__main__":

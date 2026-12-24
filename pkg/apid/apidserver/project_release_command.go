@@ -19,7 +19,7 @@ func (s *server) prepareSafeProjectCommands(ctx context.Context, acct state.Acco
 	var command *api.ProjectReleaseCommand
 	for i, app := range apps {
 		workload := scan.Workloads[i]
-		manifest, problem := loadSourceRefManifest(source, app, acct.Plan, s.agentStepsAllowed(acct))
+		manifest, problem := loadSourceRefManifest(source, app, acct.Plan, s.manifestAgents(acct))
 		if problem != nil {
 			return problem
 		}

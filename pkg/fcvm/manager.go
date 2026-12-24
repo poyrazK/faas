@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
@@ -1107,6 +1107,7 @@ type Manager struct {
 	instanceStops     map[string]*instanceStop
 	pendingCleanup    map[string]*instanceCleanup
 	appAdmissionGuard func(context.Context, string) error // configured before serving
+	observedDrain     *hostAbsence                        // nil: only the native journal retires drain members
 	// pendingProcessExits closes the small hand-off race between
 	// JailerVMM reporting a child exit and Wake publishing the
 	// instance into live. A process can pass readiness and exit
@@ -1330,11 +1331,11 @@ type Manager struct {
 	// configured" — a Wake call with SealedEnvEntries set is
 	// rejected with ErrNoHostKey rather than silently dropping
 	// plaintext. vmmd owns the on-disk files.
-	hostIdentities []*age.X25519Identity
+	hostIdentities []*agekey.Identity
 	// registryIdentities open the registry passwords a builder VM pulls its
 	// base images with (ADR-20261026091500): the build seal domain, then
 	// the fleet and host identities. nil leaves builders anonymous.
-	registryIdentities []*age.X25519Identity
+	registryIdentities []*agekey.Identity
 	// buildRegistryMirror, when set, serves builders their private
 	// registries through secretd instead (ADR-20261110210000 slice 3j-3).
 	buildRegistryMirror BuildRegistryMirror
@@ -1355,7 +1356,7 @@ type Manager struct {
 	runtimeOpener RuntimeSecretOpener
 	// captureRecipient, when set, is what crash-capture keys are sealed to
 	// in place of the first host identity's recipient (slice 3e).
-	captureRecipient *age.X25519Recipient
+	captureRecipient *agekey.Recipient
 	// sealChunked makes sealed captures use crashcrypt's v2 format (slice
 	// 3d-5).
 	sealChunked bool
@@ -1861,8 +1862,8 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 // SetHostIdentities directly with the slice returned by
 // secretbox.LoadHostKeys(dir) so the multi-recipient fallback across
 // the rotation overlap window is wired in.
-func (m *Manager) SetHostIdentity(id *age.X25519Identity) {
-	m.hostIdentities = []*age.X25519Identity{id}
+func (m *Manager) SetHostIdentity(id *agekey.Identity) {
+	m.hostIdentities = []*agekey.Identity{id}
 }
 
 // SetHostIdentities attaches the multi-identity unseal key set.
@@ -1876,7 +1877,7 @@ func (m *Manager) SetHostIdentity(id *age.X25519Identity) {
 // NOT safe to call concurrently with Wake; production wires it
 // before serving traffic. A nil or empty slice leaves the Manager
 // in the same "no host age configured" posture as SetHostIdentity(nil).
-func (m *Manager) SetHostIdentities(ids []*age.X25519Identity) {
+func (m *Manager) SetHostIdentities(ids []*agekey.Identity) {
 	if len(ids) == 0 {
 		m.hostIdentities = nil
 		return
@@ -3882,7 +3883,7 @@ func (m *Manager) metricsImageScan(image, severity string, count int) {
 // HostIdentity returns the identity the Manager was constructed with
 // (nil if SetHostIdentity was never called). Used by tests and by the
 // daemon's start-up self-check.
-func (m *Manager) HostIdentity() *age.X25519Identity {
+func (m *Manager) HostIdentity() *agekey.Identity {
 	if len(m.hostIdentities) == 0 {
 		return nil
 	}
@@ -4307,6 +4308,9 @@ type WakeRequest struct {
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
 	sandboxManifest string
+	// agentRunManifest likewise marks an agent run that boots an image of its
+	// own (Lease.AgentRunManifest).
+	agentRunManifest string
 	// sandboxDockerBoot is Lease.SandboxDockerBoot.
 	sandboxDockerBoot string
 	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
@@ -5452,6 +5456,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
+	lease.AgentRunManifest = req.agentRunManifest
 	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
@@ -6901,7 +6906,7 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 		// imaged's placeholder for a scan that failed, not findings (#5709:
 		// customers read "9999 fix-available CRITICAL vulnerabilities").
 		return "scan_failed", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
-			"Base image scan unavailable",
+			api.ScanCriticalTitleScanUnavailable,
 			fmt.Sprintf("Gregale could not finish the vulnerability scan of its base image %q, so Gregale will not start instances on it until the scan completes; this is a platform problem, not your code", baseKey))
 	}
 	if now := time.Now(); n > 0 && scan.FixableCriticalSince != nil && !scan.FixableCriticalSince.After(now) && now.Before(scan.FixableCriticalSince.Add(api.BaseScanCriticalBootGrace)) {

@@ -42,13 +42,19 @@ type Claim struct {
 	TimeoutSec   int
 	Attempt      int
 	Harness      Harness
-	Template     string
+	// ImageKey is the storage key of the image Gregale built for the version
+	// (ADR-20261223120000 §6); "" for a preset, or when it is not stored.
+	ImageKey string
+	Template string
 	// Integrations and AIBudgetMillicents come from the version (ADR-20261027090010
 	// §7); a zero budget takes the plan's default.
 	Integrations       map[string]string
 	AIBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
 	Checkout *Checkout
+	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
+	// these or a checkout.
+	Source *RunSource
 	// Context is the agent context the run names, if any
 	// (ADR-20261027090019 §3).
 	Context    *RunContext
@@ -61,6 +67,15 @@ type Claim struct {
 	// CapabilityPolicy is the version's capability policy
 	// (ADR-20261027090016 amendment 1); nil allows only the models.
 	CapabilityPolicy *api.AgentCapabilityPolicy
+	// RecordContent keeps the run's output text on its timeline
+	// (ADR-20261222121500 amendment 1).
+	RecordContent bool
+	// KeepWorkspace keeps the run's workspace, and Continue is the one it
+	// starts from, if any (ADR-20261223080000).
+	KeepWorkspace bool
+	Continue      *Continuation
+	// CancelRequested is a run that was asked to stop before this claim.
+	CancelRequested bool
 }
 
 // ClaimRun moves the oldest claimable queued run to starting under token.
@@ -95,6 +110,9 @@ func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Dura
 					return fmt.Errorf("read claimed run: %w", err)
 				}
 				if claim, err = claimFrom(row, token); err != nil {
+					return err
+				}
+				if claim.Continue, err = s.continuation(ctx, tx, runID); err != nil {
 					return err
 				}
 				claim.Context, err = s.runContext(ctx, tx, runID)
@@ -310,6 +328,8 @@ type Finish struct {
 	// DeliveriesOff marks a replica that cannot deliver: a succeeded run's
 	// declared deliveries fail at once instead of waiting their window.
 	DeliveriesOff bool
+	// Workspace is what the run left for a follow-up; nil records nothing.
+	Workspace *SavedWorkspace
 }
 
 // FinishRun records a terminal state and the run's outputs in one
@@ -330,6 +350,9 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 	outputs := sqlc.InsertAgentRunOutputsParams{RunID: runID, AccountID: accountID, Result: result,
 		Files: files, LogTail: f.LogTail, LogTruncated: f.LogTruncated}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
+			return err
+		}
 		delivering, err := s.beginDelivering(ctx, tx, accountID, runID, token, f, outputs)
 		if err != nil || delivering {
 			return err
@@ -471,7 +494,11 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
-		QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls}
+		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+	if row.SourceSha256.Valid {
+		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
+	}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String
 		c.Prompt = &prompt

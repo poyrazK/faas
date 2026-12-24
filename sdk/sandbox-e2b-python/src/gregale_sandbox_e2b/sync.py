@@ -48,7 +48,7 @@ class SyncResult:
     remote: str
     direction: str
     dry_run: bool
-    #: False when conflicts stopped the sync. Nothing changed, except that a
+    #: False when conflicts or held deletes stopped the sync. Nothing changed, except that a
     #: conflict met by the push comes after the pull: ``pulled`` counts what it
     #: changed locally, and those changes are kept.
     applied: bool = False
@@ -60,6 +60,9 @@ class SyncResult:
     conflicts: List[wsync.Conflict] = field(default_factory=list)
     left_local: List[str] = field(default_factory=list)
     left_remote: List[str] = field(default_factory=list)
+    #: Deletes over the limit: without ``allow_deletes`` they stop the sync
+    #: before it changes anything.
+    held_deletes: List[wsync.BulkDelete] = field(default_factory=list)
 
 
 def _remote_manifest(conn: Connection, rel: str, matcher: wsync.Matcher) -> List[wsync.Entry]:
@@ -98,6 +101,7 @@ def sync_workspace(
     direction: str = "both",
     on_conflict: str = "fail",
     dry_run: bool = False,
+    allow_deletes: bool = False,
     state_dir: Optional[str] = None,
 ) -> SyncResult:
     """Syncs local_dir with a directory of the session's workspace."""
@@ -126,8 +130,9 @@ def sync_workspace(
         conflicts=plan.conflicts,
         left_local=plan.left_local,
         left_remote=plan.left_remote,
+        held_deletes=[] if allow_deletes else wsync.bulk_deletes(plan, base),
     )
-    if plan.conflicts or dry_run:
+    if plan.conflicts or result.held_deletes or dry_run:
         return result
 
     if plan.pull or plan.keep_both:

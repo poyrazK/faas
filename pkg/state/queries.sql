@@ -2094,6 +2094,7 @@ SELECT d.id::text AS deployment_id, d.app_id::text AS app_id, a.slug AS app_slug
 FROM deployments d
 JOIN apps a ON a.id = d.app_id
 WHERE d.status = 'live' AND d.deleted_at IS NULL AND a.status = 'active'
+  AND a.type <> 'agents' -- has no VM (ADR-20261223120000 §9)
   AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.deployment_id = d.id AND NOT s.stale AND NOT s.delete_pending)
 ORDER BY (d.rootfs_key = '') DESC, d.created_at DESC, d.id
 LIMIT sqlc.arg(row_limit)::int;
@@ -13237,6 +13238,15 @@ WITH candidate_apps AS (
  WHERE e.received_at<sqlc.arg(before) ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
 )
 DELETE FROM issue_events e USING expired x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueEraseExpiredExplanations :execrows
+-- ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+-- them. Clearing issue_id erases the run's evidence and answer.
+WITH expired AS (
+ SELECT l.run_id FROM agent_run_issues l JOIN app_resource_accounts c ON c.app_id=l.app_id
+ WHERE l.issue_id IS NOT NULL AND c.plan=sqlc.arg(plan) AND l.created_at<sqlc.arg(before)
+ ORDER BY l.created_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF l SKIP LOCKED
+)
+UPDATE agent_run_issues l SET issue_id=NULL FROM expired x WHERE l.run_id=x.run_id;
 -- name: IssuePurgeExpiredTokens :execrows
 WITH expired AS (
  SELECT expired_token.id FROM issue_ingest_tokens expired_token WHERE expired_token.expires_at < sqlc.arg(now)
@@ -15639,6 +15649,14 @@ ON CONFLICT(deployment_id,workload_name) DO UPDATE SET artifact_id=EXCLUDED.arti
 -- name: PublishDeploymentRegistryMainRootfs :execrows
 UPDATE deployments SET rootfs_path=sqlc.arg(rootfs_path)::text,rootfs_key=sqlc.arg(storage_key)::text,rootfs_bytes=sqlc.arg(content_bytes)::bigint
 WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imaging','snapshotting');
+
+-- name: CopyDeploymentAgentCard :exec
+-- ADR-20261218143724 §2.1: a deployment made from another one's artifact
+-- serves the same agent card.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
+ WHERE c.deployment_id = sqlc.arg(from_deployment)::uuid AND d.id = sqlc.arg(to_deployment)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
 
 -- name: StampDeploymentRuntimeBase :exec
 UPDATE deployments SET runtime_base=sqlc.arg(runtime_base)::text
@@ -22181,6 +22199,40 @@ WHERE a.id = sqlc.arg(app_id) AND a.status <> 'deleted' AND NOT a.maintenance_mo
   )
 FOR SHARE OF a,d;
 
+-- name: AppAgentTriggerWorkflows :one
+-- The generated workflows of the agents an app has released
+-- (ADR-20261223120000 §4), with the deployment they run on.
+SELECT t.deployment_id::uuid AS deployment_id, jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
+FROM app_agent_triggers(sqlc.arg(app_id)::uuid) t GROUP BY t.deployment_id;
+
+-- name: AgentTriggerForSource :one
+SELECT t.definition::jsonb AS definition FROM app_agent_triggers(sqlc.arg(app_id)::uuid) t
+WHERE t.definition->'workflow'->'trigger'->>'source' = sqlc.arg(source)::text LIMIT 1;
+
+-- name: ListAgentTriggerScheduleCandidates :many
+SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
+       jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
+FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+JOIN apps a ON a.id = managed.app_id
+JOIN app_resource_accounts ac ON ac.app_id = a.id
+CROSS JOIN LATERAL app_agent_triggers(a.id) t
+WHERE ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL AND ac.plan <> 'free'
+  AND (sqlc.narg(after_app_id)::uuid IS NULL OR a.id > sqlc.narg(after_app_id)::uuid)
+  AND (sqlc.narg(owner_node_id)::uuid IS NULL OR a.node_id = sqlc.narg(owner_node_id)::uuid)
+  AND t.definition->>'kind' = 'schedule'
+GROUP BY a.id, t.deployment_id
+ORDER BY a.id LIMIT sqlc.arg(batch_limit);
+
+-- name: LockAgentTriggerTarget :one
+SELECT a.account_id, d.id AS deployment_id,
+       (SELECT coalesce(jsonb_agg(t.definition->'workflow'), '[]'::jsonb) FROM app_agent_triggers(a.id) t)::jsonb AS workflows, ac.plan
+FROM apps a JOIN LATERAL lock_app_resource_account(a.id,false,false) ac ON true
+JOIN deployments d ON d.app_id = a.id
+WHERE a.id = sqlc.arg(app_id) AND a.status <> 'deleted' AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
+  AND ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL
+  AND d.id = app_released_deployment(a.id, 'default')
+FOR SHARE OF a,d;
+
 -- Replay reads and locks one retained occurrence inside the app admission lock.
 -- The replay run identity is separate from the original skipped outcome.
 -- name: GetWorkflowScheduleOccurrenceForReplay :one
@@ -22274,7 +22326,10 @@ SELECT * FROM workflow_schedule_cursors WHERE app_id = $1 AND workflow_name = $2
 SELECT * FROM workflow_schedule_cursors WHERE app_id = $1 ORDER BY workflow_name;
 
 -- name: PruneWorkflowScheduleCursors :exec
+-- An app's own workflows and its agents' triggers are admitted from different
+-- deployments, so each prunes only its own cursors.
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = sqlc.arg(app_id)
+AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text) = sqlc.arg(agent_triggers)::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(sqlc.arg(workflows)::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
@@ -26660,7 +26715,9 @@ SELECT (jsonb_build_object(
     'project_deploy_rollback_members_deployment_id_fkey', (SELECT count(*) FROM project_deploy_rollback_members WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
     -- Verification leases (ADR-20261122220000 amendment 2) hold a deployment
     -- only while unexpired; an expired one opens no secrets.
-    'deployment_verification_leases_deployment_id_fkey', (SELECT count(*) FROM deployment_verification_leases WHERE deployment_id = sqlc.arg(deployment_id)::uuid AND expires_at > now())
+    'deployment_verification_leases_deployment_id_fkey', (SELECT count(*) FROM deployment_verification_leases WHERE deployment_id = sqlc.arg(deployment_id)::uuid AND expires_at > now()),
+    -- Agent test cases (ADR-20261223120000 §5) hold a deployment until they finish.
+    'deployment_agent_tests_deployment_id_fkey', (SELECT count(*) FROM deployment_agent_tests WHERE deployment_id = sqlc.arg(deployment_id)::uuid AND finished_at IS NULL)
 ) || jsonb_build_object(
     'api_sandbox_release_admissions_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_release_admissions WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
     'api_sandbox_runs_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_runs WHERE source_deployment_id = sqlc.arg(deployment_id)::uuid),
@@ -34356,3 +34413,26 @@ INSERT INTO sandbox_dedicated_egress_billing_periods
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz,
         sqlc.arg(address_days)::integer, sqlc.arg(cents_per_month)::bigint, sqlc.arg(amount_cents)::bigint)
 ON CONFLICT (account_id, period_start) DO NOTHING;
+
+-- name: SettleAgentsOnlyApp :one
+-- ADR-20261223120000 §9: an app takes its kind from the first source it
+-- deploys. Only an app with no release and none in progress may change, and
+-- only one that asks for no other execution mode.
+UPDATE apps a SET
+  type = CASE WHEN sqlc.arg(agents_only)::boolean THEN 'agents' ELSE 'app' END,
+  workload_class = CASE WHEN sqlc.arg(agents_only)::boolean THEN 'job' ELSE 'http' END,
+  manifest = CASE WHEN sqlc.arg(agents_only)::boolean
+    THEN coalesce(a.manifest, '{}'::jsonb) || '{"execution_mode":"job"}'::jsonb
+    ELSE coalesce(a.manifest, '{}'::jsonb) - 'execution_mode' END
+WHERE a.id = sqlc.arg(app_id)::uuid AND a.status <> 'deleted'
+  AND a.type = CASE WHEN sqlc.arg(agents_only)::boolean THEN 'app' ELSE 'agents' END
+  AND (NOT sqlc.arg(agents_only)::boolean
+    OR coalesce(a.manifest->>'execution_mode', '') IN ('', 'request') AND a.workload_class = 'http')
+  AND NOT EXISTS (SELECT 1 FROM deployments d
+    WHERE d.app_id = a.id AND d.status NOT IN ('failed', 'cancelled'))
+RETURNING a.id;
+
+-- name: DeploymentWaitsForAgents :one
+-- A release that waits for the images or the required test cases of its
+-- hosted agents (ADR-20261223120000 §5, §6).
+SELECT deployment_waits_for_agents(sqlc.arg(deployment_id)::uuid)::boolean AS waits;

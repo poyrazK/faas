@@ -38,6 +38,7 @@ from .filesystem import (
 )
 from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
 from .volume import Volume
+from .wsync import BulkDelete as SyncBulkDelete
 from .wsync import Conflict as SyncConflict
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
@@ -94,6 +95,7 @@ __all__ = [
     "SnapshotInfo",
     "SYNC_MAX_ENTRIES",
     "SYNC_MAX_TRANSFER_BYTES",
+    "SyncBulkDelete",
     "SyncConflict",
     "SyncConflictException",
     "SyncPlannedOp",

@@ -120,7 +120,8 @@ type features struct {
 
 // withOptionalFeatures turns on what the environment asks for: checkouts
 // (FAAS_AGENTD_CHECKOUTS), output file contents (FAAS_AGENTD_OUTPUT_FILES)
-// and deliveries (FAAS_AGENTD_DELIVERIES). Checkouts, output files and
+// kept workspaces (FAAS_AGENTD_RUN_WORKSPACES) and deliveries
+// (FAAS_AGENTD_DELIVERIES). Checkouts, output files, workspaces and
 // bucket deliveries use the artifact store; checkouts and GitHub deliveries
 // use githubd. Bucket deliveries also need the S3 gateway's https origin in
 // FAAS_AGENTD_S3_ENDPOINT.
@@ -129,8 +130,9 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 	checkouts, outputs, deliveries := on("FAAS_AGENTD_CHECKOUTS"), on("FAAS_AGENTD_OUTPUT_FILES"), on("FAAS_AGENTD_DELIVERIES")
 	endpoint := strings.TrimSpace(getenv("FAAS_AGENTD_S3_ENDPOINT"))
 	buckets := deliveries && endpoint != ""
+	workspaces := on("FAAS_AGENTD_RUN_WORKSPACES")
 	var backend storage.StorageBackend
-	if checkouts || outputs || buckets {
+	if checkouts || outputs || buckets || workspaces {
 		var err error
 		if backend, err = storage.BackendFromEnvContext(ctx); err != nil {
 			return nil, fmt.Errorf("agentd: artifact store: %w", err)
@@ -150,6 +152,13 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 	if outputs {
 		replica.WithOutputFiles(&agentd.OutputFiles{Storage: backend})
 		log.Info("agentd: output files enabled")
+	}
+	if workspaces {
+		replica.WithWorkspaces(&agentd.Workspaces{Store: f.store, Storage: backend})
+		log.Info("agentd: run workspaces enabled")
+	} else {
+		// Those kept before the switch went off still expire.
+		replica.WithWorkspaceCleanup(f.store, storage.BackendFromEnvContext)
 	}
 	if deliveries {
 		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics)
@@ -230,6 +239,8 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.DesktopRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUNS")) == "1"
 	// Amendment 1: a turn's actions in one call, and the screen after it.
 	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
+	// Amendment 5: a wait between them no longer ends the group.
+	scfg.DesktopRunWaitSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS")) == "1"
 	return scfg, nil
 }
 

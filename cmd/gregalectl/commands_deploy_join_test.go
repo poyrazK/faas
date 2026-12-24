@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/manifest"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/releaseinstall"
@@ -352,6 +352,7 @@ func TestNodeJoinPrestagesRuntimeBasesBeforeDrain(t *testing.T) {
 		"FAAS_IMAGED_PRESTAGE_ONLY=1",
 		"FAAS_GUEST_INIT=/opt/faas/prestage/",
 		"FAAS_FUNCTION_RUNNER_NODE24=/opt/faas/prestage/",
+		"FAAS_EXECUTION_PYTHON_DATA_V1_BASE_REF={{ faas_code_runs_python_data_image }}",
 		"LoadCredential=faas_fleet_age_identity",
 	} {
 		if !strings.Contains(block, token) {
@@ -1738,7 +1739,7 @@ func TestDeployJoinApply_RendersProviderConnectionOverride(t *testing.T) {
 			"FAAS_DEPLOY_BASE_REF_NODE22=ghcr.io/example/runner-node22@sha256:1111111111111111111111111111111111111111111111111111111111111111\n"+"FAAS_DEPLOY_BASE_REF_PYTHON312=ghcr.io/example/runner-python312@sha256:2222222222222222222222222222222222222222222222222222222222222222\n"+"FAAS_DEPLOY_BASE_REF_GO124=ghcr.io/example/runner-go124@sha256:3333333333333333333333333333333333333333333333333333333333333333\n"+"FAAS_DEPLOY_BASE_REF_GO124_ALPINE=ghcr.io/example/runner-go124-alpine@sha256:4444444444444444444444444444444444444444444444444444444444444444\n"+"FAAS_DEPLOY_BASE_REF_NODE24=ghcr.io/example/runner-node24@sha256:5555555555555555555555555555555555555555555555555555555555555555\n"+"FAAS_DEPLOY_BASE_REF_PYTHON313=ghcr.io/example/runner-python313@sha256:6666666666666666666666666666666666666666666666666666666666666666\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fleetIdentity, err := age.GenerateX25519Identity()
+	fleetIdentity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

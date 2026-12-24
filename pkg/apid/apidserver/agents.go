@@ -3,14 +3,15 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -19,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -40,10 +42,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log:         s.log,
 		StartStream: startSSEStream,
 	}
+	if s.store != nil {
+		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
+		h.ImageBuilds = s.agentImageBuilds()
+	}
 	if pool != nil {
 		keys := agentpayload.Keys{
-			Recipients: func() ([]*age.X25519Recipient, error) { return accountRecipients(hostSecretRecipient()) },
-			Identities: func(ctx context.Context) []*age.X25519Identity {
+			Recipients: func() ([]*agekey.Recipient, error) { return accountRecipients(hostSecretRecipient()) },
+			Identities: func(ctx context.Context) []*agekey.Identity {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}
@@ -61,6 +67,90 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		s.agentContexts.SuiteAgent = h.SuiteAgent
 	}
 	s.configureAgentCallbacks(h)
+	// ADR-20261218143724: missions are released per account by a platform
+	// flag under the agents capability.
+	// The thread's app decides the organization, as for other app work.
+	h.MissionsReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(acct, app))
+	}
+	// ADR-20261218143724 §2: the agent directory has its own flag.
+	h.DirectoryReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentDirectory, appFlagSubject(acct, app))
+	}
+	// ADR-20261218143724 §4: the mission channel has its own flag.
+	h.MissionChannelReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentMissionChannel, appFlagSubject(acct, app))
+	}
+	// ADR-20261218143724 §3: agents in other accounts have their own flag.
+	h.CrossAccountReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentCrossAccount, appFlagSubject(acct, app))
+	}
+	// ADR-20261218143724 slice 5c: outside A2A agents need agent_a2a.
+	// Slice 1d: a call that waited for a mission budget decision runs as its
+	// app's workload caller, as long as the app and its owner are live.
+	h.ResumeCaller = func(ctx context.Context, accountID, appID string) (*agents.CallbackCaller, error) {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil {
+			return nil, err
+		}
+		if app.AccountID != accountID || app.Status == state.AppDeleted {
+			return nil, agents.ErrResumeCallerGone
+		}
+		owner, err := state.AppResourceAccount(ctx, s.store, app)
+		if err != nil {
+			return nil, err
+		}
+		if !owner.Active() {
+			return nil, fmt.Errorf("%w: its owner is not active", agents.ErrResumeCallerGone)
+		}
+		acct, err := s.store.AccountByID(ctx, app.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		return &agents.CallbackCaller{Account: acct, AppID: app.ID}, nil
+	}
+	h.A2AMissions = func(ctx context.Context, slug string) bool {
+		app, err := s.store.AppBySlug(ctx, slug)
+		if err != nil {
+			return false
+		}
+		owner, err := s.store.AccountByID(ctx, app.AccountID)
+		return err == nil && s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(owner, app))
+	}
+	h.A2AOutboundReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentA2A, appFlagSubject(acct, app))
+	}
+	// Amendment 14: a remote's credential may be a secret group value of the
+	// organization; naming one needs the right to manage its secret groups,
+	// since the remote's owner picks where the value is sent.
+	h.A2ASecretOwner = s.a2aSecretOwner
+	h.OpenA2ACredential = func(ctx context.Context, accountID, group, key, remoteID string) ([]byte, error) {
+		open := s.a2aCredentialOpener.Load()
+		if open == nil {
+			return nil, &agents.A2ACredentialRefused{Reason: "secret group credentials for outside agents are not on for this control plane"}
+		}
+		return (*open)(ctx, accountID, group, key, remoteID)
+	}
 	s.configureObservations(h)
 	s.configureHostedApprovalInbox(h)
 	s.configureHostedMCP(pool, h)
@@ -146,14 +236,25 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	if s.sessions != nil {
 		if signer, err := agents.NewCallbackSigner(s.sessions.BindingKey()); err == nil {
 			h.Callbacks = signer
+			// Slice 5d: every apid hashes A2A chain ancestors with the same key.
+			if st, ok := h.Store.(*agentstore.Store); ok {
+				st.WithA2AChainHash(signer.A2AChainHash)
+			}
 		} else {
 			s.log.Warn("agent callbacks disabled", "err", err)
 		}
 	}
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
+	if s.cliAuthURLBase != "" {
+		h.MissionReviewBase = s.missionReviewURL("")
+	}
+
 	// ADR-20261027090019 amendment 5: runs name contexts once every agent
 	// node attaches their drives.
 	h.RunContextsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunContexts, acct) }
+	// ADR-20261223080000: versions keep workspaces, and runs continue them,
+	// once every agent node saves and restores them.
+	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -202,6 +303,35 @@ func (s *server) agentHandlers(w http.ResponseWriter) (*agents.Handler, bool) {
 		return nil, false
 	}
 	return s.agentAPI, true
+}
+
+// agentMissionRoute serves an owner mission route once the agent_missions
+// flag is on for the account and the organization the request acts under
+// (ADR-20261218143724 slice 1b). Before that the routes do not exist.
+func (s *server) agentMissionRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentMissions, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agent missions are not available for this account"))
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
+// agentDirectoryRoute serves an owner directory route once the
+// agent_directory flag is on for the account (ADR-20261218143724 §2).
+func (s *server) agentDirectoryRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentDirectory, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "the agent directory is not available for this account"))
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
 }
 
 // withAgentOutputFiles lets the agent API serve output files from the
@@ -277,6 +407,49 @@ func (s *server) createAgentRun(w http.ResponseWriter, r *http.Request, acct sta
 	}
 }
 
+func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.CreateDevRun(w, r, acct)
+	}
+}
+
+func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.Adopt(w, r, acct)
+	}
+}
+
+// listDeploymentAgentTests answers for a deployment of the caller only; any
+// other reads as missing.
+func (s *server) listDeploymentAgentTests(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	dep, err := s.store.DeploymentByID(r.Context(), r.PathValue("deployment"))
+	if err == nil {
+		var app state.App
+		if app, err = s.store.AppByID(r.Context(), dep.AppID); err == nil && app.AccountID != acct.ID {
+			err = state.ErrNotFound
+		}
+	}
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		s.notFound(w, "no such deployment")
+	case err != nil:
+		logCustomerFailure(s.log, "load deployment", err)
+		api.WriteProblem(w, api.ErrInternal(api.DetailServerFailure))
+	default:
+		h.DeploymentTests(w, r, acct, dep.ID)
+	}
+}
+
+func (s *server) uploadAgentDevSource(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.UploadDevSource(w, r, acct)
+	}
+}
+
 func (s *server) listAgentRuns(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRuns(w, r, acct)
@@ -298,6 +471,12 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunEvents(w, r, acct)
+	}
+}
+
+func (s *server) getAgentRunEventContent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRunEventContent(w, r, acct)
 	}
 }
 
@@ -622,6 +801,152 @@ func (s *server) deliverGitHubSubscriptions(ctx context.Context, accountID, deli
 		return nil
 	}
 	return s.agentAPI.DeliverGitHubEvent(ctx, accountID, deliveryID, event)
+}
+
+// agentListingRoute serves a receiving account's listing route once the
+// agent_cross_account flag is on for it (ADR-20261218143724 §3.1).
+func (s *server) agentListingRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentCrossAccount, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agents in other accounts are not available for this account"))
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
+// agentOrgRoute serves a calling organization's allowance or approval
+// route: the org is loaded from {slug} and only its owners and admins may
+// act (ADR-20261218143724 §3.1).
+func (s *server) agentOrgRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentOrgFlagRoute(platformflags.AgentCrossAccount, "agents in other accounts are not available for this account", serve)
+}
+
+// agentRemoteRoute serves an organization's outside A2A agent route once
+// the agent_a2a flag is on (ADR-20261218143724 slice 5c).
+func (s *server) agentRemoteRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentOrgFlagRoute(platformflags.AgentA2A, "outside A2A agents are not available for this account", serve)
+}
+
+// a2aSecretOwner authorizes naming one of the organization's secret group
+// values as an outside agent's credential and returns the groups' owner.
+func (s *server) a2aSecretOwner(w http.ResponseWriter, r *http.Request, orgID string) (string, bool) {
+	if !s.requireOrgAction(w, r, authz.OrgActionManageSecretGroups) {
+		return "", false
+	}
+	org, err := s.store.OrgByID(r.Context(), orgID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal(""))
+		return "", false
+	}
+	if !org.ResourceOwnershipEnabled {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSecretGroupOwnershipRequired,
+			"Organization billing adoption required", "complete organization billing adoption before using organization secret groups"))
+		return "", false
+	}
+	owner, err := state.AppResourceAccount(r.Context(), s.store, state.App{AccountID: org.ID, OrgID: org.ID})
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal(""))
+		return "", false
+	}
+	return owner.ID, true
+}
+
+func (s *server) agentOrgFlagRoute(flag, off string, serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.loadOrg(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(flag, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", off))
+			return
+		}
+		if !s.requireOrgAction(w, r, authz.OrgActionManageAppSecurity) {
+			return
+		}
+		mem, ok := s.requireMembership(w, r)
+		if !ok {
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct, mem.OrgID)
+		}
+	})
+}
+
+// serveA2A authenticates an A2A request and hands it to the agent's A2A
+// server (ADR-20261218143724 slice 5a). A consumer key of the app makes its
+// consumer the caller; any other bearer goes through the ordinary API key
+// path. The card of a public listing needs no credential.
+func (s *server) serveA2A(w http.ResponseWriter, r *http.Request) {
+	slug, rest := r.PathValue("slug"), r.PathValue("rest")
+	if rest != "" {
+		rest = "/" + rest
+	}
+	ctx := r.Context()
+	app, err := s.store.AppBySlug(ctx, slug)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	owner, err := s.store.AccountByID(ctx, app.AccountID)
+	if err != nil || !s.platformFlagFor(platformflags.AgentA2A, appFlagSubject(owner, app)) {
+		http.NotFound(w, r)
+		return
+	}
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	switch {
+	case !bearer || token == "":
+		h.ServeA2A(w, r, slug, rest, agentstore.A2ACaller{})
+	case api.ValidConsumerKeyFormat(token):
+		consumer, ok := s.a2aConsumerKey(r, app, token)
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="a2a"`)
+			api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "Unauthorized", "send a valid key for this agent"))
+			return
+		}
+		h.ServeA2A(w, r, slug, rest, agentstore.A2ACaller{Consumer: consumer})
+	default:
+		// A token of the listing's external OAuth issuer (slice 5a-2).
+		caller, handled, err := h.A2AOAuthCaller(ctx, slug, token)
+		if handled {
+			switch {
+			case err == nil:
+				h.ServeA2A(w, r, slug, rest, caller)
+			case agents.IsA2AOAuthRefusal(err):
+				w.Header().Set("WWW-Authenticate", `Bearer realm="a2a", error="invalid_token"`)
+				api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "Unauthorized", "send a valid token of this agent's OAuth issuer, for its audience"))
+			default:
+				api.WriteProblem(w, api.ErrCapacity("could not check the token"))
+			}
+			return
+		}
+		scopes := api.ScopesReadSurface
+		if r.Method != http.MethodGet {
+			scopes = api.ScopesDeployWriteSurface
+		}
+		s.authLimited(s.requireMFA(s.requireScope(scopes...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			h.ServeA2A(w, r, slug, rest, agentstore.A2ACaller{Account: acct.ID})
+		})))(w, r)
+	}
+}
+
+// a2aConsumerKey resolves a consumer key of the app to its active consumer.
+func (s *server) a2aConsumerKey(r *http.Request, app state.App, token string) (string, bool) {
+	prefix, _, _ := strings.Cut(strings.TrimPrefix(token, api.ConsumerKeyPrefix), "_")
+	key, err := s.store.ConsumerKeyByAppAndPrefix(r.Context(), app.AccountID, app.ID, prefix)
+	if err != nil || !state.CredentialMatches(state.CredentialColumnConsumerKey, api.HashConsumerKey(token), key.Hash) || key.RevokedAt != nil ||
+		(key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now())) || key.ConsumerID == "" {
+		return "", false
+	}
+	consumer, err := s.store.GetAPIConsumerByID(r.Context(), app.AccountID, key.ConsumerID)
+	if err != nil || consumer.AppID != app.ID || !consumer.Active() {
+		return "", false
+	}
+	return consumer.ID, true
 }
 
 // agentContextRoute adapts an agent context handler method to an account

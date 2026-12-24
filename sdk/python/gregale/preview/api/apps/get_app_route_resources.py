@@ -99,7 +99,8 @@ def sync_detailed(
 
      Joins each instance's per-minute memory and CPU with the routes that
     instance served in the same minutes. A memory peak is a minute whose
-    memory rose by at least high_memory_rise_mb above where it started; a
+    memory rose by at least high_memory_rise_mb above where it started, or
+    above where the instance's previous minute ended when that is lower; a
     CPU peak is a minute whose busiest second reached 80% of the CPU limit.
     For each route the response gives the share of peaks it was in flight
     for, how often it ran at all, and the p95 peak in minutes with and
@@ -141,7 +142,8 @@ def sync(
 
      Joins each instance's per-minute memory and CPU with the routes that
     instance served in the same minutes. A memory peak is a minute whose
-    memory rose by at least high_memory_rise_mb above where it started; a
+    memory rose by at least high_memory_rise_mb above where it started, or
+    above where the instance's previous minute ended when that is lower; a
     CPU peak is a minute whose busiest second reached 80% of the CPU limit.
     For each route the response gives the share of peaks it was in flight
     for, how often it ran at all, and the p95 peak in minutes with and
@@ -178,7 +180,8 @@ async def asyncio_detailed(
 
      Joins each instance's per-minute memory and CPU with the routes that
     instance served in the same minutes. A memory peak is a minute whose
-    memory rose by at least high_memory_rise_mb above where it started; a
+    memory rose by at least high_memory_rise_mb above where it started, or
+    above where the instance's previous minute ended when that is lower; a
     CPU peak is a minute whose busiest second reached 80% of the CPU limit.
     For each route the response gives the share of peaks it was in flight
     for, how often it ran at all, and the p95 peak in minutes with and
@@ -218,7 +221,8 @@ async def asyncio(
 
      Joins each instance's per-minute memory and CPU with the routes that
     instance served in the same minutes. A memory peak is a minute whose
-    memory rose by at least high_memory_rise_mb above where it started; a
+    memory rose by at least high_memory_rise_mb above where it started, or
+    above where the instance's previous minute ended when that is lower; a
     CPU peak is a minute whose busiest second reached 80% of the CPU limit.
     For each route the response gives the share of peaks it was in flight
     for, how often it ran at all, and the p95 peak in minutes with and

@@ -297,9 +297,15 @@ from .analytics_export_event import AnalyticsExportEvent
 from .analytics_export_event_flags import AnalyticsExportEventFlags
 from .analytics_export_event_properties import AnalyticsExportEventProperties
 from .analytics_export_event_source import AnalyticsExportEventSource
+from .analytics_identify import AnalyticsIdentify
+from .analytics_identify_properties import AnalyticsIdentifyProperties
+from .analytics_identities_result import AnalyticsIdentitiesResult
 from .analytics_ingest_key import AnalyticsIngestKey
 from .analytics_ingest_key_kind import AnalyticsIngestKeyKind
 from .analytics_ingest_key_list import AnalyticsIngestKeyList
+from .analytics_profile_set import AnalyticsProfileSet
+from .analytics_profile_set_properties import AnalyticsProfileSetProperties
+from .analytics_profiles_result import AnalyticsProfilesResult
 from .analytics_release_review import AnalyticsReleaseReview
 from .analytics_release_review_list import AnalyticsReleaseReviewList
 from .analytics_release_review_request import AnalyticsReleaseReviewRequest
@@ -348,6 +354,7 @@ from .api_consumer_response_status import APIConsumerResponseStatus
 from .api_consumer_route_usage import APIConsumerRouteUsage
 from .api_consumer_signed_up_webhook_payload import APIConsumerSignedUpWebhookPayload
 from .api_consumer_spend_cap_response import APIConsumerSpendCapResponse
+from .api_consumer_statement_agent_task_response import APIConsumerStatementAgentTaskResponse
 from .api_consumer_statement_fee_response import APIConsumerStatementFeeResponse
 from .api_consumer_statement_fee_response_kind import APIConsumerStatementFeeResponseKind
 from .api_consumer_trial_response import APIConsumerTrialResponse
@@ -6124,6 +6131,7 @@ from .platform_tenant_self_consumer_revocation_response import PlatformTenantSel
 from .platform_tenant_self_consumers_response import PlatformTenantSelfConsumersResponse
 from .platform_tenant_self_deployment_response import PlatformTenantSelfDeploymentResponse
 from .platform_tenant_self_deployment_response_status import PlatformTenantSelfDeploymentResponseStatus
+from .platform_tenant_self_features_response import PlatformTenantSelfFeaturesResponse
 from .platform_tenant_self_health_response import PlatformTenantSelfHealthResponse
 from .platform_tenant_self_health_response_band import PlatformTenantSelfHealthResponseBand
 from .platform_tenant_self_hostname_response import PlatformTenantSelfHostnameResponse
@@ -6132,6 +6140,7 @@ from .platform_tenant_self_plan import PlatformTenantSelfPlan
 from .platform_tenant_self_plan_change import PlatformTenantSelfPlanChange
 from .platform_tenant_self_plan_change_kind import PlatformTenantSelfPlanChangeKind
 from .platform_tenant_self_plan_change_request import PlatformTenantSelfPlanChangeRequest
+from .platform_tenant_self_plan_feature import PlatformTenantSelfPlanFeature
 from .platform_tenant_self_plan_response import PlatformTenantSelfPlanResponse
 from .platform_tenant_self_plan_tier_mode import PlatformTenantSelfPlanTierMode
 from .platform_tenant_self_statement_list_response import PlatformTenantSelfStatementListResponse
@@ -9789,9 +9798,15 @@ __all__ = (
     "AnalyticsExportEventFlags",
     "AnalyticsExportEventProperties",
     "AnalyticsExportEventSource",
+    "AnalyticsIdentify",
+    "AnalyticsIdentifyProperties",
+    "AnalyticsIdentitiesResult",
     "AnalyticsIngestKey",
     "AnalyticsIngestKeyKind",
     "AnalyticsIngestKeyList",
+    "AnalyticsProfileSet",
+    "AnalyticsProfileSetProperties",
+    "AnalyticsProfilesResult",
     "AnalyticsReleaseReview",
     "AnalyticsReleaseReviewList",
     "AnalyticsReleaseReviewRequest",
@@ -9840,6 +9855,7 @@ __all__ = (
     "APIConsumerRouteUsage",
     "APIConsumerSignedUpWebhookPayload",
     "APIConsumerSpendCapResponse",
+    "APIConsumerStatementAgentTaskResponse",
     "APIConsumerStatementFeeResponse",
     "APIConsumerStatementFeeResponseKind",
     "APIConsumerTrialResponse",
@@ -15328,6 +15344,7 @@ __all__ = (
     "PlatformTenantSelfConsumersResponse",
     "PlatformTenantSelfDeploymentResponse",
     "PlatformTenantSelfDeploymentResponseStatus",
+    "PlatformTenantSelfFeaturesResponse",
     "PlatformTenantSelfHealthResponse",
     "PlatformTenantSelfHealthResponseBand",
     "PlatformTenantSelfHostnameResponse",
@@ -15336,6 +15353,7 @@ __all__ = (
     "PlatformTenantSelfPlanChange",
     "PlatformTenantSelfPlanChangeKind",
     "PlatformTenantSelfPlanChangeRequest",
+    "PlatformTenantSelfPlanFeature",
     "PlatformTenantSelfPlanResponse",
     "PlatformTenantSelfPlanTierMode",
     "PlatformTenantSelfStatementListResponse",

@@ -34,6 +34,9 @@ type sandboxSnapshotShape struct {
 	// browser is the browser shape (ADR-20261116182615 §2): captured after
 	// a Chromium prewarm, restored only by browser sessions.
 	browser bool
+	// docker is the Docker shape (ADR-20261207161113 §13): captured with the
+	// Docker Engine's binaries in its page cache.
+	docker bool
 }
 
 // sandboxSnapshot is a captured snapshot and the exact drive1 it holds.
@@ -54,14 +57,21 @@ type sandboxSnapshot struct {
 const (
 	sandboxSnapshotCaptureTimeout = 3 * time.Minute
 	sandboxDesktopCaptureTimeout  = 6 * time.Minute
+	// sandboxDockerCaptureExtra covers reading the Docker Engine (fcvm's
+	// sandboxDockerPrewarmTimeout and its slack) on top of the rest.
+	sandboxDockerCaptureExtra = 2 * time.Minute
 )
 
 // sandboxCaptureTimeout is the budget for capturing spec's warm snapshot.
 func sandboxCaptureTimeout(spec SandboxSpec) time.Duration {
+	timeout := sandboxSnapshotCaptureTimeout
 	if storagekey.IsSandboxDesktopBase(spec.BaseKey) {
-		return sandboxDesktopCaptureTimeout
+		timeout = sandboxDesktopCaptureTimeout
 	}
-	return sandboxSnapshotCaptureTimeout
+	if spec.Docker {
+		timeout += sandboxDockerCaptureExtra
+	}
+	return timeout
 }
 
 // sandboxDriveKey is the drive1 a session boots.
@@ -74,11 +84,13 @@ func sandboxDriveKey(spec SandboxSpec) string {
 
 func (r *AgentRunner) sandboxShape(node string, spec SandboxSpec) sandboxSnapshotShape {
 	shape := sandboxSnapshotShape{node: node, base: spec.BaseKey, drive: spec.LayerKey, vcpu: spec.VCPU, memMiB: spec.MemSizeMiB,
-		cpuMilli: spec.CPUMillicores, network: spec.Network, browser: spec.Browser}
+		cpuMilli: spec.CPUMillicores, network: spec.Network, browser: spec.Browser, docker: spec.Docker}
 	if spec.ImageKey != "" {
 		// A template's snapshot holds the account's image: its slot is the
 		// account's own.
 		shape.drive, shape.account = storagekey.SandboxImageIdentity(spec.ImageKey), spec.AccountID
+		// Its engine, if any, is the image's own: no Docker shape.
+		shape.docker = false
 	}
 	return shape
 }
@@ -118,6 +130,18 @@ func (r *AgentRunner) useSandboxSnapshot(ctx context.Context, shape sandboxSnaps
 	return snap
 }
 
+// sessionSandboxSnapshot is the snapshot a session restores and the slot
+// holding it: its shape's, or for a Docker session whose shape has none, the
+// same machine's without Docker, which only starts the engine slower.
+func (r *AgentRunner) sessionSandboxSnapshot(ctx context.Context, shape sandboxSnapshotShape, spec SandboxSpec) (*AgentRunSnapshot, sandboxSnapshotShape) {
+	snap := r.useSandboxSnapshot(ctx, shape, spec)
+	if snap == nil && shape.docker {
+		shape.docker = false
+		snap = r.useSandboxSnapshot(ctx, shape, spec)
+	}
+	return snap, shape
+}
+
 // dropSandboxSnapshot empties the slot if it still holds snap, and retires
 // the capture.
 func (r *AgentRunner) dropSandboxSnapshot(ctx context.Context, shape sandboxSnapshotShape, snap *AgentRunSnapshot) {
@@ -130,6 +154,43 @@ func (r *AgentRunner) dropSandboxSnapshot(ctx context.Context, shape sandboxSnap
 	r.snapMu.Unlock()
 	if held {
 		r.retireSandboxSnapshot(ctx, s.captureID)
+	}
+}
+
+// claimSessionCapture claims the capture a cleanly ended session has earned
+// its machine, and returns the shape to capture. A Docker session captures
+// the shape without Docker first when that has no snapshot: every session of
+// the machine can restore it, and the next Docker session adds the Docker one.
+// A shape whose capture failed is left alone for SandboxWarmSnapshotRetryMin,
+// or every session of it would boot one more VM for nothing.
+func (r *AgentRunner) claimSessionCapture(ctx context.Context, shape sandboxSnapshotShape, spec SandboxSpec) (sandboxSnapshotShape, bool) {
+	if shape.docker {
+		plain := shape
+		plain.docker = false
+		if r.sandboxSnapshotFor(plain, spec) == nil {
+			shape = plain
+		}
+	}
+	r.snapMu.Lock()
+	failed, ok := r.sandboxCaptureFailed[shape]
+	r.snapMu.Unlock()
+	if ok && time.Since(failed) < api.SandboxWarmSnapshotRetryMin*time.Minute {
+		return shape, false
+	}
+	return shape, r.claimSandboxCapture(ctx, shape, spec)
+}
+
+// noteSandboxCaptureLocked records how a shape's capture ended, and forgets
+// failures too old to matter. The caller holds snapMu.
+func (r *AgentRunner) noteSandboxCaptureLocked(shape sandboxSnapshotShape, failed bool, now time.Time) {
+	delete(r.sandboxCaptureFailed, shape)
+	for s, at := range r.sandboxCaptureFailed {
+		if now.Sub(at) >= api.SandboxWarmSnapshotRetryMin*time.Minute {
+			delete(r.sandboxCaptureFailed, s)
+		}
+	}
+	if failed {
+		r.sandboxCaptureFailed[shape] = now
 	}
 }
 
@@ -191,11 +252,11 @@ func (r *AgentRunner) idleSandboxSlotLocked(now time.Time) (sandboxSnapshotShape
 // this one may not have checked the slot's recorded snapshot yet.
 func (r *AgentRunner) captureSandbox(ctx context.Context, p AgentRunPlacement, spec SandboxSpec, shape sandboxSnapshotShape, release func()) {
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, sandboxCaptureTimeout(spec))
-	defer cancel()
 	capture := SandboxSpec{Instance: p.Instance, SandboxID: spec.SandboxID, AccountID: spec.AccountID, Plan: spec.Plan,
 		BaseKey: spec.BaseKey, LayerKey: spec.LayerKey, ImageKey: spec.ImageKey, VCPU: spec.VCPU, MemSizeMiB: spec.MemSizeMiB,
-		CPUMillicores: spec.CPUMillicores, Network: spec.Network, Browser: spec.Browser}
+		CPUMillicores: spec.CPUMillicores, Network: spec.Network, Browser: spec.Browser, Docker: shape.docker}
+	ctx, cancel := context.WithTimeout(ctx, sandboxCaptureTimeout(capture))
+	defer cancel()
 	namespace := storagekey.SandboxSnapshotNamespace(spec.AccountID, spec.ImageKey != "")
 	captureID, began, err := r.beginSandboxCapture(ctx, shape, sandboxDriveKey(spec), namespace)
 	var snap *AgentRunSnapshot
@@ -211,6 +272,7 @@ func (r *AgentRunner) captureSandbox(ctx context.Context, p AgentRunPlacement, s
 	now := time.Now()
 	r.snapMu.Lock()
 	delete(r.sandboxCapturing, shape)
+	r.noteSandboxCaptureLocked(shape, err != nil, now)
 	if began && err == nil {
 		r.sandboxSnaps[shape] = sandboxSnapshot{snap: snap, driveKey: sandboxDriveKey(spec), captureID: captureID, lastUsed: now, touched: now}
 	}
@@ -236,6 +298,9 @@ func (r *AgentRunner) runSandboxCapture(ctx context.Context, nodeID string, spec
 func sandboxSlotID(shape sandboxSnapshotShape) string {
 	id := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%d\x00%s\x00%t", shape.node, shape.base, shape.drive, shape.account,
 		shape.vcpu, shape.memMiB, shape.cpuMilli, shape.network, shape.browser)
+	if shape.docker {
+		id += "\x00docker"
+	}
 	sum := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(sum[:16])
 }

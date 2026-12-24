@@ -169,6 +169,23 @@ check, and control-plane roles converge before the nodes. Form actions and
 extract are in rc.406; request rules first ship in rc.408. `TestSandboxBrowserFeatures` (tests/journeys)
 checks form actions and request rules on the deployment.
 
+### Browser help requests
+
+`faas_sandbox_browser_help` renders apid's `FAAS_SANDBOX_BROWSER_HELP`
+(ADR-20261202083459 amendment 1): a browser agent's `request_help`. Turn it
+on only once vmmd on every compute node, agentd and meterd run a release that
+carries it, and the live view (`FAAS_SANDBOX_BROWSER_LIVE`) is on. An older
+meterd would send the request as a CAPTCHA alert. Check it on a browser
+session of your own account:
+
+```
+gregale sandbox browser action run <id> request_help --reason other
+```
+
+The account's email names the session and `gregale sandbox browser watch <id>
+--control`. `sandbox_browser_help_requests_total{reason="other"}` goes up by
+one.
+
 ### Shared static egress pool
 
 `faas_sandbox_static_egress` (`group_vars/control_plane/sandbox_sessions.yml`)
@@ -366,6 +383,18 @@ converge that:
 
 Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
 block at the next converge.
+
+#### Waits inside a group
+
+`faas_sandbox_desktop_run_wait_steps: true` (ADR-20261215080439 amendment 5)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS=1` while grouping is on. A
+`wait` between two actions is then a step of their `desktop_steps` action.
+Before the switch, every agent-run node's vmmd must run a release that has the
+step: an older vmmd refuses the action, so the turn's first block fails with
+"step N is not one of the step kinds". Converge while no run is mid-turn, with
+the query above; the same holds for turning it off. Check that a run whose
+model waits between a click and typing shows one `desktop_steps` action whose
+steps include `desktop_wait`.
 
 ## 8. Brokered credentials
 

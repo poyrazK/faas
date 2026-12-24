@@ -146,6 +146,8 @@ type SandboxDesktopStep struct {
 	Target        string   `json:"target,omitempty"`
 	Ref           int      `json:"ref,omitempty"`
 	ElementAction string   `json:"element_action,omitempty"`
+	// WaitMS is how long an api.SandboxDesktopStepWait step pauses.
+	WaitMS int `json:"wait_ms,omitempty"`
 }
 
 // Args is the step's fields as a desktop action's.
@@ -215,6 +217,8 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			return "direction must be up or down"
 		}
 	case "back", "snapshot":
+	case api.SandboxBrowserActionRequestHelp:
+		return api.ValidateSandboxBrowserHelp(a.Text)
 	case "select":
 		if len(a.Values) == 0 || len(a.Values) > api.SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("select takes 1-%d values (option values or labels)", api.SandboxBrowserSelectValuesMax)

@@ -347,7 +347,7 @@ func forwardV2LifecycleRoundTrip(
 	}
 	if err := stream.Send(&vmmdpb.ForwardHTTPStreamRequest{
 		Frame: &vmmdpb.ForwardHTTPStreamRequest_BodyChunk{BodyChunk: []byte(body)},
-	}); err != nil {
+	}); err != nil && !errors.Is(err, io.EOF) { // EOF: already answered, Recv has the status
 		return 0, "", err
 	}
 	if err := stream.CloseSend(); err != nil {

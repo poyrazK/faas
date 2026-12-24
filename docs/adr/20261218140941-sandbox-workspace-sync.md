@@ -204,6 +204,23 @@ is no longer the one the last sync left, the sandbox has commits of its own:
 its history is kept, the files still sync, and the report says so. The base
 file records that HEAD (`git_head`). `.git` itself is never synced.
 
+### Bulk deletes (amendment 1, owner 2026-12-23)
+
+An emptied, unmounted or `rm -rf`ed directory looks like a request to delete
+the other side's files. A sync therefore stops before changing anything when
+one side would lose more than 50 files, or at least 10 that are over 25% of
+the files both sides last agreed on (`wsync.BulkDeletes`). A delete whose
+contents the same sync writes elsewhere on that side is a move and does not
+count. `--allow-deletes` (MCP `allow_deletes`, SDK `allowDeletes` /
+`allow_deletes` / `AllowDeletes`) makes the deletes. The CLI's JSON error is
+`sandbox_sync_bulk_delete`; a dry run and the SDKs report `held_deletes`.
+
+`--watch` does not stop: it holds that side's deletes, with any put that
+needs one of them gone first, and syncs the rest. The base keeps the held
+paths, so every later sync plans them again, and a one-time sync with
+`--allow-deletes` makes them. What local commits delete from a sandbox that
+fetched origin in the same sync is not held: it lost nothing of its own.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
@@ -229,6 +246,23 @@ go to stderr (exit 1). For large files it also prints how many chunks there
 were, how many the other side already had and how many travelled (`chunks`
 in each side of the `--json` report). `--json` prints a report, or the
 conflict problem.
+
+## Metrics (amendment 2)
+
+`gatewayd-internal` counts the sync calls it serves, for every client:
+
+| Metric | Labels |
+|---|---|
+| `gateway_sandbox_sync_calls_total` | `op` (`manifest`, `push`, `fetch`, `chunks_missing`, `chunks_put`, `chunks_get`), `result` (`ok`, `conflict`, `missing_chunks`, `unsupported`, `not_ready`, `refused`, `failed`, `aborted`) |
+| `gateway_sandbox_sync_duration_seconds` | `op` |
+| `gateway_sandbox_sync_bytes_total` | `op`, `direction` (`in`, `out`) |
+| `gateway_sandbox_sync_tree_bytes_total` | none; the listed trees' sizes, against which `bytes_total` shows what comparing saved |
+| `gateway_sandbox_sync_changes_total` | `change` (`written`, `deleted`, `conflict`) |
+
+Every sync starts with one manifest, so `calls_total{op="manifest"}` counts
+syncs. A client plans before it pushes: a conflict it finds in the plan, or
+deletes it holds, end the sync without another call and are not counted.
+`conflict` is the rarer case of a sandbox write made after the manifest.
 
 ## Compatibility
 

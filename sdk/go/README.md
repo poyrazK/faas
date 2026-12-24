@@ -467,7 +467,8 @@ The middleware also keeps the request's verified customer
 names that customer in `X-Gregale-AI-Customer` on AI gateway calls
 (`$GREGALE_OUTBOUND_URL/i/`, `/r/` and `/p/`), so their tokens and cost count
 toward the customer; a header you set wins. `faas.GregaleCustomerFromContext(ctx)`
-returns it.
+returns it. `faas.TenantHasFeature(r, "exports")` says whether that customer's
+plan includes a [feature](../../docs/api-monetization.md#plan-features).
 
 The middleware also captures `X-Faas-Deadline-Ms`, the time Gregale gives the
 request to run, and the transport sends the time still left on each managed
@@ -563,7 +564,9 @@ It is two-way by default (`Direction`: both, push or pull), three-way
 against the base the last sync agreed on, kept in the same file the
 `gregale sandbox session sync` CLI keeps, so the two can take turns.
 `OnConflict` is fail (default), local, remote or keep-both; `DryRun`
-plans only. It skips `node_modules/` and the like, `.gitignore` /
+plans only. A sync that would lose more than 50 files on one side, or over a
+quarter of the synced files, changes nothing and reports them in
+`HeldDeletes`; `AllowDeletes` makes the deletes. It skips `node_modules/` and the like, `.gitignore` /
 `.gregaleignore` patterns and `.git`, and sends whole files: the CLI adds
 chunked, resumable transfers, the git fast path and `--watch`.
 `internal/wsync` is a copy of the platform's `pkg/wsync`; rewrite it with

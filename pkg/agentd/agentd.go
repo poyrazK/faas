@@ -25,6 +25,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	"github.com/onebox-faas/faas/pkg/agentcontent"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
@@ -41,10 +43,11 @@ type Store interface {
 	VersionPeak(ctx context.Context, accountID, agentID string, version int, checkout bool) (peakMB, runs int, err error)
 	Renew(ctx context.Context, runID, token string, ttl time.Duration) (bool, error)
 	Requeue(ctx context.Context, runID, token string) error
+	DropIssueSource(ctx context.Context, runID, token string) (inputs json.RawMessage, ok bool, err error)
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
-	RecordOutput(ctx context.Context, accountID, runID, token string, n int64) error
+	RecordOutput(ctx context.Context, accountID, runID, token string, n int64, text agentcontent.Part) error
 	PruneTimelines(ctx context.Context) (int64, error)
 }
 
@@ -102,15 +105,18 @@ const recvMaxBytes = (api.AgentRunOutputFilesMaxBytes+agentrunproto.MaxResultByt
 
 // Agentd is one replica.
 type Agentd struct {
-	store     Store
-	schedd    Schedd
-	cfg       Config
-	log       *slog.Logger
-	checkouts *Checkouts
-	contexts  RunContextStore
-	deliverer *Deliverer
-	outputs   *OutputFiles
-	metrics   *Metrics
+	store      Store
+	schedd     Schedd
+	cfg        Config
+	log        *slog.Logger
+	checkouts  *Checkouts
+	contexts   RunContextStore
+	deliverer  *Deliverer
+	outputs    *OutputFiles
+	workspaces *Workspaces
+	// workspaceCleanup deletes expired workspaces.
+	workspaceCleanup *workspaceCleanup
+	metrics          *Metrics
 
 	mu           sync.Mutex
 	backoffUntil time.Time
@@ -355,6 +361,8 @@ type run struct {
 	runCtx context.Context
 	// output is what the run wrote for its timeline; only receive uses it.
 	output outputNote
+	// workspace spools the run's workspace archive; only receive uses it.
+	workspace workspaceSpool
 }
 
 // drive takes one claimed run from starting to a terminal state, or back to
@@ -363,16 +371,36 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 	if !claim.QueuedAt.IsZero() {
 		a.metrics.stage(stageQueue, time.Since(claim.QueuedAt))
 	}
+	if claim.CancelRequested {
+		// The issue it explains was deleted while it waited, or it was queued
+		// again after a cancel: end it before it costs anything.
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateCancelled, OutcomeCode: "cancelled"})
+		return
+	}
 	machine, req, err := prepare(claim)
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 		return
 	}
-	var inputKey string
-	if claim.Checkout != nil {
+	if _, built := agentimage.Digest(claim.Harness.Image); built && claim.ImageKey == "" {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "image_unavailable",
+			OutcomeMessage: "the agent's image is not stored any more; deploy the app again to build it"})
+		return
+	}
+	inputKey, err := a.wireWorkspace(claim, &req)
+	if err != nil {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeWorkspaceUnavailable, OutcomeMessage: err.Error()})
+		return
+	}
+	// A continued run's workspace holds its checkout as the last run left it.
+	if (claim.Checkout != nil || claim.Source != nil) && claim.Continue == nil {
 		prepared := time.Now()
 		key, checkout, err := a.prepareCheckout(ctx, claim)
 		if err != nil {
+			if evidenceOnly, ok := a.withoutIssueSource(ctx, claim, err); ok {
+				a.drive(ctx, evidenceOnly)
+				return
+			}
 			a.checkoutFailed(ctx, claim, err)
 			return
 		}
@@ -414,6 +442,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			Relay: &scheddpb.AgentRunRelay{LeaseToken: claim.LeaseToken, TenantId: claim.TenantID, AgentId: claim.AgentID,
 				AgentVersion: int32(claim.AgentVersion)},
 			InputKey: inputKey, ContextSrcKey: images.SrcKey, ContextDepsKey: images.DepsKey, ContextPkgKey: images.PkgKey,
+			ImageKey:              claim.ImageKey,
 			PauseDuringModelCalls: claim.PauseDuringModelCalls,
 			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
 		}}})
@@ -431,7 +460,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 // api.AgentSizeHistoryMinRuns measured runs of the run's input class. A
 // failed read is logged and sends 0, which books the run in full.
 func (a *Agentd) versionPeak(ctx context.Context, claim agentstore.Claim) int {
-	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil)
+	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil || claim.Source != nil)
 	if err != nil {
 		a.log.Warn("agentd: version peak", "run_id", claim.RunID, "err", err)
 		return 0
@@ -489,6 +518,26 @@ func (a *Agentd) holdLease(ctx context.Context, claim agentstore.Claim, stop con
 	}
 }
 
+// withoutIssueSource turns a run that explains an issue, and whose source can
+// never be fetched, into one that explains it from the evidence alone
+// (ADR-20261223090000). ok is false for every other run and failure.
+func (a *Agentd) withoutIssueSource(ctx context.Context, claim agentstore.Claim, cause error) (agentstore.Claim, bool) {
+	var final *CheckoutError
+	if !errors.As(cause, &final) {
+		return claim, false
+	}
+	inputs, ok, err := a.store.DropIssueSource(ctx, claim.RunID, claim.LeaseToken)
+	if err != nil {
+		a.log.Warn("agentd: drop issue source failed", "run_id", claim.RunID, "err", err)
+	}
+	if err != nil || !ok {
+		return claim, false
+	}
+	a.log.Info("agentd: explaining an issue without its source", "run_id", claim.RunID, "code", final.Code)
+	claim.Inputs, claim.Checkout, claim.QueuedAt = inputs, nil, time.Time{} // Its queue wait is already recorded.
+	return claim, true
+}
+
 // checkoutFailed ends or requeues a run whose checkout was not prepared.
 func (a *Agentd) checkoutFailed(ctx context.Context, claim agentstore.Claim, err error) {
 	var final *CheckoutError
@@ -544,6 +593,7 @@ func (r *run) keepLease(ctx context.Context) {
 }
 
 func (r *run) receive(ctx context.Context) {
+	defer r.dropWorkspaceSpool()
 	for {
 		event, err := r.stream.Recv()
 		if err != nil {
@@ -561,9 +611,11 @@ func (r *run) receive(ctx context.Context) {
 			if err := r.a.store.RecordBoot(ctx, r.claim.RunID, r.claim.LeaseToken, boot); err != nil {
 				r.a.log.Warn("agentd: record boot", "run_id", r.claim.RunID, "err", err)
 			}
+		case event.GetOutput().GetStream() == agentrunproto.StreamWorkspace:
+			r.spoolWorkspace(event.GetOutput().GetChunk())
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
-			r.noteOutput(ctx, len(event.GetOutput().GetChunk()))
+			r.noteOutput(ctx, event.GetOutput().GetChunk())
 		case event.GetUsage() != nil:
 			r.usage(ctx, event.GetUsage())
 		case event.GetResult() != nil:
@@ -626,11 +678,13 @@ func (r *run) result(ctx context.Context, body []byte) {
 	if signal != 0 {
 		f.Signal = &signal
 	}
+	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
 		if err != nil {
 			r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeOutputsUnavailable,
-				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated})
+				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated,
+				Workspace: f.Workspace})
 			return
 		}
 		f.Files = files
@@ -697,7 +751,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
-	r.flushOutput(ctx)
+	r.flushOutput(ctx, true)
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()

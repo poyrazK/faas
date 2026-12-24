@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/mailoutbox"
@@ -25,7 +25,7 @@ func TestVerificationOutboxSignupWiringPreservesResponseAndAtomicIntent(t *testi
 		t.Run(mode, func(t *testing.T) {
 			env := apidserver.SetupPGHandler(t, api.PlanPro)
 			server, pool := *env.S(), *env.Pool()
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}

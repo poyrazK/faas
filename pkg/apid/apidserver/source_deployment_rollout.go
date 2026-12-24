@@ -39,7 +39,11 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	if problem := validateWorkflowDefinitionsAgainstPlan(req.Workflows, acct.Plan, s.agentStepsAllowed(acct)); problem != nil {
 		return state.Deployment{}, nil, problem
 	}
-	app, problem := s.sourceDeploymentApp(r, acct, app, manifest)
+	app, problem := settleAgentsOnlyApp(r.Context(), s.store, app, manifest)
+	if problem != nil {
+		return state.Deployment{}, nil, problem
+	}
+	app, problem = s.sourceDeploymentApp(r, acct, app, manifest)
 	if problem != nil {
 		return state.Deployment{}, nil, problem
 	}
@@ -71,5 +75,8 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	}
 	sched.park(req)
 	rollout, problem := buildDeploymentForInsert(app, req, overrides, limits, acct.Plan)
+	if problem == nil {
+		rollout.AgentVersions, problem = s.deploymentAgents(r.Context(), acct, app, rollout.Scope, manifest)
+	}
 	return rollout, sched, problem
 }

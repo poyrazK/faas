@@ -29,10 +29,11 @@ import (
 // SandboxPrewarmShape is one shape to keep warm on every agent-pool node.
 // Base is a SandboxBases name, empty for the agent base. Browser is the
 // agent base's browser shape (ADR-20261116182615 §2), which only browser
-// sessions restore.
+// sessions restore, and Docker its Docker shape (ADR-20261207161113 §13).
 type SandboxPrewarmShape struct {
 	Base    string
 	Browser bool
+	Docker  bool
 	RAMMB   int
 	VCPU    int
 	Network string
@@ -44,7 +45,7 @@ const sandboxPrewarmAccount = "00000000-0000-0000-0000-000000000000"
 
 // ParseSandboxPrewarm reads FAAS_SCHEDD_SANDBOX_PREWARM: comma-separated
 // base:ram_mb:vcpu:network shapes, base "agent" for the agent base and
-// "browser" for browser sessions on it.
+// "browser" or "docker" for browser or Docker sessions on it.
 func ParseSandboxPrewarm(s string) ([]SandboxPrewarmShape, error) {
 	var out []SandboxPrewarmShape
 	for _, item := range strings.Split(s, ",") {
@@ -78,6 +79,11 @@ func ParseSandboxPrewarm(s string) ([]SandboxPrewarmShape, error) {
 			if ram < api.SandboxBrowserRAMMBMin {
 				return nil, fmt.Errorf("sched: prewarm shape %q: a browser session has at least %d MB", item, api.SandboxBrowserRAMMBMin)
 			}
+		case "docker":
+			shape.Base, shape.Docker = "", true
+			if ram < api.SandboxDockerRAMMBMin {
+				return nil, fmt.Errorf("sched: prewarm shape %q: a Docker session has at least %d MB", item, api.SandboxDockerRAMMBMin)
+			}
 		}
 		out = append(out, shape)
 	}
@@ -94,12 +100,12 @@ func (r *AgentRunner) prewarmSpec(shape SandboxPrewarmShape) (SandboxSpec, bool)
 	}
 	// The process's salt keeps two schedds' captures of one shape on one
 	// node from booting the same instance (amendment 2 §5).
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s\x00%t", r.prewarmSalt, shape.Base, shape.RAMMB, shape.VCPU, shape.Network, shape.Browser)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s\x00%t\x00%t", r.prewarmSalt, shape.Base, shape.RAMMB, shape.VCPU, shape.Network, shape.Browser, shape.Docker)))
 	h := fmt.Sprintf("%x", sum[:16])
 	id := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 	return SandboxSpec{Instance: SandboxInstanceID(id), SandboxID: id, AccountID: sandboxPrewarmAccount, Plan: api.PlanScale,
 		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: shape.VCPU, MemSizeMiB: shape.RAMMB,
-		CPUMillicores: shape.VCPU * 1000, Network: shape.Network, Browser: shape.Browser}, true
+		CPUMillicores: shape.VCPU * 1000, Network: shape.Network, Browser: shape.Browser, Docker: shape.Docker}, true
 }
 
 // PrewarmSandboxesOnce captures each listed shape on each active agent-pool

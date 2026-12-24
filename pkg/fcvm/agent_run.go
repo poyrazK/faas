@@ -32,6 +32,20 @@ const (
 	agentRunDestroyTimeout = 10 * time.Second
 )
 
+// agentRunExchangeTimeout bounds one run's exchange. Restoring and saving a
+// workspace have their own time in the guest (ADR-20261223080000), so
+// neither can cost the run its result.
+func agentRunExchangeTimeout(req agentrunproto.Request) time.Duration {
+	d := time.Duration(req.TimeoutSec)*time.Second + agentRunExchangeSlack
+	if req.Restore != nil {
+		d += api.AgentRunWorkspaceRestoreSec * time.Second
+	}
+	if req.KeepWorkspace != nil {
+		d += api.AgentRunWorkspaceSaveSec * time.Second
+	}
+	return d
+}
+
 // AgentRunWakeRequest is the machine for one agent run (ADR-20261027090010 §6): the
 // agent-base drive0, the platform agent layer (drive1) that holds
 // /etc/faas/agent.json, and the size admission chose. Command, prompt and
@@ -58,6 +72,11 @@ type AgentRunWakeRequest struct {
 	ContextDepsKey string
 	// ContextPkgKey is the context's package image (ADR-20261218233807 §2).
 	ContextPkgKey string
+	// ImageKey boots the agent's own image, a full root filesystem, as drive1
+	// in place of LayerKey (ADR-20261223120000 §6). vmmd stages
+	// /etc/faas/agent.json on the VM's private copy, so the customer's image
+	// is never changed. It cold boots.
+	ImageKey string
 	// Snapshot is the preset snapshot to restore, from
 	// CaptureAgentRunSnapshot; nil, unusable or failing: a cold boot.
 	Snapshot *Snapshot
@@ -72,6 +91,10 @@ type AgentRunWakeRequest struct {
 	// the credit ExtendAgentRun grants. Zero: the request's timeout.
 	Deadline time.Duration
 }
+
+// agentRunManifest is guest-init's agent.json, the marker the platform agent
+// layer carries.
+const agentRunManifest = `{"kind":"agent","version":1}`
 
 // AgentRunRelay is the agent run principal of a run VM's relay (ADR-20261027090010
 // §7, ADR-20261027090016). It is host-only: vmmd mints the relay assertion from it,
@@ -128,6 +151,13 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 		// §3): a run with a context cold boots (ADR-005).
 		req.Snapshot = nil
 	}
+	layer, manifest := req.LayerKey, ""
+	if req.ImageKey != "" {
+		if req.Snapshot != nil {
+			return nil, errors.New("fcvm: an agent run from an image of its own cold boots")
+		}
+		layer, manifest = req.ImageKey, agentRunManifest
+	}
 	var relay *AgentRunRelay
 	if req.Relay != nil {
 		if !req.Relay.Valid() {
@@ -139,9 +169,9 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, agentRunOnly: true, agentRunRelay: relay, agentRunInputKey: req.InputKey,
 		agentRunContextSrcKey: req.ContextSrcKey, agentRunContextDepsKey: req.ContextDepsKey, agentRunContextPkgKey: req.ContextPkgKey,
-		agentRunWaitPauseAfter: req.ModelWaitPauseAfter,
-		AccountID:              req.AccountID, Plan: req.Plan,
-		BaseKey: req.BaseKey, LayerKey: req.LayerKey, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
+		agentRunWaitPauseAfter: req.ModelWaitPauseAfter, agentRunManifest: manifest,
+		AccountID: req.AccountID, Plan: req.Plan,
+		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, Snapshot: req.Snapshot,
 	})
 	if err != nil {
@@ -209,7 +239,7 @@ func (m *Manager) agentRunExchange(ctx context.Context, instance string, inst *I
 	if !ok {
 		return agentrunproto.Result{}, ErrAgentRunNotConfigured
 	}
-	runCtx, stop := context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second+agentRunExchangeSlack)
+	runCtx, stop := context.WithTimeout(ctx, agentRunExchangeTimeout(req))
 	defer stop()
 	conn, err := dialer.DialAgentRun(runCtx, inst.Lease)
 	if err != nil {

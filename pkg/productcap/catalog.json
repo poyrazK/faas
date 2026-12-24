@@ -98,10 +98,15 @@
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
-      "description": "Run a coding-agent harness in a one-shot microVM from the API, a stored workflow step or a broker trigger.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261027090010-agent-runs-and-agent-step",
+      "description": "Run sandbox sessions and coding-agent harnesses in microVMs from the API, a stored workflow step or a broker trigger.",
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/sandbox-beta",
       "acceptance_test": "pkg/e2etest/agentchain/agentchain_metal_test.go::TestMetalAgentPRTriage",
       "routes": [
         "/v1/agent-callbacks",
@@ -141,6 +146,34 @@
       ],
       "consumers": [
         "schedd"
+      ]
+    },
+    {
+      "id": "agents-as-code",
+      "name": "Agents as code",
+      "category": "runtime",
+      "description": "Declare hosted agents in gregale.yaml, release them with the app, and try and test them from the repository.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223120000-agents-as-code",
+      "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgents",
+      "parent": "agents",
+      "settings": [
+        "manifest.agents"
+      ],
+      "routes": [
+        "/v1/agent-tests",
+        "/v1/agents/{}/adoption",
+        "/v1/agents/{}/dev-runs",
+        "/v1/agents/{}/dev-sources"
+      ],
+      "cli": [
+        "agents adopt",
+        "agents dev",
+        "agents pull",
+        "agents test",
+        "agents tests",
+        "agents validate"
       ]
     },
     {
@@ -3258,6 +3291,24 @@
         "/v1/apps/{}/issue-frequency-alert-policy",
         "/v1/apps/{}/issue-impact-alert-policy",
         "/v1/apps/{}/issue-lifecycle-alert-policy"
+      ]
+    },
+    {
+      "id": "issue-explanations",
+      "name": "Issue explanations",
+      "category": "observability",
+      "description": "Ask a hosted agent run to explain an issue from its evidence and the failing commit, and show the answer on the issue.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223090000-explain-an-issue",
+      "acceptance_test": "pkg/apid/apidserver/issue_explanations_test.go::TestIssueExplanationsNeedTheAgentsCapability",
+      "parent": "agents",
+      "routes": [
+        "/v1/apps/{}/issues/{}/explanations"
+      ],
+      "cli": [
+        "issues explain",
+        "issues explanations"
       ]
     },
     {
