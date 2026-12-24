@@ -61,6 +61,12 @@ With Ansible, turn it on in two converges:
    `group_vars/control_plane/code_runs.yml`. Add a `python-data-v1` template
    shape only after step 1.
 
+A data template is captured with NumPy and pandas already imported (ADR-171
+amendment 12). vmmd logs `execution template captured without its profile
+imported` when the import failed or did not finish within 30 s (`err` says
+which); Runs still work, but
+each one imports the libraries itself.
+
 No release moves this digest. The nightly CVE monitor scans it as
 `execution-python-data-v1-pinned`; when it reports a fixable CRITICAL, pin the
 current image within 72 h, or vmmd refuses data runs.

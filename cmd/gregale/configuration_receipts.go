@@ -109,6 +109,7 @@ var appSettingsAdditionalLabels = map[string]string{
 	"after_restore":                   "After-restore hook",
 	"before_checkpoint":               "Before-checkpoint hook",
 	"warmup":                          "Snapshot warm-up path",
+	"issue_capture":                   "Automatic issue capture",
 	"pause":                           "Pause tier",
 	"profiling":                       "Profiling",
 	"startup_deadline_s":              "Startup deadline (seconds)",

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
     from ..models.hosted_agent_run_usage import HostedAgentRunUsage
+    from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
 
 T = TypeVar("T", bound="HostedAgentRun")
@@ -49,6 +50,10 @@ class HostedAgentRun:
     """How a finished hosted run ended."""
     usage: HostedAgentRunUsage | Unset = UNSET
     """What a hosted run has used so far. Only reading one run returns it."""
+    continued_from: UUID | Unset = UNSET
+    """The finished run this run continues."""
+    workspace: HostedAgentRunWorkspace | Unset = UNSET
+    """Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -112,6 +117,14 @@ class HostedAgentRun:
         if not isinstance(self.usage, Unset):
             usage = self.usage.to_dict()
 
+        continued_from: str | Unset = UNSET
+        if not isinstance(self.continued_from, Unset):
+            continued_from = str(self.continued_from)
+
+        workspace: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.workspace, Unset):
+            workspace = self.workspace.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -151,6 +164,10 @@ class HostedAgentRun:
             field_dict["outcome"] = outcome
         if usage is not UNSET:
             field_dict["usage"] = usage
+        if continued_from is not UNSET:
+            field_dict["continued_from"] = continued_from
+        if workspace is not UNSET:
+            field_dict["workspace"] = workspace
 
         return field_dict
 
@@ -160,6 +177,7 @@ class HostedAgentRun:
         from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
         from ..models.hosted_agent_run_usage import HostedAgentRunUsage
+        from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -249,6 +267,20 @@ class HostedAgentRun:
         else:
             usage = HostedAgentRunUsage.from_dict(_usage)
 
+        _continued_from = d.pop("continued_from", UNSET)
+        continued_from: UUID | Unset
+        if isinstance(_continued_from, Unset):
+            continued_from = UNSET
+        else:
+            continued_from = UUID(_continued_from)
+
+        _workspace = d.pop("workspace", UNSET)
+        workspace: HostedAgentRunWorkspace | Unset
+        if isinstance(_workspace, Unset):
+            workspace = UNSET
+        else:
+            workspace = HostedAgentRunWorkspace.from_dict(_workspace)
+
         hosted_agent_run = cls(
             id=id,
             agent=agent,
@@ -271,6 +303,8 @@ class HostedAgentRun:
             finished_at=finished_at,
             outcome=outcome,
             usage=usage,
+            continued_from=continued_from,
+            workspace=workspace,
         )
 
         hosted_agent_run.additional_properties = d

@@ -316,7 +316,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		integration.AIRequestLogEnabled, integration.AIRequestLogContent, integration.AILogExport = false, false, false
 		integration.AISemanticCache, integration.AIAutoPromptCache, integration.AIOnlineEvalPercent = nil, false, 0
 		integration.MaxRetries = 0
-	} else if integration.AIProvider != "" && !h.aiGatewayAdmitsAccount(integration) {
+	} else if integration.AIProvider != "" && !h.aiGatewayAdmitsAccount(integration) && !h.aiAgentAllowed(r, integration, path) {
 		// ADR-998: the staged rollout and the account's plan.
 		h.Metrics.ObserveRejection(metricIntegrationID, "ai_gateway_not_enabled_for_account")
 		writeProblem(w, http.StatusForbidden, "outbound_ai_gateway_unavailable", "The AI gateway is not enabled for this account", "")
@@ -361,6 +361,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if executionIdentity, isExecution, ok = h.callerExecutionIdentity(w, r, integration); !ok {
+			return
+		}
+		if isExecution && dev == nil && integration.AIAgentAllowance && !h.aiGatewayAdmitsAccount(integration) {
+			// The agent allowance is for an app's own calls, not Runs.
+			writeProblem(w, http.StatusForbidden, "outbound_ai_gateway_unavailable", "The AI gateway is not enabled for this account", "")
 			return
 		}
 	}
@@ -1078,7 +1083,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if batch != nil {
-		h.finishBatchCreation(ctx, w, resp, batch, metricIntegrationID)
+		h.finishBatchCreation(ctx, w, resp, batch, decision.LeaseID, metricIntegrationID)
 		return
 	}
 	if aiCall != nil {

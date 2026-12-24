@@ -137,7 +137,10 @@ was lost (`agent_run_restarts_total`), the p95 of each start stage
 placement (`agent_run_duration_seconds`). The **Deliveries** row shows
 deliveries ended, attempts by result and attempt latency
 (`agent_deliveries_total`, `agent_delivery_attempts_total`,
-`agent_delivery_attempt_seconds`). There are no alerts yet; the dogfood
+`agent_delivery_attempt_seconds`). The workspace sync panels show
+`gatewayd-internal`'s `gateway_sandbox_sync_*`: calls by result, failures and
+p95 time by operation, and bytes moved against bytes compared. Their alert is
+`FaasSandboxSyncFailing` (`docs/runbooks/FaasSandboxSyncFailing.md`). The dogfood
 runbook is `docs/runbooks/AgentsDogfood.md`. UID
 `faas-agent-runs-adr-20261027090010`.
 

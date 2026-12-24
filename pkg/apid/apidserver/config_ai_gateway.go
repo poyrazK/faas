@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/outbound"
@@ -61,6 +62,36 @@ func (s *server) aiGateway(next accountHandler) accountHandler {
 		}
 		next(w, r, acct)
 	}
+}
+
+// aiAgentGateway is aiGateway for the endpoints an agent needs: they are also
+// open to an account with only the agent allowance (ADR-20261223163000
+// slice 3).
+func (s *server) aiAgentGateway(next accountHandler) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.aiAgentAllowance(acct) && s.aiGatewayDenied(w, acct) {
+			return
+		}
+		next(w, r, acct)
+	}
+}
+
+func (s *server) aiAgentAllowance(acct state.Account) bool {
+	return outbound.AIAgentAllowanceEnabled(s.platformFlags().Snapshot(), acct.ID, acct.Plan)
+}
+
+// aiIntegrationDenied refuses creating an AI integration the account cannot
+// use: any without the gateway, and with only the agent allowance any but
+// Claude at Anthropic's own origin.
+func (s *server) aiIntegrationDenied(w http.ResponseWriter, acct state.Account, req api.CreateOutboundIntegrationRequest) bool {
+	if !s.aiAgentAllowance(acct) {
+		return s.aiGatewayDenied(w, acct)
+	}
+	if req.AIProvider == api.OutboundAIProviderAnthropic && strings.TrimSuffix(req.Origin, "/") == api.OutboundAIAgentAllowanceOrigin {
+		return false
+	}
+	api.WriteProblem(w, api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan))
+	return true
 }
 
 // aiAccessTokenHost refuses creating an AI access token on an installation

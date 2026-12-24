@@ -1,9 +1,10 @@
 name: ci-light
 
 # Light tier: runs on every pull request push, with a budget of about 10
-# minutes per job. Merges to main do not run it (ADR-20261029121500,
-# amendment 2): scripts/ci/warm_main_caches.py dispatches one run on main when
-# the day's caches, which pull requests restore, are missing.
+# minutes per job. Merges to main do not run it, and a branch without a pull
+# request cannot (ADR-20261029121500, amendments 2 and 3): main-caches.yml
+# calls it on main only, when the day's caches, which pull requests restore,
+# are missing.
 #
 # CI is split into two tiers so the full suite runs a few times a day instead
 # of on every push (it was ~25 jobs x 150-480 runs/day, saturating the hosted
@@ -46,7 +47,9 @@ on:
   # merge_queue rule (docs/adr/20261020214632-automatic-unit-deploy-safety-
   # rails.md, docs/runbooks/MainMergeQueue.md).
   merge_group:
-  workflow_dispatch:
+  # main-caches.yml, on main only. No workflow_dispatch: a dispatched run on a
+  # branch reports the required check names on its head commit.
+  workflow_call:
 
 concurrency:
   group: ci-light-${{ github.ref }}
@@ -81,6 +84,12 @@ jobs:
     # Cold caches and broad API/state changes need room for every selected
     # package; per-package limits remain.
     timeout-minutes: 60
+    env:
+      # `unused` runs single-threaded and takes 54-85% of these packages'
+      # lint time; it reported one finding in the 74 pull request lint
+      # failures sampled on 2026-12-24. The nightly lint shards run it
+      # (ADR-20261029121500, amendment 3).
+      LINT_WITHOUT_UNUSED: "./pkg/state ./pkg/api ./cmd/gregale"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -89,7 +98,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - id: cache-date
-        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # Match full CI's disk preparation: restoring the Go/lint cache can
       # fill the runner before lint starts. This job uses none of these toolchains.
       - name: free runner disk before restoring the lint cache
@@ -206,7 +217,9 @@ jobs:
           fi
           for pkg in "${pkgs[@]}"; do
             echo "Checking $pkg"
-            golangci-lint run --timeout=20m "$pkg" || failed+=("$pkg")
+            args=()
+            if [[ " $LINT_WITHOUT_UNUSED " == *" $pkg "* ]]; then args=(--disable unused); fi
+            golangci-lint run --timeout=20m "${args[@]}" "$pkg" || failed+=("$pkg")
           done
           if (( ${#failed[@]} )); then
             echo "::error::lint failed for: ${failed[*]}"
@@ -276,13 +289,22 @@ jobs:
           GOGC: 100
           GOMAXPROCS: 4
         run: |
+          # Every package's build, which the trim below would drop: changed
+          # packages and importers compile against them on pull requests.
+          go build ./... || echo "::warning::go build ./... fails on main"
           for shard in 1 2 3; do
             for pkg in $(python3 scripts/ci/affected_packages.py pinned --shard "$shard" --shards 3 < /dev/null); do
               echo "Warming $pkg"
-              golangci-lint run --timeout=20m "$pkg" >/dev/null \
+              # The cached results are per linter set: match the step above.
+              args=()
+              if [[ " $LINT_WITHOUT_UNUSED " == *" $pkg "* ]]; then args=(--disable unused); fi
+              golangci-lint run --timeout=20m "${args[@]}" "$pkg" >/dev/null \
                 || echo "::warning::golangci-lint reports findings in $pkg on main; the mega tier's lint shards fail on them"
             done
           done
+      - name: drop cache entries this run did not use
+        if: ${{ !cancelled() && steps.warm.outcome == 'success' }}
+        run: scripts/ci/trim_go_cache.sh
       - name: save Go build + lint cache
         # A key is written once a day, so never save a cache that was not warmed.
         if: ${{ !cancelled() && steps.warm.outcome == 'success' }}
@@ -325,7 +347,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - id: cache-date
-        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # Main's dispatched runs save this family; pull requests only restore it.
       - name: restore Go build + test cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -392,6 +416,7 @@ jobs:
           python3 scripts/ci/last_deployed_test.py
           python3 scripts/ci/cap_past_red_light_test.py
           python3 scripts/ci/warm_main_caches_test.py
+          python3 scripts/ci/trim_go_cache_test.py
           python3 scripts/ci/unit_smoke_test.py
           python3 scripts/ci/rollback_drill_test.py
           python3 scripts/ci/unit_watch_record_test.py
@@ -624,6 +649,14 @@ jobs:
         env:
           FAAS_REPLAY_CHECK_VERSIONS: ${{ steps.migrations.outputs.versions }}
         run: bash scripts/ci/migrations-replay-safety.sh
+      # Pull requests that add a migration need this build; without it the
+      # step below drops it whenever main's last merge added none.
+      - name: warm the migration test build (main)
+        if: success() && github.ref == 'refs/heads/main'
+        run: go test -race -count=1 -run '^$' ./pkg/db ./migrations/...
+      - name: drop cache entries this run did not use
+        if: success() && github.ref == 'refs/heads/main'
+        run: scripts/ci/trim_go_cache.sh
       - name: save Go build + test cache
         # A key is written once a day, so never save a cache that a failed job left partial.
         if: success() && github.ref == 'refs/heads/main'
@@ -703,7 +736,9 @@ jobs:
         with:
           fetch-depth: 2
       - id: cache-date
-        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # The restored cache plus GitOps's large API/state test builds filled
       # the hosted runner's disk (job 126314689446). These Go test shards use
       # none of the preinstalled Android, .NET, GHC or CodeQL toolchains.
@@ -819,22 +854,22 @@ jobs:
           go test -race -p 1 ./pkg/managedpostgres/guestqualification ./pkg/e2etest/postgresstarter ./pkg/e2etest/queuestarter ./pkg/e2etest/servicestarter ./pkg/e2etest/testdata/helloserver
           go test -race -p 1 ./pkg/e2etest -run '^Test(PostgresGuest|StorageGuest|QueueGuest|ServiceGuest)'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        if: matrix.shard == 1
+        if: matrix.shard != 2
         with:
           python-version: '3.12'
       - name: Test published preview qualification contracts
         if: matrix.shard == 1
         run: python3 scripts/first-hour/qualify_git_preview_test.py
       - name: isolated FastAPI first-preview acceptance
-        if: matrix.shard == 1
+        if: matrix.shard == 3
         env:
-          GOCACHE: ${{ runner.temp }}/first-preview-go-cache
           GOMEMLIMIT: 5GiB
           GOGC: "50"
           GOMAXPROCS: "2"
-          GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver_test=-dwarf=false -c=1"'
+          # The flags of the related-tests step below, so both share one build.
+          GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
         run: |
-          if ! grep -qE '^(pkg/(api|apid/apidserver|githubd|mcpmanagement|state)/.*(first_git_preview|first_git_production|first_git_actions|first_git_activation|first_git_reviews|repository_preview|first_preview|preview_verification|preview_set|account_dispatch)|cmd/gregale/(cmd_preview_first|cmd_start|cmd_promote|main\.go)|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+          if ! grep -qE '^(pkg/(api|apid/apidserver|githubd|mcpmanagement|state)/.*(first_git_preview|first_git_production|first_git_actions|first_git_activation|first_git_reviews|repository_preview|first_preview|preview_verification|preview_set|account_dispatch)|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
             exit 0
           fi
           python3 -m venv "$RUNNER_TEMP/first-preview-python"
@@ -869,6 +904,18 @@ jobs:
             python3 scripts/sandbox_sdk_pack.py check
           fi
           [[ "$ran" == 1 ]] || echo "no sandbox SDK changed"
+      # The run_code tool through the real Claude, OpenAI and Vercel AI SDKs,
+      # against a local fake server: no key and no billed call.
+      - name: run_code agent tool examples
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^(examples/run-code-tool/|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+            npm --prefix examples/run-code-tool ci --ignore-scripts --no-audit --no-fund
+            npm --prefix examples/run-code-tool test
+          else
+            echo "no change to examples/run-code-tool"
+          fi
       - name: generated Python PostgreSQL starter TLS recovery
         if: matrix.shard == 1
         env:
@@ -955,6 +1002,12 @@ jobs:
               GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 4 -timeout="$package_timeout" "${other_pkgs[@]}" || status=1
             fi
           fi
+          # Any command or flag edit can leave the generated CLI reference
+          # stale. A warning: a stale main must not fail every CLI change.
+          if [[ " $LARGE " == *" ./cmd/gregale "* ]]; then
+            go test -count=1 -timeout=8m -run '^TestMarkdownReferenceFresh$' ./cmd/gregale \
+              || echo "::warning file=docs/cli-reference.md::the CLI reference check failed; if it is stale, run: go run ./cmd/gregale man --markdown > docs/cli-reference.md"
+          fi
           for pkg in $LARGE; do
             runs="$(python3 scripts/ci/select_package_tests.py --package "${pkg#./}" --cap "$SELECTIVE_CAP" --batch-size 50 --base "$LIGHT_DIFF_BASE" < "$RUNNER_TEMP/changed-paths.txt")"
             if [[ -z "$runs" ]]; then
@@ -990,6 +1043,12 @@ jobs:
           pkgs="$(python3 scripts/ci/affected_packages.py pinned --shard "$SHARD" --shards 3 < /dev/null)"
           # shellcheck disable=SC2086 # space-separated package list
           go test -count=1 -run '^$' $pkgs
+          # Every package's build, which the trim below would drop: changed
+          # packages and importers compile against them on pull requests.
+          go build ./... || echo "::warning::go build ./... fails on main"
+      - name: drop cache entries this run did not use
+        if: ${{ !cancelled() && steps.warm.outcome == 'success' }}
+        run: scripts/ci/trim_go_cache.sh
       - name: save Go build + test cache
         # A key is written once a day, so never save a cache that was not warmed.
         if: ${{ !cancelled() && steps.warm.outcome == 'success' }}
@@ -1032,7 +1091,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: cache-date
-        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - name: restore Go build + test cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -1069,6 +1130,9 @@ jobs:
               "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" "GOPATH=$(go env GOPATH)" \
               "GOTOOLCHAIN=${GOTOOLCHAIN:-local}" "DATABASE_URL=${DATABASE_URL:-}" "FAAS_SKIP_PG_TESTS=${FAAS_SKIP_PG_TESTS:-}" \
             go test -count=1 -timeout=12m -run '^TestBootContract_' ./cmd/e2e/...
+      - name: drop cache entries this run did not use
+        if: success() && github.ref == 'refs/heads/main'
+        run: scripts/ci/trim_go_cache.sh
       - name: save Go build + test cache
         # A key is written once a day, so never save a cache that a failed job left partial.
         if: success() && github.ref == 'refs/heads/main'

@@ -209,6 +209,26 @@ func TestVerify_FailsOnCorruptedBinary(t *testing.T) {
 	}
 }
 
+func TestManifestMatchesBinary(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "exe")
+	if err := os.WriteFile(path, []byte("signed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("signed"))
+	signed := "sha256:" + hex.EncodeToString(sum[:])
+	other := "sha256:" + strings.Repeat("b", 64)
+	m := Manifest{DaemonHashes: map[string]string{"apid": signed, "vmmd": other}, ToolHashes: map[string]string{"vmmd-stream-bridge": signed}}
+	for name, want := range map[string]bool{"apid": true, "vmmd-stream-bridge": true, "vmmd": false, "unknown": false} {
+		if got, err := m.MatchesBinary(name, path); err != nil || got != want {
+			t.Errorf("MatchesBinary(%s) = %t, %v; want %t", name, got, err, want)
+		}
+	}
+	if got, err := m.MatchesBinary("apid", filepath.Join(dir, "missing")); err == nil || got {
+		t.Errorf("MatchesBinary of a missing file = %t, %v; want an error", got, err)
+	}
+}
+
 func TestVerify_FailsOnUnexpectedFile(t *testing.T) {
 	root := t.TempDir()
 	gitSHA := "0123456789abcdef0123456789abcdef01234567"
