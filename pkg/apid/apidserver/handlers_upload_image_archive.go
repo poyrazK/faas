@@ -91,7 +91,7 @@ func (s *server) resolveUploadedSourceTree(partPath string, acct state.Account, 
 	tree := uploadedSourceTree{manifestApp: app}
 	tree.manifestApp.RootDir = opts.SourceRoot
 	var prob *api.Problem
-	if tree.manifest, prob = loadSourceRefManifest(partPath, tree.manifestApp, acct.Plan, s.agentStepsAllowed(acct)); prob != nil {
+	if tree.manifest, prob = loadSourceRefManifest(partPath, tree.manifestApp, acct.Plan, s.manifestAgents(acct)); prob != nil {
 		return uploadedSourceTree{}, prob
 	}
 	if tree.build, tree.hasBuild, prob = resolveSourceDockerfileBuild(partPath, tree.manifestApp.RootDir, app, tree.manifest); prob != nil {
