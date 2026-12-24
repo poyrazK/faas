@@ -11278,7 +11278,7 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 	if emergencyGrace != nil {
 		rolloutState := NormalizeRolloutState(dep.RolloutState)
 		if IsServiceRollout(dep) || dep.CanaryTotalSteps <= 0 || dep.CanaryStep >= dep.CanaryTotalSteps ||
-			(rolloutState != "pending" && rolloutState != "rolling_out") || dep.TrafficPercent <= 0 {
+			(rolloutState != "pending" && rolloutState != "rolling_out") || !dep.CanaryServes() {
 			return dep, 0, ErrRolloutStateInvalid
 		}
 		// Require the sole serving sibling, as the meterd circuit breaker

@@ -101788,6 +101788,46 @@ func (q *Queries) ReadPublicHostTenantSurface(ctx context.Context, db DBTX, host
 	return data, err
 }
 
+const readPublicRoutingAudiences = `-- name: ReadPublicRoutingAudiences :many
+SELECT id, (canary_stages->0->'audience')::jsonb AS audience FROM deployments
+WHERE app_id = $1::uuid AND scope = $2::text AND status = 'live' AND deleted_at IS NULL
+  AND canary_preset = 'custom' AND canary_step < canary_total_steps AND rollout_state IN ('pending', 'rolling_out')
+  AND canary_stages->0->'audience' IS NOT NULL
+ORDER BY id
+`
+
+type ReadPublicRoutingAudiencesParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+type ReadPublicRoutingAudiencesRow struct {
+	ID       pgtype.UUID
+	Audience []byte
+}
+
+// The in-flight canaries of one scope that start with chosen customers
+// (ADR-20261224150000), as ReadPublicRoutingViewLive reports them.
+func (q *Queries) ReadPublicRoutingAudiences(ctx context.Context, db DBTX, arg ReadPublicRoutingAudiencesParams) ([]ReadPublicRoutingAudiencesRow, error) {
+	rows, err := db.Query(ctx, readPublicRoutingAudiences, arg.AppID, arg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadPublicRoutingAudiencesRow{}
+	for rows.Next() {
+		var i ReadPublicRoutingAudiencesRow
+		if err := rows.Scan(&i.ID, &i.Audience); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readPublicRoutingHostPin = `-- name: ReadPublicRoutingHostPin :one
 SELECT EXISTS (
     SELECT 1 FROM deployments WHERE id = $1::uuid AND app_id = $2::uuid
@@ -102019,13 +102059,18 @@ func (q *Queries) ReadPublicRoutingViewCanaries(ctx context.Context, db DBTX, ap
 }
 
 const readPublicRoutingViewLive = `-- name: ReadPublicRoutingViewLive :many
-SELECT app_id, id, scope, traffic_percent, pin_expires_at FROM (
-    SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
-           row_number() OVER (PARTITION BY d.app_id ORDER BY d.id) AS position
-    FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
-    WHERE d.app_id = ANY($1::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+SELECT app_id, id, scope, traffic_percent, pin_expires_at, coalesce(audience, 'null'::jsonb)::jsonb AS audience FROM (
+    SELECT live.app_id, live.id, live.scope, live.traffic_percent, live.pin_expires_at, live.audience, row_number() OVER (PARTITION BY app_id ORDER BY audience IS NULL, id) AS position
+    FROM (
+        SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
+               CASE WHEN d.canary_preset = 'custom' AND d.canary_step < d.canary_total_steps
+                         AND d.rollout_state IN ('pending', 'rolling_out')
+                    THEN d.canary_stages->0->'audience' END AS audience
+        FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
+        WHERE d.app_id = ANY($1::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+    ) live
 ) ranked WHERE position <= $2::integer
-ORDER BY app_id, id
+ORDER BY app_id, position
 `
 
 type ReadPublicRoutingViewLiveParams struct {
@@ -102039,6 +102084,7 @@ type ReadPublicRoutingViewLiveRow struct {
 	Scope          string
 	TrafficPercent int32
 	PinExpiresAt   pgtype.Timestamptz
+	Audience       []byte
 }
 
 // Live deployments in every scope, for host and revision pins
@@ -102059,6 +102105,7 @@ func (q *Queries) ReadPublicRoutingViewLive(ctx context.Context, db DBTX, arg Re
 			&i.Scope,
 			&i.TrafficPercent,
 			&i.PinExpiresAt,
+			&i.Audience,
 		); err != nil {
 			return nil, err
 		}

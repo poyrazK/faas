@@ -9010,6 +9010,9 @@ type Querier interface {
 	ReadPublicHostTenantBinding(ctx context.Context, db DBTX, host string) ([]byte, error)
 	ReadPublicHostTenantHostname(ctx context.Context, db DBTX, host string) ([]byte, error)
 	ReadPublicHostTenantSurface(ctx context.Context, db DBTX, host string) ([]byte, error)
+	// The in-flight canaries of one scope that start with chosen customers
+	// (ADR-20261224150000), as ReadPublicRoutingViewLive reports them.
+	ReadPublicRoutingAudiences(ctx context.Context, db DBTX, arg ReadPublicRoutingAudiencesParams) ([]ReadPublicRoutingAudiencesRow, error)
 	ReadPublicRoutingHostPin(ctx context.Context, db DBTX, arg ReadPublicRoutingHostPinParams) (bool, error)
 	ReadPublicRoutingOwner(ctx context.Context, db DBTX, arg ReadPublicRoutingOwnerParams) (ReadPublicRoutingOwnerRow, error)
 	// ADR-570 production routing follows ProductionRoutingDeployments, as the

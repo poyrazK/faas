@@ -2950,6 +2950,23 @@ const RollbackOutcomeBatchSize = 100
 // Plan-independent: it bounds a wait, it does not price anything.
 const CanaryLowTrafficMaxHold = 5 * time.Minute
 
+// A canary's customer stage (ADR-20261224150000) runs at least its set time
+// and ends only once its audience has sent CanaryAudienceMinRequests real
+// requests. A stage still short of them CanaryAudienceMaxWait after its set
+// time is aborted. The longest stage and its wait together stay inside the
+// shortest paid request-telemetry retention (Hobby, 3 days), which holds the
+// evidence.
+const (
+	CanaryAudienceDefaultDuration = time.Hour
+	CanaryAudienceMinDuration     = 5 * time.Minute
+	CanaryAudienceMaxDuration     = 24 * time.Hour
+	CanaryAudienceMaxWait         = 24 * time.Hour
+	CanaryAudienceMinRequests     = 20
+	CanaryAudienceMaxCustomers    = 100
+	CanaryAudienceMaxPlans        = 10
+	CanaryAudienceMaxCohorts      = 10
+)
+
 // An idle app has no users for a canary to protect (ADR-1321 amendment 1).
 // Once its first stage has advanced on evidence, a rollout whose candidate
 // and predecessor together served fewer than CanaryIdleAppMaxRequests real
