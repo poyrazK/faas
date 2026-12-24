@@ -78,7 +78,7 @@ func releaseInPrivateNetns() error {
 		}
 		return client, server, func() { _ = client.Close(); _ = server.Close(); _ = ln.Close() }, nil
 	}
-	offClient, _, closeOff, err := open("10.99.0.1")
+	offClient, offServer, closeOff, err := open("10.99.0.1")
 	if err != nil {
 		return err
 	}
@@ -96,14 +96,18 @@ func releaseInPrivateNetns() error {
 	if err != nil {
 		return fmt.Errorf("releaseGuestConnections: %w", err)
 	}
-	// Both ends of the 10.99.0.1 pair have a non-loopback peer.
-	if n != 2 {
-		return fmt.Errorf("reset %d sockets, want the 2 off-guest ones", n)
+	// Both ends of the 10.99.0.1 pair have a non-loopback peer and share this
+	// namespace. Resetting one sends the other an RST, which can close it
+	// before its own turn: it is then gone rather than counted.
+	if n != 1 && n != 2 {
+		return fmt.Errorf("reset %d sockets, want 1 or both ends of the off-guest pair", n)
 	}
-	_ = offClient.SetReadDeadline(time.Now().Add(time.Second))
-	var timeout net.Error
-	if _, err := offClient.Read(make([]byte, 1)); err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
-		return fmt.Errorf("off-guest connection still open after release: %w", err)
+	for end, conn := range map[string]net.Conn{"client": offClient, "server": offServer} {
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		var timeout net.Error
+		if _, err := conn.Read(make([]byte, 1)); err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
+			return fmt.Errorf("off-guest %s still open after release: %v", end, err)
+		}
 	}
 	_ = loClient.SetWriteDeadline(time.Now().Add(time.Second))
 	if _, err := loClient.Write([]byte("x")); err != nil {
