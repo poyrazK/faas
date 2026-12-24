@@ -505,8 +505,8 @@ type ThawOptions struct {
 	// restore, but an app that declared after_restore reconnects its clients
 	// after the time it spent frozen. A failed callback fails the thaw.
 	RunResumeHook bool
-	// ReadBack reads a heavily compressed guest's memory back in parallel
-	// behind the resume (thaw_readback.go).
+	// ReadBack reads a heavily compressed guest's memory back in parallel if
+	// it turns out to need much of it (thaw_readback.go).
 	ReadBack bool
 }
 

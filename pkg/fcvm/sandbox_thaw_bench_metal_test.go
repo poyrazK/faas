@@ -2,7 +2,8 @@
 
 // adr: 20261205174347 amendment 8 — measures how long a call takes on a
 // fully compressed sandbox session, from the thaw to the end of its work,
-// with and without reading the compressed memory back in parallel. It runs
+// with and without reading the compressed memory back in parallel. A
+// browser action needs little of it and should leave the rest compressed. It runs
 // only when FAAS_TEST_SANDBOX_BENCH is set and needs memory-only zswap.
 package fcvm
 
@@ -104,7 +105,7 @@ func TestMetalSandboxThawBench(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.leftMB = left >> 20; readBack && left > swapped*3/4 {
+			if r.leftMB = left >> 20; readBack && !browser && left > swapped*3/4 {
 				t.Errorf("%d of %d MB still compressed after the read-back", r.leftMB, swapped>>20)
 			}
 			started = time.Now()
