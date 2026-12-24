@@ -741,6 +741,20 @@ func TestValidateRealtimeTriggerWithoutApp(t *testing.T) {
 	if !trigger.Targets("any-app") || (Trigger{Kind: TriggerKindRealtime, App: "other"}).Targets("any-app") || (Trigger{Kind: TriggerKindCron}).Targets("any-app") {
 		t.Fatal("only a realtime trigger may leave out its app")
 	}
+	named := trigger
+	named.App = "web"
+	for _, both := range [][]Trigger{{trigger, named}, {named, trigger}} {
+		m.Triggers = both
+		if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate realtime trigger") {
+			t.Fatalf("validate = %v; want the deployed app's second trigger of one slug refused", err)
+		}
+	}
+	named.Slug = "other-inbox"
+	m.Triggers = []Trigger{trigger, named}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("two slugs: validate = %v", err)
+	}
+	m.Triggers = []Trigger{trigger}
 	m.Functions = []FunctionSpec{{Name: "a", Handler: "a.handler", Runtime: "node22"}, {Name: "b", Handler: "b.handler", Runtime: "node22"}}
 	m.Realtime.Endpoints[0].App = "a"
 	if err := m.Validate(); err == nil {

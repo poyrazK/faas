@@ -72,8 +72,9 @@ Customer apps already reach the web under controls built after the 2026-09-24 su
 - schedd also reads the signals of sandbox VMs, against the same plan ceilings (`EgressNewDestinationsPerMinute`, `EgressFloodDropsPerMinute`).
 - At a ceiling it stops the session. One that keeps nothing is asked to close, with outcome `egress_fanout` or `egress_flood` and a message that names the observed value and the limit. A persistent one is asked to pause, so its disk stays.
 - Each stop is a strike against the account, in the same window and with the same threshold as an app recycle (ADR-361 decision 6). It is audited as `sandbox.egress_abuse` and counted on `schedd_egress_abuse_recycles_total{app="sandbox"}`, so `FaasTenantEgressAbuse` pages.
-- vmmd refuses to pause a session while a call runs in it. A persistent session still over a ceiling `SandboxEgressAbuseRepeatSeconds` (90) after the request is a second strike, which places the hold.
+- vmmd refuses to pause a session while a call runs in it. A persistent session still over a ceiling `SandboxEgressAbuseRepeatSeconds` (90) after the request is a second strike, which places the hold. The held account's pause then ends the call (ADR-20261224160500 decision 5).
 - schedd acts through one conditional update on the session row, so two schedds that see one signal count it once.
+- The stop, its strike and the hold it reaches are one transaction. If any of them fails, the session keeps running and the next signal tries all of them again, so a database error cannot cost a strike or a hold.
 
 **Consequences.**
 - An ephemeral session that sweeps closes seconds after schedd sees it reach the ceiling. A second one within the hour holds the account.

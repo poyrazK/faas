@@ -16,7 +16,7 @@
 1. When a run's call does not fit what the run's cap leaves, outboundd lowers the call's output ceiling to one that fits and holds that instead. This applies to a ceiling the harness named too. A call that fits is not changed.
 2. The call takes a share of the room (`api.AgentRunAICappedCallShare`, one half) when that allows an answer of at least `api.OutboundAIDefaultOutputReserveTokens` (4,096), and otherwise all of it. The run's parallel calls then find room too.
 3. With no other call in flight, the ceiling can go down to `api.OutboundAIBudgetOutputCapMinTokens` (256). Below that the call is refused.
-4. An Anthropic body's fixed thinking budget is lowered with the ceiling, because the Messages API refuses a budget that is not under `max_tokens`.
+4. An Anthropic body's fixed thinking budget is lowered with the ceiling, because the Messages API refuses a budget that is not under `max_tokens`. The same holds for a Claude budget in a Bedrock Converse body's `additionalModelRequestFields`.
 5. A capped call carries `X-Gregale-AI-Output-Capped`, as in ADR-20261128190000.
 6. A call refused only because the run's other calls hold the cap answers 429 `outbound_agent_run_budget_held` with `Retry-After: 1`. That room comes back when they settle. A spent cap stays 403 `outbound_agent_run_budget_exhausted`.
 

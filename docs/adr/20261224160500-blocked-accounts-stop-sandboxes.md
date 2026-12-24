@@ -47,15 +47,30 @@ stopped (ADR-20261214155209 amendment 1, decision 2).
 4. **A gateway cannot resume one.** Resuming a paused session for a data-plane
    call, a preview or a file link is refused for a held account, as it was
    for a suspended or deleting one.
+5. **A blocked account's pause does not wait for its calls.** vmmd refuses to
+   pause a session while a call runs in it, so one long call kept a held
+   account's VM, and its traffic, running until the session's run limit. The
+   lease renewal now tells agentd that the account is blocked, and agentd
+   sends the pause with `cut_calls`. vmmd then refuses new calls, closes the
+   guest connection of those in flight and captures the VM. The caller gets
+   `Unavailable`. Every other pause, that of a used-up Free allowance
+   included, still waits for its calls.
+6. **agentd starts no hosted agent run of a blocked account.** The run claim
+   passes over it as the session claim does. The run stays queued and starts
+   once the block is lifted. A run asked to cancel is still claimed, because
+   the claim is what ends it.
 
 ## Consequences
 
 - A blocked account's sandbox VM is gone within about 30 seconds, plus the
   time a persistent session needs to pause.
-- vmmd can refuse a pause. agentd asks again until the session's run limit and
-  then ends it, so an operator who cannot wait closes the sessions by hand.
-- Hosted agent runs (behind the `agents` flag) are not covered: a queued run of
-  a blocked account still starts, and a running one ends at its own timeout.
+- vmmd still refuses such a pause for a moment while it uses the guest itself,
+  as for a fork capture or a profile save. agentd asks again after 5 seconds.
+- A schedd or vmmd from before `cut_calls` ignores it and refuses while a call
+  runs, as before, so decision 5 holds once agentd, schedd and vmmd are all
+  updated.
+- A hosted agent run (behind the `agents` flag) that is already running when
+  its account is blocked still ends at its own timeout.
 
 ## Rejected alternatives
 

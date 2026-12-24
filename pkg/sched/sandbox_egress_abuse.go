@@ -3,11 +3,13 @@ package sched
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // ADR-20261112121456 amendment 2: a sandbox VM has no instances row, so the
@@ -18,11 +20,11 @@ import (
 // schedd_egress_abuse_recycles_total, so FaasTenantEgressAbuse pages for it.
 const sandboxAbuseMetricApp = "sandbox"
 
-// SandboxAbuseStore stops one sandbox session; *agentstore.Store implements
-// it. stopped is false when the session is not running or was asked to stop
-// within repeat.
+// SandboxAbuseStore stops one sandbox session and records its account's
+// strike and hold with it, so an error leaves nothing half done;
+// *agentstore.Store implements it.
 type SandboxAbuseStore interface {
-	StopSandboxForAbuse(ctx context.Context, sandboxID, code, message string, repeat time.Duration) (accountID string, stopped bool, err error)
+	StopSandboxForAbuse(ctx context.Context, sandboxID string, abuse agentstore.SandboxAbuse) (agentstore.SandboxAbuseStop, error)
 }
 
 // SandboxIDOfInstance is the session whose VM instanceID names, the inverse
@@ -41,14 +43,19 @@ func (e *Engine) StopSandboxForEgressAbuse(ctx context.Context, sandboxes Sandbo
 	if !ok {
 		return fmt.Errorf("sched: sandbox egress abuse: %q is not a sandbox VM", instanceID)
 	}
-	accountID, stopped, err := sandboxes.StopSandboxForAbuse(ctx, sandboxID, "egress_"+string(reason),
-		sandboxAbuseMessage(reason, observed, limit), api.SandboxEgressAbuseRepeatSeconds*time.Second)
+	stop, err := sandboxes.StopSandboxForAbuse(ctx, sandboxID, agentstore.SandboxAbuse{
+		Code: "egress_" + string(reason), Message: sandboxAbuseMessage(reason, observed, limit),
+		Repeat: api.SandboxEgressAbuseRepeatSeconds * time.Second, HoldReason: reason.holdReason(),
+		HoldStrikes: api.EgressFanoutHoldRecycles, Window: abuseHoldWindow(),
+	})
 	if err != nil {
-		return fmt.Errorf("sched: sandbox egress abuse: %w", err)
+		// The store may have stopped the session before it failed.
+		err = fmt.Errorf("sched: sandbox egress abuse: %w", err)
 	}
-	if !stopped {
-		return nil
+	if !stop.Stopped {
+		return err
 	}
+	accountID := stop.AccountID
 	e.log.Warn("egress abuse: stopped sandbox", "sandbox", sandboxID, "account", accountID,
 		"signal", reason, "observed_per_min", observed, "limit", limit)
 	if e.ops != nil {
@@ -60,12 +67,11 @@ func (e *Engine) StopSandboxForEgressAbuse(ctx context.Context, sandboxes Sandbo
 			e.log.Warn("sandbox egress abuse: audit write failed", "sandbox", sandboxID, "err", auditErr)
 		}
 	}
-	reached, err := e.noteAbuseStrike(ctx, accountID, reason.holdReason(), "")
-	if err != nil || !reached {
+	if !stop.Held {
 		return err
 	}
 	detail["recycles"], detail["window_seconds"] = api.EgressFanoutHoldRecycles, api.EgressFanoutHoldWindowSeconds
-	return e.HoldAccountForAbuse(ctx, accountID, reason.holdReason(), detail)
+	return errors.Join(err, e.accountHeld(ctx, accountID, reason.holdReason(), e.clock(), detail))
 }
 
 // sandboxAbuseMessage is the outcome message the session's owner sees.

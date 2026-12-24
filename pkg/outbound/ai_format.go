@@ -701,7 +701,7 @@ func withOutputCeiling(endpoint aiEndpoint, body []byte, ceiling int64) ([]byte,
 			return nil, false
 		}
 	case aiFormatBedrockConverse:
-		if !setNestedField(fields, "inferenceConfig", "maxTokens", value) {
+		if !setNestedField(fields, "inferenceConfig", "maxTokens", value) || !lowerConverseThinkingBudget(fields, ceiling) {
 			return nil, false
 		}
 	default:
@@ -757,6 +757,24 @@ func lowerThinkingBudget(fields map[string]json.RawMessage, ceiling int64) bool 
 	}
 	value, err := json.Marshal(most)
 	return err == nil && setNestedField(fields, "thinking", "budget_tokens", value)
+}
+
+// converseModelFields is where a Converse body carries the fields of the
+// model's own API, a Claude thinking budget among them.
+const converseModelFields = "additionalModelRequestFields"
+
+// lowerConverseThinkingBudget is lowerThinkingBudget for a Bedrock Converse
+// body, whose thinking budget Claude checks against inferenceConfig.maxTokens.
+func lowerConverseThinkingBudget(fields map[string]json.RawMessage, ceiling int64) bool {
+	thinking := jsonObjectField(fields[converseModelFields], "thinking")
+	if thinking == nil {
+		return true
+	}
+	model := map[string]json.RawMessage{"thinking": thinking}
+	if !lowerThinkingBudget(model, ceiling) {
+		return false
+	}
+	return bytes.Equal(model["thinking"], thinking) || setNestedField(fields, converseModelFields, "thinking", model["thinking"])
 }
 
 func setNestedField(fields map[string]json.RawMessage, object, field string, value json.RawMessage) bool {

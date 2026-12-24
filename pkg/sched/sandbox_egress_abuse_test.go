@@ -3,68 +3,76 @@ package sched_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 type fakeSandboxAbuseStore struct {
-	accountID string
-	stopped   bool
-	err       error
+	stop agentstore.SandboxAbuseStop
+	err  error
 
-	sandboxID, code, message string
-	repeat                   time.Duration
+	sandboxID string
+	abuse     agentstore.SandboxAbuse
 }
 
-func (f *fakeSandboxAbuseStore) StopSandboxForAbuse(_ context.Context, sandboxID, code, message string, repeat time.Duration) (string, bool, error) {
-	f.sandboxID, f.code, f.message, f.repeat = sandboxID, code, message, repeat
-	if !f.stopped {
-		return "", false, f.err
-	}
-	return f.accountID, true, f.err
+func (f *fakeSandboxAbuseStore) StopSandboxForAbuse(_ context.Context, sandboxID string, abuse agentstore.SandboxAbuse) (agentstore.SandboxAbuseStop, error) {
+	f.sandboxID, f.abuse = sandboxID, abuse
+	return f.stop, f.err
 }
 
 // adr: 20261112121456 amendment 2 — a sandbox stopped for an egress abuse
-// signal is a strike like an app recycle: the second within the window holds
-// the account. A signal the store already acted on is not a strike.
+// signal is a strike like an app recycle: the store gets the same threshold
+// and window, and schedd reports the hold the stop placed. A signal the store
+// already acted on does nothing.
 func TestSandboxEgressAbuseHoldsAccount(t *testing.T) {
-	store := state.NewMemStore()
-	acct, _, _ := sched.SeedApp(t, store, api.PlanPro, 512, 5)
+	store := &eventStore{MemStore: state.NewMemStore()}
+	acct, _, _ := sched.SeedApp(t, store.MemStore, api.PlanPro, 512, 5)
 	e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
-	ctx := context.Background()
 	const sandboxID = "0b0f8a4e-6f0c-4c55-9f0e-8f0a2f6a7c11"
-	sandboxes := &fakeSandboxAbuseStore{accountID: acct.ID, stopped: true}
-	signal := func(reason sched.EgressAbuseReason) state.Account {
+	sandboxes := &fakeSandboxAbuseStore{}
+	signal := func(reason sched.EgressAbuseReason, stop agentstore.SandboxAbuseStop, fail error, want ...string) {
 		t.Helper()
-		if err := e.StopSandboxForEgressAbuse(ctx, sandboxes, sched.SandboxInstanceID(sandboxID), reason, 1500, 1200); err != nil {
-			t.Fatalf("StopSandboxForEgressAbuse: %v", err)
+		store.kinds, sandboxes.stop, sandboxes.err = nil, stop, fail
+		if err := e.StopSandboxForEgressAbuse(context.Background(), sandboxes, sched.SandboxInstanceID(sandboxID), reason, 1500, 1200); !errors.Is(err, fail) {
+			t.Fatalf("StopSandboxForEgressAbuse: %v, want %v", err, fail)
 		}
-		got, err := store.AccountByID(ctx, acct.ID)
-		if err != nil {
-			t.Fatal(err)
+		if !slices.Equal(store.kinds, want) {
+			t.Fatalf("events = %v, want %v", store.kinds, want)
 		}
-		return got
 	}
+	stopped := agentstore.SandboxAbuseStop{AccountID: acct.ID, Stopped: true}
+	held := agentstore.SandboxAbuseStop{AccountID: acct.ID, Stopped: true, Held: true}
 
-	if got := signal(sched.EgressAbuseFanout); got.AbuseHeld() {
-		t.Fatal("one stop must not hold the account")
+	signal(sched.EgressAbuseFanout, stopped, nil, "sandbox.egress_abuse")
+	if want := (agentstore.SandboxAbuse{Code: "egress_fanout", Message: "the sandbox connected to 1500 new addresses in a minute and the plan's limit is 1200",
+		Repeat: 90 * time.Second, HoldReason: state.AccountAbuseHoldEgressFanout, HoldStrikes: api.EgressFanoutHoldRecycles,
+		Window: api.EgressFanoutHoldWindowSeconds * time.Second}); sandboxes.sandboxID != sandboxID || sandboxes.abuse != want {
+		t.Fatalf("store call = %q %+v, want %+v", sandboxes.sandboxID, sandboxes.abuse, want)
 	}
-	if sandboxes.sandboxID != sandboxID || sandboxes.code != "egress_fanout" || sandboxes.repeat != 90*time.Second ||
-		sandboxes.message != "the sandbox connected to 1500 new addresses in a minute and the plan's limit is 1200" {
-		t.Fatalf("store call = %+v", sandboxes)
+	signal(sched.EgressAbuseFanout, agentstore.SandboxAbuseStop{}, nil)
+	signal(sched.EgressAbuseFlood, held, nil, "sandbox.egress_abuse", "accounts.abuse_hold")
+	if sandboxes.abuse.HoldReason != state.AccountAbuseHoldEgressFlood {
+		t.Fatalf("hold reason = %q", sandboxes.abuse.HoldReason)
 	}
-	sandboxes.stopped = false
-	if got := signal(sched.EgressAbuseFanout); got.AbuseHeld() {
-		t.Fatal("a signal already acted on counted as a second strike")
-	}
-	sandboxes.stopped = true
-	if got := signal(sched.EgressAbuseFlood); !got.AbuseHeld() || got.AbuseHoldReason != state.AccountAbuseHoldEgressFlood {
-		t.Fatalf("hold = %v %q, want egress_flood", got.AbuseHeld(), got.AbuseHoldReason)
-	}
+	// An error after the stop committed hides neither the stop nor the hold.
+	signal(sched.EgressAbuseFlood, held, errors.New("prune failed"), "sandbox.egress_abuse", "accounts.abuse_hold")
+}
+
+// eventStore records the kinds of the events schedd appends.
+type eventStore struct {
+	*state.MemStore
+	kinds []string
+}
+
+func (s *eventStore) AppendEvent(_ context.Context, _, kind string, _ *string, _ []byte) error {
+	s.kinds = append(s.kinds, kind)
+	return nil
 }
 
 func TestSandboxEgressAbuseErrors(t *testing.T) {

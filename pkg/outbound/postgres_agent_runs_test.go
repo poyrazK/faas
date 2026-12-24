@@ -23,7 +23,11 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
+			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
+		-- ADR-20261224160500: claiming a run reads whether its owner is blocked.
+		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, status text NOT NULL DEFAULT 'active',
+			deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),

@@ -177,6 +177,16 @@ func TestWithOutputCeilingLowersTheCallersOwn(t *testing.T) {
 			`{"max_tokens":5000,"thinking":{"type":"enabled","budget_tokens":2000}}`},
 		{"no room for a thinking budget", aiEndpoint{format: aiFormatAnthropic},
 			`{"max_tokens":32000,"thinking":{"type":"enabled","budget_tokens":31999}}`, 1000, ""},
+		{"a Converse thinking budget above the ceiling", aiEndpoint{format: aiFormatBedrockConverse},
+			`{"additionalModelRequestFields":{"thinking":{"type":"enabled","budget_tokens":16000},"top_k":5},"inferenceConfig":{"maxTokens":32000}}`, 5000,
+			`{"additionalModelRequestFields":{"thinking":{"budget_tokens":4744,"type":"enabled"},"top_k":5},"inferenceConfig":{"maxTokens":5000}}`},
+		{"a Converse thinking budget that fits", aiEndpoint{format: aiFormatBedrockConverse},
+			`{"additionalModelRequestFields":{"thinking":{"type":"enabled","budget_tokens":2000}},"inferenceConfig":{"maxTokens":32000}}`, 5000,
+			`{"additionalModelRequestFields":{"thinking":{"type":"enabled","budget_tokens":2000}},"inferenceConfig":{"maxTokens":5000}}`},
+		{"no room for a Converse thinking budget", aiEndpoint{format: aiFormatBedrockConverse},
+			`{"additionalModelRequestFields":{"thinking":{"type":"enabled","budget_tokens":16000}},"inferenceConfig":{"maxTokens":32000}}`, 1000, ""},
+		{"a Converse body without thinking", aiEndpoint{format: aiFormatBedrockConverse}, `{"inferenceConfig":{"maxTokens":32000}}`, 5000,
+			`{"inferenceConfig":{"maxTokens":5000}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := withOutputCeiling(tc.endpoint, []byte(tc.body), tc.ceiling)

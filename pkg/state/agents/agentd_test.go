@@ -212,6 +212,51 @@ func TestCancelRequestedRunSkipsTheRetryWait(t *testing.T) {
 	}
 }
 
+// adr: 20261224160500 — no run of a blocked account starts, however many are
+// queued, and other accounts' runs do. A run asked to cancel is still claimed,
+// because the claim ends it. Lifting the block starts them again.
+func TestClaimSkipsBlockedAccounts(t *testing.T) {
+	for name, block := range map[string]string{
+		"held":              `UPDATE accounts SET abuse_hold_at=now() WHERE id=$1`,
+		"suspended":         `UPDATE accounts SET status='suspended' WHERE id=$1`,
+		"deleted":           `UPDATE accounts SET status='deleted_pending' WHERE id=$1`,
+		"held organization": `INSERT INTO orgs (id, abuse_hold_at) VALUES ($1, now())`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool, s := agentdFixture(t)
+			ctx := context.Background()
+			other := secondAccount(t, pool, s)
+			run := admit(t, s, agents.Admission{}).ID
+			theirs := admit(t, s, agents.Admission{AccountID: other}).ID
+			if _, err := pool.Exec(ctx, block, account); err != nil {
+				t.Fatal(err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || !found || claim.RunID != theirs {
+				t.Fatalf("claim = %s %v %v, want the other account's run", claim.RunID, found, err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-2", ttl, maxLive(5)); err != nil || found {
+				t.Fatalf("claimed %s of a blocked account: %v", claim.RunID, err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE agent_runs SET cancel_requested_at=now() WHERE id=$1`, run); err != nil {
+				t.Fatal(err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-3", ttl, maxLive(5)); err != nil || !found || claim.RunID != run || !claim.CancelRequested {
+				t.Fatalf("claim = %+v %v %v, want the cancelled run", claim, found, err)
+			}
+			next := admit(t, s, agents.Admission{}).ID
+			if _, err := pool.Exec(ctx, `UPDATE accounts SET abuse_hold_at=NULL, status='active'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `DELETE FROM orgs`); err != nil {
+				t.Fatal(err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-4", ttl, maxLive(5)); err != nil || !found || claim.RunID != next {
+				t.Fatalf("claim = %s %v %v, want the unblocked account's run", claim.RunID, found, err)
+			}
+		})
+	}
+}
+
 // retryNow ends the wait of every run that went back to the queue.
 func retryNow(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()

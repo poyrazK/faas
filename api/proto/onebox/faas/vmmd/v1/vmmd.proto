@@ -3707,6 +3707,11 @@ message RunSandboxPause {
   // memory delta amendment). vmmd uses it only with sandbox_capture_deltas
   // on, for a Diff capture over at most half the image.
   string delta_base_key = 2;
+  // cut_calls ends the calls in flight and pauses, where a pause otherwise
+  // is refused while a call runs: agentd sets it for an account that is held
+  // for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
+  // that predates it refuses as before.
+  bool cut_calls = 3;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location

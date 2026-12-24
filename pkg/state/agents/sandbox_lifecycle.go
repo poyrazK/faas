@@ -191,6 +191,10 @@ type SandboxLease struct {
 	CloseCode, CloseMessage string
 	// PauseRequested: apid asked to pause a persistent session.
 	PauseRequested bool
+	// PauseCutsCalls: the requested pause ends the calls in flight instead of
+	// waiting for them, because the account is held for abuse, suspended or
+	// waiting for deletion (ADR-20261224160500).
+	PauseCutsCalls bool
 	// ForkRequested: apid queued forks of the running session and waits for
 	// its fork capture (ADR-20261122132055 §3).
 	ForkRequested bool
@@ -401,7 +405,7 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
 	return SandboxLease{CloseRequested: row.CloseRequested, CloseCode: row.CloseReasonCode, CloseMessage: row.CloseReasonMessage,
-		PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
+		PauseRequested: row.PauseRequested, PauseCutsCalls: row.PauseCutsCalls, ForkRequested: row.ForkRequested,
 		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
 		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
 		RenewedAt: row.RenewedAt.Time.UTC(), NetworkRevision: row.NetworkRevision}, nil

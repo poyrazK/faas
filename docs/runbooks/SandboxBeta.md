@@ -138,7 +138,8 @@ Revoking `agents` hides the sandbox routes. It does not end sessions:
 Suspending an account, placing an abuse hold on it or deleting it does end
 them, within about 30 seconds (ADR-20261224160500): queued and ephemeral
 sessions close with `account_suspended`, `account_abuse_hold` or
-`account_deleted`, and persistent ones pause and keep their stored bytes.
+`account_deleted`, and persistent ones pause and keep their stored bytes. The
+pause ends the calls still running in them.
 
 So before `disable`, ask the account to close what it keeps:
 `gregale sandbox session list --paused`, then

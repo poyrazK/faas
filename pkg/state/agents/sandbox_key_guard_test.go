@@ -269,7 +269,6 @@ func TestStopAccountSandboxesForAllowance(t *testing.T) {
 // to close and its running persistent ones asked to pause; a session queued
 // later does not start until the account may run again.
 func TestStopSandboxesOfBlockedAccounts(t *testing.T) {
-	ctx := context.Background()
 	for name, tc := range map[string]struct {
 		block, reason string
 	}{
@@ -282,6 +281,7 @@ func TestStopSandboxesOfBlockedAccounts(t *testing.T) {
 		"organization in removal": {`INSERT INTO orgs (id, deleted_pending) SELECT id, true FROM accounts`, agents.SandboxOutcomeAccountDeleted},
 	} {
 		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
 			pool, s := agentdFixture(t)
 			running := map[string]agents.Sandbox{}
 			for _, kind := range []string{"ephemeral", "persistent"} {

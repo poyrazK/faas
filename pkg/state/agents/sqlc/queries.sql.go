@@ -12298,6 +12298,44 @@ func (q *Queries) HoldSandboxPipelineDispatch(ctx context.Context, db DBTX, even
 	return result.RowsAffected(), nil
 }
 
+const holdStruckAccount = `-- name: HoldStruckAccount :one
+WITH struck AS (
+  SELECT count(*) AS strikes FROM account_abuse_strikes s
+   WHERE s.account_id=$1::text::uuid AND s.struck_at > now()-make_interval(secs=>$2::double precision)
+), held_account AS (
+  UPDATE accounts a SET abuse_hold_at=now(), abuse_hold_reason=$3::text FROM struck
+   WHERE a.id=$1::text::uuid AND a.abuse_hold_at IS NULL AND struck.strikes >= $4::integer RETURNING a.id
+), held_org AS (
+  UPDATE orgs o SET abuse_hold_at=now(), abuse_hold_reason=$3::text, updated_at=now() FROM struck
+   WHERE o.id=$1::text::uuid AND NOT o.personal_org AND o.abuse_hold_at IS NULL
+   AND struck.strikes >= $4::integer RETURNING o.id
+)
+SELECT (EXISTS (SELECT 1 FROM held_account) OR EXISTS (SELECT 1 FROM held_org))::boolean AS held
+`
+
+type HoldStruckAccountParams struct {
+	AccountID     string
+	WindowSeconds float64
+	Reason        string
+	HoldStrikes   int32
+}
+
+// Places the ADR-361 account abuse hold on an account (or organization) with
+// hold_strikes strikes within the window, unless it is held. It runs in the
+// stop's transaction and once more after it, so of two strikes committed at
+// once the later call sees both.
+func (q *Queries) HoldStruckAccount(ctx context.Context, db DBTX, arg HoldStruckAccountParams) (bool, error) {
+	row := db.QueryRow(ctx, holdStruckAccount,
+		arg.AccountID,
+		arg.WindowSeconds,
+		arg.Reason,
+		arg.HoldStrikes,
+	)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const hookAgentEventSubscriptions = `-- name: HookAgentEventSubscriptions :many
 SELECT id, webhook_id, tool_call_id, event_type, watch_id, created_at, expires_at, cancelled_at FROM agent_event_subscriptions WHERE webhook_id = $1 ORDER BY created_at, id
 `
@@ -16734,8 +16772,12 @@ WITH heads AS (
 SELECT h.account_id::text AS account_id FROM heads h
  CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
   WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
- WHERE h.updated_at <= h.queued_at OR h.cancel_requested_at IS NOT NULL
-  OR h.updated_at <= now()-make_interval(secs=>$1::double precision)
+ WHERE h.cancel_requested_at IS NOT NULL OR (
+  (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>$1::double precision))
+  AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=h.account_id AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL))))
  ORDER BY live.started, h.queued_at, h.id LIMIT $2::integer
 `
 
@@ -16752,6 +16794,8 @@ type ListClaimableAgentRunAccountsParams struct {
 // queue (which moves updated_at), the account waits retry_delay_seconds, so
 // a run no node can place does not take every turn. A queued run asked to
 // cancel, as when its issue is erased, does not wait: claiming it ends it.
+// No other run of an account that is suspended, held for abuse or waiting
+// for deletion is claimed (ADR-20261224160500, as SandboxAccountBlocked).
 // The list locks nothing: ClaimRun takes the account's lock and reads its
 // oldest run again with ReadClaimableAgentRunHead.
 func (q *Queries) ListClaimableAgentRunAccounts(ctx context.Context, db DBTX, arg ListClaimableAgentRunAccountsParams) ([]string, error) {
@@ -21983,6 +22027,16 @@ func (q *Queries) PromoteSandboxJobDefinition(ctx context.Context, db DBTX, arg 
 	return result.RowsAffected(), nil
 }
 
+const pruneAbuseStrikes = `-- name: PruneAbuseStrikes :exec
+DELETE FROM account_abuse_strikes WHERE struck_at <= now()-make_interval(secs=>$1::double precision)
+`
+
+// As abusestrikes' PruneStrikes: strikes past the window never count again.
+func (q *Queries) PruneAbuseStrikes(ctx context.Context, db DBTX, windowSeconds float64) error {
+	_, err := db.Exec(ctx, pruneAbuseStrikes, windowSeconds)
+	return err
+}
+
 const pruneAgentRunEventContents = `-- name: PruneAgentRunEventContents :execrows
 DELETE FROM agent_run_event_contents WHERE (run_id, seq) IN (
  SELECT c.run_id, c.seq FROM agent_run_event_contents c
@@ -22514,10 +22568,14 @@ func (q *Queries) ReadAgentMemories(ctx context.Context, db DBTX, arg ReadAgentM
 }
 
 const readClaimableAgentRunHead = `-- name: ReadClaimableAgentRunHead :one
-SELECT h.id::text AS id FROM (SELECT r.id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+SELECT h.id::text AS id FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
   WHERE r.account_id=$1::text::uuid AND r.state='queued' ORDER BY r.queued_at, r.id LIMIT 1) h
- WHERE h.updated_at <= h.queued_at OR h.cancel_requested_at IS NOT NULL
-  OR h.updated_at <= now()-make_interval(secs=>$2::double precision)
+ WHERE h.cancel_requested_at IS NOT NULL OR (
+  (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>$2::double precision))
+  AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=h.account_id AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL))))
 `
 
 type ReadClaimableAgentRunHeadParams struct {
@@ -22525,8 +22583,9 @@ type ReadClaimableAgentRunHeadParams struct {
 	RetryDelaySeconds float64
 }
 
-// The account's oldest queued run, unless it waits for its next try. Read
-// under the account's lock, so it sees every claim committed before it.
+// The account's oldest queued run, unless it waits for its next try or the
+// account is blocked. Read under the account's lock, so it sees every claim
+// committed before it.
 func (q *Queries) ReadClaimableAgentRunHead(ctx context.Context, db DBTX, arg ReadClaimableAgentRunHeadParams) (string, error) {
 	row := db.QueryRow(ctx, readClaimableAgentRunHead, arg.AccountID, arg.RetryDelaySeconds)
 	var id string
@@ -22889,6 +22948,22 @@ func (q *Queries) RecordAgentRunUsage(ctx context.Context, db DBTX, arg RecordAg
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordSandboxAbuseStrike = `-- name: RecordSandboxAbuseStrike :exec
+INSERT INTO account_abuse_strikes (account_id, reason, struck_at)
+VALUES ($1::text::uuid, $2::text, now())
+`
+
+type RecordSandboxAbuseStrikeParams struct {
+	AccountID string
+	Reason    string
+}
+
+// The stop's strike (ADR-20261113133500), in the stop's transaction.
+func (q *Queries) RecordSandboxAbuseStrike(ctx context.Context, db DBTX, arg RecordSandboxAbuseStrikeParams) error {
+	_, err := db.Exec(ctx, recordSandboxAbuseStrike, arg.AccountID, arg.Reason)
+	return err
 }
 
 const recordSandboxBrowserChallenge = `-- name: RecordSandboxBrowserChallenge :execrows
@@ -24139,7 +24214,13 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::doubl
  WHERE id=$3::text::uuid AND lease_token=$4::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested,
+  (pause_requested_at IS NOT NULL AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sandbox_sessions.account_id
+    AND (a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending' OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')))
+   OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sandbox_sessions.account_id AND NOT o.personal_org
+    AND (o.abuse_hold_at IS NOT NULL OR o.deleted_pending OR o.status='deleted_pending'
+     OR (o.status='suspended' AND o.suspended_reason IS DISTINCT FROM 'free_quota')))))::boolean AS pause_cuts_calls,
+  (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
   (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
   EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
            AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
@@ -24160,6 +24241,7 @@ type RenewSandboxSessionLeaseRow struct {
 	IdleTimeoutSec         int32
 	ExpiresAt              pgtype.Timestamptz
 	PauseRequested         bool
+	PauseCutsCalls         bool
 	ForkRequested          bool
 	CheckpointRequested    bool
 	VolumeVersionRequested bool
@@ -24170,7 +24252,9 @@ type RenewSandboxSessionLeaseRow struct {
 }
 
 // Renewing also records the last call agentd has seen, so last_activity_at
-// costs no write per call. It returns what apid may have changed.
+// costs no write per call. It returns what apid may have changed, and
+// whether a requested pause ends the calls in flight: it does for an account
+// ListBlockedAccountsWithRunningSandboxSessions names (ADR-20261224160500).
 func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg RenewSandboxSessionLeaseParams) (RenewSandboxSessionLeaseRow, error) {
 	row := db.QueryRow(ctx, renewSandboxSessionLease,
 		arg.TtlSeconds,
@@ -24184,6 +24268,7 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.IdleTimeoutSec,
 		&i.ExpiresAt,
 		&i.PauseRequested,
+		&i.PauseCutsCalls,
 		&i.ForkRequested,
 		&i.CheckpointRequested,
 		&i.VolumeVersionRequested,

@@ -14,6 +14,15 @@ type Account struct {
 	Status          string
 	SuspendedReason pgtype.Text
 	AbuseHoldAt     pgtype.Timestamptz
+	AbuseHoldReason pgtype.Text
+}
+
+type AccountAbuseStrike struct {
+	ID        int64
+	AccountID pgtype.UUID
+	Reason    string
+	AppID     pgtype.UUID
+	StruckAt  pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -1173,6 +1182,8 @@ type Org struct {
 	Status                 string
 	SuspendedReason        pgtype.Text
 	AbuseHoldAt            pgtype.Timestamptz
+	AbuseHoldReason        pgtype.Text
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type OutboundAiTagUsageDaily struct {

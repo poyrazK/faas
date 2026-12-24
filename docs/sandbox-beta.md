@@ -230,7 +230,8 @@ apps are parked and its sessions close with `allowance_exhausted`.
 On any plan, a suspended account, an account on hold for review and an
 account being deleted run no sandboxes. Ephemeral sessions close with
 `account_suspended`, `account_abuse_hold` or `account_deleted`. Persistent
-ones pause and keep their disk, so you can resume them once the account is
+ones pause, which ends any call still running in them, and keep their disk,
+so you can resume them once the account is
 active again.
 
 A request past a limit fails with an error that names the limit, the value
