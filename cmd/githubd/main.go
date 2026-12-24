@@ -51,6 +51,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sourcespool"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -603,6 +604,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				syncProductionVerificationCheck(workerCtx, pool, checks, update.DeploymentID),
 			)
 		}, log)
+		// ADR-20261223224611 §7: the worker always runs, so Checks it already
+		// follows get their result after the switch goes off.
+		go githubd.RunSandboxJobCheckWorker(ctx, agentstore.New(pool), checks,
+			strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1", log)
 	}
 
 	// The gRPC server hands out the RealService (full slice 8

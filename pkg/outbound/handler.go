@@ -1080,7 +1080,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if batch != nil {
-		h.finishBatchCreation(ctx, w, resp, batch, metricIntegrationID)
+		h.finishBatchCreation(ctx, w, resp, batch, decision.LeaseID, metricIntegrationID)
 		return
 	}
 	if aiCall != nil {
