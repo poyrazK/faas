@@ -4204,6 +4204,10 @@ const (
 	// response does not fit the budget left (ADR-20261128190000). Below it
 	// the call is refused: an answer cut that short is rarely useful.
 	OutboundAIBudgetOutputCapMinTokens int64 = 256
+	// OutboundAIThinkingBudgetMinTokens is the least thinking budget the
+	// Messages API takes; a body with one gets no output ceiling too low to
+	// hold it (ADR-20261224143815).
+	OutboundAIThinkingBudgetMinTokens int64 = 1024
 	// A generation call that names no output ceiling reserves its model's
 	// longest response from the price catalog for its cost, or this for a
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
@@ -14994,6 +14998,10 @@ const (
 	// gateway request's own timeout, so a crashed gateway's reservation
 	// lapses on its own (ADR-20261027090010 §7).
 	AgentRunAIReservationSlackSec = 60
+	// AgentRunAICappedCallShare divides what a run's spend cap leaves: a
+	// call capped to fit it takes one share when that holds a useful answer,
+	// so the run's parallel calls find room too (ADR-20261224143815).
+	AgentRunAICappedCallShare = 2
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000

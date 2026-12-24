@@ -132,22 +132,30 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 	}
 
 	expires := time.Now().Add(time.Minute)
+	var refusal AgentRunSpendDecision
 	reserve := func(lease string, cost int64, until time.Time) bool {
 		t.Helper()
-		fits, err := a.ReserveAgentRunSpend(ctx, run.ID, account, lease, 1000, cost, until)
+		decision, err := a.ReserveAgentRunSpend(ctx, run.ID, account, lease, 1000, cost, until)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fits
+		refusal = decision
+		return decision.Granted
 	}
 	if !reserve("lease-a", 600, expires) || reserve("lease-b", 600, expires) {
 		t.Fatal("two reservations passed the cap together")
+	}
+	if refusal.LeftMillicents != 1000 || refusal.HeldMillicents != 600 {
+		t.Fatalf("refusal with 600 of 1000 held = %+v", refusal)
 	}
 	if err := a.SettleAgentRunSpend(ctx, run.ID, "lease-a", 300); err != nil {
 		t.Fatal(err)
 	}
 	if !reserve("lease-c", 600, expires) || reserve("lease-d", 200, expires) {
 		t.Fatal("settled spend plus reservations was not the cap")
+	}
+	if refusal.LeftMillicents != 700 || refusal.HeldMillicents != 600 {
+		t.Fatalf("refusal with 300 spent and 600 held = %+v", refusal)
 	}
 	if err := a.ReleaseAgentRunSpend(ctx, "lease-c"); err != nil {
 		t.Fatal(err)

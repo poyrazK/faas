@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -18,9 +19,19 @@ const AgentRunPrincipalPrefix = "agent_run:"
 
 // Rejection reasons of agent run calls.
 const (
-	ReasonAgentRunBudget   = "agent_run_budget"
-	ReasonAgentRunUnpriced = "agent_run_unpriced"
+	ReasonAgentRunBudget     = "agent_run_budget"
+	ReasonAgentRunBudgetHeld = "agent_run_budget_held"
+	ReasonAgentRunUnpriced   = "agent_run_unpriced"
 )
+
+// AgentRunSpendDecision answers one reservation against a run's cap.
+type AgentRunSpendDecision struct {
+	Granted bool
+	// LeftMillicents is the cap less settled spend, and HeldMillicents is
+	// what the run's other calls in flight hold of it. Both are set on a
+	// refusal.
+	LeftMillicents, HeldMillicents int64
+}
 
 // AgentRunSpendLedger holds an agent run's model spend: settled spend plus
 // one reservation per admitted call, keyed by the call's admission lease.
@@ -29,7 +40,7 @@ type AgentRunSpendLedger interface {
 	// ReserveAgentRunSpend holds reserve against the run's cap unless settled
 	// spend, live reservations and reserve would pass it. expires bounds the
 	// reservation if the call never settles or releases.
-	ReserveAgentRunSpend(ctx context.Context, runID, accountID, leaseID string, budget, reserve int64, expires time.Time) (bool, error)
+	ReserveAgentRunSpend(ctx context.Context, runID, accountID, leaseID string, budget, reserve int64, expires time.Time) (AgentRunSpendDecision, error)
 	// SettleAgentRunSpend replaces the call's reservation with its cost.
 	SettleAgentRunSpend(ctx context.Context, runID, leaseID string, cost int64) error
 	// ReleaseAgentRunSpend drops a reservation that never settled.
@@ -66,35 +77,110 @@ func (h *Handler) authorizeAgentRun(w http.ResponseWriter, r *http.Request, run 
 	return grant, true
 }
 
+// agentRunCall is one admitted call of a run, before its provider call.
+type agentRunCall struct {
+	run         AgentRunIdentity
+	grant       AgentRunGrant
+	integration Integration
+	plan        *aiCallPlan
+	ai          *aiRequest
+	leaseID     string
+	timeout     time.Duration
+	metricID    string
+}
+
 // reserveAgentRunSpend holds the call's estimated cost against the run's cap
-// (ADR-991 hard-cap semantics). A billable call the gateway cannot price is
-// refused, because the cap could not bound it. The refusals are 403s: the
-// cap never resets, so SDK retries could not succeed.
-func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWriter, run AgentRunIdentity, grant AgentRunGrant,
-	integration Integration, plan *aiCallPlan, leaseID string, timeout time.Duration, metricIntegrationID string) bool {
+// (ADR-991 hard-cap semantics). A call whose longest answer does not fit what
+// is left gets a lower output ceiling that does (ADR-20261224143815). A
+// billable call the gateway cannot price is refused, because the cap could
+// not bound it.
+func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWriter, r *http.Request, call agentRunCall) bool {
 	var reserve int64
-	if plan != nil {
-		reserve = plan.reserve.cost
-		if _, priced := aiPriceFor(integration, plan.reserve.estimate.priceModel()); plan.endpoint.billable() && !priced {
-			h.Metrics.ObserveRejection(metricIntegrationID, ReasonAgentRunUnpriced)
+	if call.plan != nil {
+		reserve = call.plan.reserve.cost
+		if _, priced := aiPriceFor(call.integration, call.plan.reserve.estimate.priceModel()); call.plan.endpoint.billable() && !priced {
+			h.Metrics.ObserveRejection(call.metricID, ReasonAgentRunUnpriced)
 			writeProblem(w, http.StatusForbidden, "outbound_agent_run_unpriced",
 				"The gateway cannot price this model, so the agent run's spend cap cannot bound it; add a price to the integration", "")
 			return false
 		}
 	}
-	expires := time.Now().Add(max(timeout, 0) + api.AgentRunAIReservationSlackSec*time.Second)
-	ok, err := h.AgentRunSpend.ReserveAgentRunSpend(ctx, run.RunID, run.AccountID, leaseID, grant.AIBudgetMillicents, reserve, expires)
+	decision, err := h.holdAgentRunSpend(ctx, call, reserve)
+	if err == nil && !decision.Granted {
+		if ceiling, capped := capAgentRunOutput(r, call, decision); capped {
+			if decision, err = h.holdAgentRunSpend(ctx, call, call.plan.reserve.cost); err == nil && decision.Granted {
+				w.Header().Set(AIOutputCappedHeader, strconv.FormatInt(ceiling, 10))
+			}
+		}
+	}
 	if err != nil {
 		writeProblem(w, http.StatusServiceUnavailable, "outbound_agent_run_authorization_unavailable", "Agent run outbound authorization is unavailable", "1")
 		return false
 	}
-	if !ok {
-		h.Metrics.ObserveRejection(metricIntegrationID, ReasonAgentRunBudget)
-		w.Header().Set("X-Gregale-Outbound-Rejection", ReasonAgentRunBudget)
-		writeProblem(w, http.StatusForbidden, "outbound_agent_run_budget_exhausted", "The agent run's model spend cap is reached", "")
-		return false
+	if !decision.Granted {
+		h.refuseAgentRunSpend(w, r, call, decision)
 	}
-	return true
+	return decision.Granted
+}
+
+func (h *Handler) holdAgentRunSpend(ctx context.Context, call agentRunCall, reserve int64) (AgentRunSpendDecision, error) {
+	expires := time.Now().Add(max(call.timeout, 0) + api.AgentRunAIReservationSlackSec*time.Second)
+	return h.AgentRunSpend.ReserveAgentRunSpend(ctx, call.run.RunID, call.run.AccountID, call.leaseID,
+		call.grant.AIBudgetMillicents, reserve, expires)
+}
+
+// refuseAgentRunSpend answers a call that does not fit the run's cap. A call
+// that would fit once the run's calls in flight settle gets a 429, which SDKs
+// retry. Any other gets a 403: the cap never resets, so a retry could not
+// succeed.
+func (h *Handler) refuseAgentRunSpend(w http.ResponseWriter, r *http.Request, call agentRunCall, decision AgentRunSpendDecision) {
+	if decision.HeldMillicents > 0 && decision.LeftMillicents > 0 && leastAgentRunReserve(r, call) <= decision.LeftMillicents {
+		h.Metrics.ObserveRejection(call.metricID, ReasonAgentRunBudgetHeld)
+		w.Header().Set("X-Gregale-Outbound-Rejection", ReasonAgentRunBudgetHeld)
+		writeProblem(w, http.StatusTooManyRequests, "outbound_agent_run_budget_held",
+			"The agent run's other model calls hold the rest of its spend cap; retry shortly", "1")
+		return
+	}
+	h.Metrics.ObserveRejection(call.metricID, ReasonAgentRunBudget)
+	w.Header().Set("X-Gregale-Outbound-Rejection", ReasonAgentRunBudget)
+	writeProblem(w, http.StatusForbidden, "outbound_agent_run_budget_exhausted", "The agent run's model spend cap is reached", "")
+}
+
+// capAgentRunOutput lowers a call's output ceiling, named or not, to what the
+// run's cap leaves. It takes a share of the room first, so the run's parallel
+// calls find some too, and then all of it. An answer shorter than
+// api.OutboundAIDefaultOutputReserveTokens is worth sending only when no call
+// in flight can free more room.
+func capAgentRunOutput(r *http.Request, call agentRunCall, decision AgentRunSpendDecision) (int64, bool) {
+	room := decision.LeftMillicents - decision.HeldMillicents
+	fit := func(cost, minimum int64) (int64, bool) {
+		return fitOutputCeiling(r, call.integration, call.plan, call.ai, AIBudgetLeft{Tokens: -1, CostMillicents: cost}, minimum)
+	}
+	if room <= 0 {
+		return 0, false
+	}
+	if ceiling, ok := fit(room/api.AgentRunAICappedCallShare, api.OutboundAIDefaultOutputReserveTokens); ok {
+		return ceiling, true
+	}
+	if ceiling, ok := fit(room, api.OutboundAIDefaultOutputReserveTokens); ok {
+		return ceiling, true
+	}
+	if decision.HeldMillicents > 0 {
+		return 0, false
+	}
+	return fit(room, api.OutboundAIBudgetOutputCapMinTokens)
+}
+
+// leastAgentRunReserve is the least the call can reserve: its cost at the
+// lowest ceiling the gateway writes, or its own reservation.
+func leastAgentRunReserve(r *http.Request, call agentRunCall) int64 {
+	if call.plan == nil {
+		return 0
+	}
+	if !call.plan.takesOutputCeiling(call.ai) {
+		return call.plan.reserve.cost
+	}
+	return min(call.plan.reserve.cost, reserveAtCeiling(r, call.integration, call.plan, call.ai, api.OutboundAIBudgetOutputCapMinTokens).cost)
 }
 
 // settleAgentRunSpend records a finished call's cost against its run. A
