@@ -28,12 +28,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 const (
-	sandboxDevUsage = "usage: gregale sandbox dev [local-directory] [--session ID | [--preset P | --template T] [--ram-mb N] [--network MODE] [--docker] [--lifetime DURATION]] [--to WORKSPACE_DIRECTORY] [--port N]... [--on-conflict fail|local|remote|keep-both] [--git=false] [--keep] [-- <program> [args...]]"
+	sandboxDevUsage = "usage: gregale sandbox dev [local-directory] [--session ID | [--preset P | --template T] [--ram-mb N] [--network MODE] [--docker] [--lifetime DURATION]] [--to WORKSPACE_DIRECTORY] [--port N]... [--on-conflict fail|local|remote|keep-both] [--git=false] [--keep] [--sync-only | -- <program> [args...]]"
 	// sandboxDevStopWait is how long an interrupted command has to exit
 	// after SIGTERM before it is killed.
 	sandboxDevStopWait = 5 * time.Second
@@ -99,11 +100,12 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default), local, remote or keep-both")
 	gitFast := fs.Bool("git", true, "let the sandbox fetch a repository's history from origin instead of sending the whole tree")
 	fs.BoolVar(&o.keep, "keep", false, "leave the session this command starts running")
-	flags, positional := splitArgsForFlags(args, "docker", "git", "keep")
+	syncOnly := fs.Bool("sync-only", false, "run no program, not even the one gregale.yaml names")
+	flags, positional := splitArgsForFlags(args, "docker", "git", "keep", "sync-only")
 	if err := fs.Parse(flags); err != nil {
 		return o, errSandboxDevUsage
 	}
-	if rejectUnexpectedFlagArgs(fs) || len(positional) > 1 || (o.create.Preset != "" && o.create.Template != "") || *lifetime < 0 {
+	if rejectUnexpectedFlagArgs(fs) || len(positional) > 1 || (o.create.Preset != "" && o.create.Template != "") || *lifetime < 0 || (*syncOnly && len(o.command) > 0) {
 		return o, errSandboxDevUsage
 	}
 	if jsonOutput {
@@ -122,10 +124,6 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	if err := wsync.ValidPolicy(wsync.DirectionBoth, *onConflict); err != nil {
 		return o, err
 	}
-	rel, inside := sandboxproto.WorkspacePath("/workspace", *to)
-	if !inside {
-		return o, errors.New("--to must be a directory inside /workspace")
-	}
 	local, err := filepath.Abs(append(positional, ".")[0])
 	if err != nil {
 		return o, err
@@ -134,6 +132,16 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 		return o, err
 	} else if !info.IsDir() {
 		return o, fmt.Errorf("%s is not a directory", local)
+	}
+	if err := o.manifestDefaults(local, fs, network, to); err != nil {
+		return o, err
+	}
+	if *syncOnly {
+		o.command = nil
+	}
+	rel, inside := sandboxproto.WorkspacePath("/workspace", *to)
+	if !inside {
+		return o, errors.New("--to must be a directory inside /workspace")
 	}
 	if o.create.Preset == "" && o.create.Template == "" {
 		o.create.Preset = api.SandboxPresetUbuntu
@@ -144,6 +152,46 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	o.create.LifetimeS = int((*lifetime + time.Second - 1) / time.Second)
 	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, Resume: true, Brief: true, Merge: true}
 	return o, nil
+}
+
+// manifestDefaults fills what no flag set from the directory's gregale.yaml
+// dev.sandbox block (ADR-20261218140941 amendment 7). The keys that shape a
+// session do not apply to one named with --session.
+func (o *sandboxDevOptions) manifestDefaults(local string, fs *flag.FlagSet, network, to *string) error {
+	manifest, found, err := gregalemanifest.Load(local)
+	if err != nil {
+		return err
+	}
+	if !found || manifest == nil || manifest.Dev == nil || manifest.Dev.Sandbox == nil {
+		return nil
+	}
+	c, set := manifest.Dev.Sandbox, map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if len(o.command) == 0 && strings.TrimSpace(c.Command) != "" {
+		o.command = []string{"sh", "-c", c.Command}
+	}
+	if !set["port"] {
+		o.ports = slices.Clone(c.Ports)
+	}
+	if !set["to"] && c.To != "" {
+		*to = c.To
+	}
+	if set["session"] {
+		return nil
+	}
+	if !set["preset"] && !set["template"] {
+		o.create.Preset, o.create.Template = c.Preset, c.Template
+	}
+	if !set["ram-mb"] {
+		o.create.RAMMB = c.RAMMB
+	}
+	if !set["network"] {
+		*network = c.Network
+	}
+	if !set["docker"] {
+		o.create.Docker = c.Docker
+	}
+	return nil
 }
 
 // checkSandboxDevSession refuses flags that shape a new session when an
