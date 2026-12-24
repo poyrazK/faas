@@ -52,7 +52,7 @@ Nothing runs between calls: a call is one session started from the ready checkpo
 Each step is recorded on the version before the next starts, so a worker that restarts resumes it.
 
 1. **source_checkpoint:** a checkpoint of the source session (ADR-20261209094558 §1.3), owned by the version.
-2. **clean_boot:** once that checkpoint is ready, a session from it with **disk only** (§5). It boots the captured drive1 with no memory: no process, no shell history in memory, no variable of the agent's survives. The source checkpoint is deleted once this session is ready.
+2. **clean_boot:** once that checkpoint is captured (amended below: publishing while captures upload), a session from it with **disk only** (§5). It boots the captured drive1 with no memory: no process, no shell history in memory, no variable of the agent's survives. The source checkpoint is deleted once this session is ready.
 3. **ready_checkpoint:** a checkpoint of the clean session while idle, owned by the version. The clean session closes once the checkpoint is ready.
 4. **examples:** for each example, a session from the ready checkpoint (a normal memory restore, exactly as a call starts), the input written to `/workspace/.gregale/input.json`, the command run with that file as stdin and the version's timeout. It passes when the command exits 0 and its result (§6) is a JSON object that matches `output_schema` when one is given. The session closes after each example.
 5. **ready:** every example passed. The version is `ready` and becomes `latest`.
@@ -268,3 +268,12 @@ The owner pays for every granted call, and until now only each grant's calls per
 - **Approval.** Both routes, their DELETE included, are in the `billing` category, since loosening either lets calls cost more; an agent's PUT repeats its value in the URL as a grant does (amendment 3).
 
 Known gaps: archiving a call's files after its command ended runs past the grace minute when it is slow, so a call can use a little more than it held; no notice is sent as a cap nears; a deleted and republished tool starts a new month and has no cap.
+
+## Amendment: publishing while captures upload (2026-12-24)
+
+A publish took 26 to 31 s in production, with one example that runs for 50 ms. The two captures took 0.7 to 0.9 s each and the boots under half a second. Uploading each capture to the shared store took 4 to 6 s, and the rest was the worker's own pauses.
+
+- **Starts before the upload.** A tool version's session may start from a checkpoint that is captured but still `saving`. As with same-node forks (ADR-20261122132055 §3), it starts on the capture's node, from that node's copy. If that node refuses it, it waits for the upload and then starts on any node; the claim now holds back refused checkpoint starts as it does refused forks. So the clean boot no longer waits for the source checkpoint's upload, and the examples run during the ready checkpoint's.
+- **Ready still means uploaded.** A version becomes `ready` only once its ready checkpoint is in the shared store, because a call may start on any node. An upload that never completes fails the version with `ready_checkpoint_failed`.
+- **What still waits.** A checkpoint with a workspace volume or named volumes waits for ready as before. So does every start from an account's own checkpoint.
+- **Pauses.** The worker goes straight from one step to the next, and looks at a capture or boot every 300 ms in a version's first minute, then every 2 s.

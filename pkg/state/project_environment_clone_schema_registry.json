@@ -21,6 +21,18 @@
     "kind": "operational"
   },
   {
+    "table": "docs_feedback",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "message",
+      "page",
+      "section"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "account_signup_facts",
     "columns": [
       "account_id",
