@@ -95,7 +95,7 @@ func (s *AgentToolResults) keep(run AgentRunIdentity, text string) string {
 		s.events.WithLabelValues("evicted").Inc()
 	}
 	kept := &agentToolResult{id: uuid.NewString(), runID: run.RunID, accountID: run.AccountID, text: text,
-		expires: now.Add(api.AgentToolResultKeepSec * time.Second)}
+		expires: now.Add(time.Duration(api.AgentToolResultKeepSec) * time.Second)}
 	s.kept = append(live, kept)
 	s.events.WithLabelValues("kept").Inc()
 	return kept.id

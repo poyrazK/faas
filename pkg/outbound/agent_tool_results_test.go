@@ -155,7 +155,7 @@ func TestKeptResultsBelongToTheirRunAndExpire(t *testing.T) {
 		t.Fatalf("read past the limit: %q", refusal)
 	}
 	id = s.keep(owner, "again")
-	now = now.Add(api.AgentToolResultKeepSec * time.Second)
+	now = now.Add(time.Duration(api.AgentToolResultKeepSec) * time.Second)
 	if text, _ := s.read(owner, id); text != "" {
 		t.Fatal("an expired result was read")
 	}
