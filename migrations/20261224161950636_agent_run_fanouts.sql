@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS agent_run_fanout_members (
     verdict       text CHECK (verdict IN ('passed', 'failed')),
     reason        text CHECK (char_length(reason) <= 2048),
     CONSTRAINT agent_run_fanout_members_key UNIQUE (fanout_run_id, role, ordinal),
-    CONSTRAINT agent_run_fanout_members_verdict_check CHECK (verdict IS NULL OR role = 'candidate')
+    CONSTRAINT agent_run_fanout_members_verdict_role_check CHECK (verdict IS NULL OR role = 'candidate')
 );
 COMMENT ON TABLE agent_run_fanout_members IS
     'ADR-20261224162000: the runs of a fan-out. A test run has the ordinal of the candidate it tests.';
