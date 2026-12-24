@@ -930,6 +930,10 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 	// Pre-CreateDeployment validation gates (#472 / #460 / #463).
 	// Gate order matters (signature → override → sidecar); each
 	// helper short-circuits only on its own failure.
+	if _, p := settleAgentsOnlyApp(r.Context(), s.store, app, nil); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	if p := enforceSignatureGate(r.Context(), s, acct, app, &req); p != nil {
 		api.WriteProblem(w, p)
 		return
@@ -1218,6 +1222,9 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 	if domain != "" {
 		defaultDomain = domain
 		canonicalURL = "https://" + domain
+	}
+	if a.Type == state.AppTypeAgents {
+		platformURL, canonicalURL = "", "" // nothing answers (ADR-20261223120000 §9)
 	}
 	// EgressAllowlist is materialised as a non-nil empty slice so
 	// the JSON shape is `[]` (never `null`) regardless of plan /

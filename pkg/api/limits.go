@@ -3789,6 +3789,24 @@ const (
 	AnalyticsEventMaxFlags = 32
 	// AnalyticsSubjectMaxBytes bounds an opaque end-user subject.
 	AnalyticsSubjectMaxBytes = 128
+	// AnalyticsIdentitiesPerBatch bounds the identities one event batch
+	// carries (ADR-20261220100138 §1). Identities do not count against the
+	// event quota; the ingest rate limit and the per-user bound below bound
+	// them.
+	AnalyticsIdentitiesPerBatch = 100
+	// AnalyticsAnonymousIDsPerSubject bounds the anonymous identifiers that
+	// link to one user; later ones are refused as limit.
+	AnalyticsAnonymousIDsPerSubject = 100
+	// AnalyticsProfilesPerBatch bounds the profile updates one event batch
+	// carries (ADR-20261220100138 §4); like identities they do not count
+	// against the event quota.
+	AnalyticsProfilesPerBatch = 100
+	// AnalyticsProfilePropertiesMax bounds one profile's string properties;
+	// values follow AnalyticsPropertyValueMaxBytes.
+	AnalyticsProfilePropertiesMax = 10
+	// AnalyticsProfileKeysPerEnvironment bounds distinct profile keys in
+	// one environment; later keys are dropped and counted.
+	AnalyticsProfileKeysPerEnvironment = 50
 	// AnalyticsQueryMaxDays bounds a query's range, inside the plan's
 	// retention.
 	AnalyticsQueryMaxDays = 90
@@ -8066,6 +8084,11 @@ type Limits struct {
 	// AnalyticsCohortMaxMembers bounds one cohort's members (ADR
 	// 20261119102741 §3): Free 0, Hobby 1,000, Pro 10,000, Scale 100,000.
 	AnalyticsCohortMaxMembers int
+	// AnalyticsProfilesMax bounds the user profiles one environment keeps
+	// (ADR-20261220100138 §4): Free 0, Hobby 1,000, Pro 50,000, Scale
+	// 500,000. New profiles over it are dropped and counted. Provisional
+	// until the financial model carries analytics storage.
+	AnalyticsProfilesMax int64
 	// DebugTelemetryRequestsPerMinute (ADR-127) is the per-account
 	// rate cap on the IncrementRequestTelemetry ingest RPC. The
 	// recorder publisher reads this at startup; per-record
@@ -8700,6 +8723,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              0,
 		AnalyticsRetentionDays:          0,
 		AnalyticsCohortMaxMembers:       0,
+		AnalyticsProfilesMax:            0,
 		DebugTelemetryRequestsPerMinute: 0,
 		APIRequestsPerMinute:            600,
 		DebugGuestLogExportsPerMinute:   0,
@@ -9164,6 +9188,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              100_000,
 		AnalyticsRetentionDays:          30,
 		AnalyticsCohortMaxMembers:       1_000,
+		AnalyticsProfilesMax:            1_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 3, UploadsPerMinute: 60, CaptureStorageBytes: 256 << 20},
 		DebugTelemetryRequestsPerMinute: 1000,
 		APIRequestsPerMinute:            1200,
@@ -9596,6 +9621,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              1_000_000,
 		AnalyticsRetentionDays:          90,
 		AnalyticsCohortMaxMembers:       10_000,
+		AnalyticsProfilesMax:            50_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 7, UploadsPerMinute: 180, CaptureStorageBytes: 1 << 30},
 		DebugTelemetryRequestsPerMinute: 10000,
 		APIRequestsPerMinute:            3000,
@@ -10057,6 +10083,7 @@ var planLimits = map[Plan]Limits{
 		FlagEventsPerMonth:              5_000_000,
 		AnalyticsRetentionDays:          365,
 		AnalyticsCohortMaxMembers:       100_000,
+		AnalyticsProfilesMax:            500_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 14, UploadsPerMinute: 600, CaptureStorageBytes: 4 << 30},
 		DebugTelemetryRequestsPerMinute: 50000,
 		APIRequestsPerMinute:            6000,
@@ -10578,6 +10605,16 @@ const (
 	// that stays down, or a build that keeps taking vmmd down, cannot hold
 	// its deployment in "building".
 	BuildVMMInterruptionMaxWait = 15 * time.Minute
+	// BuildBaseScanRetryDelay is how long builderd waits, after vmmd refused
+	// a builder VM because the builder base has no finished vulnerability
+	// scan, before it returns the build to the queue. A release that carries
+	// a new builder base is in that state from the base's publication until
+	// its scan ends (about 1 to 6 minutes on production).
+	BuildBaseScanRetryDelay = 30 * time.Second
+	// BuildBaseScanMaxWait is how long after that first refusal a build is
+	// still returned to the queue on the next one. Past it the scan has
+	// failed or hangs, and the build fails as a build infrastructure failure.
+	BuildBaseScanMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal
@@ -13172,6 +13209,39 @@ var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
 
+	// AgentsPerManifest caps the agents one gregale.yaml declares
+	// (ADR-20261223120000).
+	AgentsPerManifest = [4]int{0, 5, 20, 50}
+
+	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
+	// declares; each also counts toward the app's WorkflowMaxPerApp.
+	AgentTriggersPerAgent = 5
+
+	// AgentTestsPerAgent caps the test cases one agent declares, and
+	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
+	AgentTestsPerAgent = 10
+	AgentTestExpectMax = 20
+	// AgentTestAttempts is how often a case that could not run is started
+	// before it is reported as unavailable.
+	AgentTestAttempts = 3
+	// AgentTestGateMaxSec bounds how long a deployment waits for its cases,
+	// which also wait their turn under the plan's concurrent runs.
+	AgentTestGateMaxSec = 3 * 60 * 60
+	// AgentTestBatch bounds the cases one worker pass handles.
+	AgentTestBatch = 20
+
+	// AgentImagesPerAccount caps the images Gregale keeps for an account's
+	// agents that are built from their repositories (ADR-20261223120000 §6).
+	// Each is a platform-managed app, counted here instead of in DeployedApps.
+	AgentImagesPerAccount = [4]int{0, 10, 50, 200}
+	// AgentImageSweepBatch bounds the unused images one sweep removes.
+	AgentImageSweepBatch = 20
+
+	// AgentDevSourceBytesPerAccount caps the working files kept for dev runs
+	// (ADR-20261223120000 §7). An upload over it removes the account's files
+	// that no unfinished run needs.
+	AgentDevSourceBytesPerAccount = [4]int64{0, 1 << 30, 5 << 30, 10 << 30}
+
 	// OAuthClientsPerAccount caps the providers' OAuth clients an account
 	// registers for its tenants' connections (ADR-20261027090017).
 	OAuthClientsPerAccount = [4]int{0, 5, 25, 100}
@@ -13846,7 +13916,8 @@ var (
 	// kept SandboxToolCallRetentionDays for its result, then pruned.
 	// SandboxToolCallStartSec bounds the wait for a call's session before
 	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
-	// request's wait for the result.
+	// request's wait for the result; it stays below RequestBudgetMax so the
+	// request still answers with the unfinished call.
 	SandboxToolCallsActiveMax = [4]int{0, 5, 20, 100}
 	// SandboxToolGrantCallsActiveMax bounds the queued and running calls
 	// grantees hold on the owner's account together, below
@@ -13858,7 +13929,7 @@ var (
 	// SandboxToolCallFilesSec bounds the archive of the files a call's
 	// command left under SandboxToolFilesDir.
 	SandboxToolCallFilesSec   = 600
-	SandboxToolCallWaitMaxSec = 60
+	SandboxToolCallWaitMaxSec = 25
 	// SandboxToolCallsPageDefault and SandboxToolCallsPageMax bound one page
 	// of a tool's call history (ADR-20261218142233 amendment 3).
 	SandboxToolCallsPageDefault = 50
@@ -13998,6 +14069,14 @@ var (
 	// agent base (drive0) is not counted. Matches AppLayerMaxMB.
 	AgentImageLayerMaxMB = [4]int{0, 512, 1024, 2048}
 
+	// AgentRunWorkspaceMaxBytes caps a run's kept workspace, compressed
+	// (ADR-20261223080000); a larger one is not kept. Unpacked it is bounded
+	// like a checkout.
+	AgentRunWorkspaceMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
+	// AgentRunWorkspacesKept is how many kept workspaces an account may
+	// hold; a newer one expires the oldest.
+	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
+
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
 
@@ -14007,6 +14086,11 @@ var (
 	// AgentRunEventStreamsPerAccount is how many run timelines an account may
 	// follow live at once on one apid (ADR-20261222121500), by plan.
 	AgentRunEventStreamsPerAccount = [4]int{0, 5, 20, 50}
+
+	// AgentRunContentDayMaxBytes is how much recorded content an account's
+	// runs of the last 24 hours may hold before a further run records none
+	// (ADR-20261222121500 amendment 1), by plan.
+	AgentRunContentDayMaxBytes = [4]int64{0, 32 << 20, 256 << 20, 1 << 30}
 
 	// AgentRunAIBudgetDefaultMillicents is one run's model spend cap when its
 	// agent version names none (ADR-20261027090010 Limits: $0.50 / $2 / $5). The AI
@@ -14159,6 +14243,10 @@ const (
 	AgentRunDedupeKeyMaxLen = 200
 	// AgentHarnessArgsMax bounds a custom harness's argv.
 	AgentHarnessArgsMax = 64
+	// AgentImageDefaultRAMMB sizes the first run of an agent with an image of
+	// its own, before size history exists (ADR-20261027090010 §5); presets
+	// carry their own default.
+	AgentImageDefaultRAMMB = 1024
 	// AgentImageRefMaxBytes bounds a custom harness's image reference
 	// (agent_versions.harness_image).
 	AgentImageRefMaxBytes = 512
@@ -14171,6 +14259,11 @@ const (
 	AgentRunTimeoutDefaultSec = 600
 	// AgentListPageMax bounds one page of agents or agent runs.
 	AgentListPageMax = 100
+	// AgentDevRunRequestMaxBytes bounds a dev run's request, which holds a
+	// gregale.yaml, a prompt and inputs (ADR-20261223120000 §7).
+	AgentDevRunRequestMaxBytes = SourceManifestMaxBytes + 2*AgentPromptTemplateMaxBytes + 2*AgentRunInputsMaxBytes
+	// AgentDevSourceSweepBatch bounds one pass over old working files.
+	AgentDevSourceSweepBatch = 50
 	// AgentRequestMaxBytes bounds an agent API request body.
 	AgentRequestMaxBytes = 512 << 10
 
@@ -14197,6 +14290,18 @@ const (
 	// with Last-Event-ID, which checks its key again.
 	AgentRunEventStreamPollSec = 1
 	AgentRunEventStreamMaxSec  = 300
+	// Recorded content (ADR-20261222121500 amendment 1), for versions with
+	// record_content. AgentRunContentPartMaxBytes bounds an event's input
+	// and its output, each; the CHECKs on agent_run_event_contents hold the
+	// same value. AgentRunContentRunMaxBytes bounds one run.
+	// AgentRunContentCaptureMaxBytes is how much of a model's response the
+	// gateway reads to find its text, and AgentRunContentRetentionDays how
+	// long content is kept, on every plan.
+	AgentRunContentPartMaxBytes    = 32 << 10
+	AgentRunContentRunMaxBytes     = 4 << 20
+	AgentRunContentCaptureMaxBytes = 1 << 20
+	AgentRunContentRetentionDays   = 7
+	AgentRunContentPruneBatch      = 1_000
 	// AgentRunLogMaxBytes bounds the stdout and stderr streamed from one
 	// run; output past it is dropped and the run reports log_truncated.
 	AgentRunLogMaxBytes = 8 << 20
@@ -14204,6 +14309,15 @@ const (
 	// regular files under /work/output returned inline with a run's result.
 	AgentRunOutputFilesMax      = 64
 	AgentRunOutputFilesMaxBytes = 16 << 20
+	// AgentRunWorkspaceSaveSec bounds how long a finished run's VM spends
+	// saving its workspace, AgentRunWorkspaceRestoreSec how long a follow-up
+	// run's VM spends unpacking it, AgentRunWorkspaceRetentionDays how long a
+	// kept one can be continued, and AgentRunWorkspacePruneBatch how many are
+	// deleted at once (ADR-20261223080000).
+	AgentRunWorkspaceSaveSec       = 20
+	AgentRunWorkspaceRestoreSec    = 60
+	AgentRunWorkspaceRetentionDays = 7
+	AgentRunWorkspacePruneBatch    = 100
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10
@@ -16006,6 +16120,16 @@ func (p Plan) AnalyticsRetentionDays() int {
 		return 0
 	}
 	return l.AnalyticsRetentionDays
+}
+
+// AnalyticsProfilesMax returns the user profiles one environment keeps on
+// the plan (ADR-20261220100138 §4); 0 on unknown plans and Free.
+func (p Plan) AnalyticsProfilesMax() int64 {
+	l, ok := LimitsFor(p)
+	if !ok {
+		return 0
+	}
+	return l.AnalyticsProfilesMax
 }
 
 // AnalyticsCohortMaxMembers returns the plan's cohort member bound (ADR

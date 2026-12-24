@@ -11,7 +11,10 @@ T = TypeVar("T", bound="InsightStepRequestWhere")
 
 @_attrs_define
 class InsightStepRequestWhere:
-    """Property values the step's events must carry."""
+    """Property values the step's events must carry. With unit subject, a profile.KEY entry keeps users whose profile holds
+    the value.
+
+    """
 
     additional_properties: dict[str, str] = _attrs_field(init=False, factory=dict)
 

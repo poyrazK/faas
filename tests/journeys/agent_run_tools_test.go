@@ -102,13 +102,19 @@ func TestAgentRunTools(t *testing.T) {
 
 // available skips unless the account may use agent runs.
 func (j *agentToolsJourney) available(t *testing.T) {
+	t.Helper()
+	j.released(t, "agents")
+	j.key = j.tg.scopedKey(t, "run-tools", "apps:read", "deploy:write")
+}
+
+// released skips the test unless the capability is on for the account.
+func (j *agentToolsJourney) released(t *testing.T, capability string) {
 	doc := object(t, j.tg.ok(t, time.Minute, "feature", "list").stdout)
 	if !slices.ContainsFunc(asList(field(doc, "capabilities")), func(c any) bool {
-		return str(c, "key") == "agents" && str(c, "enabled") == "true"
+		return str(c, "key") == capability && str(c, "enabled") == "true"
 	}) {
-		t.Skip("the agents capability is not released to this account")
+		t.Skipf("the %s capability is not released to this account", capability)
 	}
-	j.key = j.tg.scopedKey(t, "run-tools", "apps:read", "deploy:write")
 }
 
 // deleteAgent cancels what a failed step left running, then deletes the

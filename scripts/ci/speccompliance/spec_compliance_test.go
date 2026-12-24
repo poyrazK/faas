@@ -661,6 +661,10 @@ var routeExclude = map[string]bool{
 	"POST /v1/agents/{agent}/versions":                        true,
 	"GET /v1/agents/{agent}/versions/{version}":               true,
 	"POST /v1/agents/{agent}/runs":                            true,
+	"POST /v1/agents/{agent}/adoption":                        true,
+	"GET /v1/agent-tests/{deployment}":                        true,
+	"POST /v1/agents/{agent}/dev-runs":                        true,
+	"PUT /v1/agents/{agent}/dev-sources/{sha256}":             true,
 	"GET /v1/agent-missions":                                  true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"GET /v1/agent-missions/{id}":                             true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/events":                      true, // ADR-20261218143724 slice 1b, dark behind agent_missions
@@ -692,6 +696,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-runs/{id}/approvals":                       true,
 	"POST /v1/agent-runs/{id}/approvals/{approval_id}":        true,
 	"GET /v1/agent-runs/{id}/events":                          true,
+	"GET /v1/agent-runs/{id}/events/{seq}/content":            true,
 	"GET /v1/agent-runs/{id}/outputs":                         true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":         true,
 	"GET /v1/agent-tools/pipelines/{id}/events":               true, // internal app/workload Agent progress
@@ -3297,8 +3302,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"AgentRun":                      "HostedAgentRun",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
+		"AgentRunWorkspace":             "HostedAgentRunWorkspace",
 		"AgentRunEvent":                 "HostedAgentRunEvent",
 		"AgentRunEventList":             "HostedAgentRunEventList",
+		"AgentRunEventContent":          "HostedAgentRunEventContent",
 		"AgentRunOutcome":               "HostedAgentOutcome",
 		"AgentRunOutputs":               "HostedAgentOutputs",
 		"AgentRunApproval":              "HostedAgentApproval",

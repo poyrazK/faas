@@ -42,6 +42,10 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log:         s.log,
 		StartStream: startSSEStream,
 	}
+	if s.store != nil {
+		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
+		h.ImageBuilds = s.agentImageBuilds()
+	}
 	if pool != nil {
 		keys := agentpayload.Keys{
 			Recipients: func() ([]*agekey.Recipient, error) { return accountRecipients(hostSecretRecipient()) },
@@ -248,6 +252,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261027090019 amendment 5: runs name contexts once every agent
 	// node attaches their drives.
 	h.RunContextsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunContexts, acct) }
+	// ADR-20261223080000: versions keep workspaces, and runs continue them,
+	// once every agent node saves and restores them.
+	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -400,6 +407,49 @@ func (s *server) createAgentRun(w http.ResponseWriter, r *http.Request, acct sta
 	}
 }
 
+func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.CreateDevRun(w, r, acct)
+	}
+}
+
+func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.Adopt(w, r, acct)
+	}
+}
+
+// listDeploymentAgentTests answers for a deployment of the caller only; any
+// other reads as missing.
+func (s *server) listDeploymentAgentTests(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	dep, err := s.store.DeploymentByID(r.Context(), r.PathValue("deployment"))
+	if err == nil {
+		var app state.App
+		if app, err = s.store.AppByID(r.Context(), dep.AppID); err == nil && app.AccountID != acct.ID {
+			err = state.ErrNotFound
+		}
+	}
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		s.notFound(w, "no such deployment")
+	case err != nil:
+		logCustomerFailure(s.log, "load deployment", err)
+		api.WriteProblem(w, api.ErrInternal(api.DetailServerFailure))
+	default:
+		h.DeploymentTests(w, r, acct, dep.ID)
+	}
+}
+
+func (s *server) uploadAgentDevSource(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.UploadDevSource(w, r, acct)
+	}
+}
+
 func (s *server) listAgentRuns(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRuns(w, r, acct)
@@ -421,6 +471,12 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunEvents(w, r, acct)
+	}
+}
+
+func (s *server) getAgentRunEventContent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRunEventContent(w, r, acct)
 	}
 }
 

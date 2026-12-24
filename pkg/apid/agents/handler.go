@@ -30,6 +30,7 @@ const defaultPageSize = 50
 // Store is the state the handlers need; *agentstore.Store implements it.
 type Store interface {
 	CreateAgent(ctx context.Context, accountID, name, description string, spec agentstore.VersionSpec, maxAgents int) (agentstore.Agent, agentstore.Version, error)
+	ResolveDeployment(ctx context.Context, target agentstore.DeployTarget, declared []agentstore.DeployedAgent, maxAgents int) (map[string]int, error)
 	AddVersion(ctx context.Context, accountID, name string, spec agentstore.VersionSpec, maxVersions int) (agentstore.Agent, agentstore.Version, error)
 	Agent(ctx context.Context, accountID, name string) (agentstore.Agent, agentstore.Version, error)
 	Version(ctx context.Context, accountID, name string, version int) (agentstore.Version, error)
@@ -41,6 +42,7 @@ type Store interface {
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
+	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
@@ -58,7 +60,14 @@ type Handler struct {
 	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files       storage.StorageBackend
+	Files storage.StorageBackend
+	// AppBySlug reads the app a dev run names (dev_runs.go).
+	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// Account reads the account whose plan bounds a release's test runs
+	// (release_tests.go).
+	Account func(ctx context.Context, id string) (state.Account, error)
+	// ImageBuilds builds the images of agents (images.go).
+	ImageBuilds ImageBuilds
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics
@@ -91,7 +100,11 @@ type Handler struct {
 	// agent context (the agent_run_contexts platform flag, on once every
 	// agent node attaches context drives); nil refuses them.
 	RunContextsEnabled func(acct state.Account) bool
-	Now                func() time.Time
+	// RunWorkspacesEnabled reports whether the account's versions may keep
+	// workspaces and its runs continue one (the agent_run_workspaces
+	// platform flag, on once every agent node saves and restores them).
+	RunWorkspacesEnabled func(acct state.Account) bool
+	Now                  func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -254,7 +267,10 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan, true)
+	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
+	if prob == nil {
+		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -326,7 +342,10 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 		}
 		body.CapabilityPolicy = policy
 	}
-	spec, prob := h.versionSpec(body, acct.Plan, false)
+	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
+	if prob == nil {
+		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -382,6 +401,9 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	admission, prob := runRequest(body)
 	if prob == nil {
 		prob = h.runContextProblem(acct, admission)
+	}
+	if prob == nil {
+		prob = h.runWorkspaceProblem(acct, admission.ContinueFrom != "")
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -570,10 +592,23 @@ func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) 
 		"runs cannot name an agent context until every agent node attaches context drives")
 }
 
+// runWorkspaceProblem refuses keeping or continuing a workspace while it is
+// not released: an agent node of the previous release would keep nothing.
+func (h *Handler) runWorkspaceProblem(acct state.Account, asked bool) *api.Problem {
+	if !asked || h.RunWorkspacesEnabled != nil && h.RunWorkspacesEnabled(acct) {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunWorkspacesUnavailable, "Run workspaces are not available yet",
+		"runs cannot keep or continue a workspace until every agent node supports it")
+}
+
 // problem maps a store error to the customer's problem.
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var integration *agentstore.IntegrationError
+	if p := deployProblem(err); p != nil {
+		return p
+	}
 	switch {
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
@@ -588,6 +623,17 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))
 	case errors.Is(err, agentstore.ErrNotFound):
 		return notFound(operation)
+	case errors.Is(err, agentstore.ErrNoContent):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunContentNotFound, "No recorded content",
+			fmt.Sprintf("the event has no recorded content: its agent version does not set record_content, a content limit was reached, or it is older than %d days",
+				api.AgentRunContentRetentionDays))
+	case errors.Is(err, agentstore.ErrNotFinished):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFinished, "Run not finished",
+			"the run in continue_from has not finished; wait for it to end, or cancel it")
+	case errors.Is(err, agentstore.ErrWorkspaceUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunWorkspaceUnavailable, "Run cannot be continued",
+			fmt.Sprintf("the run in continue_from has no kept workspace: its agent version does not set keep_workspace, its files could not be kept, or they expired (%d days, or sooner when newer runs took their place)",
+				api.AgentRunWorkspaceRetentionDays))
 	case errors.Is(err, agentstore.ErrNameTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentNameTaken, "Agent name taken", "the account already has an agent of that name")
 	case errors.Is(err, agentstore.ErrBusy):
@@ -620,7 +666,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 // notFound names what was missing: a run, or an agent or its version.
 func notFound(operation string) *api.Problem {
 	switch operation {
-	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events":
+	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events", "agent_run.content":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",

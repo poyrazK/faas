@@ -117,7 +117,7 @@ func sourceRefManifestNeedsRollback(staged sourceRefManifestStaged) bool {
 // loadSourceRefManifest reads the root manifest from the already validated
 // source archive. A workload-local manifest is preferred for monorepos, with
 // the repository root as a fallback for the common single-manifest layout.
-func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agentSteps bool) (*gregalemanifest.Manifest, *api.Problem) {
+func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, allowed manifestAgents) (*gregalemanifest.Manifest, *api.Problem) {
 	b, name, found, err := readSourceRefManifestBytes(sourcePath, app.RootDir)
 	if err != nil {
 		return nil, api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad source", err.Error())
@@ -137,7 +137,7 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agen
 	if m == nil {
 		return nil, nil
 	}
-	if prob := validateManifestAgainstPlan(m, plan, agentSteps); prob != nil {
+	if prob := validateManifestAgainstPlan(m, plan, allowed); prob != nil {
 		return nil, prob
 	}
 	if err := m.ValidateForPlan(plan); err != nil {
@@ -150,6 +150,9 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agen
 	}
 	if err := resolveSourceOperations(sourcePath, name, app.Slug, plan, m); err != nil {
 		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid operation schema", err.Error())
+	}
+	if err := resolveSourceAgents(sourcePath, name, m); err != nil {
+		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid agent", err.Error())
 	}
 	return m, nil
 }

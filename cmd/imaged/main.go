@@ -57,6 +57,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretscan"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -628,6 +629,9 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		// An absent tree (every node without native runtime capture) leaves
 		// collection exactly as before.
 		WithNativeRuntimeSnapshotRoot(envOr("FAAS_NATIVE_RUNTIME_SNAPSHOT_ROOT", "/srv/fc/native-snap"))
+	if pool != nil {
+		h.WithAgentTests(agentstore.New(pool))
+	}
 	// ADR-20261112170911: reuse an app layer whose inputs are unchanged,
 	// off by default.
 	layerReuse, err := imaged.ParseLayerReuse(getenv(imaged.LayerReuseEnv))
@@ -928,13 +932,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	profileBases, err := h.EnsureExecutionProfileBases(ctx, arch, getenv)
-	if err != nil {
-		return err
-	}
-	for _, base := range profileBases {
-		log.Info("imaged execution profile base ready", "profile", base.Runtime, "digest", base.ConfigDigest, "skipped", base.Skipped)
-	}
+	h.StageExecutionProfiles(ctx, arch, getenv)
 	markerLayers, err := h.EnsureExecutionMarkerLayers(ctx, getenv)
 	if err != nil {
 		return err
@@ -1011,6 +1009,10 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	// ADR-567: keep every staged base byte-identical to its shared
 	// publication so snapshots restore on any node (ADR-510).
 	go h.RunBaseConvergence(ctx, imaged.BaseConvergenceInterval)
+	// ADR-736 amendment 1: publish this release's function runtimes before
+	// the first deploy needs them. It starts once imaged is ready, and neither
+	// readiness nor a deploy waits for it.
+	defer startRuntimeReleasePrestage(ctx, h, arch, getenv, log)()
 
 	// ADR-053: release the vmmd gRPC conn on shutdown so SIGTERM
 	// doesn't leak the dial. Idempotent on a nil receiver; the
@@ -1058,6 +1060,33 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	}
 
 	return loop.Run(ctx)
+}
+
+// runtimeReleasePrestageStopWait bounds how long shutdown waits for a cancelled
+// pre-stage to remove its private staging objects.
+const runtimeReleasePrestageStopWait = 10 * time.Second
+
+type runtimeReleasePrestager interface {
+	PrestageRuntimeReleases(ctx context.Context, arch string, envLookup func(string) string)
+}
+
+// startRuntimeReleasePrestage runs the pre-stage in the background and returns
+// a stop that waits, for a bounded time, until it has cleaned up after ctx.
+func startRuntimeReleasePrestage(ctx context.Context, h runtimeReleasePrestager, arch string, getenv func(string) string, log *slog.Logger) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PrestageRuntimeReleases(ctx, arch, getenv)
+	}()
+	return func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(runtimeReleasePrestageStopWait):
+			log.Warn("imaged: runtime release pre-stage still running at shutdown")
+		}
+	}
 }
 
 type snapshotRepositoryIndexStore interface {
