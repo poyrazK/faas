@@ -92,14 +92,14 @@ func resolveSandboxSyncConflicts(o sandboxSyncOptions, base, local, remote wsync
 }
 
 // showSandboxSyncConflicts prints the conflicts' text.
-func showSandboxSyncConflicts(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root, bases sandboxSyncBases,
+func showSandboxSyncConflicts(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root, bases *wsync.Bases,
 	report sandboxSyncReport, base, local, remote wsync.Index) int {
 	out := sandboxSyncConflictReport{SandboxID: report.SandboxID, Local: report.Local, Remote: report.Remote,
 		Conflicts: []sandboxSyncConflictView{}, Total: len(report.Conflicts)}
 	listed := report.Conflicts[:min(len(report.Conflicts), sandboxSyncMaxListed)]
 	var fetch []string
 	for _, c := range listed {
-		if mergeableSandboxSyncEntry(entryAt(local, c.Path)) && mergeableSandboxSyncEntry(entryAt(remote, c.Path)) {
+		if wsync.Mergeable(entryAt(local, c.Path)) && wsync.Mergeable(entryAt(remote, c.Path)) {
 			fetch = append(fetch, c.Path)
 		}
 	}
@@ -139,27 +139,27 @@ func showSandboxSyncConflicts(ctx context.Context, client *Client, session api.S
 
 // sandboxSyncConflictPlaces answers where one path's versions disagree, or
 // why that cannot be shown.
-func sandboxSyncConflictPlaces(root *os.Root, bases sandboxSyncBases, base, local, remote *wsync.Entry, theirs []byte) ([]sandboxSyncConflictPlace, string) {
+func sandboxSyncConflictPlaces(root *os.Root, bases *wsync.Bases, base, local, remote *wsync.Entry, theirs []byte) ([]sandboxSyncConflictPlace, string) {
 	switch {
 	case local == nil || remote == nil:
 		return nil, "one side deleted it"
 	case local.Type != wsync.TypeFile || remote.Type != wsync.TypeFile:
 		return nil, "it is a link"
-	case !mergeableSandboxSyncEntry(local) || !mergeableSandboxSyncEntry(remote):
+	case !wsync.Mergeable(local) || !wsync.Mergeable(remote):
 		return nil, "it is too large to show"
 	}
-	ours, ok := readSandboxSyncFile(root, *local)
+	ours, ok := wsync.ReadEntry(root, *local)
 	if !ok || hashSandboxSyncText(theirs) != remote.Hash {
 		return nil, "it changed while it was read; run this again"
 	}
-	if !isSandboxSyncText(ours) || !isSandboxSyncText(theirs) {
+	if !wsync.IsText(ours) || !wsync.IsText(theirs) {
 		return nil, "it is not text"
 	}
 	var found []textmerge.Conflict
 	var known bool
 	if base != nil && base.Type == wsync.TypeFile {
 		var was []byte
-		if was, known = bases.get(base.Hash); known {
+		if was, known = bases.Get(base.Hash); known {
 			found, ok = textmerge.Conflicts(was, ours, theirs)
 		}
 	}
