@@ -14234,10 +14234,18 @@ const (
 	SandboxJobDefinitionRevisionsMax   = 256
 	SandboxJobTriggerBaseBranchesMax   = 16
 	SandboxJobTriggerBranchMaxBytes    = 200
-	SandboxJobOutputFileMaxBytes       = 16 << 10
-	SandboxJobOutputFieldsMax          = 64
-	SandboxJobOutputNumberMaxBytes     = 1024
-	SandboxJobOutputReadSec            = 5
+	// Jobs on pull requests (ADR-20261223224611): runs waiting for a job per
+	// account, how long one waits for capacity, and how long a finished
+	// record outlives its job.
+	SandboxJobPullRequestRunsWaitingMax        = 100
+	SandboxJobPullRequestWaitSeconds           = 3600
+	SandboxJobPullRequestRecordDays            = 7
+	SandboxJobPullRequestClaimSeconds          = 30
+	SandboxJobPullRequestInfrastructureRetries = 1
+	SandboxJobOutputFileMaxBytes               = 16 << 10
+	SandboxJobOutputFieldsMax                  = 64
+	SandboxJobOutputNumberMaxBytes             = 1024
+	SandboxJobOutputReadSec                    = 5
 
 	// SandboxJobPatch limits bound two source archives, retained text, and
 	// the result returned to CLI and MCP clients.

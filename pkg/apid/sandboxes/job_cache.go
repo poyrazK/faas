@@ -80,14 +80,19 @@ func (h *Handler) restoreJobCachePath(ctx context.Context, job *agentstore.Sandb
 }
 
 // Include the requested ref so a PR cannot populate the default branch's
-// cache. Snapshot jobs are isolated by source, even within the same account.
+// cache. A pull request run names its commit, so its number replaces the ref:
+// pushes share a cache that no branch or other pull request can read. Snapshot jobs are isolated by source, even within the same account.
 func jobCacheDigest(job *agentstore.SandboxJob, key, dir, fileHash string) string {
 	req := job.Request
 	build := ""
 	if req.TemplateBuild != nil {
 		build = req.TemplateBuild.BuildID
 	}
-	fields, _ := json.Marshal([]any{"sandbox-job-v1", job.AccountID, strings.ToLower(req.Repository), req.InstallationID, req.Ref, req.SnapshotID, build, req.Docker, key, dir, fileHash})
+	ref := any(req.Ref)
+	if req.PullRequest != nil {
+		ref = map[string]int64{"pull": req.PullRequest.Number} // Never equal to a ref.
+	}
+	fields, _ := json.Marshal([]any{"sandbox-job-v1", job.AccountID, strings.ToLower(req.Repository), req.InstallationID, ref, req.SnapshotID, build, req.Docker, key, dir, fileHash})
 	digest := sha256.Sum256(fields)
 	return hex.EncodeToString(digest[:])
 }
