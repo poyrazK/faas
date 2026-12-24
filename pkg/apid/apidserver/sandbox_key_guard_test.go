@@ -33,6 +33,7 @@ type fakeSandboxKeys struct {
 	closed  []closedByKey
 	stopped []string
 	modes   []api.SandboxRunningBillingMode
+	egress  []api.SandboxRunningBillingMode
 }
 
 func (f *fakeSandboxKeys) FreeQuotaSuspendedAccountsWithRunningSandboxes(context.Context, int) ([]string, error) {
@@ -89,6 +90,13 @@ func (f *fakeSandboxKeys) MeterSandboxRunningUse(_ context.Context, mode api.San
 	return agentstore.SandboxRunningMetered{}, nil
 }
 
+func (f *fakeSandboxKeys) MeterSandboxEgress(_ context.Context, mode api.SandboxRunningBillingMode, _ int) (agentstore.SandboxEgressMetered, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.egress = append(f.egress, mode)
+	return agentstore.SandboxEgressMetered{}, nil
+}
+
 func (f *fakeSandboxKeys) closes() []closedByKey {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,6 +151,11 @@ func TestSandboxKeyGuard(t *testing.T) {
 		// sets sandbox_running_billing_mode (ADR-20261214155209 am. 1).
 		if !slices.Equal(fake.modes, []api.SandboxRunningBillingMode{api.SandboxRunningBillingOff}) {
 			t.Fatalf("metered under %v, want [off]", fake.modes)
+		}
+		// adr: 20261214155209 — amendment 5: and the bytes their VMs sent,
+		// under the same mode.
+		if !slices.Equal(fake.egress, []api.SandboxRunningBillingMode{api.SandboxRunningBillingOff}) {
+			t.Fatalf("egress metered under %v, want [off]", fake.egress)
 		}
 	})
 

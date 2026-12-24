@@ -248,6 +248,8 @@ it saw and a docs link.
   billed per running second against your plan's included GB-hours, then at
   $0.05 per GB-hour. It counts toward your spend cap.
 - Paused and frozen time is free.
+- Data a session sends to the internet counts toward your plan's monthly
+  [egress](plans.md), together with your apps.
 - Paused-session storage is measured but not billed yet. Once it is, storage
   beyond the free amount above costs $0.03 per GiB-month.
 
