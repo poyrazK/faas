@@ -2,6 +2,7 @@
 
 - **Status:** proposed
 - **Date:** 2026-10-17
+- **Amended by ADR-20261224143815** (proposed), §7: a call too large for the run's spend cap gets a lower output ceiling instead of a refusal.
 - **Amended by ADR-20261027090019** (proposed), §3: a run that names a context gets its repository and dependencies from read-only context drives, not a per-run checkout.
 - **Amended by ADR-20261027090016** (proposed), §7: model calls join one per-run capability policy, budget and audit with tools, web and data.
 - **Amended by ADR-20261027090015** (proposed), §1 (preset snapshots are captured after a warm-up run, and their shared pages count once per node).
