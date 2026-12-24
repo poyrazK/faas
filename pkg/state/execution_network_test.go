@@ -31,7 +31,7 @@ func TestExecutionKeepsItsNetworkNames(t *testing.T) {
 				t.Fatal(err)
 			}
 			create := func(network api.ExecutionNetworkPolicy) (state.Execution, error) {
-				req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimeNode24, Source: "export default () => 1"}
+				req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimeNode24, Source: "export default () => 1", Limits: &api.ExecutionLimitRequest{TimeoutMS: 10_000}}
 				resolved, problem := req.Resolve(api.PlanPro)
 				if problem != nil {
 					t.Fatal(problem)
@@ -39,7 +39,7 @@ func TestExecutionKeepsItsNetworkNames(t *testing.T) {
 				resolved.Network = network
 				now := time.Now().UTC()
 				return store.CreateExecution(ctx, state.CreateExecutionParams{AccountID: account.ID, Request: resolved, SourceBytes: len(req.Source),
-					AdmittedAt: now, DeadlineAt: now.Add(time.Minute), SealedPayload: []byte("sealed"), PayloadKID: "test"})
+					AdmittedAt: now, DeadlineAt: now.Add(time.Duration(resolved.Limits.TimeoutMS) * time.Millisecond), SealedPayload: []byte("sealed"), PayloadKID: "test"})
 			}
 			names := []string{"api.example.com", "pypi.org"}
 			created, err := create(api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkAllowlist, Allow: names})
