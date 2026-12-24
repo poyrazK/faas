@@ -52,10 +52,19 @@ func (s *Store) ReportJob(ctx context.Context, invocationID string, meters map[s
 	return found(n, err, "report market job")
 }
 
-// SettleJobs settles up to limit calls whose jobs have ended, and returns
-// how many.
+// SettleJobs settles up to limit calls whose jobs have ended, and as many
+// whose handoffs have, and returns how many.
 func (s *Store) SettleJobs(ctx context.Context, now time.Time, limit int) (int, error) {
-	return s.settleJobs(ctx, "", now, limit)
+	return s.settleEnded(ctx, "", now, limit)
+}
+
+func (s *Store) settleEnded(ctx context.Context, callID string, now time.Time, limit int) (int, error) {
+	jobs, err := s.settleJobs(ctx, callID, now, limit)
+	if err != nil {
+		return jobs, err
+	}
+	handoffs, err := s.settleHandoffs(ctx, callID, now, limit)
+	return jobs + handoffs, err
 }
 
 func (s *Store) settleJobs(ctx context.Context, callID string, now time.Time, limit int) (int, error) {
@@ -95,8 +104,8 @@ type Call struct {
 	Result                   []byte
 }
 
-// Call returns one of the organization's calls. It first settles a job that
-// has ended, so a result is never shown before it is paid.
+// Call returns one of the organization's calls. It first settles a job or a
+// handoff that has ended, so a result is never shown before it is paid.
 func (s *Store) Call(ctx context.Context, orgID, callID string, now time.Time) (Call, error) {
 	read := func() (sqlc.BuyerCallRow, error) {
 		r, err := s.q.BuyerCall(ctx, s.pool, sqlc.BuyerCallParams{ID: callID, OrgID: orgID})
@@ -110,7 +119,7 @@ func (s *Store) Call(ctx context.Context, orgID, callID string, now time.Time) (
 		return Call{}, err
 	}
 	if r.State == "reserved" {
-		if _, err := s.settleJobs(ctx, callID, now, 1); err != nil {
+		if _, err := s.settleEnded(ctx, callID, now, 1); err != nil {
 			return Call{}, err
 		}
 		if r, err = read(); err != nil {

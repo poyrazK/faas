@@ -64395,6 +64395,7 @@ CREATE TABLE public.market_subscriptions (
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
+    allowance_id uuid,
     CONSTRAINT market_subscriptions_joined_price_revision_check CHECK ((joined_price_revision >= 1)),
     CONSTRAINT market_subscriptions_monthly_limit_millicents_check CHECK ((monthly_limit_millicents >= 0))
 );

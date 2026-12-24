@@ -3380,6 +3380,11 @@ func (h *Handler) applyEdgeRuleJWTRule(w http.ResponseWriter, r *http.Request, a
 	}
 	keepFromSharedCaches(w)
 	if rule.MCP != nil {
+		if call := marketCallFrom(r.Context()); marketAdmits(r, app) && call.mcp != nil {
+			// The market host verified the buyer and the tool.
+			r.Header.Set(api.MCPGatewayAuthorizedHeader, rule.ID)
+			return false
+		}
 		return h.applyMCPResourcePolicy(w, r, app, rule)
 	}
 	if h.jwtVerifier == nil {

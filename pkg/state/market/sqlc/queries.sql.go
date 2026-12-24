@@ -34,6 +34,46 @@ func (q *Queries) AddBalance(ctx context.Context, db DBTX, arg AddBalanceParams)
 	return i, err
 }
 
+const agentListingFor = `-- name: AgentListingFor :one
+SELECT l.id::text AS id FROM agent_listings l WHERE l.app_id=$1::text::uuid AND l.revoked_at IS NULL
+ AND (l.public OR $2::text::uuid=ANY(l.accounts)) FOR SHARE
+`
+
+type AgentListingForParams struct {
+	AppID     string
+	AccountID string
+}
+
+func (q *Queries) AgentListingFor(ctx context.Context, db DBTX, arg AgentListingForParams) (string, error) {
+	row := db.QueryRow(ctx, agentListingFor, arg.AppID, arg.AccountID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const agentOffersSkill = `-- name: AgentOffersSkill :one
+SELECT EXISTS (SELECT 1 FROM agent_listings l WHERE l.app_id=$1::text::uuid AND l.revoked_at IS NULL
+  AND (cardinality(l.skills)=0 OR $2::text=ANY(l.skills)))
+ AND EXISTS (SELECT 1 FROM agent_cards c, jsonb_array_elements(c.card->'skills') s
+  WHERE s->>'id'=$2::text AND c.deployment_id=(SELECT d.id FROM deployments d
+   WHERE d.app_id=$1::text::uuid AND d.deleted_at IS NULL AND d.status='live' AND d.traffic_percent>0
+    AND d.scope IN ('','default','production') ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC LIMIT 1))
+`
+
+type AgentOffersSkillParams struct {
+	AppID string
+	Skill string
+}
+
+// The agent is listed for other accounts with the skill, and the card of its
+// live release (the one the agent directory serves) has it.
+func (q *Queries) AgentOffersSkill(ctx context.Context, db DBTX, arg AgentOffersSkillParams) (pgtype.Bool, error) {
+	row := db.QueryRow(ctx, agentOffersSkill, arg.AppID, arg.Skill)
+	var column_1 pgtype.Bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const balance = `-- name: Balance :one
 SELECT balance_millicents, reserved_millicents FROM market_balances WHERE account_id=$1::text::uuid
 `
@@ -234,9 +274,20 @@ func (q *Queries) Earnings(ctx context.Context, db DBTX, arg EarningsParams) (Ea
 	return i, err
 }
 
-const endSubscription = `-- name: EndSubscription :execrows
+const endServiceAllowance = `-- name: EndServiceAllowance :exec
+UPDATE agent_allowances w SET revoked_at=now() WHERE w.id=$1::text::uuid AND w.revoked_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.allowance_id=w.id AND s.ended_at IS NULL)
+`
+
+func (q *Queries) EndServiceAllowance(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, endServiceAllowance, id)
+	return err
+}
+
+const endSubscription = `-- name: EndSubscription :one
 UPDATE market_subscriptions SET ended_at=now()
  WHERE id=$1::text::uuid AND buyer_org_id=$2::text::uuid AND ended_at IS NULL
+ RETURNING COALESCE(allowance_id::text,'')::text AS allowance_id
 `
 
 type EndSubscriptionParams struct {
@@ -244,12 +295,11 @@ type EndSubscriptionParams struct {
 	OrgID string
 }
 
-func (q *Queries) EndSubscription(ctx context.Context, db DBTX, arg EndSubscriptionParams) (int64, error) {
-	result, err := db.Exec(ctx, endSubscription, arg.ID, arg.OrgID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) EndSubscription(ctx context.Context, db DBTX, arg EndSubscriptionParams) (string, error) {
+	row := db.QueryRow(ctx, endSubscription, arg.ID, arg.OrgID)
+	var allowance_id string
+	err := row.Scan(&allowance_id)
+	return allowance_id, err
 }
 
 const expiredCalls = `-- name: ExpiredCalls :many
@@ -297,6 +347,43 @@ func (q *Queries) ExtendCall(ctx context.Context, db DBTX, arg ExtendCallParams)
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const finishedHandoffs = `-- name: FinishedHandoffs :many
+SELECT c.id::text AS id, h.state FROM market_calls c JOIN agent_handoffs h ON h.id=c.id
+ WHERE c.state='reserved' AND h.finished_at IS NOT NULL
+ AND ($1::text='' OR c.id::text=$1::text) ORDER BY c.expires_at LIMIT $2
+`
+
+type FinishedHandoffsParams struct {
+	CallID   string
+	MaxCalls int32
+}
+
+type FinishedHandoffsRow struct {
+	ID    string
+	State string
+}
+
+// A handoff's market call has the handoff's own ID.
+func (q *Queries) FinishedHandoffs(ctx context.Context, db DBTX, arg FinishedHandoffsParams) ([]FinishedHandoffsRow, error) {
+	rows, err := db.Query(ctx, finishedHandoffs, arg.CallID, arg.MaxCalls)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FinishedHandoffsRow{}
+	for rows.Next() {
+		var i FinishedHandoffsRow
+		if err := rows.Scan(&i.ID, &i.State); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const finishedJobs = `-- name: FinishedJobs :many
@@ -577,6 +664,33 @@ func (q *Queries) InsertRefund(ctx context.Context, db DBTX, arg InsertRefundPar
 	return result.RowsAffected(), nil
 }
 
+const insertServiceAllowance = `-- name: InsertServiceAllowance :one
+INSERT INTO agent_allowances (account_id,org_id,listing_id,approval,created_by)
+SELECT $1::text::uuid,$2::text::uuid,l.id,'never',$3::text::uuid FROM agent_listings l
+ WHERE l.id=$4::text::uuid
+ON CONFLICT (org_id,listing_id) WHERE revoked_at IS NULL DO NOTHING RETURNING id::text AS id
+`
+
+type InsertServiceAllowanceParams struct {
+	AccountID string
+	OrgID     string
+	CreatedBy pgtype.Text
+	ListingID string
+}
+
+// Enabling the service is the organization's approval of its handoffs.
+func (q *Queries) InsertServiceAllowance(ctx context.Context, db DBTX, arg InsertServiceAllowanceParams) (string, error) {
+	row := db.QueryRow(ctx, insertServiceAllowance,
+		arg.AccountID,
+		arg.OrgID,
+		arg.CreatedBy,
+		arg.ListingID,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSubscription = `-- name: InsertSubscription :one
 INSERT INTO market_subscriptions (listing_id,buyer_account_id,buyer_org_id,joined_price_revision,monthly_limit_millicents,created_by)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text::uuid,$4,
@@ -732,19 +846,26 @@ func (q *Queries) LockListingByName(ctx context.Context, db DBTX, arg LockListin
 }
 
 const lockListingForSubscribe = `-- name: LockListingForSubscribe :one
-SELECT l.account_id::text AS account_id, l.price_revision FROM market_listings l
+SELECT l.account_id::text AS account_id, l.price_revision, l.kind, l.app_id::text AS app_id FROM market_listings l
  WHERE l.id=$1::text::uuid AND l.state='published' AND l.app_id IS NOT NULL FOR SHARE
 `
 
 type LockListingForSubscribeRow struct {
 	AccountID     string
 	PriceRevision int32
+	Kind          string
+	AppID         string
 }
 
 func (q *Queries) LockListingForSubscribe(ctx context.Context, db DBTX, id string) (LockListingForSubscribeRow, error) {
 	row := db.QueryRow(ctx, lockListingForSubscribe, id)
 	var i LockListingForSubscribeRow
-	err := row.Scan(&i.AccountID, &i.PriceRevision)
+	err := row.Scan(
+		&i.AccountID,
+		&i.PriceRevision,
+		&i.Kind,
+		&i.AppID,
+	)
 	return i, err
 }
 
@@ -795,6 +916,40 @@ func (q *Queries) LockPublisher(ctx context.Context, db DBTX, accountID string) 
 	var handle string
 	err := row.Scan(&handle)
 	return handle, err
+}
+
+const missionSpend = `-- name: MissionSpend :many
+SELECT COALESCE(a.slug,'')::text AS app, sum(CASE WHEN c.state='reserved' THEN c.reserved_millicents WHEN c.state='charged' THEN c.charged_millicents ELSE 0 END)::bigint AS millicents
+ FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id JOIN market_calls c ON c.id=t.handoff_id AND c.buyer_account_id=m.account_id
+ LEFT JOIN apps a ON a.id=t.app_id
+ WHERE t.mission_id=$1::text::uuid GROUP BY 1 ORDER BY 1
+`
+
+type MissionSpendRow struct {
+	App        string
+	Millicents int64
+}
+
+// What a mission's own account paid or reserved for sold skills, by the
+// receiving agent. Its outside members pay for their own.
+func (q *Queries) MissionSpend(ctx context.Context, db DBTX, missionID string) ([]MissionSpendRow, error) {
+	rows, err := db.Query(ctx, missionSpend, missionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MissionSpendRow{}
+	for rows.Next() {
+		var i MissionSpendRow
+		if err := rows.Scan(&i.App, &i.Millicents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const monthState = `-- name: MonthState :one
@@ -1106,6 +1261,20 @@ func (q *Queries) SetMonthlyLimit(ctx context.Context, db DBTX, arg SetMonthlyLi
 	return result.RowsAffected(), nil
 }
 
+const setSubscriptionAllowance = `-- name: SetSubscriptionAllowance :exec
+UPDATE market_subscriptions SET allowance_id=$1::text::uuid WHERE id=$2::text::uuid
+`
+
+type SetSubscriptionAllowanceParams struct {
+	AllowanceID string
+	ID          string
+}
+
+func (q *Queries) SetSubscriptionAllowance(ctx context.Context, db DBTX, arg SetSubscriptionAllowanceParams) error {
+	_, err := db.Exec(ctx, setSubscriptionAllowance, arg.AllowanceID, arg.ID)
+	return err
+}
+
 const settleBalance = `-- name: SettleBalance :exec
 UPDATE market_balances SET reserved_millicents=reserved_millicents-$1::bigint,
  balance_millicents=balance_millicents-$2::bigint, updated_at=now() WHERE account_id=$3::text::uuid
@@ -1171,6 +1340,65 @@ func (q *Queries) SettleMonth(ctx context.Context, db DBTX, arg SettleMonthParam
 		arg.Month,
 	)
 	return err
+}
+
+const sharedServiceAllowance = `-- name: SharedServiceAllowance :one
+SELECT w.id::text AS id FROM agent_allowances w WHERE w.org_id=$1::text::uuid AND w.listing_id=$2::text::uuid
+ AND w.revoked_at IS NULL AND EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.allowance_id=w.id AND s.ended_at IS NULL)
+`
+
+type SharedServiceAllowanceParams struct {
+	OrgID     string
+	ListingID string
+}
+
+// An allowance that another enabled service of the same agent created. One
+// that the organization made itself is not the marketplace's to end.
+func (q *Queries) SharedServiceAllowance(ctx context.Context, db DBTX, arg SharedServiceAllowanceParams) (string, error) {
+	row := db.QueryRow(ctx, sharedServiceAllowance, arg.OrgID, arg.ListingID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const soldSkills = `-- name: SoldSkills :many
+SELECT l.id::text AS id, l.name, l.state, (r.content->>'skill')::text AS skill
+ FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ WHERE l.kind='agent' AND l.state IN ('published','suspended') AND l.app_id=$1::text::uuid
+`
+
+type SoldSkillsRow struct {
+	ID    string
+	Name  string
+	State string
+	Skill string
+}
+
+// The skills of an agent that other accounts reach only through the
+// marketplace. A suspended listing keeps its skill closed.
+func (q *Queries) SoldSkills(ctx context.Context, db DBTX, appID string) ([]SoldSkillsRow, error) {
+	rows, err := db.Query(ctx, soldSkills, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SoldSkillsRow{}
+	for rows.Next() {
+		var i SoldSkillsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.State,
+			&i.Skill,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const subscriptionTerms = `-- name: SubscriptionTerms :one

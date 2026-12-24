@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -75,6 +76,8 @@ func (h *Handler) problem(w http.ResponseWriter, what string, err error) {
 		conflict(api.CodeMarketListingConflict, "you publish this service; call your app directly instead")
 	case errors.Is(err, marketstore.ErrSubscribed):
 		conflict(api.CodeMarketListingConflict, "the organization already uses this service; change its limit instead")
+	case errors.Is(err, marketstore.ErrSkill):
+		conflict(api.CodeMarketListingConflict, "other accounts cannot hand this skill to the agent, or another of your listings sells it; list the agent for other accounts with the skill first, and check that its live release's card has it")
 	case errors.Is(err, marketstore.ErrTooMany):
 		conflict(api.CodeMarketListingConflict, "the limit is 50 listings for an account and 100 enabled services for an organization")
 	case errors.Is(err, market.ErrPrice):
@@ -139,7 +142,7 @@ func (h *Handler) Publish(w http.ResponseWriter, r *http.Request, acct state.Acc
 		return
 	}
 	p, err := h.Store.Publish(r.Context(), marketstore.Publication{AccountID: acct.ID, App: req.App, Name: name, Kind: req.Kind, By: acct.ID,
-		Content: content, Price: market.Price(req.Price), FeeBasisPoints: h.FeeBasisPoints()}, h.now())
+		Content: content, Price: market.Price(req.Price), Skill: req.Content.Skill, FeeBasisPoints: h.FeeBasisPoints()}, h.now())
 	if err != nil {
 		h.problem(w, "publisher or app", err)
 		return
@@ -161,8 +164,8 @@ func checkListing(name string, req api.PublishMarketListingRequest) string {
 		return "a service name takes 2-63 lowercase letters, digits and hyphens, starting with a letter"
 	case !api.ValidAppSlug(req.App):
 		return "app must be one of your app slugs"
-	case req.Kind != market.KindRoute:
-		return "kind must be \"route\"; MCP tools and agents cannot be listed yet"
+	case req.Kind != market.KindRoute && req.Kind != market.KindMCP && req.Kind != market.KindAgent:
+		return "kind must be \"route\", \"mcp\" or \"agent\""
 	case !line(c.Title, 100):
 		return "content.title takes 1-100 characters on one line"
 	case !line(c.Summary, 300):
@@ -171,9 +174,21 @@ func checkListing(name string, req api.PublishMarketListingRequest) string {
 		return "content.category takes 2-63 lowercase letters, digits and hyphens"
 	case strings.TrimSpace(c.DataStatement) == "" || len(c.DataStatement) > 2000:
 		return "content.data_statement is required, up to 2,000 bytes: say what you store, for how long, and which outside services receive it"
-	case c.Method != http.MethodPost && c.Method != http.MethodGet:
+	case req.Kind == market.KindRoute && c.Method != http.MethodPost && c.Method != http.MethodGet:
 		return "content.method must be GET or POST"
-	case len(c.Path) > 512 || !pathShape.MatchString(c.Path) || dotSegment(c.Path):
+	case req.Kind == market.KindRoute && len(c.Tools) > 0:
+		return "content.tools belongs to an \"mcp\" service"
+	case req.Kind == market.KindMCP && c.Method != "":
+		return "an \"mcp\" service takes no content.method"
+	case req.Kind == market.KindMCP && !soldTools(c.Tools, req.Price.Tools):
+		return fmt.Sprintf("content.tools names the 1-%d tools you sell, each once and up to 128 characters; price.tools may only name those", api.MarketToolsPerListing)
+	case req.Kind != market.KindAgent && c.Skill != "":
+		return "content.skill belongs to an \"agent\" service"
+	case req.Kind == market.KindAgent && (!line(c.Skill, 128) || c.Method != "" || c.Path != "" || len(c.Tools) > 0 || c.AllowDirect):
+		return "an \"agent\" service names one content.skill of the app's agent card, and no method, path, tools or allow_direct"
+	case req.Kind == market.KindAgent && req.Price.Model != market.PerCall:
+		return "an \"agent\" service takes a price per call: one completed handoff"
+	case req.Kind != market.KindAgent && !fixedPath(c.Path):
 		return "content.path must be one fixed path, such as /summarize, without parameters"
 	}
 	for field, raw := range map[string]json.RawMessage{"input_schema": c.InputSchema, "example_input": c.ExampleInput, "example_output": c.ExampleOutput} {
@@ -182,6 +197,29 @@ func checkListing(name string, req api.PublishMarketListingRequest) string {
 		}
 	}
 	return ""
+}
+
+func soldTools(tools []string, priced map[string]int64) bool {
+	if len(tools) == 0 || len(tools) > api.MarketToolsPerListing {
+		return false
+	}
+	sold := make(map[string]bool, len(tools))
+	for _, tool := range tools {
+		if !line(tool, 128) || sold[tool] {
+			return false
+		}
+		sold[tool] = true
+	}
+	for tool := range priced {
+		if !sold[tool] {
+			return false
+		}
+	}
+	return true
+}
+
+func fixedPath(path string) bool {
+	return len(path) <= 512 && pathShape.MatchString(path) && !dotSegment(path)
 }
 
 func dotSegment(path string) bool {
@@ -275,6 +313,9 @@ func (h *Handler) GetService(w http.ResponseWriter, r *http.Request, _ state.Acc
 	}
 	out := api.MarketService{Address: l.Handle + "/" + l.Name, Publisher: api.MarketPublisher{Handle: l.Handle, DisplayName: l.DisplayName},
 		Kind: l.Kind, Price: api.MarketPrice(l.Price), MostPerCall: l.Price.Highest()}
+	if l.Kind == market.KindAgent {
+		out.Agent = l.App
+	}
 	if err := json.Unmarshal(l.Content, &out.Content); err != nil {
 		h.problem(w, "service", err)
 		return

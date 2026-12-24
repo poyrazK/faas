@@ -1,8 +1,15 @@
 -- Compile-time projection of migration 20261224105407053 and of the columns
--- read from accounts, apps and orgs. It never runs against a database.
+-- read from accounts, apps, orgs, invocations and the agent tables. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);
 CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid);
+CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid NOT NULL, status text NOT NULL, scope text NOT NULL, traffic_percent integer NOT NULL, created_at timestamptz NOT NULL, deleted_at timestamptz);
+CREATE TABLE agent_cards (deployment_id uuid PRIMARY KEY, card jsonb NOT NULL);
+CREATE TABLE agent_listings (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, skills text[] NOT NULL, public boolean NOT NULL, accounts uuid[] NOT NULL, revoked_at timestamptz);
+CREATE TABLE agent_allowances (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, org_id uuid NOT NULL, listing_id uuid NOT NULL, approval text NOT NULL, created_by uuid, revoked_at timestamptz);
+CREATE TABLE agent_handoffs (id uuid PRIMARY KEY, state text NOT NULL, recipient_app text NOT NULL, finished_at timestamptz);
+CREATE TABLE agent_mission_threads (mission_id uuid NOT NULL, app_id uuid NOT NULL, handoff_id uuid);
+CREATE TABLE agent_missions (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 CREATE TABLE invocations (id uuid PRIMARY KEY, state text NOT NULL, result jsonb, completed_at timestamptz);
 CREATE TABLE IF NOT EXISTS market_publishers (
     account_id   uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -62,7 +69,10 @@ CREATE TABLE IF NOT EXISTS market_subscriptions (
     monthly_limit_millicents  bigint NOT NULL CHECK (monthly_limit_millicents >= 0),
     created_by                uuid,
     created_at                timestamptz NOT NULL DEFAULT now(),
-    ended_at                  timestamptz
+    ended_at                  timestamptz,
+    -- An agent service: the agent allowance that enabling it created. It ends
+    -- with the last subscription that names it.
+    allowance_id              uuid
 );
 CREATE UNIQUE INDEX IF NOT EXISTS market_subscriptions_live_idx ON market_subscriptions (buyer_org_id, listing_id) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS market_subscriptions_listing_idx ON market_subscriptions (listing_id);

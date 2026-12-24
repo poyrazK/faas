@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentcard"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
 const (
@@ -235,7 +236,7 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		return Handoff{}, ErrShareTopics
 	}
 	if inMission {
-		if err := s.admitMissionHandoff(ctx, tx, member, route, in.Agent, cross.priceCents, now); err != nil {
+		if err := s.admitMissionHandoff(ctx, tx, member, route, in.Agent, cross.priceMillicents(), now); err != nil {
 			return Handoff{}, err
 		}
 	}
@@ -254,6 +255,11 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		ShareTopics: nonNil(in.ShareTopics), Skill: cross.skill, PriceCents: cross.priceCents, A2aRemoteID: cross.remote})
 	if err != nil {
 		return Handoff{}, err
+	}
+	if cross.market != nil {
+		if err = s.market.ReserveHandoff(ctx, tx, r.ID.String(), *cross.market, now, r.ExpiresAt.Time); err != nil {
+			return Handoff{}, marketRefusal(err)
+		}
 	}
 	if inMission {
 		if err = s.joinMission(ctx, tx, member, r, now); err != nil {
@@ -572,6 +578,38 @@ type crossRoute struct {
 	holds      []string
 	skill      string
 	priceCents int64
+	// market holds the terms of a skill sold on the marketplace
+	// (ADR-20261224104108). Its price is never in priceCents too.
+	market *marketstore.Terms
+}
+
+// priceMillicents is what the handoff can cost its sender's mission.
+func (c crossRoute) priceMillicents() int64 {
+	if c.market != nil {
+		return c.market.Price.Most("")
+	}
+	return c.priceCents * api.MillicentsPerCent
+}
+
+// MarketError tells an agent why the marketplace refused its handoff.
+type MarketError struct{ Reason string }
+
+func (e *MarketError) Error() string { return e.Reason }
+
+func marketRefusal(err error) error {
+	var limit *marketstore.LimitError
+	switch {
+	case errors.Is(err, marketstore.ErrSkillRequired):
+		return ErrSkillRequired
+	case errors.Is(err, marketstore.ErrNotFound):
+		return &MarketError{"This skill is sold on the marketplace, and your organization has not enabled it or it takes no calls now. A person has to enable it."}
+	case errors.Is(err, marketstore.ErrBalance):
+		return &MarketError{"Your account's marketplace balance does not cover this handoff."}
+	case errors.As(err, &limit):
+		return &MarketError{fmt.Sprintf("This handoff would pass your organization's monthly limit for the service: %d of %d millicents are used and it needs %d.",
+			limit.Used, limit.Limit, limit.Needed)}
+	}
+	return err
 }
 
 // handoffRoute resolves the receiving agent: an app of the sender's account
@@ -610,8 +648,13 @@ func (s *Store) handoffRoute(ctx context.Context, tx pgx.Tx, in HandoffOffer, no
 		return route, crossRoute{}, &LimitError{Limit: "listing max_concurrent", Max: int(c.MaxConcurrent), Observed: int(open) + 1}
 	}
 	cr := crossRoute{account: c.RecipientAccount, listing: c.ListingID, allowance: c.AllowanceID, skill: in.Skill}
-	if cr.priceCents, err = s.priceHandoff(ctx, tx, c.RecipientID, c.AllowanceID, in.Skill, now); err != nil {
-		return route, crossRoute{}, err
+	if cr.market, err = s.market.HandoffTerms(ctx, tx, c.OrgID.String(), c.RecipientID.String(), in.Skill, now); err != nil {
+		return route, crossRoute{}, marketRefusal(err)
+	}
+	if cr.market == nil {
+		if cr.priceCents, err = s.priceHandoff(ctx, tx, c.RecipientID, c.AllowanceID, in.Skill, now); err != nil {
+			return route, crossRoute{}, err
+		}
 	}
 	if c.Approval == ApprovalAlways || c.Approval == ApprovalFirst && !c.FirstApprovedAt.Valid {
 		cr.holds = append(cr.holds, HoldCaller)

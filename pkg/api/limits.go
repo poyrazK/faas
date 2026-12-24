@@ -24807,6 +24807,9 @@ const (
 	// job without a deadline, and MarketJobGrace how long past a deadline.
 	MarketJobTTL   = 24 * time.Hour
 	MarketJobGrace = time.Hour
+	// MarketMCPAnswerMaxBytes bounds an MCP service's JSON answer, or one
+	// event of a stream: the gateway reads it before the buyer gets it.
+	MarketMCPAnswerMaxBytes = 4 << 20
 	// MarketStoreTimeout bounds one marketplace read or write on the request
 	// path, and MarketPaidRouteRefresh is how often a gateway reloads the
 	// routes that answer only marketplace calls.

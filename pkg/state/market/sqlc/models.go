@@ -12,11 +12,64 @@ type Account struct {
 	ID pgtype.UUID
 }
 
+type AgentAllowance struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	OrgID     pgtype.UUID
+	ListingID pgtype.UUID
+	Approval  string
+	CreatedBy pgtype.UUID
+	RevokedAt pgtype.Timestamptz
+}
+
+type AgentCard struct {
+	DeploymentID pgtype.UUID
+	Card         []byte
+}
+
+type AgentHandoff struct {
+	ID           pgtype.UUID
+	State        string
+	RecipientApp string
+	FinishedAt   pgtype.Timestamptz
+}
+
+type AgentListing struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Skills    []string
+	Public    bool
+	Accounts  []pgtype.UUID
+	RevokedAt pgtype.Timestamptz
+}
+
+type AgentMission struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+type AgentMissionThread struct {
+	MissionID pgtype.UUID
+	AppID     pgtype.UUID
+	HandoffID pgtype.UUID
+}
+
 type App struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Slug      string
 	Status    string
+}
+
+type Deployment struct {
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	Status         string
+	Scope          string
+	TrafficPercent int32
+	CreatedAt      pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
 }
 
 type Invocation struct {
@@ -128,6 +181,7 @@ type MarketSubscription struct {
 	CreatedBy              pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	EndedAt                pgtype.Timestamptz
+	AllowanceID            pgtype.UUID
 }
 
 type MarketSubscriptionMonth struct {

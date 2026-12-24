@@ -27,11 +27,17 @@ type fakeMarket struct {
 	settled               []marketstore.Result
 	jobs                  map[string]string // invocation to call
 	orgs                  []string
+	mcp                   bool
+	tools                 []string // reserved for
 }
 
 func (f *fakeMarket) Listing(_ context.Context, handle, name string) (marketstore.Listing, error) {
 	if handle != "acme" || name != "summary" {
 		return marketstore.Listing{}, marketstore.ErrNotFound
+	}
+	if f.mcp {
+		content, err := json.Marshal(api.MarketServiceContent{Path: "/mcp", Tools: []string{"summarize", "translate"}})
+		return marketstore.Listing{ID: "listing-1", AccountID: "acct-1", AppID: "app-1", App: "jane-api", Kind: "mcp", Content: content}, err
 	}
 	content, err := json.Marshal(api.MarketServiceContent{Method: http.MethodPost, Path: "/v1/summarize"})
 	return marketstore.Listing{ID: "listing-1", AccountID: "acct-1", AppID: "app-1", App: "jane-api", Kind: "route", Content: content}, err
@@ -51,11 +57,12 @@ func (f *fakeMarket) Terms(_ context.Context, orgID, _ string, _ time.Time) (mar
 	return marketstore.Terms{SubscriptionID: "sub-1", Price: f.price}, nil
 }
 
-func (f *fakeMarket) Reserve(_ context.Context, callID string, _ marketstore.Terms, _ string, _ time.Time, _ time.Duration) error {
+func (f *fakeMarket) Reserve(_ context.Context, callID string, _ marketstore.Terms, tool string, _ time.Time, _ time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.reserveErr == nil {
 		f.reserved = append(f.reserved, callID)
+		f.tools = append(f.tools, tool)
 	}
 	return f.reserveErr
 }

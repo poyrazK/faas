@@ -125,11 +125,37 @@ func TestPublishThenEnable(t *testing.T) {
 	call(t, as(seller, h.Refund), `{"reason":"bad answer"}`, http.StatusNotFound, nil, "id", uuid.NewString())
 }
 
+func TestPublishMCPTools(t *testing.T) {
+	h := newHandler(t)
+	publish := func(w http.ResponseWriter, r *http.Request) { h.Publish(w, r, state.Account{ID: seller}) }
+	if _, err := h.Store.CreatePublisher(t.Context(), seller, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	const base = `{"app":"docs","kind":"mcp","content":{"title":"Docs","summary":"Reads documents.","data_statement":"We store nothing.",
+		"path":"/mcp","tools":["summarize","translate"]},"price":{"model":"call","millicents":2000,"tools":{"translate":500}}}`
+	call(t, publish, base, http.StatusOK, nil, "name", "docs")
+	for name, change := range map[string][2]string{
+		"no tools":              {`"tools":["summarize","translate"]`, `"tools":[]`},
+		"a tool twice":          {`["summarize","translate"]`, `["translate","translate"]`},
+		"a price for no tool":   {`{"translate":500}`, `{"admin":500}`},
+		"a method":              {`"path":"/mcp"`, `"path":"/mcp","method":"POST"`},
+		"tools sold as a route": {`"kind":"mcp"`, `"kind":"route"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := strings.Replace(base, change[0], change[1], 1)
+			if body == base {
+				t.Fatal("the case changes nothing")
+			}
+			call(t, publish, body, http.StatusBadRequest, nil, "name", "bad")
+		})
+	}
+}
+
 func TestPublishRefusesBadListings(t *testing.T) {
 	h := newHandler(t)
 	publish := func(w http.ResponseWriter, r *http.Request) { h.Publish(w, r, state.Account{ID: seller}) }
 	for name, change := range map[string][2]string{
-		"another kind":      {`"kind":"route"`, `"kind":"agent"`},
+		"another kind":      {`"kind":"route"`, `"kind":"file"`},
 		"no data statement": {`"We store nothing."`, `" "`},
 		"two-line title":    {`"title":"Summary"`, `"title":"a\nb"`},
 		"path parameter":    {`/internal/summarize`, `/docs/{id}`},

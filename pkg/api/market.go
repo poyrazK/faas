@@ -67,6 +67,12 @@ type MarketServiceContent struct {
 	// Method and Path are the app's route behind a "route" service.
 	Method string `json:"method,omitempty"`
 	Path   string `json:"path,omitempty"`
+	// Tools are the tools an "mcp" service sells. Path is then the app's MCP
+	// endpoint.
+	Tools []string `json:"tools,omitempty"`
+	// Skill is the skill on the app's agent card that an "agent" service
+	// sells. Buyers' agents call it with gregale_handoff.
+	Skill string `json:"skill,omitempty"`
 	// AllowDirect also lets the route answer on the app's own host, where
 	// calls are not charged. Off, only marketplace calls reach it.
 	AllowDirect   bool            `json:"allow_direct,omitempty"`
@@ -116,9 +122,11 @@ type PublishedMarketListing struct {
 
 // MarketService is a service as a buyer sees it.
 type MarketService struct {
-	Address     string               `json:"address"`
-	Publisher   MarketPublisher      `json:"publisher"`
-	Kind        string               `json:"kind"`
+	Address   string          `json:"address"`
+	Publisher MarketPublisher `json:"publisher"`
+	Kind      string          `json:"kind"`
+	// Agent is the name an "agent" service takes handoffs under.
+	Agent       string               `json:"agent,omitempty"`
 	Content     MarketServiceContent `json:"content"`
 	Price       MarketPrice          `json:"price"`
 	MostPerCall int64                `json:"most_per_call_millicents"`

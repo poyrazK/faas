@@ -62,7 +62,7 @@ SELECT l.id::text AS id, l.account_id::text AS account_id, l.app_id::text AS app
  WHERE p.handle=sqlc.arg(handle) AND l.name=sqlc.arg(name) AND l.state='published';
 
 -- name: LockListingForSubscribe :one
-SELECT l.account_id::text AS account_id, l.price_revision FROM market_listings l
+SELECT l.account_id::text AS account_id, l.price_revision, l.kind, l.app_id::text AS app_id FROM market_listings l
  WHERE l.id=sqlc.arg(id)::text::uuid AND l.state='published' AND l.app_id IS NOT NULL FOR SHARE;
 
 -- name: InsertSubscription :one
@@ -75,9 +75,10 @@ ON CONFLICT (buyer_org_id,listing_id) WHERE ended_at IS NULL DO NOTHING RETURNIN
 UPDATE market_subscriptions SET monthly_limit_millicents=sqlc.arg(monthly_limit)
  WHERE id=sqlc.arg(id)::text::uuid AND buyer_org_id=sqlc.arg(org_id)::text::uuid AND ended_at IS NULL;
 
--- name: EndSubscription :execrows
+-- name: EndSubscription :one
 UPDATE market_subscriptions SET ended_at=now()
- WHERE id=sqlc.arg(id)::text::uuid AND buyer_org_id=sqlc.arg(org_id)::text::uuid AND ended_at IS NULL;
+ WHERE id=sqlc.arg(id)::text::uuid AND buyer_org_id=sqlc.arg(org_id)::text::uuid AND ended_at IS NULL
+ RETURNING COALESCE(allowance_id::text,'')::text AS allowance_id;
 
 -- name: SubscriptionTerms :one
 -- The newest price that applies to the buyer: the one it joined at, or a
@@ -255,3 +256,58 @@ SELECT c.id::text AS id, c.state, c.outcome, c.units, c.charged_millicents, c.cr
  FROM market_calls c JOIN market_subscriptions s ON s.id=c.subscription_id
  LEFT JOIN market_call_jobs j ON j.call_id=c.id LEFT JOIN invocations i ON i.id=j.invocation_id
  WHERE c.id=sqlc.arg(id)::text::uuid AND s.buyer_org_id=sqlc.arg(org_id)::text::uuid;
+
+-- name: AgentOffersSkill :one
+-- The agent is listed for other accounts with the skill, and the card of its
+-- live release (the one the agent directory serves) has it.
+SELECT EXISTS (SELECT 1 FROM agent_listings l WHERE l.app_id=sqlc.arg(app_id)::text::uuid AND l.revoked_at IS NULL
+  AND (cardinality(l.skills)=0 OR sqlc.arg(skill)::text=ANY(l.skills)))
+ AND EXISTS (SELECT 1 FROM agent_cards c, jsonb_array_elements(c.card->'skills') s
+  WHERE s->>'id'=sqlc.arg(skill)::text AND c.deployment_id=(SELECT d.id FROM deployments d
+   WHERE d.app_id=sqlc.arg(app_id)::text::uuid AND d.deleted_at IS NULL AND d.status='live' AND d.traffic_percent>0
+    AND d.scope IN ('','default','production') ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC LIMIT 1));
+
+-- name: SoldSkills :many
+-- The skills of an agent that other accounts reach only through the
+-- marketplace. A suspended listing keeps its skill closed.
+SELECT l.id::text AS id, l.name, l.state, (r.content->>'skill')::text AS skill
+ FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ WHERE l.kind='agent' AND l.state IN ('published','suspended') AND l.app_id=sqlc.arg(app_id)::text::uuid;
+
+-- name: InsertServiceAllowance :one
+-- Enabling the service is the organization's approval of its handoffs.
+INSERT INTO agent_allowances (account_id,org_id,listing_id,approval,created_by)
+SELECT sqlc.arg(account_id)::text::uuid,sqlc.arg(org_id)::text::uuid,l.id,'never',sqlc.narg(created_by)::text::uuid FROM agent_listings l
+ WHERE l.id=sqlc.arg(listing_id)::text::uuid
+ON CONFLICT (org_id,listing_id) WHERE revoked_at IS NULL DO NOTHING RETURNING id::text AS id;
+
+-- name: AgentListingFor :one
+SELECT l.id::text AS id FROM agent_listings l WHERE l.app_id=sqlc.arg(app_id)::text::uuid AND l.revoked_at IS NULL
+ AND (l.public OR sqlc.arg(account_id)::text::uuid=ANY(l.accounts)) FOR SHARE;
+
+-- name: SharedServiceAllowance :one
+-- An allowance that another enabled service of the same agent created. One
+-- that the organization made itself is not the marketplace's to end.
+SELECT w.id::text AS id FROM agent_allowances w WHERE w.org_id=sqlc.arg(org_id)::text::uuid AND w.listing_id=sqlc.arg(listing_id)::text::uuid
+ AND w.revoked_at IS NULL AND EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.allowance_id=w.id AND s.ended_at IS NULL);
+
+-- name: SetSubscriptionAllowance :exec
+UPDATE market_subscriptions SET allowance_id=sqlc.arg(allowance_id)::text::uuid WHERE id=sqlc.arg(id)::text::uuid;
+
+-- name: EndServiceAllowance :exec
+UPDATE agent_allowances w SET revoked_at=now() WHERE w.id=sqlc.arg(id)::text::uuid AND w.revoked_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.allowance_id=w.id AND s.ended_at IS NULL);
+
+-- name: FinishedHandoffs :many
+-- A handoff's market call has the handoff's own ID.
+SELECT c.id::text AS id, h.state FROM market_calls c JOIN agent_handoffs h ON h.id=c.id
+ WHERE c.state='reserved' AND h.finished_at IS NOT NULL
+ AND (sqlc.arg(call_id)::text='' OR c.id::text=sqlc.arg(call_id)::text) ORDER BY c.expires_at LIMIT sqlc.arg(max_calls);
+
+-- name: MissionSpend :many
+-- What a mission's own account paid or reserved for sold skills, by the
+-- receiving agent. Its outside members pay for their own.
+SELECT COALESCE(a.slug,'')::text AS app, sum(CASE WHEN c.state='reserved' THEN c.reserved_millicents WHEN c.state='charged' THEN c.charged_millicents ELSE 0 END)::bigint AS millicents
+ FROM agent_mission_threads t JOIN agent_missions m ON m.id=t.mission_id JOIN market_calls c ON c.id=t.handoff_id AND c.buyer_account_id=m.account_id
+ LEFT JOIN apps a ON a.id=t.app_id
+ WHERE t.mission_id=sqlc.arg(mission_id)::text::uuid GROUP BY 1 ORDER BY 1;

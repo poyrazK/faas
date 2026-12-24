@@ -40,6 +40,9 @@ var (
 	ErrCallExists = errors.New("market: call exists")
 	// ErrNotOpen means the call was settled, released or never reserved.
 	ErrNotOpen = errors.New("market: call is not open")
+	// ErrSkill means the agent does not offer the skill to other accounts,
+	// or another listing sells it.
+	ErrSkill = errors.New("market: skill cannot be sold")
 	// ErrTooMany means the account or organization is at its limit.
 	ErrTooMany = errors.New("market: limit reached")
 	// ErrCreditReused means a credit ID was used for another grant.
@@ -96,6 +99,8 @@ type Publication struct {
 	// Content is what the listing says and where its calls go, as JSON.
 	Content []byte
 	Price   market.Price
+	// Skill is the one an agent listing sells.
+	Skill string
 	// FeeBasisPoints is Gregale's fee, fixed for calls at this price.
 	FeeBasisPoints int
 }
@@ -122,6 +127,11 @@ func (s *Store) Publish(ctx context.Context, p Publication, now time.Time) (Publ
 		appID, err := s.q.OwnedApp(ctx, tx, sqlc.OwnedAppParams{Slug: p.App, AccountID: p.AccountID})
 		if err != nil {
 			return missing(err, "find market app")
+		}
+		if p.Kind == market.KindAgent {
+			if err := s.checkSkill(ctx, tx, appID, p); err != nil {
+				return err
+			}
 		}
 		old, err := s.q.LockListingByName(ctx, tx, sqlc.LockListingByNameParams{AccountID: p.AccountID, Name: p.Name})
 		switch {
@@ -316,6 +326,9 @@ func (s *Store) Subscribe(ctx context.Context, listingID, accountID, orgID, by s
 		if err != nil {
 			return fmt.Errorf("insert market subscription: %w", err)
 		}
+		if l.Kind == market.KindAgent {
+			return s.allowAgent(ctx, tx, id, l.AppID, accountID, orgID, by)
+		}
 		return nil
 	})
 	return id, err
@@ -328,10 +341,22 @@ func (s *Store) SetMonthlyLimit(ctx context.Context, orgID, id string, monthlyLi
 	return found(n, err, "set market monthly limit")
 }
 
-// Unsubscribe stops new calls. Calls that already run still settle.
+// Unsubscribe stops new calls. Calls that already run still settle, except
+// open handoffs to an agent, which are cancelled and cost nothing.
 func (s *Store) Unsubscribe(ctx context.Context, orgID, id string) error {
-	n, err := s.q.EndSubscription(ctx, s.pool, sqlc.EndSubscriptionParams{ID: id, OrgID: orgID})
-	return found(n, err, "end market subscription")
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		allowance, err := s.q.EndSubscription(ctx, tx, sqlc.EndSubscriptionParams{ID: id, OrgID: orgID})
+		if err != nil {
+			return missing(err, "end market subscription")
+		}
+		if allowance == "" {
+			return nil
+		}
+		if err := s.q.EndServiceAllowance(ctx, tx, allowance); err != nil {
+			return fmt.Errorf("end agent allowance: %w", err)
+		}
+		return nil
+	})
 }
 
 // PersonalOrg is the organization a personal API key acts for.
@@ -368,7 +393,11 @@ type Terms struct {
 
 // Terms returns the terms of the organization's live subscription.
 func (s *Store) Terms(ctx context.Context, orgID, listingID string, now time.Time) (Terms, error) {
-	r, err := s.q.SubscriptionTerms(ctx, s.pool, sqlc.SubscriptionTermsParams{OrgID: orgID, ListingID: listingID, AsOf: ts(now)})
+	return s.terms(ctx, s.pool, orgID, listingID, now)
+}
+
+func (s *Store) terms(ctx context.Context, db sqlc.DBTX, orgID, listingID string, now time.Time) (Terms, error) {
+	r, err := s.q.SubscriptionTerms(ctx, db, sqlc.SubscriptionTermsParams{OrgID: orgID, ListingID: listingID, AsOf: ts(now)})
 	if err != nil {
 		return Terms{}, missing(err, "read market terms")
 	}
@@ -387,34 +416,38 @@ func (s *Store) Terms(ctx context.Context, orgID, listingID string, now time.Tim
 // Every writer locks call, then month, then balance. Reserve inserts its
 // call last, but nobody else can hold a call that does not exist yet.
 func (s *Store) Reserve(ctx context.Context, callID string, t Terms, tool string, now time.Time, ttl time.Duration) error {
-	amount, month := t.Price.Most(tool), monthOf(now)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		n, err := s.q.ReserveMonth(ctx, tx, sqlc.ReserveMonthParams{SubscriptionID: t.SubscriptionID, Month: month, Amount: amount})
-		if err != nil {
-			return fmt.Errorf("reserve market month: %w", err)
-		}
-		if n == 0 {
-			return s.whyRefused(ctx, tx, t.SubscriptionID, month, amount)
-		}
-		if amount > 0 {
-			if n, err = s.q.ReserveBalance(ctx, tx, sqlc.ReserveBalanceParams{AccountID: t.BuyerAccountID, Amount: amount}); err != nil {
-				return fmt.Errorf("reserve market balance: %w", err)
-			} else if n == 0 {
-				return ErrBalance
-			}
-		}
-		n, err = s.q.InsertCall(ctx, tx, sqlc.InsertCallParams{ID: callID, SubscriptionID: t.SubscriptionID, ListingID: t.ListingID,
-			BuyerAccountID: t.BuyerAccountID, PublisherAccountID: t.PublisherAccountID, ListingRevision: int32(t.ListingRevision),
-			PriceRevision: int32(t.PriceRevision), FeeBasisPoints: int32(t.FeeBasisPoints), Tool: tool, Month: month, Amount: amount,
-			CreatedAt: ts(now), ExpiresAt: ts(now.Add(ttl))})
-		if err != nil {
-			return fmt.Errorf("insert market call: %w", err)
-		}
-		if n == 0 {
-			return ErrCallExists
-		}
-		return nil
+		return s.reserve(ctx, tx, callID, t, tool, now, ttl)
 	})
+}
+
+func (s *Store) reserve(ctx context.Context, tx pgx.Tx, callID string, t Terms, tool string, now time.Time, ttl time.Duration) error {
+	amount, month := t.Price.Most(tool), monthOf(now)
+	n, err := s.q.ReserveMonth(ctx, tx, sqlc.ReserveMonthParams{SubscriptionID: t.SubscriptionID, Month: month, Amount: amount})
+	if err != nil {
+		return fmt.Errorf("reserve market month: %w", err)
+	}
+	if n == 0 {
+		return s.whyRefused(ctx, tx, t.SubscriptionID, month, amount)
+	}
+	if amount > 0 {
+		if n, err = s.q.ReserveBalance(ctx, tx, sqlc.ReserveBalanceParams{AccountID: t.BuyerAccountID, Amount: amount}); err != nil {
+			return fmt.Errorf("reserve market balance: %w", err)
+		} else if n == 0 {
+			return ErrBalance
+		}
+	}
+	n, err = s.q.InsertCall(ctx, tx, sqlc.InsertCallParams{ID: callID, SubscriptionID: t.SubscriptionID, ListingID: t.ListingID,
+		BuyerAccountID: t.BuyerAccountID, PublisherAccountID: t.PublisherAccountID, ListingRevision: int32(t.ListingRevision),
+		PriceRevision: int32(t.PriceRevision), FeeBasisPoints: int32(t.FeeBasisPoints), Tool: tool, Month: month, Amount: amount,
+		CreatedAt: ts(now), ExpiresAt: ts(now.Add(ttl))})
+	if err != nil {
+		return fmt.Errorf("insert market call: %w", err)
+	}
+	if n == 0 {
+		return ErrCallExists
+	}
+	return nil
 }
 
 func (s *Store) whyRefused(ctx context.Context, tx pgx.Tx, subscriptionID string, month pgtype.Date, amount int64) error {

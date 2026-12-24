@@ -13476,6 +13476,7 @@ type MarketSubscription struct {
 	CreatedBy              pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	EndedAt                pgtype.Timestamptz
+	AllowanceID            pgtype.UUID
 }
 
 type MarketSubscriptionMonth struct {

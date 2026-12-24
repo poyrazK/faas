@@ -18,6 +18,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
 // ADR-20261218143724 slice 5a: inbound A2A tasks. An A2A task is a handoff
@@ -149,6 +150,16 @@ func (s *Store) CreateA2ATask(ctx context.Context, consumer string, in A2AOffer,
 func (s *Store) insertA2ATask(ctx context.Context, tx pgx.Tx, route sqlc.AgentA2ARouteRow, consumer string, in A2AOffer, now time.Time) (Handoff, error) {
 	if len(route.Skills) > 0 && !slices.Contains(route.Skills, in.Skill) {
 		return Handoff{}, ErrListingSkill
+	}
+	// An A2A caller is the app's own consumer and has no marketplace account
+	// to charge, so it cannot take a sold skill for free.
+	switch sold, err := s.market.HandoffTerms(ctx, tx, "", route.RecipientID.String(), in.Skill, now); {
+	case errors.Is(err, marketstore.ErrSkillRequired):
+		return Handoff{}, ErrSkillRequired
+	case errors.Is(err, marketstore.ErrNotFound) || sold != nil:
+		return Handoff{}, ErrSoldSkill
+	case err != nil:
+		return Handoff{}, err
 	}
 	if err := s.checkA2AChain(route, in.Chain); err != nil {
 		return Handoff{}, err

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,7 +29,6 @@ import (
 
 const (
 	marketCapability = "service-marketplace"
-	marketKindRoute  = "route"
 )
 
 // MarketStore is the part of the marketplace store the request path needs.
@@ -118,48 +118,71 @@ func (h *Handler) serveMarket(w http.ResponseWriter, r *http.Request) bool {
 		h.serveMarketStatus(w, r)
 		return true
 	}
-	call, problem := h.openMarketCall(r)
+	call, refusal, problem := h.openMarketCall(r)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return true
 	}
+	if refusal != nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(refusal)
+		return true
+	}
 	defer call.finish()
 	call.w = w
-	h.ServeHTTP(call, call.request(r, h.appsSuffix))
+	if call.mcp == nil {
+		h.ServeHTTP(call, call.request(r, h.appsSuffix))
+		call.returned = true
+		return true
+	}
+	answer := &marketMCPWriter{call: call}
+	h.ServeHTTP(answer, call.request(r, h.appsSuffix))
 	call.returned = true
+	answer.end()
 	return true
 }
 
 // openMarketCall verifies the buyer and reserves the call's highest price.
-func (h *Handler) openMarketCall(r *http.Request) (*marketCall, *api.Problem) {
+// Refusal is an MCP service's JSON-RPC answer to a request it does not take.
+func (h *Handler) openMarketCall(r *http.Request) (call *marketCall, refusal []byte, problem *api.Problem) {
 	acct, key, problem := h.marketCaller(r)
 	if problem != nil {
-		return nil, problem
+		return nil, nil, problem
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.MarketStoreTimeout)
 	defer cancel()
 	handle, name, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if !ok {
-		return nil, marketNotFound()
+		return nil, nil, marketNotFound()
 	}
 	listing, terms, err := h.marketTerms(ctx, acct.ID, key.OrgID, handle, name)
 	if err != nil {
-		return nil, h.marketProblem(err)
+		return nil, nil, h.marketProblem(err)
 	}
-	var route api.MarketServiceContent
-	if err := json.Unmarshal(listing.Content, &route); err != nil {
-		return nil, h.marketProblem(fmt.Errorf("decode market listing %s: %w", listing.ID, err))
+	var content api.MarketServiceContent
+	if err := json.Unmarshal(listing.Content, &content); err != nil {
+		return nil, nil, h.marketProblem(fmt.Errorf("decode market listing %s: %w", listing.ID, err))
 	}
-	if r.Method != route.Method {
-		return nil, api.NewProblem(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed, "Method not allowed",
-			"this service is called with "+route.Method).WithHeader("Allow", route.Method)
-	}
-	call := &marketCall{h: h, id: uuid.NewString(), appID: listing.AppID, app: listing.App, path: route.Path,
+	call = &marketCall{h: h, id: uuid.NewString(), appID: listing.AppID, app: listing.App, path: content.Path,
 		subscriptionID: terms.SubscriptionID, unit: terms.Price.Unit, client: r.Context()}
-	if err := h.market.store.Reserve(ctx, call.id, terms, "", time.Now(), api.MarketReservationTTL); err != nil {
-		return nil, h.marketProblem(err)
+	tool := ""
+	if listing.Kind == market.KindMCP {
+		if call.mcp, refusal, problem = readMarketMCP(r, content.Tools); problem != nil || refusal != nil {
+			return nil, refusal, problem
+		}
+		if !call.mcp.paid() {
+			call.settled = true
+			return call, nil, nil
+		}
+		tool = call.mcp.tool
+	} else if r.Method != content.Method {
+		return nil, nil, api.NewProblem(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed, "Method not allowed",
+			"this service is called with "+content.Method).WithHeader("Allow", content.Method)
 	}
-	return call, nil
+	if err := h.market.store.Reserve(ctx, call.id, terms, tool, time.Now(), api.MarketReservationTTL); err != nil {
+		return nil, nil, h.marketProblem(err)
+	}
+	return call, nil, nil
 }
 
 func (h *Handler) marketCaller(r *http.Request) (RequireAuthnAccount, RequireAuthnKey, *api.Problem) {
@@ -208,7 +231,7 @@ func (h *Handler) marketTerms(ctx context.Context, accountID, orgID, handle, nam
 	if err != nil {
 		return fail(err)
 	}
-	if listing.Kind != marketKindRoute || !h.marketAllowed(listing.AccountID) {
+	if listing.Kind != market.KindRoute && listing.Kind != market.KindMCP || !h.marketAllowed(listing.AccountID) {
 		return fail(marketstore.ErrNotFound)
 	}
 	if orgID, err = h.marketOrg(ctx, accountID, orgID); err != nil {
@@ -302,10 +325,18 @@ func (c *marketCall) request(r *http.Request, appsSuffix string) *http.Request {
 	out.URL.Path, out.URL.RawPath = c.path, ""
 	out.RequestURI = out.URL.RequestURI()
 	out.Header = make(http.Header, len(marketRequestHeaders)+2)
-	for _, name := range marketRequestHeaders {
+	names := marketRequestHeaders
+	if c.mcp != nil {
+		names = append(slices.Clone(names), marketMCPHeaders...)
+	}
+	for _, name := range names {
 		if values := r.Header.Values(name); len(values) > 0 {
 			out.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
 		}
+	}
+	if c.mcp != nil {
+		// The gateway reads the answer.
+		out.Header.Del("Accept-Encoding")
 	}
 	// The app and its idempotency rules see all buyers' keys together: two
 	// buyers with the same key must not get each other's answers.
@@ -354,8 +385,10 @@ type marketCall struct {
 	h                                    *Handler
 	id, appID, app, path, subscriptionID string
 	unit                                 string
-	client                               context.Context
-	w                                    http.ResponseWriter
+	// mcp is set for an MCP service.
+	mcp    *marketMCP
+	client context.Context
+	w      http.ResponseWriter
 
 	// rec, evidence and firstByte are set by the request path.
 	rec       *statusRecorder
@@ -395,7 +428,9 @@ func (c *marketCall) WriteHeader(code int) {
 	// the publishers that share this host.
 	header.Set("Cache-Control", "no-store")
 	header.Del("Set-Cookie")
-	header.Set(api.MarketCallHeader, c.id)
+	if c.mcp == nil || c.mcp.paid() {
+		header.Set(api.MarketCallHeader, c.id)
+	}
 	c.w.WriteHeader(code)
 }
 
@@ -404,7 +439,7 @@ func (c *marketCall) Write(b []byte) (int, error) {
 	if c.status == 0 {
 		c.WriteHeader(http.StatusOK)
 	}
-	if c.declared >= 0 && c.written+int64(len(b)) >= c.declared {
+	if c.mcp == nil && c.declared >= 0 && c.written+int64(len(b)) >= c.declared {
 		c.settle(true)
 		if c.withheld() {
 			return 0, c.settleErr
@@ -417,7 +452,7 @@ func (c *marketCall) Write(b []byte) (int, error) {
 
 // Flush holds back a response without a body: its header completes it.
 func (c *marketCall) Flush() {
-	if c.declared == 0 && c.status != 0 && !c.settled {
+	if c.mcp == nil && c.declared == 0 && c.status != 0 && !c.settled {
 		c.settle(true)
 	}
 	if c.withheld() {
@@ -465,6 +500,16 @@ func (c *marketCall) settle(completing bool) {
 }
 
 func (c *marketCall) outcome(completing bool) market.Outcome {
+	if c.mcp != nil {
+		// A paid tool is worth its result, however the response ends.
+		if c.mcp.returned {
+			return market.Succeeded
+		}
+		if c.answered() {
+			return market.Failed
+		}
+		return market.Platform
+	}
 	switch {
 	case c.status == 0, c.repeated():
 		return market.Platform

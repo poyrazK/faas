@@ -128,11 +128,35 @@ the app's own hosts (`403 market_only_route`), so nobody can skip the price.
 `allow_direct` opens it. Gateways reload these routes every 10 seconds. A
 suspended listing keeps its route closed.
 
-**Agents** keep their built path. Enabling an `agent` listing creates the
-existing listing and allowance records, and the buyer calls the agent with
-`gregale_handoff` or over A2A. There is no second way to call an agent. One
-difference follows: an agent's publisher sees the consumer reference
-`gregale-org:<org-id>`, as today.
+**MCP.** The buyer points its MCP client at the service's address. The listing
+names the tools it sells. Free: `initialize`, `ping`, notifications,
+`tools/list` (shows only the sold tools), and answers to the server's
+questions. Paid: `tools/call` on a sold tool. It is settled before the message
+with the result goes out, so a result that never arrives is free, and a buyer
+that hangs up after it is not. Refused, because each could hand out a paid
+result later or unseen: GET streams (event IDs are removed too), tools run as
+tasks, batches, resources and prompts. The app's own MCP policy is satisfied by
+the market host's check. The app's endpoint stays open to its direct
+customers. A streamed answer reports its units in the response header; a
+trailer comes after the result and is too late.
+
+**Agents** keep their built path. The publisher first lists the agent for
+other accounts, as today, and then sells one of its skills. Enabling the
+service creates the organization's allowance, without a second approval, and
+the buyer's agents call the agent with `gregale_handoff`. There is no second
+way to call an agent, so the market host does not serve one.
+
+- The handoff is the paid call and lends it its ID. Its price is reserved in
+  the transaction that creates it, and its final state settles it: completed
+  is charged, and declined, cancelled or expired is free.
+- Another account's agent that has not enabled a sold skill is refused, and so
+  is an outside A2A caller, which has no marketplace account to charge.
+  Agents in the publisher's own organization keep using it for free.
+- The price counts against the sender's mission budget.
+- Disabling the service ends the allowance it created. Open handoffs are then
+  cancelled and cost nothing.
+- Only a price per call for now. A price per unit needs a usage field on
+  `gregale_complete_handoff`.
 
 ### 3. Pricing
 
@@ -142,8 +166,7 @@ Prices are USD, in integer millicents (100,000 is $1.00).
   set a price per tool.
 - **Per unit.** A price for each unit the app reports, such as a page. Routes
   and MCP tools report it in the existing `Gregale-Usage` header or trailer.
-  Agents report it in a new optional `usage` field on
-  `gregale_complete_handoff`.
+  Agents have no such report yet, so an `agent` listing takes a price per call.
 
 A per-unit listing must declare **`max_units_per_call`**. The gateway reserves
 that amount before the call, and never charges above it. The buyer sees the

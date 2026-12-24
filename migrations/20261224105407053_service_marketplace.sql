@@ -64,7 +64,10 @@ CREATE TABLE IF NOT EXISTS market_subscriptions (
     monthly_limit_millicents  bigint NOT NULL CHECK (monthly_limit_millicents >= 0),
     created_by                uuid,
     created_at                timestamptz NOT NULL DEFAULT now(),
-    ended_at                  timestamptz
+    ended_at                  timestamptz,
+    -- An agent service: the agent allowance that enabling it created. It ends
+    -- with the last subscription that names it.
+    allowance_id              uuid
 );
 CREATE UNIQUE INDEX IF NOT EXISTS market_subscriptions_live_idx ON market_subscriptions (buyer_org_id, listing_id) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS market_subscriptions_listing_idx ON market_subscriptions (listing_id);
