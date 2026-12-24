@@ -283,6 +283,45 @@ type fakeSandbox struct {
 	fail []string
 	// noChunks is a sandbox from before chunks.
 	noChunks bool
+	// ended is a session that was closed; watching holds each open
+	// files:watch stream's events.
+	ended    bool
+	watching map[chan string]bool
+}
+
+// emit sends a change to every open files:watch.
+func (f *fakeSandbox) emit(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for ch := range f.watching {
+		ch <- fmt.Sprintf("event: change\ndata: {\"name\":%q,\"type\":\"write\"}\n\n", name)
+	}
+}
+
+// watch serves a files:watch until its caller leaves.
+func (f *fakeSandbox) watch(w http.ResponseWriter, r *http.Request) {
+	if q := r.URL.RawQuery; q != "passive=true&path=.&recursive=true&timeout_ms=0" {
+		f.t.Errorf("files:watch?%s", q)
+	}
+	ch := make(chan string, 16)
+	ch <- "event: ready\ndata: {}\n\n"
+	f.mu.Lock()
+	f.watching[ch] = true
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		delete(f.watching, ch)
+		f.mu.Unlock()
+	}()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-ch:
+			_, _ = io.WriteString(w, ev)
+			w.(http.Flusher).Flush()
+		}
+	}
 }
 
 // index stores the chunks of a workspace file, as the guest finds them there.
@@ -312,7 +351,10 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(401, map[string]string{"code": "unauthorized"})
 			return
 		}
-		writeJSON(200, map[string]string{"id": sandboxID, "state": "ready", "token": "tok"})
+		f.mu.Lock()
+		state := map[bool]string{false: "ready", true: "closed"}[f.ended]
+		f.mu.Unlock()
+		writeJSON(200, map[string]string{"id": sandboxID, "state": state, "token": "tok"})
 		return
 	}
 	if r.Header.Get("Authorization") != "Bearer tok" {
@@ -333,6 +375,10 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if failed >= 0 {
 		writeJSON(503, map[string]string{})
+		return
+	}
+	if sub == "/files:watch" {
+		f.watch(w, r)
 		return
 	}
 	root, err := os.OpenRoot(f.workspace)
@@ -434,7 +480,7 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer func() { _ = sub.Close() }()
-		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true, Chunks: f.chunk})
+		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + wsync.NewID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true, Chunks: f.chunk})
 		var applyErr *wsync.ApplyError
 		if errors.As(err, &applyErr) && applyErr.Code == wsync.ApplyCodeMissingChunk {
 			writeJSON(409, map[string]string{"code": "sandbox_sync_missing_chunks", "detail": err.Error()})
@@ -460,7 +506,7 @@ func (f *fakeSandbox) chunk(h string) ([]byte, bool) {
 }
 
 func newFake(t *testing.T) (*fakeSandbox, *Client) {
-	f := &fakeSandbox{t: t, workspace: t.TempDir(), store: map[string][]byte{}}
+	f := &fakeSandbox{t: t, workspace: t.TempDir(), store: map[string][]byte{}, watching: map[chan string]bool{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return f, New(srv.URL, "key-1")
@@ -681,5 +727,174 @@ func TestSyncSendsWholeFilesToASandboxFromBeforeChunks(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(f.calls, func(s string) bool { return s != "POST /files:chunks-missing" })); n != 1 {
 		t.Errorf("asked %d times, want once: a refusal is not retried", n)
+	}
+}
+
+// TestSyncMergesAndUndo: edits on different lines of one file are joined on
+// both sides, and an undo, itself undoable, brings the local version back.
+func TestSyncMergesAndUndo(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	opts := Options{StateDir: state}
+	sync := func(o Options) Result {
+		t.Helper()
+		res, err := c.Sync(ctx, sandboxID, local, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	writeTree(t, local, map[string]string{"dir/a.txt": "a\nb\nc\nd\n", "b.txt": "b"})
+	sync(opts)
+	const mine, both = "LOCAL\nb\nc\nd\n", "LOCAL\nb\nc\nREMOTE\n"
+	writeTree(t, local, map[string]string{"dir/a.txt": mine})
+	writeTree(t, f.workspace, map[string]string{"dir/a.txt": "a\nb\nc\nREMOTE\n", "b.txt": "there"})
+	if res := sync(Options{StateDir: state, NoMerge: true}); res.Applied || len(res.Conflicts) != 1 {
+		t.Fatalf("NoMerge: %+v", res)
+	}
+	if res := sync(Options{StateDir: state, DryRun: true}); !reflect.DeepEqual(res.Merged, []string{"dir/a.txt"}) || readFile(t, local, "dir/a.txt") != mine {
+		t.Fatalf("dry run: %+v", res)
+	}
+	res := sync(opts)
+	if !res.Applied || !reflect.DeepEqual(res.Merged, []string{"dir/a.txt"}) || readFile(t, local, "dir/a.txt") != both || readFile(t, f.workspace, "dir/a.txt") != both {
+		t.Fatalf("merge: %+v", res)
+	}
+	if again := sync(opts); len(again.Planned) != 0 {
+		t.Fatalf("after the merge: %+v", again.Planned)
+	}
+
+	// One run holds what the pull and the merge replaced.
+	kept, err := Kept(local, state)
+	if err != nil || len(kept) != 1 || kept[0].ID != res.KeptAs || kept[0].Replaced != 2 || kept[0].SandboxID != sandboxID {
+		t.Fatalf("kept %+v, %v", kept, err)
+	}
+	u, err := Undo(ctx, local, UndoOptions{From: res.KeptAs, StateDir: state})
+	if err != nil || !u.Applied || u.Restored != 2 || readFile(t, local, "dir/a.txt") != mine || readFile(t, local, "b.txt") != "b" {
+		t.Fatalf("undo %+v, %v", u, err)
+	}
+	if u, err = Undo(ctx, local, UndoOptions{From: u.KeptAs, StateDir: state}); err != nil || readFile(t, local, "dir/a.txt") != both {
+		t.Fatalf("undo the undo %+v, %v", u, err)
+	}
+	writeTree(t, local, map[string]string{"b.txt": "since"})
+	if u, err = Undo(ctx, local, UndoOptions{From: res.KeptAs, StateDir: state}); err != nil || u.Applied || len(u.Conflicts) != 1 || readFile(t, local, "dir/a.txt") != both {
+		t.Fatalf("undo over a newer edit %+v, %v", u, err)
+	}
+	if u, err = Undo(ctx, local, UndoOptions{From: res.KeptAs, Path: "b.txt", Force: true, StateDir: state}); err != nil || u.Restored != 1 || readFile(t, local, "b.txt") != "b" {
+		t.Fatalf("forced undo %+v, %v", u, err)
+	}
+	if _, err = Undo(ctx, local, UndoOptions{From: "nope", StateDir: state}); err == nil {
+		t.Fatal("undid a sync that is not kept")
+	}
+}
+
+// TestSyncLeavesOneLineEditsAConflict: what a merge would guess at changes
+// nothing, beside a file that would merge.
+func TestSyncLeavesOneLineEditsAConflict(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	writeTree(t, local, map[string]string{"a.txt": "a\nb\n", "good.txt": "1\n2\n3\n"})
+	if res, err := c.Sync(ctx, sandboxID, local, Options{StateDir: state}); err != nil || !res.Applied {
+		t.Fatalf("%+v %v", res, err)
+	}
+	writeTree(t, local, map[string]string{"a.txt": "L\nb\n", "good.txt": "L\n2\n3\n"})
+	writeTree(t, f.workspace, map[string]string{"a.txt": "R\nb\n", "good.txt": "1\n2\nR\n"})
+	res, err := c.Sync(ctx, sandboxID, local, Options{StateDir: state})
+	if err != nil || res.Applied || len(res.Conflicts) != 1 || res.Conflicts[0].Path != "a.txt" || res.KeptAs != "" || readFile(t, local, "good.txt") != "L\n2\n3\n" {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// TestWatchFollowsBothSides: a watch carries changes each way, starts no sync
+// for its own writes or ignored paths, reports a conflict and goes on, and
+// ends with its context or the session.
+func TestWatchFollowsBothSides(t *testing.T) {
+	f, c := newFake(t)
+	local := t.TempDir()
+	writeTree(t, local, map[string]string{"a.txt": "a", ".gitignore": "out/\n"})
+	var mu sync.Mutex
+	var seen []string
+	planned := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(seen, "; ")
+	}
+	o := WatchOptions{Options: Options{StateDir: t.TempDir(), NoMerge: true}, Poll: 20 * time.Millisecond, OnSync: func(r Result) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, op := range r.Planned {
+			seen = append(seen, op.Side+" "+op.Op+" "+op.Path)
+		}
+		for _, cf := range r.Conflicts {
+			seen = append(seen, "conflict "+cf.Path)
+		}
+	}}
+	until := func(what string, cond func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("timed out waiting for %s; saw %s", what, planned())
+			}
+		}
+	}
+	holds := func(root, rel, want string) func() bool {
+		return func() bool {
+			data, err := os.ReadFile(filepath.Join(root, rel))
+			return err == nil && string(data) == want
+		}
+	}
+	watching := func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.watching) == 1
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Watch(ctx, sandboxID, local, o) }()
+	until("the sandbox watch", watching)
+	writeTree(t, local, map[string]string{"src/b.txt": "b"})
+	until("a local file there", holds(f.workspace, "src/b.txt", "b"))
+	writeTree(t, f.workspace, map[string]string{"c.txt": "c"})
+	f.emit("c.txt")
+	until("the sandbox's file here", holds(local, "c.txt", "c"))
+	if err := os.Remove(filepath.Join(local, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	const want = "push put .gitignore; push put a.txt; push put src/b.txt; pull put c.txt; push delete a.txt"
+	until("a delete there", func() bool { return planned() == want })
+	f.mu.Lock()
+	calls := len(f.calls)
+	f.mu.Unlock()
+	f.emit("out/x")
+	time.Sleep(500 * time.Millisecond)
+	f.mu.Lock()
+	if got := f.calls[calls:]; len(got) != 0 {
+		t.Errorf("an ignored change and the watch's own writes made it call %v", got)
+	}
+	f.mu.Unlock()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("a watch whose context ended: %v", err)
+	}
+
+	errs := make(chan error, 4)
+	o.OnError = func(err error) { errs <- err }
+	go func() { done <- c.Watch(context.Background(), sandboxID, local, o) }()
+	until("the second sandbox watch", watching)
+	writeTree(t, f.workspace, map[string]string{"c.txt": "theirs"})
+	writeTree(t, local, map[string]string{"c.txt": "ours"})
+	until("the conflict", func() bool { return strings.Contains(planned(), "conflict c.txt") })
+	writeTree(t, local, map[string]string{"c.txt": "theirs", "d.txt": "d"})
+	until("the next change", holds(f.workspace, "d.txt", "d"))
+	f.mu.Lock()
+	f.ended = true
+	f.mu.Unlock()
+	if err := os.RemoveAll(f.workspace); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, local, map[string]string{"e.txt": "e"})
+	if err := <-done; !errors.Is(err, ErrSessionEnded) || len(errs) != 1 {
+		t.Fatalf("a watch whose session ended: %v, %d errors", err, len(errs))
 	}
 }

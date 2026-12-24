@@ -9,6 +9,7 @@ import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
+import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { controlCall, deleted } from './volume.js';
 
@@ -346,6 +347,15 @@ export class Sandbox {
    */
   async sync(localDir: string, opts?: SyncOpts): Promise<SyncResult> {
     return syncWorkspace(this.#conn, localDir, opts);
+  }
+
+  /**
+   * Gregale only: syncs localDir as sync does, then again whenever either
+   * side changes, until stop() or the session ends. Watching does not keep
+   * the session awake; a local change resumes a paused one.
+   */
+  async syncWatch(localDir: string, opts?: SyncWatchOpts): Promise<SyncWatch> {
+    return watchWorkspace(this.#conn, localDir, opts);
   }
 
   /** Creates a session and waits until it runs. */

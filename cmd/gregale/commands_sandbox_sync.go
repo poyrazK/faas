@@ -258,6 +258,17 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if hashes == nil {
 		hashes = openSandboxSyncHashes(localDir)
 	}
+	// The session is read while the local tree is, which on a large tree or a
+	// slow connection saves the shorter of the two.
+	type sessionRead struct {
+		session api.Sandbox
+		err     error
+	}
+	reading := make(chan sessionRead, 1)
+	go func() {
+		s, err := client.GetSandbox(ctx, id)
+		reading <- sessionRead{s, err}
+	}()
 	hashes.Begin()
 	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
@@ -270,7 +281,8 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	// The scan's matcher holds the nested .gitignore patterns too: the
 	// sandbox skips the same paths, and its manifest is checked against them.
 	matcher = scanned.Matcher
-	session, err := client.GetSandbox(ctx, id)
+	read := <-reading
+	session, err := read.session, read.err
 	if err == nil && o.Resume {
 		session, err = resumeSandboxForSync(ctx, client, session)
 	}
@@ -327,7 +339,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
 	base = resolveSandboxSyncConflicts(o, base, local, remote)
 	agreed, before := base, local // as they are until the merges are written
-	bases := openSandboxSyncBases(statePath)
+	bases := wsync.OpenBases(statePath)
 	merged, err := planSandboxSyncMerges(ctx, client, session, root, bases, o, base, local, remote)
 	if err != nil {
 		return printErr("Could not merge the edits of both sides", err)
@@ -441,7 +453,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		Entries: sortedEntries(plan.NextBase(base, local, remote)), GitHead: gitHead}); err != nil {
 		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
 	} else if o.Merge && direction == wsync.DirectionBoth {
-		bases.keep(root, plan.NextBase(base, local, remote))
+		bases.Keep(root, plan.NextBase(base, local, remote))
 	}
 	return o.print(report)
 }
