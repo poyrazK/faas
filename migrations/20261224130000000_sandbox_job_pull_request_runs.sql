@@ -34,8 +34,6 @@ CREATE TABLE IF NOT EXISTS sandbox_job_pull_request_runs (
 );
 CREATE INDEX IF NOT EXISTS sandbox_job_pull_request_runs_due_idx ON sandbox_job_pull_request_runs (next_at, id) WHERE state <> 'done';
 CREATE INDEX IF NOT EXISTS sandbox_job_pull_request_runs_done_idx ON sandbox_job_pull_request_runs (updated_at) WHERE state = 'done';
-CREATE INDEX IF NOT EXISTS sandbox_job_pull_request_triggers_repository_idx ON sandbox_job_pull_request_triggers (account_id, repository_id);
 
 -- +goose Down
-DROP INDEX IF EXISTS sandbox_job_pull_request_triggers_repository_idx;
 DROP TABLE IF EXISTS sandbox_job_pull_request_runs;

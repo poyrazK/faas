@@ -1134,7 +1134,6 @@ CREATE TABLE sandbox_job_pull_request_runs (
 );
 CREATE INDEX sandbox_job_pull_request_runs_due_idx ON sandbox_job_pull_request_runs (next_at, id) WHERE state <> 'done';
 CREATE INDEX sandbox_job_pull_request_runs_done_idx ON sandbox_job_pull_request_runs (updated_at) WHERE state = 'done';
-CREATE INDEX sandbox_job_pull_request_triggers_repository_idx ON sandbox_job_pull_request_triggers (account_id, repository_id);
 
 CREATE TABLE sandbox_job_definition_protections (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

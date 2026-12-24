@@ -119374,13 +119374,6 @@ CREATE INDEX sandbox_job_pull_request_runs_due_idx ON public.sandbox_job_pull_re
 
 
 --
--- Name: sandbox_job_pull_request_triggers_repository_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX sandbox_job_pull_request_triggers_repository_idx ON public.sandbox_job_pull_request_triggers USING btree (account_id, repository_id);
-
-
---
 -- Name: sandbox_job_waiters_deadline_idx; Type: INDEX; Schema: public; Owner: -
 --
 
