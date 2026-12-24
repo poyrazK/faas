@@ -460,11 +460,11 @@ from a command and from the browser.
 addresses with `gregale sandbox egress address list`, starts a session with
 `gregale sandbox session create --static-egress shared`, reads the setting back,
 and sees one of those addresses from inside the session (optional
-`GREGALE_E2E_IP_ECHO_URL`). It also has the API refuse static egress on a
+`GREGALE_E2E_IP_ECHO_URL`), over IPv6 too when the list has IPv6 addresses and
+the session has IPv6 (`GREGALE_E2E_IP6_ECHO_URL`). It also has the API refuse static egress on a
 session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
-node), IPv6, which the list does not cover yet, and dedicated addresses, which
-are not offered.
+node) and dedicated addresses, which are not offered.
 
 `TestSandboxBrowserFeatures` (full tier) starts a browser session with a
 locale, timezone, viewport, `dialogs: accept` and request rules
