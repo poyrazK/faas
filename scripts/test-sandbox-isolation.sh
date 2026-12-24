@@ -84,7 +84,7 @@ echo "sandbox-isolation: Firecracker $fc_version, kernel $(sha256sum "$bin/vmlin
 tests='TestMetalSandboxRootStaysInsideTheVM TestMetalSandboxReachesNoHostServiceOrNeighbour'
 # The same tests again inside faas-vmmd.service's sandbox, as a node runs them,
 # and what that sandbox must refuse.
-tests+=' TestVMMDUnitRefusesHostTakeover TestMetalSandboxIsolationUnderVMMDUnit'
+tests+=' TestVMMDUnitRefusesHostTakeover TestMetalSandboxIsolationUnderVMMDUnit TestMetalSnapshotRestoreUnderVMMDUnit'
 # The unit hides /home, where a CI checkout and its binaries are, and lists
 # these directories as writable only when they exist.
 mkdir "$work/bin"

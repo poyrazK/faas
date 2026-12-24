@@ -32,7 +32,7 @@ process cannot remove its own system call filter.
    `/sys/module` and `/sys/power`.
 3. **`ProtectKernelLogs=yes`**.
 4. **CI runs the real-VM isolation tests inside this unit** as well as outside
-   it, and a probe checks that the refused calls and writes fail there
+   it, plus a snapshot capture and restore, and a probe checks that the refused calls and writes fail there
    (`scripts/test-sandbox-isolation.sh`).
 
 ## Rejected

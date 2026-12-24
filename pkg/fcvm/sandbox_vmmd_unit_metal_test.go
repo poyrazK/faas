@@ -27,6 +27,12 @@ func TestMetalSandboxIsolationUnderVMMDUnit(t *testing.T) {
 	vmmdsandbox.RunTests(t, "TestMetalSandboxRootStaysInsideTheVM", "TestMetalSandboxReachesNoHostServiceOrNeighbour")
 }
 
+// TestMetalSnapshotRestoreUnderVMMDUnit captures a VM and restores it under
+// the same sandbox: nearly every app wake on a node is a restore.
+func TestMetalSnapshotRestoreUnderVMMDUnit(t *testing.T) {
+	vmmdsandbox.RunTests(t, "TestMetalSandboxPauseAndResume")
+}
+
 // TestInsideVMMDUnitHostTakeover runs only through the test above.
 func TestInsideVMMDUnitHostTakeover(t *testing.T) {
 	if !vmmdsandbox.Inside() {
