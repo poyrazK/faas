@@ -22,10 +22,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type cloneCoordinatorFailureStore struct {
-	*state.PgStore
+	PgStore                *state.PgStore
 	loseMaterializationAck bool
 	loseCaptureAck         bool
 }
@@ -50,7 +51,8 @@ func (s *cloneCoordinatorFailureStore) MaterializeProjectEnvironmentCloneForLeas
 
 type cloneCoordinatorFixture struct {
 	srv      *server
-	store    *cloneCoordinatorFailureStore
+	store    *statetest.Pg
+	faults   *cloneCoordinatorFailureStore
 	pool     *pgxpool.Pool
 	lease    state.ProjectEnvironmentCloneLease
 	notifier *capturingNotifier
@@ -150,7 +152,8 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 			t.Fatal(err)
 		}
 	}
-	store := &cloneCoordinatorFailureStore{PgStore: state.NewPgStore(pool)}
+	faults := &cloneCoordinatorFailureStore{PgStore: state.NewPgStore(pool)}
+	store := statetest.NewPg(faults)
 	account, err := store.CreateAccount(ctx, uuid.NewString()+"@coordinator.test", api.PlanPro)
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +166,7 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 	srv := newServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", notifier)
 	// The fixture's data point is already past; restore without the settle.
 	srv.cloneDataPointSettle = 0
-	f := cloneCoordinatorFixture{srv: srv, store: store, pool: pool, notifier: notifier}
+	f := cloneCoordinatorFixture{srv: srv, store: store, faults: faults, pool: pool, notifier: notifier}
 	point := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
 	for _, slug := range []string{"coordinator-api", "coordinator-jobs"} {
 		app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: slug, WorkloadName: slug,
@@ -325,7 +328,7 @@ func (f cloneCoordinatorFixture) targets(t *testing.T) []state.ProjectEnvironmen
 func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 	f := newCloneCoordinatorFixture(t, true)
 	f.makeRunnable(t)
-	f.store.loseMaterializationAck = true
+	f.faults.loseMaterializationAck = true
 	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err == nil {
 		t.Fatal("missing committed materialization acknowledgement failure")
 	}
