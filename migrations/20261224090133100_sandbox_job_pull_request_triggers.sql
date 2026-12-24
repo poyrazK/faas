@@ -1,4 +1,4 @@
--- filename: 20261223225447366_sandbox_job_pull_request_triggers.sql
+-- filename: 20261224090133100_sandbox_job_pull_request_triggers.sql
 -- migration-compat: expand
 -- ADR-20261223224611: which repository's pull requests run a saved sandbox
 -- job definition. Older apid replicas ignore this table.

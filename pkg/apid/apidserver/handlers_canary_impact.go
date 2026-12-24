@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 type canaryImpactReader interface {
@@ -33,7 +34,7 @@ func (s *server) getCanaryImpact(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	reader, ok := s.store.(canaryImpactReader)
+	reader, ok := optional.As[canaryImpactReader](s.store)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("canary impact is unavailable"))
 		return

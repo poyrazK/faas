@@ -17,22 +17,23 @@ import (
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/verifycontract"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 type previewRetryFixtureStore struct {
-	*state.MemStore // teststorecheck:allow the API and webhook use optional preview readers and retry methods together
-	requested       []state.PRPreviewSet
+	MemStore  *state.MemStore
+	requested []state.PRPreviewSet
 }
 
 func (s *previewRetryFixtureStore) RequestPRPreviewConfigurationRetry(ctx context.Context, accountID, _ string, set state.PRPreviewSet) error {
-	env, err := s.PRPreviewEnvironmentByRoot(ctx, set.RootAppID)
+	env, err := s.MemStore.PRPreviewEnvironmentByRoot(ctx, set.RootAppID)
 	if err != nil {
 		return err
 	}
-	if err := s.RecordPRPreviewConfiguration(ctx, accountID, set, env.Set.Configuration, ""); err != nil {
+	if err := s.MemStore.RecordPRPreviewConfiguration(ctx, accountID, set, env.Set.Configuration, ""); err != nil {
 		return err
 	}
 	s.requested = append(s.requested, set)
@@ -75,7 +76,8 @@ func TestSingleAppPreviewConfigurationRepairAndExactVerification(t *testing.T) {
 	}
 	queue := &previewRetryFixtureStore{MemStore: e.store}
 	github := &previewRetryFixtureGitHub{sourceRefFake: e.gh, head: head}
-	e.srv.store, e.srv.githubd = queue, github
+	store := statetest.NewMem(queue)
+	e.srv.store, e.srv.githubd = store, github
 	attach := installProductionPreflightPostgres(t, e, parent)
 	if err := e.store.UpsertAppSecret(ctx, parent.AccountID, parent.ID, "API_TOKEN", []byte("production-secret-fixture")); err != nil {
 		t.Fatal(err)
@@ -106,7 +108,7 @@ func TestSingleAppPreviewConfigurationRepairAndExactVerification(t *testing.T) {
 	if err := os.WriteFile(path, archive, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bridge := githubdBridge{store: queue, notif: noopNotifier{}, log: e.srv.log, stagingRoot: dir,
+	bridge := githubdBridge{store: store, notif: noopNotifier{}, log: e.srv.log, stagingRoot: dir,
 		spool: spoolRoot(), previewConfiguration: e.srv.preparePreviewConfiguration}
 	build := &githubdpb.EnqueueBuildRequest{AccountId: e.acctID, AppId: preview.ID, DeliveryId: uuid.NewString(),
 		CommitSha: head, RepoFullName: repo, SourcePath: path, SourceBytes: int64(len(archive)),
