@@ -1226,6 +1226,9 @@ type Querier interface {
 	// or clock rollback behavior relative to ConsumeTrafficRateToken.
 	ConsumeTrafficRateTokens(ctx context.Context, db DBTX, arg ConsumeTrafficRateTokensParams) (ConsumeTrafficRateTokensRow, error)
 	ControlApplicationStandardOperation(ctx context.Context, db DBTX, arg ControlApplicationStandardOperationParams) (int64, error)
+	// A candidate that reuses a signed build serves the card of the deployment
+	// that was built.
+	CopyBuildArtifactAgentCard(ctx context.Context, db DBTX, arg CopyBuildArtifactAgentCardParams) error
 	// ADR-20261218143724 §2.1: a deployment made from another one's artifact
 	// serves the same agent card.
 	CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error
@@ -2769,6 +2772,10 @@ type Querier interface {
 	ExtendQueueLeaseReceipt(ctx context.Context, db DBTX, arg ExtendQueueLeaseReceiptParams) error
 	ExtendWorkflowRunLeaseFenced(ctx context.Context, db DBTX, arg ExtendWorkflowRunLeaseFencedParams) (int64, error)
 	ExternalTriggerReplayRecord(ctx context.Context, db DBTX, arg ExternalTriggerReplayRecordParams) (TriggerRecord, error)
+	// Context packages that follow a branch through an installation that lost the
+	// repository (ADR-20261218233807 amendment 10): their status says so instead
+	// of showing the last good sync. No repositories means all of them.
+	FailAgentContextGitSyncs(ctx context.Context, db DBTX, arg FailAgentContextGitSyncsParams) error
 	// A failed refresh waits for the hourly retry, not the next pass.
 	FailAnalyticsCohortRefresh(ctx context.Context, db DBTX, arg FailAnalyticsCohortRefreshParams) error
 	FailAutomaticRouteCheck(ctx context.Context, db DBTX, arg FailAutomaticRouteCheckParams) (int64, error)
@@ -10530,6 +10537,9 @@ type Querier interface {
 	SaveCheckedRollback(ctx context.Context, db DBTX, arg SaveCheckedRollbackParams) error
 	SaveComparisonCanaryCheck(ctx context.Context, db DBTX, arg SaveComparisonCanaryCheckParams) (int64, error)
 	SaveDataRepairRehearsal(ctx context.Context, db DBTX, arg SaveDataRepairRehearsalParams) error
+	// ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+	// source declares.
+	SaveDeploymentAgentCard(ctx context.Context, db DBTX, arg SaveDeploymentAgentCardParams) error
 	SaveDeploymentRebuild(ctx context.Context, db DBTX, arg SaveDeploymentRebuildParams) (pgtype.Timestamptz, error)
 	SaveEnvironmentGitOpsProgress(ctx context.Context, db DBTX, arg SaveEnvironmentGitOpsProgressParams) (int64, error)
 	SaveEventExecutionLineageBackfill(ctx context.Context, db DBTX, arg SaveEventExecutionLineageBackfillParams) error

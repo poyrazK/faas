@@ -242,9 +242,18 @@ func TestPushStreamFixture(t *testing.T) {
 	if got := readOps(t, buf.Bytes()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("push stream reads as\n%+v\nwant\n%+v", got, want)
 	}
+	var dirBuf bytes.Buffer
+	if err := wsync.WriteStream(&dirBuf, root, []wsync.Op{{Kind: wsync.OpRemoveDir, Path: "old"}, {Kind: wsync.OpMakeDir, Path: path.Dir(long)}}, false); err != nil {
+		t.Fatal(err)
+	}
+	wantDirs := []vectorStreamOp{{Kind: "rmdir", Path: "old"}, {Kind: "mkdir", Path: path.Dir(long)}}
+	if got := readOps(t, dirBuf.Bytes()); !reflect.DeepEqual(got, wantDirs) {
+		t.Fatalf("directory stream reads as %+v, want %+v", got, wantDirs)
+	}
 	fixture := filepath.Join("testdata", "push_stream.json")
 	if os.Getenv("UPDATE_WSYNC_FIXTURES") == "1" {
-		data, _ := json.Marshal(map[string]any{"stream": base64.StdEncoding.EncodeToString(buf.Bytes()), "ops": want})
+		data, _ := json.Marshal(map[string]any{"stream": base64.StdEncoding.EncodeToString(buf.Bytes()), "ops": want,
+			"dirs": map[string]any{"stream": base64.StdEncoding.EncodeToString(dirBuf.Bytes()), "ops": wantDirs}})
 		if err := os.WriteFile(fixture, append(data, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -254,12 +263,15 @@ func TestPushStreamFixture(t *testing.T) {
 		t.Fatalf("%v (run with UPDATE_WSYNC_FIXTURES=1)", err)
 	}
 	var saved struct {
-		Ops []vectorStreamOp `json:"ops"`
+		Ops  []vectorStreamOp `json:"ops"`
+		Dirs struct {
+			Ops []vectorStreamOp `json:"ops"`
+		} `json:"dirs"`
 	}
 	if err := json.Unmarshal(data, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(saved.Ops, want) {
+	if !reflect.DeepEqual(saved.Ops, want) || !reflect.DeepEqual(saved.Dirs.Ops, wantDirs) {
 		t.Error("push_stream.json is stale: rerun with UPDATE_WSYNC_FIXTURES=1")
 	}
 }
@@ -283,6 +295,8 @@ type fakeSandbox struct {
 	fail []string
 	// noChunks is a sandbox from before chunks.
 	noChunks bool
+	// noDirs is a gateway from before directory lists.
+	noDirs bool
 	// ended is a session that was closed; watching holds each open
 	// files:watch stream's events.
 	ended    bool
@@ -392,8 +406,13 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Path   string   `json:"path"`
 			Ignore []string `json:"ignore"`
+			Dirs   bool     `json:"dirs"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if f.noDirs && req.Dirs {
+			writeJSON(400, map[string]string{"code": "validation_failed", "detail": "unknown field"})
+			return
+		}
 		m, err := wsync.NewMatcher(req.Ignore)
 		if err != nil {
 			writeJSON(400, map[string]string{"detail": err.Error()})
@@ -403,7 +422,7 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(404, map[string]string{"code": "sandbox_entry_not_found", "detail": "no such directory"})
 			return
 		}
-		res, err := wsync.Scan(r.Context(), root, req.Path, wsync.ScanOptions{Matcher: m})
+		res, err := wsync.Scan(r.Context(), root, req.Path, wsync.ScanOptions{Matcher: m, Dirs: req.Dirs})
 		if err != nil {
 			writeJSON(500, map[string]string{"detail": err.Error()})
 			return
@@ -412,7 +431,10 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, e := range res.Entries {
 			_ = enc.Encode(e)
 		}
-		_ = enc.Encode(map[string]any{"end": map[string]any{"entries": len(res.Entries), "bytes": res.Bytes}})
+		for _, d := range res.Dirs.List() {
+			_ = enc.Encode(wsync.Entry{Path: d, Type: wsync.TypeDir})
+		}
+		_ = enc.Encode(map[string]any{"end": map[string]any{"entries": len(res.Entries), "bytes": res.Bytes, "dirs": req.Dirs}})
 	case "/files:fetch":
 		body, _ := io.ReadAll(r.Body)
 		var paths []string
@@ -897,4 +919,49 @@ func TestWatchFollowsBothSides(t *testing.T) {
 	if err := <-done; !errors.Is(err, ErrSessionEnded) || len(errs) != 1 {
 		t.Fatalf("a watch whose session ended: %v, %d errors", err, len(errs))
 	}
+}
+
+// TestSyncEmptyDirectories: an empty directory made or removed on one side
+// is on the other; a session that cannot list them syncs its files.
+func TestSyncEmptyDirectories(t *testing.T) {
+	f, c := newFake(t)
+	local := t.TempDir()
+	o := Options{To: "app", StateDir: t.TempDir()}
+	run := func(want ...string) {
+		t.Helper()
+		res, err := c.Sync(context.Background(), sandboxID, local, o)
+		var got []string
+		for _, op := range res.Planned {
+			got = append(got, op.Side+" "+op.Op+" "+op.Path)
+		}
+		if err != nil || !res.Applied || !slices.Equal(got, want) {
+			t.Fatalf("planned %q, want %q (%v)", got, want, err)
+		}
+	}
+	for _, d := range []string{filepath.Join(local, "mine/deep"), filepath.Join(f.workspace, "app2")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("push mkdir mine/deep") // into a directory the sandbox does not have yet
+	run()
+	if err := os.MkdirAll(filepath.Join(f.workspace, "app/theirs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(local, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	run("pull mkdir theirs", "push rmdir mine/deep")
+	if exists(f.workspace, "app/mine") || !exists(local, "theirs") {
+		t.Fatal("the directories did not follow")
+	}
+	run()
+	f.noDirs = true
+	writeTree(t, local, map[string]string{"a.txt": "a", "b/c.txt": "c"})
+	if err := os.MkdirAll(filepath.Join(local, "later"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run("push put a.txt", "push put b/c.txt")
+	f.noDirs = false
+	run("push mkdir later")
 }
