@@ -103,6 +103,7 @@ func lifecycleManifestFromCreate(req api.CreateAppRequest) api.AppManifest {
 		BeforeCheckpoint:             req.BeforeCheckpoint,
 		Warmup:                       req.Warmup,
 		Pause:                        req.Pause,
+		IssueCapture:                 req.IssueCapture,
 		Profiling:                    req.Profiling,
 		Tracing:                      req.Tracing,
 		StartupDeadlineS:             req.StartupDeadlineS,
@@ -157,6 +158,7 @@ func stateManifestFromAPI(manifest api.AppManifest) state.AppManifest {
 		BeforeCheckpoint:             manifest.BeforeCheckpoint,
 		Warmup:                       manifest.Warmup,
 		Pause:                        manifest.Pause,
+		IssueCapture:                 manifest.IssueCapture,
 		Profiling:                    manifest.Profiling,
 		Tracing:                      manifest.Tracing,
 		StartupDeadlineS:             manifest.StartupDeadlineS,
@@ -211,6 +213,7 @@ func apiManifestFromState(manifest state.AppManifest) api.AppManifest {
 		BeforeCheckpoint:             manifest.BeforeCheckpoint,
 		Warmup:                       manifest.Warmup,
 		Pause:                        manifest.Pause,
+		IssueCapture:                 manifest.IssueCapture,
 		Profiling:                    manifest.Profiling,
 		Tracing:                      manifest.Tracing,
 		StartupDeadlineS:             manifest.StartupDeadlineS,
@@ -241,7 +244,7 @@ func apiManifestFromState(manifest state.AppManifest) api.AppManifest {
 func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppManifest, bool) {
 	changed := req.ExecutionMode != nil || req.RestartPolicy != nil ||
 		req.StartupDeadlineS != nil || req.MaxRetries != nil || req.RequestTimeoutS != nil || req.FunctionConcurrency != nil || req.ServiceReplicas != nil ||
-		req.AfterRestore != nil || req.Pause != nil ||
+		req.AfterRestore != nil || req.Pause != nil || req.IssueCapture != nil ||
 		req.BeforeCheckpoint != nil || req.Warmup != nil || req.Profiling != nil || req.Tracing != nil ||
 		req.WorkerReplicas != nil || req.StopGracePeriodS != nil || req.StopSignal != nil ||
 		req.Favicon != nil || req.RobotsTxt != nil || req.HeadWakes != nil || req.CrawlerPolicy != nil || req.PreAuthRateLimit != nil ||
@@ -285,6 +288,9 @@ func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppM
 		} else {
 			manifest.Warmup = req.Warmup
 		}
+	}
+	if req.IssueCapture != nil {
+		manifest.IssueCapture = *req.IssueCapture
 	}
 	if req.Pause != nil {
 		manifest.Pause = *req.Pause
@@ -377,6 +383,7 @@ func stateManifestForUpdate(app state.App, req *api.UpdateAppRequest) (*state.Ap
 	updated.BeforeCheckpoint = manifest.BeforeCheckpoint
 	updated.Warmup = manifest.Warmup
 	updated.Pause = manifest.Pause
+	updated.IssueCapture = manifest.IssueCapture
 	updated.Profiling = manifest.Profiling
 	updated.Tracing = manifest.Tracing
 	updated.StartupDeadlineS = manifest.StartupDeadlineS

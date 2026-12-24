@@ -513,6 +513,52 @@ func (x *IngestGuestMetricsResponse) GetRetryAfterMs() int64 {
 	return 0
 }
 
+// IngestGuestIssueResponse outcome ∈ {accepted, rate_limited, disabled,
+// invalid, unavailable}, as for the other guest exports.
+type IngestGuestIssueResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Outcome       string                 `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IngestGuestIssueResponse) Reset() {
+	*x = IngestGuestIssueResponse{}
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IngestGuestIssueResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IngestGuestIssueResponse) ProtoMessage() {}
+
+func (x *IngestGuestIssueResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IngestGuestIssueResponse.ProtoReflect.Descriptor instead.
+func (*IngestGuestIssueResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *IngestGuestIssueResponse) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
 // InstanceResourceMinute is one app instance's cgroup in one UTC minute.
 // Memory is MiB of memory.current; CPU from cpu.stat.
 type InstanceResourceMinute struct {
@@ -540,7 +586,7 @@ type InstanceResourceMinute struct {
 
 func (x *InstanceResourceMinute) Reset() {
 	*x = InstanceResourceMinute{}
-	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[6]
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -552,7 +598,7 @@ func (x *InstanceResourceMinute) String() string {
 func (*InstanceResourceMinute) ProtoMessage() {}
 
 func (x *InstanceResourceMinute) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[6]
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -565,7 +611,7 @@ func (x *InstanceResourceMinute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceResourceMinute.ProtoReflect.Descriptor instead.
 func (*InstanceResourceMinute) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP(), []int{6}
+	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *InstanceResourceMinute) GetAccountId() string {
@@ -675,7 +721,7 @@ type IngestInstanceResourceMinutesRequest struct {
 
 func (x *IngestInstanceResourceMinutesRequest) Reset() {
 	*x = IngestInstanceResourceMinutesRequest{}
-	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[7]
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -687,7 +733,7 @@ func (x *IngestInstanceResourceMinutesRequest) String() string {
 func (*IngestInstanceResourceMinutesRequest) ProtoMessage() {}
 
 func (x *IngestInstanceResourceMinutesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[7]
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -700,7 +746,7 @@ func (x *IngestInstanceResourceMinutesRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use IngestInstanceResourceMinutesRequest.ProtoReflect.Descriptor instead.
 func (*IngestInstanceResourceMinutesRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP(), []int{7}
+	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *IngestInstanceResourceMinutesRequest) GetMinutes() []*InstanceResourceMinute {
@@ -725,7 +771,7 @@ type IngestInstanceResourceMinutesResponse struct {
 
 func (x *IngestInstanceResourceMinutesResponse) Reset() {
 	*x = IngestInstanceResourceMinutesResponse{}
-	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[8]
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -737,7 +783,7 @@ func (x *IngestInstanceResourceMinutesResponse) String() string {
 func (*IngestInstanceResourceMinutesResponse) ProtoMessage() {}
 
 func (x *IngestInstanceResourceMinutesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[8]
+	mi := &file_onebox_faas_apid_v1_spans_writer_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -750,7 +796,7 @@ func (x *IngestInstanceResourceMinutesResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use IngestInstanceResourceMinutesResponse.ProtoReflect.Descriptor instead.
 func (*IngestInstanceResourceMinutesResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP(), []int{8}
+	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *IngestInstanceResourceMinutesResponse) GetOutcome() string {
@@ -820,7 +866,9 @@ const file_onebox_faas_apid_v1_spans_writer_proto_rawDesc = "" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12'\n" +
 	"\x0faccepted_points\x18\x02 \x01(\x03R\x0eacceptedPoints\x12'\n" +
 	"\x0frejected_points\x18\x03 \x01(\x03R\x0erejectedPoints\x12$\n" +
-	"\x0eretry_after_ms\x18\x04 \x01(\x03R\fretryAfterMs\"\xed\x03\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\x03R\fretryAfterMs\"4\n" +
+	"\x18IngestGuestIssueResponse\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\"\xed\x03\n" +
 	"\x16InstanceResourceMinute\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -849,12 +897,13 @@ const file_onebox_faas_apid_v1_spans_writer_proto_rawDesc = "" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\x03R\baccepted\x12(\n" +
 	"\x10disabled_app_ids\x18\x03 \x03(\tR\x0edisabledAppIds\x12\x18\n" +
-	"\ainvalid\x18\x04 \x01(\x03R\ainvalid2\xef\x04\n" +
+	"\ainvalid\x18\x04 \x01(\x03R\ainvalid2\xe0\x05\n" +
 	"\vSpansWriter\x12r\n" +
 	"\x11WriteSpansSummary\x12-.onebox.faas.apid.v1.WriteSpansSummaryRequest\x1a..onebox.faas.apid.v1.WriteSpansSummaryResponse\x12o\n" +
 	"\x10IngestGuestSpans\x12,.onebox.faas.apid.v1.IngestGuestSpansRequest\x1a-.onebox.faas.apid.v1.IngestGuestSpansResponse\x12m\n" +
 	"\x0fIngestGuestLogs\x12,.onebox.faas.apid.v1.IngestGuestSpansRequest\x1a,.onebox.faas.apid.v1.IngestGuestLogsResponse\x12s\n" +
-	"\x12IngestGuestMetrics\x12,.onebox.faas.apid.v1.IngestGuestSpansRequest\x1a/.onebox.faas.apid.v1.IngestGuestMetricsResponse\x12\x96\x01\n" +
+	"\x12IngestGuestMetrics\x12,.onebox.faas.apid.v1.IngestGuestSpansRequest\x1a/.onebox.faas.apid.v1.IngestGuestMetricsResponse\x12o\n" +
+	"\x10IngestGuestIssue\x12,.onebox.faas.apid.v1.IngestGuestSpansRequest\x1a-.onebox.faas.apid.v1.IngestGuestIssueResponse\x12\x96\x01\n" +
 	"\x1dIngestInstanceResourceMinutes\x129.onebox.faas.apid.v1.IngestInstanceResourceMinutesRequest\x1a:.onebox.faas.apid.v1.IngestInstanceResourceMinutesResponseBBZ@github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1;apidpbb\x06proto3"
 
 var (
@@ -869,7 +918,7 @@ func file_onebox_faas_apid_v1_spans_writer_proto_rawDescGZIP() []byte {
 	return file_onebox_faas_apid_v1_spans_writer_proto_rawDescData
 }
 
-var file_onebox_faas_apid_v1_spans_writer_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_onebox_faas_apid_v1_spans_writer_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_onebox_faas_apid_v1_spans_writer_proto_goTypes = []any{
 	(*WriteSpansSummaryRequest)(nil),              // 0: onebox.faas.apid.v1.WriteSpansSummaryRequest
 	(*WriteSpansSummaryResponse)(nil),             // 1: onebox.faas.apid.v1.WriteSpansSummaryResponse
@@ -877,24 +926,27 @@ var file_onebox_faas_apid_v1_spans_writer_proto_goTypes = []any{
 	(*IngestGuestSpansResponse)(nil),              // 3: onebox.faas.apid.v1.IngestGuestSpansResponse
 	(*IngestGuestLogsResponse)(nil),               // 4: onebox.faas.apid.v1.IngestGuestLogsResponse
 	(*IngestGuestMetricsResponse)(nil),            // 5: onebox.faas.apid.v1.IngestGuestMetricsResponse
-	(*InstanceResourceMinute)(nil),                // 6: onebox.faas.apid.v1.InstanceResourceMinute
-	(*IngestInstanceResourceMinutesRequest)(nil),  // 7: onebox.faas.apid.v1.IngestInstanceResourceMinutesRequest
-	(*IngestInstanceResourceMinutesResponse)(nil), // 8: onebox.faas.apid.v1.IngestInstanceResourceMinutesResponse
+	(*IngestGuestIssueResponse)(nil),              // 6: onebox.faas.apid.v1.IngestGuestIssueResponse
+	(*InstanceResourceMinute)(nil),                // 7: onebox.faas.apid.v1.InstanceResourceMinute
+	(*IngestInstanceResourceMinutesRequest)(nil),  // 8: onebox.faas.apid.v1.IngestInstanceResourceMinutesRequest
+	(*IngestInstanceResourceMinutesResponse)(nil), // 9: onebox.faas.apid.v1.IngestInstanceResourceMinutesResponse
 }
 var file_onebox_faas_apid_v1_spans_writer_proto_depIdxs = []int32{
-	6, // 0: onebox.faas.apid.v1.IngestInstanceResourceMinutesRequest.minutes:type_name -> onebox.faas.apid.v1.InstanceResourceMinute
+	7, // 0: onebox.faas.apid.v1.IngestInstanceResourceMinutesRequest.minutes:type_name -> onebox.faas.apid.v1.InstanceResourceMinute
 	0, // 1: onebox.faas.apid.v1.SpansWriter.WriteSpansSummary:input_type -> onebox.faas.apid.v1.WriteSpansSummaryRequest
 	2, // 2: onebox.faas.apid.v1.SpansWriter.IngestGuestSpans:input_type -> onebox.faas.apid.v1.IngestGuestSpansRequest
 	2, // 3: onebox.faas.apid.v1.SpansWriter.IngestGuestLogs:input_type -> onebox.faas.apid.v1.IngestGuestSpansRequest
 	2, // 4: onebox.faas.apid.v1.SpansWriter.IngestGuestMetrics:input_type -> onebox.faas.apid.v1.IngestGuestSpansRequest
-	7, // 5: onebox.faas.apid.v1.SpansWriter.IngestInstanceResourceMinutes:input_type -> onebox.faas.apid.v1.IngestInstanceResourceMinutesRequest
-	1, // 6: onebox.faas.apid.v1.SpansWriter.WriteSpansSummary:output_type -> onebox.faas.apid.v1.WriteSpansSummaryResponse
-	3, // 7: onebox.faas.apid.v1.SpansWriter.IngestGuestSpans:output_type -> onebox.faas.apid.v1.IngestGuestSpansResponse
-	4, // 8: onebox.faas.apid.v1.SpansWriter.IngestGuestLogs:output_type -> onebox.faas.apid.v1.IngestGuestLogsResponse
-	5, // 9: onebox.faas.apid.v1.SpansWriter.IngestGuestMetrics:output_type -> onebox.faas.apid.v1.IngestGuestMetricsResponse
-	8, // 10: onebox.faas.apid.v1.SpansWriter.IngestInstanceResourceMinutes:output_type -> onebox.faas.apid.v1.IngestInstanceResourceMinutesResponse
-	6, // [6:11] is the sub-list for method output_type
-	1, // [1:6] is the sub-list for method input_type
+	2, // 5: onebox.faas.apid.v1.SpansWriter.IngestGuestIssue:input_type -> onebox.faas.apid.v1.IngestGuestSpansRequest
+	8, // 6: onebox.faas.apid.v1.SpansWriter.IngestInstanceResourceMinutes:input_type -> onebox.faas.apid.v1.IngestInstanceResourceMinutesRequest
+	1, // 7: onebox.faas.apid.v1.SpansWriter.WriteSpansSummary:output_type -> onebox.faas.apid.v1.WriteSpansSummaryResponse
+	3, // 8: onebox.faas.apid.v1.SpansWriter.IngestGuestSpans:output_type -> onebox.faas.apid.v1.IngestGuestSpansResponse
+	4, // 9: onebox.faas.apid.v1.SpansWriter.IngestGuestLogs:output_type -> onebox.faas.apid.v1.IngestGuestLogsResponse
+	5, // 10: onebox.faas.apid.v1.SpansWriter.IngestGuestMetrics:output_type -> onebox.faas.apid.v1.IngestGuestMetricsResponse
+	6, // 11: onebox.faas.apid.v1.SpansWriter.IngestGuestIssue:output_type -> onebox.faas.apid.v1.IngestGuestIssueResponse
+	9, // 12: onebox.faas.apid.v1.SpansWriter.IngestInstanceResourceMinutes:output_type -> onebox.faas.apid.v1.IngestInstanceResourceMinutesResponse
+	7, // [7:13] is the sub-list for method output_type
+	1, // [1:7] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
 	1, // [1:1] is the sub-list for extension extendee
 	0, // [0:1] is the sub-list for field type_name
@@ -911,7 +963,7 @@ func file_onebox_faas_apid_v1_spans_writer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_apid_v1_spans_writer_proto_rawDesc), len(file_onebox_faas_apid_v1_spans_writer_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
