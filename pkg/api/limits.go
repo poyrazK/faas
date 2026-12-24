@@ -14191,6 +14191,30 @@ var (
 	// out and the result says so.
 	AgentCapabilityImageMaxBytes = SandboxScreenshotMaxBytes
 
+	// Large tool results (ADR-20261027090016 amendment 6). A capability
+	// gateway result over AgentToolResultInlineMaxBytes is kept, and the run
+	// is shown its first AgentToolResultHeadBytes and last
+	// AgentToolResultTailBytes. gregale_read_result returns at most
+	// AgentToolResultReadMaxBytes, or AgentToolResultMatchesMax matches of a
+	// query with AgentToolResultMatchContextBytes on each side, and reads one
+	// result at most AgentToolResultReadsMax times.
+	AgentToolResultInlineMaxBytes    = 16 << 10
+	AgentToolResultHeadBytes         = 4 << 10
+	AgentToolResultTailBytes         = 1 << 10
+	AgentToolResultReadMaxBytes      = 16 << 10
+	AgentToolResultQueryMaxBytes     = 256
+	AgentToolResultMatchesMax        = 20
+	AgentToolResultMatchContextBytes = 200
+	AgentToolResultReadsMax          = 128
+	// outboundd holds kept results in memory: at most AgentToolResultsMaxBytes
+	// of its 512 MB unit, AgentToolResultsAccountMaxBytes for one account, and
+	// for AgentToolResultKeepSec, the longest run
+	// (AgentRunTimeoutMaxSec) plus its longest approval credit
+	// (AgentRunApprovalCreditMaxSec).
+	AgentToolResultsMaxBytes        = 64 << 20
+	AgentToolResultsAccountMaxBytes = 16 << 20
+	AgentToolResultKeepSec          = 3600 + 3600
+
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
 	AgentCheckoutArchiveMaxBytes = [4]int64{0, 100 << 20, 250 << 20, 250 << 20}

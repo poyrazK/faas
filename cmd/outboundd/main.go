@@ -262,6 +262,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		if largeResultsEnabled(os.Getenv) {
+			if capabilities.Results, err = outbound.NewAgentToolResults(ops.Registry()); err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			log.Info("capability gateway: large results are kept and shortened")
+		}
 		if agentConnectionsEnabled() {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
 				return fmt.Errorf("outboundd: %w", err)

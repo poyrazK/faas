@@ -25,6 +25,10 @@ faas_schedd_sandbox_ephemeral_detach: true
 # control-plane host until it leaves from an agent egress address. The tools
 # that act (browser, sandbox, desktop) wait for amendment 5's release.
 faas_agent_run_browse: true
+# Large tool results (ADR-20261027090016 amendment 6): a run is shown the start
+# and end of a result over 16 KiB and reads the rest with gregale_read_result.
+# Turn it on after a run with a real model has read one.
+faas_agent_large_results: false
 # Agent connections (ADR-20261027090017): a run calls the seller's own MCP
 # servers, and GitHub, Slack, Google, Linear and Notion as the customer it
 # works for. One switch for outboundd, which holds the grants, and apid,

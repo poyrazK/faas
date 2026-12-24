@@ -136,6 +136,19 @@ the hosted MCP server:
 - no extract or form actions in the browser, and no `request_help`, `steps`,
   `find_text` or `choose_file` on the desktop.
 
+## Large results
+
+When Gregale has switched this on, a result over 16 KiB is not returned whole.
+The run gets the first 4 KiB, the last 1 KiB and an ID, and reads more with
+`gregale_read_result`: a part from an offset, or the places that contain a
+text. This keeps a long page out of every later model call, so the run costs
+less. Browser and desktop results are always whole.
+
+A run has `gregale_read_result` with any other tool, so you do not name it in
+the policy, and reads do not count against `tool_calls`. Only the run that got
+a result can read it, and only while it runs. Gregale keeps the result in
+memory and may drop it early to make room; the run is then told so.
+
 ## Follow a run
 
 `GET /v1/agent-runs/{id}/events` returns what the run has done so far, oldest
