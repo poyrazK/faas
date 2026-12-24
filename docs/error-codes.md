@@ -14,7 +14,7 @@ Jump to: [A](#a) · [B](#b) · [C](#c) · [D](#d) · [E](#e) · [F](#f) · [G](#
 
 HTTP 403 Forbidden · Account on hold
 
-See [Networking](networking.md#outbound-connections).
+See [Networking](networking.md#outbound-connections), [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `account_deletion_confirm_required`
 
