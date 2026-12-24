@@ -1028,6 +1028,25 @@ SELECT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sqlc.arg(account_id)::text::
   OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sqlc.arg(account_id)::text::uuid AND NOT o.personal_org
     AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))::boolean AS blocked;
 
+-- name: StopSandboxSessionForAbuse :one
+-- ADR-20261112121456 amendment 2: schedd stops the one session whose VM
+-- reached an egress abuse ceiling. A session that keeps nothing is asked to
+-- close with the reason; a persistent one is asked to pause. No row means
+-- the session is not running or was asked within repeat_seconds, so two
+-- schedds that see one signal count it once.
+UPDATE sandbox_sessions SET
+  close_requested_at=CASE WHEN kind='persistent' THEN close_requested_at ELSE now() END,
+  close_reason_code=CASE WHEN kind='persistent' THEN close_reason_code ELSE sqlc.arg(outcome_code)::text END,
+  close_reason_message=CASE WHEN kind='persistent' THEN close_reason_message ELSE sqlc.arg(outcome_message)::text END,
+  pause_requested_at=CASE WHEN kind='persistent' THEN now() ELSE pause_requested_at END,
+  resume_requested_at=CASE WHEN kind='persistent' THEN NULL ELSE resume_requested_at END,
+  updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND close_requested_at IS NULL
+ AND ((kind<>'persistent' AND state IN ('starting','ready','frozen','resuming'))
+   OR (kind='persistent' AND state IN ('ready','frozen')
+     AND (pause_requested_at IS NULL OR pause_requested_at <= now()-make_interval(secs=>sqlc.arg(repeat_seconds)::double precision))))
+RETURNING account_id::text AS account_id;
+
 -- name: RequestRunningSandboxSessionsCloseByAccount :many
 -- The account's running sessions that keep nothing (not persistent) are
 -- asked to close with the reason; a session already asked is not returned

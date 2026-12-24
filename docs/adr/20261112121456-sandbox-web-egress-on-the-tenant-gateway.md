@@ -7,6 +7,7 @@
   - ADR-20261027090013 §6: the `web` row.
 - **Amended by:** ADR-20261117185346 (accepted 2026-12-02; §1: sandbox sessions leave the tenant gateway path for the agent gateway once it ships).
 - **Amendment 1 (2026-12-06):** production may run web-mode sessions from the node's own address (`egress.sandbox_node_egress`) until a gateway exists; see the end.
+- **Amendment 2 (2026-12-24):** abuse detection covers sandbox VMs; see the end.
 - **Builds on:** ADR-361 (default-deny tenant egress), ADR-372 (tenant egress gateway), ADR-373 (pinned DNS, blocklist, DNS-gated egress), ADR-371 (flow log), ADR-20261027090013 §6 and §10 (sandbox registries mode and the guest MAC guard).
 
 ## Context
@@ -62,3 +63,19 @@ Customer apps already reach the web under controls built after the 2026-09-24 su
 - There are no fleet-wide per-domain caps and no blocklist proxy until agentproxyd runs (ADR-20261117185346 §4). With one pool node, the per-VM and per-destination rates are the only per-domain controls.
 
 **Evidence (production, 2026-12-06).** A web-mode session on bhs-3 fetched `https://api.ipify.org` and got 200 with bhs-3's address (15.235.50.109), and `https://example.com` returned 200. From the same session, TCP to SMTP 587, 10.20.0.1:5432, 169.254.169.254:80 and port 8080 were all blocked.
+
+## Amendment 2 (2026-12-24): abuse detection covers sandbox VMs
+
+**Context.** §2 says that new-destination detection and the abuse hold apply to a session as they do to an app. They did not. vmmd counts and reports the ADR-361 signals of every VM, but schedd joins those reports with `instances` rows, and a sandbox VM has none. A session could pass its plan's fan-out or flood ceiling for its whole life with no stop, no strike and no page. Only the connection rates limited it.
+
+**Decision.**
+- schedd also reads the signals of sandbox VMs, against the same plan ceilings (`EgressNewDestinationsPerMinute`, `EgressFloodDropsPerMinute`).
+- At a ceiling it stops the session. One that keeps nothing is asked to close, with outcome `egress_fanout` or `egress_flood` and a message that names the observed value and the limit. A persistent one is asked to pause, so its disk stays.
+- Each stop is a strike against the account, in the same window and with the same threshold as an app recycle (ADR-361 decision 6). It is audited as `sandbox.egress_abuse` and counted on `schedd_egress_abuse_recycles_total{app="sandbox"}`, so `FaasTenantEgressAbuse` pages.
+- vmmd refuses to pause a session while a call runs in it. A persistent session still over a ceiling `SandboxEgressAbuseRepeatSeconds` (90) after the request is a second strike, which places the hold.
+- schedd acts through one conditional update on the session row, so two schedds that see one signal count it once.
+
+**Consequences.**
+- An ephemeral session that sweeps closes seconds after schedd sees it reach the ceiling. A second one within the hour holds the account.
+- The hold is an account state. Stopping the account's other sessions is ADR-20261224160500's pass.
+- The sustained-CPU signal (ADR-20261112120603) and hosted agent runs are not covered.

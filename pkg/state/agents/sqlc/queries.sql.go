@@ -28708,6 +28708,45 @@ func (q *Queries) StopSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg
 	return result.RowsAffected(), nil
 }
 
+const stopSandboxSessionForAbuse = `-- name: StopSandboxSessionForAbuse :one
+UPDATE sandbox_sessions SET
+  close_requested_at=CASE WHEN kind='persistent' THEN close_requested_at ELSE now() END,
+  close_reason_code=CASE WHEN kind='persistent' THEN close_reason_code ELSE $1::text END,
+  close_reason_message=CASE WHEN kind='persistent' THEN close_reason_message ELSE $2::text END,
+  pause_requested_at=CASE WHEN kind='persistent' THEN now() ELSE pause_requested_at END,
+  resume_requested_at=CASE WHEN kind='persistent' THEN NULL ELSE resume_requested_at END,
+  updated_at=now()
+ WHERE id=$3::text::uuid AND close_requested_at IS NULL
+ AND ((kind<>'persistent' AND state IN ('starting','ready','frozen','resuming'))
+   OR (kind='persistent' AND state IN ('ready','frozen')
+     AND (pause_requested_at IS NULL OR pause_requested_at <= now()-make_interval(secs=>$4::double precision))))
+RETURNING account_id::text AS account_id
+`
+
+type StopSandboxSessionForAbuseParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	SessionID      string
+	RepeatSeconds  float64
+}
+
+// ADR-20261112121456 amendment 2: schedd stops the one session whose VM
+// reached an egress abuse ceiling. A session that keeps nothing is asked to
+// close with the reason; a persistent one is asked to pause. No row means
+// the session is not running or was asked within repeat_seconds, so two
+// schedds that see one signal count it once.
+func (q *Queries) StopSandboxSessionForAbuse(ctx context.Context, db DBTX, arg StopSandboxSessionForAbuseParams) (string, error) {
+	row := db.QueryRow(ctx, stopSandboxSessionForAbuse,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
+		arg.SessionID,
+		arg.RepeatSeconds,
+	)
+	var account_id string
+	err := row.Scan(&account_id)
+	return account_id, err
+}
+
 const storedSandboxNamedVolumeVersion = `-- name: StoredSandboxNamedVolumeVersion :one
 SELECT EXISTS (SELECT 1 FROM sandbox_named_volume_versions
  WHERE id=$1::text::uuid AND volume_id=$2::text::uuid AND state='stored'
