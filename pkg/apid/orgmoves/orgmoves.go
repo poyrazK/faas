@@ -251,6 +251,8 @@ func quotaProblem(quota *state.QuotaError, target state.Org) *api.Problem {
 	switch quota.Kind {
 	case state.QuotaErrorKindSandboxTemplates:
 		return api.ErrAgentLimit(quota.Plan, "SandboxTemplatesMax", quota.Limit, quota.Observed).WithHint(hint)
+	case state.QuotaErrorKindAgentImages:
+		return api.ErrAgentLimit(quota.Plan, "AgentImagesPerAccount", quota.Limit, quota.Observed).WithHint(hint)
 	case state.QuotaErrorKindPreviewApps:
 		limits.PreviewApps = quota.Limit
 		return api.ErrPlanLimitPreviewEnvironments(limits, quota.Observed).WithHint(hint)

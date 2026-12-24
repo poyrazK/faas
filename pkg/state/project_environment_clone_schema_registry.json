@@ -7127,6 +7127,7 @@
   {
     "table": "deployments",
     "columns": [
+      "agents",
       "api_hosting_receipt",
       "app_id",
       "before_checkpoint_hook",
@@ -25930,6 +25931,9 @@
     "table": "agents",
     "columns": [
       "account_id",
+      "adopted_at",
+      "adopted_version",
+      "app_id",
       "created_at",
       "deleted_at",
       "description",
@@ -25960,7 +25964,10 @@
       "prompt_template",
       "ram_mb",
       "record_content",
+      "spec_digest",
+      "tests",
       "timeout_sec",
+      "triggers",
       "version"
     ],
     "kind": "account_identity"
@@ -26000,6 +26007,8 @@
       "ram_mb",
       "running_at",
       "signal",
+      "source_bytes",
+      "source_sha256",
       "started_at",
       "state",
       "tenant_id",
@@ -26596,6 +26605,50 @@
       "repository",
       "thread_id",
       "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_agent_tests",
+    "columns": [
+      "account_id",
+      "advisory",
+      "agent_id",
+      "agent_name",
+      "agent_version",
+      "attempt",
+      "case_name",
+      "created_at",
+      "deployment_id",
+      "detail",
+      "finished_at",
+      "id",
+      "next_check_at",
+      "run_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_images",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "deployment_id",
+      "digest",
+      "last_used_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_dev_sources",
+    "columns": [
+      "account_id",
+      "bytes",
+      "last_used_at",
+      "ready_at",
+      "sha256"
     ],
     "kind": "operational"
   },
