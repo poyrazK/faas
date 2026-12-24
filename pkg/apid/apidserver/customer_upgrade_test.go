@@ -102,15 +102,15 @@ func TestCustomerUpgradeSignal(t *testing.T) {
 		t.Fatalf("published again without a new refusal: %v", got)
 	}
 
-	// An owner whose plan has no API products can sell none.
-	if err := store.UpdateAccountPlan(ctx, acct.ID, api.PlanFree); err != nil {
-		t.Fatal(err)
-	}
-	if u := overview(keen); u == nil || !u.Signal || u.SuggestedPlan != nil {
-		t.Fatalf("on Free = %+v", u)
-	}
-	if err := store.UpdateAccountPlan(ctx, acct.ID, api.PlanPro); err != nil {
-		t.Fatal(err)
+	// An owner whose plan has no API products can sell none; the hourly pass
+	// still reaches such an account.
+	for owner, want := range map[api.Plan]bool{api.PlanPro: true, api.PlanFree: false} {
+		seller := acct
+		seller.Plan = owner
+		got, err := (*e.S()).SuggestUpgradePlanForTest(ctx, seller, keen, u.Reasons)
+		if err != nil || (got != nil) != want {
+			t.Fatalf("suggested on %s = %+v, %v", owner, got, err)
+		}
 	}
 
 	// Granted the feature: only the budget and the cap are left.
