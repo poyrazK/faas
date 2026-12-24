@@ -73,8 +73,8 @@ DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger
 - Saving needs the scope that saves a definition, and a repository the
   account's GitHub installation can read. Deleting a definition that has a
   trigger is refused, as for a stored workflow that uses it.
-- MCP gets matching tools. The CLI can't save definitions yet, so its trigger
-  commands arrive together with definition commands.
+- MCP gets matching tools. The CLI saves definitions with `gregale sandbox job
+  definition set` and triggers with `gregale sandbox job trigger set`.
 
 ### 3. Which pull requests run
 
@@ -203,7 +203,10 @@ preview-database pull request handling. Turning it on is its own rollout step.
 4. CLI commands for definitions and triggers, the customer guide, a journey
    against a test repository, and the switch.
 
-Each step is one PR and stays off until step 4.
+Each step is one PR, and all four ship switched off. Turning the feature on is
+a rollout step: release, set both switches, pass
+`TestSandboxJobPullRequests`, then add `docs/sandbox-job-pull-requests.md` to
+`docs/customer-pages.json`, which publishes the guide.
 
 ## To verify
 

@@ -28,8 +28,8 @@ func TestPgStoreAgentRunBilling(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO agents (account_id, name) VALUES ($1::uuid, 'triage') RETURNING id::text`, account.ID).Scan(&agentID); err != nil {
 		t.Fatalf("insert agent: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO agent_versions (agent_id, version, account_id, prompt_template, timeout_sec)
-		VALUES ($1::uuid, 1, $2::uuid, 'triage', 300)`, agentID, account.ID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_versions (agent_id, version, account_id, harness_preset, prompt_template, timeout_sec)
+		VALUES ($1::uuid, 1, $2::uuid, 'codex', 'triage', 300)`, agentID, account.ID); err != nil {
 		t.Fatalf("insert agent version: %v", err)
 	}
 	// record inserts a run and its one usage record, as agentd does when
