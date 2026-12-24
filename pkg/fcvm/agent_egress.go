@@ -161,7 +161,7 @@ func (m *Manager) agentEgressOn() bool { return m.agentEgress.cfg != nil }
 // sandbox session or a Run with egress (ADR-20261224160000). One without
 // network has none, and an agent run reaches its model over vsock only.
 func agentEgressVM(req WakeRequest) bool {
-	return req.ExecutionOnly && (req.sandboxNetwork == api.SandboxNetworkRegistries || req.sandboxNetwork == api.SandboxNetworkWeb)
+	return (req.sandboxID != "" || req.ExecutionOnly) && (req.sandboxNetwork == api.SandboxNetworkRegistries || req.sandboxNetwork == api.SandboxNetworkWeb)
 }
 
 // prepareAgentEgressWake gives a booting agent VM its address and installs
