@@ -106,6 +106,8 @@ var safe = map[string]bool{
 	"POST /v1/agent-connections/revoke_all": true,
 	// An agent names its own client; it changes only its own label.
 	"PUT /v1/agent-connections/self": true,
+	// A docs report touches nothing the customer owns (ADR-20261223190000).
+	"POST /v1/docs/feedback": true,
 	// The handler refuses agent keys outright (403), so the gate passes it
 	// through to that clearer refusal.
 	"PUT /v1/agent-approvals/channels":                       true,
