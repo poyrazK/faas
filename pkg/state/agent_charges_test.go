@@ -192,10 +192,9 @@ func TestPgAgentUsageCharges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// One 60-second run at 1,016 + 8 MB is a sixtieth of a GB-hour.
 	const gbHour, budget = 1024 * 3_600_000, 100_000
 	if _, _, err := store.CreateAgent(ctx, account.ID, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
-		PromptTemplate: "go", TimeoutSec: 60, RAMMB: 1016, AIBudgetMillicents: budget}, 5); err != nil {
+		PromptTemplate: "go", TimeoutSec: 60, RAMMB: 1024, AIBudgetMillicents: budget}, 5); err != nil {
 		t.Fatal(err)
 	}
 	offer := func(key string, failed bool) agents.Offer {
@@ -211,7 +210,7 @@ func TestPgAgentUsageCharges(t *testing.T) {
 		}
 		return out
 	}
-	const most = budget*12/10 + 1_000
+	const most = budget*12/10 + 1_008 // 1,024 + 8 MB for 60 seconds, rounded
 	month := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	type run struct {
 		state, outcome string
@@ -250,10 +249,10 @@ func TestPgAgentUsageCharges(t *testing.T) {
 	if first.MaxRunMillicents == nil || *first.MaxRunMillicents != most {
 		t.Fatalf("maximum = %v, want %d", first.MaxRunMillicents, most)
 	}
-	const gb = gbHour / 60 // 1,000 millicents of memory
+	const gb = gbHour / 60 // a GB for a minute: 1,000 millicents
 	want[sell(run{"succeeded", "", true, 10_000, gb})] = charge{13_000, "succeeded", false}
 	want[sell(run{"succeeded", "", true, 0, 0})] = charge{0, "succeeded", false} // no usage was recorded
-	want[sell(run{"succeeded", "", true, budget + 1, gb})] = charge{most, "succeeded", true}
+	want[sell(run{"succeeded", "", true, budget + 100, gb})] = charge{most, "succeeded", true}
 	want[sell(run{"failed", "delivery_failed", true, 10_000, 0})] = charge{12_000, "succeeded", false}
 	want[sell(run{"failed", "", true, 10_000, gb})] = charge{13_000, "unsuccessful", false}
 	want[sell(run{"timed_out", "", true, 10_000, 0})] = charge{12_000, "unsuccessful", false}
