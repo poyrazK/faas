@@ -65,8 +65,10 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`realtime`](#realtime) | Manage realtime endpoints, channels and connections |
 | [`cron`](#cron) | Schedule requests and commands |
 | [`job`](#job) | Manage jobs that run to completion |
+| [`worker`](#worker) | Inspect and scale background worker pools |
 | [`workflow`](#workflow) | Manage durable workflows |
 | [`webhook`](#webhook) | Register webhooks and deliver events to them |
+| [`queue`](#queue) | Inspect and feed an app&#39;s queues |
 | [`metric`](#metric) | Show app metrics, request breakdowns and the service map |
 | [`debug`](#debug) | Inspect requests, traces, issues, profiles and regressions |
 | [`insight`](#insight) | Count product events, funnels and retention, by flag variant |
@@ -16536,6 +16538,62 @@ gregale job registry rm --interactive
 ```
 
 
+## worker
+
+Inspect and scale background worker pools
+
+`gregale worker [<subcommand>] [<slug>]`
+
+### worker list
+
+List background worker pools, or one pool by app
+
+`gregale worker list [--app <slug>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | list only this app&#39;s worker pool |  |
+
+### worker status
+
+Show real-time status and autoscaling for a worker pool
+
+`gregale worker status [--app <slug>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (optional; defaults to linked context) |  |
+
+### worker logs
+
+Tail logs for a background worker pool
+
+`gregale worker logs [--follow] [--grep <SUBSTR>] [--since <RFC3339>] [--level <LEVEL>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--follow` | follow new log lines |  |
+| `--grep <SUBSTR>` | filter log lines by substring |  |
+| `--since <RFC3339>` | filter log lines after timestamp |  |
+| `--level <LEVEL>` | filter log lines by level (info\|warn\|error) |  |
+
+### worker scale
+
+Adjust scaling bounds and graceful drain for a worker pool
+
+`gregale worker scale [--min <N>] [--max <N>] [--target <N>] [--metric <METRIC>] [--name <CUSTOM_METRIC>] [--drain-timeout <DURATION>] [--stop-signal <SIG>] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--min <N>` | min worker replicas (0 = scale-to-zero) |  |
+| `--max <N>` | max worker replicas |  |
+| `--target <N>` | target backlog per worker |  |
+| `--metric <METRIC>` | autoscaling metric (queue_lag \| queue_depth \| custom) |  |
+| `--name <CUSTOM_METRIC>` | custom metric name (required with --metric custom) |  |
+| `--drain-timeout <DURATION>` | shutdown grace duration (e.g. 90s, 2m) |  |
+| `--stop-signal <SIG>` | stop signal (e.g. SIGTERM, SIGINT, SIGQUIT) |  |
+
+
 ## workflow
 
 Manage durable workflows
@@ -18099,6 +18157,180 @@ Delete an endpoint; its URL then answers 404
 |---|---|---|
 | `--app <slug>` | app slug (defaults to the linked one) |  |
 | `--yes` | accepted for consistency; delete does not prompt |  |
+
+
+## queue
+
+Inspect and feed an app&#39;s queues
+
+`gregale queue [<subcommand>]`
+
+### queue watch
+
+Tail the wake queue
+
+`gregale queue watch [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue dlq
+
+Inspect the dead-letter queue
+
+#### queue dlq list
+
+Inspect the dead-letter queue
+
+`gregale queue dlq list [--app <SLUG>] [--limit <N>] [--cursor <CURSOR>] [--before <CURSOR>] [--all] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--limit <N>` | page size (1..100, default 50) |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--all` | walk every page using --limit and --cursor |  |
+
+### queue send
+
+Send a message to an app&#39;s queue
+
+`gregale queue send [--app <SLUG>] [--payload <J>] [--queue-name <QUEUE>] [--env <ENV>] [--work-policy <NAME>] [--work-key <JSON>] [--work-fairness-key <JSON>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--payload <J>` | JSON payload (inline \| @file \| -) |  |
+| `--queue-name <QUEUE>` | logical queue name |  |
+| `--env <ENV>` | registered project environment with an enabled queue binding (also --environment) |  |
+| `--work-policy <NAME>` | named work policy for an unnamed queue |  |
+| `--work-key <JSON>` | JSON scalar identifying related work |  |
+| `--work-fairness-key <JSON>` | JSON scalar shared by related work keys |  |
+
+### queue receive
+
+Wait for the next processed message&#39;s result
+
+`gregale queue receive [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+Pending messages go to the app, not here.
+
+### queue state
+
+Show queue state
+
+`gregale queue state [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue status
+
+Show queue depth, scaling, bindings, and liveness
+
+`gregale queue status [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue peek
+
+Peek at pending messages
+
+`gregale queue peek [--app <SLUG>] [--limit <N>] [--cursor <CURSOR>] [--before <CURSOR>] [--all] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--limit <N>` | page size (1..100, default 50) |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--all` | walk every page using --limit and --cursor |  |
+
+### queue ack
+
+Acknowledge a processed message&#39;s result
+
+`gregale queue ack [--app <SLUG>] <slug> <row-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+Refused for a message that is still pending.
+
+### queue setup
+
+Configure a simple push workload with queue-depth scaling
+
+`gregale queue setup [--queue-name <QUEUE>] [--target-depth <N>] [--max-concurrency <N>] [--max-attempts <N>] [--retry-base-seconds <N>] [--retry-max-seconds <N>] [--retry-jitter-seconds <N>] [--force] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--queue-name <QUEUE>` | logical queue name |  |
+| `--target-depth <N>` | messages per worker before scaling out |  |
+| `--max-concurrency <N>` | maximum concurrent deliveries across the worker pool (default: keep the current value; 10 for a new binding) |  |
+| `--max-attempts <N>` | maximum delivery attempts (0 uses the plan default) |  |
+| `--retry-base-seconds <N>` | base retry delay in seconds |  |
+| `--retry-max-seconds <N>` | maximum retry delay in seconds |  |
+| `--retry-jitter-seconds <N>` | retry jitter in seconds (0..1) |  |
+| `--force` | replace an existing default binding on another queue |  |
+
+### queue bindings
+
+Manage queue bindings
+
+#### queue bindings list
+
+List app queue bindings
+
+`gregale queue bindings list [--include-retired] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--include-retired` | include retained binding UUIDs for reviewed recovery |  |
+
+#### queue bindings create
+
+Bind the app to a queue
+
+`gregale queue bindings create --name <NAME> --queue-name <QUEUE> [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | binding name | required |
+| `--queue-name <QUEUE>` | queue to bind | required |
+| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--max-concurrency <N>` | maximum concurrent deliveries |  |
+
+#### queue bindings update
+
+Update a queue binding
+
+`gregale queue bindings update [--queue-name <QUEUE>] [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] [--enabled <BOOL>] <slug> <binding-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--queue-name <QUEUE>` | queue to bind |  |
+| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--max-concurrency <N>` | maximum concurrent deliveries |  |
+| `--enabled <BOOL>` | turn delivery on or off | one of `true` · `false` |
+
+#### queue bindings rm
+
+Retire a queue binding
+
+`gregale queue bindings rm <slug> <binding-id>`
 
 
 ## metric
