@@ -85,7 +85,8 @@ table inet faas {
 {% for addr in faas_public_entry_addrs | default([]) %}{% set fam = 'ip6' if ':' in addr else 'ip' %}    {{ fam }} daddr {{ addr }} {{ fam }} saddr @public_block_{{ 'v6' if ':' in addr else 'v4' }} counter drop comment "public entry block list"
 {% endfor %}    ct state established,related accept
     iif lo accept
-    iifname "br-tenants" ip daddr {{ masquerade_cidr }} accept
+    iifname "br-tenants" ip daddr {{ masquerade_cidr }} tcp dport { 53,5354,5356,5357,10080,10081,10082,10083,10084,10085 } accept
+    iifname "br-tenants" ip daddr {{ masquerade_cidr }} udp dport { 53,5354,5356,5357 } accept
     iifname "br-tenants" tcp dport { 80,443 } accept
     iifname "br-tenants" meta l4proto { icmp, ipv6-icmp } accept
     iifname "br-tenants" drop
