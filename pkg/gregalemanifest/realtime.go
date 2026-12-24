@@ -133,6 +133,12 @@ func (c *RealtimeConfig) EndpointsFor(app, defaultApp string) ([]RealtimeEndpoin
 	return out, true
 }
 
+// Targets reports whether a deploy of app applies the trigger. A realtime
+// trigger that names no app belongs to the app being deployed.
+func (t Trigger) Targets(app string) bool {
+	return t.App == app || t.App == "" && t.Kind == TriggerKindRealtime
+}
+
 func (e RealtimeEndpoint) app(defaultApp string) string {
 	if e.App != "" {
 		return e.App
