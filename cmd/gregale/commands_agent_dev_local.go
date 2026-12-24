@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -55,8 +56,15 @@ type agentLocalRun struct {
 func cmdAgentDevLocal(o agentDevOptions) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	failed := func(title string, err error) int {
+		if ctx.Err() != nil {
+			PrintWarn(osStderr, "Run cancelled")
+			return 130
+		}
+		return printErr(title, err)
+	}
 	if err := dockerAnswers(ctx); err != nil {
-		return printErr("Docker is not available", err)
+		return failed("Docker is not available", err)
 	}
 	run, err := newAgentLocalRun(o)
 	if err != nil {
@@ -66,18 +74,14 @@ func cmdAgentDevLocal(o agentDevOptions) int {
 	defer func() { run.clean(keep) }()
 	run.warnDifferences()
 	if err := run.buildImage(ctx, o.dir); err != nil {
-		return printErr("Could not build the agent's image", err)
+		return failed("Could not build the agent's image", err)
 	}
 	if err := run.checkSandbox(ctx); err != nil {
-		return printErr("Could not start Codex's sandbox", err)
+		return failed("Could not start Codex's sandbox", err)
 	}
 	report, err := run.start(ctx)
-	if ctx.Err() != nil {
-		PrintWarn(osStderr, "Run cancelled")
-		return 130
-	}
-	if err != nil {
-		return printErr("Could not run the agent", err)
+	if err != nil || ctx.Err() != nil {
+		return failed("Could not run the agent", err)
 	}
 	keep = len(report.Files) > 0
 	return report.print()
@@ -110,6 +114,9 @@ func newAgentLocalRun(o agentDevOptions) (*agentLocalRun, error) {
 		return nil, err
 	}
 	run := &agentLocalRun{agent: m.Agents[0]}
+	if err := run.refuseRoot(runtime.GOOS, os.Getuid()); err != nil {
+		return nil, err
+	}
 	inputs := []byte(req.Inputs)
 	if len(inputs) == 0 {
 		inputs = []byte(`{}`)
@@ -187,7 +194,11 @@ func (r *agentLocalRun) stage(o agentDevOptions, prompt string, inputs []byte) e
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(r.dir, agentLocalSeccompFile), agentLocalSeccomp, 0o600); err != nil {
+	profile, err := agentLocalSeccomp()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, agentLocalSeccompFile), profile, 0o600); err != nil {
 		return err
 	}
 	if o.noFiles {
@@ -266,34 +277,99 @@ func (r *agentLocalRun) buildImage(ctx context.Context, dir string) error {
 	return cmd.Run()
 }
 
-// agentLocalSeccomp lets a container's processes make namespaces and mounts,
-// which Docker's default profile refuses and Codex's sandbox (bubblewrap)
-// needs. It refuses the other calls the default profile keeps from a
-// container without capabilities.
+// dockerSeccomp is Docker's default profile, unchanged:
+// https://github.com/moby/profiles/blob/9ee3204f0d0cfa19ca2c6a7b0fcf5a2b353954ae/seccomp/default.json (Apache-2.0).
 //
 //go:embed agent_local_seccomp.json
-var agentLocalSeccomp []byte
+var dockerSeccomp []byte
 
 const agentLocalSeccompFile = "seccomp.json"
 
-// needsNamespaces reports whether the agent may sandbox its own commands:
-// Codex does, and an image of the agent's own may run Codex.
-func (r *agentLocalRun) needsNamespaces() bool {
-	return r.agent.Harness.Preset == "codex" || r.agent.BuildDir() != ""
+// agentLocalNamespaceCalls are what bubblewrap, Codex's sandbox, makes and
+// Docker's default profile refuses.
+var agentLocalNamespaceCalls = []string{"clone", "mount", "mount_setattr", "pivot_root", "umount2", "unshare"}
+
+// agentLocalSeccomp is Docker's default profile plus agentLocalNamespaceCalls.
+func agentLocalSeccomp() ([]byte, error) {
+	var profile map[string]any
+	if err := json.Unmarshal(dockerSeccomp, &profile); err != nil {
+		return nil, fmt.Errorf("read Docker's seccomp profile: %w", err)
+	}
+	rules, _ := profile["syscalls"].([]any)
+	profile["syscalls"] = append(rules, map[string]any{"names": agentLocalNamespaceCalls, "action": "SCMP_ACT_ALLOW"})
+	return json.Marshal(profile)
 }
+
+var (
+	// codexCommand is codex as a program: "codex", "/usr/bin/codex" or
+	// "@openai/codex@1", but not the model "gpt-5-codex".
+	codexCommand = regexp.MustCompile(`(^|[^\w.-])codex($|[^\w-])`)
+	// codexUnsandboxed is how a command turns Codex's sandbox off.
+	codexUnsandboxed = regexp.MustCompile(`danger-full-access|--dangerously-bypass-approvals-and-sandbox|--yolo\b`)
+)
+
+// usesCodexSandbox reports whether the agent's command starts Codex with its
+// sandbox on. Only then is the container's confinement relaxed.
+func (r *agentLocalRun) usesCodexSandbox() bool {
+	command := r.agent.Harness.Run
+	if preset, ok := agentpresets.Lookup(r.agent.Harness.Preset); ok && len(command) == 0 {
+		command = preset.Run
+	}
+	return slices.ContainsFunc(command, codexCommand.MatchString) && !slices.ContainsFunc(command, codexUnsandboxed.MatchString)
+}
+
+// refuseRoot keeps root out of a container with a relaxed confinement: its
+// files in /proc/sys are the machine's own, and root owns them.
+func (r *agentLocalRun) refuseRoot(goos string, uid int) error {
+	if goos == "linux" && uid == 0 && r.usesCodexSandbox() {
+		return errors.New("Codex's sandbox needs a container that is not safe for root; run this command as an ordinary user, or without --local") //nolint:staticcheck // a product name.
+	}
+	return nil
+}
+
+// agentLocalSandboxWait bounds the sandbox check, which takes about a second.
+const agentLocalSandboxWait = time.Minute
 
 // checkSandbox tries Codex's own sandbox in the container before the run.
 // Where the machine refuses it, Codex starts but each of its commands fails.
+// An image of the agent's own may keep Codex elsewhere, so it is not checked.
 func (r *agentLocalRun) checkSandbox(ctx context.Context) error {
-	if r.agent.Harness.Preset != "codex" {
+	if r.agent.BuildDir() != "" || !r.usesCodexSandbox() {
 		return nil
 	}
-	args := append(r.containerArgs(), "--entrypoint", "codex", r.image, "sandbox", "--", "true")
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
-	if err == nil || ctx.Err() != nil {
+	limited, cancel := context.WithTimeout(ctx, agentLocalSandboxWait)
+	defer cancel()
+	name := agentLocalContainerName()
+	var out bytes.Buffer
+	cmd := dockerRun(limited, name, append(r.containerArgs(name), "--entrypoint", "codex", r.image, "sandbox", "--", "true"))
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	switch {
+	case ctx.Err() != nil:
 		return ctx.Err()
+	case limited.Err() != nil:
+		return fmt.Errorf("its check did not finish within %s; restart Docker, or run without --local", agentLocalSandboxWait)
+	case err != nil:
+		return agentLocalSandboxError(err, out.String())
 	}
-	return agentLocalSandboxError(err, string(out))
+	return nil
+}
+
+func agentLocalContainerName() string {
+	return "gregale-agent-" + strings.ToLower(rand.Text()[:12])
+}
+
+// dockerRun is a docker run whose container ends with ctx: killing only the
+// client would leave the container running. A stuck Docker cannot hold it up.
+func dockerRun(ctx context.Context, name string, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Cancel = func() error {
+		limited, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentLocalDockerWait)
+		defer cancel()
+		return exec.CommandContext(limited, "docker", "kill", name).Run()
+	}
+	cmd.WaitDelay = 15 * time.Second
+	return cmd
 }
 
 // agentLocalDockerFailed is docker run's exit code when Docker itself could
@@ -313,7 +389,7 @@ func agentLocalSandboxError(err error, output string) error {
 // args is the docker run command line. The container has no extra
 // privileges and sees only the run's own copies.
 func (r *agentLocalRun) args(name string) []string {
-	args := append(r.containerArgs(), "--name", name)
+	args := r.containerArgs(name)
 	for _, key := range slices.Sorted(maps.Keys(r.env)) {
 		args = append(args, "--env", key+"="+r.env[key])
 	}
@@ -326,7 +402,7 @@ func (r *agentLocalRun) args(name string) []string {
 }
 
 // containerArgs is how the run's containers are confined.
-func (r *agentLocalRun) containerArgs() []string {
+func (r *agentLocalRun) containerArgs(name string) []string {
 	ram := r.agent.RAMMB
 	if preset, ok := agentpresets.Lookup(r.agent.Harness.Preset); ram == 0 && ok {
 		ram = preset.DefaultRAMMB
@@ -334,7 +410,7 @@ func (r *agentLocalRun) containerArgs() []string {
 	if ram == 0 {
 		ram = api.AgentImageDefaultRAMMB
 	}
-	args := []string{"run", "--rm", "--init", "--workdir", "/work",
+	args := []string{"run", "--rm", "--init", "--name", name, "--workdir", "/work",
 		"--memory", strconv.Itoa(ram) + "m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--volume", filepath.Join(r.dir, "input") + ":/input", "--volume", filepath.Join(r.dir, "work") + ":/work",
 		"--volume", filepath.Join(r.dir, "home") + ":/home/gregale"}
@@ -344,8 +420,14 @@ func (r *agentLocalRun) containerArgs() []string {
 	if runtime.GOOS == "linux" {
 		user = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	}
-	if r.needsNamespaces() {
+	if r.usesCodexSandbox() {
 		args = append(args, "--security-opt", "seccomp="+filepath.Join(r.dir, agentLocalSeccompFile))
+		if runtime.GOOS == "linux" {
+			// Docker's AppArmor profile refuses every mount, and the kernel
+			// refuses a new /proc while Docker hides parts of the old one.
+			// Both guard settings that only root can change; see refuseRoot.
+			args = append(args, "--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined")
+		}
 	}
 	return append(args, "--user", user)
 }
@@ -369,14 +451,11 @@ func (r *agentLocalRun) start(ctx context.Context) (agentLocalReport, error) {
 	}
 	limited, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	name := "gregale-agent-" + strings.ToLower(rand.Text()[:12])
-	cmd := exec.CommandContext(limited, "docker", r.args(name)...)
+	name := agentLocalContainerName()
+	cmd := dockerRun(limited, name, r.args(name))
 	// The harness's output is the run's log; standard output stays free for
 	// --json.
 	cmd.Stdout, cmd.Stderr = osStderr, osStderr
-	// Killing the client would leave the container running.
-	cmd.Cancel = func() error { return exec.Command("docker", "kill", name).Run() } //nolint:noctx // the run's context has ended.
-	cmd.WaitDelay = 15 * time.Second
 	if !jsonOutput {
 		PrintProgress(osStdout, "Running %s in a container; Ctrl-C cancels it", terminalSafe(r.agent.Name))
 	}

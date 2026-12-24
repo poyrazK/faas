@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -57,39 +60,66 @@ func TestAgentLocalRunCommand(t *testing.T) {
 	}
 }
 
-// Codex sandboxes its commands in namespaces, which Docker's default profile
-// refuses. The run's own profile allows only those on top, and only for
-// agents that may need them.
+// Codex sandboxes its commands in namespaces, which Docker's default
+// confinement refuses. Only a command that uses that sandbox is given them.
 func TestAgentLocalRunSandboxProfile(t *testing.T) {
 	for harness, want := range map[string]bool{
-		"{ preset: codex }":                      true,
-		"{ preset: claude-code }":                false,
-		"{ build: agents/triage, run: [codex] }": true,
+		"{ preset: codex }":       true,
+		"{ preset: claude-code }": false,
+		`{ preset: codex, run: [codex, exec, -s, danger-full-access, "{prompt}"] }`: false,
+		`{ preset: codex, run: [sh, -c, "codex exec --yolo hi"] }`:                  false,
+		"{ build: agents/triage, run: [codex] }":                                    true,
+		`{ build: agents/triage, run: [sh, -c, "cd x && /usr/bin/codex exec"] }`:    true,
+		"{ build: agents/triage, run: [node, agent.mjs, --model, gpt-5-codex] }":    false,
 	} {
-		args := (&agentLocalRun{agent: localAgent(t, harness).agent, dir: "/tmp/run", image: "img"}).containerArgs()
-		if got := slices.Contains(args, "seccomp=/tmp/run/seccomp.json"); got != want {
-			t.Errorf("%s: own profile = %v, want %v", harness, got, want)
+		r := localAgent(t, harness)
+		args := r.containerArgs("run-1")
+		for option, want := range map[string]bool{
+			"seccomp=/tmp/run/seccomp.json": want,
+			"apparmor=unconfined":           want && runtime.GOOS == "linux",
+			"systempaths=unconfined":        want && runtime.GOOS == "linux",
+		} {
+			if got := slices.Contains(args, option); got != want {
+				t.Errorf("%s: %s = %v, want %v", harness, option, got, want)
+			}
+		}
+		if err := r.refuseRoot("linux", 0); (err != nil) != want {
+			t.Errorf("%s: as root: %v", harness, err)
+		}
+		if err := errors.Join(r.refuseRoot("linux", 1000), r.refuseRoot("darwin", 0)); err != nil {
+			t.Errorf("%s: %v", harness, err)
 		}
 		if !slices.Contains(args, "no-new-privileges") || !slices.Contains(args, "ALL") {
 			t.Errorf("%s: %q", harness, args)
 		}
 	}
-	var profile struct {
-		Syscalls []struct{ Names []string }
-	}
-	if err := json.Unmarshal(agentLocalSeccomp, &profile); err != nil || len(profile.Syscalls) != 1 {
-		t.Fatalf("profile: %v", err)
-	}
-	refused := profile.Syscalls[0].Names
-	for _, call := range []string{"bpf", "init_module", "keyctl", "perf_event_open", "userfaultfd", "io_uring_setup"} {
-		if !slices.Contains(refused, call) {
-			t.Errorf("the profile allows %s", call)
+}
+
+// The run's profile is Docker's default plus one rule.
+func TestAgentLocalSeccomp(t *testing.T) {
+	type profile struct {
+		DefaultAction string
+		Syscalls      []struct {
+			Names              []string
+			Action             string
+			Args               []any
+			Includes, Excludes map[string]any
 		}
 	}
-	for _, call := range []string{"clone", "clone3", "unshare", "mount", "pivot_root", "umount2"} {
-		if slices.Contains(refused, call) {
-			t.Errorf("the profile refuses %s, which bubblewrap needs", call)
-		}
+	var base, got profile
+	raw, err := agentLocalSeccomp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(json.Unmarshal(dockerSeccomp, &base), json.Unmarshal(raw, &got)); err != nil {
+		t.Fatal(err)
+	}
+	last := len(got.Syscalls) - 1
+	if got.DefaultAction != "SCMP_ACT_ERRNO" || last < 1 || !reflect.DeepEqual(got.Syscalls[:last], base.Syscalls) {
+		t.Fatalf("the profile is not Docker's default plus one rule")
+	}
+	if !slices.Equal(got.Syscalls[last].Names, agentLocalNamespaceCalls) || got.Syscalls[last].Action != "SCMP_ACT_ALLOW" {
+		t.Errorf("added rule %+v", got.Syscalls[last])
 	}
 }
 
