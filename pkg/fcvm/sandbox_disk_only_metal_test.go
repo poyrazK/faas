@@ -70,8 +70,10 @@ echo started`); code != 0 || !strings.Contains(out, "started") {
 	if err != nil {
 		t.Fatalf("fork capture: %v", err)
 	}
-	if err := m.PublishSandboxCapture(ctx, forked.Snapshot.StorageKey); err != nil {
-		t.Fatalf("upload capture: %v", err)
+	// The clean boot does not wait for the upload: it reads the node's own
+	// copy, which the shared store does not hold yet.
+	if held, err := shared.Exists(ctx, forked.Snapshot.StorageKey); err != nil || held {
+		t.Fatalf("the shared store holds the capture before its upload: %v %v", held, err)
 	}
 
 	const id = "sbx-disk-only-clean"
@@ -96,6 +98,13 @@ echo "forked=$GREGALE_FORKED_FROM"`)
 		if code != 0 || !strings.Contains(out, want) {
 			t.Fatalf("disk-only session lacks %q (exit %d):\n%s", want, code, out)
 		}
+	}
+	// The upload that follows completes with the clean session running.
+	if err := m.PublishSandboxCapture(ctx, forked.Snapshot.StorageKey); err != nil {
+		t.Fatalf("upload capture: %v", err)
+	}
+	if held, err := shared.Exists(ctx, forked.Snapshot.StorageKey); err != nil || !held {
+		t.Fatalf("the uploaded capture is not in the shared store: %v %v", held, err)
 	}
 	// The source runs on, untouched.
 	if out, code := userExec(t, m, req.Instance, source, `cat /tmp/mem.txt`); code != 0 || !strings.Contains(out, "kept-in-memory") {
