@@ -173,7 +173,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		}
 	}
 	method := "WAKE_COLD_BOOT"
-	if start.GetResume() != nil && script != "restore-fails" {
+	if r := start.GetResume(); r != nil && !r.GetDiskOnly() && script != "restore-fails" {
 		method = "WAKE_RESTORE"
 	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: 700,
