@@ -2,7 +2,7 @@
 
 An AI agent you can put on a website, link to as a page, or open in a desktop
 or mobile app's webview. It streams answers, remembers the conversation, runs
-your tools and limits anonymous visitors. It needs no database, and between
+your tools, can act in the visitor's page, and limits anonymous visitors. It needs no database, and between
 messages the app parks.
 
 ## Deploy
@@ -53,6 +53,79 @@ Content-Security-Policy, allow the app's URL in `script-src` and `frame-src`.
 Anywhere else, open the app's URL: it is a full chat page. In Electron, Tauri,
 iOS or Android, load that URL in a webview.
 
+## Let the agent act
+
+Give the agent functions of your page. They run in the visitor's browser, with
+the visitor's own session, so the agent can do only what the visitor can:
+
+```html
+<script>
+  (window.gregaleAgent ||= []).push((agent) => {
+    agent.tool("add_to_cart", {
+      description: "Add a product to the visitor's cart.",
+      title: "Add to cart",
+      input: { sku: "The product's SKU", quantity: { type: "integer", minimum: 1 } },
+    }, async ({ sku, quantity }) => {
+      await cart.add(sku, quantity);
+      return { items: cart.length };
+    });
+  });
+</script>
+```
+
+- **The visitor approves each call.** The chat shows the title and the values,
+  and nothing runs until they press Allow. Set `readOnly: true` for a function
+  that changes nothing, such as reading the cart or opening a page; it runs
+  without asking.
+- `input` maps each field to a description or a JSON Schema, and every field is
+  required. Pass `input_schema` to write the whole schema.
+- What the function returns goes back to the agent. An error it throws does
+  too, with its message.
+- **Check the values,** as you would for a form. The model wrote them, and a
+  visitor or a text it read may have steered it.
+- A function may open another page. The chat opens again there and goes on.
+- `agent.tool` returns a function that removes the tool, for a React effect.
+  `agent.open()` and `agent.close()` show and hide the chat.
+
+The snippet works before or after the script tag.
+
+## Know who is signed in
+
+Your backend says who the visitor is with a short-lived token, so the agent can
+answer "where is my order?" for that person only.
+
+1. Make a secret, and set it on the agent and in your backend:
+
+   ```sh
+   export AGENT_USER_SECRET=$(openssl rand -hex 32)
+   gregale env set --app <slug> AGENT_USER_SECRET="$AGENT_USER_SECRET" --restart
+   ```
+
+2. Add a route to your backend that returns a JWT for the signed-in user, or an
+   empty answer. Any JWT library works; with `jsonwebtoken`:
+
+   ```js
+   app.get("/agent-token", (req, res) => {
+     if (!req.user) return res.send("");
+     res.send(jwt.sign({ name: req.user.name }, process.env.AGENT_USER_SECRET,
+       { algorithm: "HS256", subject: String(req.user.id), expiresIn: "10m" }));
+   });
+   ```
+
+3. Tell the chat, on every page:
+
+   ```js
+   (window.gregaleAgent ||= []).push((agent) =>
+     agent.user(() => fetch("/agent-token").then((r) => r.text())));
+   ```
+
+Tools in `tools.js` then get `user.id`, `user.name` and `user.claims`, and a
+tool with `signedIn: true` is offered to signed-in visitors only. The model sees
+the name, never the ID or the other claims. Limits count per user instead of
+per network address. The chat of a signed-in user is theirs alone: it is
+cleared when someone else signs in or they sign out. If your site does that
+without loading a page, call `agent.user(...)` again, with `null` to sign out.
+
 ## Make it yours
 
 | File | What it holds |
@@ -60,12 +133,12 @@ iOS or Android, load that URL in a webview.
 | `agent.md` | The agent's instructions |
 | `knowledge/` | Markdown or text files it answers from, up to 200 KB in all |
 | `agent.json` | Name, greeting, model and the sites that may show the chat |
-| `tools.js` | Functions the agent can call |
+| `tools.js` | Functions the agent can call on the server |
 | `limits.js` | Message, conversation and rate limits |
 | `public/` | The chat page and the script tag |
 
 Everything in `agent.md` and `knowledge/` can reach a visitor. Keep secrets
-out, and keep tools read-only: visitors are anonymous.
+out, and keep the tools in `tools.js` read-only.
 
 The model must have a price in the AI gateway, or a daily cost cap refuses its
 calls with `outbound_ai_model_unpriced`. `gregale ai prices` shows and sets
@@ -80,6 +153,7 @@ app and streams Server-Sent Events:
 |---|---|
 | `text` | `{"text"}`: the next piece of the answer |
 | `tool` | `{"name"}`: the agent is running a tool |
+| `page_tools` | `{"state", "calls"}`: run these tools, then continue (below) |
 | `done` | `{"state"}`: send it back with the next message |
 | `error` | `{"code", "message"}`: the message is safe to show |
 
@@ -88,8 +162,19 @@ signed by the app. It expires a day after the last message, and changing
 `AGENT_SECRET` ends every open conversation. A web page on another site cannot
 call this route; use the script tag, or call it from your backend.
 
+Your client can have tools too, in a mobile or desktop app for example. Send
+`tools` with the message, a list of `{"name", "description", "input_schema"}`.
+When the agent wants one, the stream ends with `page_tools` and its `calls`, a
+list of `{"id", "name", "input"}`. Ask the user, run them, and continue the
+same answer with a second request:
+
+```json
+{"state": "...", "results": [{"id": "...", "content": "...", "is_error": false}]}
+```
+
 A backend that calls this route is one visitor to the app: all its users share
-one address and one set of limits.
+one address and one set of limits. Send `user_token` with each request, a token
+as described above, to tell them apart.
 
 ## Limits to know
 
@@ -99,6 +184,10 @@ one address and one set of limits.
   each instance counts on its own. The AI gateway's caps always hold.
 - Only text carries over between messages. The agent does not see the results
   of tools it ran for an earlier message.
+- An answer that waits for the page cannot continue after a deploy that changed
+  the agent. The visitor is asked to send the message again.
+- A page can offer 20 tools. One message can take 6 model calls, page tools
+  included.
 
 ## Test
 
