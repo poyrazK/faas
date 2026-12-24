@@ -638,3 +638,48 @@ New invariants get property tests:
    - that the relay and AI gateway forwarding the end user's own key meets the "no intermediation" condition;
    - that `claude-code` preset runs for sellers' tenants with tenant-owned keys are permitted;
    - whether a seller's Agent SDK-based agent may run on its own key for its customers. The Agent SDK runs the Claude Code binary, and the SDK page allows powering products for one's own customers.
+
+## Amendment 1 (2026-12-24): repository runs
+
+**Problem.** Every harness started in `/work`, while the checkout is in
+`/input/repo`. The three presets let a session write only below the directory
+it started in, and refuse what they would ask a person about. Checked with the
+pinned versions and a scripted model, with the commands a run used:
+
+| Preset | Edit the repository | Run its tests | Write `result.json` | Read `AGENTS.md` / `CLAUDE.md` |
+|---|---|---|---|---|
+| `codex` | no | yes | yes | no |
+| `claude-code` | no | no | yes | no |
+| `opencode` | no | no | not reached | no |
+
+Starting in the repository alone moves the problem: `result.json` is then
+outside the session's directory and is refused.
+
+**Decision.**
+- A preset's own command starts in `/input/repo` when the run has one, else in
+  `/work`. agentd does this with a one-line shell step, not a new request
+  field: guest-init refuses unknown fields, so a field would fail runs while
+  nodes are being upgraded.
+- The preset gets write access to `/input/repo` and `/work`, and may run
+  commands: `writable_roots` for Codex, `--add-dir` and `--allowedTools Bash`
+  for Claude Code, `external_directory` for OpenCode.
+- The permissions are added when a run starts, not to `presets.json`. A
+  version stores the command it was created with, and agentd recognizes a
+  preset by comparing the two. A changed catalog would cut existing versions
+  off from their models and tools.
+- The prompt argument ends with a note that `output/` means `/work/output`,
+  because prompts name it relative to the old directory. `/input/prompt.txt`
+  is unchanged. When a prompt and its note are over the 128 KiB Linux allows
+  one argument, the argument sends the harness to that file instead.
+- A seller's own command or image still starts in `/work`, as written.
+- `gregale agent dev --local` does the same.
+
+**Security.** The VM stays the boundary: no credentials, and no network except
+the relay. A pull request can now steer the harness through its instruction
+and settings files, and its code can run and reach the relay. Runs on a GitHub
+target start tainted, so sensitive tools still need an approval
+(ADR-20261027090016 amendment 5), and the run's spend cap still holds.
+
+**Check.** `TestMetalAgentRunRepository` runs each preset in a VM against a
+scripted model: it edits the checkout, runs a command there and writes the
+result.

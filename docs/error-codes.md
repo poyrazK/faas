@@ -1006,6 +1006,12 @@ See [`gregale dev`](gregale-dev.md).
 
 HTTP 503 Service Unavailable · Developer sync history unavailable
 
+### `docs_feedback_limit`
+
+HTTP 429 Too Many Requests · Docs feedback limit reached
+
+See [Use Gregale from coding agents](agents.md#documentation-for-agents).
+
 ### `domain_cert_not_issued`
 
 HTTP 422 Unprocessable Entity · Domain cert not issued
