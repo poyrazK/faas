@@ -97,6 +97,9 @@ Authorization: Bearer <Gregale API key>
    publisher never sees the buyer's key.
 5. It settles the reservation from the outcome.
 
+Until a service is listed, the market host answers like any unknown name, so
+nothing shows that the marketplace exists.
+
 The market host lives in the gateway because apid is not on the request path.
 The edge Worker sends reserved names to the control-plane node, so market
 traffic enters there and not at the compute edge. That is enough for internal

@@ -231,6 +231,11 @@ SELECT l.app_id::text AS app_id, (r.content->>'method')::text AS method, (r.cont
  WHERE l.kind='route' AND l.state IN ('published','suspended') AND l.app_id IS NOT NULL
  AND r.content->>'allow_direct' IS DISTINCT FROM 'true';
 
+-- name: HostInUse :one
+-- Listings in any state count: a buyer still reads the calls of a service
+-- that is no longer sold. The host does not serve agents.
+SELECT EXISTS (SELECT 1 FROM market_listings WHERE kind<>'agent')::boolean AS in_use;
+
 -- name: InsertCallJob :execrows
 INSERT INTO market_call_jobs (call_id,invocation_id) VALUES (sqlc.arg(call_id)::text::uuid,sqlc.arg(invocation_id)::text::uuid)
 ON CONFLICT (invocation_id) DO NOTHING;

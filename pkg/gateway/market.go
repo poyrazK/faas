@@ -41,12 +41,16 @@ type MarketStore interface {
 	AttachJob(ctx context.Context, callID, invocationID string, expires time.Time) (string, error)
 	Call(ctx context.Context, orgID, callID string, now time.Time) (marketstore.Call, error)
 	PaidRoutes(ctx context.Context) ([]marketstore.PaidRoute, error)
+	HostInUse(ctx context.Context) (bool, error)
 }
 
 type marketHost struct {
 	store MarketStore
 	// paid holds the routes that answer only marketplace calls, by app.
 	paid atomic.Pointer[map[string][]marketstore.PaidRoute]
+	// open is false until a service is listed on the host. Until then the
+	// host is an ordinary name, so nothing shows that the marketplace exists.
+	open atomic.Bool
 }
 
 // WithMarket serves the market host. WatchMarket keeps its paid routes
@@ -80,6 +84,11 @@ func (h *Handler) refreshMarket(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("gateway: read paid routes: %w", err)
 	}
+	open, err := h.market.store.HostInUse(ctx)
+	if err != nil {
+		return fmt.Errorf("gateway: read market host use: %w", err)
+	}
+	h.market.open.Store(open)
 	byApp := make(map[string][]marketstore.PaidRoute, len(routes))
 	for _, route := range routes {
 		byApp[route.AppID] = append(byApp[route.AppID], route)
@@ -110,7 +119,7 @@ func marketAdmits(r *http.Request, app App) bool {
 // serveMarket answers a request to the market host and reports whether it
 // did.
 func (h *Handler) serveMarket(w http.ResponseWriter, r *http.Request) bool {
-	if h.market == nil || h.appsSuffix == "" || hostname(r.Host) != api.MarketHostLabel+h.appsSuffix {
+	if h.market == nil || h.appsSuffix == "" || hostname(r.Host) != api.MarketHostLabel+h.appsSuffix || !h.market.open.Load() {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")

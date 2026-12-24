@@ -484,6 +484,19 @@ func (q *Queries) FinishedJobs(ctx context.Context, db DBTX, arg FinishedJobsPar
 	return items, nil
 }
 
+const hostInUse = `-- name: HostInUse :one
+SELECT EXISTS (SELECT 1 FROM market_listings WHERE kind<>'agent')::boolean AS in_use
+`
+
+// Listings in any state count: a buyer still reads the calls of a service
+// that is no longer sold. The host does not serve agents.
+func (q *Queries) HostInUse(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, hostInUse)
+	var in_use bool
+	err := row.Scan(&in_use)
+	return in_use, err
+}
+
 const insertCall = `-- name: InsertCall :execrows
 INSERT INTO market_calls (id,subscription_id,listing_id,buyer_account_id,publisher_account_id,listing_revision,price_revision,fee_basis_points,
  tool,month,reserved_millicents,created_at,expires_at)

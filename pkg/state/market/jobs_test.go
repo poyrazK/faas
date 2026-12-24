@@ -110,7 +110,13 @@ func TestPersonalOrgAndPaidRoutes(t *testing.T) {
 	if _, err := s.PersonalOrg(ctx, seller); !errors.Is(err, marketstore.ErrNotFound) {
 		t.Fatalf("an account without one: %v", err)
 	}
+	if used, err := s.HostInUse(ctx); err != nil || used {
+		t.Fatalf("host in use without a listing: %v, %v", used, err)
+	}
 	tm := shop(t, s, perCall(1000), 0, 0)
+	if used, err := s.HostInUse(ctx); err != nil || !used {
+		t.Fatalf("host not in use with a listing: %v, %v", used, err)
+	}
 	content := func(raw string) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, `UPDATE market_listing_revisions SET content=$1::jsonb`, raw); err != nil {

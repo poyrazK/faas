@@ -28,6 +28,7 @@ type fakeMarket struct {
 	jobs                  map[string]string // invocation to call
 	orgs                  []string
 	mcp                   bool
+	unused                bool     // no service is listed
 	tools                 []string // reserved for
 }
 
@@ -101,6 +102,8 @@ func (f *fakeMarket) PaidRoutes(context.Context) ([]marketstore.PaidRoute, error
 	return []marketstore.PaidRoute{{AppID: "app-1", Method: http.MethodPost, Path: "/v1/summarize"}}, nil
 }
 
+func (f *fakeMarket) HostInUse(context.Context) (bool, error) { return !f.unused, nil }
+
 func (f *fakeMarket) results() []marketstore.Result {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -124,6 +127,39 @@ func marketServer(t *testing.T, key RequireAuthnKey, serve http.HandlerFunc) (*h
 	gw := httptest.NewServer(h)
 	t.Cleanup(gw.Close)
 	return gw, store, b
+}
+
+// Before the first listing the market host answers like any unknown name, with
+// and without a key.
+func TestMarketHostIsDarkWithoutListings(t *testing.T) {
+	h, _, _ := newTestHandler(t)
+	h.WithAppsSuffix(".apps.dom").WithMarket(&fakeMarket{unused: true})
+	h.WithRequireAuthn(limitedKeyAuthn{accountID: "acct-buyer", key: marketCallKeyRow}, nil)
+	h.WithCapabilities(func(string, string) bool { return true })
+	if err := h.refreshMarket(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	gw := httptest.NewServer(h)
+	t.Cleanup(gw.Close)
+	for _, path := range []string{"/acme/summary", "/calls/7d0f1c52-6f0c-4f0e-8a53-0d4c9a1f3b11"} {
+		for _, key := range []bool{true, false} {
+			var got [2]marketAnswer
+			var bodies [2]string
+			for i, host := range []string{"market.apps.dom", "unknown.apps.dom"} {
+				r := marketRequest(t, gw, http.MethodPost, host, path)
+				if !key {
+					r.Header.Del("Authorization")
+				}
+				var err error
+				if got[i], bodies[i], err = send(t, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got[0].StatusCode != got[1].StatusCode || got[0].Header.Get("WWW-Authenticate") != "" || strings.Contains(bodies[0], "marketplace") {
+				t.Fatalf("%s, key %v: market host %d %s, unknown host %d", path, key, got[0].StatusCode, bodies[0], got[1].StatusCode)
+			}
+		}
+	}
 }
 
 func marketRequest(t *testing.T, gw *httptest.Server, method, host, path string) *http.Request {

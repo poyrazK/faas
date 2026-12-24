@@ -384,6 +384,15 @@ func (s *Store) PaidRoutes(ctx context.Context) ([]PaidRoute, error) {
 	return out, nil
 }
 
+// HostInUse reports whether any service was ever listed on the market host.
+func (s *Store) HostInUse(ctx context.Context) (bool, error) {
+	used, err := s.q.HostInUse(ctx, s.pool)
+	if err != nil {
+		return false, fmt.Errorf("read market host use: %w", err)
+	}
+	return used, nil
+}
+
 // Terms is what a call by one organization costs now.
 type Terms struct {
 	SubscriptionID, ListingID, BuyerAccountID, PublisherAccountID string
