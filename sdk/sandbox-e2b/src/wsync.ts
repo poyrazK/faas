@@ -30,7 +30,8 @@ export type Direction = 'both' | 'push' | 'pull';
 export type ConflictPolicy = 'fail' | 'local' | 'remote' | 'keep-both';
 export type Index = Map<string, Entry>;
 export type Conflict = { path: string; local: string; remote: string; base: string };
-export type Op = { kind: 'put' | 'delete'; path: string; entry?: Entry; base: string };
+/** chunks, when set, sends a put file as its chunk list (chunks.ts). */
+export type Op = { kind: 'put' | 'delete'; path: string; entry?: Entry; base: string; chunks?: { hash: string; size: number }[] };
 export type SyncPlan = {
   push: Op[];
   pull: Op[];
@@ -600,6 +601,8 @@ export function nextBase(plan: SyncPlan, base: Index, local: Index, remote: Inde
 const PAX_OP = 'GREGALE.sync.op';
 const PAX_BASE = 'GREGALE.sync.base';
 const PAX_HASH = 'GREGALE.sync.hash';
+const PAX_CHUNKED = 'GREGALE.sync.chunked';
+const PAX_SIZE = 'GREGALE.sync.size';
 const BLOCK = 512;
 
 function octal(buf: Buffer, off: number, len: number, value: number): void {
@@ -687,6 +690,12 @@ export async function writeStream(root: string, ops: Op[]): Promise<Buffer> {
       parts.push(...tarEntry(op.path, '2', 0o777, Buffer.alloc(0), records, target));
       continue;
     }
+    if (op.chunks) {
+      const list = Buffer.from(op.chunks.map((c) => `${c.hash} ${c.size}\n`).join(''));
+      records.push([PAX_HASH, e.hash], [PAX_CHUNKED, '1'], [PAX_SIZE, String(e.size ?? 0)]);
+      parts.push(...tarEntry(op.path, '0', (e.mode ?? 0o644) & 0o777, list, records));
+      continue;
+    }
     const data = await fsp.readFile(full);
     if (data.length !== (e.size ?? 0) || createHash('sha256').update(data).digest('hex') !== e.hash) {
       throw new Error(`${op.path} changed while syncing; run the sync again`);
@@ -710,6 +719,8 @@ export type StreamOp = {
   base?: string;
   force: boolean;
   data?: Buffer;
+  /** A file sent as its chunk list; data is empty until its chunks are here. */
+  chunks?: { hash: string; size: number }[];
 };
 
 /** The version an op leaves at its path. */
@@ -756,6 +767,7 @@ export function readStream(gz: Uint8Array, maxBytes = Number.MAX_SAFE_INTEGER): 
   const ops: StreamOp[] = [];
   let pax = new Map<string, string>();
   let off = 0;
+  let total = 0;
   const bad = (msg: string) => new Error(`not a valid sync stream: ${msg}`);
   while (off + BLOCK <= tar.length) {
     const h = tar.subarray(off, off + BLOCK);
@@ -789,8 +801,15 @@ export function readStream(gz: Uint8Array, maxBytes = Number.MAX_SAFE_INTEGER): 
         op.mode = parseOctal(h.subarray(100, 108)) & 0o777;
         op.hash = records.get(PAX_HASH) ?? '';
         if (!validHash(op.hash)) throw bad(`${name}: a file needs its content hash`);
-        if (records.get('GREGALE.sync.chunked') === '1') throw bad(`${name}: chunked files are not read here`);
-        op.data = Buffer.from(data);
+        if (records.get(PAX_CHUNKED) === '1') {
+          op.size = Number(records.get(PAX_SIZE));
+          op.chunks = parseChunkList(data);
+          if (!op.chunks || op.chunks.reduce((n, c) => n + c.size, 0) !== op.size) throw bad(`${name}: a bad chunk list`);
+        } else {
+          op.data = Buffer.from(data);
+        }
+        total += op.size;
+        if (total > maxBytes) throw new Error(`the changed files are over ${maxBytes} bytes; sync a smaller directory or use the gregale CLI, which streams them`);
       } else if (type === '2') {
         op.type = 'symlink';
         op.target = records.get('linkpath') ?? cstr(h.subarray(157, 257));
@@ -804,6 +823,49 @@ export function readStream(gz: Uint8Array, maxBytes = Number.MAX_SAFE_INTEGER): 
     ops.push(op);
   }
   return ops;
+}
+
+/** A chunked file's body: "hash size" per line. */
+function parseChunkList(data: Buffer): { hash: string; size: number }[] | undefined {
+  const out: { hash: string; size: number }[] = [];
+  for (const line of data.toString('ascii').split('\n')) {
+    if (line === '') continue;
+    const m = /^([0-9a-f]{64}) ([1-9][0-9]{0,6})$/.exec(line);
+    if (!m || Number(m[2]) > 256 << 10) return undefined;
+    out.push({ hash: m[1]!, size: Number(m[2]) });
+  }
+  return out;
+}
+
+/** Chunks as a gzip tar, each entry named by its hash (pkg/wsync WriteChunks). */
+export function writeChunkTar(chunks: [string, Buffer][]): Buffer {
+  const parts: Buffer[] = [];
+  for (const [hash, data] of chunks) parts.push(header(hash, '0', 0o600, data.length), data, pad(data.length));
+  parts.push(Buffer.alloc(BLOCK * 2));
+  return gzipSync(Buffer.concat(parts), { level: zlibConstants.Z_BEST_SPEED });
+}
+
+/** Reads a chunk tar; the caller checks each chunk against its hash. */
+export function readChunkTar(gz: Uint8Array, maxChunks: number): [string, Buffer][] {
+  const bad = () => new Error('the sandbox sent chunks that cannot be read');
+  let tar: Buffer;
+  try {
+    tar = gunzipSync(gz, { maxOutputLength: Math.min(maxChunks * ((256 << 10) + 4 * BLOCK) + 2 * BLOCK + (1 << 20), 0x7fffffff) });
+  } catch {
+    throw bad();
+  }
+  const out: [string, Buffer][] = [];
+  for (let off = 0; off + BLOCK <= tar.length; ) {
+    const h = tar.subarray(off, off + BLOCK);
+    if (h.every((b) => b === 0)) break;
+    const name = cstr(h.subarray(0, 100));
+    const size = parseOctal(h.subarray(124, 136));
+    const data = tar.subarray(off + BLOCK, off + BLOCK + size);
+    if (String.fromCharCode(h[156] || 0x30) !== '0' || !validHash(name) || size > 256 << 10 || data.length !== size || out.length >= maxChunks) throw bad();
+    out.push([name, data]);
+    off += BLOCK + size + ((BLOCK - (size % BLOCK)) % BLOCK);
+  }
+  return out;
 }
 
 // ---- The local side of a pull --------------------------------------------
@@ -956,6 +1018,7 @@ export async function applyPull(
         if (!linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
         await fsp.symlink(op.target!, tmp);
       } else {
+        if (!op.data) throw new Error(`${op.path}: its chunks did not arrive`);
         if (createHash('sha256').update(op.data!).digest('hex') !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
         // Only the executable bit is synced; the rest of the sandbox's mode stays there.
         const mode = ((op.mode ?? 0) & 0o111) !== 0 ? 0o755 : 0o644;

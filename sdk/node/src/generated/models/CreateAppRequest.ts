@@ -107,6 +107,10 @@ export type CreateAppRequest = {
    */
   pause?: 'between_requests' | 'when_idle' | 'never';
   /**
+   * Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or user data. Needs a plan with Issues. Omitted, the platform decides; an app that never chose reports off.
+   */
+  issue_capture?: 'auto' | 'off';
+  /**
    * Upper bound on time-to-ready in seconds. 0 uses the plan default.
    */
   startup_deadline_s?: number;

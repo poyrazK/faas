@@ -354,6 +354,9 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 	// PlacementClaimSubscriber stamps the owner (see emitAppCreated
 	// for the full architectural rationale + docs/adr/055).
 	app.NodeID = ""
+	if app.ManagedKind == "" {
+		s.defaultIssueCapture(&app, appFlagSubject(acct, app), acct.Plan)
+	}
 	// ADR-20261111114059: a service or worker an agent creates runs its
 	// replicas from the start, so their standing cost is charged here.
 	commitBudget, answered := s.chargeAppCreate(w, r, acct, app)
@@ -1288,6 +1291,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 			BeforeCheckpoint:             a.Manifest.BeforeCheckpoint,
 			Warmup:                       a.Manifest.Warmup,
 			Pause:                        a.Manifest.Pause,
+			IssueCapture:                 a.Manifest.IssueCapture,
 			Profiling:                    a.Manifest.Profiling,
 			Tracing:                      a.Manifest.Tracing,
 			StartupDeadlineS:             a.Manifest.StartupDeadlineS,
@@ -1517,6 +1521,7 @@ func appEffectiveLimits(a state.App, plan api.Plan) api.AppEffectiveLimits {
 		ResponseWriteTimeoutS: int64(plan.ResponseWriteTimeout().Seconds()),
 		RequestBodyMaxBytes:   plan.MaxRequestBodyBytes(),
 		IdleTimeoutS:          limits.EffectiveIdleTimeoutS(string(a.Type), a.IdleTimeoutS),
+		IssueCapture:          a.Manifest.IssueCapture,
 		Pause:                 api.EffectivePause(a.Manifest.Pause, a.Type == state.AppTypeFunction),
 	}
 }

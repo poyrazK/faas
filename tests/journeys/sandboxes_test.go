@@ -116,6 +116,8 @@ func TestSandboxes(t *testing.T) {
 	s.check("private_preview_port", j.previewPort)
 	s.check("file_links", j.fileLinks)
 	s.check("workspace_sync", j.workspaceSync)
+	s.check("workspace_sync_safety", j.workspaceSyncSafety)
+	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
 	s.check("cli_port_forward", j.portForward)
 	s.check("public_tcp_port", j.publicTCP)
 	// These run on their own sessions for ~10 minutes; the main session is

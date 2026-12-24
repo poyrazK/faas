@@ -1227,6 +1227,14 @@ test-runtime-bootstraps: ## Startup-safety checks for the guest Node/Python prof
 	python3 tests/profiling/bootstrap_test.py
 	python3 tests/tracing/bootstrap_test.py
 
+.PHONY: test-issue-capture
+test-issue-capture: ## Automatic issue capture hooks against real framework releases (ADR-20261223211542)
+	npm ci --prefix tests/issuecapture --ignore-scripts --no-audit --no-fund
+	node --test tests/issuecapture/node_frameworks_test.cjs
+	python3 -m venv tests/issuecapture/.venv
+	tests/issuecapture/.venv/bin/pip install -q -r tests/issuecapture/requirements.txt
+	ISSUE_CAPTURE_PYTHON=$(CURDIR)/tests/issuecapture/.venv/bin/python python3 tests/issuecapture/python_frameworks_test.py
+
 # ADR-111: packer-builder syntax gate. Delegates to deploy/packer/Makefile:image-validate,
 # which loops `packer validate -syntax-only` over every *.pkr.hcl. Works
 # without cloud creds; gates PR #928. install-packer.sh is the deterministic

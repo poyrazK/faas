@@ -621,7 +621,11 @@ type CreateAppRequest struct {
 	// Pause declares when the platform may pause the VM (ADR-1151):
 	// between_requests, when_idle or never. Empty selects the default for
 	// the app's type.
-	Pause            string           `json:"pause,omitempty"`
+	Pause string `json:"pause,omitempty"`
+	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
+	// for new deployments. Omitted, new apps on a plan with Issues get auto
+	// while the feature is released (ADR-20261223211542).
+	IssueCapture     string           `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
 	StartupDeadlineS int              `json:"startup_deadline_s,omitempty"`
@@ -1163,7 +1167,11 @@ type UpdateAppRequest struct {
 	// readiness path (ADR-20261114153000). An empty path clears it.
 	Warmup *WarmupHook `json:"warmup,omitempty"`
 	// Pause replaces the declared pause value; "" restores the default.
-	Pause            *string          `json:"pause,omitempty"`
+	Pause *string `json:"pause,omitempty"`
+	// IssueCapture replaces the automatic issue capture setting: "auto" or
+	// "off" (ADR-20261223211542). It applies from the next deployment;
+	// "off" also refuses events from running instances at once.
+	IssueCapture     *string          `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
 	StartupDeadlineS *int             `json:"startup_deadline_s,omitempty"`
@@ -2177,6 +2185,9 @@ type AppEffectiveLimits struct {
 	// value, or the default for the app's type. Apps attached to a private
 	// network are never paused whatever they declare.
 	Pause string `json:"pause,omitempty"`
+	// IssueCapture is "auto" when unhandled framework errors become Gregale
+	// Issues without code (ADR-20261223211542).
+	IssueCapture string `json:"issue_capture,omitempty"`
 }
 
 // AppConfiguredResources is the resource shape selected for an app. It is

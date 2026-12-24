@@ -1818,6 +1818,7 @@ type SandboxSession struct {
 	NetworkLiveLease            pgtype.Text
 	NetworkIpv6                 bool
 	StaticEgress                pgtype.Text
+	LifetimeSec                 pgtype.Int4
 }
 
 type SandboxSessionBilling struct {
