@@ -95,6 +95,12 @@ a patch that touches `.github/workflows` also requires **Workflows** write
 access. Review and publication of a fix already pushed to GitHub only need
 **Pull requests** write access beyond the baseline permissions.
 
+Hosted agents (ADR-20261224190100) need the same: **Pull requests** write for
+`github_review`, and **Contents** write as well for `github_pull_request`.
+`github_check` and `github_comment` work with the baseline. An agent never
+changes `.github/workflows`, so it does not need **Workflows**. Without a
+permission the delivery fails and names it.
+
 ## Connect GitHub URLs
 
 | Setting | Value |

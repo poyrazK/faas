@@ -120,6 +120,7 @@ func TestBaselineRoundTrip(t *testing.T) {
 
 func TestRepairAndChangesValidation(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object"}`)
+	_, checkout := inputImage(t, commitArchive(t, entry{name: "r/a", body: "a", typ: tar.TypeReg, mode: 0o644}))
 	for name, tc := range map[string]struct {
 		repair  *agentrunproto.Repair
 		changes *agentrunproto.Changes
@@ -135,6 +136,12 @@ func TestRepairAndChangesValidation(t *testing.T) {
 	} {
 		req := agentrunproto.Request{Version: agentrunproto.Version, RunID: "r", Command: []string{"true"}, TimeoutSec: 5,
 			MaxLogBytes: 1024, MaxResultBytes: 64, MaxOutputFiles: 2, MaxOutputBytes: 16, Repair: tc.repair, Changes: tc.changes}
+		if tc.changes != nil { // there are none without a repository
+			if req.Validate() == nil {
+				t.Errorf("%s: changes without a checkout", name)
+			}
+			req.Checkout = &checkout
+		}
 		if err := req.Validate(); (err == nil) != tc.ok {
 			t.Errorf("%s: %v", name, err)
 		}
