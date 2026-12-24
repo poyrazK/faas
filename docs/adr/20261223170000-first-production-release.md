@@ -1,7 +1,8 @@
 # ADR-20261223170000: Start a project's first production release
 
 Date: 2026-12-23
-Status: Accepted (2026-12-23); slice 1 built, dark behind `project_release_start_enabled`
+Status: Accepted (2026-12-23); slice 1 and the
+Postgres part of slice 2 built, dark behind `project_release_start_enabled`
 
 ## Context
 
@@ -87,7 +88,14 @@ Option 3, as `gregale environment release-sets start <project>`:
   removed. Until then they count toward the plan's limits, so the plan checks
   that the copies fit.
 - A database, bucket or secret group bound in `default` gets a new binding to
-  the same resource in `production`. Data is never copied.
+  the same resource in `production`. Data is never copied. For Postgres that
+  is a new login with the same access, made before the copies start and
+  deleted if the start fails, unless another start published meanwhile. If
+  making the logins runs out of time, the ones made stay and the next start
+  continues with them. A `production` binding that already matches is
+  used and kept; one that points elsewhere stops the plan. The old login stays
+  with the old deployment and counts toward the plan's binding limit until
+  slice 3 removes it.
 - It cannot be undone. Deactivating a release set needs an older weighted
   `production` deployment, which the first release does not have. The command
   says so before it starts.
@@ -97,11 +105,12 @@ Option 3, as `gregale environment release-sets start <project>`:
 
 ## Slices
 
-1. Variables and customer secrets (built, switch off). An app with a managed
-   Postgres binding, a bucket credential, a secret group or sync, operations,
-   an MCP readiness policy or an enforced binding policy stops the plan.
-2. Move those bindings.
-3. Remove the old `default` values after the retention time.
+1. Variables and customer secrets (built, switch off).
+2. Bindings. Managed Postgres is built. A Data API or Auth login, a binding
+   with its own timeouts, a bucket credential, a secret group or sync,
+   operations, an MCP readiness policy and an enforced binding policy still
+   stop the plan. Buckets come next, then secret groups and syncs.
+3. Remove the old `default` values and bindings after the retention time.
 
 ## Consequences
 
@@ -130,9 +139,11 @@ Workers and internal services are not checked. If a step fails before the
 switch, production keeps serving as before and the copies are removed.
 
 Every app needs a [revision pin window](../service-release-graphs.md#keep-client-and-service-revisions-consistent), for example
-`gregale app shop-api --revision-pin-ttl 1h`. An app that uses managed
-Postgres, a bucket credential, a secret group, a secret sync or operations
-cannot start releases yet; the plan names it.
+`gregale app shop-api --revision-pin-ttl 1h`. An app bound to a managed
+Postgres database gets a new login on the same database; no data is copied. An
+app that uses the Data API, a database binding with its own timeouts, a bucket
+credential, a secret group, a secret sync or operations cannot start releases
+yet; the plan names it.
 
 After the start, a variable or secret saved without `--env` goes to
 production. The old copies in `default` stay and count toward the plan's
