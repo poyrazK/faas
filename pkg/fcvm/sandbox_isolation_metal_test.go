@@ -31,9 +31,7 @@ import (
 )
 
 // useMetalHostFirewall loads the node's host firewall with the host's real
-// uplink. The bridge may reach every host port through it, as in production,
-// so what a guest cannot reach is its own namespace's doing. Only the
-// Gregale table is replaced, and it is put back afterwards.
+// uplink. Only the Gregale table is replaced, and it is put back afterwards.
 func useMetalHostFirewall(t *testing.T) {
 	t.Helper()
 	oldPolicy := *netns.ActiveHostPolicyForRender()
@@ -72,6 +70,19 @@ func useMetalHostFirewall(t *testing.T) {
 	if err := load("host.nft", table); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// openHostFirewallToBridge admits everything from the bridge to the host for
+// the test, so what a guest cannot reach is its own namespace's doing.
+func openHostFirewallToBridge(t *testing.T) {
+	t.Helper()
+	out := agRun(t, "nft", "-e", "-a", "insert", "rule", "inet", "faas", "input", "iifname", netns.TenantBridge, "accept")
+	_, handle, ok := strings.Cut(out, "# handle ")
+	if !ok {
+		t.Fatalf("nft named no handle for the rule: %q", out)
+	}
+	handle, _, _ = strings.Cut(strings.TrimSpace(handle), "\n")
+	t.Cleanup(func() { agRun(t, "nft", "delete", "rule", "inet", "faas", "input", "handle", handle) })
 }
 
 // hostSink records what reached each host address from outside the host: the
@@ -168,6 +179,25 @@ with ThreadPoolExecutor(8) as pool:
 	return open
 }
 
+// sprayDatagrams sends each target datagrams from the session as root, with
+// the session's name in them.
+func sprayDatagrams(t *testing.T, m *Manager, req SandboxWakeRequest, targets []string) {
+	t.Helper()
+	out, code := rootExec(t, m, req.Instance, req.SandboxID, `python3 -c '
+import socket, sys
+for target in sys.argv[1:]:
+    host, port = target.rsplit(":", 1); host = host.strip("[]")
+    s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM)
+    for _ in range(3):
+        try: s.sendto(b"`+req.Instance+`", (host, int(port)))
+        except OSError: pass
+' `+strings.Join(targets, " "))
+	if code != 0 {
+		t.Fatalf("%s: datagrams exit %d:\n%s", req.Instance, code, out)
+	}
+	time.Sleep(500 * time.Millisecond)
+}
+
 func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 	m, base := newWebMetalManager(t)
 	m.WithTenantIPv6(true)
@@ -222,22 +252,26 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 	bridge := netns.DefaultHostBridgeIP
 	bridge6 := netns.TenantIPv6Addr(bridge)
 
-	t.Run("host services", func(t *testing.T) {
-		// sshd, the public entry, vmmd's gRPC and metrics, every proxy and
-		// every resolver on the bridge.
-		ports := []int{22, 80, netns.ServiceProxyHTTPSPort, 9091, 50051,
-			netns.ServiceProxyPort, netns.LegacyServiceProxyPort, api.ServiceTCPProxyPort, api.DatabaseRouteProxyPort,
-			rehearsalpg.ProxyPort, rehearsalobj.ProxyPort, api.EnvironmentBranchObjectRelayPort,
-			netns.ServiceDiscoveryDNSPort, netns.RehearsalServiceDiscoveryDNSPort, netns.SandboxRegistriesDNSPort, netns.SandboxWebDNSPort}
-		slices.Sort(ports)
-		ports = slices.Compact(ports)
-		hosts := []string{bridge.String(), "[" + bridge6.String() + "]", metalUplinkAddr(t)}
-		var targets []string
-		for _, host := range hosts {
-			for _, port := range ports {
-				targets = append(targets, host+":"+strconv.Itoa(port))
-			}
+	// sshd, the public entry, vmmd's gRPC and metrics, every proxy and every
+	// resolver on the bridge.
+	ports := []int{22, 80, netns.ServiceProxyHTTPSPort, 9091, 50051,
+		netns.ServiceProxyPort, netns.LegacyServiceProxyPort, api.ServiceTCPProxyPort, api.DatabaseRouteProxyPort,
+		rehearsalpg.ProxyPort, rehearsalobj.ProxyPort, api.EnvironmentBranchObjectRelayPort,
+		netns.ServiceDiscoveryDNSPort, netns.RehearsalServiceDiscoveryDNSPort, netns.SandboxRegistriesDNSPort, netns.SandboxWebDNSPort}
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	uplink := metalUplinkAddr(t)
+	var targets []string
+	for _, host := range []string{bridge.String(), "[" + bridge6.String() + "]", uplink} {
+		for _, port := range ports {
+			targets = append(targets, host+":"+strconv.Itoa(port))
 		}
+	}
+
+	// Two firewalls keep a session from the host: its namespace's and the
+	// host's. Each is tested with the other one open.
+	t.Run("host services", func(t *testing.T) {
+		openHostFirewallToBridge(t)
 		sink := serveHostPorts(t, targets)
 		for _, target := range targets {
 			c, err := net.DialTimeout("tcp", target, 3*time.Second)
@@ -260,17 +294,8 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 			if open := openTargets(t, m, s.req, targets); !slices.Equal(open, want) {
 				t.Errorf("%s reaches %v on the host, want %v", s.req.Instance, open, want)
 			}
-			rootExec(t, m, s.req.Instance, s.req.SandboxID, `python3 -c '
-import socket, sys
-for target in sys.argv[1:]:
-    host, port = target.rsplit(":", 1); host = host.strip("[]")
-    s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM)
-    for _ in range(3):
-        try: s.sendto(b"`+s.req.Instance+`", (host, int(port)))
-        except OSError: pass
-' `+strings.Join(targets, " "))
+			sprayDatagrams(t, m, s.req, targets)
 		}
-		time.Sleep(500 * time.Millisecond)
 		reached := map[string]bool{}
 		for _, got := range sink.got() {
 			reached[got] = true
@@ -366,6 +391,51 @@ with ThreadPoolExecutor(64) as pool:
 					t.Errorf("%s: a channel it opened never reached its handler", s.req.Instance)
 				}
 			}
+		}
+	})
+
+	// Last: it leaves the session's namespace open.
+	t.Run("host services from an open namespace", func(t *testing.T) {
+		s := sessions[0]
+		for _, family := range []string{"ip", "ip6"} {
+			agRun(t, "ip", "netns", "exec", s.inst.Net.Netns, "nft", "insert", "rule", family, "faas", "forward", "iifname", s.inst.Net.Tap, "accept")
+		}
+		sink := serveHostPorts(t, targets)
+		// The public entry on any address; on the bridge's, the proxies and
+		// resolvers guests use. Never sshd or vmmd.
+		closed := []int{22, 9091, 50051}
+		dns := []int{netns.ServiceDiscoveryDNSPort, netns.RehearsalServiceDiscoveryDNSPort, netns.SandboxRegistriesDNSPort, netns.SandboxWebDNSPort}
+		var want, wantUDP []string
+		for _, target := range targets {
+			host, portText, err := net.SplitHostPort(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, _ := strconv.Atoi(portText)
+			// The namespace sends DNS for any IPv4 address to the resolver.
+			resolver := port == 53 && host == uplink
+			if port == 80 || port == 443 || resolver || host == bridge.String() && !slices.Contains(closed, port) {
+				want = append(want, target)
+			}
+			// Port 53 itself goes to the session's own resolver port.
+			if host == bridge.String() && port != 53 && slices.Contains(dns, port) {
+				wantUDP = append(wantUDP, s.req.Instance+" "+target)
+			}
+		}
+		if open := openTargets(t, m, s.req, targets); !slices.Equal(open, want) {
+			t.Errorf("the host firewall lets %s reach %v, want %v", s.req.Instance, open, want)
+		}
+		sprayDatagrams(t, m, s.req, targets)
+		var got []string
+		for _, seen := range sink.got() {
+			if strings.HasPrefix(seen, s.req.Instance+" ") {
+				got = append(got, seen)
+			}
+		}
+		slices.Sort(got)
+		slices.Sort(wantUDP)
+		if got = slices.Compact(got); !slices.Equal(got, wantUDP) {
+			t.Errorf("the host firewall lets datagrams reach %v, want %v", got, wantUDP)
 		}
 	})
 }

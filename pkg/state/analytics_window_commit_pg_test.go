@@ -15,7 +15,7 @@ func TestAnalyticsPendingMarkerCommitsWithCountsAndLossRemains(t *testing.T) {
 	account, app, dep := seedLiveDeploy(t, store, ctx, "pending-window", "pending-window")
 	at := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 	token, appID := uuid.New(), uuid.MustParse(app)
-	if err := store.RecordRequestAnalyticsWindow(ctx, token, appID, at, "pending"); err != nil {
+	if err := store.RecordRequestAnalyticsWindow(ctx, token, appID, at, "pending", false); err != nil {
 		t.Fatal(err)
 	}
 	read := func() []string {
@@ -46,7 +46,7 @@ func TestAnalyticsPendingMarkerCommitsWithCountsAndLossRemains(t *testing.T) {
 		t.Fatalf("committed flush still pending: %v", gaps)
 	}
 	lost := uuid.New()
-	if err := store.RecordRequestAnalyticsWindow(ctx, lost, appID, at, "lost"); err != nil {
+	if err := store.RecordRequestAnalyticsWindow(ctx, lost, appID, at, "lost", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.AddRequestAnalyticsRollups(ctx, nil, []state.RequestAnalyticsCoverage{{AppID: appID, PendingID: lost}}); err != nil {
