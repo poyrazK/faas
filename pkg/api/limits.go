@@ -792,6 +792,18 @@ const (
 // the method, country, network owner and email domain stay with the account.
 const SignupFactsPersonalRetention = 90 * 24 * time.Hour
 
+// Docs feedback (ADR-20261223190000): an account's reports in 24 hours, the
+// size of one report, how long meterd keeps them, and the operator list's
+// bounds. The character limits are mirrored by docs_feedback's CHECKs.
+const (
+	DocsFeedbackPerDay           = 20
+	DocsFeedbackPageMaxChars     = 200
+	DocsFeedbackMessageMaxChars  = 2_000
+	DocsFeedbackRetention        = 180 * 24 * time.Hour
+	DocsFeedbackListDefaultLimit = 100
+	DocsFeedbackListMaxLimit     = 500
+)
+
 // MCPBrowserAuthorizationTTL bounds connection setup, including sign-in, MFA
 // and consent (ADR-20261117173000). It applies to the browser transaction and
 // purpose-bound native approval code and their form tokens, not the final

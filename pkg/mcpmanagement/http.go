@@ -75,9 +75,10 @@ type HTTPOptions struct {
 	// AgentKeyToolsetSelection lets agent-key requests select a subset of the
 	// operator maximum with Gregale-MCP-Toolsets; omitted selects the default.
 	AgentKeyToolsetSelection bool
-	// LogsAPIBase is the public API origin app log streams use. The compute
-	// gateway serves them behind the public edge and apid's loopback
-	// listener does not, so the hosted bridge defaults it to its own origin.
+	// LogsAPIBase is the public API origin app log streams and sandbox data
+	// calls use. The compute gateway serves them behind the public edge and
+	// apid's loopback listener does not, so the hosted bridge defaults it to
+	// its own origin.
 	LogsAPIBase string
 }
 
