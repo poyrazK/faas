@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +75,9 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 dying.wait()
 raise LookupError("app died")
 `
+
+// issueMetalLinkDest is where a symlink points in debugfs stat output.
+var issueMetalLinkDest = regexp.MustCompile(`Fast link dest: "([^"]+)"`)
 
 type issueMetalEvent struct {
 	EventID       string `json:"event_id"`
@@ -209,12 +213,18 @@ func newIssueMetalRig(t *testing.T, baseEnv string) *issueMetalRig {
 		t.Fatal(err)
 	}
 	// debugfs corrupts the directory when it removes a file through a link,
-	// and /sbin is one on a merged-usr base.
+	// and a merged-usr base links /sbin to usr/sbin (Debian) or usr/bin (Wolfi).
 	target := "/sbin/init"
-	if out, err := exec.Command("debugfs", "-R", "stat /sbin", base).CombinedOutput(); err != nil {
+	out, err := exec.Command("debugfs", "-R", "stat /sbin", base).CombinedOutput()
+	if err != nil {
 		t.Fatalf("inspect %s: %v\n%s", base, err, out)
-	} else if strings.Contains(string(out), "Type: symlink") {
-		target = "/usr/bin/init"
+	}
+	if strings.Contains(string(out), "Type: symlink") {
+		link := issueMetalLinkDest.FindSubmatch(out)
+		if link == nil {
+			t.Fatalf("%s: /sbin is a link without a readable target:\n%s", base, out)
+		}
+		target = filepath.Join("/", string(link[1]), "init")
 	}
 	writeImageReadinessFixtureFile(t, base, target, string(body), "0100755", true)
 	if err := os.MkdirAll(filepath.Join(dir, "storage", "snap"), 0o2770); err != nil {
