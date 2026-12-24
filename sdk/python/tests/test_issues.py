@@ -702,3 +702,40 @@ def test_route_does_not_change_trimmed_cause_evidence():
     assert without_route["causes"] == with_route["causes"]
     assert without_route.get("causes_incomplete") == with_route.get("causes_incomplete")
     assert without_route["frames"] == with_route["frames"]
+
+
+def test_reported_exception_is_left_to_this_reporter():
+    # The automatic capture hook (ADR-20261223211542) skips marked exceptions.
+    reporter = IssueReporter("https://api.example.test", "exports", "g_issue_test", max_queue=1)
+    reporter._send = lambda event: None  # keep the queue full
+    first, second = ValueError("first"), ValueError("second")
+    try:
+        assert reporter.capture_exception(first)
+        assert reporter.capture_exception(second) is None
+        assert first.__gregale_issue_reported__ is True
+        assert not hasattr(second, "__gregale_issue_reported__")
+    finally:
+        reporter.close(timeout=0.1)
+
+
+def test_crash_report_uses_the_automatic_hooks_event_id(monkeypatch):
+    import sys
+    import threading
+
+    sent = []
+    stored = iter(["0191d3a0-0000-7000-8000-000000000001", None])
+    monkeypatch.setattr(sys, "_gregale_issue_store", lambda error, tb: next(stored), raising=False)
+    monkeypatch.setattr(sys, "excepthook", lambda *args: None)
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)
+    reporter = IssueReporter("https://api.example.test", "exports", "g_issue_test")
+    reporter._send = lambda event: sent.append(event["event_id"]) or True
+    uninstall = reporter.install()
+    try:
+        for message in ("stored", "refused by the spool"):
+            error = ValueError(message)
+            sys.excepthook(ValueError, error, None)
+        assert sent[0] == "0191d3a0-0000-7000-8000-000000000001"
+        assert len(sent) == 2 and sent[1] != sent[0]
+    finally:
+        uninstall()
+        reporter.close(timeout=0.1)

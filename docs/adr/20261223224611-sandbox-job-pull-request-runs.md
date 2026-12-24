@@ -1,0 +1,217 @@
+# Sandbox jobs run on pull requests
+
+Date: 2026-12-23
+Status: Accepted (owner 2026-12-24)
+Amends: ADR-20261206154100 (disposable sandbox jobs)
+Builds on: ADR-20261027090010 §9 (GitHub pull request events)
+
+## Context
+
+A saved job definition can test a repository, but someone has to start it.
+Nothing starts one when a pull request opens, and nothing reports the result
+on the pull request.
+
+- **Pipelines don't cover it.** A stage takes its source from the definition's
+  `workflow` binding: a fixed branch, commit, snapshot or earlier artifact. An
+  event can start a pipeline, but not on that event's commit.
+- **The events exist.** githubd turns each `pull_request` delivery into a
+  bounded `gregale.github` event and hands it to apid
+  (`PublishGitHubEvent`). `FAAS_GITHUBD_AUTOMATION_EVENTS` is off in
+  production. The production GitHub App already has `checks: write` and
+  `pull_requests: write`, and receives `pull_request` deliveries.
+- **Reading a pull request exists.** apid can ask githubd for a pull request's
+  current state, head commit and repositories (`GetCIPullRequest`). The
+  preview handlers use it.
+
+### The internal CI engine
+
+`pkg/ci` (ADR-1571 to 1592 and 1651 to 1657) is a separate CI system from October
+2026: its own YAML pipelines, execution ledger, scheduler path, GCS storage and
+Checks. All its switches are off, its accounts allowlist is empty, and it has
+no customer API. It runs ordinary Gregale Jobs at 1 vCPU and 512 MiB, without
+Docker, caches or secrets, and needs a runner image that was never qualified.
+
+Sandbox jobs have since shipped most of what it planned: steps, caches,
+artifacts, Docker, templates, JUnit gates and queues, on sandboxes that run in
+production.
+
+## Decision
+
+### 1. One CI product, on sandbox jobs
+
+Pull request runs start sandbox jobs. `pkg/ci` stays off and gets no new work.
+This change copies its proven rules and shares no tables or switches with it:
+check the pull request again before starting, write Checks from a leased
+delivery record, and recover a lost create by the Check's external ID.
+Removing `pkg/ci` is a separate decision.
+
+### 2. A trigger connects a definition to a repository
+
+```
+PUT    /v1/sandbox-job-definitions/{name}/pull-request-trigger
+GET    /v1/sandbox-job-definitions/{name}/pull-request-trigger
+DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger
+```
+
+```json
+{"repository": "acme/api", "base_branches": ["main"]}
+```
+
+- A definition has at most one trigger. Without `base_branches` the trigger
+  matches every base branch. Several definitions may watch one repository, and
+  each gets its own Check.
+- The trigger sits beside the definition, not in a revision: revisions are
+  immutable and don't name a source.
+- Saving stores GitHub's numeric repository ID beside the name. Events are
+  matched by that ID, so a renamed or transferred repository keeps its trigger
+  while the installation can still read it. The event passed from githubd to
+  apid gains the ID as an optional field, and apid is deployed first, because
+  an older apid refuses event fields it does not know.
+- A run uses the definition's active revision when it is admitted. The plan
+  never comes from the pull request, so a pull request can change the code and
+  scripts a job runs, but not its commands, memory, network or gates.
+- Saving needs the scope that saves a definition, and a repository the
+  account's GitHub installation can read. Deleting a definition that has a
+  trigger is refused, as for a stored workflow that uses it.
+- MCP gets matching tools. The CLI can't save definitions yet, so its trigger
+  commands arrive together with definition commands.
+
+### 3. Which pull requests run
+
+`opened`, `reopened`, `synchronize` and `ready_for_review` record a run for
+each matching trigger. The record is unique per trigger, pull request and head
+commit, so a redelivered webhook starts nothing twice. A commit whose run
+stopped before it gave a verdict (replaced, closed, a draft, over a limit)
+starts over when a later event names it again, so reopening the pull request
+or pushing the commit back tests it. A verdict is never replaced.
+
+An apid worker claims the record with a lease and reads the pull request again
+through githubd. It starts the job only if the pull request is still open, not
+a draft, from the same repository, and at the recorded commit. An event is only
+a hint: the worker decides from that read, so a late or repeated delivery can't
+start an old commit. GitHub can show the previous head for a moment after a
+push, so a mismatch counts only once the record is a minute old.
+
+**Forks never run.** A fork's code comes from someone without write access,
+and would spend the account's compute and quota. The commit gets a Check with
+conclusion `action_required` that says why. `skipped` and `neutral` satisfy a
+required check, so using them would let an untested fork merge.
+
+**The head commit runs, not a merge with the base branch.** The Check belongs
+to the head commit. Testing the merge result is later work.
+
+### 4. No secrets
+
+A definition with `secrets` or `registry_credentials` can't have a trigger. If
+a later revision adds them, runs stop with `action_required`. Anyone who can
+push a branch can change the scripts a job runs, so a secret there would be
+readable by every writer.
+
+### 5. A new push replaces the old run
+
+- One run per trigger and pull request is live at a time. A newer head commit
+  cancels the older run and starts once its sandbox is gone. Closing the pull
+  request cancels its run.
+- A definition's `queue` group applies as written, because it protects a
+  shared resource. For the other policies the pull request number is added to
+  the group name. Otherwise one pull request would cancel or refuse another.
+- When the account has no free session, the record waits and is retried with
+  backoff for up to an hour, then fails with the limit's name.
+- Runs use the plan's session limits, GB-hours and spend cap like any job.
+
+### 6. The cache belongs to the pull request
+
+A cache key includes the requested ref. With a commit SHA as the ref, every
+push would miss. Pull request runs use `pull/<number>` as that part of the key
+instead. The key marks it as a pull request, so a branch with that name
+doesn't match. A second push reuses the first one's cache, and a pull request still
+can't write a cache that a branch or another pull request reads. Reading the
+base branch's cache on a first push is later work.
+
+### 7. One Check per definition
+
+The Check is named `Gregale / <definition>`, so it can be a required check.
+
+| Run | Check |
+|---|---|
+| Recorded, waiting or queued | `queued` |
+| Running | `in_progress` |
+| Succeeded, gates included | `success` |
+| Command, gate or setup failed; out of capacity | `failure` |
+| Ran out of time | `timed_out` |
+| Replaced by a newer commit, cancelled, or pull request closed | `cancelled` |
+| Fork, or the definition now has secrets | `action_required` |
+
+- A failure caused by Gregale also shows `failure`, and the text says so. One
+  infrastructure retry runs first, under the pipeline rule for commands that
+  never started.
+- The summary has the job ID, revision, each step's name, state, exit code and
+  duration, JUnit totals, and the command that shows the logs. It has **no log
+  text and no output values**, because Checks on a public repository are
+  public.
+- apid owns the run record. githubd is the only writer to GitHub, and keeps
+  the Check ID, lease and last delivered version in its own delivery table,
+  `sandbox_job_pull_request_checks`.
+- A draft, or a base branch the trigger doesn't match, gets no Check. If the
+  pull request changes that way while its Check is already open, the Check ends
+  as `cancelled`.
+- A completed Check is never reopened. A commit that runs again, for example
+  after the pull request is reopened, gets a new Check with the same name.
+- A Check is updated at most every 5 seconds, and only when its text changes.
+- While GitHub is down, githubd retries for about a day. When GitHub refuses
+  the Check, it stops after 10 attempts, until the run changes.
+
+### 8. Limits
+
+These go in `pkg/api/limits.go`: triggers per account (32, and 0 on Free,
+where jobs are refused), base branches per trigger (16) and waiting pull
+request runs per account (100). At the last limit the Check fails and names
+it. Finished records are kept as long as their job, and at least 7 days.
+
+### 9. Switches
+
+`FAAS_SANDBOX_JOB_PULL_REQUESTS=1` on apid allows triggers and runs, and on
+githubd allows Checks. It defaults to off, on top of the `agents` capability.
+Turning it off stops new runs; running jobs finish and their open Checks still
+get a result.
+
+It also needs `FAAS_GITHUBD_AUTOMATION_EVENTS=1`. That switch does more than
+this feature: it publishes `gregale.github` events to every account with
+`agents`, which can start workflows and agent subscriptions, and starts the
+preview-database pull request handling. Turning it on is its own rollout step.
+
+## Alternatives
+
+- **Finish `pkg/ci`.** It needs a qualified runner image, storage and native
+  acceptance, and would give customers a second pipeline format and fewer
+  features.
+- **Let a pipeline stage use the event's commit.** Useful later, but it makes
+  the simplest case need an app, a stored workflow and a binding.
+- **Read the plan from a file in the repository.** Familiar from GitHub
+  Actions, but a pull request could then raise its own memory, network and
+  time limits. It needs its own trust rules.
+- **Tell customers to use GitHub Actions and the CLI.** Works today, and
+  remains the answer for forks. It needs an API key in GitHub and uses two
+  systems' compute.
+
+## Build order
+
+1. Trigger storage, API, Go client and MCP.
+2. Run records from pull request events, the admission worker, replacement and
+   the cache scope.
+3. Checks from githubd.
+4. CLI commands for definitions and triggers, the customer guide, a journey
+   against a test repository, and the switch.
+
+Each step is one PR and stays off until step 4.
+
+## To verify
+
+- A Check can be created on a fork's head commit in the base repository. If
+  GitHub refuses it, a required check stays missing, which also blocks the
+  merge, but without the explanation.
+
+## Not included
+
+GitHub's **Re-run** button, pushes to branches, comments with results, merge
+commits, matrix runs, and pipelines on a pull request's commit.

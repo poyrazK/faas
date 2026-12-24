@@ -46,6 +46,9 @@ const (
 	AIGatewayCostPerQualityPass  = "ai_gateway_cost_per_quality_pass"
 	AIGatewaySimulatedToolTrials = "ai_gateway_simulated_tool_trials"
 	AIGatewayFallbackAnalysis    = "ai_gateway_fallback_analysis"
+	// AIGatewayFreeAgents admits plans without the AI gateway to the agent
+	// allowance (ADR-20261223163000 slice 3).
+	AIGatewayFreeAgents = "ai_gateway_free_agents"
 
 	// AgentRunContexts admits agent runs that name an agent context
 	// (ADR-20261027090019 amendment 5). Off until every agentd, schedd and
@@ -78,6 +81,9 @@ const (
 	// AppHealthWorkers assesses worker pools in app health
 	// (ADR-20261102091500) for the accounts it releases.
 	AppHealthWorkers = "app_health_workers"
+	// IssueAutoCapture reports unhandled framework errors to Issues without
+	// code (ADR-20261223211542). Read by apid and imaged.
+	IssueAutoCapture = "issue_auto_capture"
 	// IssueRuntimeFailures opens Issues from runtime failures (OOM kills,
 	// failed boots, liveness failures, restart-loop parks;
 	// ADR-20261215205834) for the accounts it releases.
@@ -419,6 +425,15 @@ var catalog = []Spec{
 		Default:     Definition{Enabled: false, Default: false},
 	},
 	{
+		Key:         AIGatewayFreeAgents,
+		Label:       "Agents on the Free plan",
+		Description: "Let Free accounts run one Claude agent through the AI gateway on their own key, within the plan's agent allowance. The AI gateway's kill switch still applies.",
+		Consumers:   []string{"apid", "outboundd"},
+		Attributes:  []Attribute{AttributePlan},
+		ADR:         "ADR-20261223163000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
 		Key:         AIGateway,
 		Label:       "AI gateway",
 		Description: "Release the AI gateway preview to accounts. The kill switch turns the gateway off platform-wide; plan entitlement is still enforced.",
@@ -618,6 +633,16 @@ var catalog = []Spec{
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:         IssueAutoCapture,
+		Label:       "Automatic issue capture",
+		Description: "Load the capture hook into Node and Python apps whose issue_capture setting is auto, so unhandled framework errors and deliberate 5xx exceptions open Gregale Issues without code. New apps on a plan with Issues start with auto while this is on. Needs the issues and issue-ingest capabilities too. Off, new deployments get no hook and apid refuses captured events.",
+		ADR:         "ADR-20261223211542",
+		Consumers:   []string{"apid", "imaged"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "issues",
 	},
 	{
 		Key:         IssueRuntimeFailures,

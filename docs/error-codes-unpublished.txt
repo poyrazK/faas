@@ -238,3 +238,5 @@ postgres_database_task_unsupported
 plan_limit_secret_syncs
 secret_sync_*
 
+# First production release of a project (dark, ADR-20261223170000).
+project_release_start_*

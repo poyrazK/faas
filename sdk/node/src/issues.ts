@@ -89,6 +89,14 @@ interface FailureEvent extends IssueContext {
   frame_order?: 'newest-first';
 }
 
+/** Set by Gregale's automatic capture hook inside an app's VM
+ * (ADR-20261223211542). claim() leaves an error to this reporter;
+ * fatalEventID() names the event the hook stored for a crash. */
+interface AutomaticCapture { claim(error: unknown): void; fatalEventID?(error: unknown): string | undefined }
+function automaticCapture(): AutomaticCapture | undefined {
+  return (globalThis as Record<symbol, unknown>)[Symbol.for('gregale.issueCapture')] as AutomaticCapture | undefined;
+}
+
 /** Captures exceptions independently of trace sampling. The credential is a
  * deployment-bound issue ingest token or, inside a Gregale VM, the instance's
  * workload identity; never an owner API key. */
@@ -140,9 +148,12 @@ export function createIssueReporter(options: IssueReporterOptions) {
   let unmappedFrames = 0;
 
   function captureException(error: unknown, context: IssueContext = {}): string | undefined {
-    try { return capture(error, context); } catch { dropped++; return undefined; }
+    return captureAs(randomUUID(), error, context);
   }
-  function capture(error: unknown, context: IssueContext): string | undefined {
+  function captureAs(eventID: string, error: unknown, context: IssueContext): string | undefined {
+    try { return capture(eventID, error, context); } catch { dropped++; return undefined; }
+  }
+  function capture(eventID: string, error: unknown, context: IssueContext): string | undefined {
     if (stopped || queue.length >= maxQueue) { dropped++; return undefined; }
     const value = error instanceof Error ? error : new Error(String(error));
     function framesFor(value: Error): FailureEvent['frames'] {
@@ -165,7 +176,7 @@ export function createIssueReporter(options: IssueReporterOptions) {
     }
     const frames = framesFor(value);
     const event: FailureEvent = {
-      event_id: randomUUID(), occurred_at: new Date().toISOString(), exception_type: bounded(typeof value.name === 'string' && value.name.trim() ? value.name : 'Error',256),
+      event_id: eventID, occurred_at: new Date().toISOString(), exception_type: bounded(typeof value.name === 'string' && value.name.trim() ? value.name : 'Error',256),
       message: bounded(value.message,2048), stack_trace: value.stack ? bounded(value.stack,16384) : undefined, frames,
       trace_id: correlationID(context.trace_id, 32), span_id: correlationID(context.span_id, 16),
       request_id: context.request_id === undefined ? undefined : bounded(context.request_id,256),
@@ -239,6 +250,7 @@ export function createIssueReporter(options: IssueReporterOptions) {
     if (oversized()) event.tags = undefined;
     if (oversized()) { dropped++; return undefined; }
     queue.push(event);
+    automaticCapture()?.claim(error);
     queueMicrotask(() => { void flush(); });
     return event.event_id;
   }
@@ -290,7 +302,10 @@ export function createIssueReporter(options: IssueReporterOptions) {
    * Delivery on a process crash remains best effort; wrap handlers for normal
    * request/worker failures and flush during graceful shutdown. */
   function install() {
-    const monitor = (error: Error) => { try { captureException(error); } catch { dropped++; } };
+    // The automatic hook may have stored this crash already. Its event can
+    // still be refused, and delivery from here is only best effort, so both
+    // report it under one event ID and the server keeps the first.
+    const monitor = (error: Error) => { captureAs(automaticCapture()?.fatalEventID?.(error) ?? randomUUID(), error, {}); };
     process.on('uncaughtExceptionMonitor', monitor);
     return () => process.off('uncaughtExceptionMonitor', monitor);
   }

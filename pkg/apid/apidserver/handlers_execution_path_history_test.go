@@ -11,10 +11,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type pinnedExecutionPathStore struct {
-	*state.MemStore   // teststorecheck:allow implements the optional execution path history reader the handler type-asserts
+	MemStore          *state.MemStore
 	arg               sqlc.RequestAnalyticsExecutionPathHoursParams
 	previous, current time.Time
 	calls             int
@@ -30,7 +31,7 @@ func TestExecutionPathHistoryPreservesRankingEndHour(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	app := seedApp(t, e, "impact-api")
 	store := &pinnedExecutionPathStore{MemStore: e.store}
-	e.s.store = store
+	e.s.store = statetest.NewMem(store)
 	e.h = e.s.handler()
 	until := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
 	params := url.Values{"route": {"/checkout"}, "method": {"POST"}, "budget_ms": {"550"}, "until": {until.Format(time.RFC3339)}}

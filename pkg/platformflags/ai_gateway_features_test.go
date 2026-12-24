@@ -15,6 +15,7 @@ func TestAIGatewayFeaturesAreIndependent(t *testing.T) {
 		AIGatewayCostPerQualityPass,
 		AIGatewaySimulatedToolTrials,
 		AIGatewayFallbackAnalysis,
+		AIGatewayFreeAgents,
 	}
 	on := Definition{Enabled: true, Default: true}
 	for i, key := range features {

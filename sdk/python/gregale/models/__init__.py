@@ -225,6 +225,11 @@ from .api_key_response_approval_categories_item import APIKeyResponseApprovalCat
 from .api_key_response_role import APIKeyResponseRole
 from .api_key_response_scopes_item import APIKeyResponseScopesItem
 from .api_key_response_status import APIKeyResponseStatus
+from .api_sandbox_approval_check import APISandboxApprovalCheck
+from .api_sandbox_approval_check_stale_reason import APISandboxApprovalCheckStaleReason
+from .api_sandbox_approval_check_verdict import APISandboxApprovalCheckVerdict
+from .api_sandbox_approval_checks_response import APISandboxApprovalChecksResponse
+from .api_sandbox_approval_checks_response_availability import APISandboxApprovalChecksResponseAvailability
 from .api_sandbox_comparison_baseline import APISandboxComparisonBaseline
 from .api_sandbox_comparison_report import APISandboxComparisonReport
 from .api_sandbox_comparison_report_failure_side import APISandboxComparisonReportFailureSide
@@ -252,6 +257,8 @@ from .api_sandbox_receiver_invite_status import APISandboxReceiverInviteStatus
 from .api_sandbox_receiver_outcome import APISandboxReceiverOutcome
 from .api_sandbox_receiver_proof import APISandboxReceiverProof
 from .api_sandbox_receiver_url import APISandboxReceiverURL
+from .api_sandbox_release_gate import APISandboxReleaseGate
+from .api_sandbox_release_gate_status import APISandboxReleaseGateStatus
 from .api_sandbox_response import APISandboxResponse
 from .api_sandbox_response_status import APISandboxResponseStatus
 from .api_sandbox_run_report import APISandboxRunReport
@@ -277,7 +284,17 @@ from .api_sandbox_stripe_webhook import APISandboxStripeWebhook
 from .api_sandbox_stripe_webhook_data_object import APISandboxStripeWebhookDataObject
 from .api_sandbox_suite import APISandboxSuite
 from .api_sandbox_suite_response import APISandboxSuiteResponse
+from .api_sandbox_suite_run_report import APISandboxSuiteRunReport
+from .api_sandbox_suite_run_report_failure_code import APISandboxSuiteRunReportFailureCode
+from .api_sandbox_suite_run_report_stale_reason import APISandboxSuiteRunReportStaleReason
+from .api_sandbox_suite_run_report_verdict import APISandboxSuiteRunReportVerdict
+from .api_sandbox_suite_run_request import APISandboxSuiteRunRequest
+from .api_sandbox_suite_run_summary import APISandboxSuiteRunSummary
+from .api_sandbox_suite_runs_response import APISandboxSuiteRunsResponse
+from .api_sandbox_suite_runs_response_automatic_status import APISandboxSuiteRunsResponseAutomaticStatus
 from .api_sandbox_suite_save_request import APISandboxSuiteSaveRequest
+from .api_sandbox_suite_scenario_result import APISandboxSuiteScenarioResult
+from .api_sandbox_suite_scenario_result_status import APISandboxSuiteScenarioResultStatus
 from .api_sandbox_verification import APISandboxVerification
 from .app_agent_binding import AppAgentBinding
 from .app_binding_inventory import AppBindingInventory
@@ -296,6 +313,7 @@ from .app_costs_response import AppCostsResponse
 from .app_deploy_settings_condition import AppDeploySettingsCondition
 from .app_deploy_settings_condition_expected_settings import AppDeploySettingsConditionExpectedSettings
 from .app_effective_limits import AppEffectiveLimits
+from .app_effective_limits_issue_capture import AppEffectiveLimitsIssueCapture
 from .app_effective_limits_pause import AppEffectiveLimitsPause
 from .app_env_list_response import AppEnvListResponse
 from .app_env_list_response_env_by_scope import AppEnvListResponseEnvByScope
@@ -357,6 +375,7 @@ from .app_manifest_execution_mode_type_1 import AppManifestExecutionModeType1
 from .app_manifest_execution_mode_type_2_type_1 import AppManifestExecutionModeType2Type1
 from .app_manifest_execution_mode_type_3_type_1 import AppManifestExecutionModeType3Type1
 from .app_manifest_healthcheck import AppManifestHealthcheck
+from .app_manifest_issue_capture import AppManifestIssueCapture
 from .app_manifest_pause import AppManifestPause
 from .app_manifest_release_policy import AppManifestReleasePolicy
 from .app_manifest_restart_policy_type_1 import AppManifestRestartPolicyType1
@@ -731,6 +750,7 @@ from .create_app_request_cpu_millicores import CreateAppRequestCpuMillicores
 from .create_app_request_crawler_policy import CreateAppRequestCrawlerPolicy
 from .create_app_request_eviction_priority import CreateAppRequestEvictionPriority
 from .create_app_request_execution_mode import CreateAppRequestExecutionMode
+from .create_app_request_issue_capture import CreateAppRequestIssueCapture
 from .create_app_request_managed_kind import CreateAppRequestManagedKind
 from .create_app_request_pause import CreateAppRequestPause
 from .create_app_request_release_policy import CreateAppRequestReleasePolicy
@@ -850,6 +870,12 @@ from .create_outbound_integration_request_ai_provider import CreateOutboundInteg
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_platform_tenant_request import CreatePlatformTenantRequest
 from .create_preview_request import CreatePreviewRequest
+from .create_release_freeze_request import CreateReleaseFreezeRequest
+from .create_release_freeze_request_kind import CreateReleaseFreezeRequestKind
+from .create_release_gate_request import CreateReleaseGateRequest
+from .create_release_gate_request_comparison import CreateReleaseGateRequestComparison
+from .create_release_gate_request_kind import CreateReleaseGateRequestKind
+from .create_release_gate_request_labels import CreateReleaseGateRequestLabels
 from .create_release_recovery_request import CreateReleaseRecoveryRequest
 from .create_release_recovery_validation_cohort_request import CreateReleaseRecoveryValidationCohortRequest
 from .create_release_recovery_validation_request import CreateReleaseRecoveryValidationRequest
@@ -1000,6 +1026,8 @@ from .debug_running_response import DebugRunningResponse
 from .debug_suspected_dependency import DebugSuspectedDependency
 from .debug_suspected_dependency_reason import DebugSuspectedDependencyReason
 from .debug_suspected_dependency_type import DebugSuspectedDependencyType
+from .decide_release_approval_request import DecideReleaseApprovalRequest
+from .decide_release_approval_request_decision import DecideReleaseApprovalRequestDecision
 from .declared_route import DeclaredRoute
 from .declared_route_methods_item import DeclaredRouteMethodsItem
 from .delayed_task_after_request import DelayedTaskAfterRequest
@@ -2090,9 +2118,12 @@ from .list_org_api_keys_response import ListOrgAPIKeysResponse
 from .list_org_bucket_objects_response_200 import ListOrgBucketObjectsResponse200
 from .list_org_bucket_objects_response_200_items_item import ListOrgBucketObjectsResponse200ItemsItem
 from .list_production_rollout_outcomes_status import ListProductionRolloutOutcomesStatus
+from .list_release_approvals_response import ListReleaseApprovalsResponse
 from .list_release_event_routing_incident_handler_retry_selections_filter import (
     ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter,
 )
+from .list_release_freezes_response import ListReleaseFreezesResponse
+from .list_release_gates_response import ListReleaseGatesResponse
 from .list_release_recovery_accounts_outcome import ListReleaseRecoveryAccountsOutcome
 from .list_schedule_occurrences_response import ListScheduleOccurrencesResponse
 from .list_secrets_for_account_response import ListSecretsForAccountResponse
@@ -3731,6 +3762,8 @@ from .regression_rollback_verification_request import RegressionRollbackVerifica
 from .release_approval_decision import ReleaseApprovalDecision
 from .release_approval_decision_decision import ReleaseApprovalDecisionDecision
 from .release_approval_decision_role import ReleaseApprovalDecisionRole
+from .release_approval_policy import ReleaseApprovalPolicy
+from .release_approval_policy_approvers import ReleaseApprovalPolicyApprovers
 from .release_approval_status import ReleaseApprovalStatus
 from .release_approval_status_state import ReleaseApprovalStatusState
 from .release_automation import ReleaseAutomation
@@ -3918,12 +3951,17 @@ from .release_evidence import ReleaseEvidence
 from .release_freeze import ReleaseFreeze
 from .release_freeze_kind import ReleaseFreezeKind
 from .release_freeze_source import ReleaseFreezeSource
+from .release_freeze_status import ReleaseFreezeStatus
 from .release_freeze_weekly import ReleaseFreezeWeekly
 from .release_freeze_weekly_days_item import ReleaseFreezeWeeklyDaysItem
 from .release_funnel_drop_off_accounts_request import ReleaseFunnelDropOffAccountsRequest
 from .release_funnel_drop_off_accounts_request_period import ReleaseFunnelDropOffAccountsRequestPeriod
 from .release_funnel_drop_off_comparison import ReleaseFunnelDropOffComparison
 from .release_funnel_drop_off_request import ReleaseFunnelDropOffRequest
+from .release_gate import ReleaseGate
+from .release_gate_comparison import ReleaseGateComparison
+from .release_gate_kind import ReleaseGateKind
+from .release_gate_labels import ReleaseGateLabels
 from .release_gate_result import ReleaseGateResult
 from .release_gate_result_kind import ReleaseGateResultKind
 from .release_git_hub_production_check import ReleaseGitHubProductionCheck
@@ -4367,6 +4405,7 @@ from .schedule_policy_overlap import SchedulePolicyOverlap
 from .schedule_policy_version import SchedulePolicyVersion
 from .schedule_release_recovery_retention_body import ScheduleReleaseRecoveryRetentionBody
 from .schedule_release_recovery_retention_follow_up_days import ScheduleReleaseRecoveryRetentionFollowUpDays
+from .schedule_release_request import ScheduleReleaseRequest
 from .scheduled_cache_preparation import ScheduledCachePreparation
 from .scheduled_cache_preparation_failure_policy import ScheduledCachePreparationFailurePolicy
 from .scheduled_cache_staging import ScheduledCacheStaging
@@ -4375,6 +4414,7 @@ from .scheduled_release import ScheduledRelease
 from .scheduled_release_cache_candidate_start import ScheduledReleaseCacheCandidateStart
 from .scheduled_release_cache_cutover_delay_reason import ScheduledReleaseCacheCutoverDelayReason
 from .scheduled_release_cache_outcome import ScheduledReleaseCacheOutcome
+from .scheduled_release_list_response import ScheduledReleaseListResponse
 from .scheduled_release_state import ScheduledReleaseState
 from .scoped_app_env_response import ScopedAppEnvResponse
 from .scoped_app_secret_response import ScopedAppSecretResponse
@@ -4507,6 +4547,8 @@ from .set_password_request import SetPasswordRequest
 from .set_platform_tenant_status_request import SetPlatformTenantStatusRequest
 from .set_platform_tenant_status_request_status import SetPlatformTenantStatusRequestStatus
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
+from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
+from .set_release_approval_policy_request_approvers import SetReleaseApprovalPolicyRequestApprovers
 from .set_release_automation_request import SetReleaseAutomationRequest
 from .set_release_automation_request_rollout import SetReleaseAutomationRequestRollout
 from .set_release_recovery_fix_request import SetReleaseRecoveryFixRequest
@@ -4727,6 +4769,7 @@ from .update_app_request_execution_mode_type_2_type_1 import UpdateAppRequestExe
 from .update_app_request_execution_mode_type_3_type_1 import UpdateAppRequestExecutionModeType3Type1
 from .update_app_request_function_callables_type_0 import UpdateAppRequestFunctionCallablesType0
 from .update_app_request_function_input_schema_type_0 import UpdateAppRequestFunctionInputSchemaType0
+from .update_app_request_issue_capture import UpdateAppRequestIssueCapture
 from .update_app_request_pause import UpdateAppRequestPause
 from .update_app_request_release_policy_type_1 import UpdateAppRequestReleasePolicyType1
 from .update_app_request_release_policy_type_2_type_1 import UpdateAppRequestReleasePolicyType2Type1
@@ -5285,6 +5328,11 @@ __all__ = (
     "APIKeyResponseRole",
     "APIKeyResponseScopesItem",
     "APIKeyResponseStatus",
+    "APISandboxApprovalCheck",
+    "APISandboxApprovalChecksResponse",
+    "APISandboxApprovalChecksResponseAvailability",
+    "APISandboxApprovalCheckStaleReason",
+    "APISandboxApprovalCheckVerdict",
     "APISandboxComparisonBaseline",
     "APISandboxComparisonReport",
     "APISandboxComparisonReportFailureSide",
@@ -5312,6 +5360,8 @@ __all__ = (
     "APISandboxReceiverOutcome",
     "APISandboxReceiverProof",
     "APISandboxReceiverURL",
+    "APISandboxReleaseGate",
+    "APISandboxReleaseGateStatus",
     "APISandboxResponse",
     "APISandboxResponseStatus",
     "APISandboxRunReport",
@@ -5337,7 +5387,17 @@ __all__ = (
     "APISandboxStripeWebhookDataObject",
     "APISandboxSuite",
     "APISandboxSuiteResponse",
+    "APISandboxSuiteRunReport",
+    "APISandboxSuiteRunReportFailureCode",
+    "APISandboxSuiteRunReportStaleReason",
+    "APISandboxSuiteRunReportVerdict",
+    "APISandboxSuiteRunRequest",
+    "APISandboxSuiteRunsResponse",
+    "APISandboxSuiteRunsResponseAutomaticStatus",
+    "APISandboxSuiteRunSummary",
     "APISandboxSuiteSaveRequest",
+    "APISandboxSuiteScenarioResult",
+    "APISandboxSuiteScenarioResultStatus",
     "APISandboxVerification",
     "AppAgentBinding",
     "AppBindingInventory",
@@ -5356,6 +5416,7 @@ __all__ = (
     "AppDeploySettingsCondition",
     "AppDeploySettingsConditionExpectedSettings",
     "AppEffectiveLimits",
+    "AppEffectiveLimitsIssueCapture",
     "AppEffectiveLimitsPause",
     "AppEnvListResponse",
     "AppEnvListResponseEnvByScope",
@@ -5423,6 +5484,7 @@ __all__ = (
     "AppManifestExecutionModeType2Type1",
     "AppManifestExecutionModeType3Type1",
     "AppManifestHealthcheck",
+    "AppManifestIssueCapture",
     "AppManifestPause",
     "AppManifestReleasePolicy",
     "AppManifestRestartPolicyType1",
@@ -5787,6 +5849,7 @@ __all__ = (
     "CreateAppRequestCrawlerPolicy",
     "CreateAppRequestEvictionPriority",
     "CreateAppRequestExecutionMode",
+    "CreateAppRequestIssueCapture",
     "CreateAppRequestManagedKind",
     "CreateAppRequestPause",
     "CreateAppRequestReleasePolicy",
@@ -5897,6 +5960,12 @@ __all__ = (
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePlatformTenantRequest",
     "CreatePreviewRequest",
+    "CreateReleaseFreezeRequest",
+    "CreateReleaseFreezeRequestKind",
+    "CreateReleaseGateRequest",
+    "CreateReleaseGateRequestComparison",
+    "CreateReleaseGateRequestKind",
+    "CreateReleaseGateRequestLabels",
     "CreateReleaseRecoveryRequest",
     "CreateReleaseRecoveryValidationCohortRequest",
     "CreateReleaseRecoveryValidationRequest",
@@ -6046,6 +6115,8 @@ __all__ = (
     "DebugSuspectedDependency",
     "DebugSuspectedDependencyReason",
     "DebugSuspectedDependencyType",
+    "DecideReleaseApprovalRequest",
+    "DecideReleaseApprovalRequestDecision",
     "DeclaredRoute",
     "DeclaredRouteMethodsItem",
     "DelayedTaskAfterRequest",
@@ -7102,7 +7173,10 @@ __all__ = (
     "ListOrgBucketObjectsResponse200",
     "ListOrgBucketObjectsResponse200ItemsItem",
     "ListProductionRolloutOutcomesStatus",
+    "ListReleaseApprovalsResponse",
     "ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter",
+    "ListReleaseFreezesResponse",
+    "ListReleaseGatesResponse",
     "ListReleaseRecoveryAccountsOutcome",
     "ListScheduleOccurrencesResponse",
     "ListSecretsForAccountResponse",
@@ -8595,6 +8669,8 @@ __all__ = (
     "ReleaseApprovalDecision",
     "ReleaseApprovalDecisionDecision",
     "ReleaseApprovalDecisionRole",
+    "ReleaseApprovalPolicy",
+    "ReleaseApprovalPolicyApprovers",
     "ReleaseApprovalStatus",
     "ReleaseApprovalStatusState",
     "ReleaseAutomation",
@@ -8754,12 +8830,17 @@ __all__ = (
     "ReleaseFreeze",
     "ReleaseFreezeKind",
     "ReleaseFreezeSource",
+    "ReleaseFreezeStatus",
     "ReleaseFreezeWeekly",
     "ReleaseFreezeWeeklyDaysItem",
     "ReleaseFunnelDropOffAccountsRequest",
     "ReleaseFunnelDropOffAccountsRequestPeriod",
     "ReleaseFunnelDropOffComparison",
     "ReleaseFunnelDropOffRequest",
+    "ReleaseGate",
+    "ReleaseGateComparison",
+    "ReleaseGateKind",
+    "ReleaseGateLabels",
     "ReleaseGateResult",
     "ReleaseGateResultKind",
     "ReleaseGitHubProductionCheck",
@@ -9191,6 +9272,7 @@ __all__ = (
     "ScheduledReleaseCacheCandidateStart",
     "ScheduledReleaseCacheCutoverDelayReason",
     "ScheduledReleaseCacheOutcome",
+    "ScheduledReleaseListResponse",
     "ScheduledReleaseState",
     "ScheduleOccurrenceResponse",
     "ScheduleOccurrenceResponseStatus",
@@ -9200,6 +9282,7 @@ __all__ = (
     "SchedulePolicyVersion",
     "ScheduleReleaseRecoveryRetentionBody",
     "ScheduleReleaseRecoveryRetentionFollowUpDays",
+    "ScheduleReleaseRequest",
     "ScopedAppEnvResponse",
     "ScopedAppSecretResponse",
     "ScopedAppSecretResponseDeliveryStatus",
@@ -9323,6 +9406,8 @@ __all__ = (
     "SetPlatformTenantStatusRequest",
     "SetPlatformTenantStatusRequestStatus",
     "SetProjectEnvironmentSharedSecretRequest",
+    "SetReleaseApprovalPolicyRequest",
+    "SetReleaseApprovalPolicyRequestApprovers",
     "SetReleaseAutomationRequest",
     "SetReleaseAutomationRequestRollout",
     "SetReleaseRecoveryFixRequest",
@@ -9539,6 +9624,7 @@ __all__ = (
     "UpdateAppRequestExecutionModeType3Type1",
     "UpdateAppRequestFunctionCallablesType0",
     "UpdateAppRequestFunctionInputSchemaType0",
+    "UpdateAppRequestIssueCapture",
     "UpdateAppRequestPause",
     "UpdateAppRequestReleasePolicyType1",
     "UpdateAppRequestReleasePolicyType2Type1",

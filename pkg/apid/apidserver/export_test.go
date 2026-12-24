@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
+	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -91,6 +92,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sessioncookie"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"net/url"
@@ -1088,7 +1090,8 @@ func (r *cloneCoordinatorFixture) Postgres() **managedpostgres.Service        { 
 func (r *cloneCoordinatorFixture) Database() **cloneDatabaseDeadlineProvider  { return &r.database }
 func (r *cloneCoordinatorFixture) Project() *state.Project                    { return &r.project }
 func (r *cloneCoordinatorFixture) Srv() **server                              { return &r.srv }
-func (r *cloneCoordinatorFixture) Store() **cloneCoordinatorFailureStore      { return &r.store }
+func (r *cloneCoordinatorFixture) Store() **statetest.Pg                      { return &r.store }
+func (r *cloneCoordinatorFixture) Faults() *cloneCoordinatorFailureStore      { return r.faults }
 func (r cloneCoordinatorFixture) Targets(p0 *testing.T) []state.ProjectEnvironmentCloneWorkload {
 	return r.targets(p0)
 }
@@ -3238,3 +3241,20 @@ var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPrevie
 // DirectLoopback exposes directLoopback, the capability gateway's exemption
 // from the run-call routes' rate limit.
 var DirectLoopback = directLoopback
+
+// TenantConnectionRoutesForTest are the two kinds of API route, past the key.
+func (s *server) TenantConnectionRoutesForTest() (use, end http.HandlerFunc) {
+	serve := func(route accountHandler) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { route(w, r, state.Account{}) }
+	}
+	answer := func(_ *tenantconnections.Handler, w http.ResponseWriter, _ *http.Request, _ state.Account) {
+		w.WriteHeader(http.StatusOK)
+	}
+	return serve(s.tenantConnectionRoute(answer)), serve(s.tenantConnectionEndRoute(answer))
+}
+
+// ConfigureTenantConnectionPagesForTest mounts the connection pages on store.
+func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.Store, on bool) {
+	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
+	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
+}
