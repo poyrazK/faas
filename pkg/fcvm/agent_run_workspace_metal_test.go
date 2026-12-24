@@ -272,30 +272,8 @@ for d in range(200):
 // the first run's prompt and answer, which only its session files carry.
 func workspacePresetResumes(t *testing.T, r workspaceRunner, name string) {
 	preset, _ := agentpresets.Lookup(name)
-	const origin = "http://127.0.0.1:8099"
-	const script = `python3 /input/model.py 8099 /tmp/requests & 
-i=0; until node -e 'fetch("` + origin + `").then(()=>process.exit(0),()=>process.exit(1))'; do i=$((i+1)); [ $i -lt 50 ] || exit 90; sleep 0.2; done
-"$@" </dev/null; rc=$?; cat /tmp/requests; exit $rc`
 	request := func(command []string, prompt string) agentrunproto.Request {
-		args := []string{"sh", "-c", script, "sh", command[0]}
-		if name == "codex" { // as agentd's wireModels routes it to the relay
-			args = append(args, "-c", `model_provider="stub"`, "-c", `model_providers.stub.name="stub"`, "-c", `model_providers.stub.base_url="`+origin+`/v1"`,
-				"-c", `model_providers.stub.env_key="OPENAI_API_KEY"`, "-c", `model_providers.stub.wire_api="responses"`, "-c", "model_providers.stub.supports_websockets=false")
-		}
-		for _, arg := range command[1:] {
-			args = append(args, strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt))
-		}
-		req := workspaceRequest(180, preset.SessionPaths, args...)
-		req.Files = append(req.Files, agentrunproto.File{Path: "model.py", Content: agentModelStub})
-		anthropic := origin
-		if name == "opencode" {
-			anthropic += "/v1"
-		}
-		req.Env = map[string]string{"OPENAI_API_KEY": "stub", "ANTHROPIC_API_KEY": "stub", "ANTHROPIC_BASE_URL": anthropic}
-		for k, v := range preset.Env {
-			req.Env[k] = v
-		}
-		return req
+		return presetRequest(preset, command, prompt, agentModelStub, "", "")
 	}
 	first := r.run(t, "agent-ws-"+name, request(preset.Run, "FIRSTWORD"), "", nil, nil)
 	first.requireKept(t, agentrunproto.StatusSucceeded)
@@ -309,4 +287,35 @@ i=0; until node -e 'fetch("` + origin + `").then(()=>process.exit(0),()=>process
 		t.Fatalf("no model request held the whole conversation\nstdout %s\nstderr %s", next.Stdout, next.Stderr)
 	}
 	t.Logf("%s: %d KiB archive; first run %s, continued run %s", name, len(first.archive)>>10, first.took, next.took)
+}
+
+// presetRequest runs a preset's own command with prompt against stub, a
+// stand-in model server started beside it, and prints what stub logged.
+// stubArgs is shell text; after runs once the harness has exited.
+func presetRequest(preset agentpresets.Preset, command []string, prompt string, stub []byte, stubArgs, after string) agentrunproto.Request {
+	const origin = "http://127.0.0.1:8099"
+	script := `python3 /input/model.py 8099 /tmp/requests ` + stubArgs + ` &
+i=0; until node -e 'fetch("` + origin + `").then(()=>process.exit(0),()=>process.exit(1))'; do i=$((i+1)); [ $i -lt 50 ] || exit 90; sleep 0.2; done
+"$@" </dev/null; rc=$?; cat /tmp/requests
+` + after + `
+exit $rc`
+	args := []string{"sh", "-c", script, "sh", command[0]}
+	if preset.Name == "codex" { // as agentd's wireModels routes it to the relay
+		args = append(args, "-c", `model_provider="stub"`, "-c", `model_providers.stub.name="stub"`, "-c", `model_providers.stub.base_url="`+origin+`/v1"`,
+			"-c", `model_providers.stub.env_key="OPENAI_API_KEY"`, "-c", `model_providers.stub.wire_api="responses"`, "-c", "model_providers.stub.supports_websockets=false")
+	}
+	for _, arg := range command[1:] {
+		args = append(args, strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt))
+	}
+	req := workspaceRequest(180, preset.SessionPaths, args...)
+	req.Files = append(req.Files, agentrunproto.File{Path: "model.py", Content: stub})
+	anthropic := origin
+	if preset.Name == "opencode" {
+		anthropic += "/v1"
+	}
+	req.Env = map[string]string{"OPENAI_API_KEY": "stub", "ANTHROPIC_API_KEY": "stub", "ANTHROPIC_BASE_URL": anthropic}
+	for k, v := range preset.Env {
+		req.Env[k] = v
+	}
+	return req
 }
