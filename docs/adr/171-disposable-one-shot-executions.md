@@ -435,7 +435,7 @@ every restored Run still spent about 1.7 s of CPU importing NumPy and pandas.
    alive at the end, which Python does not promise either. A program that raises or calls `sys.exit` exits as
    usual.
 
-On the AWS test host a small Run restored from a template now takes 0.21 s
+On the AWS test host a small Run restored from a template now takes 0.2–0.4 s
 instead of 1.9–2.7 s
 ([evidence](../ops/evidence/20261224-run-data-warm-template/README.md)).
 

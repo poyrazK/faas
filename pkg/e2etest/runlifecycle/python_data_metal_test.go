@@ -44,7 +44,7 @@ def main(input, context):
 `
 
 // pythonDataWarmCPUMS is the most CPU a small Run may use after a template
-// restore. On the AWS test host it uses about 200 ms; tearing the libraries
+// restore. On the AWS test host it uses 200–300 ms; tearing the libraries
 // down at exit makes that 800 ms, and importing them in the Run 1,700 ms.
 const pythonDataWarmCPUMS = 600
 
