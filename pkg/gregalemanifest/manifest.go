@@ -1728,6 +1728,9 @@ type DevConfig struct {
 	// Watch runs a development server instead of the production build
 	// (`gregale dev --watch`, ADR-1170).
 	Watch *DevWatchConfig `yaml:"watch,omitempty"`
+	// Sandbox holds the defaults of `gregale sandbox dev`
+	// (ADR-20261218140941 amendment 7).
+	Sandbox *DevSandboxConfig `yaml:"sandbox,omitempty"`
 }
 
 // ParseDevTTL parses a `gregale dev` lease from `--ttl` or `dev.ttl`. It
@@ -1781,6 +1784,9 @@ func (c *DevConfig) Validate() error {
 		}).Resolve(); problem != nil {
 			return fmt.Errorf("dev: postgres_seed: %s", problem.Detail)
 		}
+	}
+	if err := c.Sandbox.Validate(); err != nil {
+		return err
 	}
 	return c.Watch.Validate()
 }
