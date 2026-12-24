@@ -1,0 +1,296 @@
+# ADR-20261224104108 · Service marketplace: publishers sell routes, agents and MCP tools to other accounts
+
+- **Status:** accepted (owner, 2026-12-24); internal only
+- **Date:** 2026-12-24
+- **Builds on:** ADR-20261218143724 §3 (agents in other accounts, paid
+  skills), ADR-20261126175800 (MCP listing), ADR-20261123192254 (MCP per-tool
+  billing), ADR-1505 (usage is durable before a billed response completes),
+  ADR-215 (async routes)
+- **Leaves open:** ADR-20261018212918 rejected collecting money for sellers.
+  This ADR moves no real money, so that decision stands (§6)
+
+## Context
+
+A customer who needs one capability, such as summarizing documents at scale,
+has to build and run it. Another customer may already run it on Gregale and
+want to sell it.
+
+Most of the selling side exists:
+
+- **API monetization** identifies an app's consumers, prices requests, routes
+  and app-reported units, and produces statements.
+- **MCP listings** give one sold MCP server a public page.
+- **Agents in other accounts** have a listing, an allowance with a monthly
+  limit, and one charge per completed paid handoff.
+
+Three things stop this from being a marketplace:
+
+- **No shared catalog.** Each seller has a separate page, or none.
+- **No shared account.** A buyer signs up with every seller and holds a key
+  for each. Only agents can be called with the buyer's own Gregale account.
+- **No shared bill.** Each seller invoices through its own payment provider.
+
+Consumer billing also charges for any response the app itself returns,
+including its own 4xx and 5xx (`pkg/gateway/consumer_usage_filter.go`). A
+marketplace buyer should not pay for a failed call.
+
+## Owner decisions (2026-12-24)
+
+1. **What can be sold:** HTTP routes, hosted agents and MCP tools, all in the
+   first internal version.
+2. **Pricing:** a fixed price per successful call, or a price per unit the app
+   reports. The publisher picks one per listing.
+3. **Access:** Gregale's own accounts only.
+4. **Legal and payment questions are out of scope.** The marketplace stays
+   internal for months.
+
+Everything below is this ADR's proposal.
+
+## Decision
+
+### 1. A listing sells one thing
+
+A **listing** belongs to one app and has one kind:
+
+| Kind | Sells | Success means |
+|---|---|---|
+| `route` | One method and path template, such as `POST /summarize` | The app answered 2xx and the response finished |
+| `mcp` | Chosen tools of one MCP server | `tools/call` returned a result without `isError` |
+| `agent` | One skill on the app's agent card | The handoff completed and passed the skill's output contract |
+
+It holds:
+
+- a publisher name and a service name, which form its address
+  (`acme/doc-summary`);
+- a title, summary, category and example input and output;
+- the input schema: from the app's OpenAPI document, the MCP tool list or the
+  agent card;
+- one pricing model (§3);
+- a data statement: what is stored, for how long, and which outside services
+  receive it. This is required to publish.
+
+Every change writes an immutable **revision**. A call records the revision it
+was admitted under. A price rise reaches existing buyers 14 days after it is
+published; a price cut applies at once.
+
+### 2. A buyer enables a service, then calls it with its own key
+
+An owner or admin of the buying organization enables a listing and sets a
+**monthly limit**. This creates a **subscription**. There is no default limit:
+the buyer must choose one.
+
+**Routes and MCP** are called through one host:
+
+```
+POST https://market.<apps domain>/acme/doc-summary
+Authorization: Bearer <Gregale API key>
+```
+
+1. `gatewayd-internal` authenticates the Gregale key. It needs the new scope
+   `market:call`. The scope grants nothing else, so a key placed in an app
+   cannot manage the account.
+2. It finds the live listing and the organization's subscription. If either is
+   missing, the answer is the same `404 market_service_not_found`.
+3. It reserves the call's highest possible price (§4).
+4. It **removes the `Authorization` header**, then forwards to the publisher's
+   route through the normal path: wake, limits and edge rules all apply. The
+   publisher never sees the buyer's key.
+5. It settles the reservation from the outcome.
+
+The market host lives in the gateway because apid is not on the request path.
+`market` joins the reserved app names. Check that no production app holds the
+name before slice 2 ships.
+
+**What the publisher sees.** The app gets `X-Faas-Market-Subscription`, an ID
+that is different for each publisher, so two publishers cannot match up a
+buyer. It also gets `X-Faas-Market-Call`, one ID per call. The gateway strips
+both from any request that did not come through the market host. The buyer's
+account, organization and email are not sent.
+
+**Direct calls.** A listing can set `market_only`. Its route then refuses
+requests that arrive on the app's own host, so nobody can skip the price. This
+is the default for new route listings.
+
+**Agents** keep their built path. Enabling an `agent` listing creates the
+existing listing and allowance records, and the buyer calls the agent with
+`gregale_handoff` or over A2A. There is no second way to call an agent. One
+difference follows: an agent's publisher sees the consumer reference
+`gregale-org:<org-id>`, as today.
+
+### 3. Pricing
+
+Prices are USD, in integer millicents (100,000 is $1.00).
+
+- **Per call.** One fixed price for each successful call. An `mcp` listing can
+  set a price per tool.
+- **Per unit.** A price for each unit the app reports, such as a page. Routes
+  and MCP tools report it in the existing `Gregale-Usage` header or trailer.
+  Agents report it in a new optional `usage` field on
+  `gregale_complete_handoff`.
+
+A per-unit listing must declare **`max_units_per_call`**. The gateway reserves
+that amount before the call, and never charges above it. The buyer sees the
+highest price of one call before enabling the service.
+
+| Outcome | Charge |
+|---|---|
+| Success | The fixed price, or reported units × price |
+| Success, but no units reported | Nothing; counted as `unmetered` on the publisher's page |
+| The app returned an error | Nothing |
+| Platform failure or gateway refusal | Nothing |
+| The buyer disconnects after the app answered 2xx | Per call: the fixed price. Per unit: the units reported so far, or one unit if none |
+
+The disconnect rule exists because a buyer could otherwise read a whole
+streamed answer, hang up before the trailer and pay nothing.
+
+The publisher pays for the compute and AI a failed call used. Its page shows
+the failure rate and that cost.
+
+### 4. The limit holds while calls run in parallel
+
+Checking the limit after a call would let 1,000 parallel calls pass a limit
+meant for one. Each call therefore reserves first:
+
+- The buyer's prepaid balance is one row per account, with the same kind of
+  reservation. A call needs room in both.
+- One counter row per subscription and UTC month holds `reserved` and
+  `charged`. Admission adds the highest price to `reserved` only if
+  `reserved + charged + price ≤ limit`, in one statement. Over the limit, the
+  answer is `402 market_limit_reached`.
+- Settling moves the real amount to `charged` and releases the rest, in the
+  same transaction as the ledger entries.
+- The settlement is durable before the last response bytes are sent, as
+  ADR-1505 does for consumer usage. If it cannot be stored, the response is
+  aborted and nothing is charged.
+- A reservation left by a dead gateway is released after the call's longest
+  possible duration. Released calls are free.
+
+This adds two short transactions to each paid call. One buyer's calls serialize
+on its counter and balance rows. Slice 3 measures this before any wider use; if
+it is too slow, a gateway can lease a block of budget instead of one call.
+
+### 5. The ledger
+
+`market_ledger_entries` is append-only: a trigger refuses edits and deletes.
+Each movement of money is one row, and a database `CHECK` makes its amounts sum
+to zero:
+
+| Column | Amount for a $0.02 call at a 15% fee |
+|---|---|
+| Buyer balance | −2,000 |
+| Publisher earnings | +1,700 |
+| Gregale fee | +300 |
+| Issued test credit | 0 |
+
+- The fee is the hot setting `market_fee_basis_points`, copied into each
+  revision. **15% is a placeholder, not a decision.** The fee is rounded down,
+  so rounding favors the publisher.
+- One call has at most one charge: the call ID is unique.
+- A refund writes one reversing row. Nothing is edited or deleted, and the rows
+  outlive the app, the listing and the subscription.
+- A daily check compares calls, counters and ledger rows, and alerts on any
+  difference.
+
+**No double billing.** A market call writes zero units to the publisher's own
+consumer usage. A market handoff writes a ledger charge instead of an
+`agent_task_charges` row. The market revision's price replaces the card's
+`price_cents` for that handoff.
+
+### 6. Test money only
+
+There is no checkout, payout or invoice.
+
+- An operator grants test credit: `gregalectl accounts market-credit`.
+- Every ledger row has `livemode`, and a database `CHECK` keeps it `false`.
+  Test balances can therefore never become real money by a configuration
+  change. Real money needs a migration and its own ADR.
+- That ADR must choose the payment provider. Known so far: the policies of
+  both Polar and Paddle exclude marketplaces, so today's billing provider
+  cannot be reused.
+
+Publishers still pay Gregale for their normal compute and AI use.
+
+### 7. Catalog
+
+- `GET /v1/market/services?q=&category=&kind=` and
+  `GET /v1/market/services/{publisher}/{service}`.
+- Each entry shows the price, the highest price of one call, success rate, p50
+  and p95 latency over 30 days, and the data statement. Measurements appear
+  after 100 calls.
+- CLI: `gregale market search|show|enable|call|usage` for buyers, and
+  `gregale market publish|unpublish|earnings` for publishers.
+- Publishing refuses an app with no live production release, and makes one
+  real call with the example input. A failed example is not published.
+- An operator can suspend a listing. New calls stop at once; running calls
+  finish and settle.
+
+### 8. Long work
+
+A `route` listing whose route has an async edge rule (ADR-215) answers `202`.
+The usual status URL needs the publisher's own account, so the buyer gets a
+market one instead: `GET https://market.<apps domain>/calls/{call-id}`. Only
+the buying organization can read it. The reservation stays open until the job
+ends, and the job's final state decides the charge.
+
+Async routes take JSON bodies only. A large document is passed as a signed URL
+to the buyer's own storage. File upload is not in this version.
+
+### 9. Release
+
+- One platform flag, `service_marketplace`, account-level and off. Publisher
+  and buyer must both be in it.
+- Capability `service-marketplace`, maturity `internal`. While off, the routes
+  do not exist, and the CLI commands and OpenAPI entries stay hidden.
+- Turning the flag off refuses new calls. Open reservations still settle.
+- New code goes in `pkg/market` (pricing and ledger rules),
+  `pkg/apid/market` (owner and catalog API) and `pkg/gateway` (the market
+  host). Limits go in `pkg/api/limits.go`.
+
+## Slices
+
+| # | Slice | Proves |
+|---|---|---|
+| 1 | Tables, revisions, ledger rules, test credit, flag | Rows sum to zero; a repeated settlement changes nothing |
+| 2 | Market host, `market:call`, subscriptions, `market_only`, routes with a per-call price | An account calls another account's route with its own key |
+| 3 | Per-unit pricing, streaming, disconnects, load test | The limit holds under parallel calls |
+| 4 | Async calls and the market status URL | A long document settles after its job ends |
+| 5 | MCP tools and agents | All three kinds write the same ledger |
+| 6 | Catalog, CLI, publisher earnings, refunds, daily check | A stranger to the code can find and use a service |
+| 7 | A document summary service of our own, plus a journey from a second account | The whole flow on production |
+
+Slices 2 to 4 are the core. Slice 5 reads MCP results in the gateway, which it
+does not do today.
+
+## Alternatives rejected
+
+- **Only join up the existing listings.** Buyers would still need one sign-up,
+  key and invoice per seller, which is the problem to solve.
+- **Give each buyer a consumer key for the publisher's app.** It needs little
+  new code, but a buyer would hold one key per service, and the publisher
+  could read that key.
+- **Charge from consumer statements at month end.** The limit could not be
+  enforced during the month, and failed calls would be billed.
+- **Proxy calls through apid.** It would put the control plane on the request
+  path.
+- **Run the publisher's code in the buyer's account.** It would expose the
+  publisher's code and keys to the buyer.
+
+## Consequences
+
+- A publisher sells without building sign-up, keys or billing.
+- A buyer needs one key, sees one balance, and has a limit for each service.
+- Buyer data reaches another customer's app. The data statement is a promise
+  by the publisher; Gregale does not verify it. That is acceptable between our
+  own accounts, and must be settled before anyone else joins.
+- A publisher can over-report units up to `max_units_per_call`. Buyers see
+  units per call; nothing checks them.
+- The publisher's request logs include market calls, with the buyer's IP
+  address. Slice 2 must remove the address before the call is logged.
+
+## Open before anyone outside Gregale joins
+
+1. Real payments, tax, refunds and payouts (§6).
+2. Publisher identity checks, service review and abuse reports.
+3. The fee.
+4. Whether publishers may resell AI model output on their own provider keys;
+   some providers restrict resale.
