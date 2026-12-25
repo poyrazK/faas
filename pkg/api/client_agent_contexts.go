@@ -217,6 +217,19 @@ func (c *Client) DeleteAgentContextBinding(ctx context.Context, slug, integratio
 	return c.do(ctx, http.MethodDelete, agentContextBindingsPath+"/"+url.PathEscape(slug)+"/"+url.PathEscape(integrationID), nil, nil)
 }
 
+// SetHostedAgentContextBinding makes a hosted agent's model calls inject a
+// context.
+func (c *Client) SetHostedAgentContextBinding(ctx context.Context, agent string, req PutAgentContextBindingRequest) (AgentContextBinding, error) {
+	var out AgentContextBinding
+	return out, c.do(ctx, http.MethodPut, "/v1/agent-context-agent-bindings/"+url.PathEscape(agent), req, &out)
+}
+
+// DeleteHostedAgentContextBinding stops a hosted agent's model calls
+// injecting a context.
+func (c *Client) DeleteHostedAgentContextBinding(ctx context.Context, agent string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/agent-context-agent-bindings/"+url.PathEscape(agent), nil, nil)
+}
+
 // ListAgentContextBindings lists the account's context bindings.
 func (c *Client) ListAgentContextBindings(ctx context.Context) (AgentContextBindingList, error) {
 	var out AgentContextBindingList

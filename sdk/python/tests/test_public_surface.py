@@ -25,10 +25,12 @@ def test_only_the_preview_client_runs_disposable_executions() -> None:
 def test_generated_trees_split_by_maturity() -> None:
     assert importlib.util.find_spec("gregale.api.apps") is not None
     # Core realtime is beta (ADR-20261123074615), so it ships in gregale;
-    # queues is still preview.
+    # email is still preview.
     assert importlib.util.find_spec("gregale.api.realtime") is not None
-    assert importlib.util.find_spec("gregale.api.queues") is None
-    assert importlib.util.find_spec("gregale.preview.api.queues") is not None
+    assert importlib.util.find_spec("gregale.api.email") is None
+    assert importlib.util.find_spec("gregale.preview.api.email") is not None
+    # Dead letters are beta and share the queues tag.
+    assert importlib.util.find_spec("gregale.api.queues.list_dead_letter_events") is not None
 
 
 def test_preview_shares_the_generator_types_and_clients() -> None:

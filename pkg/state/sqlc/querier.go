@@ -222,6 +222,9 @@ type Querier interface {
 	// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
 	AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
+	// The runs of the agent the tenant's plan in effect at the given time
+	// includes per UTC month, and how many of that month's runs used them.
+	AgentRunsIncludedAt(ctx context.Context, db DBTX, arg AgentRunsIncludedAtParams) (AgentRunsIncludedAtRow, error)
 	AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error)
 	AgentTriggerForSource(ctx context.Context, db DBTX, arg AgentTriggerForSourceParams) ([]byte, error)
 	// Check all receipts before dispatch, even when the new tool isn't a queue
@@ -1607,6 +1610,9 @@ type Querier interface {
 	// Every tenant's AI gateway tokens and cost over the window, for the
 	// ranked list.
 	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
+	// Every tenant's finished hosted agent runs and their model spend over the
+	// window, for the ranked list (ADR-20261222164500).
+	Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
 	Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error)
@@ -1641,6 +1647,11 @@ type Querier interface {
 	// The tenant's AI gateway usage per integration and calling app over the
 	// window (ADR-20261212122309); an external caller has no app.
 	Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Customer360TenantAIUsageParams) ([]Customer360TenantAIUsageRow, error)
+	// The tenant's hosted agent runs that finished in the window, per agent
+	// (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
+	// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out;
+	// a run on the customer's own model key costs the seller nothing.
+	Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg Customer360TenantAgentRunsParams) ([]Customer360TenantAgentRunsRow, error)
 	// The tenant's usage per app over the window.
 	// compute_ms counts unbilled requests' execution time too
 	// (ADR-20261209093623 amendment 1); billing reads compute_ms alone.
@@ -1779,6 +1790,7 @@ type Querier interface {
 	// §5: every cap back to the plan default.
 	DeleteAgentConnectionLimits(ctx context.Context, db DBTX, keyID pgtype.UUID) error
 	DeleteAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) error
+	DeleteAgentRunChargeQueue(ctx context.Context, db DBTX, runID pgtype.UUID) error
 	DeleteAgentUndoRecordsBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	DeleteAlertChannelResolveRetry(ctx context.Context, db DBTX, arg DeleteAlertChannelResolveRetryParams) error
 	DeleteAlertChannelStandDown(ctx context.Context, db DBTX, arg DeleteAlertChannelStandDownParams) error
@@ -2772,6 +2784,10 @@ type Querier interface {
 	ExtendQueueLeaseReceipt(ctx context.Context, db DBTX, arg ExtendQueueLeaseReceiptParams) error
 	ExtendWorkflowRunLeaseFenced(ctx context.Context, db DBTX, arg ExtendWorkflowRunLeaseFencedParams) (int64, error)
 	ExternalTriggerReplayRecord(ctx context.Context, db DBTX, arg ExternalTriggerReplayRecordParams) (TriggerRecord, error)
+	// Context packages that follow a branch through an installation that lost the
+	// repository (ADR-20261218233807 amendment 10): their status says so instead
+	// of showing the last good sync. No repositories means all of them.
+	FailAgentContextGitSyncs(ctx context.Context, db DBTX, arg FailAgentContextGitSyncsParams) error
 	// A failed refresh waits for the hourly retry, not the next pass.
 	FailAnalyticsCohortRefresh(ctx context.Context, db DBTX, arg FailAnalyticsCohortRefreshParams) error
 	FailAutomaticRouteCheck(ctx context.Context, db DBTX, arg FailAutomaticRouteCheckParams) (int64, error)
@@ -3622,6 +3638,7 @@ type Querier interface {
 	// even when a stage reuses a production name; apid checks its environment.
 	GetStoredWorkflowRevision(ctx context.Context, db DBTX, arg GetStoredWorkflowRevisionParams) (StoredWorkflowRevision, error)
 	GetSyntheticCheck(ctx context.Context, db DBTX, arg GetSyntheticCheckParams) (SyntheticCheck, error)
+	GetTenantAgentRunCharge(ctx context.Context, db DBTX, arg GetTenantAgentRunChargeParams) (GetTenantAgentRunChargeRow, error)
 	GetTenantWorkflowScheduleCursor(ctx context.Context, db DBTX, arg GetTenantWorkflowScheduleCursorParams) (PlatformTenantWorkflowScheduleCursor, error)
 	// Reads the dedupe row for a retry of POST /v1/uploads/{id}/commit.
 	// Returns 0 rows if the original commit never wrote (handler
@@ -3866,6 +3883,8 @@ type Querier interface {
 	InsertAgentPoolWorker(ctx context.Context, db DBTX, arg InsertAgentPoolWorkerParams) error
 	InsertAgentQueueCall(ctx context.Context, db DBTX, arg InsertAgentQueueCallParams) (AgentQueueCall, error)
 	InsertAgentResultCall(ctx context.Context, db DBTX, arg InsertAgentResultCallParams) (AgentResultCall, error)
+	InsertAgentRunCharge(ctx context.Context, db DBTX, arg InsertAgentRunChargeParams) error
+	InsertAgentRunChargeWaiver(ctx context.Context, db DBTX, arg InsertAgentRunChargeWaiverParams) error
 	// ADR-20261112080601: written next to the agent's activity row.
 	InsertAgentUndoRecord(ctx context.Context, db DBTX, arg InsertAgentUndoRecordParams) error
 	InsertAgentWorkContract(ctx context.Context, db DBTX, arg InsertAgentWorkContractParams) error
@@ -4980,6 +4999,8 @@ type Querier interface {
 	LinkProjectBindingVerificationMember(ctx context.Context, db DBTX, arg LinkProjectBindingVerificationMemberParams) (int64, error)
 	LinkReleaseEventRoutingHandlerFollowupReplay(ctx context.Context, db DBTX, arg LinkReleaseEventRoutingHandlerFollowupReplayParams) (int64, error)
 	LinkReleaseEventRoutingRetryBatchHandlerReplay(ctx context.Context, db DBTX, arg LinkReleaseEventRoutingRetryBatchHandlerReplayParams) (int64, error)
+	// Lists on a new draft the runs PlanTenantAgentRunCharges counts.
+	LinkStatementAgentRuns(ctx context.Context, db DBTX, arg LinkStatementAgentRunsParams) error
 	// Metadata of the group values linked to a project environment and to an app
 	// scope, without ciphertext.
 	LinkedSecretGroupValues(ctx context.Context, db DBTX, arg LinkedSecretGroupValuesParams) ([]LinkedSecretGroupValuesRow, error)
@@ -5213,6 +5234,12 @@ type Querier interface {
 	ListBindingVerificationRunSummaries(ctx context.Context, db DBTX, arg ListBindingVerificationRunSummariesParams) ([]ListBindingVerificationRunSummariesRow, error)
 	ListBindingVerificationTasks(ctx context.Context, db DBTX, arg ListBindingVerificationTasksParams) ([]ListBindingVerificationTasksRow, error)
 	ListBuildsAwaitingImage(ctx context.Context, db DBTX, arg ListBuildsAwaitingImageParams) ([]ListBuildsAwaitingImageRow, error)
+	// Finished runs admitted under an offer without a charge, oldest finish
+	// first. A run whose delivery failed did its work and kept its result, so it
+	// is charged like a succeeded one. A usage-priced run waits until none of its
+	// model calls can still settle; one on the customer's own model key costs the
+	// seller nothing.
+	ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListChargeableAgentRunsRow, error)
 	// Original dispatch ownership survives source lease and catalog cleanup.
 	ListCloneCheckpointMigrationAdoptionsForRetirement(ctx context.Context, db DBTX, arg ListCloneCheckpointMigrationAdoptionsForRetirementParams) ([]ProjectEnvironmentCloneMigrationAdoption, error)
 	// The permanent fence retains original source leases and their instance owners.
@@ -6029,6 +6056,8 @@ type Querier interface {
 	// skipped by the caller.
 	ListSyntheticGateProbeTargets(ctx context.Context, db DBTX, batchLimit int32) ([]ListSyntheticGateProbeTargetsRow, error)
 	ListTCPListenerTLSObservations(ctx context.Context, db DBTX, listenerID pgtype.UUID) ([]AppTcpListenerTlsObservation, error)
+	// Newest finish first, keyset-paged on (finished_at, run_id).
+	ListTenantAgentRunCharges(ctx context.Context, db DBTX, arg ListTenantAgentRunChargesParams) ([]ListTenantAgentRunChargesRow, error)
 	// Tenant schedule candidates are one row per active tenant/app binding. The
 	// composite cursor prevents large tenants from being starved by the page cap.
 	ListTenantWorkflowScheduleCandidates(ctx context.Context, db DBTX, arg ListTenantWorkflowScheduleCandidatesParams) ([]ListTenantWorkflowScheduleCandidatesRow, error)
@@ -6115,6 +6144,8 @@ type Querier interface {
 	// per-account advisory lock so the active-fork limits hold under concurrent
 	// requests; expired-but-unswept rows do not count against the limits.
 	LockAccountAppForks(ctx context.Context, db DBTX, accountID pgtype.UUID) error
+	// The same account row lock that drafting a statement takes.
+	LockAccountForAgentCharges(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	// Serializes creates in one account, so two cannot both pass the catalog
 	// limit (ADR-20261221215854 §1). The count is a second statement: this one's
 	// snapshot predates the wait for the lock.
@@ -6139,6 +6170,8 @@ type Querier interface {
 	// still waiting for this parent consumes a fan-out slot.
 	LockAgentPrerequisites(ctx context.Context, db DBTX, arg LockAgentPrerequisitesParams) ([]LockAgentPrerequisitesRow, error)
 	LockAgentQueueCalls(ctx context.Context, db DBTX, accountID string) error
+	// The drafts and finalized statements that bill the run.
+	LockAgentRunStatements(ctx context.Context, db DBTX, runID pgtype.UUID) ([]LockAgentRunStatementsRow, error)
 	LockAgentTriggerTarget(ctx context.Context, db DBTX, appID pgtype.UUID) (LockAgentTriggerTargetRow, error)
 	// ADR-20261215113800. The caller locked and verified the worker's claim
 	// and native invocation. Retain the producer row through the checkpoint write.
@@ -7871,6 +7904,10 @@ type Querier interface {
 	PlainReplayIdentity(ctx context.Context, db DBTX, parentInvocationID pgtype.UUID) (PlainReplayIdentityRow, error)
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
+	// The tenant's charges in the period that no finalized statement bills,
+	// waived ones left out, per agent, offer revision and price. Usage-priced
+	// runs have no unit price: theirs is 0.
+	PlanTenantAgentRunCharges(ctx context.Context, db DBTX, arg PlanTenantAgentRunChargesParams) ([]PlanTenantAgentRunChargesRow, error)
 	// What a customer has at the given time (§3): the features of its plan in
 	// effect (restricted is false without a plan, or with one whose features are
 	// null), its live grants, and when either next changes by itself. No row: no
@@ -9887,9 +9924,10 @@ type Querier interface {
 	// hour range to read minutes only. Groups are (dimension, method) over the
 	// window, top sqlc.arg(group_limit) by requests, the rest folded into one
 	// __other__ group; with hourly they are also split by UTC bucket (callers
-	// zero-fill). group_by 'status' groups the route rows by HTTP status. The
-	// route/method filter applies to route rows only, so callers pass group_by
-	// 'route' or 'status' with it. So does the status filter (status_min to
+	// zero-fill). group_by 'status' groups the route rows by HTTP status and
+	// 'status_class' by its class (2xx, 5xx). The route/method filter applies to
+	// route rows only, so callers pass group_by 'route', 'status' or
+	// 'status_class' with it. So does the status filter (status_min to
 	// status_max, both 0 for none): only route rows carry a status, the other
 	// kinds are written with status 0. A bucket counts when it starts inside the
 	// window. latency_hist is the groups' merged histogram, summed bucket by
@@ -11048,6 +11086,10 @@ type Querier interface {
 	StartReleaseEventRoutingReceiptWatch(ctx context.Context, db DBTX, arg StartReleaseEventRoutingReceiptWatchParams) (ReleaseEventRoutingReceiptWatch, error)
 	StartReleaseEventRoutingRetryBatchDelivery(ctx context.Context, db DBTX, arg StartReleaseEventRoutingRetryBatchDeliveryParams) error
 	StartScenarioRecorder(ctx context.Context, db DBTX, arg StartScenarioRecorderParams) error
+	// Whether a draft bills agent runs, and whether one of them was waived or is
+	// on another finalized statement. Both are false once it is finalized, so
+	// finalizing again returns it as it is.
+	StatementAgentRunsBilled(ctx context.Context, db DBTX, statementID pgtype.UUID) (StatementAgentRunsBilledRow, error)
 	StaticEgressAddressNodeIDs(ctx context.Context, db DBTX, arg StaticEgressAddressNodeIDsParams) ([]string, error)
 	StopAgentPoolChecks(ctx context.Context, db DBTX, id pgtype.UUID) error
 	StopEnvironmentQualificationInstance(ctx context.Context, db DBTX, instanceID pgtype.UUID) (Instance, error)
@@ -11086,6 +11128,7 @@ type Querier interface {
 	// (account_id) predicate; the SUM is over the partial index.
 	SumOpenUploadSessionBytesByAccount(ctx context.Context, db DBTX, dollar_1 pgtype.UUID) (int64, error)
 	SumSLOHours(ctx context.Context, db DBTX, arg SumSLOHoursParams) (SumSLOHoursRow, error)
+	SumStatementAgentRuns(ctx context.Context, db DBTX, statementID pgtype.UUID) ([]SumStatementAgentRunsRow, error)
 	// GET /v1/apps/{slug}/egress/blocked: one app's blocked egress attempts in
 	// [since, until) grouped by destination, most recently blocked first, with
 	// the number of destinations before the limit. egress_flow_log_app_blocked_idx
@@ -11106,6 +11149,7 @@ type Querier interface {
 	// outpaced builds) records why, and an in-flight canary rollout ends as
 	// aborted instead of staying pending on a superseded row (Hunt 31 H31-3).
 	SupersedeOutpacedDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error)
+	SupersedeStatementDraft(ctx context.Context, db DBTX, statementID pgtype.UUID) error
 	// Ends one realtime delivery's records whatever stage they reached; the
 	// consumer group redelivers under a new item identifier (ADR-1322).
 	SupersedeTriggerRecordItems(ctx context.Context, db DBTX, arg SupersedeTriggerRecordItemsParams) (int64, error)
@@ -11290,6 +11334,9 @@ type Querier interface {
 	TryEdgeRuleAccountMutationLock(ctx context.Context, db DBTX, accountID string) (bool, error)
 	TryEdgeRuleMutationLock(ctx context.Context, db DBTX, appID string) (bool, error)
 	TryLockAgentCallbackThread(ctx context.Context, db DBTX, arg TryLockAgentCallbackThreadParams) (bool, error)
+	// One replica charges at a time, so included runs are counted once
+	// (ADR-20261222164500 §3).
+	TryLockAgentRunCharges(ctx context.Context, db DBTX) (bool, error)
 	TryLockApplicationStandardApprovalArtifactChildren(ctx context.Context, db DBTX, deploymentIds []pgtype.UUID) (bool, error)
 	TryLockApplicationStandardApprovalControls(ctx context.Context, db DBTX, appIds []pgtype.UUID) (bool, error)
 	TryLockApplicationStandardApprovalEnvironmentWorkloads(ctx context.Context, db DBTX, appIds []pgtype.UUID) (bool, error)
@@ -11314,6 +11361,7 @@ type Querier interface {
 	UnclaimedAccountByClaimToken(ctx context.Context, db DBTX, claimTokenSha256 []byte) (UnclaimedAccountByClaimTokenRow, error)
 	UnclaimedAccountByID(ctx context.Context, db DBTX, accountID pgtype.UUID) (UnclaimedAccountByIDRow, error)
 	UnfenceCancelledManagedPostgresCutover(ctx context.Context, db DBTX, cutoverID string) error
+	UnlinkSupersededStatementAgentRuns(ctx context.Context, db DBTX, arg UnlinkSupersededStatementAgentRunsParams) error
 	UnlockPrivateNetworkScope(ctx context.Context, db DBTX, scopeKey string) (bool, error)
 	UnlockSnapshotPrime(ctx context.Context, db DBTX, deploymentID string) (bool, error)
 	UnlockTrafficPolicySession(ctx context.Context, db DBTX, lockKey string) (bool, error)

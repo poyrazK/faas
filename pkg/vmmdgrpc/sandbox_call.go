@@ -12,7 +12,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -77,10 +76,12 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 		// place; an instance it does not keep is not a session VM, which
 		// the dial refuses below.
 		if act := s.sandboxActivityFor(instance); act != nil {
-			if !act.tryBegin() {
+			callCtx, end, ok := act.beginCall(ctx)
+			if !ok {
 				return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 			}
-			defer func() { act.end(time.Now()) }()
+			defer end()
+			ctx = callCtx
 			if err := s.thawSandbox(ctx, instance, act); err != nil {
 				s.log.Warn("sandbox: thaw failed", "instance", instance, "err", err)
 				return status.Error(codes.Unavailable, "the sandbox could not be thawed; retry")
@@ -155,6 +156,9 @@ func relayFromGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, g
 	for {
 		frameType, body, err := guest.Read(ctx)
 		if err != nil {
+			if errors.Is(context.Cause(ctx), errSandboxCallCut) {
+				return status.Error(codes.Unavailable, errSandboxCallCut.Error())
+			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return status.FromContextError(ctxErr).Err()
 			}

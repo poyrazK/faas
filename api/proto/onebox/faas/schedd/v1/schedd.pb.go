@@ -3793,7 +3793,12 @@ type SandboxRunPause struct {
 	// delta_base_key is the mem key of the session's previous capture, the
 	// base its memory may upload as a delta against (ADR-20261122132055
 	// memory delta amendment). Empty uploads the whole image.
-	DeltaBaseKey  string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// cut_calls ends the calls in flight and pauses, where a pause otherwise
+	// is refused while a call runs: agentd sets it for an account that is held
+	// for abuse, suspended or being deleted (ADR-20261224160500). A schedd or vmmd
+	// that predates it refuses as before.
+	CutCalls      bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3840,6 +3845,13 @@ func (x *SandboxRunPause) GetDeltaBaseKey() string {
 		return x.DeltaBaseKey
 	}
 	return ""
+}
+
+func (x *SandboxRunPause) GetCutCalls() bool {
+	if x != nil {
+		return x.CutCalls
+	}
+	return false
 }
 
 // SandboxRunResume restores a paused session from its capture
@@ -4258,9 +4270,13 @@ type SandboxRunStart struct {
 	// ADR-20261220090000 §3: "shared" or "dedicated" when the session asked for
 	// a static egress address; schedd places it only on the nodes holding that
 	// address. Empty (and an older agentd) places it anywhere.
-	StaticEgress  string `protobuf:"bytes,48,opt,name=static_egress,json=staticEgress,proto3" json:"static_egress,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	StaticEgress string `protobuf:"bytes,48,opt,name=static_egress,json=staticEgress,proto3" json:"static_egress,omitempty"`
+	// ADR-20261223130000 §2: the private names the session's guest resolves
+	// (its apps' and its group's wildcard); empty for no private access. They
+	// grant nothing: gatewayd-internal checks each connection.
+	PrivateDomains []string `protobuf:"bytes,50,rep,name=private_domains,json=privateDomains,proto3" json:"private_domains,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4592,6 +4608,13 @@ func (x *SandboxRunStart) GetStaticEgress() string {
 		return x.StaticEgress
 	}
 	return ""
+}
+
+func (x *SandboxRunStart) GetPrivateDomains() []string {
+	if x != nil {
+		return x.PrivateDomains
+	}
+	return nil
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -13365,11 +13388,12 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0eSandboxRunFork\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
-	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"V\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"s\n" +
 	"\x0fSandboxRunPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
-	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xd1\x02\n" +
+	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\"\xd1\x02\n" +
 	"\x10SandboxRunResume\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -13400,7 +13424,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xfe\x0e\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa7\x0f\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -13450,7 +13474,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06docker\x18% \x01(\bR\x06docker\x12Q\n" +
 	"\rnamed_volumes\x18& \x03(\v2,.onebox.faas.schedd.v1.SandboxRunNamedVolumeR\fnamedVolumes\x122\n" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12#\n" +
-	"\rstatic_egress\x180 \x01(\tR\fstaticEgress\"\xcb\x01\n" +
+	"\rstatic_egress\x180 \x01(\tR\fstaticEgress\x12'\n" +
+	"\x0fprivate_domains\x182 \x03(\tR\x0eprivateDomains\"\xcb\x01\n" +
 	"\x15SandboxRunNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +

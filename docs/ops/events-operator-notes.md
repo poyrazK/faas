@@ -1,7 +1,7 @@
 # Events: operator notes
 
 Operator material moved out of the customer page [events](../events.md) when it
-was published (ADR-20261224190000).
+was published (ADR-20261225004730).
 
 ## Workflow event starts
 

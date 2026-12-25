@@ -1,4 +1,4 @@
-# ADR-20261224190000: Events, broker triggers and dead letters join beta
+# ADR-20261225004730: Events, broker triggers and dead letters join beta
 
 - **Status:** proposed (owner request 2026-12-24: carry events, with schemas,
   subscriptions, triggers and replays, and dead-letter queues into beta)
@@ -55,6 +55,10 @@ JetStream and Redis Streams. A journey with a broker is needed before GA.
   do not offer a verb whose routes answer 404.
 - `queues` and its children are ADR-20261224183000's decision, not this one. A `kind: queue` trigger needs
   them, so it is usable only where queues are released.
+- The Go SDK keeps the event, trigger and dead-letter methods on
+  `preview.Client`, as it does for core realtime. Moving them to `faas.Client`
+  with deprecated aliases is a separate change; the Go README says so. Node and
+  Python generate their default clients from the tier, so they have them now.
 - Batch trigger delivery stays behind `trigger_batch_delivery`.
 
 ## Consequences

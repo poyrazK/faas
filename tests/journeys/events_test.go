@@ -23,7 +23,7 @@ const (
 // them through routing, the handler, idempotent republish, an identity
 // conflict, a filtered event, a registered schema, a replay to a subscriber
 // that came later, and the dead-letter queue (inventory row 98, the event GA
-// gate, ADR-20261029093000, and the beta, ADR-20261224190000). It skips while
+// gate, ADR-20261029093000, and the beta, ADR-20261225004730). It skips while
 // events are not enabled for the account.
 func TestEventDelivery(t *testing.T) {
 	tg := needs(t, tierFull, true)

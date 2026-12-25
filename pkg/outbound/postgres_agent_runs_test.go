@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -23,11 +24,20 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
+			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
+		-- ADR-20261224160500: claiming a run reads whether its owner is blocked.
+		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, status text NOT NULL DEFAULT 'active',
+			deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
+		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
+		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
+			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
-			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
+			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text, origin text NOT NULL DEFAULT 'https://api.openai.com');
 		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
 		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
 			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
@@ -57,7 +67,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 		// ADR-20261223120000: agents released with an app.
 		"20261223202430200_agents_as_code.sql", "20261223202430500_agent_dev_runs.sql",
-		"20261223202430600_agent_release_tests.sql", "20261223202430800_agent_images.sql"} {
+		"20261223202430600_agent_release_tests.sql", "20261223202430800_agent_images.sql", "20261224200337200_agent_context_agent_bindings.sql",
+		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -111,8 +122,28 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	grant, ok, err := a.AuthorizeAgentRun(ctx, identity, integration)
-	if err != nil || !ok || grant.TenantID != tenant || grant.AIBudgetMillicents != 1000 {
+	if err != nil || !ok || grant.TenantID != tenant || grant.AIBudgetMillicents != 1000 || grant.Context != nil {
 		t.Fatalf("grant %+v %v %v", grant, ok, err)
+	}
+	// ADR-20261218233807 amendment 10: the agent's context package.
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_context_agent_bindings (agent_id, account_id, package, version) VALUES ($1, $2, 'reviews', 2)`, agent.ID, account); err != nil {
+		t.Fatal(err)
+	}
+	if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || grant.Context == nil || *grant.Context != (BindingContext{Package: "reviews", Version: 2}) {
+		t.Fatalf("bound grant %+v %v %v", grant, ok, err)
+	}
+	// A suite trial keeps its arm's package apart from the agent's own.
+	for name, bound := range map[string]bool{"shop": true, "suite-6f1f-live": false} {
+		contextID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_contexts (id, account_id, name) VALUES ($1, $2, $3)`, contextID, account, name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_contexts (run_id, account_id, context_id) VALUES ($1, $2, $3) ON CONFLICT (run_id) DO UPDATE SET context_id = excluded.context_id`, run.ID, account, contextID); err != nil {
+			t.Fatal(err)
+		}
+		if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || (grant.Context != nil) != bound {
+			t.Fatalf("run with context %s: %+v %v %v", name, grant, ok, err)
+		}
 	}
 	refused := map[string]struct {
 		mutate      func(*AgentRunIdentity)
@@ -131,23 +162,69 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		}
 	}
 
+	// adr: 20261222164500 — suspending the tenant stops its run's next call.
+	setTenant := func(status string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = $2 WHERE id = $1`, tenant, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTenant("suspended")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || ok {
+		t.Fatalf("a suspended tenant's run was authorized: %v %v", ok, err)
+	}
+	setTenant("active")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok {
+		t.Fatalf("a reactivated tenant's run was refused: %v %v", ok, err)
+	}
+
+	// adr: 20261222164500 — the revision the run was admitted under decides
+	// whose key it uses, whatever the offer says now.
+	setKey := func(key string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_offers (agent_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, agent.ID, account); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_offer_revisions (agent_id, revision, title, pricing_model, price_millicents, model_key)
+			VALUES ($1, 1, 'T', 'per_run', 1, $2) ON CONFLICT (agent_id, revision) DO UPDATE SET model_key = $2`, agent.ID, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET offer_revision = 1 WHERE id = $1`, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{api.AgentModelKeyCustomer, api.AgentModelKeySeller} {
+		setKey(key)
+		if grant, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || grant.CustomerKey != (key == api.AgentModelKeyCustomer) {
+			t.Fatalf("grant under model_key %s = %+v %v %v", key, grant, ok, err)
+		}
+	}
+
 	expires := time.Now().Add(time.Minute)
+	var refusal AgentRunSpendDecision
 	reserve := func(lease string, cost int64, until time.Time) bool {
 		t.Helper()
-		fits, err := a.ReserveAgentRunSpend(ctx, run.ID, account, lease, 1000, cost, until)
+		decision, err := a.ReserveAgentRunSpend(ctx, run.ID, account, lease, 1000, cost, until)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fits
+		refusal = decision
+		return decision.Granted
 	}
 	if !reserve("lease-a", 600, expires) || reserve("lease-b", 600, expires) {
 		t.Fatal("two reservations passed the cap together")
+	}
+	if refusal.LeftMillicents != 1000 || refusal.HeldMillicents != 600 {
+		t.Fatalf("refusal with 600 of 1000 held = %+v", refusal)
 	}
 	if err := a.SettleAgentRunSpend(ctx, run.ID, "lease-a", 300); err != nil {
 		t.Fatal(err)
 	}
 	if !reserve("lease-c", 600, expires) || reserve("lease-d", 200, expires) {
 		t.Fatal("settled spend plus reservations was not the cap")
+	}
+	if refusal.LeftMillicents != 700 || refusal.HeldMillicents != 600 {
+		t.Fatalf("refusal with 300 spent and 600 held = %+v", refusal)
 	}
 	if err := a.ReleaseAgentRunSpend(ctx, "lease-c"); err != nil {
 		t.Fatal(err)

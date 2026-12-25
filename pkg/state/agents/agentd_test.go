@@ -126,6 +126,177 @@ func TestClaimRespectsAccountConcurrency(t *testing.T) {
 	}
 }
 
+// secondAccount adds an account with its own triage agent.
+func secondAccount(t *testing.T, pool *pgxpool.Pool, s *agents.Store) string {
+	t.Helper()
+	id := uuid.NewString()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO accounts (id, plan) VALUES ($1, 'pro')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateAgent(context.Background(), id, "triage", "", spec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// Agent service review 2026-12-24: the claim looked at the 64 oldest queued
+// runs, so an account at its limit with that many queued hid everyone else's.
+func TestClaimPassesAnAccountsBacklog(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	other := secondAccount(t, pool, s)
+	limits := roomy
+	limits.QueuedMax, limits.RunsPerDay = 1000, 1000
+	var busy []string
+	for range 70 {
+		busy = append(busy, admit(t, s, agents.Admission{Limits: limits}).ID)
+	}
+	waiting := admit(t, s, agents.Admission{AccountID: other}).ID
+
+	// The accounts take turns: the longest wait first, then the account with
+	// no started run, then the first account's next run in its own order.
+	for i, want := range []string{busy[0], waiting, busy[1]} {
+		claim, found, err := s.ClaimRun(ctx, "agentd", "tok-"+want, ttl, maxLive(2))
+		if err != nil || !found || claim.RunID != want {
+			t.Fatalf("claim %d: %s %v %v, want %s", i, claim.RunID, found, err, want)
+		}
+	}
+	late := admit(t, s, agents.Admission{AccountID: other}).ID
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-late", ttl, maxLive(2)); err != nil || !found || claim.RunID != late {
+		t.Fatalf("claim behind a full account's backlog: %s %v %v", claim.RunID, found, err)
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-none", ttl, maxLive(2)); err != nil || found {
+		t.Fatalf("claimed %s past both accounts' limits: %v", claim.RunID, err)
+	}
+}
+
+// A run no node has room for waits before its next try. Its account waits
+// with it, and the other accounts' runs are claimed meanwhile.
+func TestRequeuedRunLetsOtherAccountsPass(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	other := secondAccount(t, pool, s)
+	large, next := admit(t, s, agents.Admission{}).ID, admit(t, s, agents.Admission{}).ID
+	small := admit(t, s, agents.Admission{AccountID: other}).ID
+	if claim, _, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || claim.RunID != large {
+		t.Fatalf("first claim %s %v", claim.RunID, err)
+	}
+	if err := s.Requeue(ctx, large, "tok-1"); err != nil {
+		t.Fatal(err)
+	}
+	if claim, _, err := s.ClaimRun(ctx, "agentd", "tok-2", ttl, maxLive(5)); err != nil || claim.RunID != small {
+		t.Fatalf("claim after a requeue %s %v, want the other account's run", claim.RunID, err)
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-3", ttl, maxLive(5)); err != nil || found {
+		t.Fatalf("claimed %s before the requeued run's next try: %v", claim.RunID, err)
+	}
+	retryNow(t, pool)
+	for _, want := range []string{large, next} {
+		if claim, _, err := s.ClaimRun(ctx, "agentd", "tok-"+want, ttl, maxLive(5)); err != nil || claim.RunID != want {
+			t.Fatalf("claim after the wait %s %v, want %s", claim.RunID, err, want)
+		}
+	}
+}
+
+// A run asked to cancel while it waits in the queue, as when its issue is
+// erased, is claimed at once: the claim is what ends it.
+func TestCancelRequestedRunSkipsTheRetryWait(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	run := admit(t, s, agents.Admission{}).ID
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET cancel_requested_at=now(), updated_at=now()+interval '1 second' WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || !found || claim.RunID != run || !claim.CancelRequested {
+		t.Fatalf("claim %+v %v %v, want the run asked to cancel", claim, found, err)
+	}
+}
+
+// adr: 20261224160500 — no run of a blocked account starts, however many are
+// queued, and other accounts' runs do. A run asked to cancel is still claimed,
+// because the claim ends it. Lifting the block starts them again.
+func TestClaimSkipsBlockedAccounts(t *testing.T) {
+	for name, block := range map[string]string{
+		"held":              `UPDATE accounts SET abuse_hold_at=now() WHERE id=$1`,
+		"suspended":         `UPDATE accounts SET status='suspended' WHERE id=$1`,
+		"deleted":           `UPDATE accounts SET status='deleted_pending' WHERE id=$1`,
+		"held organization": `INSERT INTO orgs (id, abuse_hold_at) VALUES ($1, now())`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool, s := agentdFixture(t)
+			ctx := context.Background()
+			other := secondAccount(t, pool, s)
+			run := admit(t, s, agents.Admission{}).ID
+			theirs := admit(t, s, agents.Admission{AccountID: other}).ID
+			if _, err := pool.Exec(ctx, block, account); err != nil {
+				t.Fatal(err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || !found || claim.RunID != theirs {
+				t.Fatalf("claim = %s %v %v, want the other account's run", claim.RunID, found, err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-2", ttl, maxLive(5)); err != nil || found {
+				t.Fatalf("claimed %s of a blocked account: %v", claim.RunID, err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE agent_runs SET cancel_requested_at=now() WHERE id=$1`, run); err != nil {
+				t.Fatal(err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-3", ttl, maxLive(5)); err != nil || !found || claim.RunID != run || !claim.CancelRequested {
+				t.Fatalf("claim = %+v %v %v, want the cancelled run", claim, found, err)
+			}
+			next := admit(t, s, agents.Admission{}).ID
+			if _, err := pool.Exec(ctx, `UPDATE accounts SET abuse_hold_at=NULL, status='active'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `DELETE FROM orgs`); err != nil {
+				t.Fatal(err)
+			}
+			if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-4", ttl, maxLive(5)); err != nil || !found || claim.RunID != next {
+				t.Fatalf("claim = %s %v %v, want the unblocked account's run", claim.RunID, found, err)
+			}
+		})
+	}
+}
+
+// retryNow ends the wait of every run that went back to the queue.
+func retryNow(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `UPDATE agent_runs SET updated_at = queued_at WHERE state='queued'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A replica's share passes over an account at it, whatever its plan allows,
+// and does not count the account's sandboxes.
+func TestClaimSharedLeavesASlot(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	other := secondAccount(t, pool, s)
+	for range 4 {
+		admit(t, s, agents.Admission{})
+	}
+	theirs := admit(t, s, agents.Admission{AccountID: other}).ID
+	claim := func(token string) (string, bool) {
+		t.Helper()
+		c, found, err := s.ClaimRunShared(ctx, "agentd", token, ttl, maxLive(20), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.RunID, found
+	}
+	if _, found := claim("tok-1"); !found {
+		t.Fatal("the first run was not claimed")
+	}
+	if id, found := claim("tok-2"); !found || id != theirs {
+		t.Fatalf("claimed %s %v, want the other account's run", id, found)
+	}
+	if id, found := claim("tok-3"); found {
+		t.Fatalf("claimed %s past the replica's share", id)
+	}
+	if _, found, err := s.ClaimRun(ctx, "agentd", "tok-4", ttl, maxLive(20)); err != nil || !found {
+		t.Fatalf("without a share the plan is the limit: %v %v", found, err)
+	}
+}
+
 func TestRequeueAndExpiry(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
@@ -165,6 +336,37 @@ func TestRequeueAndExpiry(t *testing.T) {
 	}
 }
 
+// adr: 20261222164500 — a suspended tenant's queued run never starts and is
+// cancelled; the other runs are not touched.
+func TestSuspendedTenantRunsAreCancelled(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	const gone = "5b0c7a7e-9d11-4a53-8a0e-3f6c1b2d4e90"
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants (id, account_id, status) VALUES ($1, $2, 'active')`, gone, account); err != nil {
+		t.Fatal(err)
+	}
+	suspended := admit(t, s, agents.Admission{TenantID: gone})
+	kept := admit(t, s, agents.Admission{})
+	if n, err := s.CancelSuspendedTenantRuns(ctx); err != nil || n != 0 {
+		t.Fatalf("an active tenant's run was cancelled: %d %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = 'suspended' WHERE id = $1`, gone); err != nil {
+		t.Fatal(err)
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || !found || claim.RunID != kept.ID {
+		t.Fatalf("claim %+v %v %v, want the run without a tenant", claim, found, err)
+	}
+	if n, err := s.CancelSuspendedTenantRuns(ctx); err != nil || n != 1 {
+		t.Fatalf("cancelled %d %v", n, err)
+	}
+	if got, _ := s.Run(ctx, account, suspended.ID); got.State != agents.StateCancelled || got.OutcomeCode != "tenant_suspended" {
+		t.Fatalf("suspended tenant's run %+v", got)
+	}
+	if got, _ := s.Run(ctx, account, kept.ID); got.State != agents.StateStarting {
+		t.Fatalf("other run %s", got.State)
+	}
+}
+
 // The queue stats count every queued run and the oldest one's wait, and a
 // claim carries when its run was queued.
 func TestQueueStats(t *testing.T) {
@@ -175,7 +377,7 @@ func TestQueueStats(t *testing.T) {
 	}
 	first := admit(t, s, agents.Admission{})
 	admit(t, s, agents.Admission{})
-	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET queued_at = now() - interval '90 seconds' WHERE id=$1`, first.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET queued_at = now() - interval '90 seconds', updated_at = now() - interval '90 seconds' WHERE id=$1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	queued, oldest, err := s.QueueStats(ctx)
@@ -432,6 +634,52 @@ func TestRecordUsage(t *testing.T) {
 	}
 	if _, found, err := s.Usage(ctx, other, run.ID); err != nil || found {
 		t.Fatalf("another account read the usage: %v %v", found, err)
+	}
+}
+
+// Usage that comes with a run's end is stored with it, unless a record is
+// there; usage the table refuses does not keep the run from ending.
+func TestFinishRecordsLateUsage(t *testing.T) {
+	good := agents.Usage{Method: 1, Samples: 9, ExpectedSamples: 10, MeasuredMillis: 10_000, BillableMBMillis: 1_848_000}
+	earlier := agents.Usage{Method: 1, Samples: 1, ExpectedSamples: 10}
+	for _, tt := range []struct {
+		name    string
+		earlier *agents.Usage
+		late    agents.Usage
+		want    *agents.Usage
+	}{
+		{"stored", nil, good, &good},
+		{"earlier record stays", &earlier, good, &earlier},
+		{"out of range", nil, agents.Usage{Method: 0}, nil},
+		{"refused by the table", nil, agents.Usage{Method: 1, MeasuredMillis: 5, PausedMillis: 6}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, s := agentdFixture(t)
+			ctx := context.Background()
+			run := admit(t, s, agents.Admission{})
+			if _, found, err := s.ClaimRun(ctx, "agentd-1", "tok-1", ttl, maxLive(5)); err != nil || !found {
+				t.Fatalf("claim %v %v", found, err)
+			}
+			if err := s.MarkRunning(ctx, run.ID, "tok-1", "agents-1", "agent-"+run.ID, 200_000); err != nil {
+				t.Fatal(err)
+			}
+			if tt.earlier != nil {
+				if err := s.RecordUsage(ctx, run.ID, "tok-1", *tt.earlier); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := agents.Finish{State: agents.StateFailed, OutcomeCode: "timeout", Usage: &tt.late}
+			if err := s.FinishRun(ctx, account, run.ID, "tok-wrong", finish); !errors.Is(err, agents.ErrLeaseLost) {
+				t.Fatalf("a wrong token finished the run: %v", err)
+			}
+			if err := s.FinishRun(ctx, account, run.ID, "tok-1", finish); err != nil {
+				t.Fatal(err)
+			}
+			got, found, err := s.Usage(ctx, account, run.ID)
+			if err != nil || found != (tt.want != nil) || found && got != *tt.want {
+				t.Fatalf("usage %+v %v %v, want %+v", got, found, err, tt.want)
+			}
+		})
 	}
 }
 
