@@ -19,7 +19,7 @@ const (
 	agentContextNeedsUsage     = "usage: gregale agent context needs <list|answer|dismiss> [args]"
 	agentContextAnswerUsage    = "usage: gregale agent context needs respond <topic> --context NAME --path PATH (--answer TEXT | --answer-file FILE)"
 	agentContextProposeUsage   = "usage: gregale agent package proposals create <name> (--correction TEXT | --correction-file FILE) [--run KEY] [--path PATH] [--draft-with INTEGRATION_ID --model MODEL [--no-wait]]"
-	agentContextProposalsUsage = "usage: gregale agent package proposals <list|show|promote|discard> <name> [<id>]"
+	agentContextProposalsUsage = "usage: gregale agent package proposals <list|show|promote|discard|open-pr> <name> [<id>]"
 )
 
 func cmdAgentContextNeeds(args []string) int {
@@ -128,6 +128,9 @@ func cmdAgentContextNeedsAnswer(args []string) int {
 	}
 	PrintOK(osStdout, "Answered %d needs in %s version %d (not live); promote with: gregale agent package promote %s %d",
 		out.Answered, *pkg, out.Version.Version, *pkg, out.Version.Version)
+	if out.Proposal != "" {
+		_, _ = fmt.Fprintf(osStdout, "  or, if the package follows a branch: gregale agent package proposals open-pr %s %s\n", *pkg, out.Proposal)
+	}
 	return 0
 }
 
@@ -210,12 +213,18 @@ func printAgentContextProposal(p api.AgentContextProposal) int {
 	if p.ErrorCode != "" {
 		_, _ = fmt.Fprintf(osStdout, "  error: %s\n", p.ErrorCode)
 	}
+	if p.PullRequest != nil {
+		_, _ = fmt.Fprintf(osStdout, "  pull request: %s\n", p.PullRequest.URL)
+	}
 	if p.BaseRuns > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  %d runs used the base version, e.g. %s\n", p.BaseRuns, strings.Join(p.BaseRunKeys, ", "))
 	}
 	if p.Status == api.AgentContextProposalReady {
 		_, _ = fmt.Fprintf(osStdout, "  compare: gregale agent package diff %s --from %d --to %d\n", p.Package, p.BaseVersion, *p.Version)
 		_, _ = fmt.Fprintf(osStdout, "  promote: gregale agent package proposals promote %s %s\n", p.Package, p.ID)
+		if p.PullRequest == nil {
+			_, _ = fmt.Fprintf(osStdout, "  or, if the package follows a branch: gregale agent package proposals open-pr %s %s\n", p.Package, p.ID)
+		}
 	}
 	if p.Status == api.AgentContextProposalFailed {
 		return 1
@@ -270,6 +279,10 @@ func cmdAgentContextProposals(args []string) int {
 		p, err = client.PromoteAgentContextProposal(ctx, rest[0], rest[1])
 	case "discard":
 		p, err = client.DiscardAgentContextProposal(ctx, rest[0], rest[1])
+	case "open-pr":
+		if p, err = client.OpenAgentContextProposalPullRequest(ctx, rest[0], rest[1]); err != nil {
+			return printErr("Could not open the pull request", err)
+		}
 	default:
 		printCommandValidation(os.Stderr, "unknown agent context proposals subcommand %q\n", action)
 		PrintUsage(os.Stderr, agentContextProposalsUsage, "agent-contexts")

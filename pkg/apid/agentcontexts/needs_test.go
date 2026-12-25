@@ -52,7 +52,7 @@ func TestHandlerNeedsAndProposals(t *testing.T) {
 	}
 	var ans api.AgentContextNeedAnswerResult
 	if resp, body := do(t, "POST", needs+"/answer", strings.NewReader(`{"topic":"shipping","context":"support","path":"knowledge/shipping.md","answer":"US only."}`), &ans); resp.StatusCode != http.StatusCreated ||
-		ans.Answered != 1 || ans.Version.Version != 2 || ans.Version.Live {
+		ans.Answered != 1 || ans.Version.Version != 2 || ans.Version.Live || ans.Proposal == "" {
 		t.Fatalf("answer: %d %s", resp.StatusCode, body)
 	}
 

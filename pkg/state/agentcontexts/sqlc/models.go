@@ -225,22 +225,24 @@ type AgentContextPackageVersion struct {
 }
 
 type AgentContextProposal struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	PackageID    pgtype.UUID
-	BaseVersion  int32
-	Version      pgtype.Int4
-	Status       string
-	RunKey       string
-	Correction   string
-	Path         string
-	DraftWith    pgtype.UUID
-	Model        string
-	DraftDiff    string
-	ErrorCode    string
-	ClaimedUntil pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	PackageID         pgtype.UUID
+	BaseVersion       int32
+	Version           pgtype.Int4
+	Status            string
+	RunKey            string
+	Correction        string
+	Path              string
+	DraftWith         pgtype.UUID
+	Model             string
+	DraftDiff         string
+	ErrorCode         string
+	ClaimedUntil      pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	PullRequestNumber int64
+	PullRequestUrl    string
 }
 
 type AgentContextResolution struct {

@@ -454,6 +454,19 @@ The owner asked on 2026-12-23 for the four steps that make packages easy to star
 - **Gregale's own use.** Gregale's agents run on packages through the same binding a customer uses, with no private path. The steps are in `docs/runbooks/AgentsDogfood.md`.
 - **Not in this amendment.** `refresh: push` of a code drive (ADR-20261027090019) is still stored and not acted on.
 
+## Amendment 12 (2026-12-25): proposals as pull requests
+
+For a package that follows a branch, the repository is the source of truth (amendment 10), so a promoted proposal lasts only until the next push. The owner asked on 2026-12-25 for proposals and answers to open a pull request instead, with the pull request writer that agent runs have (ADR-20261224190100). Amendment 11 is checks on pull requests, on a branch of its own.
+
+- **Request.** `POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request`, with the scopes and MFA of promote. Nothing opens one by itself. A `ready` proposal can have one, and so can a `promoted` one, whose change is not in the repository either. It answers with the proposal and its `pull_request`; asking again returns the same one. githubd finds an open or closed pull request by its branch, `gregale/agent/context-<proposal id>`, so a request that was cut off does not make two.
+- **Answers are proposals.** Answering a need also records a `ready` proposal that holds the draft version, and the answer names it.
+- **The changes go into the repository's own files.** apid reads the package from the branch's current head as a sync does, and compares each file the draft changed with the proposal's base version. If one differs, the request is refused with `agent_context_proposal_stale`, for amendment 9's reason. Files that changed elsewhere do not matter. A change the branch already has is left out, and a proposal with nothing left answers `agent_context_proposal_applied`.
+- **Imported packages.** The importer copies files unchanged, so a changed file goes back to the file it came from, behind any link. A new file under `instructions/` is added to the end of the main agent file, because an import finds files by name. Any other new file is refused with `agent_context_pull_request_unmapped`.
+- **githubd.** `OpenAgentPullRequest` takes a `base_branch`, used when the target has no number. An older githubd ignores it and uses the default branch, so githubd is released with or before apid. Its rules hold: no GitHub Actions workflows, a new branch only, and no agent runs on top of the pull request.
+- **Text.** The commit message is fixed, because "fixes #1" in a correction would close an issue. The correction is in the body as a code block, so it cannot mention anyone or format the page.
+- **After the merge** the package's sync stores the version, live only if the source says `live`. The proposal's status does not change.
+- **Stored.** `pull_request_number` and `pull_request_url` on `agent_context_proposals`, written by apid.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

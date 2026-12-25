@@ -461,6 +461,8 @@ type AgentContextNeedAnswerRequest struct {
 type AgentContextNeedAnswerResult struct {
 	Version  AgentContextVersion `json:"version"`
 	Answered int                 `json:"answered"`
+	// Proposal is the ready proposal that holds the draft version.
+	Proposal string `json:"proposal,omitempty"`
 }
 
 // AgentContextNeedDismissRequest dismisses every open need of a topic.
@@ -499,23 +501,31 @@ type AgentContextProposalRequest struct {
 
 // AgentContextProposal is a proposed draft version.
 type AgentContextProposal struct {
-	ID          string    `json:"id"`
-	Package     string    `json:"package"`
-	BaseVersion int       `json:"base_version"`
-	Version     *int      `json:"version,omitempty"`
-	Status      string    `json:"status"`
-	RunKey      string    `json:"run_key,omitempty"`
-	Correction  string    `json:"correction"`
-	Path        string    `json:"path,omitempty"`
-	DraftWith   string    `json:"draft_with,omitempty"`
-	Model       string    `json:"model,omitempty"`
-	ErrorCode   string    `json:"error_code,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string `json:"id"`
+	Package     string `json:"package"`
+	BaseVersion int    `json:"base_version"`
+	Version     *int   `json:"version,omitempty"`
+	Status      string `json:"status"`
+	RunKey      string `json:"run_key,omitempty"`
+	Correction  string `json:"correction"`
+	Path        string `json:"path,omitempty"`
+	DraftWith   string `json:"draft_with,omitempty"`
+	Model       string `json:"model,omitempty"`
+	ErrorCode   string `json:"error_code,omitempty"`
+	// PullRequest is the pull request opened with the proposal's changes.
+	PullRequest *AgentContextPullRequest `json:"pull_request,omitempty"`
+	CreatedAt   time.Time                `json:"created_at"`
+	UpdatedAt   time.Time                `json:"updated_at"`
 	// BaseRuns counts the runs that used the base version; BaseRunKeys
 	// are the most recent, for evaluate (§7).
 	BaseRuns    int      `json:"base_runs"`
 	BaseRunKeys []string `json:"base_run_keys,omitempty"`
+}
+
+// AgentContextPullRequest is a pull request on GitHub.
+type AgentContextPullRequest struct {
+	Number int64  `json:"number"`
+	URL    string `json:"url"`
 }
 
 // AgentContextProposalList answers GET …/proposals.

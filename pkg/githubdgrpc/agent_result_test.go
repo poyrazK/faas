@@ -42,7 +42,7 @@ func TestAgentResultRoundTrip(t *testing.T) {
 	target := githubdgrpc.AgentTarget{AccountID: "owner", InstallationID: 42, Repository: "acme/app", Number: 7, Commit: "c", Marker: "m"}
 	review := api.AgentReview{Body: "b", Comments: []api.AgentReviewComment{{Path: "a", Line: 3, StartLine: 2, Side: "LEFT", Body: "c"}}}
 	check := api.AgentCheck{Conclusion: "failure", Title: "t", Summary: "s"}
-	pr := githubdgrpc.AgentPullRequest{Branch: "x", Title: "t", Body: "b", Files: []githubdgrpc.AgentFileChange{
+	pr := githubdgrpc.AgentPullRequest{Branch: "x", Title: "t", Body: "b", Base: "release", Files: []githubdgrpc.AgentFileChange{
 		{Path: "a", Mode: "100644", Content: []byte("\xff")}, {Path: "b", Deleted: true}}}
 	for name, tc := range map[string]struct {
 		call func(*githubdgrpc.Client) (githubdgrpc.AgentResult, error)

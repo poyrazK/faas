@@ -31,7 +31,10 @@ type AgentFileChange struct {
 // AgentPullRequest is a pull request an agent run opens.
 type AgentPullRequest struct {
 	Branch, Title, Body string
-	Files               []AgentFileChange
+	// Base is the branch it goes to when the target has no number; empty is
+	// the default branch.
+	Base  string
+	Files []AgentFileChange
 }
 
 // AgentResult is the review, check or pull request that was written.
@@ -94,7 +97,7 @@ func (s *Server) WriteAgentCheck(ctx context.Context, req *githubdpb.WriteAgentC
 
 // OpenAgentPullRequest serves the RPC of the same name.
 func (s *Server) OpenAgentPullRequest(ctx context.Context, req *githubdpb.OpenAgentPullRequestRequest) (*githubdpb.AgentGitHubResultResponse, error) {
-	pr := AgentPullRequest{Branch: req.GetBranch(), Title: req.GetTitle(), Body: req.GetBody()}
+	pr := AgentPullRequest{Branch: req.GetBranch(), Title: req.GetTitle(), Body: req.GetBody(), Base: req.GetBaseBranch()}
 	for _, f := range req.GetFiles() {
 		pr.Files = append(pr.Files, AgentFileChange{Path: f.GetPath(), Mode: f.GetMode(), Content: f.GetContent(), Deleted: f.GetDeleted()})
 	}
@@ -131,7 +134,7 @@ func (c *Client) WriteAgentCheck(ctx context.Context, t AgentTarget, name string
 
 // OpenAgentPullRequest calls the RPC of the same name.
 func (c *Client) OpenAgentPullRequest(ctx context.Context, t AgentTarget, pr AgentPullRequest) (AgentResult, error) {
-	req := &githubdpb.OpenAgentPullRequestRequest{Target: t.pb(), Branch: pr.Branch, Title: pr.Title, Body: pr.Body}
+	req := &githubdpb.OpenAgentPullRequestRequest{Target: t.pb(), Branch: pr.Branch, Title: pr.Title, Body: pr.Body, BaseBranch: pr.Base}
 	for _, f := range pr.Files {
 		req.Files = append(req.Files, &githubdpb.AgentFileChange{Path: f.Path, Mode: f.Mode, Content: f.Content, Deleted: f.Deleted})
 	}

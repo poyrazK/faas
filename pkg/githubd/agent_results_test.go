@@ -423,3 +423,13 @@ func TestAgentResultsNeedTheAccountsInstallation(t *testing.T) {
 		t.Fatalf("%d writes", repo.writes)
 	}
 }
+
+// A caller can name the branch the changes go to.
+func TestAgentPullRequestToANamedBranch(t *testing.T) {
+	repo, svc := agentResultsFixture(t)
+	target, pr := agentTarget(), agentPR()
+	target.Number, pr.Base = 0, "release"
+	if _, err := svc.OpenAgentPullRequest(t.Context(), target, pr); err != nil || repo.pulls[0]["base"] != "release" {
+		t.Fatalf("%v, pulls %v", err, repo.pulls)
+	}
+}

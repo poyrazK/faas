@@ -894,13 +894,16 @@ message AgentFileChange {
 message OpenAgentPullRequestRequest {
   // target.commit_sha is the commit the files changed, and is required. With
   // target.number, the pull request goes to that pull request's branch;
-  // otherwise to the default branch.
+  // otherwise to base_branch.
   AgentGitHubTarget target = 1;
   // branch is the branch to create, under gregale/agent/.
   string branch = 2;
   string title = 3;
   string body = 4;
   repeated AgentFileChange files = 5;
+  // base_branch is the branch the pull request goes to when target.number is
+  // zero. Empty is the default branch.
+  string base_branch = 6;
 }
 
 message AgentGitHubResultResponse {
