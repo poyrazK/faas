@@ -115,3 +115,19 @@ func TestResolveDeploymentProblems(t *testing.T) {
 		}
 	}
 }
+
+// A file asks for kept workspaces as the API does: only once they are released.
+func TestResolveDeploymentKeepsWorkspaces(t *testing.T) {
+	store, on := &fakeStore{}, false
+	h := newHandler(store)
+	h.RunWorkspacesEnabled = func(state.Account) bool { return on }
+	m := manifestWithPrompt(t, "agents:\n  - { name: plain, harness: { preset: codex }, prompt: p.md, keep_workspace: true }\n")
+	acct := state.Account{ID: "acct", Plan: api.PlanPro}
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob == nil || prob.Code != api.CodeAgentRunWorkspacesUnavailable || !strings.Contains(prob.Detail, "agents.plain") {
+		t.Fatalf("kept before the release: %+v", prob)
+	}
+	on = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil || !store.declared[0].Spec.KeepWorkspace {
+		t.Fatalf("problem %+v", prob)
+	}
+}
