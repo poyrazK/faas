@@ -13256,20 +13256,23 @@ var (
 	// reached a terminal state. A restored execution VM is never parked or
 	// reused after caller code runs, so every admitted execution occupies one
 	// slot until teardown is acknowledged.
-	ExecutionConcurrentPerAccount = [4]int{0, 1, 5, 20}
+	//
+	// Free holds one (ADR-20261224120000), behind apid's
+	// FAAS_EXECUTION_FREE_PLAN_ENABLED.
+	ExecutionConcurrentPerAccount = [4]int{1, 1, 5, 20}
 	// Extended Runs share the total cap and have a separate smaller live cap.
 	ExecutionExtendedConcurrentPerAccount = [4]int{0, 1, 1, 2}
 
 	// ExecutionOutputMaxBytes is a combined cap across the JSON result,
 	// stdout, and stderr. The guest stops accepting output at this boundary;
 	// the host independently enforces the same cap on the vsock frame stream.
-	ExecutionOutputMaxBytes = [4]int{0, 1 << 20, 4 << 20, ExecutionOutputHardMaxBytes}
+	ExecutionOutputMaxBytes = [4]int{1 << 20, 1 << 20, 4 << 20, ExecutionOutputHardMaxBytes}
 
 	// ExecutionTimeoutMaxMS is the admission-to-result wall-clock deadline,
 	// including snapshot restore. Remaining time is passed to the guest when
 	// execution starts, so queue/restore delay can never extend caller code
 	// beyond the advertised deadline.
-	ExecutionTimeoutMaxMS = [4]int{0, 10_000, ExecutionTimeoutHardMaxMS, ExecutionTimeoutHardMaxMS}
+	ExecutionTimeoutMaxMS = [4]int{10_000, 10_000, ExecutionTimeoutHardMaxMS, ExecutionTimeoutHardMaxMS}
 
 	// Deprecated workflow cap aliases retained for source compatibility with
 	// the original PR-1279 shorthand. New code must read the named fields on
@@ -15352,6 +15355,9 @@ const (
 	ExecutionArtifactMaxPathBytes   = 256
 	ExecutionPlaintextFieldMaxBytes = 1 << 20
 	ExecutionPIDsMax                = 64
+	// ExecutionNetworkAllowMax bounds the domain names one allowlist Run may
+	// reach (ADR-20261224160000 §1).
+	ExecutionNetworkAllowMax = 20
 	// Source Run admission keys remain bound for 24 hours after admission.
 	ExecutionIdempotencyRetentionSeconds = 24 * 60 * 60
 	ExecutionIdempotencyKeyMaxBytes      = 255
@@ -15961,29 +15967,29 @@ func (p Plan) EgressAllowlistMaxSize() int {
 }
 
 // ExecutionLimits returns the complete one-shot execution envelope for this
-// plan. Free is a known plan with a zero, disabled envelope; unknown plans
-// return ok=false. Memory and scratch-disk maxima deliberately reuse the
+// plan. Free holds one short standard Run (ADR-20261224120000) and no extended
+// class; apid decides whether Free is open yet. Unknown plans return ok=false. Memory and scratch-disk maxima deliberately reuse the
 // existing plan limits instead of introducing a second quota source.
 func (p Plan) ExecutionLimits() (limits ExecutionPlanLimits, ok bool) {
 	planLimits, ok := LimitsFor(p)
 	if !ok {
 		return ExecutionPlanLimits{}, false
 	}
-	if !p.IsPaid() {
-		return ExecutionPlanLimits{}, true
-	}
-
 	idx := p.PlanIndex()
+	extendedTimeoutMS, maxSourceBytes := 0, ExecutionFreeSourceMaxBytes
+	if p.ExecutionExtensionsAllowed() {
+		extendedTimeoutMS, maxSourceBytes = ExecutionExtendedTimeoutMaxMS, planLimits.MaxSourceBytesPerInvocation
+	}
 	return ExecutionPlanLimits{
 		Allowed:               true,
 		MaxConcurrent:         ExecutionConcurrentPerAccount[idx],
-		ExtendedTimeoutMS:     ExecutionExtendedTimeoutMaxMS,
+		ExtendedTimeoutMS:     extendedTimeoutMS,
 		MaxExtendedConcurrent: ExecutionExtendedConcurrentPerAccount[idx],
 		// Source and JSON input each reuse the existing event-payload
 		// ladder. Keeping one stored value prevents the invocation and
 		// execution request caps from drifting independently.
-		MaxSourceBytes:         planLimits.MaxSourceBytesPerInvocation,
-		MaxInputBytes:          planLimits.MaxSourceBytesPerInvocation,
+		MaxSourceBytes:         maxSourceBytes,
+		MaxInputBytes:          maxSourceBytes,
 		DefaultOutputBytes:     ExecutionOutputDefaultBytes,
 		MaxOutputBytes:         ExecutionOutputMaxBytes[idx],
 		DefaultTimeoutMS:       ExecutionTimeoutDefaultMS,
@@ -16004,6 +16010,11 @@ func (p Plan) ExecutionsAllowed() bool {
 	limits, ok := p.ExecutionLimits()
 	return ok && limits.Allowed
 }
+
+// ExecutionExtensionsAllowed reports whether a plan includes what stores state
+// around a Run or outlives it: stored files, dependency environments, the
+// five-minute class, tasks, workflows and pipelines. Free has none of them.
+func (p Plan) ExecutionExtensionsAllowed() bool { return p.IsPaid() }
 
 // ValidExecutionMemoryMB reports whether memoryMB is a runtime-snapshot
 // shape. Firecracker restore requires a compatible machine configuration, so
@@ -24342,6 +24353,15 @@ const (
 // MaxObjectKeyScopeBytes bounds a bucket binding's key_prefix
 // (ADR-20261106114500); the catalog CHECK enforces the same bound.
 const MaxObjectKeyScopeBytes = 512
+
+// ExecutionFreeLiveMax caps the Free plan's live Runs across the fleet
+// (ADR-20261224120000). A Run's deadline includes its time in the queue, so
+// Free Runs must never hold every dispatch slot while a paid one waits.
+const ExecutionFreeLiveMax = 8
+
+// ExecutionFreeSourceMaxBytes caps a Free Run's source and, separately, its
+// input at Hobby's size. The invocation ladder the paid plans reuse is 0 on Free.
+const ExecutionFreeSourceMaxBytes = 64 << 10
 
 // Execution template capture is platform work, bounded independently of caller payloads.
 const (
