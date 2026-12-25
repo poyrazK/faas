@@ -13,6 +13,9 @@ import (
 type ProductMCPRoute struct {
 	Slug string
 	Path string
+	// AccountID is the account that owns the app: the subject of the
+	// product_control flag.
+	AccountID string
 }
 
 // ProductMCPHostReader resolves a public host to the product whose customer
@@ -28,7 +31,7 @@ func (s *pgCore) ProductMCPRoute(ctx context.Context, slug, host string) (Produc
 	if err != nil {
 		return ProductMCPRoute{}, mapErr(err)
 	}
-	return ProductMCPRoute{Slug: row.Slug, Path: row.Path}, nil
+	return ProductMCPRoute{Slug: row.Slug, Path: row.Path, AccountID: row.AccountID}, nil
 }
 
 func (m *MemStore) ProductMCPRoute(_ context.Context, slug, host string) (ProductMCPRoute, error) {
@@ -44,7 +47,7 @@ func (m *MemStore) ProductMCPRoute(_ context.Context, slug, host string) (Produc
 		if !owned || !ok || app.Status == AppDeleted || !productcontrol.UsesCustomerMCP(catalog.Spec) || catalog.Spec.AuthApp == "" {
 			continue
 		}
-		return ProductMCPRoute{Slug: app.Slug, Path: productcontrol.MCPPath(catalog.Spec.MCP)}, nil
+		return ProductMCPRoute{Slug: app.Slug, Path: productcontrol.MCPPath(catalog.Spec.MCP), AccountID: app.AccountID}, nil
 	}
 	return ProductMCPRoute{}, ErrNotFound
 }
