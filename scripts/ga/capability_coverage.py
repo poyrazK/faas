@@ -447,6 +447,8 @@ PRIORITY_RULES = [
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.
+    # ADR-20261225190000: preview, while the release diff is beta.
+    (r"release-notes?|^release_note", "Release notes: commits"),
     (r"^rollback-with-database$", "Rollback to a named revision"),
     (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while

@@ -4,6 +4,7 @@
 package releasenotes
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -114,4 +115,12 @@ func SummaryInput(notes api.ReleaseNotes) string {
 		add("Removed commit: %s\n", c.Subject)
 	}
 	return b.String()
+}
+
+// CompareFunc lists the commits head has and base does not.
+type CompareFunc func(ctx context.Context, token, repository, base, head string) (githubd.CommitComparison, error)
+
+// GitHubCompare asks GitHub.
+func GitHubCompare(ctx context.Context, token, repository, base, head string) (githubd.CommitComparison, error) {
+	return githubd.CompareCommits(ctx, githubd.NewHTTPClient(), token, repository, base, head)
 }

@@ -5876,6 +5876,27 @@
       ]
     },
     {
+      "id": "release-notes",
+      "name": "Release notes",
+      "category": "delivery",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-notes",
+      "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
+      "routes": [
+        "/v1/deployments/{}/release-notes"
+      ],
+      "cli": [
+        "release notes"
+      ]
+    },
+    {
       "id": "release-review",
       "name": "Release review",
       "category": "delivery",

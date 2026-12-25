@@ -115,6 +115,7 @@
     {"path": "rollback-with-database", "source": "docs/rollback-with-database.md"},
     {"path": "release-command-failures", "source": "docs/release-command-failures.md"},
     {"path": "releases-diff", "source": "docs/releases-diff.md"},
+    {"path": "release-notes", "source": "docs/release-notes.md"},
     {"path": "scenario-tests", "source": "docs/scenario-tests.md"},
     {"path": "scenario-tests-http-steps", "source": "docs/scenario-tests-http-steps.md"},
     {"path": "scenario-tests-local", "source": "docs/scenario-tests-local.md"},

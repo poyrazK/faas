@@ -3593,6 +3593,7 @@ var cliCommands = []cliCommand{
 			{Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"advance"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"summary"}, Position: 1, Role: cliCompletionDeploymentID},
+			{Path: []string{"notes"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"timeline"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"event-check", "start"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"event-check", "status"}, Position: 1, Role: cliCompletionDeploymentID},
@@ -3702,6 +3703,15 @@ var cliCommands = []cliCommand{
 				{Name: "rollout", Value: "balanced", Short: "start a comparison repair at 1% and gate advancement on its original GET"},
 				{Name: "check", Bool: true, Short: "verify the original GET after an accepted promotion"},
 				{Name: "yes", Bool: true, Short: "confirm the reviewed promotion"},
+			}},
+			{Name: "notes", Short: "Show the commits, pull requests and changes a release brought", Notes: []string{"Commits need the project's GitHub repository to be connected.", "--summary sends the commit subjects to an AI model and spends the account's AI allowance."}, Examples: []string{"gregale release notes v42 --app my-api", "gregale release notes v42 --app my-api --markdown", "gregale release notes v42 --app my-api --summary"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
+				{Name: "against", Value: "ID|vN", Short: "release to start from (default: the release that served before it)"},
+				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
+				{Name: "markdown", Bool: true, Short: "print Markdown for a changelog or a GitHub release"},
+				{Name: "summary", Bool: true, Short: "ask an AI model for a short summary of the commits"},
+				{Name: "regenerate", Bool: true, Short: "with --summary, write a new summary when one exists"},
+				{Name: "integration", Value: "ID", Short: "with --summary, use this AI integration instead of Gregale's models"},
+				{Name: "model", Value: "NAME", Short: "with --summary, the model that writes it"},
 			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},

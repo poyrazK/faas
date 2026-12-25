@@ -76845,6 +76845,35 @@ CREATE TABLE public.release_gate_probe_results (
 
 
 --
+-- Name: release_note_summaries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_note_summaries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    baseline_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    facts text NOT NULL,
+    status text DEFAULT 'writing'::text NOT NULL,
+    summary text DEFAULT ''::text NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    claimed_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT release_note_summaries_check CHECK (((status = 'writing'::text) = (finished_at IS NULL))),
+    CONSTRAINT release_note_summaries_check1 CHECK (((status = 'ready'::text) = (summary <> ''::text))),
+    CONSTRAINT release_note_summaries_check2 CHECK (((status = 'failed'::text) = (error_code <> ''::text))),
+    CONSTRAINT release_note_summaries_error_code_check CHECK ((octet_length(error_code) <= 100)),
+    CONSTRAINT release_note_summaries_facts_check CHECK ((octet_length(facts) <= 65536)),
+    CONSTRAINT release_note_summaries_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 200))),
+    CONSTRAINT release_note_summaries_status_check CHECK ((status = ANY (ARRAY['writing'::text, 'ready'::text, 'failed'::text]))),
+    CONSTRAINT release_note_summaries_summary_check CHECK ((octet_length(summary) <= 8192))
+);
+
+
+--
 -- Name: release_outcome_checks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -102117,6 +102146,14 @@ ALTER TABLE ONLY public.release_gate_probe_results
 
 
 --
+-- Name: release_note_summaries release_note_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: release_outcome_checks release_outcome_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -119265,6 +119302,41 @@ CREATE INDEX release_freezes_unlifted ON public.release_freezes USING btree (acc
 --
 
 CREATE INDEX release_gate_probe_results_window ON public.release_gate_probe_results USING btree (window_start);
+
+
+--
+-- Name: release_note_summaries_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_account_idx ON public.release_note_summaries USING btree (account_id, created_at);
+
+
+--
+-- Name: release_note_summaries_baseline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_baseline_idx ON public.release_note_summaries USING btree (baseline_id);
+
+
+--
+-- Name: release_note_summaries_pair_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_pair_idx ON public.release_note_summaries USING btree (deployment_id, baseline_id, created_at DESC);
+
+
+--
+-- Name: release_note_summaries_queue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_queue_idx ON public.release_note_summaries USING btree (created_at) WHERE (status = 'writing'::text);
+
+
+--
+-- Name: release_note_summaries_writing_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX release_note_summaries_writing_idx ON public.release_note_summaries USING btree (deployment_id, baseline_id) WHERE (status = 'writing'::text);
 
 
 --
@@ -151564,6 +151636,30 @@ ALTER TABLE ONLY public.release_gate_probe_results
 
 ALTER TABLE ONLY public.release_gate_probe_results
     ADD CONSTRAINT release_gate_probe_results_gate_id_fkey FOREIGN KEY (gate_id) REFERENCES public.app_release_gates(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_note_summaries release_note_summaries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_note_summaries release_note_summaries_baseline_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_baseline_id_fkey FOREIGN KEY (baseline_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_note_summaries release_note_summaries_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
