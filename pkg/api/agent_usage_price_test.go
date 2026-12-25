@@ -91,6 +91,7 @@ func TestAgentRunOutcomesAreClassified(t *testing.T) {
 		"agentd's own codes":  {agentd.String(), `(?:agentstore\.Finish\{[^}]*OutcomeCode: |\boutcome[A-Z]\w* += +)"([a-z_]+)"`, 8},
 		"the guest's codes":   {read("agentrunproto/protocol.go"), `\bFailure[A-Z]\w* += +"([a-z_]+)"`, 7},
 		"finished deliveries": {read("state/agents/deliveries.go"), `params\.State, params\.OutcomeCode[^\n]*State(?:Failed|Cancelled), optText\("([a-z_]+)"\)`, 3},
+		"shared codes":        {read("api/agent_results.go"), `\bAgentOutcome[A-Z]\w* += +"([a-z_]+)"`, 2},
 		"queries":             {updates.String(), `outcome_code='([a-z_]+)'`, 3},
 	} {
 		found := regexp.MustCompile(src.pattern).FindAllStringSubmatch(src.text, -1)
@@ -101,6 +102,16 @@ func TestAgentRunOutcomesAreClassified(t *testing.T) {
 			if !AgentRunOutcomeClassified(m[1]) {
 				t.Errorf("%s: outcome code %q is not in agentRunOutcomes: say whether Gregale ends a run with it", name, m[1])
 			}
+		}
+	}
+}
+
+// adr: 20261224190100 — the agent spent its budget or missed its schema, so
+// the offer decides whether the run is charged.
+func TestBudgetAndSchemaStopsAreNotGregalesFault(t *testing.T) {
+	for _, code := range []string{AgentOutcomeBudgetExhausted, AgentOutcomeResultSchema} {
+		if AgentRunPlatformFault(code, true) || AgentRunPlatformFault(code, false) {
+			t.Errorf("%s counts as Gregale's fault", code)
 		}
 	}
 }
