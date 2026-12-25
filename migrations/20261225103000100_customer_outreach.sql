@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS customer_outreach_messages (
     app_id uuid,
     org_id uuid,
     payload_sealed bytea CONSTRAINT customer_outreach_messages_payload_chk
-        CHECK (octet_length(payload_sealed) BETWEEN 1 AND 16384),
+        CHECK (octet_length(payload_sealed) BETWEEN 1 AND 19456),
     stop_token_hash bytea CONSTRAINT customer_outreach_messages_stop_credhash_chk
         CHECK (octet_length(stop_token_hash) IN (32, 33)),
     CONSTRAINT customer_outreach_messages_expiry_chk CHECK (expires_at > created_at),

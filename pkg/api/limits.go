@@ -25004,7 +25004,7 @@ const (
 	CustomerOutreachLease           = 2 * time.Minute
 	CustomerOutreachMaxTitleChars   = 150
 	CustomerOutreachMaxBodyBytes    = 3000
-	CustomerOutreachMaxSealedBytes  = 16 << 10
+	CustomerOutreachMaxSealedBytes  = 16<<10 + SealedHybridOverheadBytes
 )
 
 // A tenant plan rename is refused while an enabled flag rule names the plan

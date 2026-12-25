@@ -51445,7 +51445,7 @@ CREATE TABLE public.customer_outreach_messages (
     CONSTRAINT customer_outreach_messages_expiry_chk CHECK ((expires_at > created_at)),
     CONSTRAINT customer_outreach_messages_finished_chk CHECK (((status = ANY (ARRAY['draft'::text, 'queued'::text, 'sending'::text])) = (finished_at IS NULL))),
     CONSTRAINT customer_outreach_messages_lease_chk CHECK ((((status = 'sending'::text) = (lease_id IS NOT NULL)) AND ((lease_id IS NULL) = (lease_until IS NULL)))),
-    CONSTRAINT customer_outreach_messages_payload_chk CHECK (((octet_length(payload_sealed) >= 1) AND (octet_length(payload_sealed) <= 16384))),
+    CONSTRAINT customer_outreach_messages_payload_chk CHECK (((octet_length(payload_sealed) >= 1) AND (octet_length(payload_sealed) <= 19456))),
     CONSTRAINT customer_outreach_messages_reason_chk CHECK ((reason = ANY (ARRAY[''::text, 'cause_gone'::text, 'too_soon'::text, 'opted_out'::text, 'trigger_off'::text, 'no_organization'::text, 'no_key'::text, 'key_refused'::text, 'rejected'::text, 'retry_exhausted'::text]))),
     CONSTRAINT customer_outreach_messages_sent_chk CHECK (((status <> 'sent'::text) OR (contacted_at IS NOT NULL))),
     CONSTRAINT customer_outreach_messages_status_chk CHECK ((status = ANY (ARRAY['draft'::text, 'queued'::text, 'sending'::text, 'sent'::text, 'failed'::text, 'dismissed'::text, 'expired'::text, 'canceled'::text]))),
