@@ -27,6 +27,9 @@ func (s *Service) enqueueIsolatedRestoreValidator(ctx context.Context, acct stat
 	if bundleErr != nil || !s.executionAPIEnabled() {
 		return nil, "", restoreIsolationUnavailable()
 	}
+	if !acct.Plan.ExecutionExtensionsAllowed() {
+		return nil, "", api.ErrExecutionsNotAllowed(acct.Plan)
+	}
 	if pin != "" && pin != b.SHA256 {
 		return nil, "", api.ErrValidation("validation_bundle_sha256 does not match the registered deployment bundle")
 	}

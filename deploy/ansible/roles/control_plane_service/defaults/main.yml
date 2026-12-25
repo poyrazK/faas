@@ -45,6 +45,9 @@ faas_code_runs_enabled: false
 # (compute_only_service's faas_code_runs_python_data_image); before that a
 # data run cannot start.
 faas_code_runs_python_data: false
+# free: open plain runs to the Free plan (ADR-20261224120000). Needs only
+# faas_code_runs_enabled; it is a plan switch, not a run extension.
+faas_code_runs_free: false
 # files: stored input and output files and JSON Schema contracts (/v2).
 faas_code_runs_files: false
 # extended: the five-minute class. Needs files; such runs hold their node
