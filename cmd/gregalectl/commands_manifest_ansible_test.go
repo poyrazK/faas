@@ -1356,6 +1356,51 @@ func TestRenderManifestAnsibleFiles_ObjectStorageGateway(t *testing.T) {
 	}
 }
 
+// maild is installed on the control plane only when the manifest manages it
+// (ADR-20261209094951 slice 8).
+func TestRenderManifestAnsibleFiles_InternalMail(t *testing.T) {
+	base := strings.Replace(validManifestYAML,
+		"    - name: fsn-1\n      role: control-plane\n",
+		"    - name: fsn-1\n      role: control-plane\n      address: 10.42.0.1:7100\n    - name: fsn-2\n      role: compute-only\n      address: 10.42.0.2:50051\n", 1)
+	render := func(t *testing.T, yaml string) (string, string) {
+		t.Helper()
+		m, err := manifest.Parse([]byte(yaml))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if errs := m.Validate(); errs != nil {
+			t.Fatal(errs)
+		}
+		files, err := renderManifestAnsibleFiles(m, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cp, compute string
+		for _, f := range files {
+			switch {
+			case strings.HasSuffix(f.Path, "fsn-1.yml"):
+				cp = string(f.Body)
+			case strings.HasSuffix(f.Path, "fsn-2.yml"):
+				compute = string(f.Body)
+			}
+		}
+		return cp, compute
+	}
+	if cp, _ := render(t, base); strings.Contains(cp, "faas_internal_mail") {
+		t.Fatalf("unmanaged manifest rendered maild vars:\n%s", cp)
+	}
+	cp, compute := render(t, base+"internal_mail:\n  service: managed\n  env_src: /operator/maild.env\n  age_identity_src: /operator/mail.age\n")
+	for _, want := range []string{"faas_internal_mail_managed: true\n", "faas_internal_mail_enabled: true\n",
+		`faas_internal_mail_env_src: "/operator/maild.env"`, `faas_internal_mail_age_identity_src: "/operator/mail.age"`} {
+		if !strings.Contains(cp, want) {
+			t.Errorf("control-plane vars missing %q:\n%s", want, cp)
+		}
+	}
+	if strings.Contains(compute, "faas_internal_mail") {
+		t.Errorf("compute node got maild vars:\n%s", compute)
+	}
+}
+
 // The archive bucket comes from the manifest, on every host; without a
 // log_archive section nothing is rendered, so a converge keeps each host's
 // existing envelope instead of a bucket hard-coded in the repo.
