@@ -475,6 +475,29 @@ they wrote. `gregale sandbox session sync <id> [dir] -- <program>` is one.
 - **SDKs.** `runSynced` / `run_synced` / `RunSynced`; a non-zero exit is in
   the result.
 
+### Review, then take some of it (amendment 15, owner 2026-12-25)
+
+A dry run named paths, not changes, and a sync took everything or nothing.
+
+- **`--diff`** plans like a dry run and prints what the sandbox would change
+  here as unified diffs. `--json` answers `changes` (`path`, `op`, the
+  sandbox's `version`, `diff`, or `no_diff` with the reason), `total`,
+  `outgoing` and `conflicts`, with 64 KiB of diffs in all and 500 paths. Only
+  text under the merge limit is shown.
+- **`--only [VERSION=]PATH`** (repeatable; a directory takes everything under
+  it) narrows the plan: every other path is planned as it was after the last
+  sync, on both sides, so nothing happens to it, the saved base keeps its old
+  entry, and it is still a change (or a conflict) to the next sync. Such paths
+  are reported as `left_out`. It applies to both directions of the sync.
+- **The version** makes the review binding: the sync stops before changing
+  anything when the sandbox's file is no longer the reviewed one.
+- Empty directories and the git fast path wait for a whole sync. `--diff` and
+  `--only` do not go with `--watch` or a program.
+- **MCP.** `diff` and `only` on `gregale_sync_sandbox_workspace`. Diffs are
+  the sandbox's text, so untrusted data.
+- **SDKs.** `only`, `leftOut` / `left_out` / `LeftOut`, and `version` on
+  planned pulls. No diff text: a program compares files itself.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
