@@ -1986,13 +1986,15 @@ type AgentScheduleHealth struct {
 	AgentID         pgtype.UUID
 	AccountID       pgtype.UUID
 	State           string
-	WorkflowName    string
+	WorkflowNames   []string
 	ChangedAt       pgtype.Timestamptz
 	StoppedNoticeAt pgtype.Timestamptz
 	Notice          string
 	DueAt           pgtype.Timestamptz
 	Attempts        int32
 	LeaseUntil      pgtype.Timestamptz
+	NoticeSubject   string
+	NoticeBody      string
 }
 
 type AgentTaskCharge struct {

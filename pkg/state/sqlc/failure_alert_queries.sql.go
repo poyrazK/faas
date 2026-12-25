@@ -34,30 +34,46 @@ func (q *Queries) AlertAgentTarget(ctx context.Context, db DBTX, arg AlertAgentT
 	return declared, err
 }
 
-const claimAgentScheduleNotice = `-- name: ClaimAgentScheduleNotice :execrows
-UPDATE agent_schedule_health SET lease_until = $1::timestamptz
-WHERE agent_id = $2::uuid AND state = $3::text AND notice = 'pending'
-  AND due_at <= $4::timestamptz AND (lease_until IS NULL OR lease_until < $4::timestamptz)
+const claimAgentScheduleNotice = `-- name: ClaimAgentScheduleNotice :one
+UPDATE agent_schedule_health SET lease_until = $1::timestamptz,
+    notice_subject = CASE WHEN notice_body = '' THEN $2::text ELSE notice_subject END,
+    notice_body = CASE WHEN notice_body = '' THEN $3::text ELSE notice_body END
+WHERE agent_id = $4::uuid AND state = $5::text AND changed_at = $6::timestamptz
+  AND notice = 'pending' AND due_at <= $7::timestamptz
+  AND (lease_until IS NULL OR lease_until < $7::timestamptz)
+RETURNING notice_subject, notice_body
 `
 
 type ClaimAgentScheduleNoticeParams struct {
-	LeaseUntil pgtype.Timestamptz
-	AgentID    pgtype.UUID
-	State      string
-	Now        pgtype.Timestamptz
+	LeaseUntil    pgtype.Timestamptz
+	NoticeSubject string
+	NoticeBody    string
+	AgentID       pgtype.UUID
+	State         string
+	ChangedAt     pgtype.Timestamptz
+	Now           pgtype.Timestamptz
 }
 
-func (q *Queries) ClaimAgentScheduleNotice(ctx context.Context, db DBTX, arg ClaimAgentScheduleNoticeParams) (int64, error) {
-	result, err := db.Exec(ctx, claimAgentScheduleNotice,
+type ClaimAgentScheduleNoticeRow struct {
+	NoticeSubject string
+	NoticeBody    string
+}
+
+// The first claim keeps the email's text and later ones return it, so every
+// attempt sends the same content under the same idempotency key.
+func (q *Queries) ClaimAgentScheduleNotice(ctx context.Context, db DBTX, arg ClaimAgentScheduleNoticeParams) (ClaimAgentScheduleNoticeRow, error) {
+	row := db.QueryRow(ctx, claimAgentScheduleNotice,
 		arg.LeaseUntil,
+		arg.NoticeSubject,
+		arg.NoticeBody,
 		arg.AgentID,
 		arg.State,
+		arg.ChangedAt,
 		arg.Now,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i ClaimAgentScheduleNoticeRow
+	err := row.Scan(&i.NoticeSubject, &i.NoticeBody)
+	return i, err
 }
 
 const countAccountFailedJobRuns = `-- name: CountAccountFailedJobRuns :one
@@ -199,6 +215,8 @@ func (q *Queries) CountFailedCronInvocations(ctx context.Context, db DBTX, arg C
 const finishAgentScheduleNotice = `-- name: FinishAgentScheduleNotice :exec
 UPDATE agent_schedule_health
 SET notice = $1::text, attempts = attempts + 1, lease_until = NULL, due_at = $2::timestamptz,
+    notice_subject = CASE WHEN $1::text = 'pending' THEN notice_subject ELSE '' END,
+    notice_body = CASE WHEN $1::text = 'pending' THEN notice_body ELSE '' END,
     stopped_notice_at = CASE WHEN state = 'stopped' AND $1::text = 'sent' THEN $3::timestamptz ELSE stopped_notice_at END
 WHERE agent_id = $4::uuid AND state = $5::text AND changed_at = $6::timestamptz
 `
@@ -212,7 +230,8 @@ type FinishAgentScheduleNoticeParams struct {
 	ChangedAt pgtype.Timestamptz
 }
 
-// A notice left pending is tried again at due_at.
+// A notice left pending is tried again at due_at with the text it has; one
+// that is done forgets its text.
 func (q *Queries) FinishAgentScheduleNotice(ctx context.Context, db DBTX, arg FinishAgentScheduleNoticeParams) error {
 	_, err := db.Exec(ctx, finishAgentScheduleNotice,
 		arg.Notice,
@@ -372,7 +391,7 @@ func (q *Queries) ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAge
 }
 
 const listAgentScheduleHealth = `-- name: ListAgentScheduleHealth :many
-SELECT agent_id, account_id, state, workflow_name, changed_at, stopped_notice_at, notice, due_at, attempts, lease_until FROM agent_schedule_health WHERE agent_id = ANY($1::uuid[])
+SELECT agent_id, account_id, state, workflow_names, changed_at, stopped_notice_at, notice, due_at, attempts, lease_until, notice_subject, notice_body FROM agent_schedule_health WHERE agent_id = ANY($1::uuid[])
 `
 
 func (q *Queries) ListAgentScheduleHealth(ctx context.Context, db DBTX, agentIds []pgtype.UUID) ([]AgentScheduleHealth, error) {
@@ -388,13 +407,15 @@ func (q *Queries) ListAgentScheduleHealth(ctx context.Context, db DBTX, agentIds
 			&i.AgentID,
 			&i.AccountID,
 			&i.State,
-			&i.WorkflowName,
+			&i.WorkflowNames,
 			&i.ChangedAt,
 			&i.StoppedNoticeAt,
 			&i.Notice,
 			&i.DueAt,
 			&i.Attempts,
 			&i.LeaseUntil,
+			&i.NoticeSubject,
+			&i.NoticeBody,
 		); err != nil {
 			return nil, err
 		}
@@ -407,7 +428,8 @@ func (q *Queries) ListAgentScheduleHealth(ctx context.Context, db DBTX, agentIds
 }
 
 const listAgentSchedules = `-- name: ListAgentSchedules :many
-SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.slug AS app_slug, c.workflow_name,
+SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.slug AS app_slug,
+       coalesce(a.org_id::text, '')::text AS org_id, c.workflow_name,
        coalesce(c.trigger_snapshot->>'schedule', '')::text AS schedule,
        coalesce(c.trigger_snapshot->>'timezone', '')::text AS timezone,
        c.schedule_since, c.status, c.scheduled_for,
@@ -473,6 +495,7 @@ type ListAgentSchedulesRow struct {
 	AccountID          pgtype.UUID
 	AppID              pgtype.UUID
 	AppSlug            string
+	OrgID              string
 	WorkflowName       string
 	Schedule           string
 	Timezone           string
@@ -523,6 +546,7 @@ func (q *Queries) ListAgentSchedules(ctx context.Context, db DBTX, arg ListAgent
 			&i.AccountID,
 			&i.AppID,
 			&i.AppSlug,
+			&i.OrgID,
 			&i.WorkflowName,
 			&i.Schedule,
 			&i.Timezone,
@@ -792,22 +816,23 @@ func (q *Queries) ReadDeploymentBootEvidence(ctx context.Context, db DBTX, arg R
 }
 
 const recordAgentScheduleState = `-- name: RecordAgentScheduleState :execrows
-INSERT INTO agent_schedule_health (agent_id, account_id, state, workflow_name, changed_at, notice, due_at)
-VALUES ($1::uuid, $2::uuid, $3::text, $4::text,
+INSERT INTO agent_schedule_health (agent_id, account_id, state, workflow_names, changed_at, notice, due_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text[],
         $5::timestamptz, $6::text, $7::timestamptz)
-ON CONFLICT (agent_id) DO UPDATE SET state = EXCLUDED.state, workflow_name = EXCLUDED.workflow_name,
-    changed_at = EXCLUDED.changed_at, notice = EXCLUDED.notice, due_at = EXCLUDED.due_at, attempts = 0, lease_until = NULL
+ON CONFLICT (agent_id) DO UPDATE SET state = EXCLUDED.state, workflow_names = EXCLUDED.workflow_names,
+    changed_at = EXCLUDED.changed_at, notice = EXCLUDED.notice, due_at = EXCLUDED.due_at, attempts = 0, lease_until = NULL,
+    notice_subject = '', notice_body = ''
 WHERE agent_schedule_health.state <> EXCLUDED.state
 `
 
 type RecordAgentScheduleStateParams struct {
-	AgentID      pgtype.UUID
-	AccountID    pgtype.UUID
-	State        string
-	WorkflowName string
-	ChangedAt    pgtype.Timestamptz
-	Notice       string
-	DueAt        pgtype.Timestamptz
+	AgentID       pgtype.UUID
+	AccountID     pgtype.UUID
+	State         string
+	WorkflowNames []string
+	ChangedAt     pgtype.Timestamptz
+	Notice        string
+	DueAt         pgtype.Timestamptz
 }
 
 // One change of an agent's schedules between working and stopped, with the
@@ -818,7 +843,7 @@ func (q *Queries) RecordAgentScheduleState(ctx context.Context, db DBTX, arg Rec
 		arg.AgentID,
 		arg.AccountID,
 		arg.State,
-		arg.WorkflowName,
+		arg.WorkflowNames,
 		arg.ChangedAt,
 		arg.Notice,
 		arg.DueAt,
@@ -827,4 +852,21 @@ func (q *Queries) RecordAgentScheduleState(ctx context.Context, db DBTX, arg Rec
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setStoppedAgentSchedules = `-- name: SetStoppedAgentSchedules :exec
+UPDATE agent_schedule_health SET workflow_names = $1::text[]
+WHERE agent_id = $2::uuid AND state = 'stopped' AND changed_at = $3::timestamptz
+`
+
+type SetStoppedAgentSchedulesParams struct {
+	WorkflowNames []string
+	AgentID       pgtype.UUID
+	ChangedAt     pgtype.Timestamptz
+}
+
+// Which schedules had a problem since the agent stopped.
+func (q *Queries) SetStoppedAgentSchedules(ctx context.Context, db DBTX, arg SetStoppedAgentSchedulesParams) error {
+	_, err := db.Exec(ctx, setStoppedAgentSchedules, arg.WorkflowNames, arg.AgentID, arg.ChangedAt)
+	return err
 }

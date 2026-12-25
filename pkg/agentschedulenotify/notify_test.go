@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,9 @@ type store struct {
 	health    map[string]state.AgentScheduleHealth
 	account   state.Account
 	pages     int
+	// members are the organization's; the account's own is one of them while it
+	// belongs to it.
+	members []state.OrgMembership
 }
 
 func (s *store) ListAgentSchedules(_ context.Context, f state.AgentScheduleFilter) ([]state.AgentSchedule, error) {
@@ -49,14 +53,32 @@ func (s *store) RecordAgentScheduleState(_ context.Context, h state.AgentSchedul
 	if old.State == h.State {
 		return false, nil
 	}
-	h.StoppedNoticeAt, h.Attempts = old.StoppedNoticeAt, 0
+	h.StoppedNoticeAt, h.Attempts, h.Subject, h.Body = old.StoppedNoticeAt, 0, "", ""
 	s.health[h.AgentID] = h
 	return true, nil
 }
 
-func (s *store) ClaimAgentScheduleNotice(_ context.Context, h state.AgentScheduleHealth, now, _ time.Time) (bool, error) {
+func (s *store) SetStoppedAgentSchedules(_ context.Context, h state.AgentScheduleHealth) error {
 	cur := s.health[h.AgentID]
-	return cur.State == h.State && cur.Notice == state.AgentScheduleNoticePending && !cur.DueAt.After(now), nil
+	if cur.State != state.AgentSchedulesStopped || !cur.ChangedAt.Equal(h.ChangedAt) {
+		return errors.New("set the schedules of another change")
+	}
+	cur.WorkflowNames = h.WorkflowNames
+	s.health[h.AgentID] = cur
+	return nil
+}
+
+func (s *store) ClaimAgentScheduleNotice(_ context.Context, h state.AgentScheduleHealth, now, _ time.Time) (state.AgentScheduleHealth, bool, error) {
+	cur := s.health[h.AgentID]
+	if cur.State != h.State || cur.Notice != state.AgentScheduleNoticePending || cur.DueAt.After(now) {
+		return h, false, nil
+	}
+	if cur.Body == "" {
+		cur.Subject, cur.Body = h.Subject, h.Body
+		s.health[h.AgentID] = cur
+	}
+	h.Subject, h.Body = cur.Subject, cur.Body
+	return h, true, nil
 }
 
 func (s *store) FinishAgentScheduleNotice(_ context.Context, h state.AgentScheduleHealth, notice string, now, dueAt time.Time) error {
@@ -65,6 +87,9 @@ func (s *store) FinishAgentScheduleNotice(_ context.Context, h state.AgentSchedu
 		return errors.New("finished another change")
 	}
 	cur.Notice, cur.DueAt, cur.Attempts = notice, dueAt, cur.Attempts+1
+	if notice != state.AgentScheduleNoticePending {
+		cur.Subject, cur.Body = "", ""
+	}
 	if cur.State == state.AgentSchedulesStopped && notice == state.AgentScheduleNoticeSent {
 		cur.StoppedNoticeAt = now
 	}
@@ -72,28 +97,64 @@ func (s *store) FinishAgentScheduleNotice(_ context.Context, h state.AgentSchedu
 	return nil
 }
 
-func (s *store) AccountByID(context.Context, string) (state.Account, error) {
-	if s.account.ID == "" {
-		return state.Account{}, state.ErrNotFound
+// AccountByID knows the agent's account and one per member: owner-1 has
+// owner-1@example.com.
+func (s *store) AccountByID(_ context.Context, id string) (state.Account, error) {
+	if id == "acct" && s.account.ID != "" {
+		return s.account, nil
 	}
-	return s.account, nil
+	for _, m := range s.members {
+		if m.AccountID == id {
+			return state.Account{ID: id, Email: id + "@example.com", EmailVerifiedAt: s.account.EmailVerifiedAt}, nil
+		}
+	}
+	return state.Account{}, state.ErrNotFound
 }
 
+func (s *store) OrgMemberByAccount(_ context.Context, _, accountID string) (state.OrgMembership, error) {
+	for _, m := range s.members {
+		if m.AccountID == accountID {
+			return m, nil
+		}
+	}
+	return state.OrgMembership{}, state.ErrNotFound
+}
+
+func (s *store) OrgByID(_ context.Context, id string) (state.Org, error) {
+	return state.Org{ID: id}, nil
+}
+
+func (s *store) ListOrgMembers(context.Context, string) ([]state.OrgMembership, error) {
+	return s.members, nil
+}
+
+// mailer refuses a key it has seen with another email, as the mail service
+// does, and drops one it has seen with the same.
 type mailer struct {
 	err  error
+	lost bool            // the email is taken, but its answer is lost
+	bad  map[string]bool // addresses that never take an email
 	sent []string
-	keys map[string]bool
+	keys map[string]string
 }
 
 func (m *mailer) SendEmail(_ context.Context, to, subject, body, key string) error {
 	if m.err != nil {
 		return m.err
 	}
-	if m.keys[key] {
-		return fmt.Errorf("key %s reused", key)
+	if m.bad[to] {
+		return fmt.Errorf("%s: no such mailbox", to)
 	}
-	m.keys[key] = true
-	m.sent = append(m.sent, to+"|"+subject+"|"+body)
+	mail := to + "|" + subject + "|" + body
+	if before, seen := m.keys[key]; !seen {
+		m.keys[key] = mail
+		m.sent = append(m.sent, mail)
+	} else if before != mail {
+		return fmt.Errorf("key %s reused with another email", key)
+	}
+	if m.lost {
+		return errors.New("connection reset")
+	}
 	return nil
 }
 
@@ -116,7 +177,7 @@ type world struct {
 
 func newWorld(t *testing.T, schedules ...state.AgentSchedule) *world {
 	verified := clock("00:00")
-	w := &world{t: t, mail: &mailer{keys: map[string]bool{}},
+	w := &world{t: t, mail: &mailer{keys: map[string]string{}},
 		store: &store{schedules: schedules, health: map[string]state.AgentScheduleHealth{},
 			account: state.Account{ID: "acct", Email: "owner@example.com", EmailVerifiedAt: &verified}}}
 	w.notifier = &agentschedulenotify.Notifier{Store: w.store, Mail: w.mail, Now: func() time.Time { return w.now },
@@ -250,6 +311,98 @@ func TestEmailRetriesThenFails(t *testing.T) {
 	w.mail.err = nil
 	w.store.ran(0, "03:00")
 	w.wantNone("03:05", "a recovery nobody heard the stop of")
+}
+
+// The mail service took the email but its answer was lost. The next attempt
+// sends the same text, although one more time was missed by then, so the notice
+// finishes and the recovery is told.
+func TestRetryKeepsTheText(t *testing.T) {
+	w := newWorld(t, hourly("a", "w"))
+	w.mail.lost = true
+	w.wantOne("02:20", "a missed time", "(1 missed)")
+	w.mail.lost = false
+	w.wantNone("03:20", "the retry, with two times missed")
+	if got := w.store.health["a"]; got.Notice != state.AgentScheduleNoticeSent || got.Body != "" {
+		t.Fatalf("health %+v", got)
+	}
+	w.store.ran(0, "04:00")
+	w.wantOne("04:05", "a success", "works again")
+}
+
+// An email that was tried may have arrived, so it goes on after its problem is
+// gone.
+func TestRetryAfterTheProblemIsGone(t *testing.T) {
+	w := newWorld(t, hourly("a", "w"))
+	w.mail.err = errors.New("smtp down")
+	w.store.failed(0, "02:00")
+	w.wantNone("02:05", "mail is down")
+	w.mail.err = nil
+	w.store.schedules[0].FailedRunState = "cancelled"
+	w.wantOne("02:10", "the retry", "failed on its schedule", "harness_failed")
+}
+
+// Any schedule that had a problem since the stop can be the recovery, also when
+// a release removed the one the email named.
+func TestRecoveryOfAnotherSchedule(t *testing.T) {
+	for name, later := range map[string]bool{"both stopped at once": false, "the second stopped later": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, hourly("a", "w"), hourly("a", "w-2"))
+			w.store.schedules[1].Schedule = "30 * * * *"
+			w.store.ran(1, "01:30")
+			w.store.failed(0, "02:00")
+			if !later {
+				w.store.failed(1, "02:00")
+			}
+			w.wantOne("02:05", "the stop", "failed on its schedule", "0 * * * * (")
+			w.store.failed(1, "02:06")
+			w.wantNone("02:10", "still stopped")
+			w.store.schedules = w.store.schedules[1:]
+			w.wantNone("02:15", "the schedule the email named was removed")
+			w.store.ran(0, "02:30")
+			w.wantOne("02:35", "the other one works", "works again", "30 * * * * (")
+		})
+	}
+}
+
+// An organization hears about its agent from the member who set it up and,
+// once that member has left, not through them.
+func TestOrganizationRecipients(t *testing.T) {
+	left := clock("01:30")
+	owner := state.OrgMembership{AccountID: "owner-1", Role: state.OrgRoleOwner}
+	admin := state.OrgMembership{AccountID: "admin-1", Role: state.OrgRoleAdmin}
+	others := []state.OrgMembership{owner, admin, {AccountID: "dev-1", Role: state.OrgRoleDeveloper},
+		{AccountID: "owner-2", Role: state.OrgRoleOwner, RemovedAt: &left}}
+	for _, tc := range []struct {
+		name    string
+		members []state.OrgMembership
+		bad     string
+		want    []string
+		notice  string
+	}{
+		{"a member set it up", append([]state.OrgMembership{{AccountID: "acct", Role: state.OrgRoleDeveloper}}, others...), "",
+			[]string{"owner@example.com"}, state.AgentScheduleNoticeSent},
+		{"that member was removed", append([]state.OrgMembership{{AccountID: "acct", Role: state.OrgRoleDeveloper, RemovedAt: &left}}, others...), "",
+			[]string{"owner-1@example.com", "admin-1@example.com"}, state.AgentScheduleNoticeSent},
+		{"that member's row is gone", others, "", []string{"owner-1@example.com", "admin-1@example.com"}, state.AgentScheduleNoticeSent},
+		{"one address takes no email", others, "owner-1@example.com", []string{"admin-1@example.com"}, state.AgentScheduleNoticeSent},
+		{"nobody is left", nil, "", nil, state.AgentScheduleNoticeSkipped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, hourly("a", "w"))
+			w.store.schedules[0].OrgID, w.store.members = "org-1", tc.members
+			w.mail.bad = map[string]bool{tc.bad: true}
+			w.store.failed(0, "02:00")
+			var got []string
+			for i := range 6 {
+				for _, mail := range w.at(fmt.Sprintf("02:%02d", 5+i)) {
+					got = append(got, strings.SplitN(mail, "|", 2)[0])
+				}
+			}
+			if !slices.Equal(got, tc.want) || w.store.health["a"].Notice != tc.notice {
+				t.Fatalf("emailed %q, want %q; health %+v", got, tc.want, w.store.health["a"])
+			}
+		})
+	}
 }
 
 func TestWhoGetsNoEmail(t *testing.T) {

@@ -22449,6 +22449,19 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::t
         AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
   );
 
+-- name: HoldBlockedAgentScheduleCursors :execrows
+-- Scheduled times of an account that may not run schedules are not missed. The
+-- pass moves schedule_since along while the account is blocked, so when it
+-- comes back, times count from then (ADR-20261225110748). The accounts are the
+-- ones ListAgentTriggerScheduleCandidates leaves out, except for their plan:
+-- a schedule the plan does not run is reported with that reason. Each node
+-- runs a pass a minute, and half a minute between moves makes that one write.
+UPDATE workflow_schedule_cursors c SET schedule_since = sqlc.arg(now)::timestamptz
+FROM app_resource_accounts ac
+WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text)
+  AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
+  AND c.schedule_since < sqlc.arg(now)::timestamptz - interval '30 seconds';
+
 -- name: UpsertWorkflowScheduleCursor :one
 -- schedule_since moves only when the schedule's times change, so a deploy that
 -- keeps them does not reset what counts as missed (ADR-20261225110748).

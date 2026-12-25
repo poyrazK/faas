@@ -760,7 +760,9 @@ type Querier interface {
 	ClaimAgentPauseNotifications(ctx context.Context, db DBTX, arg ClaimAgentPauseNotificationsParams) ([]ClaimAgentPauseNotificationsRow, error)
 	ClaimAgentPoolDeliveries(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentPoolDeliveriesRow, error)
 	ClaimAgentQueueWaiters(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentQueueWaitersRow, error)
-	ClaimAgentScheduleNotice(ctx context.Context, db DBTX, arg ClaimAgentScheduleNoticeParams) (int64, error)
+	// The first claim keeps the email's text and later ones return it, so every
+	// attempt sends the same content under the same idempotency key.
+	ClaimAgentScheduleNotice(ctx context.Context, db DBTX, arg ClaimAgentScheduleNoticeParams) (ClaimAgentScheduleNoticeRow, error)
 	// Claims a day for one archiver: a new claim, or a claim older than
 	// stale_before that its holder abandoned. A done day or a live claim is not
 	// taken.
@@ -3085,7 +3087,8 @@ type Querier interface {
 	// retries it.
 	FinishAgentPauseNotification(ctx context.Context, db DBTX, arg FinishAgentPauseNotificationParams) error
 	FinishAgentPoolWorker(ctx context.Context, db DBTX, arg FinishAgentPoolWorkerParams) error
-	// A notice left pending is tried again at due_at.
+	// A notice left pending is tried again at due_at with the text it has; one
+	// that is done forgets its text.
 	FinishAgentScheduleNotice(ctx context.Context, db DBTX, arg FinishAgentScheduleNoticeParams) error
 	FinishAgentWork(ctx context.Context, db DBTX, arg FinishAgentWorkParams) (int64, error)
 	FinishAlertChannelResolveRetry(ctx context.Context, db DBTX, arg FinishAlertChannelResolveRetryParams) error
@@ -3744,6 +3747,13 @@ type Querier interface {
 	HeldProjectReleaseWorkers(ctx context.Context, db DBTX, appID string) ([]string, error)
 	// A distant due time also keeps the job out of due indexes on older hosts.
 	HoldAgentWork(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
+	// Scheduled times of an account that may not run schedules are not missed. The
+	// pass moves schedule_since along while the account is blocked, so when it
+	// comes back, times count from then (ADR-20261225110748). The accounts are the
+	// ones ListAgentTriggerScheduleCandidates leaves out, except for their plan:
+	// a schedule the plan does not run is reported with that reason. Each node
+	// runs a pass a minute, and half a minute between moves makes that one write.
+	HoldBlockedAgentScheduleCursors(ctx context.Context, db DBTX, arg HoldBlockedAgentScheduleCursorsParams) (int64, error)
 	HoldProjectEnvironmentCloneConfiguration(ctx context.Context, db DBTX, arg HoldProjectEnvironmentCloneConfigurationParams) (ProjectEnvironmentCloneConfigurationGuard, error)
 	// Run after LockAgentCallbackThread so a revocation that committed while
 	// waiting is visible. Pins the enabled endpoint through the transaction.
@@ -11003,6 +11013,8 @@ type Querier interface {
 	SetServiceCapacityProtection(ctx context.Context, db DBTX, enabled bool) ([]byte, error)
 	SetServiceRolloutStepTraffic(ctx context.Context, db DBTX, arg SetServiceRolloutStepTrafficParams) error
 	SetServiceWakeAhead(ctx context.Context, db DBTX, arg SetServiceWakeAheadParams) (SetServiceWakeAheadRow, error)
+	// Which schedules had a problem since the agent stopped.
+	SetStoppedAgentSchedules(ctx context.Context, db DBTX, arg SetStoppedAgentSchedulesParams) error
 	SetSyntheticCheckEnabled(ctx context.Context, db DBTX, arg SetSyntheticCheckEnabledParams) (SyntheticCheck, error)
 	SetTrafficTenantSurfaceStatus(ctx context.Context, db DBTX, arg SetTrafficTenantSurfaceStatusParams) (int64, error)
 	// ADR-20261027090010 §9: point a just-created public broker trigger at an agent. The

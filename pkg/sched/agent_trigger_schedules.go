@@ -17,6 +17,8 @@ type agentSchedulePass struct {
 	minute           int64
 	after            string
 	complete, failed bool
+	// kept is the minute that last looked after the other cursors.
+	kept int64
 }
 
 // runAgentSchedulesTick admits the due schedules of released agents
@@ -53,26 +55,33 @@ func (l *Loop) runAgentSchedulesTick(ctx context.Context) error {
 	pass.failed = pass.failed || len(failures) > 0
 	if len(candidates) < workflowScheduleBatch {
 		pass.complete = !pass.failed
-		if pass.complete {
-			failures = append(failures, l.pruneAgentScheduleCursors(ctx))
-		}
 		pass.after, pass.failed = "", false
+		// Whatever failed: one app that can never be admitted must not keep
+		// this from every other app.
+		if pass.kept != pass.minute {
+			pass.kept = pass.minute
+			failures = append(failures, l.keepAgentScheduleCursors(ctx))
+		}
 	} else {
 		pass.after = candidates[len(candidates)-1].AppID
 	}
 	return errors.Join(failures...)
 }
 
-// pruneAgentScheduleCursors forgets the schedules live releases no longer
-// declare. Admission forgets them too, but only for an app that still has an
-// agent schedule (ADR-20261225110748).
-func (l *Loop) pruneAgentScheduleCursors(ctx context.Context) error {
-	pruner, ok := optional.As[state.AgentScheduleCursorPruner](l.engine.Store())
+// keepAgentScheduleCursors looks after the schedules a pass does not visit
+// (ADR-20261225110748). It forgets those live releases no longer declare:
+// admission forgets them too, but only for an app that still has an agent
+// schedule. And it moves the start of a blocked account's schedules along, so
+// the times it could not run do not count as missed when it comes back.
+func (l *Loop) keepAgentScheduleCursors(ctx context.Context) error {
+	keeper, ok := optional.As[state.AgentScheduleCursorKeeper](l.engine.Store())
 	if !ok {
 		return nil
 	}
-	_, err := pruner.PruneRetiredAgentScheduleCursors(ctx, l.now().Add(-api.AgentScheduleCursorIdle))
-	return err
+	now := l.now()
+	_, pruneErr := keeper.PruneRetiredAgentScheduleCursors(ctx, now.Add(-api.AgentScheduleCursorIdle))
+	_, holdErr := keeper.HoldBlockedAgentScheduleCursors(ctx, now)
+	return errors.Join(pruneErr, holdErr)
 }
 
 func (l *Loop) admitAgentSchedules(ctx context.Context, store state.AgentTriggerStore, candidate state.WorkflowScheduleCandidate) []error {

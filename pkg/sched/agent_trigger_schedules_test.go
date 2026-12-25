@@ -20,6 +20,7 @@ type agentScheduleFixture struct {
 	MemStore *state.MemStore
 	admitErr error
 	pruned   []time.Time
+	held     []time.Time
 }
 
 func (f *agentScheduleFixture) AppAgentTriggers(context.Context, string) (string, json.RawMessage, error) {
@@ -40,15 +41,22 @@ func (f *agentScheduleFixture) PruneRetiredAgentScheduleCursors(_ context.Contex
 	return 0, nil
 }
 
-// A finished pass forgets the schedules it no longer visits, once a minute. A
-// pass with a failure does not: it may have left a wanted schedule unvisited.
-func TestAgentSchedulePassPrunesRetiredCursors(t *testing.T) {
-	fixture := &agentScheduleFixture{MemStore: state.NewMemStore(), admitErr: errors.New("db down")}
+func (f *agentScheduleFixture) HoldBlockedAgentScheduleCursors(_ context.Context, now time.Time) (int64, error) {
+	f.held = append(f.held, now)
+	return 0, nil
+}
+
+// Once a minute, a pass that saw every app looks after the schedules it does
+// not visit. An app that can never be admitted does not keep it from that.
+func TestAgentSchedulePassKeepsOtherCursors(t *testing.T) {
+	fixture := &agentScheduleFixture{MemStore: state.NewMemStore(), admitErr: errors.New("broken trigger")}
 	engine, _ := sched.MakeEngine(t, statetest.NewMem(fixture), &sched.FakeWakeVMM{})
 	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
 	loop := sched.NewLoop(nil, engine, nil).WithWorkflowsDispatched(true).WithClock(func() time.Time { return now })
-	if err := loop.RunWorkflowSchedulesTick(t.Context()); !errors.Is(err, fixture.admitErr) || len(fixture.pruned) != 0 {
-		t.Fatalf("failed pass: %v, pruned %v", err, fixture.pruned)
+	for range 2 {
+		if err := loop.RunWorkflowSchedulesTick(t.Context()); !errors.Is(err, fixture.admitErr) {
+			t.Fatalf("failed pass: %v", err)
+		}
 	}
 	fixture.admitErr = nil
 	for range 2 {
@@ -56,11 +64,11 @@ func TestAgentSchedulePassPrunesRetiredCursors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(fixture.pruned) != 1 || !fixture.pruned[0].Equal(now.Add(-api.AgentScheduleCursorIdle)) {
-		t.Fatalf("pruned %v, want once, before %s", fixture.pruned, now.Add(-api.AgentScheduleCursorIdle))
+	if len(fixture.pruned) != 1 || !fixture.pruned[0].Equal(now.Add(-api.AgentScheduleCursorIdle)) || len(fixture.held) != 1 || !fixture.held[0].Equal(now) {
+		t.Fatalf("pruned %v, want once, before %s; held %v", fixture.pruned, now.Add(-api.AgentScheduleCursorIdle), fixture.held)
 	}
 	now = now.Add(time.Minute)
-	if err := loop.RunWorkflowSchedulesTick(t.Context()); err != nil || len(fixture.pruned) != 2 {
-		t.Fatalf("next minute: %v, pruned %v", err, fixture.pruned)
+	if err := loop.RunWorkflowSchedulesTick(t.Context()); err != nil || len(fixture.pruned) != 2 || len(fixture.held) != 2 {
+		t.Fatalf("next minute: %v, pruned %v, held %v", err, fixture.pruned, fixture.held)
 	}
 }

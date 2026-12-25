@@ -10,17 +10,19 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/noticerecipients"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Store is what the notifier reads and writes.
 type Store interface {
 	state.AgentScheduleHealthStore
-	AccountByID(ctx context.Context, id string) (state.Account, error)
+	noticerecipients.Store
 }
 
 // Mailer sends one plain-text email; idempotencyKey lets the provider drop a
@@ -145,23 +147,36 @@ func (n *Notifier) checkAgent(ctx context.Context, schedules []state.AgentSchedu
 		return err
 	}
 	next, changed := transition(schedules, problems, health, now)
-	if changed {
+	switch {
+	case changed && next.State == health.State:
+		if err := n.Store.SetStoppedAgentSchedules(ctx, next); err != nil {
+			return err
+		}
+	case changed:
 		recorded, err := n.Store.RecordAgentScheduleState(ctx, next)
 		if err != nil || !recorded {
 			return err
 		}
 	}
 	// A "stopped" email whose problem is gone waits: the next successful run
-	// drops it, and another failure sends it.
+	// drops it, and another failure sends it. One that was already tried goes
+	// on, because it may have arrived.
 	if next.Notice != state.AgentScheduleNoticePending || next.DueAt.After(now) ||
-		next.State == state.AgentSchedulesStopped && len(problems) == 0 {
+		next.State == state.AgentSchedulesStopped && len(problems) == 0 && next.Body == "" {
 		return nil
 	}
-	claimed, err := n.Store.ClaimAgentScheduleNotice(ctx, next, now, now.Add(lease))
+	if next.Body == "" {
+		if next.State == state.AgentSchedulesStopped {
+			next.Subject, next.Body = StoppedMessage(problems, len(schedules))
+		} else {
+			next.Subject, next.Body = WorkingMessage(schedules, next.WorkflowNames)
+		}
+	}
+	next, claimed, err := n.Store.ClaimAgentScheduleNotice(ctx, next, now, now.Add(lease))
 	if err != nil || !claimed {
 		return err
 	}
-	outcome := n.deliver(ctx, schedules, problems, next, now)
+	outcome := n.deliver(ctx, schedules[0].OrgID, next, now)
 	if n.Outcome != nil {
 		n.Outcome(outcome)
 	}
@@ -190,7 +205,8 @@ func findProblems(schedules []state.AgentSchedule, now time.Time) ([]Problem, er
 }
 
 // transition returns the agent's state after this check and whether it is a
-// change to record.
+// change to record. While the agent stays stopped, the only change is which
+// schedules had a problem.
 func transition(schedules []state.AgentSchedule, problems []Problem, health state.AgentScheduleHealth, now time.Time) (state.AgentScheduleHealth, bool) {
 	stopped := health.State == state.AgentSchedulesStopped
 	next := state.AgentScheduleHealth{AgentID: schedules[0].AgentID, AccountID: schedules[0].AccountID,
@@ -198,50 +214,80 @@ func transition(schedules []state.AgentSchedule, problems []Problem, health stat
 	switch {
 	case !stopped && len(problems) > 0:
 		next.State, next.Notice = state.AgentSchedulesStopped, state.AgentScheduleNoticePending
-		next.WorkflowName = problems[0].Schedule.WorkflowName
+		next.WorkflowNames = troubled(schedules, problems, nil)
 		if at := health.StoppedNoticeAt.Add(api.AgentScheduleEmailSpacing); !health.StoppedNoticeAt.IsZero() && at.After(now) {
 			next.DueAt = at
 		}
 		return next, true
-	case stopped && len(problems) == 0:
-		gone, succeeded := true, false
+	case stopped && len(problems) > 0:
+		names := troubled(schedules, problems, health.WorkflowNames)
+		changed := !slices.Equal(names, health.WorkflowNames)
+		health.WorkflowNames = names
+		return health, changed
+	case stopped:
+		gone := true
+		var succeeded []string
 		for _, s := range schedules {
-			if s.WorkflowName == health.WorkflowName {
-				gone, succeeded = false, s.SucceededAt.After(health.ChangedAt)
+			if slices.Contains(health.WorkflowNames, s.WorkflowName) {
+				gone = false
+				if s.SucceededAt.After(health.ChangedAt) {
+					succeeded = append(succeeded, s.WorkflowName)
+				}
 			}
 		}
-		if !gone && !succeeded {
+		if !gone && len(succeeded) == 0 {
 			// Nothing is wrong any more, but nothing has worked either: the last
 			// run was cancelled, or the missed times are older than the runs kept.
 			return health, false
 		}
-		next.State, next.Notice, next.WorkflowName = state.AgentSchedulesWorking, state.AgentScheduleNoticeNone, health.WorkflowName
-		if succeeded && health.Notice == state.AgentScheduleNoticeSent {
-			next.Notice = state.AgentScheduleNoticePending
+		next.State, next.Notice, next.WorkflowNames = state.AgentSchedulesWorking, state.AgentScheduleNoticeNone, health.WorkflowNames
+		if len(succeeded) > 0 {
+			next.WorkflowNames = succeeded
+			if health.Notice == state.AgentScheduleNoticeSent {
+				next.Notice = state.AgentScheduleNoticePending
+			}
 		}
 		return next, true
 	}
 	return health, false
 }
 
-func (n *Notifier) deliver(ctx context.Context, schedules []state.AgentSchedule, problems []Problem, health state.AgentScheduleHealth, now time.Time) string {
-	acct, err := n.Store.AccountByID(ctx, health.AccountID)
-	if errors.Is(err, state.ErrNotFound) {
-		return n.finish(ctx, health, state.AgentScheduleNoticeSkipped, now)
+// troubled names the schedules that had a problem since the agent stopped and
+// still exist: a success of any of them is the recovery, even when a release
+// removed the one the email named.
+func troubled(schedules []state.AgentSchedule, problems []Problem, before []string) []string {
+	var out []string
+	for _, s := range schedules {
+		if slices.Contains(before, s.WorkflowName) ||
+			slices.ContainsFunc(problems, func(p Problem) bool { return p.Schedule.WorkflowName == s.WorkflowName }) {
+			out = append(out, s.WorkflowName)
+		}
 	}
+	return out
+}
+
+// deliver sends the claimed email to whoever set the agent up, or to the
+// organization's owners and admins once that person has left it. Its text is
+// the first attempt's: the mail service refuses a key it has seen with other
+// content, so an attempt it took but whose answer was lost could never finish.
+func (n *Notifier) deliver(ctx context.Context, orgID string, health state.AgentScheduleHealth, now time.Time) string {
+	recipients, err := noticerecipients.Resolve(ctx, n.Store, orgID, health.AccountID)
 	if err != nil {
 		return n.retry(ctx, health, now, err)
 	}
-	if acct.Email == "" || !acct.EmailVerified() {
+	if len(recipients) == 0 {
 		return n.finish(ctx, health, state.AgentScheduleNoticeSkipped, now)
 	}
-	subject, body := StoppedMessage(problems, len(schedules))
-	if health.State == state.AgentSchedulesWorking {
-		subject, body = WorkingMessage(schedules, health.WorkflowName)
+	var failures []error
+	for _, to := range recipients {
+		key := fmt.Sprintf("agent-schedule-%s-%s-%d-%s", health.AgentID, health.State, health.ChangedAt.UnixMicro(), to.ID)
+		if err := n.Mail.SendEmail(ctx, to.Email, health.Subject, health.Body, key); err != nil {
+			failures = append(failures, err)
+		}
 	}
-	key := fmt.Sprintf("agent-schedule-%s-%s-%d", health.AgentID, health.State, health.ChangedAt.UnixMicro())
-	if err := n.Mail.SendEmail(ctx, acct.Email, subject, body, key); err != nil {
-		return n.retry(ctx, health, now, err)
+	// One address that never takes the email does not undo the others.
+	if len(failures) == len(recipients) || len(failures) > 0 && health.Attempts+1 < maxAttempts {
+		return n.retry(ctx, health, now, errors.Join(failures...))
 	}
 	return n.finish(ctx, health, state.AgentScheduleNoticeSent, now)
 }
@@ -310,11 +356,12 @@ func StoppedMessage(problems []Problem, watched int) (string, string) {
 }
 
 // WorkingMessage is the email about an agent that works again.
-func WorkingMessage(schedules []state.AgentSchedule, workflowName string) (string, string) {
+func WorkingMessage(schedules []state.AgentSchedule, succeeded []string) (string, string) {
 	s := schedules[0]
 	for _, schedule := range schedules {
-		if schedule.WorkflowName == workflowName {
+		if slices.Contains(succeeded, schedule.WorkflowName) {
 			s = schedule
+			break
 		}
 	}
 	body := fmt.Sprintf("Agent %s in app %s works on its schedule again.\n\n%s", s.AgentName, s.AppSlug, scheduleLines(s))

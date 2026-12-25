@@ -92,7 +92,10 @@ stopped" email every 6 hours.
 Only runs that a schedule started decide this. A run you cancel is not a
 failure, but its time counts as missed when no later run succeeds. The email
 names the schedule, the reason and the last success. It never contains a run's
-input or output.
+input or output. Times while the account was suspended do not count as missed.
+
+For an organization's app the email goes to the member who created the app, and
+to the organization's owners and admins once that member has left it.
 
 To be told about runs that something else started, or on Slack or PagerDuty,
 create an [alert rule](alerts.md#hosted-agent-failures-and-missed-schedules).

@@ -380,9 +380,11 @@
       "due_at",
       "lease_until",
       "notice",
+      "notice_body",
+      "notice_subject",
       "state",
       "stopped_notice_at",
-      "workflow_name"
+      "workflow_names"
     ],
     "kind": "operational"
   },

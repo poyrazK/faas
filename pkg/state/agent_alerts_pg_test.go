@@ -6,6 +6,8 @@ package state_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +51,13 @@ func (f agentTriggerFixture) id(t *testing.T, sql string, args ...any) string {
 	return id
 }
 
+func (f agentTriggerFixture) hold(t *testing.T, now time.Time, want int64) {
+	t.Helper()
+	if n, err := f.store.HoldBlockedAgentScheduleCursors(t.Context(), now); err != nil || n != want {
+		t.Fatalf("held %d %v, want %d", n, err, want)
+	}
+}
+
 func (f agentTriggerFixture) prune(t *testing.T, idleBefore time.Time, want int64) {
 	t.Helper()
 	if n, err := f.store.PruneRetiredAgentScheduleCursors(t.Context(), idleBefore); err != nil || n != want {
@@ -86,7 +95,7 @@ func TestPgAgentSchedules(t *testing.T) {
 	// missed yet.
 	const late = 95
 	s, missed := f.schedule(t, now)
-	if s.AgentName != "triage" || s.AccountID != f.app.AccountID || s.AppSlug != f.app.Slug || s.WorkflowName != triageSchedule || s.Timeout != 5*time.Minute ||
+	if s.AgentName != "triage" || s.AccountID != f.app.AccountID || s.AppSlug != f.app.Slug || s.OrgID != f.app.OrgID || s.WorkflowName != triageSchedule || s.Timeout != 5*time.Minute ||
 		!s.Released || s.Plan != api.PlanPro || len(s.ActiveRunTimes) != 1 || !s.SucceededAt.IsZero() || missed < late {
 		t.Fatalf("missed %d, schedule %+v", missed, s)
 	}
@@ -117,6 +126,40 @@ func TestPgAgentSchedules(t *testing.T) {
 	f.prune(t, now.Add(time.Hour), 1)
 }
 
+// The times an account could not run its schedules are not missed when it comes
+// back. A plan that runs no schedules is not that: its times count.
+func TestPgAgentSchedulesOfBlockedAccount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		block, unblock string
+		held           int64
+	}{
+		"suspended":       {`status = 'suspended'`, `status = 'active'`, 1},
+		"on a hold":       {`abuse_hold_at = now(), abuse_hold_reason = 'operator'`, `abuse_hold_at = null, abuse_hold_reason = null`, 1},
+		"past due":        {`status = 'past_due'`, `status = 'active'`, 0},
+		"on another plan": {`plan = 'free'`, `plan = 'pro'`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentTriggerFixture(t)
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			f.admitOnce(t, f.release(t, "default", "complete", 100, f.pins(t.Context(), t, "one"), nil), now)
+			f.exec(t, `update workflow_runs set status = 'failed', finished_at = $2 where app_id = $1`, f.app.ID, now)
+			f.hold(t, now, 0)
+			before, missed := f.schedule(t, now)
+			if missed == 0 {
+				t.Fatalf("nothing missed before the block: %+v", before)
+			}
+			f.exec(t, `update accounts set `+tc.block+` where id = $1`, f.app.AccountID)
+			f.hold(t, now, tc.held)
+			f.hold(t, now.Add(10*time.Second), 0)
+			f.exec(t, `update accounts set `+tc.unblock+` where id = $1`, f.app.AccountID)
+			after, missed := f.schedule(t, now)
+			if want := tc.held == 0; (missed > 0) != want || after.Since.Equal(before.Since) != want || !want && !after.Since.Equal(now) {
+				t.Fatalf("missed %d, since %s, was %s", missed, after.Since, before.Since)
+			}
+		})
+	}
+}
+
 // runFails checks how the newest finished run reads: a failure with its agent
 // run, and one someone cancelled.
 func (f agentTriggerFixture) runFails(t *testing.T, now time.Time) {
@@ -143,8 +186,8 @@ func (f agentTriggerFixture) runFails(t *testing.T, now time.Time) {
 func (f agentTriggerFixture) keepsSince(t *testing.T, now time.Time) {
 	t.Helper()
 	before, _ := f.schedule(t, now)
+	f.exec(t, `update deployments set status = 'superseded' where app_id = $1`, f.app.ID)
 	second := f.release(t, "default", "complete", 100, f.pins(t.Context(), t, "two"), nil)
-	f.exec(t, `update deployments set status = 'superseded' where app_id = $1 and id <> $2`, f.app.ID, second)
 	if _, _, err := f.store.AdmitAgentTriggerSchedule(t.Context(), f.app.ID, second, triageSchedule, now.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +208,8 @@ func (f agentTriggerFixture) keepsSince(t *testing.T, now time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.exec(t, `update deployments set status = 'superseded' where app_id = $1`, f.app.ID)
 	third := f.release(t, "default", "complete", 100, pins, nil)
-	f.exec(t, `update deployments set status = 'superseded' where id = $1`, second)
 	if _, _, err := f.store.AdmitAgentTriggerSchedule(t.Context(), f.app.ID, third, triageSchedule, now.Add(6*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -309,10 +352,13 @@ func TestPgAgentScheduleHealth(t *testing.T) {
 			t.Fatalf("record %s: %v %v", h.State, ok, err)
 		}
 	}
-	claim := func(h state.AgentScheduleHealth, at time.Time, want bool) {
+	// Every claim offers a text of its own; the first one's is kept.
+	claim := func(h state.AgentScheduleHealth, at time.Time, want string) {
 		t.Helper()
-		if ok, err := f.store.ClaimAgentScheduleNotice(ctx, h, at, at.Add(time.Minute)); err != nil || ok != want {
-			t.Fatalf("claim at %s: %v %v", at, ok, err)
+		h.Subject, h.Body = "about "+at.String(), "sent "+at.String()
+		got, ok, err := f.store.ClaimAgentScheduleNotice(ctx, h, at, at.Add(time.Minute))
+		if err != nil || ok != (want != "") || ok && (got.Body != want || got.Subject != strings.Replace(want, "sent", "about", 1)) {
+			t.Fatalf("claim at %s: %v %v %+v, want %q", at, ok, err, got, want)
 		}
 	}
 	finish := func(h state.AgentScheduleHealth, notice string, at time.Time) {
@@ -322,22 +368,27 @@ func TestPgAgentScheduleHealth(t *testing.T) {
 		}
 	}
 
-	stopped := state.AgentScheduleHealth{AgentID: agent, AccountID: f.app.AccountID, State: state.AgentSchedulesStopped, WorkflowName: triageSchedule,
+	stopped := state.AgentScheduleHealth{AgentID: agent, AccountID: f.app.AccountID, State: state.AgentSchedulesStopped, WorkflowNames: []string{triageSchedule},
 		ChangedAt: now, Notice: state.AgentScheduleNoticePending, DueAt: now}
 	record(stopped, true)
 	record(stopped, false)
-	claim(stopped, now.Add(-time.Second), false)
-	claim(stopped, now, true)
-	claim(stopped, now, false)
+	first := "sent " + now.String()
+	claim(stopped, now.Add(-time.Second), "")
+	claim(stopped, now, first)
+	claim(stopped, now, "")
+	stopped.WorkflowNames = []string{triageSchedule, triageSchedule + "-2"}
+	if err := f.store.SetStoppedAgentSchedules(ctx, stopped); err != nil || !slices.Equal(health().WorkflowNames, stopped.WorkflowNames) {
+		t.Fatalf("schedules %v %+v", err, health())
+	}
 	finish(stopped, state.AgentScheduleNoticePending, now)
-	if got := health(); got.Attempts != 1 || got.Notice != state.AgentScheduleNoticePending || !got.StoppedNoticeAt.IsZero() || !got.ChangedAt.Equal(now) {
+	if got := health(); got.Attempts != 1 || got.Notice != state.AgentScheduleNoticePending || !got.StoppedNoticeAt.IsZero() || !got.ChangedAt.Equal(now) || got.Body != first {
 		t.Fatalf("after a failed attempt: %+v", got)
 	}
-	claim(stopped, now, false)
+	claim(stopped, now, "")
 	sent := now.Add(time.Minute)
-	claim(stopped, sent, true)
+	claim(stopped, sent, first)
 	finish(stopped, state.AgentScheduleNoticeSent, sent)
-	if got := health(); got.Attempts != 2 || got.Notice != state.AgentScheduleNoticeSent || !got.StoppedNoticeAt.Equal(sent) {
+	if got := health(); got.Attempts != 2 || got.Notice != state.AgentScheduleNoticeSent || !got.StoppedNoticeAt.Equal(sent) || got.Subject+got.Body != "" {
 		t.Fatalf("after the email: %+v", got)
 	}
 
@@ -348,4 +399,6 @@ func TestPgAgentScheduleHealth(t *testing.T) {
 	if got := health(); got.State != state.AgentSchedulesWorking || got.Notice != state.AgentScheduleNoticePending || got.Attempts != 0 || !got.StoppedNoticeAt.Equal(sent) {
 		t.Fatalf("a late finish changed the next email: %+v", got)
 	}
+	claim(stopped, working.DueAt, "")
+	claim(working, working.DueAt, "sent "+working.DueAt.String())
 }

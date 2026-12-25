@@ -40,11 +40,13 @@ type AgentScheduleFilter struct {
 // works.
 type AgentSchedule struct {
 	AgentID, AgentName, AccountID string
-	AppID, AppSlug                string
+	// OrgID is the app's organization; empty for an app without one.
+	AppID, AppSlug, OrgID string
 	// WorkflowName is the schedule's generated workflow.
 	WorkflowName       string
 	Schedule, Timezone string
-	// Since is when the schedule took its current times.
+	// Since is when the schedule took its current times or, if later, when its
+	// account could last not run schedules.
 	Since time.Time
 	// Status and ScheduledFor are the scheduler's last decision, one of the
 	// WorkflowSchedule* values, and the time it was about.
@@ -171,14 +173,17 @@ const (
 type AgentScheduleHealth struct {
 	AgentID, AccountID string
 	State              string
-	// WorkflowName is the schedule that stopped last.
-	WorkflowName string
-	ChangedAt    time.Time
+	// WorkflowNames are the schedules that had a problem since the agent
+	// stopped or, once it works again, those that succeeded.
+	WorkflowNames []string
+	ChangedAt     time.Time
 	// StoppedNoticeAt is when the last "stopped" email was sent.
 	StoppedNoticeAt time.Time
 	Notice          string
 	DueAt           time.Time
 	Attempts        int
+	// Subject and Body are the email as first tried; empty before that.
+	Subject, Body string
 }
 
 // AgentScheduleHealthStore keeps AgentScheduleHealth. meterd is the only
@@ -190,24 +195,33 @@ type AgentScheduleHealthStore interface {
 	// RecordAgentScheduleState records a change of state with its email. It
 	// reports false when the agent already has that state.
 	RecordAgentScheduleState(ctx context.Context, health AgentScheduleHealth) (bool, error)
+	// SetStoppedAgentSchedules replaces WorkflowNames of an agent that is
+	// still stopped.
+	SetStoppedAgentSchedules(ctx context.Context, health AgentScheduleHealth) error
 	// ClaimAgentScheduleNotice takes a due email until leaseUntil; false when
-	// it is not due or someone else has it.
-	ClaimAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, now, leaseUntil time.Time) (bool, error)
+	// it is not due or someone else has it. The first claim keeps health's
+	// Subject and Body, and every claim returns the kept ones.
+	ClaimAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, now, leaseUntil time.Time) (AgentScheduleHealth, bool, error)
 	// FinishAgentScheduleNotice records how a claimed email went; pending
 	// tries it again at dueAt.
 	FinishAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, notice string, now, dueAt time.Time) error
 }
 
-// AgentScheduleCursorPruner removes the cursors of agent schedules that a
-// live release no longer declares.
-type AgentScheduleCursorPruner interface {
+// AgentScheduleCursorKeeper looks after the cursors the schedule pass does not
+// visit.
+type AgentScheduleCursorKeeper interface {
+	// PruneRetiredAgentScheduleCursors removes the cursors of agent schedules
+	// that a live release no longer declares.
 	PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefore time.Time) (int64, error)
+	// HoldBlockedAgentScheduleCursors moves schedule_since to now for every
+	// account that may not run schedules, so those times never count as missed.
+	HoldBlockedAgentScheduleCursors(ctx context.Context, now time.Time) (int64, error)
 }
 
 var (
 	_ AgentAlertStore           = (*PgStore)(nil)
 	_ AgentScheduleHealthStore  = (*PgStore)(nil)
-	_ AgentScheduleCursorPruner = (*PgStore)(nil)
+	_ AgentScheduleCursorKeeper = (*PgStore)(nil)
 )
 
 // CountAgentRunFailures runs the sqlc CountAgentRunFailures query.
@@ -270,7 +284,7 @@ func (s *PgStore) ListAgentSchedules(ctx context.Context, filter AgentScheduleFi
 
 func agentScheduleFromSQL(r sqlc.ListAgentSchedulesRow) AgentSchedule {
 	schedule := AgentSchedule{AgentID: pgUUIDString(r.AgentID), AgentName: r.AgentName, AccountID: pgUUIDString(r.AccountID),
-		AppID: pgUUIDString(r.AppID), AppSlug: r.AppSlug, WorkflowName: r.WorkflowName, Schedule: r.Schedule, Timezone: r.Timezone,
+		AppID: pgUUIDString(r.AppID), AppSlug: r.AppSlug, OrgID: r.OrgID, WorkflowName: r.WorkflowName, Schedule: r.Schedule, Timezone: r.Timezone,
 		Since: r.ScheduleSince.Time.UTC(), Status: r.Status, ScheduledFor: timeFromPgtype(r.ScheduledFor),
 		Timeout: time.Duration(r.TimeoutSec) * time.Second, Released: r.Released, Maintenance: r.MaintenanceMode, Plan: api.Plan(r.Plan),
 		SucceededRunAt: timeFromPgtype(r.SucceededRunAt), SucceededAt: timeFromPgtype(r.SucceededAt),
@@ -295,9 +309,9 @@ func (s *PgStore) AgentScheduleHealth(ctx context.Context, agentIDs []string) (m
 	out := make(map[string]AgentScheduleHealth, len(rows))
 	for _, r := range rows {
 		id := pgUUIDString(r.AgentID)
-		out[id] = AgentScheduleHealth{AgentID: id, AccountID: pgUUIDString(r.AccountID), State: r.State, WorkflowName: r.WorkflowName,
+		out[id] = AgentScheduleHealth{AgentID: id, AccountID: pgUUIDString(r.AccountID), State: r.State, WorkflowNames: r.WorkflowNames,
 			ChangedAt: r.ChangedAt.Time.UTC(), StoppedNoticeAt: timeFromPgtype(r.StoppedNoticeAt), Notice: r.Notice,
-			DueAt: r.DueAt.Time.UTC(), Attempts: int(r.Attempts)}
+			DueAt: r.DueAt.Time.UTC(), Attempts: int(r.Attempts), Subject: r.NoticeSubject, Body: r.NoticeBody}
 	}
 	return out, nil
 }
@@ -305,7 +319,7 @@ func (s *PgStore) AgentScheduleHealth(ctx context.Context, agentIDs []string) (m
 // RecordAgentScheduleState runs the sqlc RecordAgentScheduleState query.
 func (s *PgStore) RecordAgentScheduleState(ctx context.Context, health AgentScheduleHealth) (bool, error) {
 	n, err := sqlc.New().RecordAgentScheduleState(ctx, s.pool, sqlc.RecordAgentScheduleStateParams{
-		AgentID: mustPgUUID(health.AgentID), AccountID: mustPgUUID(health.AccountID), State: health.State, WorkflowName: health.WorkflowName,
+		AgentID: mustPgUUID(health.AgentID), AccountID: mustPgUUID(health.AccountID), State: health.State, WorkflowNames: health.WorkflowNames,
 		ChangedAt: pgTimestamptzUTC(health.ChangedAt), Notice: health.Notice, DueAt: pgTimestamptzUTC(health.DueAt),
 	})
 	if err != nil {
@@ -314,14 +328,29 @@ func (s *PgStore) RecordAgentScheduleState(ctx context.Context, health AgentSche
 	return n > 0, nil
 }
 
-// ClaimAgentScheduleNotice runs the sqlc ClaimAgentScheduleNotice query.
-func (s *PgStore) ClaimAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, now, leaseUntil time.Time) (bool, error) {
-	n, err := sqlc.New().ClaimAgentScheduleNotice(ctx, s.pool, sqlc.ClaimAgentScheduleNoticeParams{
-		AgentID: mustPgUUID(health.AgentID), State: health.State, Now: pgTimestamptzUTC(now), LeaseUntil: pgTimestamptzUTC(leaseUntil)})
+// SetStoppedAgentSchedules runs the sqlc SetStoppedAgentSchedules query.
+func (s *PgStore) SetStoppedAgentSchedules(ctx context.Context, health AgentScheduleHealth) error {
+	err := sqlc.New().SetStoppedAgentSchedules(ctx, s.pool, sqlc.SetStoppedAgentSchedulesParams{
+		AgentID: mustPgUUID(health.AgentID), ChangedAt: pgTimestamptzUTC(health.ChangedAt), WorkflowNames: health.WorkflowNames})
 	if err != nil {
-		return false, fmt.Errorf("state: claim agent schedule notice: %w", err)
+		return fmt.Errorf("state: set stopped agent schedules: %w", err)
 	}
-	return n > 0, nil
+	return nil
+}
+
+// ClaimAgentScheduleNotice runs the sqlc ClaimAgentScheduleNotice query.
+func (s *PgStore) ClaimAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, now, leaseUntil time.Time) (AgentScheduleHealth, bool, error) {
+	kept, err := sqlc.New().ClaimAgentScheduleNotice(ctx, s.pool, sqlc.ClaimAgentScheduleNoticeParams{
+		AgentID: mustPgUUID(health.AgentID), State: health.State, ChangedAt: pgTimestamptzUTC(health.ChangedAt),
+		Now: pgTimestamptzUTC(now), LeaseUntil: pgTimestamptzUTC(leaseUntil), NoticeSubject: health.Subject, NoticeBody: health.Body})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return health, false, nil
+	}
+	if err != nil {
+		return health, false, fmt.Errorf("state: claim agent schedule notice: %w", err)
+	}
+	health.Subject, health.Body = kept.NoticeSubject, kept.NoticeBody
+	return health, true, nil
 }
 
 // FinishAgentScheduleNotice runs the sqlc FinishAgentScheduleNotice query.
@@ -341,6 +370,16 @@ func (s *PgStore) PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefo
 		AgentPrefix: api.AgentTriggerWorkflowPrefix, IdleBefore: pgTimestamptzUTC(idleBefore)})
 	if err != nil {
 		return 0, fmt.Errorf("state: prune retired agent schedules: %w", err)
+	}
+	return n, nil
+}
+
+// HoldBlockedAgentScheduleCursors runs the sqlc query of the same name.
+func (s *PgStore) HoldBlockedAgentScheduleCursors(ctx context.Context, now time.Time) (int64, error) {
+	n, err := sqlc.New().HoldBlockedAgentScheduleCursors(ctx, s.pool, sqlc.HoldBlockedAgentScheduleCursorsParams{
+		AgentPrefix: api.AgentTriggerWorkflowPrefix, Now: pgTimestamptzUTC(now)})
+	if err != nil {
+		return 0, fmt.Errorf("state: hold blocked agent schedules: %w", err)
 	}
 	return n, nil
 }

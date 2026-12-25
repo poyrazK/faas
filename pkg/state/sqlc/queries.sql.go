@@ -33753,6 +33753,33 @@ func (q *Queries) HeldProjectReleaseWorkers(ctx context.Context, db DBTX, appID 
 	return items, nil
 }
 
+const holdBlockedAgentScheduleCursors = `-- name: HoldBlockedAgentScheduleCursors :execrows
+UPDATE workflow_schedule_cursors c SET schedule_since = $1::timestamptz
+FROM app_resource_accounts ac
+WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, $2::text)
+  AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
+  AND c.schedule_since < $1::timestamptz - interval '30 seconds'
+`
+
+type HoldBlockedAgentScheduleCursorsParams struct {
+	Now         pgtype.Timestamptz
+	AgentPrefix string
+}
+
+// Scheduled times of an account that may not run schedules are not missed. The
+// pass moves schedule_since along while the account is blocked, so when it
+// comes back, times count from then (ADR-20261225110748). The accounts are the
+// ones ListAgentTriggerScheduleCandidates leaves out, except for their plan:
+// a schedule the plan does not run is reported with that reason. Each node
+// runs a pass a minute, and half a minute between moves makes that one write.
+func (q *Queries) HoldBlockedAgentScheduleCursors(ctx context.Context, db DBTX, arg HoldBlockedAgentScheduleCursorsParams) (int64, error) {
+	result, err := db.Exec(ctx, holdBlockedAgentScheduleCursors, arg.Now, arg.AgentPrefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const holdProjectEnvironmentCloneConfiguration = `-- name: HoldProjectEnvironmentCloneConfiguration :one
 UPDATE project_environment_clone_configuration_guards g
 SET state='held',operation_id=$1::uuid,source_environment=$2::text,

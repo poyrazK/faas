@@ -254,3 +254,7 @@ ADR-20261225110748 §5 adds two metrics for hosted agents, both behind the
   only at runs a schedule started, so requests from an API or a customer never
   make it flip, and spaces the "stopped" emails of one agent by
   `AgentScheduleEmailSpacing`.
+  An organization's app emails the member who created it and, once they have
+  left, its owners and admins (`pkg/noticerecipients`, as for agent approvals).
+- **Times an account could not run its schedules are not missed.** schedd moves
+  `schedule_since` along while the account is suspended or on a hold.

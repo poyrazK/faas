@@ -43649,17 +43649,19 @@ CREATE TABLE public.agent_schedule_health (
     agent_id uuid NOT NULL,
     account_id uuid NOT NULL,
     state text NOT NULL,
-    workflow_name text NOT NULL,
+    workflow_names text[] NOT NULL,
     changed_at timestamp with time zone NOT NULL,
     stopped_notice_at timestamp with time zone,
     notice text DEFAULT 'none'::text NOT NULL,
     due_at timestamp with time zone NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
     lease_until timestamp with time zone,
+    notice_subject text DEFAULT ''::text NOT NULL,
+    notice_body text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_schedule_health_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT agent_schedule_health_notice_check CHECK ((notice = ANY (ARRAY['none'::text, 'pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT agent_schedule_health_state_check CHECK ((state = ANY (ARRAY['stopped'::text, 'working'::text]))),
-    CONSTRAINT agent_schedule_health_workflow_name_check CHECK ((workflow_name <> ''::text))
+    CONSTRAINT agent_schedule_health_workflow_names_check CHECK ((cardinality(workflow_names) > 0))
 );
 
 

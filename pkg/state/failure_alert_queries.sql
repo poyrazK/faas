@@ -193,7 +193,8 @@ SELECT (g.app_id IS NOT NULL)::boolean AS declared
 -- left out; without a live release every schedule stays, because the app has
 -- stopped running it. A run of a workflow someone cancelled is neither a
 -- success nor a failure.
-SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.slug AS app_slug, c.workflow_name,
+SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.slug AS app_slug,
+       coalesce(a.org_id::text, '')::text AS org_id, c.workflow_name,
        coalesce(c.trigger_snapshot->>'schedule', '')::text AS schedule,
        coalesce(c.trigger_snapshot->>'timezone', '')::text AS timezone,
        c.schedule_since, c.status, c.scheduled_for,
@@ -250,21 +251,36 @@ SELECT * FROM agent_schedule_health WHERE agent_id = ANY(sqlc.arg(agent_ids)::uu
 -- One change of an agent's schedules between working and stopped, with the
 -- email it needs. Recording the state an agent already has changes nothing,
 -- so two meterds never send two emails for one change.
-INSERT INTO agent_schedule_health (agent_id, account_id, state, workflow_name, changed_at, notice, due_at)
-VALUES (sqlc.arg(agent_id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(state)::text, sqlc.arg(workflow_name)::text,
+INSERT INTO agent_schedule_health (agent_id, account_id, state, workflow_names, changed_at, notice, due_at)
+VALUES (sqlc.arg(agent_id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(state)::text, sqlc.arg(workflow_names)::text[],
         sqlc.arg(changed_at)::timestamptz, sqlc.arg(notice)::text, sqlc.arg(due_at)::timestamptz)
-ON CONFLICT (agent_id) DO UPDATE SET state = EXCLUDED.state, workflow_name = EXCLUDED.workflow_name,
-    changed_at = EXCLUDED.changed_at, notice = EXCLUDED.notice, due_at = EXCLUDED.due_at, attempts = 0, lease_until = NULL
+ON CONFLICT (agent_id) DO UPDATE SET state = EXCLUDED.state, workflow_names = EXCLUDED.workflow_names,
+    changed_at = EXCLUDED.changed_at, notice = EXCLUDED.notice, due_at = EXCLUDED.due_at, attempts = 0, lease_until = NULL,
+    notice_subject = '', notice_body = ''
 WHERE agent_schedule_health.state <> EXCLUDED.state;
 
--- name: ClaimAgentScheduleNotice :execrows
-UPDATE agent_schedule_health SET lease_until = sqlc.arg(lease_until)::timestamptz
-WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND notice = 'pending'
-  AND due_at <= sqlc.arg(now)::timestamptz AND (lease_until IS NULL OR lease_until < sqlc.arg(now)::timestamptz);
+-- name: SetStoppedAgentSchedules :exec
+-- Which schedules had a problem since the agent stopped.
+UPDATE agent_schedule_health SET workflow_names = sqlc.arg(workflow_names)::text[]
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = 'stopped' AND changed_at = sqlc.arg(changed_at)::timestamptz;
+
+-- name: ClaimAgentScheduleNotice :one
+-- The first claim keeps the email's text and later ones return it, so every
+-- attempt sends the same content under the same idempotency key.
+UPDATE agent_schedule_health SET lease_until = sqlc.arg(lease_until)::timestamptz,
+    notice_subject = CASE WHEN notice_body = '' THEN sqlc.arg(notice_subject)::text ELSE notice_subject END,
+    notice_body = CASE WHEN notice_body = '' THEN sqlc.arg(notice_body)::text ELSE notice_body END
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND changed_at = sqlc.arg(changed_at)::timestamptz
+  AND notice = 'pending' AND due_at <= sqlc.arg(now)::timestamptz
+  AND (lease_until IS NULL OR lease_until < sqlc.arg(now)::timestamptz)
+RETURNING notice_subject, notice_body;
 
 -- name: FinishAgentScheduleNotice :exec
--- A notice left pending is tried again at due_at.
+-- A notice left pending is tried again at due_at with the text it has; one
+-- that is done forgets its text.
 UPDATE agent_schedule_health
 SET notice = sqlc.arg(notice)::text, attempts = attempts + 1, lease_until = NULL, due_at = sqlc.arg(due_at)::timestamptz,
+    notice_subject = CASE WHEN sqlc.arg(notice)::text = 'pending' THEN notice_subject ELSE '' END,
+    notice_body = CASE WHEN sqlc.arg(notice)::text = 'pending' THEN notice_body ELSE '' END,
     stopped_notice_at = CASE WHEN state = 'stopped' AND sqlc.arg(notice)::text = 'sent' THEN sqlc.arg(now)::timestamptz ELSE stopped_notice_at END
 WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND changed_at = sqlc.arg(changed_at)::timestamptz;
