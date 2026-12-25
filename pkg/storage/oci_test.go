@@ -543,6 +543,7 @@ func TestPlan_InvalidKeys(t *testing.T) {
 		"base/runner.ext4.digest.digest",                             // double-suffix
 		"layers/abc.txt",                                             // wrong extension
 		"jobs/not-a-uuid.ext4",                                       // job key needs UUID
+		"jobs/shared-not-a-uuid.ext4",                                // shared image key needs UUID
 		"jobs/550e8400-e29b-41d4-a716-446655440000__not-a-uuid.ext4", // attempt key needs UUID
 		"scans/runner-node22-amd64.ext4",                             // missing scan suffix
 		"sigs/base",                                                  // missing signature namespace
@@ -599,6 +600,7 @@ func TestOCIRoundTrip(t *testing.T) {
 		"layers/" + dep2 + ".ext4",
 		"jobs/" + dep1 + ".ext4",
 		"jobs/" + dep1 + "__" + dep2 + ".ext4",
+		"jobs/shared-" + dep1 + ".ext4",
 		"kernel/v1.10.0",
 	}
 	bodies := [][]byte{
@@ -610,6 +612,7 @@ func TestOCIRoundTrip(t *testing.T) {
 		[]byte("legacy layer bytes"),
 		[]byte("job rootfs bytes"),
 		[]byte("job attempt rootfs bytes"),
+		[]byte("shared image rootfs bytes"),
 		[]byte("firecracker kernel bytes"),
 	}
 
@@ -1320,6 +1323,7 @@ func TestOCIListUnderJobs(t *testing.T) {
 		{"jobs/" + job1 + ".ext4", "one"},
 		{"jobs/" + job2 + ".ext4", "two"},
 		{"jobs/" + job1 + "__" + attempt + ".ext4", "attempt"},
+		{"jobs/shared-" + attempt + ".ext4", "shared"},
 	} {
 		if err := be.Put(ctx, item.key, bytes.NewReader([]byte(item.body))); err != nil {
 			t.Fatalf("Put %s: %v", item.key, err)
@@ -1333,6 +1337,7 @@ func TestOCIListUnderJobs(t *testing.T) {
 		"jobs/" + job1 + ".ext4":                  true,
 		"jobs/" + job2 + ".ext4":                  true,
 		"jobs/" + job1 + "__" + attempt + ".ext4": true,
+		"jobs/shared-" + attempt + ".ext4":        true,
 	}
 	for _, key := range got {
 		delete(want, key)
