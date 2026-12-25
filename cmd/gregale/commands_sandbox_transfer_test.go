@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const transferSourceID = "7d1f0a52-93a7-4f0e-8a5c-2b6e5a4c9d11"
@@ -25,6 +27,10 @@ func TestSandboxSessionTransfer(t *testing.T) {
 	from := &syncSandbox{t: t, root: root}
 	writeFiles(t, source, map[string]string{"app/a.txt": "one", "app/b.txt": "one"})
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/sandboxes/"+transferSourceID {
+			_ = json.NewEncoder(w).Encode(api.Sandbox{ID: transferSourceID, Token: "sandbox-sync-token", State: "ready"})
+			return
+		}
 		sb, dir := to, target
 		if strings.Contains(r.URL.Path, transferSourceID) {
 			r.URL.Path = strings.Replace(r.URL.Path, transferSourceID, commandSandboxID, 1)

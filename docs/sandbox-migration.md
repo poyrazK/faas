@@ -172,7 +172,7 @@ curl -X POST "$API_BASE/v1/sandboxes/$SANDBOX_ID/ports/3000/tokens" \
   -d '{"user_data": {"user_id": "u_42", "role": "editor"}, "ttl_seconds": 900}'
 ```
 
-The answer has the `token` (send it as `Authorization: Bearer`) and an `open_url` to open once in a browser. In the CLI: `gregale sandbox session preview-token <id> 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`.
+The answer has the `token` (send it as `Authorization: Bearer`) and an `open_url` to open once in a browser. In the CLI: `gregale sandbox session preview-token create <id> 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`.
 
 Your app reads the object from the `Gregale-Preview-User-Data` request header, as JSON. The preview gateway sets that header from the signed token and removes any copy a caller sends.
 

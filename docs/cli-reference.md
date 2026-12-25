@@ -5698,6 +5698,40 @@ gregale sandbox session workspace undo $SANDBOX_ID --receipt receipt.json --idem
 
 A changed file blocks the batch. Check per-file results if rollback is partial.
 
+#### sandbox session preview-token
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session preview-token [create] [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session preview-token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
+
+##### sandbox session preview-token create
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session preview-token create [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session preview-token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
+
 #### sandbox session create
 
 Queue one or more identical sessions as one all-or-nothing batch
@@ -6028,23 +6062,6 @@ Show one session
 
 `gregale sandbox session get <id>`
 
-#### sandbox session preview-token
-
-Mint a private port&#39;s preview token carrying your data about a user
-
-`gregale sandbox session preview-token [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
-| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
-
-Examples:
-
-```sh
-gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
-```
-
 #### sandbox session usage
 
 Show a session&#39;s measured use and cost, or the account&#39;s sandbox use by label
@@ -6149,6 +6166,8 @@ Examples:
 gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
 gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
 ```
+
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
 
 #### sandbox session watch
 
