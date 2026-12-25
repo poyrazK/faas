@@ -32564,9 +32564,11 @@ BEGIN
     END IF;
     IF NEW.state IS DISTINCT FROM OLD.state AND NEW.state <> 'queued'
        AND NOT (NEW.state = 'starting' AND EXISTS (SELECT 1 FROM agent_run_events e
-                 WHERE e.run_id = NEW.id AND e.type = 'state' AND e.data ->> 'state' = 'starting')) THEN
+                 WHERE e.run_id = NEW.id AND e.type = 'state' AND e.data ->> 'state' = 'starting'
+                   AND coalesce((e.data ->> 'attempt')::integer, 1) = NEW.attempt)) THEN
         PERFORM append_agent_run_event(NEW.id, NEW.account_id, 'state', jsonb_strip_nulls(jsonb_build_object(
-            'state', NEW.state, 'outcome_code', NEW.outcome_code, 'exit_code', NEW.exit_code)), NULL);
+            'state', NEW.state, 'outcome_code', NEW.outcome_code, 'exit_code', NEW.exit_code,
+            'attempt', CASE WHEN NEW.state = 'starting' AND NEW.attempt > 1 THEN NEW.attempt END)), NULL);
     END IF;
     IF NEW.finished_at IS NOT NULL AND OLD.finished_at IS NULL THEN
         UPDATE agent_run_timelines SET finished_at = NEW.finished_at WHERE run_id = NEW.id;
@@ -37481,6 +37483,23 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
+$$;
+
+
+--
+-- Name: shared_image_layer_in_use(text, interval, interval); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.shared_image_layer_in_use(key text, idle interval, build_ttl interval) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+SELECT EXISTS (SELECT 1 FROM shared_image_layers l WHERE l.storage_key = key
+        AND CASE WHEN l.ready_at IS NULL THEN l.created_at > now() - build_ttl ELSE l.last_used_at > now() - idle END)
+    OR EXISTS (SELECT 1 FROM jobs j WHERE j.image_storage_key = key AND j.status <> 'deleted')
+    OR EXISTS (SELECT 1 FROM job_runs r WHERE r.image_storage_key_snapshot = key AND r.aggregate_status IN ('queued', 'running'))
+    OR EXISTS (SELECT 1 FROM sandbox_sessions s LEFT JOIN jobs j ON j.id = s.image_job_id
+        WHERE s.state NOT IN ('closed', 'failed', 'expired')
+          AND (s.pinned_registry_rootfs_key = key OR j.image_storage_key = key));
 $$;
 
 
@@ -43319,6 +43338,8 @@ CREATE TABLE public.agent_run_capability_summaries (
     last_call_at timestamp with time zone DEFAULT now() NOT NULL,
     tainted_at timestamp with time zone,
     taint_source text,
+    safe_tool_calls integer DEFAULT 0 NOT NULL,
+    acted_at timestamp with time zone,
     CONSTRAINT agent_run_capability_summaries_refused_calls_check CHECK ((refused_calls >= 0)),
     CONSTRAINT agent_run_capability_summaries_tool_calls_check CHECK ((tool_calls >= 0))
 );
@@ -43336,6 +43357,20 @@ COMMENT ON TABLE public.agent_run_capability_summaries IS 'ADR-20261027090016 am
 --
 
 COMMENT ON COLUMN public.agent_run_capability_summaries.taint_source IS 'ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.';
+
+
+--
+-- Name: COLUMN agent_run_capability_summaries.safe_tool_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_capability_summaries.safe_tool_calls IS 'ADR-20261224110000: the tool_calls that could only read, or never ran.';
+
+
+--
+-- Name: COLUMN agent_run_capability_summaries.acted_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_capability_summaries.acted_at IS 'ADR-20261224110000: when a model call of the run first could have acted at the provider.';
 
 
 --
@@ -43726,6 +43761,7 @@ CREATE TABLE public.agent_runs (
     offer_revision integer,
     customer_started boolean DEFAULT false NOT NULL,
     requested_ai_budget_millicents bigint,
+    workflow_wait_until timestamp with time zone,
     version_fixed boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
@@ -43788,6 +43824,13 @@ COMMENT ON COLUMN public.agent_runs.deadline_credit_max_sec IS 'ADR-202610270900
 --
 
 COMMENT ON COLUMN public.agent_runs.input_untrusted IS 'ADR-20261027090016 amendment 5: the seller marked the run''s input untrusted, so the run starts tainted.';
+
+
+--
+-- Name: COLUMN agent_runs.workflow_wait_until; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_runs.workflow_wait_until IS 'ADR-20261224110000: when the workflow step that started this run stops waiting for it.';
 
 
 --
@@ -80536,9 +80579,10 @@ CREATE TABLE public.sandbox_job_pull_request_runs (
     event text DEFAULT 'pull_request'::text NOT NULL,
     branch text DEFAULT ''::text NOT NULL,
     matrix text DEFAULT ''::text NOT NULL,
+    workflow text DEFAULT ''::text NOT NULL,
+    workflow_run_id uuid,
     CONSTRAINT sandbox_job_pull_request_runs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_check CHECK (((state = 'done'::text) = (result IS NOT NULL))),
-    CONSTRAINT sandbox_job_pull_request_runs_check1 CHECK (((state <> 'running'::text) OR (job_id IS NOT NULL))),
     CONSTRAINT sandbox_job_pull_request_runs_event_check CHECK ((event = ANY (ARRAY['pull_request'::text, 'push'::text, 'schedule'::text]))),
     CONSTRAINT sandbox_job_pull_request_runs_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_head_sha_check CHECK ((head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text)),
@@ -80552,6 +80596,7 @@ CASE
     WHEN (event = 'pull_request'::text) THEN ((pull_number > 0) AND (branch = ''::text))
     ELSE ((pull_number = 0) AND (branch <> ''::text))
 END),
+    CONSTRAINT sandbox_job_pull_request_runs_started_check CHECK (((state <> 'running'::text) OR (job_id IS NOT NULL) OR (workflow_run_id IS NOT NULL))),
     CONSTRAINT sandbox_job_pull_request_runs_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'running'::text, 'done'::text]))),
     CONSTRAINT sandbox_job_pull_request_runs_stop_reason_check CHECK ((stop_reason = ANY (ARRAY[''::text, 'superseded'::text, 'pull_request_closed'::text])))
 );
@@ -80579,6 +80624,7 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     schedule_try_at timestamp with time zone,
     schedule_error text DEFAULT ''::text NOT NULL,
     matrix jsonb DEFAULT '{}'::jsonb NOT NULL,
+    workflow text DEFAULT ''::text NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
     CONSTRAINT sandbox_job_pull_request_triggers_matrix_check CHECK ((jsonb_typeof(matrix) = 'object'::text)),
@@ -81075,6 +81121,34 @@ CREATE TABLE public.sandbox_session_domains (
 --
 
 COMMENT ON TABLE public.sandbox_session_domains IS 'ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd''s domain log.';
+
+
+--
+-- Name: sandbox_session_egress; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_session_egress (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    node_id text NOT NULL,
+    counter_tx_bytes bigint NOT NULL,
+    counter_internal_tx_bytes bigint NOT NULL,
+    tx_bytes bigint DEFAULT 0 NOT NULL,
+    internal_tx_bytes bigint DEFAULT 0 NOT NULL,
+    metered_tx_bytes bigint DEFAULT 0 NOT NULL,
+    observed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_session_egress_check CHECK ((metered_tx_bytes <= tx_bytes)),
+    CONSTRAINT sandbox_session_egress_internal_tx_bytes_check CHECK ((internal_tx_bytes >= 0)),
+    CONSTRAINT sandbox_session_egress_metered_tx_bytes_check CHECK ((metered_tx_bytes >= 0)),
+    CONSTRAINT sandbox_session_egress_tx_bytes_check CHECK ((tx_bytes >= 0))
+);
+
+
+--
+-- Name: TABLE sandbox_session_egress; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_session_egress IS 'ADR-20261214155209 amendment 5: bytes a sandbox session VM transmitted, recorded by schedd from vmmd''s counters; apid meters the part not sent to Gregale''s own addresses into usage_minutes (metered_tx_bytes).';
 
 
 --
@@ -83046,6 +83120,40 @@ CREATE TABLE public.sessions (
     revoked_at timestamp with time zone,
     binding_hash text
 );
+
+
+--
+-- Name: shared_image_layers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.shared_image_layers (
+    id uuid NOT NULL,
+    storage_key text NOT NULL,
+    repository text NOT NULL,
+    image_digest text NOT NULL,
+    plan text NOT NULL,
+    format integer NOT NULL,
+    guest_init_digest text NOT NULL,
+    image_entrypoint text[] DEFAULT '{}'::text[] NOT NULL,
+    image_cmd text[] DEFAULT '{}'::text[] NOT NULL,
+    builder_node text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT shared_image_layers_check CHECK ((storage_key = (('jobs/shared-'::text || (id)::text) || '.ext4'::text))),
+    CONSTRAINT shared_image_layers_format_check CHECK ((format > 0)),
+    CONSTRAINT shared_image_layers_guest_init_digest_check CHECK ((guest_init_digest <> ''::text)),
+    CONSTRAINT shared_image_layers_image_digest_check CHECK ((image_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
+    CONSTRAINT shared_image_layers_plan_check CHECK ((plan = ANY (ARRAY['free'::text, 'hobby'::text, 'pro'::text, 'scale'::text]))),
+    CONSTRAINT shared_image_layers_repository_check CHECK (((repository <> ''::text) AND (length(repository) <= 2048)))
+);
+
+
+--
+-- Name: TABLE shared_image_layers; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.shared_image_layers IS 'ADR-20261225133000: prepared copies of public images shared across accounts; imaged is the only writer. A copy with ready_at NULL is still being built.';
 
 
 --
@@ -103911,6 +104019,14 @@ ALTER TABLE ONLY public.sandbox_session_domains
 
 
 --
+-- Name: sandbox_session_egress sandbox_session_egress_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_egress
+    ADD CONSTRAINT sandbox_session_egress_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_session_usage sandbox_session_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -104724,6 +104840,22 @@ ALTER TABLE ONLY public.service_recovery
 
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shared_image_layers shared_image_layers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shared_image_layers
+    ADD CONSTRAINT shared_image_layers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shared_image_layers shared_image_layers_storage_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shared_image_layers
+    ADD CONSTRAINT shared_image_layers_storage_key_key UNIQUE (storage_key);
 
 
 --
@@ -121564,6 +121696,13 @@ CREATE INDEX sessions_account_issued_idx ON public.sessions USING btree (account
 --
 
 CREATE INDEX sessions_active_account_idx ON public.sessions USING btree (account_id, issued_at DESC) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: shared_image_layers_identity_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX shared_image_layers_identity_uniq ON public.shared_image_layers USING btree (repository, image_digest, plan, format, guest_init_digest) WHERE (ready_at IS NOT NULL);
 
 
 --
@@ -153709,6 +153848,22 @@ ALTER TABLE ONLY public.sandbox_session_captures
 
 ALTER TABLE ONLY public.sandbox_session_domains
     ADD CONSTRAINT sandbox_session_domains_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_egress sandbox_session_egress_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_egress
+    ADD CONSTRAINT sandbox_session_egress_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_egress sandbox_session_egress_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_egress
+    ADD CONSTRAINT sandbox_session_egress_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

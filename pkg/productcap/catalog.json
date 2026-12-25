@@ -1763,7 +1763,7 @@
       "name": "Dead-letter queues",
       "category": "async",
       "description": "Inspect, replay and purge failed work from invocations, triggers, webhooks and event deliveries in one ledger.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2808,6 +2808,10 @@
         "/v1/apps/{}/event-deliveries/{}/acknowledgment",
         "/v1/apps/{}/event-subscriptions/{}/acknowledgment-history",
         "/v1/apps/{}/event-subscriptions/{}/acknowledgment-policy"
+      ],
+      "cli": [
+        "events delivery-dead-letter",
+        "events delivery-retry"
       ]
     },
     {
@@ -2829,6 +2833,50 @@
         "/v1/apps/{}/event-subscriptions/{}/delivery-control",
         "/v1/apps/{}/event-subscriptions/{}/execution-reconciliation",
         "/v1/apps/{}/event-subscriptions/{}/retry-policy"
+      ],
+      "cli": [
+        "events deadline-alert-investigate",
+        "events subscription-capacity",
+        "events subscription-capacity-command",
+        "events subscription-capacity-commands",
+        "events subscription-capacity-preview",
+        "events subscription-circuit-disable",
+        "events subscription-circuit-reset",
+        "events subscription-circuit-set",
+        "events subscription-circuit-status",
+        "events subscription-execution-reconciliation",
+        "events subscription-lineage-case-backfill",
+        "events subscription-lineage-case-backfill-cancel",
+        "events subscription-lineage-case-backfill-pause",
+        "events subscription-lineage-case-backfill-request",
+        "events subscription-lineage-case-backfill-resume",
+        "events subscription-lineage-cases",
+        "events subscription-lineage-retry",
+        "events subscription-lineage-retry-control-plan-apply",
+        "events subscription-lineage-retry-control-plan-export",
+        "events subscription-lineage-retry-control-plan-preflight",
+        "events subscription-lineage-retry-control-plan-reconcile",
+        "events subscription-lineage-retry-export",
+        "events subscription-lineage-retry-job",
+        "events subscription-lineage-retry-job-cancel",
+        "events subscription-lineage-retry-job-controls",
+        "events subscription-lineage-retry-job-controls-export",
+        "events subscription-lineage-retry-job-controls-inspect",
+        "events subscription-lineage-retry-job-create",
+        "events subscription-lineage-retry-job-export",
+        "events subscription-lineage-retry-job-pause",
+        "events subscription-lineage-retry-job-resume",
+        "events subscription-lineage-retry-job-watch",
+        "events subscription-lineage-retry-jobs",
+        "events subscription-lineage-retry-preflight",
+        "events subscription-lineage-retry-preview",
+        "events subscription-pause",
+        "events subscription-reconcile-execution",
+        "events subscription-resume",
+        "events subscription-retry-reset",
+        "events subscription-retry-set",
+        "events subscription-retry-status",
+        "events subscription-status"
       ]
     },
     {
@@ -2849,6 +2897,28 @@
         "/dashboard/apps/{}/event-recoveries",
         "/v1/apps/{}/event-recoveries",
         "/v1/event-recoveries"
+      ],
+      "cli": [
+        "events notification-retry-apply",
+        "events notification-retry-backlog",
+        "events notification-retry-plan",
+        "events notification-retry-reconcile",
+        "events recovery-cancel",
+        "events recovery-create",
+        "events recovery-health",
+        "events recovery-history",
+        "events recovery-items",
+        "events recovery-list",
+        "events recovery-notification-retry",
+        "events recovery-notification-retry-history",
+        "events recovery-notification-retry-preview",
+        "events recovery-notifications",
+        "events recovery-pause",
+        "events recovery-preflight",
+        "events recovery-preview",
+        "events recovery-rate",
+        "events recovery-resume",
+        "events recovery-status"
       ]
     },
     {
@@ -2856,7 +2926,7 @@
       "name": "Event replays",
       "category": "async",
       "description": "Replay past events to a subscription or workflow.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2881,7 +2951,7 @@
       "name": "Event schemas",
       "category": "async",
       "description": "Register event schemas and preview schema rollouts.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2900,7 +2970,7 @@
       "name": "Event subscriptions",
       "category": "async",
       "description": "Subscribe apps to event types and inspect delivery health.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2922,13 +2992,13 @@
       "name": "Event triggers",
       "category": "async",
       "description": "Consume Kafka, NATS JetStream and Redis Streams records and Gregale queues.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/broker-triggers",
       "acceptance_test": "pkg/apid/apidserver/handlers_triggers_caps_test.go::TestTriggerRetryPolicyRoundTripsAndUpdates",
       "consumers": [
         "schedd"
@@ -2955,7 +3025,7 @@
       "name": "Events",
       "category": "async",
       "description": "Publish events with schemas, subscriptions, replays and dead-letter queues.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

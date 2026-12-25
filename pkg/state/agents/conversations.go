@@ -309,6 +309,9 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 		Content: m.Content, DedupeKey: optText(m.DedupeKey), Untrusted: m.TokenID != ""}); err != nil {
 		return 0, false, fmt.Errorf("insert message: %w", err)
 	}
+	if err := s.q.NotifyAgentConversationChanged(ctx, tx, c.ID); err != nil {
+		return 0, false, fmt.Errorf("announce message: %w", err)
+	}
 	if c.RunID != "" || c.Queued > 0 {
 		return seq, false, nil
 	}
@@ -572,9 +575,15 @@ func (s *Store) DeleteConversation(ctx context.Context, accountID, id string) er
 // that ends the run; the first call for a run wins, and a run outside a
 // conversation has none. Call it once the run's own row is updated.
 func (s *Store) saveReply(ctx context.Context, tx pgx.Tx, runID string, r Reply) error {
-	if _, err := s.q.InsertAgentConversationReply(ctx, tx, sqlc.InsertAgentConversationReplyParams{RunID: runID, Content: r.Text,
-		Truncated: r.Truncated}); err != nil {
+	saved, err := s.q.InsertAgentConversationReply(ctx, tx, sqlc.InsertAgentConversationReplyParams{RunID: runID, Content: r.Text,
+		Truncated: r.Truncated})
+	if err != nil {
 		return fmt.Errorf("save conversation reply: %w", err)
+	}
+	if saved > 0 {
+		if err := s.q.NotifyAgentConversationReply(ctx, tx, runID); err != nil {
+			return fmt.Errorf("announce conversation reply: %w", err)
+		}
 	}
 	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
 		return fmt.Errorf("delete conversation draft: %w", err)

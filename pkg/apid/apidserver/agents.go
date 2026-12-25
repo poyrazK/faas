@@ -44,6 +44,9 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	}
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
+		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {
+			return state.AppInProductionRelease(ctx, s.store, app)
+		}
 		h.ImageBuilds = s.agentImageBuilds()
 	}
 	if pool != nil {
@@ -750,6 +753,14 @@ func (s *server) invokeAgentTool(w http.ResponseWriter, r *http.Request, caller 
 func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	if s.agentAPI != nil {
 		s.agentAPI.RunRunCallbacks(ctx)
+	}
+}
+
+// runConversationWakes wakes open conversation streams on a new message or
+// reply (ADR-20261224213000 amendment 1).
+func (s *server) runConversationWakes(ctx context.Context) {
+	if s.agentAPI != nil {
+		s.agentAPI.RunConversationWakes(ctx)
 	}
 }
 

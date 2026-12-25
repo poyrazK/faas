@@ -201,6 +201,7 @@ CREATE TABLE agent_runs (
  workflow_run_id uuid,
  workflow_step text,
  workflow_event text,
+ workflow_wait_until timestamptz,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
  source_bytes bigint,
@@ -1154,6 +1155,7 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     schedule_try_at timestamptz,
     schedule_error text NOT NULL DEFAULT '',
     matrix jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(matrix) = 'object'),
+    workflow text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -1171,6 +1173,8 @@ CREATE TABLE sandbox_job_pull_request_runs (
     branch text NOT NULL DEFAULT '',
     head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     matrix text NOT NULL DEFAULT '',
+    workflow text NOT NULL DEFAULT '',
+    workflow_run_id uuid,
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
     reason text NOT NULL DEFAULT '',
@@ -1188,7 +1192,7 @@ CREATE TABLE sandbox_job_pull_request_runs (
     UNIQUE (account_id, name, repository_id, event, pull_number, branch, head_sha, matrix),
     CHECK (CASE WHEN event = 'pull_request' THEN pull_number > 0 AND branch = '' ELSE pull_number = 0 AND branch <> '' END),
     CHECK ((state = 'done') = (result IS NOT NULL)),
-    CHECK (state <> 'running' OR job_id IS NOT NULL)
+    CONSTRAINT sandbox_job_pull_request_runs_started_check CHECK (state <> 'running' OR job_id IS NOT NULL OR workflow_run_id IS NOT NULL)
 );
 CREATE INDEX sandbox_job_pull_request_runs_due_idx ON sandbox_job_pull_request_runs (next_at, id) WHERE state <> 'done';
 CREATE INDEX sandbox_job_pull_request_runs_done_idx ON sandbox_job_pull_request_runs (updated_at) WHERE state = 'done';
@@ -1807,6 +1811,18 @@ CREATE TABLE sandbox_session_billing (
  billed_mb_ms bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- ADR-20261214155209 amendment 5: a session VM's transmitted bytes.
+CREATE TABLE sandbox_session_egress (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ node_id text NOT NULL,
+ counter_tx_bytes bigint NOT NULL,
+ counter_internal_tx_bytes bigint NOT NULL,
+ tx_bytes bigint NOT NULL DEFAULT 0,
+ internal_tx_bytes bigint NOT NULL DEFAULT 0,
+ metered_tx_bytes bigint NOT NULL DEFAULT 0,
+ observed_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_running_billing_notices (
  account_id uuid NOT NULL,
  live_date date NOT NULL,
@@ -1826,6 +1842,7 @@ CREATE TABLE usage_minutes (
  instance_id uuid NOT NULL,
  minute timestamptz NOT NULL,
  mb_seconds bigint NOT NULL,
+ net_tx_bytes bigint NOT NULL DEFAULT 0,
  meter_kind text NOT NULL DEFAULT 'app',
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
