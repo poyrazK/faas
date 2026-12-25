@@ -4262,6 +4262,10 @@ const (
 	// response does not fit the budget left (ADR-20261128190000). Below it
 	// the call is refused: an answer cut that short is rarely useful.
 	OutboundAIBudgetOutputCapMinTokens int64 = 256
+	// OutboundAIThinkingBudgetMinTokens is the least thinking budget the
+	// Messages API takes; a body with one gets no output ceiling too low to
+	// hold it (ADR-20261224143815).
+	OutboundAIThinkingBudgetMinTokens int64 = 1024
 	// A generation call that names no output ceiling reserves its model's
 	// longest response from the price catalog for its cost, or this for a
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
@@ -12090,6 +12094,13 @@ const (
 	// that a clean restart fixes; a repeat means the account's own code.
 	EgressFanoutHoldRecycles      = 2
 	EgressFanoutHoldWindowSeconds = 3600
+	// SandboxEgressAbuseRepeatSeconds is how long a sandbox session that was
+	// told to stop for an egress abuse signal has before the signal counts
+	// again (ADR-20261112121456 amendment 2). A persistent session cannot
+	// pause while a call runs in it, so one that keeps going past this
+	// reaches the account hold. It is the minute the signals are summed over
+	// plus two of vmmd's 15 s samples, so no connection counts twice.
+	SandboxEgressAbuseRepeatSeconds = 90
 	// ADR-373 DNS-gated egress: a resolved address stays reachable for its
 	// DNS TTL clamped to [DNSGatedEgressMinTTLSeconds,
 	// DNSGatedEgressMaxTTLSeconds]. The floor covers clients that cache
@@ -15154,6 +15165,14 @@ const (
 	// gateway request's own timeout, so a crashed gateway's reservation
 	// lapses on its own (ADR-20261027090010 §7).
 	AgentRunAIReservationSlackSec = 60
+	// AgentRunAICappedCallShare divides what a run's spend cap leaves: a
+	// call capped to fit it takes one share when that holds a useful answer,
+	// so the run's parallel calls find room too (ADR-20261224143815).
+	AgentRunAICappedCallShare = 2
+	// AgentRunRequeueDelaySec is how long a run that went back to the queue,
+	// such as one no node had room for, waits before agentd claims it again
+	// (ADR-20261027090010 §4). Other accounts' runs are claimed meanwhile.
+	AgentRunRequeueDelaySec = 2
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000

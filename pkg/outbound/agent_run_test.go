@@ -45,11 +45,11 @@ type agentRunLedgerStub struct {
 	err      error
 }
 
-func (l *agentRunLedgerStub) ReserveAgentRunSpend(_ context.Context, _, _, leaseID string, budget, reserve int64, _ time.Time) (bool, error) {
+func (l *agentRunLedgerStub) ReserveAgentRunSpend(_ context.Context, _, _, leaseID string, budget, reserve int64, _ time.Time) (AgentRunSpendDecision, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.err != nil {
-		return false, l.err
+		return AgentRunSpendDecision{}, l.err
 	}
 	var held int64
 	for _, v := range l.held {
@@ -57,13 +57,13 @@ func (l *agentRunLedgerStub) ReserveAgentRunSpend(_ context.Context, _, _, lease
 	}
 	l.reserves = append(l.reserves, reserve)
 	if l.spent >= budget || l.spent+held+reserve > budget {
-		return false, nil
+		return AgentRunSpendDecision{LeftMillicents: max(budget-l.spent, 0), HeldMillicents: held}, nil
 	}
 	if l.held == nil {
 		l.held = map[string]int64{}
 	}
 	l.held[leaseID] = reserve
-	return true, nil
+	return AgentRunSpendDecision{Granted: true}, nil
 }
 
 func (l *agentRunLedgerStub) SettleAgentRunSpend(_ context.Context, _, leaseID string, cost int64) error {
