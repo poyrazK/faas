@@ -345,6 +345,82 @@ moved since the last one. `--watch` starts from it and saves it when it ends.
 - Measured on this repository (80,211 files, 550 MB, M3 Pro): a scan takes
   1.0–1.5 s instead of 9 s, with an 11 MB file.
 
+### Merging and undo in the SDKs (amendment 10, owner 2026-12-24)
+
+All three SDKs now merge as the CLI does (amendment 5; `merge: false`,
+`merge=False` or `NoMerge` turns it off), keep the local files a sync
+replaces (amendment 3), report them as `keptAs` / `kept_as` / `KeptAs`, and
+bring them back with `undoSync`, `undo_sync` or `sandboxsync.Undo`, which need
+no sandbox. They use the CLI's trash and merge copies, so an undo works
+whichever client synced. `pkg/textmerge` is ported to TypeScript and Python,
+its answers over fixed and random texts are in the shared vectors, and Go uses
+a byte copy of it. The trash and the merge copies moved from the CLI to
+`pkg/wsync`, which the Go SDK copies.
+
+The SDKs also keep local hashes between syncs (amendment 6). Go shares the
+CLI's file. TypeScript and Python share one of their own
+(`<directory>.sdk-hashes`, JSON), since the CLI's is a Go encoding.
+
+**Merge copies in a pack.** A first sync of 20,000 files against production
+took 24 s when both sides already held the same files; 13 s of it was creating
+a merge copy per file. 64 or more new copies now go into one `<id>.pack`, with
+an `<id>.index` naming each one's place written after it; 10,000 took 0.1 s
+rather than 6.4 s. A few still go into a file each, a pack less than half in
+use is replaced, and a damaged one is as good as missing. An older CLI
+ignores packs and makes its own copies again.
+
+With the pack that first sync took 8.6 s (one run each). The CLI also reads the
+session while it reads the local tree, which is not in that number.
+
+### Watch in the SDKs (amendment 11, owner 2026-12-24)
+
+`sandbox.syncWatch` (TypeScript), `sandbox.sync_watch` (Python) and
+`Client.Watch` (Go) sync once, then again whenever either side changes, as
+`--watch` does (slice 4), with these differences:
+
+- Local changes are found by rescanning every 2 s (or five times as long as
+  the last scan took), so the SDKs gain no dependency; the hash cache makes
+  a scan read only what changed.
+- A sync over the bulk-delete limit stops and is reported, like a conflict,
+  rather than holding only the deletes. Either is tried again at the next
+  change.
+- The program hears of each sync that did something, of each failure (tried
+  again after 15 s), and of the session's end, which ends the watch.
+
+The remote side is the same passive `files:watch`: it does not keep the
+session awake, a local change resumes a paused one, and each time it opens
+the directory is synced once.
+
+The guest needs no hash cache of its own on disk: a pause keeps the
+session's memory, and the cache with it.
+
+### Empty directories (amendment 12, owner 2026-12-24)
+
+A sync now carries empty directories, in the CLI and the three SDKs. Before,
+a program that expects its `tmp/` or `logs/` to exist failed after a sync.
+
+- **Not entries.** A directory has no version, so it never conflicts and is
+  never a held delete. Each side lists the directories that hold no synced
+  file and no synced directory. `PlanDirs` compares them, after the files are
+  planned, with the empty directories both sides last had (`dirs` in the base
+  file). One made on one side is made on the other; one gone from one side is
+  removed from the other; one emptied by a delete stays where a side kept it.
+- **A directory that holds only ignored files** is known to exist and is never
+  made on the other side, nor removed.
+- **Applying.** Directories follow the files: removes, deepest first, then
+  makes. One that is not empty stays, no link is followed, and one whose place
+  a file has taken is skipped. A remove also takes the parents it leaves empty.
+- **Wire.** `files:manifest` takes `dirs: true` and answers lines
+  `{"path","type":"dir"}` (`size: 1` when it holds skipped files) and
+  `dirs: true` in its end line. A push then may carry `mkdir` and `rmdir` ops,
+  tar directory entries without a base. Directories count toward the manifest's
+  entry limit.
+- **Older sides.** The end line is the acknowledgment: without it a client
+  sends no directory op and keeps its base's `dirs`. A node that refuses the
+  field is asked again without it by the gateway, and a gateway that refuses it
+  by the client. For a sandbox directory that does not exist yet, a client with
+  empty directories to send asks `/workspace` whether the session takes them.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
@@ -422,8 +498,8 @@ gateway and vmmd, then the runtime (guest-init in the base image).
    CLI's base file (same name and shape), so the CLI and an SDK can take
    turns on one directory pair. They send large files as chunks (amendment
    8) and hold up to 1 GiB of changed files in memory in TypeScript and Python
-   (`SYNC_MAX_TRANSFER_BYTES`); no git fast path or watch: those stay in the
-   CLI. Parity is
+   (`SYNC_MAX_TRANSFER_BYTES`), and merge and undo (amendment 10); no git fast
+   path or watch: those stay in the CLI. Parity is
    tested, not assumed: `pkg/wsync`'s `TestVectors` writes
    `testdata/vectors.json` (ignore grammar, nested ignore files, versions,
    every plan over four states, a scanned tree, a Go fetch stream) and
@@ -433,6 +509,4 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 
 ## Not yet
 
-A hash cache in the SDKs and one that outlives the session in the guest (its
-cache lives in session memory), syncing paths outside `/workspace`, and empty
-directories.
+Syncing paths outside `/workspace`.
