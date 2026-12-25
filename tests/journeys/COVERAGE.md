@@ -399,7 +399,8 @@ as root (and `sudo`), exit status and streams, a background command's handle
 and output, workspace file write/read/list with paths and symlinks outside
 `/workspace` refused, `registries` egress (npm reachable, the open web not),
 an idle freeze and the thaw on the next command (logged, not yet budgeted),
-workspace persist and a second session started from it, a private preview
+workspace persist and a second session started from it, one folder saved and
+mounted twice as private copies (ADR-20261225190000), a private preview
 port reachable with its token and 404 without it, and close revoking the data
 plane. It downloads a workspace file through a read file link and uploads one
 through a write link, neither carrying another credential; forwards a local

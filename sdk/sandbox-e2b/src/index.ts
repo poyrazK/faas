@@ -3,7 +3,7 @@ export { Volume } from './volume.js';
 export type { VolumeCreateOpts, VolumeInfo, VolumeVersionInfo } from './volume.js';
 export { Desktop, DesktopStream, DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT } from './desktop.js';
 export type { DesktopOpts, MouseButton, ScreenshotFormat, ScrollDirection, StreamUrlOpts } from './desktop.js';
-export type { CheckpointInfo, ConnectionOpts, SandboxConnectOpts, SandboxCredential, SandboxInfo, SandboxListOpts, SandboxMetrics, SandboxNetworkUpdate, SandboxOpts, SandboxState, VolumeAttach } from './sandbox.js';
+export type { CheckpointInfo, ConnectionOpts, FolderMount, SandboxConnectOpts, SandboxCredential, SandboxInfo, SandboxListOpts, SandboxMetrics, SandboxNetworkUpdate, SandboxOpts, SandboxState, VolumeAttach } from './sandbox.js';
 export { CommandHandle, Commands, Pty } from './commands.js';
 export { Execution, Result } from './code.js';
 export type { Context, ExecutionError, Logs, OutputMessage, RunCodeOpts } from './code.js';
