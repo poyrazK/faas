@@ -37485,6 +37485,23 @@ $$;
 
 
 --
+-- Name: shared_image_layer_in_use(text, interval, interval); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.shared_image_layer_in_use(key text, idle interval, build_ttl interval) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+SELECT EXISTS (SELECT 1 FROM shared_image_layers l WHERE l.storage_key = key
+        AND CASE WHEN l.ready_at IS NULL THEN l.created_at > now() - build_ttl ELSE l.last_used_at > now() - idle END)
+    OR EXISTS (SELECT 1 FROM jobs j WHERE j.image_storage_key = key AND j.status <> 'deleted')
+    OR EXISTS (SELECT 1 FROM job_runs r WHERE r.image_storage_key_snapshot = key AND r.aggregate_status IN ('queued', 'running'))
+    OR EXISTS (SELECT 1 FROM sandbox_sessions s LEFT JOIN jobs j ON j.id = s.image_job_id
+        WHERE s.state NOT IN ('closed', 'failed', 'expired')
+          AND (s.pinned_registry_rootfs_key = key OR j.image_storage_key = key));
+$$;
+
+
+--
 -- Name: snapshot_fanout_event_on_snapshot(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -83011,6 +83028,40 @@ CREATE TABLE public.sessions (
 
 
 --
+-- Name: shared_image_layers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.shared_image_layers (
+    id uuid NOT NULL,
+    storage_key text NOT NULL,
+    repository text NOT NULL,
+    image_digest text NOT NULL,
+    plan text NOT NULL,
+    format integer NOT NULL,
+    guest_init_digest text NOT NULL,
+    image_entrypoint text[] DEFAULT '{}'::text[] NOT NULL,
+    image_cmd text[] DEFAULT '{}'::text[] NOT NULL,
+    builder_node text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT shared_image_layers_check CHECK ((storage_key = (('jobs/shared-'::text || (id)::text) || '.ext4'::text))),
+    CONSTRAINT shared_image_layers_format_check CHECK ((format > 0)),
+    CONSTRAINT shared_image_layers_guest_init_digest_check CHECK ((guest_init_digest <> ''::text)),
+    CONSTRAINT shared_image_layers_image_digest_check CHECK ((image_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
+    CONSTRAINT shared_image_layers_plan_check CHECK ((plan = ANY (ARRAY['free'::text, 'hobby'::text, 'pro'::text, 'scale'::text]))),
+    CONSTRAINT shared_image_layers_repository_check CHECK (((repository <> ''::text) AND (length(repository) <= 2048)))
+);
+
+
+--
+-- Name: TABLE shared_image_layers; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.shared_image_layers IS 'ADR-20261225133000: prepared copies of public images shared across accounts; imaged is the only writer. A copy with ready_at NULL is still being built.';
+
+
+--
 -- Name: snapshot_fanout_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -104681,6 +104732,22 @@ ALTER TABLE ONLY public.sessions
 
 
 --
+-- Name: shared_image_layers shared_image_layers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shared_image_layers
+    ADD CONSTRAINT shared_image_layers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shared_image_layers shared_image_layers_storage_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shared_image_layers
+    ADD CONSTRAINT shared_image_layers_storage_key_key UNIQUE (storage_key);
+
+
+--
 -- Name: snapshot_fanout_events snapshot_fanout_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -121483,6 +121550,13 @@ CREATE INDEX sessions_account_issued_idx ON public.sessions USING btree (account
 --
 
 CREATE INDEX sessions_active_account_idx ON public.sessions USING btree (account_id, issued_at DESC) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: shared_image_layers_identity_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX shared_image_layers_identity_uniq ON public.shared_image_layers USING btree (repository, image_digest, plan, format, guest_init_digest) WHERE (ready_at IS NOT NULL);
 
 
 --

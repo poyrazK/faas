@@ -301,6 +301,11 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 	if guestErr == nil && (result.Entries < 0 || (result.UnpackedBytes != nil && *result.UnpackedBytes < 0)) {
 		guestErr = fmt.Errorf("%w: a negative count", sandboxproto.ErrDownloadMismatch)
 	}
+	// Even an empty workspace has an archive header, and a store may not keep
+	// an empty object, so the record would name nothing.
+	if guestErr == nil && received == 0 {
+		guestErr = fmt.Errorf("%w: an empty archive", sandboxproto.ErrDownloadMismatch)
+	}
 	result.Bytes, result.SHA256 = received, hex.EncodeToString(sum.Sum(nil))
 	_ = pw.CloseWithError(guestErr)
 	storeErr := <-stored
