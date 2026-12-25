@@ -256,6 +256,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.CheckJobCheckout = s.resolveSandboxCheckout
 	h.TriggerRepository = s.resolveTriggerRepository
 	h.JobPullRequest = s.sandboxJobPullRequest
+	h.JobSchedulesAllowed = s.agentStepsAllowed
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout

@@ -72,6 +72,9 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobSchedulesAllowed reports whether the account may still use sandbox
+	// jobs when a schedule is due. Nil allows every account.
+	JobSchedulesAllowed func(state.Account) bool
 	// JobPullRequest reads a pull request's current state from GitHub.
 	JobPullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error)
 	// JobSteps gates admission until all apid workers understand step progress.
