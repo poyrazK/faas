@@ -1764,6 +1764,16 @@ type AgentRunApprovalDecision struct {
 	DecidedAt  pgtype.Timestamptz
 }
 
+// ADR-20261214155209 amendment 3: agent runs whose measured compute (agent_run_usage) apid has metered into usage_minutes (meter_kind sandbox), once each; apid is the only writer.
+type AgentRunBilling struct {
+	RunID       pgtype.UUID
+	AccountID   pgtype.UUID
+	Mode        string
+	MeteredMbMs int64
+	BilledMbMs  int64
+	MeteredAt   pgtype.Timestamptz
+}
+
 // ADR-20261030125501 gregale_run links written by apid: the thread and tool call a finished agent run answers.
 type AgentRunCallback struct {
 	RunID          pgtype.UUID
@@ -1926,7 +1936,7 @@ type AgentRunTimeline struct {
 	ContentDropped int64
 }
 
-// ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
+// ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; apid meters each record once (agent_run_billing, ADR-20261214155209 amendment 3).
 type AgentRunUsage struct {
 	RunID               pgtype.UUID
 	AccountID           pgtype.UUID

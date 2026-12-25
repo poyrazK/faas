@@ -52,7 +52,7 @@ before they run. So Gregale now knows whether a run acted.
    attempt does not meet the same outage. Its VM has its own name, so a VM still being torn down cannot collide with
    it. schedd puts it on another agent node than the one it was lost on, if one has room.
    Sessions and approvals that the lost attempt left open are closed, and its measured
-   memory is dropped.
+   memory is dropped, so it is not billed. Billing meters a run once, after it has ended.
 6. **Its owner can see it.** The timeline gets a `queued` event with `attempt` and
    `reason`, and the run's `attempt` becomes 2. `agent_run.finished`, deliveries and a
    waiting workflow step happen once, when the run is over.
