@@ -48,6 +48,10 @@
       "types": "./dist/agent-react.d.ts",
       "import": "./dist/agent-react.js"
     },
+    "./queues/runtime": {
+      "types": "./dist/queue-consumer.d.ts",
+      "import": "./dist/queue-consumer.js"
+    },
     "./preview": {
       "types": "./dist/preview.d.ts",
       "import": "./dist/preview.js"

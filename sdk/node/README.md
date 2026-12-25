@@ -14,10 +14,10 @@
 the client generated from `sdk/openapi.yaml` and the helpers for those
 capabilities (`createClient`, legacy `FaaSClient`, error sentinels, idempotency, SSE, webhook and
 service-caller verification, release context). The `./browser`,
-`./secrets/runtime` and `./workflows` subpaths are part of it too.
+`./secrets/runtime`, `./queues/runtime` and `./workflows` subpaths are part of it too.
 
 Preview and internal capabilities (realtime, durable entities, operations,
-events, queues, object storage, managed Postgres, disposable runs, issues,
+events, object storage, managed Postgres, disposable runs, issues,
 commit and data repair, and more) are in `@gregale/sdk-node/preview`, which
 re-exports the whole SDK, and its subpaths such as
 `@gregale/sdk-node/preview/operations` or
