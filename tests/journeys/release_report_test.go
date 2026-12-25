@@ -24,7 +24,7 @@ func TestReleaseReport(t *testing.T) {
 		}
 	})
 	s.step("rollback_is_a_failed_release", func(t *testing.T) {
-		tg.ok(t, 5*time.Minute, "rollback", slug, "--yes")
+		tg.ok(t, 5*time.Minute, "rollback", slug)
 		expectVersion(t, base, "v1", 3*time.Minute)
 		eventually(t, "the report counts the rollback", 2*time.Minute, 5*time.Second, func() (bool, string) {
 			report := object(t, tg.ok(t, time.Minute, "release", "report", "--app", slug, "--days", "1").stdout)

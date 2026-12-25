@@ -5870,6 +5870,10 @@ type Querier interface {
 	ListReleaseEventRoutingRetryBatchItems(ctx context.Context, db DBTX, arg ListReleaseEventRoutingRetryBatchItemsParams) ([]ListReleaseEventRoutingRetryBatchItemsRow, error)
 	ListReleaseEventRoutingRetryBatches(ctx context.Context, db DBTX, arg ListReleaseEventRoutingRetryBatchesParams) ([]ListReleaseEventRoutingRetryBatchesRow, error)
 	ListReleaseFullTrafficSeeds(ctx context.Context, db DBTX, arg ListReleaseFullTrafficSeedsParams) ([]ListReleaseFullTrafficSeedsRow, error)
+	// One row per production release that first took traffic in the window. A
+	// release failed when it was rolled back, or aborted after its first traffic.
+	// A canary that a newer release replaced did not fail.
+	ListReleaseOutcomes(ctx context.Context, db DBTX, arg ListReleaseOutcomesParams) ([]ListReleaseOutcomesRow, error)
 	ListReleasePerformanceRolloutHistory(ctx context.Context, db DBTX, arg ListReleasePerformanceRolloutHistoryParams) ([]ListReleasePerformanceRolloutHistoryRow, error)
 	ListReleasePerformanceSnapshots(ctx context.Context, db DBTX, arg ListReleasePerformanceSnapshotsParams) ([]ListReleasePerformanceSnapshotsRow, error)
 	ListReleasesUndoneByDatabaseSwitches(ctx context.Context, db DBTX, arg ListReleasesUndoneByDatabaseSwitchesParams) ([]string, error)

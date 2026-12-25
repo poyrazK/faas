@@ -79,7 +79,8 @@ func TestReleaseOutcomes(t *testing.T) {
 			}
 			read("a rollback still running", 2, 0)
 			recovery := int64(1500)
-			if _, _, err := s.FinishRollback(ctx, record.ID, state.RollbackOutcome{Status: state.RollbackStatusComplete, FinishedAt: time.Now().UTC(), RecoveryMS: &recovery}); err != nil {
+			if _, _, err := s.FinishRollback(ctx, record.ID, state.RollbackOutcome{Status: state.RollbackStatusComplete, FinishedAt: time.Now().UTC(), RecoveryMS: &recovery,
+				Audit: state.DeploymentAudit{Kind: state.DeployTrafficChanged, Actor: "test:rollback"}}); err != nil {
 				t.Fatal(err)
 			}
 			read("a finished rollback", 2, 1)
