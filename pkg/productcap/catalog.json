@@ -2673,7 +2673,9 @@
         "/v1/orgs/{}/projects/{}/environments/{}/release-sets",
         "/v1/projects/{}/environments/{}/release-sets",
         "/v1/orgs/{}/projects/{}/environments/{}/qualifications",
-        "/v1/projects/{}/environments/{}/qualifications"
+        "/v1/projects/{}/environments/{}/qualifications",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotions/{}/recover-migration",
+        "/v1/projects/{}/environments/{}/promotions/{}/recover-migration"
       ],
       "cli": [
         "projects environments abort",
