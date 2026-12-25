@@ -6066,6 +6066,7 @@ var cliCommands = []cliCommand{
 			{Name: "input-file", Short: "data file below context.input_dir (repeatable)", Value: "PATH=LOCAL_FILE"},
 			{Name: "artifact-storage", Short: "inline or stored output files", Value: "MODE"},
 			{Name: "max-artifact-bytes", Short: "stored output byte budget", Value: "BYTES"},
+			{Name: "allow-host", Short: "public domain the code may reach on ports 80 and 443 (repeatable)", Value: "DOMAIN"},
 			{Name: "input-schema", Short: "input JSON Schema file", Value: "PATH"},
 			{Name: "result-schema", Short: "result JSON Schema file", Value: "PATH"},
 			{Name: "output-file", Short: "output file below context.output_dir to export (repeatable)", Value: "PATH"},
