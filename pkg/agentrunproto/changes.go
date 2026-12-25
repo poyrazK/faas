@@ -167,7 +167,7 @@ func (c *changeCollector) version(name string) (mode, sum string, err error) {
 		}
 		_, _ = io.WriteString(h, target)
 	} else {
-		f, err := c.root.Open(name)
+		f, err := c.root.Open(name) //nolint:forbidigo // the os.Root of the run's checkout; name is a regular file by Lstat, and a link cannot leave the root
 		if err != nil {
 			return "", "", err
 		}

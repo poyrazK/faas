@@ -148,7 +148,11 @@ func reviewContent(result json.RawMessage, field string) (api.AgentReview, bool,
 		review.Comments = review.Comments[:api.AgentGitHubReviewCommentsMax]
 	}
 	for len(review.Comments) > 0 {
-		if raw, err := encodeContent(review); err != nil || len(raw) <= api.AgentGitHubCommentMaxBytes {
+		raw, err := encodeContent(review)
+		if err != nil {
+			return review, false, err
+		}
+		if len(raw) <= api.AgentGitHubCommentMaxBytes {
 			break
 		}
 		review.Comments, truncated = review.Comments[:len(review.Comments)-1], true

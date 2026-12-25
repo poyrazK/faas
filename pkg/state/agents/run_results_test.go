@@ -85,7 +85,7 @@ func TestReviewAndCheckDeliveries(t *testing.T) {
 	agentWith(t, s, "gate", agents.Delivery{Type: api.AgentDeliveryGitHubCheck})
 	end := func(name, result string) (agents.Run, agents.Outputs) {
 		t.Helper()
-		run := endRun(t, s, agents.Admission{Agent: name, GitHub: pr7, Checkout: headCheckout}, nil,
+		run := endRun(t, s, agents.Admission{Agent: name, GitHub: pr7, Checkout: headCheckout}, nil, //nolint:contextcheck // the shared admit helper uses its own background context
 			agents.Finish{State: agents.StateSucceeded, Result: json.RawMessage(result)})
 		out, err := s.RunOutputs(ctx, account, run.ID)
 		if err != nil || len(out.Deliveries) != 1 {

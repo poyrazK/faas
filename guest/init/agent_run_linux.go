@@ -148,7 +148,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			return result, nil
 		}
 		if req.Changes != nil && baseline != nil {
-			if err := addRepositoryChanges(context.Background(), &outputs, dirs.Repo, baseline, req); err != nil {
+			if err := addRepositoryChanges(context.Background(), &outputs, dirs.Repo, baseline, req); err != nil { //nolint:contextcheck // the agent has ended, maybe at its deadline; collecting has its own time limit
 				// The run succeeded; only its pull request needs the changes.
 				log.Warn("agent run: repository changes", "err", err)
 			}
