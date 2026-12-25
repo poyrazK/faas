@@ -32,7 +32,7 @@ import (
 
 const (
 	webAgentsUsage      = "usage: gregale agent <create|update|knowledge> [args]"
-	webAgentCreateUsage = "usage: gregale agent create <name> [--path DIR] [--prompt TEXT] [--site ORIGIN]... [--no-learn] [--daily-cost USD] " +
+	webAgentCreateUsage = "usage: gregale agent create <name> [--path DIR] [--prompt TEXT] [--site ORIGIN]... [--no-learn] [--model NAME] [--daily-cost USD] " +
 		"[--visitor-daily-tokens N] [--key-env NAME|--key-stdin|--key-file PATH|--integration ID]"
 	webAgentTemplate = templates.WebAgentTemplate
 	webAgentProvider = api.OutboundAIProviderAnthropic
@@ -53,6 +53,10 @@ type webAgentResult struct {
 	// The integration's caps; null means it has none.
 	DailyCostLimitMillicents *int64 `json:"daily_cost_limit_millicents"`
 	VisitorDailyTokenLimit   *int64 `json:"visitor_daily_token_limit"`
+	Model                    string `json:"model"`
+	// DailyTokenLimit is the agent's own cap on a model Gregale supplies,
+	// whose integration all apps share.
+	DailyTokenLimit *int64 `json:"daily_token_limit,omitempty"`
 	// Learned is the site this run read, if any; LearnError says why it could
 	// not be read.
 	Learned    *webAgentImport `json:"learned,omitempty"`
@@ -76,6 +80,11 @@ type webAgentPlan struct {
 	learn      bool
 	learned    *webAgentImport
 	learnError string
+	// model is what --model or agent.json names. supplied is set when Gregale
+	// supplies it: no key is needed, and all the account's apps share the
+	// integration.
+	model    string
+	supplied *webAgentSuppliedModel
 }
 
 func cmdWebAgents(args []string) int {
@@ -103,6 +112,7 @@ func cmdWebAgentCreate(args []string) int {
 	prompt := fs.String("prompt", "", "the agent's instructions, written to agent.md")
 	var sites repeatedFlag
 	fs.Var(&sites, "site", "site that may show the chat, such as https://www.example.com (repeat)")
+	model := fs.String("model", "", "a Claude model, or one Gregale supplies (gregale ai model list), which needs no key")
 	noLearn := fs.Bool("no-learn", false, "do not read the site's pages into the agent")
 	dailyCost := fs.String("daily-cost", webAgentDefaultDailyCost, "what the agent may spend per UTC day, in USD")
 	visitorTokens := fs.String("visitor-daily-tokens", webAgentDefaultVisitorTokens, "tokens one visitor may use per UTC day")
@@ -113,7 +123,7 @@ func cmdWebAgentCreate(args []string) int {
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 {
 		return printErr("Invalid agent create arguments", errors.New(webAgentCreateUsage))
 	}
-	plan := webAgentPlan{name: fs.Arg(0), dir: *path, prompt: strings.TrimSpace(*prompt), integrationID: *integration, learn: !*noLearn,
+	plan := webAgentPlan{name: fs.Arg(0), dir: *path, prompt: strings.TrimSpace(*prompt), integrationID: *integration, learn: !*noLearn, model: *model,
 		keyExplicit: *keyEnv != "" || *keyStdin || *keyFile != ""}
 	fs.Visit(func(f *flag.Flag) {
 		plan.costNamed = plan.costNamed || f.Name == "daily-cost"
@@ -131,8 +141,10 @@ func cmdWebAgentCreate(args []string) int {
 	if err != nil {
 		return printErr("Could not create the agent; nothing was changed", err)
 	}
-	if plan.key, err = readWebAgentKey(*keyEnv, *keyStdin, *keyFile, keyStored); err != nil {
-		return printErr("Anthropic key needed; nothing was changed", err)
+	if plan.supplied == nil {
+		if plan.key, err = readWebAgentKey(*keyEnv, *keyStdin, *keyFile, keyStored); err != nil {
+			return printErr("Anthropic key needed; nothing was changed", err)
+		}
 	}
 	if err := plan.writeProject(); err != nil {
 		return printErr("Could not write the agent's files", err)
@@ -238,6 +250,9 @@ func (p *webAgentPlan) preflight(ctx context.Context, client *api.Client) (bool,
 	if err := p.checkDir(); err != nil {
 		return false, err
 	}
+	if err := p.findSuppliedModel(ctx, client); err != nil {
+		return false, err
+	}
 	// Any gateway read answers whether this account may use it, and why not.
 	if _, err := client.GetOutboundAIPriceCatalog(ctx, webAgentProvider, ""); err != nil {
 		return false, err
@@ -253,6 +268,9 @@ func (p *webAgentPlan) preflight(ctx context.Context, client *api.Client) (bool,
 		} else if !isNotFound(err) {
 			return false, fmt.Errorf("look up %s: %w", p.name, err)
 		}
+	}
+	if p.supplied != nil {
+		return true, p.supplied.check(ctx, client)
 	}
 	return p.integrationKeyStored(ctx, client)
 }
@@ -412,6 +430,9 @@ func (p *webAgentPlan) writeProject() error {
 			return err
 		}
 	}
+	if err := p.writeModel(); err != nil {
+		return err
+	}
 	return addWebAgentSites(filepath.Join(p.dir, "agent.json"), p.sites)
 }
 
@@ -473,8 +494,12 @@ func (p *webAgentPlan) launch(ctx context.Context, client *api.Client) int {
 		return p.printStopped("Could not create the app", err)
 	}
 	result := webAgentResult{App: slug, URL: appURL, Path: p.dir,
-		ScriptTag: p.scriptTag(appURL), Learned: p.learned, LearnError: p.learnError}
-	if err := p.setupGateway(ctx, client, &result); err != nil {
+		ScriptTag: p.scriptTag(appURL), Model: p.model, Learned: p.learned, LearnError: p.learnError}
+	setup := p.setupGateway
+	if p.supplied != nil {
+		setup = p.setupSuppliedModel
+	}
+	if err := setup(ctx, client, &result); err != nil {
 		return p.printStopped("AI gateway setup failed", err)
 	}
 	if err := ensureWebAgentSecret(ctx, client, slug); err != nil {
@@ -645,14 +670,17 @@ func (p *webAgentPlan) printReady(result webAgentResult) {
 	if len(p.sites) == 0 {
 		_, _ = fmt.Fprintf(out, "  First name the site and deploy again: add it to allowed_origins in %s. localhost works already.\n", filepath.Join(p.dir, "agent.json"))
 	}
-	_, _ = fmt.Fprintln(out, "In a desktop or mobile app, open the URL in a webview.")
-	if result.DailyCostLimitMillicents != nil {
+	_, _ = fmt.Fprintln(out, "WordPress, Shopify, Webflow, React, desktop and mobile: https://gregale.dev/docs/add-agent-to-site")
+	switch {
+	case p.supplied != nil:
+		p.supplied.printCaps(out, result)
+	case result.DailyCostLimitMillicents != nil:
 		_, _ = fmt.Fprintf(out, "\n%s stops at %s a day", map[bool]string{true: "It", false: "Its integration, with every app that uses it,"}[p.integrationID == ""], webAgentDollars(*result.DailyCostLimitMillicents))
 		if result.VisitorDailyTokenLimit != nil {
 			_, _ = fmt.Fprintf(out, ", and at %d tokens a day per visitor", *result.VisitorDailyTokenLimit)
 		}
 		_, _ = fmt.Fprintf(out, ".\n  Change it: gregale ai policy %s --daily-cost 25\n", result.IntegrationID)
-	} else {
+	default:
 		_, _ = fmt.Fprintf(out, "\nThis integration has no daily cost cap, and anyone can open the agent.\n  Set one: gregale ai policy %s --daily-cost 5\n", result.IntegrationID)
 	}
 	_, _ = fmt.Fprintf(out, "  See who uses it: gregale ai users %s\n", result.IntegrationID)

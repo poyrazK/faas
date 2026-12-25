@@ -14,6 +14,7 @@ export function loadAgent(root = new URL("./", import.meta.url)) {
   const config = JSON.parse(read("agent.json"));
   if (typeof config.model !== "string" || !config.model) throw new Error("agent.json: set model");
   if (!Array.isArray(config.allowed_origins ?? [])) throw new Error("agent.json: allowed_origins must be a list");
+  if (!["anthropic", "gregale", "openai"].includes(config.provider ?? "anthropic")) throw new Error("agent.json: provider must be anthropic, gregale or openai");
   if (config.color && !/^#[0-9a-f]{6}$/i.test(config.color)) throw new Error("agent.json: color must look like #1f6feb");
   setLimits(config.limits);
   const names = knowledgeFiles(new URL("knowledge/", root)).filter((name) => /\.(md|txt)$/.test(name)).sort();

@@ -48,7 +48,8 @@ set a spend limit at Anthropic: the app's own limits only slow a visitor down.
 A site that is not in the list shows an empty frame. `http://localhost` always
 works, so you can try it before you publish. If your site sends a
 Content-Security-Policy, allow the app's URL in `script-src` and `frame-src`.
-`data-color` sets the button's color; `color` in `agent.json` sets the chat's.
+For WordPress, Shopify, Webflow, React and others, see
+https://gregale.dev/docs/add-agent-to-site. `data-color` sets the button's color; `color` in `agent.json` sets the chat's.
 
 Anywhere else, open the app's URL: it is a full chat page. In Electron, Tauri,
 iOS or Android, load that URL in a webview.
@@ -104,7 +105,9 @@ the visitor's own session, so the agent can do only what the visitor can:
   visitor or a text it read may have steered it.
 - A function may open another page. The chat opens again there and goes on.
 - `agent.tool` returns a function that removes the tool, for a React effect.
-  `agent.open()` and `agent.close()` show and hide the chat.
+  In React, `useAgentTool` from `@gregale/sdk-node/agent/react` does this.
+  `agent.open()` and `agent.close()` open and close the chat, and
+  `agent.show(false)` takes the button off the page.
 
 The snippet works before or after the script tag.
 
@@ -170,6 +173,12 @@ over by hand.
 
 Everything in `agent.md` and `knowledge/` can reach a visitor. Keep secrets
 out, and keep the tools in `tools.js` read-only.
+
+**Another model.** `model` in `agent.json` names a Claude model. A model that
+Gregale supplies needs no key: `gregale ai model list` shows them, and
+`gregale agent create <name> --path . --model <model>` switches this agent to
+one. For OpenAI's own models, set `"provider": "openai"` and the model in
+`agent.json`, and run `gregale add ai --app <slug> --provider openai`.
 
 The model must have a price in the AI gateway, or a daily cost cap refuses its
 calls with `outbound_ai_model_unpriced`. `gregale ai prices` shows and sets

@@ -28,6 +28,9 @@ type fakeWebAgentAPI struct {
 	policy  *api.PutOutboundAIPolicyRequest
 	calls   []string
 	fail    string // a call to refuse
+	models  []api.GregaleAIModel
+	credit  int64
+	appCap  *int64
 }
 
 func (f *fakeWebAgentAPI) serve(t *testing.T) {
@@ -95,6 +98,22 @@ func (f *fakeWebAgentAPI) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &req)
 		f.offers = append(f.offers, api.OutboundIntegrationOffer{ID: "int-1", Name: req.Name, AIProvider: req.AIProvider})
 		_ = json.NewEncoder(w).Encode(f.offers[len(f.offers)-1])
+	case call == "GET /v1/outbound/gregale-models":
+		_ = json.NewEncoder(w).Encode(api.GregaleAIModelList{Items: f.models})
+	case call == "GET /v1/outbound/gregale-models/credit":
+		_ = json.NewEncoder(w).Encode(map[string]int64{"available_millicents": f.credit})
+	case call == "POST /v1/outbound/gregale-models/connection":
+		if len(f.offers) == 0 {
+			f.offers = append(f.offers, api.OutboundIntegrationOffer{ID: "int-g", Name: "gregale", AIProvider: "openai", CredentialSource: "gregale", CredentialConfigured: true})
+		}
+		_ = json.NewEncoder(w).Encode(api.GregaleAIConnection{IntegrationID: "int-g"})
+	case r.Method == http.MethodGet && path[len(path)-1] == "outbound-bindings":
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []api.OutboundAppBinding{{Integration: f.offers[0], AIDailyTokenLimit: f.appCap}}})
+	case r.Method == http.MethodPut && path[len(path)-1] == "ai-budget":
+		var req api.PutOutboundBindingAIBudgetRequest
+		_ = json.Unmarshal(raw, &req)
+		f.appCap = req.DailyTokenLimit
+		w.WriteHeader(http.StatusNoContent)
 	case call == "PUT /v1/outbound/integrations/int-1/credential":
 		f.offers[0].CredentialConfigured = true
 		w.WriteHeader(http.StatusNoContent)

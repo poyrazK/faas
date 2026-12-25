@@ -36,7 +36,9 @@ the line to add to your pages:
 <script src="https://<your-app-url>/agent.js" data-label="Ask us" defer></script>
 ```
 
-For a desktop or mobile app, open the URL in a webview.
+[Add your agent to a website or app](add-agent-to-site.md) says where the line goes
+in WordPress, Shopify, Webflow, Framer, Squarespace and Wix, and covers React,
+Next.js, desktop and mobile apps.
 
 Then make it yours: write its instructions in `agent.md`, put what it should
 know in `knowledge/`, add functions in `tools.js`, and run
@@ -104,6 +106,19 @@ gregale ai policy <integration-id> --daily-cost 25 --user-daily-tokens 100000
 gregale ai users <integration-id>    # who used how much today
 gregale ai traces <integration-id>   # one line per answer, with its cost and tool calls
 ```
+
+**No provider key.** As models supplied by Gregale become available to your
+account, a paid plan can run the agent on one of them, without an account
+elsewhere. Calls are paid from your plan's allowance and your credit:
+
+```bash
+gregale ai model list
+gregale agent create support --site https://www.example.com --model <model>
+```
+
+All your apps share one connection to these models, so the agent gets a daily
+token cap of its own, worth `--daily-cost` at most. `gregale ai app-limit set`
+changes it.
 
 If the command stops halfway, run it again: it continues where it stopped. To
 set up the steps yourself, start from `gregale init --template web-agent` and

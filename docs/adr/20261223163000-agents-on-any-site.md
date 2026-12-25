@@ -1,6 +1,6 @@
 # ADR-20261223163000: Put an agent on any site or app
 
-- **Status:** accepted (owner decisions 2026-12-23); slices 1 to 4 and learning from a site built
+- **Status:** accepted (owner decisions 2026-12-23); slices 1 to 4, learning from a site, Gregale-supplied models and React support built
 - **Date:** 2026-12-23
 - **Amends:** ADR-20261030125501 and ADR-20261027090010 on one point: owner
   decision D2 ("Gregale supplies the platform around the loop, not the loop")
@@ -186,6 +186,33 @@ import` refreshes it. The pages become text files in `knowledge/site/`.
   developer's own sites.
 - A site that cannot be read is a warning: the agent works without it.
 
+### 9. An agent can run on a model Gregale supplies
+
+`gregale agent create --model <name>` accepts a Claude model, or a chat model of
+ADR-20261223123851, which needs no provider key.
+
+- **One loop, two formats.** Supplied models speak the OpenAI chat format. The
+  starter translates at the edge (`openai-format.js`), so the loop, the page
+  tools and signed conversations stay the same. `provider` in `agent.json`
+  chooses: `anthropic` (the default), `gregale` or `openai`.
+- **The cap is per agent, in tokens.** Supplied models have one integration per
+  account, so its cost cap would stop every app. The CLI turns `--daily-cost`
+  into tokens at the model's highest price, so the real cost can only be lower.
+- **The visitor cap is per integration.** It is set only when the agent is the
+  account's first use of supplied models, or when asked for by flag.
+- An account without allowance or credit is refused before anything changes.
+- Claude stays the default. Free stays on the developer's own key, because
+  supplied models are for paid plans.
+
+### 10. React support is part of the Node SDK
+
+`@gregale/sdk-node/agent/react` exports `GregaleAgent` and `useAgentTool`. It
+adds the same script tag, so there is one chat to keep up to date and it is
+updated with the agent. A tool lives as long as the component that offers it. A
+package of its own would need another name to publish and version for about a
+hundred lines. Site builders need no plugin: each has a place for the line, and
+`docs/add-agent-to-site.md` names it.
+
 ## Slices
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
@@ -228,11 +255,13 @@ import` refreshes it. The pages become text files in `knowledge/site/`.
      again starts a new one. The provider bills the developer's own key, so
      this costs Gregale only the proxying.
 4. **In-page tools and signed-in users** (built, decisions 5 and 6). Left for
-   later: a React component and hook, and server tools that the visitor
-   approves.
+   later: server tools that the visitor approves.
 5. **Gateway in previews,** so an agent in a pull request is capped too.
 6. **Learning from a site** (built, decision 8).
-7. **More places:** Slack and Discord, native SDKs.
+7. **Models supplied by Gregale** (built, decision 9). They wait for the
+   `gregale_models` flag and a supplier.
+8. **React and install guides** (built, decision 10).
+9. **More places:** Slack and Discord, native SDKs.
 
 ## Consequences
 
@@ -240,8 +269,7 @@ import` refreshes it. The pages become text files in `knowledge/site/`.
   their developer runs `gregale agent update` (decision 7).
 - A developer needs a provider key before the first agent answers, and until
   the slice 3 flag is on, a paid plan for the gateway.
-- The starter supports Claude only. Other providers can follow through the
-  gateway's OpenAI-format routes.
+- The starter runs Claude and models in the OpenAI chat format.
 
 ## Rejected alternatives
 

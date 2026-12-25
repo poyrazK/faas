@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { createApp, frameAncestors, gatewayHeaders } from "../app.js";
 import { loadAgent } from "../config.js";
 import { createSearch, parsePage, searchTool, sitePrompt } from "../search.js";
+import { openAIFormatClient, toRequest } from "../openai-format.js";
 import { limits, setLimits, VisitorLimiter } from "../limits.js";
 import { pageResults, readPageTools } from "../page-tools.js";
 import { networkOf, newConversation, openState, sealState, visitorID } from "../state.js";
@@ -402,4 +403,67 @@ test("pages in knowledge/site are searched, not sent", async (t) => {
   const [result] = client.calls[1].params.messages.at(-1).content;
   assert.equal(JSON.parse(result.content).results[0].text, "Pro costs $20.");
   await assert.rejects(() => searchTool([]).run({ query: " " }), /query must be text/);
+});
+
+// openAIHost answers each call with the next script: a status, or stream chunks.
+function openAIHost(...script) {
+  const calls = [];
+  const client = openAIFormatClient({ baseURL: "https://relay.example/i/1/v1/", apiKey: "k", fetch: async (url, init) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    const next = script.shift();
+    if (next instanceof Error) throw next;
+    if (next.status) return new Response(JSON.stringify({ code: next.code }), next);
+    const lines = next.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n";
+    // Split inside a line, as a network does.
+    const bytes = new TextEncoder().encode(lines);
+    return new Response(new ReadableStream({ start(c) { c.enqueue(bytes.slice(0, 25)); c.enqueue(bytes.slice(25)); c.close(); } }));
+  } });
+  return { client, calls };
+}
+const delta = (delta, finish_reason = null) => ({ choices: [{ index: 0, delta, finish_reason }] });
+
+test("a model in the OpenAI format runs tools here and in the page", async (t) => {
+  const { client, calls } = openAIHost(
+    [delta({ role: "assistant", content: "Süre" }), delta({ content: "." }),
+      delta({ tool_calls: [{ index: 0, id: "s", function: { name: "stock", arguments: "" } }, { index: 1, id: "p", function: { name: "add_to_cart", arguments: '{"sku":' } }] }),
+      delta({ tool_calls: [{ index: 1, function: { arguments: '"A1"}' } }] }), delta({}, "tool_calls"), { choices: [], usage: {} }],
+    [delta({ content: "Added." }), delta({}, "stop")],
+  );
+  const stock = { name: "stock", description: "d", input_schema: { type: "object" }, run: async () => { throw new Error("sold out"); } };
+  const { chat } = await serve(t, client, { tools: [stock], gateway: true });
+  const first = await chat({ message: "Add A1", tools: [cartTool] });
+  assert.deepEqual(first.last.data.calls, [{ id: "p", name: "add_to_cart", input: { sku: "A1" } }]);
+  const second = await chat({ state: first.last.data.state, results: [{ id: "p", content: "1 in cart" }] });
+  assert.equal(second.last.name, "done");
+  assert.equal(calls[0].url, "https://relay.example/i/1/v1/chat/completions");
+  assert.ok(calls[0].headers["X-Gregale-AI-User"] && calls[0].headers.authorization === "Bearer k");
+  assert.deepEqual(Object.keys(calls[0].body).sort(), ["max_completion_tokens", "messages", "model", "stream", "tools"]);
+  assert.deepEqual(calls[1].body.messages.slice(1), [
+    { role: "user", content: "Add A1" },
+    { role: "assistant", content: "Süre.", tool_calls: [
+      { id: "s", type: "function", function: { name: "stock", arguments: "{}" } },
+      { id: "p", type: "function", function: { name: "add_to_cart", arguments: '{"sku":"A1"}' } }] },
+    { role: "tool", tool_call_id: "s", content: "Error: sold out" },
+    { role: "tool", tool_call_id: "p", content: "1 in cart" },
+  ]);
+  assert.equal("tools" in toRequest({ model: "m", max_tokens: 1, system: "s", tools: [], messages: [] }), false);
+});
+
+test("problems of a model in the OpenAI format reach the visitor as plain errors", async (t) => {
+  const cases = [
+    [[{ status: 402, code: "gregale_model_credit_exhausted" }], "limit_reached", 1],
+    [[{ status: 429 }], "limit_reached", 1],
+    [[{ status: 429, headers: { "retry-after": "3600" } }], "limit_reached", 1],
+    [[{ status: 400 }], "unavailable", 1],
+    [[[delta({ content: "Hal" })]], "unavailable", 1],
+    [[[delta({ tool_calls: [{ index: 0, id: "s", function: { name: "x", arguments: "{" } }] }, "tool_calls")]], "unavailable", 1],
+    [[[delta({}, "content_filter")]], "refused", 1],
+    [[new Error("reset"), { status: 503, headers: { "retry-after": "0.001" } }, [delta({ content: "Hi" }, "stop")]], undefined, 3],
+  ];
+  for (const [script, code, want] of cases) {
+    const { client, calls } = openAIHost(...script);
+    const { chat } = await serve(t, client);
+    assert.equal((await chat({ message: "Hi" })).last.data.code, code, JSON.stringify(script));
+    assert.equal(calls.length, want);
+  }
 });

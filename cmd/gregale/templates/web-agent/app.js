@@ -205,7 +205,7 @@ function clientAddress(req) {
 function visitorError(err, log) {
   if (err instanceof TurnError) return { code: err.code, message: err.message };
   log.error("chat failed:", err?.status ?? "", err?.message ?? err);
-  if (err?.status === 429) return { code: "limit_reached", message: "I've reached my limit for now. Please try again later." };
+  if (err?.status === 429 || err?.status === 402) return { code: "limit_reached", message: "I've reached my limit for now. Please try again later." };
   return { code: "unavailable", message: "I can't answer right now. Please try again in a moment." };
 }
 
