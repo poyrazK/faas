@@ -182,6 +182,7 @@
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
+        "/v1/sandbox-preview-policy",
         "/dashboard/agent-mcp",
         "/v1/a2a",
         "/v1/agent-directory",
@@ -205,6 +206,7 @@
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
         "sandbox-templates"
