@@ -195,3 +195,65 @@ func TestPg_AnalyticsCohorts(t *testing.T) {
 		t.Fatalf("lookup after delete = %v, %v", keys, err)
 	}
 }
+
+// ADR-20261205221000 §1: browser events never feed experiments. A customer's
+// or a subject's browser event does not convert its unit and is not in the
+// CUPED pre-period, while insights still count it.
+func TestPg_ExperimentsIgnoreBrowserEvents(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "exp-browser")
+	s, ctx := f.s, f.ctx
+	a := f.tenant("a")
+	now := time.Now().UTC().Truncate(time.Second)
+	ingest := func(source string, value int64, ago time.Duration) {
+		t.Helper()
+		res, err := s.IngestFlagEvents(ctx, state.FlagEventIngest{Scope: state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env},
+			Quota: 1000, MaxNames: 10, Now: now, Analytics: true, MaxPropertyKeys: 10, Source: source,
+			Events: []state.FlagConversionEvent{{Name: "paid", CustomerID: a, Subject: "user-1", Value: value, At: now.Add(-ago)}}})
+		if err != nil || res.Accepted != 1 {
+			t.Fatalf("ingest %s = %+v, %v", source, res, err)
+		}
+	}
+	match := state.AnalyticsMatch{EnvironmentID: f.env, Name: "paid", From: now.Add(-24 * time.Hour), Until: now}
+	next := func(unit string, ref state.AnalyticsUnitRef) time.Time {
+		t.Helper()
+		got, err := s.AnalyticsNextSteps(ctx, match, unit, []state.AnalyticsStep{{Unit: ref, After: match.From, Deadline: now}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[ref.Key()]
+	}
+	customer := state.AnalyticsUnitRef{CustomerID: a}
+	subject := state.AnalyticsUnitRef{SubjectHash: state.AnalyticsSubjectHash(f.env, "user-1")}
+	total := func() state.AnalyticsTotal {
+		t.Helper()
+		got, err := s.AnalyticsCustomerTotals(ctx, match, []string{a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[a]
+	}
+
+	ingest(state.AnalyticsSourceBrowser, 7, 3*time.Hour)
+	for unit, ref := range map[string]state.AnalyticsUnitRef{state.AnalyticsUnitExposureCustomer: customer, state.AnalyticsUnitExposureSubject: subject} {
+		if at := next(unit, ref); !at.IsZero() {
+			t.Errorf("%s converted at %s on a browser event", unit, at)
+		}
+	}
+	for unit, ref := range map[string]state.AnalyticsUnitRef{state.AnalyticsUnitCustomer: customer, state.AnalyticsUnitSubject: subject} {
+		if at := next(unit, ref); !at.Equal(now.Add(-3 * time.Hour)) {
+			t.Errorf("%s insight step = %s; want the browser event", unit, at)
+		}
+	}
+	if got := total(); got.Events != 0 {
+		t.Errorf("pre-period totals = %+v; want no browser event", got)
+	}
+	ingest(state.AnalyticsSourceServer, 5, time.Hour)
+	for unit, ref := range map[string]state.AnalyticsUnitRef{state.AnalyticsUnitExposureCustomer: customer, state.AnalyticsUnitExposureSubject: subject} {
+		if at := next(unit, ref); !at.Equal(now.Add(-time.Hour)) {
+			t.Errorf("%s converted at %s; want the server event", unit, at)
+		}
+	}
+	if got := total(); got != (state.AnalyticsTotal{Events: 1, Value: 5}) {
+		t.Errorf("pre-period totals = %+v; want the server event only", got)
+	}
+}
