@@ -1,6 +1,6 @@
--- filename: 20261225102309200_sandbox_browser_runs_validate.sql
+-- filename: 20261225125553200_sandbox_browser_runs_validate.sql
 -- migration-compat: expand
--- ADR-20261223230500 §8: validates the CHECKs 20261225102309100 added, each in its own
+-- ADR-20261223230500 §8: validates the CHECKs 20261225125553100 added, each in its own
 -- transaction so the scan never blocks writes, before briefly locking to drop
 -- the narrower ones they replace.
 -- +goose NO TRANSACTION
@@ -21,7 +21,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v19_c
 
 -- +goose Down
 SET lock_timeout = '5s';
--- Rows with the new values may exist until 20261225102309100 rolls back, so the
+-- Rows with the new values may exist until 20261225125553100 rolls back, so the
 -- narrower CHECKs come back NOT VALID.
 -- +goose StatementBegin
 DO $runs$
