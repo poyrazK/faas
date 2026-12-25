@@ -19,6 +19,23 @@ faas_schedd_sandbox_measured_charge: true
 # (ADR-20261122132055 amendment "adoption across a vmmd restart", turn-on
 # step 1). Must stay on while any node sets vmmd_adopt_sandbox_sessions.
 faas_schedd_sandbox_ephemeral_detach: true
+# ADR-20261027090013 §12, ADR-20261128180407 amendment 5: a new sandbox session
+# restores a warm snapshot of its shape instead of cold-booting. Production,
+# 2026-12-25: every preset session cold-booted, vmmd's share 344 ms p50, about
+# 255 ms of it the guest's boot; sessions restored from a snapshot took vmmd
+# about 90 ms. The list is captured on each node at schedd's start: the default
+# 1 GB preset on Pro and Scale (2 vCPU) and on Free and Hobby (1 vCPU), its web
+# network, and the default browser and Docker sessions. Any other shape except
+# a desktop is captured after its first cold session. Desktops are left out on
+# purpose: a warm one starts slower than a cold one here. Set
+# faas_schedd_sandbox_snapshots to false and the list to [] to go back.
+faas_schedd_sandbox_snapshots: true
+faas_schedd_sandbox_prewarm:
+  - agent:1024:2:registries
+  - agent:1024:1:registries
+  - agent:1024:2:web
+  - browser:1024:2:web
+  - docker:1024:2:registries
 # Agent run tools (ADR-20261027090016 amendment 4), for accounts with the
 # internal agents capability. gregale_browse loads a page from its own
 # sandbox's egress. web_fetch has no switch here: it fetches from the
