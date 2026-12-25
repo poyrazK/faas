@@ -22465,6 +22465,12 @@ type SandboxJobPullRequestTrigger struct {
 	UpdatedAt        pgtype.Timestamptz
 	PushBranches     []string
 	SkipPullRequests bool
+	ScheduleCron     string
+	ScheduleTimezone string
+	ScheduleBranch   string
+	ScheduleNextAt   pgtype.Timestamptz
+	ScheduleTryAt    pgtype.Timestamptz
+	ScheduleError    string
 }
 
 type SandboxJobSecret struct {
