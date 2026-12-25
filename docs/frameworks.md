@@ -259,8 +259,8 @@ The filesystem is ephemeral: keep state in a database or
 
 ## Use your own domain
 
-After the first deploy is live, add the domain, create the DNS records the
-command prints, and wait for the certificate:
+After the first deploy is live, add the domain, set up what the command
+prints at your DNS provider, and wait until it works over HTTPS:
 
 ```bash
 gregale domain create --app my-api --domain www.example.com

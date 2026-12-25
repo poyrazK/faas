@@ -256,8 +256,8 @@ gregale domain create --app my-api --domain api.example.com
 gregale domain verify api.example.com --wait --timeout 10m
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. See [Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. See [Domains](domains.md).
 
 ## What it costs
 
@@ -279,7 +279,7 @@ gregale logs my-api
 | What you see | Cause and fix |
 | --- | --- |
 | `401` on every route | The app is private. Add `access: public` to `gregale.yaml`. |
-| `app_not_listening` | The port is fixed in the code. Read `process.env.PORT`. |
+| "No process listening on $PORT" (app_not_listening) | The port is fixed in the code. Read `process.env.PORT`. |
 | Login never sticks in production | `trust proxy` is missing, so `secure` cookies are not sent. |
 | `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` | `express-rate-limit` needs `trust proxy`. |
 | `Cannot find module '/app/dist/server.js'` | The TypeScript build did not run or writes elsewhere. Check the `build` script and `outDir`. |

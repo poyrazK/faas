@@ -257,8 +257,8 @@ gregale domain verify www.example.com --wait --timeout 10m
 gregale env set --app my-app NUXT_PUBLIC_SITE_URL=https://www.example.com
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. See [Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. See [Domains](domains.md).
 
 ## What it costs
 
@@ -282,7 +282,7 @@ gregale logs my-app
 | `401` on every page | The app is private. Add `access: public` to `gregale.yaml`. |
 | `Cannot find module '/app/.output/server/index.mjs'` | The build did not run or uses another preset. Keep `node-server`. |
 | A runtime setting is empty | It is read from `process.env` in `nuxt.config.ts`. Use a `NUXT_` variable. |
-| `app_layer_too_large` | A release command ships `node_modules`. Prune the build tools. |
+| "App too large" (app_layer_too_large) | A release command ships `node_modules`. Prune the build tools. |
 | The build runs out of memory | Each build gets 2048 MB. Turn off `sourcemap`, and see [Builds](build.md). |
 | `Hydration completed but contains mismatches` | The server and the browser rendered different text, often a date in two time zones. Format it in one fixed zone. |
 

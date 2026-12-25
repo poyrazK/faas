@@ -339,8 +339,8 @@ gregale domain verify www.example.com --wait --timeout 10m
 gregale env set --app my-app APP_URL=https://www.example.com
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. See [Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. See [Domains](domains.md).
 
 ## What it costs
 

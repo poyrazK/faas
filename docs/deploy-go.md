@@ -285,8 +285,8 @@ gregale domain create --app my-api --domain api.example.com
 gregale domain verify api.example.com --wait --timeout 10m
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. See [Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. See [Domains](domains.md).
 
 ## What it costs
 
@@ -309,7 +309,7 @@ gregale logs my-api
 | What you see | Cause and fix |
 | --- | --- |
 | `401` on every route | The app is private. Add `access: public` to `gregale.yaml`. |
-| `app_not_listening` | The address is `localhost:8080` or the port is fixed. Use `":" + os.Getenv("PORT")`. |
+| "No process listening on $PORT" (app_not_listening) | The address is `localhost:8080` or the port is fixed. Use `":" + os.Getenv("PORT")`. |
 | The app exits at start with `not found` | A `Procfile` names another binary. Set `hosting.start: ./out`. |
 | `missing go.sum entry` in the build | Run `go mod tidy` and commit `go.sum`. |
 | `prepared statement "stmtcache_…" already exists` | pgx caches statements. Set `QueryExecModeExec`. |

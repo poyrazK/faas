@@ -264,9 +264,9 @@ gregale domain create --app my-app --domain www.example.com
 gregale domain verify www.example.com --wait --timeout 10m
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. With `ORIGIN` unset, SvelteKit needs no change. See
-[Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. With `ORIGIN` unset, SvelteKit needs
+no change. See [Domains](domains.md).
 
 ## What it costs
 
@@ -293,7 +293,7 @@ gregale logs my-app
 | `Cross-site POST form submissions are forbidden` | `ORIGIN` names another host. Remove it. |
 | A secret is `undefined` or empty | It is imported from `$env/static/private`. Use the runtime module. |
 | `413` on a form upload | Raise `BODY_SIZE_LIMIT`. |
-| `app_layer_too_large` | Build tools are shipped. Prune them after the build. |
+| "App too large" (app_layer_too_large) | Build tools are shipped. Prune them after the build. |
 
 ## Example repository
 

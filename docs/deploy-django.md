@@ -357,8 +357,8 @@ gregale domain create --app my-site --domain www.example.com
 gregale domain verify www.example.com --wait --timeout 10m
 ```
 
-The second command prints the DNS records to create. The certificate is
-issued for you. See [Domains](domains.md).
+The second command prints what to add at your DNS provider, and the third
+waits until the domain works over HTTPS. See [Domains](domains.md).
 
 ## What it costs
 

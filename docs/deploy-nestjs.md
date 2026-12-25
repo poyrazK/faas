@@ -281,8 +281,8 @@ gregale domain create --app my-nest-api --domain api.example.com
 gregale domain verify api.example.com --wait --timeout 10m
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. See [Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. See [Domains](domains.md).
 
 ## What it costs
 
@@ -307,9 +307,9 @@ gregale logs my-nest-api
 | `Cannot find module '/app/dist/main.js'` | The output is in another folder, often `dist/src/main.js` because a file outside `src/` is compiled too. Set `rootDir` to `src`, or fix `hosting.start`. |
 | `ERR_REQUIRE_ESM`, or imports without `.js` fail | A NestJS 12 project is not set up as ESM. See [Build and start scripts](#build-and-start-scripts). |
 | `Nest can't resolve dependencies of …` | A provider is missing from its module. The full message in the logs names it. |
-| `app_not_listening` | The port is fixed in the code. Read `process.env.PORT`. |
+| "No process listening on $PORT" (app_not_listening) | The port is fixed in the code. Read `process.env.PORT`. |
 | Health check fails after adding a guard or prefix | Exclude `healthz` from it. |
-| `app_layer_too_large` | Development dependencies are shipped. Prune them after the build. |
+| "App too large" (app_layer_too_large) | Development dependencies are shipped. Prune them after the build. |
 
 ## Example repository
 

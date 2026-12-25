@@ -299,10 +299,11 @@ gregale domain create --app my-api --domain api.example.com
 gregale domain verify api.example.com --wait --timeout 10m
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. If you use Starlette's `TrustedHostMiddleware`, add the new
-name to `allowed_hosts`, and answer `/healthz` before that middleware runs:
-health checks use an internal address as `Host`. See [Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. If you use Starlette's
+`TrustedHostMiddleware`, add the new name to `allowed_hosts`, and answer
+`/healthz` before that middleware runs: health checks use an internal address
+as `Host`. See [Domains](domains.md).
 
 ## What it costs
 
@@ -324,7 +325,7 @@ gregale logs my-api
 | What you see | Cause and fix |
 | --- | --- |
 | `401` on every route | The app is private. Add `access: public` to `gregale.yaml`. |
-| `app_not_listening` | Uvicorn is on its default host or port. Pass `--host 0.0.0.0 --port $PORT`. |
+| "No process listening on $PORT" (app_not_listening) | Uvicorn is on its default host or port. Pass `--host 0.0.0.0 --port $PORT`. |
 | `Error loading ASGI app. Could not import module "main"` | The start command names the wrong module. Use the path from the project root, such as `app.main:app`. |
 | Redirects to `http://`, or mixed content in the browser | Add `--forwarded-allow-ips '*'`. |
 | `prepared statement "_pg3_0" already exists` | Set `prepare_threshold=None`. |

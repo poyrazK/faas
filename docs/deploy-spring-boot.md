@@ -292,8 +292,8 @@ gregale domain create --app my-api --domain api.example.com
 gregale domain verify api.example.com --wait --timeout 10m
 ```
 
-The first command prints the DNS records to create, and the certificate is
-issued for you. See [Domains](domains.md).
+The first command prints what to add at your DNS provider, and the second
+waits until the domain works over HTTPS. See [Domains](domains.md).
 
 ## What it costs
 
@@ -317,10 +317,10 @@ gregale logs my-api
 | What you see | Cause and fix |
 | --- | --- |
 | `401` on every endpoint, nothing in the logs | The app is private. Add `access: public` to `gregale.yaml`. |
-| `app_not_listening` | `server.port` is fixed. Use `${PORT:8080}`. |
+| "No process listening on $PORT" (app_not_listening) | `server.port` is fixed. Use `${PORT:8080}`. |
 | `no main manifest attribute` | The image holds the `plain` jar. Copy the executable one. |
 | `NoClassDefFoundError` for a `java.*` class | A module is missing from the `jlink` line. |
-| `app_layer_too_large` | The image carries a full JRE or JDK. Use the `jlink` stage. |
+| "App too large" (app_layer_too_large) | The image carries a full JRE or JDK. Use the `jlink` stage. |
 | `permission denied for schema public` | Flyway or Hibernate changes the schema at startup. Move it to the release command. |
 | `Found non-empty schema(s) "public"` | The database had tables before Flyway. Baseline it once. |
 | OAuth login fails with a redirect mismatch | `server.forward-headers-strategy` is not set. |
