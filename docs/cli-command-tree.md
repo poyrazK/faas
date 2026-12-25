@@ -566,6 +566,7 @@ touch them. The tables below map each earlier name.
 | `gregale insights keys list` | `gregale insight key list` |
 | `gregale insights requests` | `gregale insight request list` |
 | `gregale insights retention` | `gregale insight retention get` |
+| `gregale insights saved compare` | `gregale insight saved compare` |
 | `gregale insights saved delete` | `gregale insight saved delete` |
 | `gregale insights saved get` | `gregale insight saved get` |
 | `gregale insights saved list` | `gregale insight saved list` |
