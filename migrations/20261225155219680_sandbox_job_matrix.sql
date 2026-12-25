@@ -1,4 +1,4 @@
--- filename: 20261225141928024_sandbox_job_matrix.sql
+-- filename: 20261225155219680_sandbox_job_matrix.sql
 -- migration-compat: contract
 -- ADR-20261223224611 amendment 4: a trigger may run its job once for every
 -- combination of its matrix values, so a commit has one run per combination.
