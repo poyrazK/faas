@@ -389,7 +389,7 @@ test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it'
     r = await sb.sync(local, { stateDir: state, onConflict: 'keep-both', dryRun: true });
     // The remote copy lands here and goes back up, so both sides keep it.
     assert.deepEqual(r.planned, [
-      { side: 'pull', op: 'put', path: 'src/a.ts.remote-conflict' },
+      { side: 'pull', op: 'put', path: 'src/a.ts.remote-conflict', version: 'f:b71199ebd070b36beab7317920c2c2f1d777df8d05e5527d8458fda57cb17a7a' },
       { side: 'push', op: 'put', path: 'src/a.ts' },
       { side: 'push', op: 'put', path: 'src/a.ts.remote-conflict' },
     ]);
@@ -949,6 +949,35 @@ test('Sandbox.syncWatch reports a conflict, goes on, and ends with the session',
     await watch.stop();
     await fsp.mkdir(remote);
   });
+});
+
+test('only syncs the picked paths, at the reviewed version', async () => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  try {
+    for (const p of ['src/a', 'src/b', 'c', 'd']) await put(local, p, 'one');
+    const sb = await Sandbox.connect(ID, fakeSandbox(remote).opts);
+    await sb.sync(local, { stateDir: state });
+    for (const p of ['src/a', 'src/b', 'c']) await put(remote, p, 'theirs');
+    await put(local, 'd', 'mine');
+    const plan = await sb.sync(local, { stateDir: state, dryRun: true });
+    const version = plan.planned.find((o) => o.path === 'c')?.version;
+    assert.ok(version);
+
+    let r = await sb.sync(local, { stateDir: state, only: ['./src/'] });
+    assert.equal(r.applied, true);
+    assert.deepEqual([r.leftOut, r.inSync], [['c', 'd'], 0]);
+    assert.deepEqual([await read(local, 'src/a'), await read(local, 'src/b'), await read(local, 'c'), await read(remote, 'd')], ['theirs', 'theirs', 'one', 'one']);
+
+    await put(remote, 'c', 'changed since');
+    await assert.rejects(sb.sync(local, { stateDir: state, only: [{ path: 'c', version }] }), /changed c since/);
+    await assert.rejects(sb.sync(local, { stateDir: state, only: ['../x'] }), /not a path/);
+    assert.equal(await read(local, 'c'), 'one');
+
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.leftOut, await read(local, 'c'), await read(remote, 'd')], [true, [], 'changed since', 'mine']);
+  } finally {
+    await Promise.all([local, remote, state].map((d) => fsp.rm(d, { recursive: true, force: true })));
+  }
 });
 
 test('directories are planned the way pkg/wsync plans them', () => {

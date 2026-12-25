@@ -321,6 +321,18 @@ Split routes by weight, latency or cost, evaluate a new model with a judge,
 canary it, and gate releases on AI cost and errors. See
 [Model canaries, evaluations and replay](ai-gateway-model-canaries.md).
 
+### Compare models and promote the better one
+
+Compare two models on your own examples, then send a measured share of real
+tasks to the new one and promote it on quality, time and cost. See
+[Compare AI models and promote the better one](ai-gateway-evaluation.md).
+
+### Credentials and checks for CI
+
+Give a laptop or CI job an expiring credential with its own budget, and pin the
+test file your team approved. See
+[AI credentials and checks for CI](ai-gateway-ci.md).
+
 ### Replay a call on other models
 
 Resend one captured call to up to five other models and compare status,

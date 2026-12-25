@@ -59,11 +59,27 @@ type Handler struct {
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
+	// Conversations holds conversations, and ConversationsEnabled says
+	// whether an account may start and continue them (conversations.go).
+	Conversations        ConversationStore
+	ConversationsEnabled func(acct state.Account) bool
+	// ConversationTokens holds the browser tokens of conversations (chat.go).
+	ConversationTokens ConversationTokenStore
+	// ChatAccount returns the account a browser token acts for, or
+	// state.ErrNotFound when conversations are not released to it: the
+	// capability gate sees only requests that carry an account's key.
+	ChatAccount         func(ctx context.Context, accountID string) (state.Account, error)
+	conversationStreams streamCounter
+	chatStreams         streamCounter
+	chatPace            chatLimiter
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// InProductionRelease reports whether that app's buckets are in the
+	// production scope (ADR-20261223170000).
+	InProductionRelease func(ctx context.Context, app state.App) (bool, error)
 	// Account reads the account whose plan bounds a release's test runs
 	// (release_tests.go).
 	Account func(ctx context.Context, id string) (state.Account, error)
@@ -619,7 +635,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	var customerKey *agentstore.CustomerKeyError
 	var integration *agentstore.IntegrationError
 	var spendCap *agentstore.SpendCapError
-	if p := deployProblem(err); p != nil {
+	if p := firstProblem(deployProblem(err), conversationProblem(err)); p != nil {
 		return p
 	}
 	switch {
@@ -680,7 +696,10 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing, "Delivery target missing",
-			"the agent version declares a github_comment delivery; name the issue or pull request in github")
+			"the agent version declares a GitHub delivery; name the issue or pull request in github")
+	case errors.Is(err, agentstore.ErrDeliveryCheckoutMissing):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing, "Delivery checkout missing",
+			"the agent version opens a pull request with the run's changes; name the repository and commit in checkout")
 	case errors.Is(err, agentstore.ErrBucketNotFound):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found",
 			"a bucket delivery names a bucket the account does not have")
