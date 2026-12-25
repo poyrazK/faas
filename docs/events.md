@@ -135,6 +135,7 @@ without a webhook receiver
 | `gregale.analytics` | `cohort.changed` | One refresh changed more than 1,000 members: the first 1,000 changes publish as above, then this summary | `cohort_id`, `cohort`, `entered`, `left`, `published`, `truncated` |
 | `gregale.secrets` | `secret.sync.applied`, `secret.sync.failed` | A [secret sync](secrets.md#sync-from-a-provider) run changes keys, or the sync starts failing, fails with a new error code or is disabled. A retry that fails the same way publishes nothing | `sync_id`, `source`, `status`, `app_id`, `environment`; `changed_keys` (names only, never values) or `error_code` |
 | `gregale.customers` | `customer.health_band_changed`, `customer.health_dropped` | A customer's hourly [health score](platform-tenants.md) moves to another band (`healthy`, `at_risk`, `critical`; not to or from `unknown`), or falls 20 points or more below its highest daily score of the last 7 days, counted from its last drop event. Each at most once per customer per UTC day; a customer's first score publishes nothing. Internal preview | `tenant_id`, `score`, `reasons` (codes); `band` and `previous_band`, or `from_score` |
+| `gregale.customers` | `customer.upgrade_signal` | A customer [keeps reaching what its plan includes](platform-tenants.md#find-customers-who-want-a-bigger-plan): refused on 2 of the last 7 UTC days, or 20 times in one. At most once per customer per UTC day, and only after a new refusal. Internal preview | `tenant_id`, `refusals`, `days`, `kinds` and `features` (most refusals first), `suggested_plan_id` (empty when no self-serve plan would help) |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
 `environment` is `production` for production deployments and issues,
@@ -192,6 +193,7 @@ gregale workflow stored init --template deploy-failed-slack
 | `customer-lifecycle-slack` | `gregale.product` `product.customer.*` | Slack `chat.postMessage` |
 | `issue-resolved-notify-customers` | `gregale.issues` `issue.resolved` | Your Auth app: mail each linked customer organization's owners and admins ([customer updates](application-auth.md#customer-updates)) |
 | `customer-health-slack` | `gregale.customers` `customer.health_band_changed` | Slack `chat.postMessage` (the health score is an internal preview) |
+| `customer-upgrade-slack` | `gregale.customers` `customer.upgrade_signal` | Slack `chat.postMessage` (upgrade signals are an internal preview) |
 
 Each starter's README covers the integration setup, and its scenarios simulate
 sample events before you publish

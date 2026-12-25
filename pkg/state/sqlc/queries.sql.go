@@ -11654,6 +11654,27 @@ func (q *Queries) ControlApplicationStandardOperation(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
+const copyBuildArtifactAgentCard = `-- name: CopyBuildArtifactAgentCard :exec
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search
+  FROM source_build_rootfs f JOIN agent_cards c ON c.deployment_id = f.deployment_id
+  JOIN deployments d ON d.app_id = c.app_id
+ WHERE f.id = $1::uuid AND d.id = $2::uuid
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type CopyBuildArtifactAgentCardParams struct {
+	ArtifactID   pgtype.UUID
+	DeploymentID pgtype.UUID
+}
+
+// A candidate that reuses a signed build serves the card of the deployment
+// that was built.
+func (q *Queries) CopyBuildArtifactAgentCard(ctx context.Context, db DBTX, arg CopyBuildArtifactAgentCardParams) error {
+	_, err := db.Exec(ctx, copyBuildArtifactAgentCard, arg.ArtifactID, arg.DeploymentID)
+	return err
+}
+
 const copyDeploymentAgentCard = `-- name: CopyDeploymentAgentCard :exec
 INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
 SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
@@ -111413,6 +111434,7 @@ WITH filtered AS (
             WHEN 'referrer_host' THEN referrer_host
             WHEN 'ua_family' THEN ua_family
             WHEN 'status' THEN status::text
+            WHEN 'status_class' THEN (status / 100)::text || 'xx'
             WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
             ELSE route
         END::text AS dimension,
@@ -112288,6 +112310,7 @@ WITH buckets AS (
                WHEN 'referrer_host' THEN referrer_host
                WHEN 'ua_family' THEN ua_family
                WHEN 'status' THEN status::text
+               WHEN 'status_class' THEN (status / 100)::text || 'xx'
                WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
                ELSE route
            END::text AS dimension,
@@ -117948,6 +117971,26 @@ func (q *Queries) SaveComparisonCanaryCheck(ctx context.Context, db DBTX, arg Sa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveDeploymentAgentCard = `-- name: SaveDeploymentAgentCard :exec
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, $1::jsonb, $2::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = $3::uuid
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type SaveDeploymentAgentCardParams struct {
+	Card         []byte
+	Search       string
+	DeploymentID pgtype.UUID
+}
+
+// ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+// source declares.
+func (q *Queries) SaveDeploymentAgentCard(ctx context.Context, db DBTX, arg SaveDeploymentAgentCardParams) error {
+	_, err := db.Exec(ctx, saveDeploymentAgentCard, arg.Card, arg.Search, arg.DeploymentID)
+	return err
 }
 
 const saveEnvironmentGitOpsProgress = `-- name: SaveEnvironmentGitOpsProgress :execrows

@@ -444,3 +444,43 @@ func TestWorkspaceTrackingSkipsSyncState(t *testing.T) {
 		t.Fatalf("added = %v, want %v", added, want)
 	}
 }
+
+// adr: 20261218140941 amendment 12 — a manifest asked for directories lists
+// those that hold nothing synced, and an apply makes and removes them; one
+// that was not asked lists none.
+func TestSandboxSyncEmptyDirectories(t *testing.T) {
+	f := newSandboxFixture(t)
+	for _, d := range []string{"app/empty", "app/logs", "app/old"} {
+		if err := os.MkdirAll(filepath.Join(f.workspace, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.workspace, "app/logs/x.log"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m := f.manifest(t, "app", "*.log"); len(m) != 0 {
+		t.Fatalf("a manifest not asked for directories = %+v", m)
+	}
+	var buf bytes.Buffer
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := wsync.WriteStream(&buf, root, wsync.DirPlan{PushMake: []string{"new/deep"}, PushRemove: []string{"logs", "old"}}.PushOps(), false); err != nil {
+		t.Fatal(err)
+	}
+	applied := f.call(t, sandboxproto.Request{Op: sandboxproto.OpFileApply, Path: "app", MaxEntries: 100, MaxBytes: 1 << 20}, &buf, nil)
+	var done wsync.ApplyResult
+	applied.decode(t, &done)
+	got := f.call(t, sandboxproto.Request{Op: sandboxproto.OpFileManifest, Path: "app", Ignore: []string{"*.log"}, MaxEntries: 100, Dirs: true}, nil, nil)
+	var res sandboxproto.ManifestResult
+	got.decode(t, &res)
+	want := `{"path":"empty","type":"dir","hash":""}
+{"path":"logs","type":"dir","size":1,"hash":""}
+{"path":"new/deep","type":"dir","hash":""}
+`
+	if !done.Applied || !res.Dirs || res.Entries != 0 || got.data.String() != want {
+		t.Fatalf("applied %+v, result %+v, manifest %s", done, res, got.data.String())
+	}
+}

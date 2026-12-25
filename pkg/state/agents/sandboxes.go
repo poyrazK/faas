@@ -57,6 +57,9 @@ type Sandbox struct {
 	// Name is the session's name, "" without one (ADR-20261224200000 §1).
 	Name            string
 	RequiresAppRead bool
+	// Identity names the session's OIDC identity (ADR-20261223213000);
+	// empty when it can mint no tokens.
+	Identity string
 	// CreatedByKeyID is the API key that created the session, empty for a
 	// sign-in or an agent tool (ADR-20261209153953 §1).
 	CreatedByKeyID string
@@ -146,6 +149,9 @@ type Sandbox struct {
 	Credentials []api.SandboxCredentialView
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
+	// Private is what the session may reach privately (ADR-20261223130000
+	// §1), nil for nothing. A list leaves it out.
+	Private *api.SandboxPrivate
 	// Record says the browser session is recorded (ADR-20261201081510 §2).
 	Record bool
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
@@ -162,6 +168,8 @@ type SandboxAdmission struct {
 	// Name names the session among the account's open ones
 	// (ADR-20261224200000 §1); "" leaves it unnamed.
 	Name string
+	// Identity names the OIDC identity the session may mint tokens for.
+	Identity string
 	// Caps bounds the creating agent connection's and keyless run's open
 	// sessions (ADR-20261213183141); Caps.RunTokenID is recorded on the
 	// session.
@@ -174,6 +182,9 @@ type SandboxAdmission struct {
 	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
 	// An empty ID denotes an authenticated account session.
 	CLIAppIssuerKeyID string
+	// Private is the session's private access (ADR-20261223130000 §1). Its
+	// apps follow CLIApp's rules, CLIAppIssuerKeyID included.
+	Private *api.SandboxPrivate
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
 	// TemplatePin is the template revision read by the admitting control plane.
@@ -377,11 +388,12 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
-	requiresAppRead := a.CLIApp != ""
-	if requiresAppRead {
-		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
-			return "", ErrSandboxCLIApp
-		}
+	callsApps := a.Private != nil && len(a.Private.Apps) > 0
+	requiresAppRead := a.CLIApp != "" || callsApps
+	if requiresAppRead && (a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID)) {
+		return "", ErrSandboxCLIApp
+	}
+	if a.CLIApp != "" {
 		active, err := s.q.SandboxCLIAppGrantsEnabled(ctx, tx)
 		if err != nil {
 			return "", fmt.Errorf("read sandbox CLI grant activation: %w", err)
@@ -452,7 +464,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
-		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), Name: optText(a.Name)}
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), Name: optText(a.Name), IdentityName: optText(a.Identity)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -525,6 +537,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", ErrSandboxCLIApp
 		}
 	}
+	if err := s.insertSandboxPrivate(ctx, tx, a, id); err != nil {
+		return "", err
+	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
@@ -591,7 +606,12 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("read sandbox session: %w", err)
 	}
-	return sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	sb, err := sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	if err != nil {
+		return Sandbox{}, err
+	}
+	sb.Private, err = s.sandboxPrivate(ctx, db, id)
+	return sb, err
 }
 
 // Sandboxes lists the account's sessions, newest first.
@@ -796,7 +816,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, Name: row.Name, RequiresAppRead: row.RequiresAppRead, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, Name: row.Name, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		LifetimeSec: int(row.LifetimeSec), ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),

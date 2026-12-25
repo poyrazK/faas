@@ -159,6 +159,11 @@ const (
 	// dockerd until its socket answers, within TimeoutMillis. It answers
 	// DockerStartResult. Only vmmd sends it, once, after grow_workspace.
 	OpDockerStart = "docker_start"
+	// OpPrivateStart turns on private access (ADR-20261223130000 §2):
+	// guest-init resolves PrivateDomains and relays connections to them to
+	// PrivateHostPort. Sent again, it replaces the names. Only vmmd sends
+	// it, after the boot or restore and before docker_start.
+	OpPrivateStart = "private_start"
 	// OpSessionState reports what of the session would outlive a capture
 	// other sessions restore (ADR-20261209094558 §1.2): how many session
 	// environment variables are set, never their names or values. Only vmmd
@@ -181,7 +186,7 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart ||
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart || op == OpPrivateStart ||
 		op == OpSessionState || op == OpSync || op == OpFsUsage
 }
 
@@ -338,6 +343,9 @@ type Request struct {
 	// RegistryMirror tells docker_start that vmmd serves the node's
 	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
+	// PrivateDomains are private_start's names: <app>.internal,
+	// <app>.<environment>.internal and api.SandboxPrivateGroupWildcard.
+	PrivateDomains []string `json:"private_domains,omitempty"`
 	// Chunked asks file_fetch to send large files as chunk lists.
 	Chunked bool `json:"chunked,omitempty"`
 	// Passive marks a file_watch that is not the session's activity
@@ -348,6 +356,9 @@ type Request struct {
 	// Ignore are file_manifest's ignore patterns, .gitignore lines relative
 	// to Path (pkg/wsync), at most wsync.MaxPatterns.
 	Ignore []string `json:"ignore,omitempty"`
+	// Dirs asks file_manifest to list the directories that hold nothing
+	// synced (wsync.TypeDir), and says the client can sync them.
+	Dirs bool `json:"dirs,omitempty"`
 	// IncludeUnpackedBytes opts in to the optional archive_create result field.
 	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
@@ -587,6 +598,10 @@ func (r Request) Validate() error {
 		}
 	case OpDockerStart:
 		err = positive("timeout_ms", r.TimeoutMillis, MaxDockerStartMillis)
+	case OpPrivateStart:
+		if !validPrivateDomains(r.PrivateDomains) {
+			err = errors.New("private_domains must be private names")
+		}
 	case OpSessionState, OpFsUsage:
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
@@ -599,6 +614,9 @@ func (r Request) Validate() error {
 	}
 	if err == nil && r.Passive && r.Op != OpFileWatch {
 		err = errors.New("only a files watch is passive")
+	}
+	if err == nil && r.Dirs && r.Op != OpFileManifest {
+		err = errors.New("only a files manifest lists directories")
 	}
 	if err == nil && len(r.Ignore) > 0 && r.Op != OpFileManifest {
 		err = errors.New("only a files manifest takes ignore patterns")

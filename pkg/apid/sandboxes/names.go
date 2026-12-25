@@ -28,8 +28,10 @@ func validName(in api.CreateSandboxRequest) *api.Problem {
 }
 
 // answerNamed answers a get_or_create with the open session of the name, as
-// GET /v1/sandboxes/{id} does, and reports whether it answered. A tenant's
-// session is never handed to a request for another tenant.
+// GET /v1/sandboxes/{id} does, and reports whether it answered. The answer
+// carries the session's token, so the caller must be allowed to enter it. A
+// tenant's session is never handed to a request for another tenant, nor one
+// with another identity, or none, to a request that names an identity.
 func (h *Handler) answerNamed(w http.ResponseWriter, r *http.Request, acct state.Account, body createBody) bool {
 	sb, err := h.Store.OpenSandboxNamed(r.Context(), acct.ID, body.Name)
 	switch {
@@ -37,11 +39,13 @@ func (h *Handler) answerNamed(w http.ResponseWriter, r *http.Request, acct state
 		return false
 	case err != nil:
 		api.WriteProblem(w, h.problem(acct, "sandbox.named", err))
-	case RepairSession(sb), sb.TenantID != body.Tenant:
+	case RepairSession(sb), sb.TenantID != body.Tenant, body.Identity != "" && body.Identity != sb.Identity:
 		api.WriteProblem(w, api.ErrSandboxNameTaken(body.Name))
-	case sb.RequiresAppRead && !CanAccessLinkedApp(r, acct):
-		api.WriteProblem(w, linkedAppAccessDenied())
 	default:
+		if prob := sessionAccess(r, acct, sb); prob != nil {
+			api.WriteProblem(w, prob)
+			return true
+		}
 		out := h.view(acct, sb, true)
 		out.Reused = true
 		if out.Volumes, err = h.sessionVolumes(r.Context(), sb.ID); err != nil {

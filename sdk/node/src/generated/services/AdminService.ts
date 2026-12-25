@@ -15,6 +15,10 @@ import type { AdminStatusEventCreateRequest } from '../models/AdminStatusEventCr
 import type { AdminStatusEventEditRequest } from '../models/AdminStatusEventEditRequest.js';
 import type { AdminStatusEventUpdateRequest } from '../models/AdminStatusEventUpdateRequest.js';
 import type { AdminStatusUpdateEditRequest } from '../models/AdminStatusUpdateEditRequest.js';
+import type { AIModelAllowances } from '../models/AIModelAllowances.js';
+import type { AIModelCatalog } from '../models/AIModelCatalog.js';
+import type { AIModelCreditGrant } from '../models/AIModelCreditGrant.js';
+import type { AISuppliedModel } from '../models/AISuppliedModel.js';
 import type { AppNameReportResponse } from '../models/AppNameReportResponse.js';
 import type { BillingCatalogResponse } from '../models/BillingCatalogResponse.js';
 import type { BillingPaddleOveragePreflightResponse } from '../models/BillingPaddleOveragePreflightResponse.js';
@@ -25,6 +29,7 @@ import type { DocsFeedbackList } from '../models/DocsFeedbackList.js';
 import type { EgressFlowLogResponse } from '../models/EgressFlowLogResponse.js';
 import type { GithubRecoveryRetryResponse } from '../models/GithubRecoveryRetryResponse.js';
 import type { GithubRecoveryStatusResponse } from '../models/GithubRecoveryStatusResponse.js';
+import type { GrantAIModelCreditRequest } from '../models/GrantAIModelCreditRequest.js';
 import type { HeldLinksResponse } from '../models/HeldLinksResponse.js';
 import type { ObsAlertCollectionHistory } from '../models/ObsAlertCollectionHistory.js';
 import type { ObsAlertRecurrence } from '../models/ObsAlertRecurrence.js';
@@ -48,6 +53,7 @@ import type { OperatorIntentResponse } from '../models/OperatorIntentResponse.js
 import type { OperatorMultipartRecoveryResponse } from '../models/OperatorMultipartRecoveryResponse.js';
 import type { OperatorMultipartRetryResponse } from '../models/OperatorMultipartRetryResponse.js';
 import type { PublicStatusEvent } from '../models/PublicStatusEvent.js';
+import type { PutAIModelSupplierRequest } from '../models/PutAIModelSupplierRequest.js';
 import type { RekeyProgress } from '../models/RekeyProgress.js';
 import type { SweepStuckBuildsResponse } from '../models/SweepStuckBuildsResponse.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
@@ -373,6 +379,159 @@ export class AdminService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the AI model suppliers, models and allowances (operator-only).
+   * Requires an operator. Supplier keys are never returned.
+   * @returns AIModelCatalog Suppliers with the current UTC day cost, models and plan allowances.
+   * @throws ApiError
+   */
+  public static getAiModelCatalog(): CancelablePromise<AIModelCatalog> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/ai-models',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Add or replace an AI model supplier (operator-only).
+   * Requires an operator session with MFA and recent step-up. Omitting api_key keeps the stored key; a new origin needs a new key. Enabling needs a key and a resale approval.
+   * @returns void
+   * @throws ApiError
+   */
+  public static putAiModelSupplier({
+    supplier,
+    requestBody,
+  }: {
+    /**
+     * Supplier name.
+     */
+    supplier: string,
+    requestBody: PutAIModelSupplierRequest,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/admin/ai-models/suppliers/{supplier}',
+      path: {
+        'supplier': supplier,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Add or replace a supplied AI model (operator-only).
+   * Requires an operator session with MFA and recent step-up, and an Idempotency-Key.
+   * @returns void
+   * @throws ApiError
+   */
+  public static putAiSuppliedModel({
+    requestBody,
+  }: {
+    requestBody: AISuppliedModel,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/admin/ai-models/models',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Set the monthly AI allowance of each paid plan (operator-only).
+   * Requires an operator session with MFA and recent step-up, and an Idempotency-Key. The next call uses the new amounts.
+   * @returns void
+   * @throws ApiError
+   */
+  public static putAiModelAllowances({
+    requestBody,
+  }: {
+    requestBody: AIModelAllowances,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/admin/ai-models/allowances',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Add AI model credit to an account (operator-only).
+   * Requires an operator session with MFA and recent step-up. The Idempotency-Key makes a retry count once.
+   * @returns AIModelCreditGrant The balance after the grant.
+   * @throws ApiError
+   */
+  public static grantAiModelCredit({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Account UUID that receives the credit.
+     */
+    id: string,
+    requestBody: GrantAIModelCreditRequest,
+  }): CancelablePromise<AIModelCreditGrant> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/admin/accounts/{id}/ai-model-credit',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });

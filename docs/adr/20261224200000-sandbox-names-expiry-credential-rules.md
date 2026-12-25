@@ -19,7 +19,7 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 - `get_or_create: true` answers `200` with the open session of the name and a fresh token, or creates it with `201`. The request's other fields shape only a new session; an existing one is returned as it is. A paused session is returned paused, and its next call resumes it.
 - Without `get_or_create` a taken name is `409 sandbox_name_taken`.
 - The lookup and the insert share the account's lock, so two creates at once make one session.
-- A session of another platform tenant is never returned: the name is taken. A session linked to an app needs the access its `GET` needs.
+- A session of another platform tenant is never returned: the name is taken. A session linked to an app, or with an OIDC identity (ADR-20261223213000), needs the access its `GET` needs, because the answer carries its token; stored idempotent answers are kept apart by that access. A request that names an identity is never answered with a session that has another one, or none: the name is taken.
 - A batch, a fork and a start from a checkpoint take no name.
 
 ### 2. `sandbox.expiring`

@@ -137,6 +137,9 @@ func (s *PgStore) prepareEnvironmentGitOpsCandidatesOnce(ctx context.Context, le
 				err = q.CreateEnvironmentGitOpsSourceBuild(ctx, tx, sqlc.CreateEnvironmentGitOpsSourceBuildParams{
 					DeploymentID: id, BuildID: mustPgUUID(input.BuildID), Kind: string(input.Kind), SourceBytes: input.SourceBytes, LogPath: artifacts[frozen.Resource].LogPath})
 			}
+			if err == nil {
+				err = saveCandidateAgentCardTx(ctx, tx, id, frozen.Source.BuildArtifactID, artifacts[frozen.Resource].AgentCard)
+			}
 			if err == nil && input.Kind == DeploymentKindImage {
 				payload, _ := json.Marshal(map[string]string{"app_id": input.AppID, "to": pgUUIDString(id), "deployment_id": pgUUIDString(id), "kind": string(input.Kind)})
 				err = db.EnqueueDurableNotificationTx(ctx, tx, db.NotifyEnvironmentWorkloadImage, string(payload))
