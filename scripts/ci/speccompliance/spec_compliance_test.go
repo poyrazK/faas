@@ -3071,6 +3071,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_activity.go"),         // ADR-20261107220000: agent activity log
 		filepath.Join(root, "pkg", "api", "agent_budget.go"),           // ADR-20261111114059: agent budgets
 		filepath.Join(root, "pkg", "api", "agent_guardrails.go"),       // ADR-20261213183141: agent runaway guardrails
+		filepath.Join(root, "pkg", "api", "agent_plan_mandate.go"),     // ADR-20261225143614: agent plan mandates and upgrades
+		filepath.Join(root, "pkg", "api", "plan_upgrade.go"),           // ADR-20261225143614: the plan that lifts a refusal
 		filepath.Join(root, "pkg", "api", "agent_github_actions.go"),   // ADR-20261211105719: keyless CI agents
 		filepath.Join(root, "pkg", "api", "agent_undo.go"),             // ADR-20261112080601: agent undo
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health
