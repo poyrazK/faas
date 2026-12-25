@@ -44,6 +44,17 @@ func TestSandboxEndReasonsAreComplete(t *testing.T) {
 	collect(agentd, read(agentd), `sessionEnd\{agentstore\.\w+, "(\w+)"`)
 	collect(network, read(network), `sandboxOutcome\w+\s*=\s*"(\w+)"`)
 	collect(guard, read(guard), `SandboxOutcome\w+\s*=\s*"(\w+)"`)
+	// schedd closes a session with "egress_" and the abuse signal's name.
+	const abuse, signals = "../sched/sandbox_egress_abuse.go", "../sched/egress_abuse_hold.go"
+	if !strings.Contains(read(abuse), `Code: "egress_" + string(reason)`) {
+		t.Errorf("%s: abuse end codes changed; update this test", abuse)
+	}
+	for _, m := range regexp.MustCompile(`EgressAbuse\w+\s+EgressAbuseReason\s*=\s*"(\w+)"`).FindAllStringSubmatch(read(signals), -1) {
+		found["egress_"+m[1]] = abuse
+	}
+	if found["egress_fanout"] == "" || found["egress_flood"] == "" {
+		t.Errorf("%s: no abuse signals found; update this test", signals)
+	}
 	sql := read(queries)
 	for _, stmt := range regexp.MustCompile(`(?s)UPDATE sandbox_sessions\b.*?;`).FindAllString(sql, -1) {
 		for _, m := range regexp.MustCompile(`(?s)(?:outcome_code|close_reason_code)=(CASE.*?END|'\w+')`).FindAllStringSubmatch(stmt, -1) {

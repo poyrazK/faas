@@ -239,6 +239,11 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `budget_exhausted` | `closed` | The API key that created it used up its monthly budget. |
 | `allowance_exhausted` | `closed` | The account used up its Free plan's monthly allowance. |
 | `operator_closed` | `closed` | Gregale closed it; the message says why. |
+| `account_suspended` | `closed` | The account was suspended. |
+| `account_abuse_hold` | `closed` | The account was put on hold for review; contact support. |
+| `account_deleted` | `closed` | The account is being deleted. |
+| `egress_fanout` | `closed` | It connected to more new addresses in a minute than the plan allows. |
+| `egress_flood` | `closed` | It flooded a destination with new connections. |
 | `idle` | `expired` | It had no calls for its idle timeout. |
 | `lifetime` | `expired` | It reached its lifetime, or never started within it. |
 | `retention` | `expired` | It stayed paused past its retention. |
