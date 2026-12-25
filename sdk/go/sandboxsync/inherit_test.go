@@ -47,7 +47,7 @@ func TestSyncFork(t *testing.T) {
 				case sub == "" && id != sandboxID:
 					_ = json.NewEncoder(w).Encode(view)
 				default:
-					r.URL.Path = "/v1/sandboxes/" + sandboxID + "/" + sub
+					r.URL.Path = strings.Replace(r.URL.Path, id, sandboxID, 1)
 					map[string]*fakeSandbox{sandboxID: source, forkID: fork, "stale": stale}[id].ServeHTTP(w, r)
 				}
 			}))
