@@ -3951,7 +3951,9 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
 -- No row means no such definition. An empty repository means no trigger.
 SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
        COALESCE(t.repository_id,0)::bigint AS repository_id, COALESCE(t.base_branches,'{}')::text[] AS base_branches,
-       COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests
+       COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
+       COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
+       COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
@@ -3962,16 +3964,45 @@ SELECT count(*)::int AS triggers FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: PutSandboxJobTrigger :exec
-INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests)
+INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[],
-        sqlc.arg(push_branches)::text[],sqlc.arg(skip_pull_requests))
+        sqlc.arg(push_branches)::text[],sqlc.arg(skip_pull_requests),
+        sqlc.arg(schedule_cron),sqlc.arg(schedule_timezone),sqlc.arg(schedule_branch),sqlc.narg(schedule_next_at)::timestamptz,sqlc.narg(schedule_next_at)::timestamptz)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
-    push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests, updated_at=now();
+    push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
+    schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
+    schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='', updated_at=now();
 
 -- name: DeleteSandboxJobTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
+
+-- name: ClaimSandboxJobSchedule :one
+-- Leases the slot that has waited longest. The slot itself moves only when its
+-- run is recorded or skipped, so a worker that dies loses nothing.
+WITH due AS (
+ SELECT account_id, name FROM sandbox_job_pull_request_triggers
+ WHERE schedule_try_at<=now() ORDER BY schedule_try_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_job_pull_request_triggers t SET schedule_try_at=now()+make_interval(secs=>sqlc.arg(claim_seconds)::int)
+FROM due WHERE t.account_id=due.account_id AND t.name=due.name
+RETURNING t.account_id::text AS account_id, t.name, t.repository, t.repository_id, t.installation_id, t.schedule_cron, t.schedule_timezone,
+    t.schedule_branch, t.schedule_next_at, t.schedule_error, EXTRACT(EPOCH FROM now()-t.schedule_next_at)::bigint AS late_seconds;
+
+-- name: AdvanceSandboxJobSchedule :execrows
+-- Matching the slot and its source keeps a second worker, or one that read a
+-- trigger before it was replaced, from starting it again.
+UPDATE sandbox_job_pull_request_triggers
+SET schedule_next_at=sqlc.arg(next_at)::timestamptz, schedule_try_at=sqlc.arg(next_at)::timestamptz, schedule_error=sqlc.arg(error)
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name) AND schedule_next_at=sqlc.arg(due_at)::timestamptz
+  AND schedule_branch=sqlc.arg(branch)::text AND repository_id=sqlc.arg(repository_id);
+
+-- name: DelaySandboxJobSchedule :exec
+UPDATE sandbox_job_pull_request_triggers
+SET schedule_try_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::int), schedule_error=sqlc.arg(error)
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name) AND schedule_next_at=sqlc.arg(due_at)::timestamptz;
 
 -- name: RecheckSandboxJobPullRequestRuns :exec
 -- Every event of a pull request makes its live runs read it again. A push only
@@ -3979,7 +4010,7 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
 UPDATE sandbox_job_pull_request_runs SET recheck=true, next_at=now(), updated_at=now()
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
   AND pull_number=sqlc.arg(pull_number) AND branch=sqlc.arg(branch)::text AND state<>'done'
-  AND (branch='' OR (head_sha=sqlc.arg(head_sha)::text AND stop_reason<>''));
+  AND (branch='' OR (event='push' AND head_sha=sqlc.arg(head_sha)::text AND stop_reason<>''));
 
 -- name: MatchSandboxJobPullRequestTriggers :many
 SELECT name FROM sandbox_job_pull_request_triggers
@@ -4000,7 +4031,8 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='waiting';
 -- name: RecordSandboxJobPullRequestRun :exec
 -- A redelivered event changes nothing. A commit whose run stopped before it
 -- could give a verdict starts over under a new generation, so reopening the
--- pull request or pushing the commit again tests it.
+-- pull request or pushing the commit again tests it. A schedule tests its
+-- branch again whatever the last result was, unless that run is still going.
 INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,recheck,state,result,reason)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),
         sqlc.arg(event),sqlc.arg(pull_number),sqlc.arg(branch),sqlc.arg(head_sha),
@@ -4010,7 +4042,7 @@ ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha) DO
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
-WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY(sqlc.arg(repeatable)::text[]);
+WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY(sqlc.arg(repeatable)::text[]));
 
 -- name: ListRerunnableSandboxJobPullRequestRuns :many
 -- Ended runs of a commit: all of them, or the one a Check belongs to. A Check
@@ -4070,8 +4102,8 @@ WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND stat
 -- name: ReplaceSandboxJobPullRequestRuns :one
 -- The caller has just seen its own commit at the head of the pull request, so
 -- every other live run of this trigger tests an old one. It waits for them. A
--- push lets a running job finish: a busy branch would otherwise never get a
--- result. That wait does not count against the time a run may wait.
+-- push or a schedule lets a running job finish: a busy branch would otherwise
+-- never get a result. That wait does not count against the time a run may wait.
 WITH other AS (
  SELECT o.id, o.stop_reason, o.event='pull_request' OR o.state='waiting' AS replaced FROM sandbox_job_pull_request_runs r
  JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
