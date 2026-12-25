@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/releasestart"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -83,6 +84,7 @@ func (s *server) projectReleaseStartSteps() releasestart.Steps {
 		dark := state.Deployment{AppID: app.ID, Scope: "production", Status: state.DeployLive, TrafficPercentExplicit: true}
 		return approval.ParkedNeedsCanary(&policy, app, dark), nil
 	}
+	steps.Bind, steps.Unbind = s.bindReleaseStartPostgres, s.unbindReleaseStartPostgres
 	steps.Copy = func(ctx context.Context, source state.Deployment) (state.Deployment, error) {
 		ctx = s.durable.PromotionContext(ctx) // the copy gets the source's validator bundle
 		created, err := copyProjectEnvironmentDeployment(ctx, s.store, source, "production", reason, true)
@@ -117,6 +119,51 @@ func (s *server) projectReleaseStartSteps() releasestart.Steps {
 		steps.Probe = s.routeProbes.Probe
 	}
 	return steps
+}
+
+// bindReleaseStartPostgres gives app its own production login on the database
+// its default binding sourceID uses. Data is not copied.
+func (s *server) bindReleaseStartPostgres(ctx context.Context, app state.App, sourceID string) (string, *api.Problem) {
+	if s.managedPostgresBindings == nil {
+		return "", api.ErrCapacity("managed PostgreSQL is unavailable")
+	}
+	source, err := s.managedPostgresBindings.Get(ctx, app.AccountID, sourceID)
+	if err != nil {
+		return "", postgresBindingProblem(err)
+	}
+	binding, created, err := s.managedPostgresBindings.CreateWithResult(ctx, managedpostgres.CreateBindingRequest{
+		AccountID: app.AccountID, DatabaseAccountID: source.DatabaseAccountID, DatabaseID: source.DatabaseID,
+		AppID: app.ID, Scope: "production", EnvironmentKey: source.EnvironmentKey, Access: source.Access,
+	})
+	id := ""
+	if created {
+		id = binding.ID
+		s.audit.Emit(ctx, "managed_postgres.binding.created", &app.AccountID, map[string]any{
+			"binding_id": binding.ID, "database_id": binding.DatabaseID, "app_id": binding.AppID,
+			"scope": binding.Scope, "access": binding.Access, "release_start_of": sourceID,
+		})
+	}
+	if err != nil {
+		return id, postgresBindingProblem(err)
+	}
+	if binding.State != managedpostgres.BindingStateReady {
+		return id, api.ErrCapacity("the database did not give " + app.Slug + " a production login in time; production still serves as before, retry")
+	}
+	return id, nil
+}
+
+func (s *server) unbindReleaseStartPostgres(ctx context.Context, app state.App, bindingID string) error {
+	binding, err := s.managedPostgresBindings.Delete(ctx, app.AccountID, bindingID)
+	if errors.Is(err, managedpostgres.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.audit.Emit(ctx, "managed_postgres.binding.deleted", &app.AccountID, map[string]any{
+		"binding_id": binding.ID, "database_id": binding.DatabaseID, "app_id": binding.AppID,
+	})
+	return nil
 }
 
 func (s *server) previewProjectReleaseStart(w http.ResponseWriter, r *http.Request, acct state.Account, project state.Project, service releasestart.Service, replace bool) (releasestart.Preview, bool) {

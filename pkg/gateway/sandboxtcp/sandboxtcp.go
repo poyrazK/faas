@@ -8,6 +8,7 @@
 package sandboxtcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -230,16 +231,17 @@ type Nodes interface {
 	ClientFor(ctx context.Context, nodeID string) (vmmdpb.VmmdClient, io.Closer, bool)
 }
 
-// ErrSessionConns is a connection past a session's
-// SandboxTCPConnsPerSession on this gateway.
+// ErrSessionConns is a connection past a session's most on this gateway.
 var ErrSessionConns = errors.New("sandboxtcp: the session has its most open TCP connections")
 
 // Forwarder carries an accepted connection to the session's guest port
-// over a port_connect call, at most SandboxTCPConnsPerSession at a time per
-// session. target.AppID is the session.
+// over a port_connect call, at most MaxConns at a time per session.
+// target.AppID is the session.
 type Forwarder struct {
 	Nodes  Nodes
 	Limits Limits
+	// MaxConns is SandboxTCPConnsPerSession unless set.
+	MaxConns int
 	// Dial is sandboxstream.Dial unless set.
 	Dial func(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (net.Conn, error)
 
@@ -285,7 +287,7 @@ func (f *Forwarder) acquire(sandboxID string) bool {
 	if f.conns == nil {
 		f.conns = map[string]int{}
 	}
-	if f.conns[sandboxID] >= api.SandboxTCPConnsPerSession {
+	if f.conns[sandboxID] >= cmp.Or(f.MaxConns, api.SandboxTCPConnsPerSession) {
 		return false
 	}
 	f.conns[sandboxID]++

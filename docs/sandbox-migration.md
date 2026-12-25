@@ -11,6 +11,8 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | Coding agents: clone, install, edit, test, open a PR | Agent runs, or sandbox sessions | Available at launch |
 | A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` (TypeScript) or `openai-agents-gregale` (Python) | Available at launch |
 | A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
+| A coding agent driven over the Agent Client Protocol (ACP) | `@gregale/acp-sandbox` (TypeScript) and `acp-gregale` (Python) | Available at launch |
+| Harbor evals (Terminal-Bench) | `harbor-gregale`, a Harbor environment | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
@@ -142,11 +144,43 @@ const agent = new Agent({ name: 'coder', instructions: '…', model, workspace }
 
 The agent gets Mastra's execute-command, background-process and file tools; with `template: 'desktop'` (Pro and Scale) it also gets the computer-use tools. Preview URLs come from `networking.getPortUrl`. A background process ends at the plan's command time cap like any Gregale command; set `processTimeoutMs` up to that cap for dev servers. `sandbox.instance` is the `@gregale/sandbox-e2b` session for the rest (the browser, checkpoints, forks).
 
+## Move an ACP agent or a Harbor eval
+
+An agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) runs in a session as one background command. `ACPAgent` from `@gregale/acp-sandbox` (Python: `AsyncACPAgent` from `gregale_acp`) starts it and connects your ACP client. The agent gets no access to your client's files or terminal.
+
+[Harbor](https://www.harborframework.com) runs a dataset's trials in sessions when you pass the environment class:
+
+```sh
+harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 --env harbor_gregale:GregaleEnvironment
+```
+
+A task needs a prebuilt image, or a template built from its `Dockerfile`. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
+
 ## Batch create
 
 `POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
 
 In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
+
+## Tell your app who opened a private port
+
+A private port answers only requests with its preview token. Mint one per user, with your own data about them, and the app on that port knows who is calling without a login of its own:
+
+```sh
+curl -X POST "$API_BASE/v1/sandboxes/$SANDBOX_ID/ports/3000/tokens" \
+  -H "Authorization: Bearer $GREGALE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"user_data": {"user_id": "u_42", "role": "editor"}, "ttl_seconds": 900}'
+```
+
+The answer has the `token` (send it as `Authorization: Bearer`) and an `open_url` to open once in a browser. In the CLI: `gregale sandbox session preview-token <id> 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`.
+
+Your app reads the object from the `Gregale-Preview-User-Data` request header, as JSON. The preview gateway sets that header from the signed token and removes any copy a caller sends.
+
+- `user_data` is a JSON object of at most 512 bytes. It is stored compact and in ASCII, so `é` arrives as `\u00e9` and counts as 6 bytes; any JSON parser reads it back.
+- The token is signed, not encrypted. Whoever holds it can read `user_data`, so put no secrets in it.
+- A token lasts at most an hour (`ttl_seconds`, 3600 by default) and never past the session. One token cannot be revoked alone; removing the port stops them all.
+- Requests with a token minted without `user_data`, and every request to a public port, arrive without the header. Treat them as unknown users.
+- Trust the header only on requests that come through the preview URL. Code inside the sandbox, `port-forward` and a public TCP port reach the app directly and can send any header.
 
 ## TCP ports
 
@@ -190,6 +224,51 @@ POST /v1/sandboxes
 - Named volumes (one writer, many readers of a stored version) share data between sessions; a paused writer whose node is lost resumes only once you accept its volume's older version. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md).
 - In the CLI: `gregale sandbox session list --paused`, `gregale sandbox session pause <id>`, `resume <id>`, `fork <id> --count N` and `delete <id>`.
 
+## Know why a session ended
+
+A session that has ended answers `ended_in_error` and an `outcome` with a `code`. Read `ended_in_error` to decide whether to retry or alert: it is `true` only when the session broke, and `false` when it was closed, expired or hit a limit you or your plan set. It is absent until the session ends. `GET /v1/sandboxes/{id}` returns both, and so does the list; `gregale sandbox session get <id>` prints them.
+
+`ended_in_error` is `true` exactly when `state` is `failed`, so a `sandbox.ended` event carries the same answer in its `state`. A command's exit code never counts: a session whose command failed and that you then closed did not end in error.
+
+| `outcome.code` | `state` | Why it ended |
+|---|---|---|
+| `closed` | `closed` | You closed it, or the job, tool or template build that owned it did. |
+| `task_done` | `closed` | Its one-shot command finished, whatever the exit code. |
+| `run_ended` | `closed` | The agent run that opened it ended. |
+| `key_revoked` | `closed` | The API key that created it was revoked or expired. |
+| `budget_exhausted` | `closed` | The API key that created it used up its monthly budget. |
+| `allowance_exhausted` | `closed` | The account used up its Free plan's monthly allowance. |
+| `operator_closed` | `closed` | Gregale closed it; the message says why. |
+| `account_suspended` | `closed` | The account was suspended. |
+| `account_abuse_hold` | `closed` | The account was put on hold for review; contact support. |
+| `account_deleted` | `closed` | The account is being deleted. |
+| `egress_fanout` | `closed` | It connected to more new addresses in a minute than the plan allows. |
+| `egress_flood` | `closed` | It flooded a destination with new connections. |
+| `idle` | `expired` | It had no calls for its idle timeout. |
+| `lifetime` | `expired` | It reached its lifetime, or never started within it. |
+| `retention` | `expired` | It stayed paused past its retention. |
+| `vm_lost` | `failed` | Its VM ended unexpectedly. |
+| `lease_lost` | `failed` | The platform lost track of its VM. |
+| `node_evacuated` | `failed` | Its node stopped serving sessions. |
+| `unsupported_node` | `failed` | Its node could not start it from the checkpoint's disk alone. |
+| `base_unsupported` | `failed` | Its node could not boot its base. |
+| `rejected` | `failed` | It is outside the account's plan. |
+| `plan_has_no_sessions` | `failed` | The account's plan has no sandbox sessions. |
+| `image_unavailable` | `failed` | Its image could not be pulled, or was deleted before it started. |
+| `sandbox_template_build_unavailable` | `failed` | Its template has no usable build. |
+| `workspace_unavailable` | `failed` | The snapshot it starts from is gone or could not be unpacked. |
+| `fork_source_ended` | `failed` | The session it was forked from ended before the fork started. |
+| `browser_profile_unavailable` | `failed` | Its browser profile could not be read. |
+| `docker_unavailable` | `failed` | It asked for Docker, and Docker did not start. |
+| `private_unavailable` | `failed` | It asked for private access, and its node or guest could not give it. |
+| `credential_broker_unsupported` | `failed` | Its node could not keep its credentials outside the VM. |
+| `egress_policy_unsupported` | `failed` | Its node could not enforce its network rules. |
+| `egress_proxy_unavailable` | `failed` | Its egress proxy was deleted or could not be used. |
+| `network_update_failed` | `failed` | A change to its network could not be applied. |
+| `task_failed` | `failed` | Its one-shot command could not run or timed out. |
+
+New codes may be added, so treat one you do not know by its `ended_in_error`. A paused session can also carry an `outcome`: it says why its last resume did not start.
+
 ## See what a session uses
 
 `GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes, and what it costs:
@@ -216,6 +295,23 @@ POST /v1/sandboxes
   - A paused session answers `sandbox_not_ready`; use `/usage` for it.
   - The history starts again after a pause and resume.
 - **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
+
+### Compare use by label
+
+Label sessions when you create them (`"labels": {"team": "search"}`), then ask what each value used:
+
+```sh
+gregale sandbox session usage --by team --from 2026-12-01
+curl "$API_BASE/v1/sandbox-usage?group_by=team&from=2026-12-01T00:00:00Z" -H "Authorization: Bearer $GREGALE_API_KEY"
+```
+
+Each group has `gb_hours`, `sessions` and `value_millicents`, most use first, and the answer has the same three as totals. Without `group_by` you get the totals alone. Sessions without the label are one group marked `unlabelled`.
+
+- The window is at most 31 days, `from` included and `to` not, and defaults to this UTC month so far.
+- `value_millicents` is the use at the GB-hour overage rate. Your plan's included GB-hours are shared by the whole account, so they are not taken off per group: use it to compare teams, and read your invoice for what you pay.
+- The figures are billed running time, so use from before sandbox billing went live is not in them. Paused and stored bytes are in `GET /v1/sandbox-storage`.
+- A session counts under the labels it has now.
+- At most 1000 values are listed; `groups_omitted` says how many more the totals include.
 
 ## Desktops and computer use
 
@@ -310,6 +406,7 @@ A session created with `"browser": true` runs Chromium. Besides its DevTools por
 - **Leave through your own proxy.** On a paid plan, register an HTTP(S) proxy with `gregale sandbox browser proxies add office --accept-aup < proxy-url.txt` (the URL is read from stdin, may carry credentials, is sealed at rest and never shown again; `POST /v1/sandbox-egress-proxies`). A `web` session created with `"network": {"mode": "web", "egress_proxy": "office"}` (CLI `gregale sandbox session create --egress-proxy office`, SDK `egressProxy: 'office'` or Python `egress_proxy="office"`, `gregale_browser` `open` with `egress_proxy`) sends all its port 80 and 443 traffic through it, after Gregale's own blocked ranges and mail ports apply. The proxy must allow `CONNECT` to ports 80 and 443. A node that cannot use the proxy ends the session with `egress_proxy_unavailable`. `proxies list` and `rm <name>` manage them; a proxy is not deleted while a session that has not ended uses it.
 - **Get CAPTCHA alerts.** Gregale does not solve CAPTCHAs. When a browser action lands on one, its result carries `challenge` and the account's verified email gets the session and how to open the live view, at most once per session every 15 minutes. `gregale sandbox browser captcha-channels set ops-slack` (`PUT /v1/sandbox-browser-challenge-channels`) also sends the alert to your notification channels; `clear` goes back to email only.
 - **Let the agent ask for help.** At a checkout, a sign-in, a code or a confirmation, an agent sends the `request_help` action with a `reason` (`payment`, `sign_in`, `verification_code`, `captcha`, `confirmation` or `other`). You get an email, and a message on your CAPTCHA alert channels, naming the session, the site and how to open the live view, at most once per session every 15 minutes. Take control, do what it needs and hand back; the agent's actions are refused (`browser_human_control`) until you do. Use `gregale_browser`'s `request_help`, the hosted MCP tool `gregale_sandbox_browser_request_help`, `session.browserAction({ kind: 'request_help', reason: 'payment' })`, Python `browser_act("request_help", reason="payment")` or `gregale sandbox browser action run <id> request_help --reason payment`. It needs a plan with the live view and `FAAS_SANDBOX_BROWSER_HELP` on the control plane; without the switch it is refused with `sandbox_browser_help_unavailable`.
+- **Let the agent sign in without seeing the password.** Create the session with a credential that has `"use": "type"`, a `name`, the site as `hosts`, and a secret group value (`"secret": {"group": "crm", "key": "PASSWORD"}`; CLI `--type-credential crm-password=crm/PASSWORD@crm.example.com`). Then send `type_secret` with that `name` and the field's `ref` or `selector`: Gregale types the value into the field, and the action's result, screenshot, recording and network captures leave it out. It works only in a text or password field of an https page on one of the credential's hosts. With `"totp": true` the value is an authenticator seed and its current code is typed. Use `gregale_browser`'s `type_secret`, the hosted MCP tool `gregale_sandbox_browser_type_secret`, `session.browserAction({ kind: 'type_secret', ref: 4, name: 'crm-password', submit: true })`, Python `browser_act("type_secret", ref=4, name="crm-password")` or `gregale sandbox browser action run <id> type_secret --ref 4 --name crm-password`. Code you run inside the session can still read the page, so run only code you trust there. It needs `FAAS_SANDBOX_BROWSER_TYPE_SECRET` on the control plane
 
 ## Run Docker in a session
 
@@ -386,6 +483,14 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 - **Templates.** A template's start and ready commands, code-interpreter kernels and every command see the placeholders, on a cold boot too.
 - **Plain HTTP.** The proxy never sends a credential over plain HTTP.
 
+## Use a cloud role without a key
+
+Create the session with `--identity NAME` and run
+`gregale identity-token --audience AUD` in it to get a five-minute OIDC token
+that AWS, GCP and others accept. See
+[sandbox identities](workload-identity.md#sandbox-sessions) for the subject to
+trust and the key scope it needs.
+
 ## Change a running session's network
 
 A session's domain rules and brokered credentials can change while it lives (ADR-20261210094342). Its network mode and egress proxy cannot; start a new session for those.
@@ -406,6 +511,10 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 - **Adding credentials.** A running session that started without the egress gateway that brokers credentials answers 409 `sandbox_network_update_unsupported` to a change that gives it credentials. Pause it, change its credentials, then resume it, or start a new session with them.
 - **Starting sessions and concurrent changes.** While a session's VM is starting or resuming, and when another change lands first, the call answers 409 `conflict` and nothing changes; retry once the session is ready, or after reading it again.
 - **History.** `GET /v1/sandboxes/{id}/egress` shows `revision`, `applied_revision` and `ipv6`, whether the running VM has IPv6 egress. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
+
+## Call internal apps and other sessions
+
+A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
 
 ## Reach your own hosts and ports
 

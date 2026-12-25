@@ -185,16 +185,16 @@ curl -fsS -X PUT "$API/v1/outbound/integrations/$integration/ai-prices" -H "Auth
                   {"model_prefix":"claude-","input_millicents_per_mtok":300000,"output_millicents_per_mtok":1500000}]}'
 ```
 
-Then the agent. The run's checkout is the head commit's tree, with no history
-and no diff against the base, so the prompt asks for a triage of what the
-title describes. The `github_comment` delivery posts `result.json`'s
+Then the agent. The run's checkout is the head commit's tree, with no history.
+Its diff from the base branch is in `/input/pull_request.diff`, when GitHub
+answered in time. The `github_comment` delivery posts `result.json`'s
 `comment` field. The spend cap is $2 per run:
 
 ```bash
 jq -n --arg integration "$integration" '{
   name: "pr-triage",
   harness: {preset: "claude-code"},
-  prompt_template: "You are triaging pull request #{{inputs.number}} in {{inputs.repository}}, titled \"{{inputs.title}}\". The current directory is the head commit of the pull request. Find the code the title is about and write output/result.json with one key, \"comment\": a short Markdown review with a one-sentence summary, a risk (low, medium or high) and at most three suggested labels.",
+  prompt_template: "You are triaging pull request #{{inputs.number}} in {{inputs.repository}}, titled \"{{inputs.title}}\". The current directory is the head commit of the pull request. Read /input/pull_request.diff for what it changes; if there is no such file, find the code the title is about. Write /work/output/result.json with one key, \"comment\": a short Markdown review with a one-sentence summary, a risk (low, medium or high) and at most three suggested labels.",
   timeout_sec: 900,
   integrations: {anthropic: $integration},
   ai_budget_millicents: 200000,
@@ -269,6 +269,45 @@ SELECT r.id, r.ram_mb, u.samples, u.expected_samples, u.peak_private_mb, u.cold_
   FROM agent_run_usage u JOIN agent_runs r ON r.id = u.run_id
  ORDER BY u.recorded_at DESC LIMIT 20"
 ```
+
+## 9. Put the agents on a context package
+
+Gregale's own agents get their rules the way a customer's do: from a context
+package bound to the agent (ADR-20261218233807 amendment 10). Nothing in the
+agents' prompts or versions changes. It needs a release with that amendment
+on apid, githubd and outboundd, and the `agent-contexts` capability released
+to the account as in step 6.
+
+1. Make a package from the repository's own instructions and let it follow
+   `main`. Without `--path`, Gregale imports `CLAUDE.md`:
+
+   ```bash
+   gregale agent package git connect gregale --repo poyrazK/faas
+   gregale agent package render gregale
+   ```
+
+2. Check the size of the part every call gets. `CLAUDE.md` is about 4,000
+   tokens, and the account pays for them on each model call. If it is too much, commit a
+   directory with a shorter `instructions/` and connect with `--path`.
+3. Bind it to an agent. The issue explainer of ADR-20261223090000 is named `gregale-issue-explainer-<first 8 of its integration ID>`:
+
+   ```bash
+   gregale agent context bind gregale@live --agent pr-triage
+   gregale agent context binding list
+   ```
+
+4. Start a run, then read it in the inspector. The run's outcome is recorded
+   within a minute of its end:
+
+   ```bash
+   gregale agent context runs show agent-run:<run-id>
+   ```
+
+5. Compare the token cost and the outcomes with runs from before the binding.
+   Try later changes to the package with a canary.
+
+To back out, `gregale agent context unbind --agent pr-triage`. Runs in
+progress stop getting the package on their next call.
 
 ## When it does not work
 

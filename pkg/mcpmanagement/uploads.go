@@ -534,7 +534,7 @@ func extractUpload(archive, dir string, limit int64) error {
 // inlineFile is one text file passed in the tool call.
 type inlineFile struct {
 	Path       string `json:"path" jsonschema:"Relative, e.g. src/index.js"`
-	Content    string `json:"content" jsonschema:"File text"`
+	Content    string `json:"content"`
 	Executable bool   `json:"executable,omitempty"`
 }
 

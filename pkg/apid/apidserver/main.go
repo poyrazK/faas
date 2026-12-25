@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agenttrial"
 	"github.com/onebox-faas/faas/pkg/aidev"
+	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/aitasks"
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
@@ -960,6 +961,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretVersionSweeper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextRunSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextSuites(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextGitSync(ctx) })
 		if err := srv.configureEnvExec(ctx, os.Getenv); err != nil {
 			slog.Error("apid: env exec stays off", "err", err)
 		}
@@ -1980,6 +1982,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	srv.configureAgents(deps.pool)
 	if deps.pool != nil {
+		srv.gregaleModels.Store = aimodels.New(deps.pool)
 		srv.outboundAI.Development = aidev.New(deps.pool)
 		srv.outboundAI.Tasks = aitasks.New(deps.pool)
 		srv.outboundAI.Trials = agenttrial.Store{Pool: deps.pool}

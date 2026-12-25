@@ -113,6 +113,12 @@ func (e *Engine) HoldAccountForAbuse(ctx context.Context, accountID, reason stri
 	if !placed {
 		return nil
 	}
+	return e.accountHeld(ctx, accountID, reason, now, detail)
+}
+
+// accountHeld reports a hold just placed at now and drains the account's
+// apps this schedd owns.
+func (e *Engine) accountHeld(ctx context.Context, accountID, reason string, now time.Time, detail map[string]any) error {
 	e.log.Error("abuse hold: account held for operator review", "account", accountID, "reason", reason, "detail", detail)
 	if e.ops != nil {
 		e.ops.AccountAbuseHold(reason).Inc()

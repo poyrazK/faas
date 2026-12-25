@@ -52,6 +52,9 @@ create or close. Code runs need the Hobby, Pro or Scale plan.
 | LangChain Deep Agents (Python) | `langchain-gregale` | A `GregaleSandbox` as the agent's backend |
 | LangChain Deep Agents (TypeScript) | `@gregale/deepagents-sandbox` | A `GregaleSandbox` as the agent's backend |
 | Mastra | `@gregale/mastra-sandbox` | A `GregaleSandbox` as the workspace sandbox |
+| An Agent Client Protocol client (TypeScript) | `@gregale/acp-sandbox` | `new ACPAgent(sandbox, "opencode acp", client)` |
+| An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
+| Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
 
 Each package's README has a full example. Every client reads
@@ -227,6 +230,13 @@ GB-hours, together with your apps. When the month's included GB-hours are
 used up, the account is suspended until the next month or an upgrade: its
 apps are parked and its sessions close with `allowance_exhausted`.
 
+On any plan, a suspended account, an account on hold for review and an
+account being deleted run no sandboxes. Ephemeral sessions close with
+`account_suspended`, `account_abuse_hold` or `account_deleted`. Persistent
+ones pause, which ends any call still running in them, and keep their disk,
+so you can resume them once the account is
+active again.
+
 A request past a limit fails with an error that names the limit, the value
 it saw and a docs link.
 
@@ -262,6 +272,8 @@ These are built but switched off. Write to us if you need one.
   `gregale sandbox egress address list` and
   `gregale sandbox session create --static-egress shared`. Allow the
   `shared` (IPv4) and `shared6` (IPv6) addresses.
+- [Private calls](sandbox-private-calls.md) from a session to your internal
+  apps, and between the sessions of a group.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

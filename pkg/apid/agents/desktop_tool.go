@@ -107,14 +107,14 @@ type desktopArguments struct {
 	Steps []desktopStepArguments `json:"steps"`
 	// Reason is request_help's, Name type_secret's typed credential, and
 	// Credentials open's typed credentials (amendment 27).
-	Reason      string                  `json:"reason"`
-	Name        string                  `json:"name"`
-	Credentials []desktopCredentialArgs `json:"credentials"`
+	Reason      string                `json:"reason"`
+	Name        string                `json:"name"`
+	Credentials []typedCredentialArgs `json:"credentials"`
 }
 
-// desktopCredentialArgs is one of open's typed credentials (amendment 27
+// typedCredentialArgs is one of open's typed credentials (amendment 27
 // §2): a secret group value, never a value in the call.
-type desktopCredentialArgs struct {
+type typedCredentialArgs struct {
 	Name   string                       `json:"name"`
 	Sites  []string                     `json:"sites"`
 	Secret *api.SandboxCredentialSecret `json:"secret"`
@@ -239,7 +239,7 @@ func (h *Handler) startDesktop(ctx context.Context, grant CallbackToken, inv rap
 	if args.Action == "open" {
 		// open has no points, and its default screen fits.
 		_ = desktopScaleCall(&act, args.Scale, args.Resolution)
-		return h.openDesktop(ctx, grant, inv, caller, args.Resolution, desktopCredentials(args.Credentials), act, call)
+		return h.openDesktop(ctx, grant, inv, caller, args.Resolution, typedCredentials(args.Credentials), act, call)
 	}
 	th, err := h.BrowserSessions.BrowserSessionThread(ctx, caller.Account.ID, args.SessionID)
 	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
@@ -406,8 +406,8 @@ func (h *Handler) openDesktop(ctx context.Context, grant CallbackToken, inv rapI
 	return nil
 }
 
-// desktopCredentials are open's typed credentials as a create request's.
-func desktopCredentials(in []desktopCredentialArgs) []api.SandboxCredential {
+// typedCredentials are open's typed credentials as a create request's.
+func typedCredentials(in []typedCredentialArgs) []api.SandboxCredential {
 	out := make([]api.SandboxCredential, 0, len(in))
 	for _, c := range in {
 		out = append(out, api.SandboxCredential{Use: api.SandboxCredentialUseType, Name: c.Name, Hosts: c.Sites, Secret: c.Secret, TOTP: c.TOTP})
