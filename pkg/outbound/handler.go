@@ -1186,6 +1186,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if agentRunGrant.RecordContent {
 			aiObserver.runCapture = newRunModelCapture(aiReq, resp.Header.Get("Content-Type"))
 		}
+		if agentRunGrant.TurnMessage != "" {
+			aiObserver.draft = h.conversationDraft(ctx, agentRun, agentRunGrant, aiReq, resp.Header.Get("Content-Type"))
+			defer aiObserver.draft.Close()
+		}
 		// Deferred so an aborted stream still settles the tokens it used.
 		defer h.settleAIUsage(ctx, integration, appID, aiSettlementFor(resp.StatusCode, responseCheck), aiObserver, dependencySpan, metricIntegrationID)
 	}

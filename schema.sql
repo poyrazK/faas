@@ -41176,6 +41176,121 @@ COMMENT ON TABLE public.agent_contexts IS 'ADR-20261027090019 §1 declared agent
 
 
 --
+-- Name: agent_conversation_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversation_drafts (
+    run_id uuid NOT NULL,
+    call_id uuid NOT NULL,
+    content text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_conversation_drafts_content_check CHECK ((octet_length(content) <= 65536))
+);
+
+
+--
+-- Name: TABLE agent_conversation_drafts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversation_drafts IS 'ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.';
+
+
+--
+-- Name: agent_conversation_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversation_messages (
+    conversation_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    role text NOT NULL,
+    content text NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    untrusted boolean DEFAULT false NOT NULL,
+    dedupe_key text,
+    run_id uuid,
+    error_code text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_conversation_messages_content_check CHECK ((octet_length(content) <= 65536)),
+    CONSTRAINT agent_conversation_messages_dedupe_key_check CHECK (((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 200))),
+    CONSTRAINT agent_conversation_messages_error_check CHECK (((error_code IS NULL) OR (run_id IS NULL))),
+    CONSTRAINT agent_conversation_messages_error_code_check CHECK ((error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text)),
+    CONSTRAINT agent_conversation_messages_reply_check CHECK (((role = 'user'::text) OR ((run_id IS NOT NULL) AND (dedupe_key IS NULL) AND (error_code IS NULL)))),
+    CONSTRAINT agent_conversation_messages_role_check CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text]))),
+    CONSTRAINT agent_conversation_messages_seq_check CHECK ((seq >= 1))
+);
+
+
+--
+-- Name: TABLE agent_conversation_messages; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversation_messages IS 'ADR-20261224213000: the messages of a conversation and the replies its runs saved.';
+
+
+--
+-- Name: agent_conversation_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversation_tokens (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    conversation_id uuid NOT NULL,
+    token_hash bytea NOT NULL,
+    allowed_origins text[] NOT NULL,
+    messages_left integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_conversation_tokens_allowed_origins_check CHECK (((cardinality(allowed_origins) >= 1) AND (cardinality(allowed_origins) <= 10))),
+    CONSTRAINT agent_conversation_tokens_messages_left_check CHECK ((messages_left >= 0)),
+    CONSTRAINT agent_conversation_tokens_token_hash_check CHECK ((octet_length(token_hash) = 32))
+);
+
+
+--
+-- Name: TABLE agent_conversation_tokens; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversation_tokens IS 'ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.';
+
+
+--
+-- Name: agent_conversations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    agent_version integer NOT NULL,
+    tenant_id uuid,
+    dedupe_key text,
+    inputs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    checkout_repository text,
+    checkout_commit text,
+    checkout_installation_id bigint,
+    input_untrusted boolean DEFAULT false NOT NULL,
+    next_seq bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_message_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
+    CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT agent_conversations_checkout_installation_id_check CHECK ((checkout_installation_id > 0)),
+    CONSTRAINT agent_conversations_checkout_repository_check CHECK ((checkout_repository ~ '^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$'::text)),
+    CONSTRAINT agent_conversations_dedupe_key_check CHECK (((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 200))),
+    CONSTRAINT agent_conversations_inputs_check CHECK ((jsonb_typeof(inputs) = 'object'::text)),
+    CONSTRAINT agent_conversations_next_seq_check CHECK ((next_seq >= 1))
+);
+
+
+--
+-- Name: TABLE agent_conversations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversations IS 'ADR-20261224213000: conversations with hosted agents; apid writes them, agentd deletes ended ones with their content.';
+
+
+--
 -- Name: agent_customer_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43500,6 +43615,7 @@ CREATE TABLE public.agent_run_workspaces (
     has_session boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_run_workspaces_kept_check CHECK (((status <> 'kept'::text) OR ((storage_key IS NOT NULL) AND (sha256 IS NOT NULL) AND (size_bytes IS NOT NULL)))),
     CONSTRAINT agent_run_workspaces_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 64))),
     CONSTRAINT agent_run_workspaces_refusal_check CHECK (((status = 'not_kept'::text) = (reason IS NOT NULL))),
@@ -86246,6 +86362,46 @@ ALTER TABLE ONLY public.agent_contexts
 
 
 --
+-- Name: agent_conversation_drafts agent_conversation_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_drafts
+    ADD CONSTRAINT agent_conversation_drafts_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_conversation_messages agent_conversation_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_messages
+    ADD CONSTRAINT agent_conversation_messages_pkey PRIMARY KEY (conversation_id, seq);
+
+
+--
+-- Name: agent_conversation_tokens agent_conversation_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_tokens
+    ADD CONSTRAINT agent_conversation_tokens_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_conversation_tokens agent_conversation_tokens_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_tokens
+    ADD CONSTRAINT agent_conversation_tokens_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: agent_conversations agent_conversations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_customer_settings agent_customer_settings_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106231,6 +106387,76 @@ CREATE UNIQUE INDEX agent_contexts_name_key ON public.agent_contexts USING btree
 
 
 --
+-- Name: agent_conversation_messages_dedupe_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_conversation_messages_dedupe_idx ON public.agent_conversation_messages USING btree (conversation_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
+
+
+--
+-- Name: agent_conversation_messages_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_conversation_messages_run_idx ON public.agent_conversation_messages USING btree (run_id, role) WHERE (run_id IS NOT NULL);
+
+
+--
+-- Name: agent_conversation_messages_waiting_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_messages_waiting_idx ON public.agent_conversation_messages USING btree (conversation_id, seq) WHERE ((role = 'user'::text) AND (run_id IS NULL) AND (error_code IS NULL));
+
+
+--
+-- Name: agent_conversation_tokens_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_tokens_conversation_idx ON public.agent_conversation_tokens USING btree (conversation_id);
+
+
+--
+-- Name: agent_conversation_tokens_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_tokens_expires_idx ON public.agent_conversation_tokens USING btree (expires_at);
+
+
+--
+-- Name: agent_conversations_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_account_idx ON public.agent_conversations USING btree (account_id, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: agent_conversations_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_agent_idx ON public.agent_conversations USING btree (agent_id, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: agent_conversations_dedupe_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_conversations_dedupe_idx ON public.agent_conversations USING btree (agent_id, tenant_id, dedupe_key) NULLS NOT DISTINCT WHERE ((dedupe_key IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
+-- Name: agent_conversations_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_expires_idx ON public.agent_conversations USING btree (expires_at);
+
+
+--
+-- Name: agent_conversations_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_tenant_idx ON public.agent_conversations USING btree (tenant_id, created_at DESC, id DESC) WHERE ((tenant_id IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
 -- Name: agent_deliveries_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -107047,6 +107273,13 @@ CREATE INDEX agent_run_usage_recorded_idx ON public.agent_run_usage USING btree 
 --
 
 CREATE INDEX agent_run_workspaces_account_idx ON public.agent_run_workspaces USING btree (account_id, created_at) WHERE (status = 'kept'::text);
+
+
+--
+-- Name: agent_run_workspaces_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_workspaces_conversation_idx ON public.agent_run_workspaces USING btree (conversation_id) WHERE (conversation_id IS NOT NULL);
 
 
 --
@@ -132636,6 +132869,62 @@ ALTER TABLE ONLY public.agent_context_versions
 
 ALTER TABLE ONLY public.agent_contexts
     ADD CONSTRAINT agent_contexts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversation_drafts agent_conversation_drafts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_drafts
+    ADD CONSTRAINT agent_conversation_drafts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversation_messages agent_conversation_messages_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_messages
+    ADD CONSTRAINT agent_conversation_messages_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.agent_conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversation_messages agent_conversation_messages_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_messages
+    ADD CONSTRAINT agent_conversation_messages_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversation_tokens agent_conversation_tokens_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_tokens
+    ADD CONSTRAINT agent_conversation_tokens_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.agent_conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversations agent_conversations_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversations agent_conversations_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversations agent_conversations_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES public.agent_versions(agent_id, version) ON DELETE CASCADE;
 
 
 --
