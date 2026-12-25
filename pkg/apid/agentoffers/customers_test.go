@@ -150,6 +150,7 @@ func TestCustomerRefusals(t *testing.T) {
 		{agentstore.ErrTenantSpendHeld, http.StatusPaymentRequired, api.CodeAgentSpendHeld, false},
 		{agentstore.ErrCustomerStartOff, http.StatusNotFound, api.CodeAgentOfferNotFound, false},
 		{agentstore.ErrNotFound, http.StatusNotFound, api.CodeAgentOfferNotFound, false},
+		{agentstore.ErrDeliveryCheckoutMissing, http.StatusConflict, api.CodeAgentUnavailable, false},
 		{agentstore.ErrBucketNotFound, http.StatusConflict, api.CodeAgentUnavailable, false},
 		{&agentstore.CustomerKeyError{Providers: []string{"openai"}}, http.StatusConflict, api.CodeAgentCustomerKeyRequired, false},
 		{&agentstore.IntegrationError{Provider: "openai"}, http.StatusConflict, api.CodeAgentUnavailable, false},

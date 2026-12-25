@@ -2,7 +2,7 @@
 
 Run [Harbor](https://www.harborframework.com) evals (Terminal-Bench and other Harbor datasets) on Gregale. Each trial gets its own Firecracker microVM, closed when the trial ends.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```sh
 export GREGALE_API_KEY=…
@@ -53,6 +53,34 @@ The network policy holds for the whole session, so a task whose phases need diff
 **Command time.** Your plan caps how long one command may run: 300 seconds on Hobby, 1,800 on Pro and 3,600 on Scale. An installed agent (Claude Code, Codex) is one command, so on Hobby it stops after 5 minutes whatever the task allows. The log says so the first time. Use Pro or Scale for such agents.
 
 **The image's environment.** A session does not apply the image's own `ENV` and `WORKDIR` to commands. If the task has a `Dockerfile`, both come from its last stage, with what that stage inherits from earlier stages it is built `FROM`. A task whose `WORKDIR` uses a variable the `Dockerfile` does not set is refused until you set `[environment].workdir` or `--ek workdir`, and the log names each `ENV` that could not be read in full. If it has only an image, set them in `task.toml` (`[environment].workdir`, `[environment.env]`), which matters for an image that puts its tools on a `PATH` of its own.
+
+## Cards for RL environments
+
+A set of Harbor tasks is an RL environment: an agent works, a verifier gives a reward. `harbor-gregale card` writes two linked files about one:
+
+- **`environment-card.json`**, in the environment's repository: its tasks, what each needs, whether it runs on Gregale as it is, and two rewards per task: what the task's own solution earns, and what doing nothing earns.
+- **`agent-card.json`**: one agent and model, with its score on each environment next to those two rewards.
+
+```sh
+harbor-gregale card write ./my-env --license mit   # describe the tasks; runs nothing
+harbor-gregale card check ./my-env                 # run the solution and a do-nothing agent on every task
+harbor-gregale card verify ./my-env                # for CI: exit 1 if the card is stale or a task is unchecked
+
+harbor run -p ./my-env/tasks -a claude-code -m anthropic/claude-opus-5-6 \
+  --env harbor_gregale:GregaleEnvironment --job-name opus
+harbor-gregale card score ./my-env jobs/opus       # writes ./agent-card.json
+```
+
+`DIR` is one task, or a folder with tasks in it or in its `tasks/`.
+
+- **`check` uses paid sandbox time** on Gregale, two trials per task, and asks first (`-y` skips that). `--env docker` runs them on your machine. Only tasks without a baseline run; `--again` runs all. It exits 1 when a solution does not earn more than doing nothing. Tasks that cannot run (Gregale refuses them, they have no solution script, or an environment variable they need is not set) are reported and not paid for; `--ek` takes the options above. With `--samples 3`, the card keeps the solution's lowest reward and the do-nothing agent's highest.
+- **A changed task loses its baseline.** Results are tied to Harbor's own digest of the task's files. `score` leaves out trials of another version and says how many.
+- **A failed trial is not a baseline.** A reward counts only if the solution ran to its end, failed by itself or ran out of time. If the sandbox failed or you stopped the check, run `check` again; a baseline the task already had stays.
+- **Several rewards.** If a verifier returns more than one, `reward` counts unless `check --reward-key` names another. A verifier's only reward always counts.
+- **Hugging Face.** `write` and `check` add the tags `rl-environment` and `harbor` to the `README.md` front matter, and a table between two markers. The rest of the file stays as you wrote it. When the folder is itself one task, only the tags are added, because its README is part of the task's digest.
+- **What counts in a score.** Trials whose sandbox failed, or that lack the chosen reward, are left out and listed. Settings that make a run differ from a plain one, `--ek template` included, are named on the card.
+- **What a card leaves out.** Instructions, solutions and MCP server addresses are never copied.
+- **A card is a claim you can rerun, not proof.** It is an unsigned file that anyone can edit. To confirm it, run `check --again`.
 
 ## Tests
 

@@ -57,9 +57,9 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | `files.read/write/list/exists/getInfo/makeDir/rename/remove` | The same inside `/workspace`; relative paths are relative to `/workspace`. Reads and writes elsewhere go through a command and are capped at 256 KB, and `list`, `getInfo` and `rename` work inside `/workspace` only |
 | `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser. A request to a private port of a paused persistent session resumes it (up to 30 s); a public port does not |
 | `downloadUrl(path)`, `uploadUrl(path)` | The same inside `/workspace`: a short-lived link with no key or token (`useSignatureExpiration` in seconds, default 900, at most 86,400). GET a download link; PUT the bytes or POST them raw or as a form's file to an upload link. A link stops working when the session ends, and a request on it resumes a paused persistent session |
-| `createSnapshot()` | Persists the workspace on Gregale; create with `snapshotId` to start from it |
+| `createSnapshot()` | **Keeps less than E2B's.** It saves the files in `/workspace` only. Packages installed elsewhere, other files, memory and running processes are not in it, and it takes no `mode`. Create with `snapshotId` to start from it. For what E2B's snapshot keeps, use `createCheckpoint(name)` and `Sandbox.create({ checkpoint: name })`; see [Snapshots and checkpoints](#snapshots-and-checkpoints) |
 | `pause`, `betaPause` | On a session created with `kind: 'persistent'`: pauses it with its memory and `/workspace` kept; `Sandbox.connect(id)` resumes it. An ephemeral session cannot pause (it throws `UnsupportedError`): it freezes on its own when idle and resumes on the next call |
-| `sandbox.fork(n)` (Gregale only) | Starts `n` sessions from this one's memory and `/workspace`; see [Pause, resume and fork](#pause-resume-and-fork) |
+| `sandbox.fork()` | `sandbox.fork(n)` starts `n` sessions from this one's memory and `/workspace`. It takes a count, answers a list of sandboxes, and throws if one does not start. Forks are ephemeral unless `kind` says otherwise; see [Pause, resume and fork](#pause-resume-and-fork) |
 | `pty.create({ cols, rows, onData })`, `pty.sendInput`, `pty.resize`, `pty.kill` | The same. The terminal is a background command; `onData` receives its output, polled about every 200 ms rather than pushed. Its timeout defaults to 60 s within the plan's cap, and `timeoutMs: 0` means that default, not no limit |
 | `commands.run(cmd, { background: true, stdin: true })`, `commands.sendStdin(pid, data)`, `commands.closeStdin(pid)` | The same for background commands, which always take input. A foreground command takes none |
 | Code Interpreter: `Sandbox.create('code-interpreter')`, `runCode(code, { language, context, onStdout, onStderr, onResult, onError, timeoutMs })`, `createCodeContext`, `listCodeContexts`, `restartCodeContext`, `removeCodeContext` | The same, from the one `@gregale/sandbox-e2b` package. Python only; each context is a Jupyter kernel. `runCode`'s `envs` is refused: set the session's with `setEnvs`. Results (`text`, `html`, `png`, `json`, …) reach `onResult` as the kernel sends each one, as in E2B; `Execution.results` lists them all once the run ends. A session started before streamed results hands them over when the run ends |
@@ -207,7 +207,7 @@ curl -X POST "$API_BASE/v1/sandboxes/$SANDBOX_ID/ports/3000/tokens" \
   -d '{"user_data": {"user_id": "u_42", "role": "editor"}, "ttl_seconds": 900}'
 ```
 
-The answer has the `token` (send it as `Authorization: Bearer`) and an `open_url` to open once in a browser. In the CLI: `gregale sandbox session preview-token <id> 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`.
+The answer has the `token` (send it as `Authorization: Bearer`) and an `open_url` to open once in a browser. In the CLI: `gregale sandbox session token create <id> 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`.
 
 Your app reads the object from the `Gregale-Preview-User-Data` request header, as JSON. The preview gateway sets that header from the signed token and removes any copy a caller sends.
 
@@ -219,7 +219,7 @@ Your app reads the object from the `Gregale-Preview-User-Data` request header, a
 
 ## TCP ports
 
-E2B has no raw TCP access. On Gregale, `gregale sandbox session port-forward <id> 5432` forwards a local port to a TCP port inside the session (Postgres, Redis, a language server, sshd), one tunnel per connection, authorized by the session token. Under it is `GET /v1/sandboxes/{id}/tcp/{port}`, a WebSocket of subprotocol `gregale.sandbox-tcp.v1` with the session token as bearer: binary messages carry the bytes each way, and an empty message half-closes. A paused persistent session resumes on the first connection. A session holds at most 32 tunnels.
+Where you ran `e2b sandbox port-forward`, run `gregale sandbox session port-forward <id> 5432`. It forwards a local port to a TCP port inside the session (Postgres, Redis, a language server, sshd), one tunnel per connection, authorized by the session token. Under it is `GET /v1/sandboxes/{id}/tcp/{port}`, a WebSocket of subprotocol `gregale.sandbox-tcp.v1` with the session token as bearer: binary messages carry the bytes each way, and an empty message half-closes. A paused persistent session resumes on the first connection. A session holds at most 32 tunnels.
 
 A port can also take a public TCP port, for a client that cannot run the CLI: `POST /v1/sandboxes/{id}/ports` with `{"port": 5432, "tcp": true}` answers `tcp_address`, a `host:port` from 50000–59999 anyone can connect to, without a token, whatever the port's preview visibility. Exposing the port again keeps its TCP port when `tcp` is left out (so an SDK helper that exposes the port again does not drop the address); `"tcp": false`, removing the port, or ending the session gives it up. A paused session refuses public TCP connections until it is resumed. Plans hold 0 / 2 / 10 / 50 public TCP ports per account (`SandboxTCPPublicPortsMax`).
 
@@ -229,7 +229,54 @@ The SDKs ask for one the same way:
 - E2B client, Python: `sbx.expose_port(5432, tcp=True)`, then `sbx.get_tcp_address(5432)`. `tcp=False` gives it up.
 - Agents SDK client: `await session.exposeTcpPort(5432)` answers `{ host, publicPort, address }`. `session.releaseTcpPort(5432)` gives it up.
 
+## Limit who reaches a port by IP address
+
+On paid plans, a port can answer only the addresses you list: your office, a VPN, or a webhook provider's published ranges. Send `allowed_ips` when you expose it:
+
+```
+POST /v1/sandboxes/{id}/ports
+{"port": 3000, "allowed_ips": ["203.0.113.0/24", "2001:db8:12::/48"]}
+```
+
+- The list covers the port's preview URL and its public TCP port. `POST /v1/sandboxes/{id}/live` takes `allowed_ips` for a browser's live view.
+- It is an extra check. A private port still needs its preview token, and a public port answers anyone on the list without one.
+- An address that is not on the list gets a 404, as if the port did not exist, and cannot wake a paused session. A TCP connection is closed.
+- Leave `allowed_ips` out to keep the port's list when you expose it again. Send `[]` to remove it. A change takes effect within about 5 seconds; connections that are already open stay open.
+- **List IPv6 too.** A network with IPv6 usually connects over it, so a list with only your IPv4 address blocks you.
+- A list holds up to 8 ranges on Hobby, 16 on Pro and 64 on Scale (`SandboxPreviewAllowedIPsMax`).
+
+To cover every port of every session, set the account's list. Running sessions take it too, and a client must then be on both lists, so a port can narrow the account's list but not widen it:
+
+```
+gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48
+gregale sandbox preview policy get
+gregale sandbox preview policy clear
+```
+
+The API is `GET` and `PUT /v1/sandbox-preview-policy` with `{"allowed_ips": [...]}`.
+
+The SDKs take a port's list the same way:
+
+- E2B client, TypeScript: `await sbx.exposePort(3000, { allowedIps: ['203.0.113.0/24'] })`. Expose the port this way rather than with `ports` at create, which takes no list.
+- E2B client, Python: `sbx.expose_port(3000, allowed_ips=["203.0.113.0/24"])`.
+- Agents SDK client: the `portAllowedIps` option, for every port the session exposes.
+
+`gregale sandbox session port-forward` and the session's own API are authorized by your key, so the lists do not apply to them.
+
 The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
+
+## Snapshots and checkpoints
+
+E2B's `createSnapshot()` captures the whole sandbox. The Gregale call with that name saves less, and does not fail when your code expects more:
+
+| | Gregale `createSnapshot()` | Gregale `createCheckpoint(name)` | E2B `createSnapshot()` |
+|---|---|---|---|
+| Files in `/workspace` | Kept | Kept | Kept |
+| Packages and files elsewhere | **Not kept** | Kept | Kept |
+| Memory and running processes | **Not kept** | Kept | Kept, or not with `mode: 'filesystem'` |
+| Start from it | `Sandbox.create({ snapshotId })` | `Sandbox.create({ checkpoint: name })` | `Sandbox.create(snapshotId)` |
+
+If your E2B code installs packages, snapshots, and starts sandboxes from the snapshot, move it to checkpoints, or build the packages into a template. A session with session environment variables set cannot be checkpointed. Checkpoints are switched on per account during the beta; until yours has them, the call throws. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md).
 
 ## Pause, resume and fork
 
@@ -424,7 +471,7 @@ A session created with `"browser": true` runs Chromium. Besides its DevTools por
 
 - **Act on the page over HTTP.** `POST /v1/sandboxes/{id}/actions` takes one action (`navigate`, `click`, `type`, `press`, `scroll`, `back`, `snapshot`, `select`, `hover`, `wait`, `upload`, `tab_open`, `tab_switch`, `tab_close`) and answers its `seq`; `GET …/actions/{seq}?wait=30` returns the page snapshot once it ends. In the SDK, `await session.browserAction({ kind: 'click', ref: 4 })` does both.
 - **Let a person watch or take over.** `POST /v1/sandboxes/{id}/live` (`{"control": true}` to allow takeover), `session.openLiveView({ control: true })` or `gregale sandbox browser watch <id> --control` returns a short-lived link. Agent actions are refused (`browser_human_control`) while the person holds control; retry them after the hand-back. The link carries a token: give it to the person, not to a model.
-- **Keep logins with a browser profile.** Create the session with `"browser_profile": {"name": "shop"}` (SDK `browserProfile: { name: 'shop' }`). The browser starts with the profile's cookies and storage, and a `read_write` session (the default) saves it back when it closes, when a person hands back control, and on `POST …/browser-profile:save` (`session.saveBrowserProfile()`). Profiles are sealed at rest and belong to your account; one live session at a time may hold a profile `read_write`, any number `read_only`. `gregale sandbox browser profiles list` and `rm <name>` manage them. Profiles count toward the snapshot storage quota, and each plan has a profile count and size limit (`SandboxBrowserProfilesMax`, `SandboxBrowserProfileMaxMB`); a profile unused for `SandboxBrowserProfileIdleDays` is deleted.
+- **Keep logins with a browser profile.** Create the session with `"browser_profile": {"name": "shop"}` (SDK `browserProfile: { name: 'shop' }`). The browser starts with the profile's cookies and storage, and a `read_write` session (the default) saves it back when it closes, when a person hands back control, and on `POST …/browser-profile:save` (`session.saveBrowserProfile()`). Profiles are sealed at rest and belong to your account; one live session at a time may hold a profile `read_write`, any number `read_only`. `gregale sandbox browser profiles list` and `rm <name>` manage them. Profiles count toward the snapshot storage quota, and each plan has a profile count and size limit (`SandboxBrowserProfilesMax`, `SandboxBrowserProfileMaxMB`); a profile unused for 30 days on Hobby or 90 days on Pro and Scale is deleted. Your account (for an organization's profile, its owners and admins) gets an email about a week before, and `profiles list` and `expires_at` in the API show the date; starting a session with the profile keeps it.
 - **Bring logins in and take them out as Playwright storageState.** A session loads a Playwright `storageState` file (cookies, and localStorage per origin) on top of its own, a profile's included: `gregale sandbox session create --browser --storage-state state.json`, `gregale sandbox browser state import <id> state.json`, SDK `storageState` on create or `session.loadStorageState(state)`, Python `storage_state=` or `browser_load_storage_state(state)`. `gregale sandbox browser state export <id> --output state.json`, `session.storageState()` and `browser_storage_state()` return the browser's cookies and the localStorage of the origins it has visited, in the same format, for Playwright's `newContext({ storageState })`. The file passes through a temporary `/workspace` file that is deleted once read; Gregale keeps no copy. Over the API it is the `storage_state_import` and `storage_state_export` actions with `storage_state: {"path": "/workspace/...", "remove": true}`; on the hosted MCP server, `gregale_sandbox_browser_storage_state_import` and `_export`, which answer counts and the path, never cookie values. A file is at most 4 MiB, 3000 cookies and 200 origins (`SandboxBrowserStorageState*`). It holds session cookies: keep it like a password (ADR-20261206194509).
 - **Print to PDF and capture the whole page.** The `pdf` action prints the active tab with Playwright's `page.pdf()` options in snake case (`format` Letter–A6, or `width`/`height`; `landscape`, `scale`, `print_background`, `page_ranges`, `margin`, `display_header_footer` with `header_template`/`footer_template`, `prefer_css_page_size`, `outline`, `tagged`). It writes the file into `/workspace` (`pdf.path`, `/workspace/page.pdf` by default) and Gregale keeps a copy for a day after the session ends, served as `application/pdf` at the action's `pdf_url` (`GET /v1/sandboxes/{id}/actions/{seq}/pdf`). A PDF is at most 25 MiB. Any page action that takes `screenshot: true` also takes `full_page: true` for the whole page instead of the viewport: each side at most 16,384 CSS pixels (a longer page is cut and the result says `screenshot_clipped`), within the 1 MiB screenshot cap (one over it is not kept and the result says `screenshot_too_large`). Use the CLI (`gregale sandbox browser pdf generate <id> --format A4 --print-background --margin 1cm --output invoice.pdf`, `gregale sandbox browser screenshot capture <id> --full-page --output page.jpg`), the SDKs (`session.pdf({ format: 'A4' })` and `fullPage` on `browserAction`; Python `browser_pdf(format="A4")` and `browser_screenshot(full_page=True)`), `gregale_browser` (`pdf` action, `full_page`) or the hosted MCP tools (`gregale_sandbox_browser_pdf`, `full_page` on `gregale_sandbox_browser_screenshot`) (ADR-20261208072512).
 - **Extract structured data.** The `extract` action has a model read the page and answer JSON that matches your JSON Schema: `extract.integration_id` (one of your AI gateway integrations; its provider bills your account, and its budgets and guardrails apply), `extract.model`, `extract.schema` (an object at the top level, at most 16 KiB, no remote `$ref`), and optionally `extract.instruction` and `extract.selector` (a CSS selector; only the matching elements are read). The page is read as text and structure, not pixels, cut at 100,000 characters (`page_truncated`). An answer that does not match the schema is asked for once more; a second miss ends the action with `sandbox_extract_invalid_output`. The result is `{data, url, title, page_truncated, integration_id, model, ai_request_id, usage}`; a session runs at most 50 extracts, and each has 120 seconds for the model's answer. `data` is page content a model read: it can be wrong. Use the CLI (`gregale sandbox browser data extract <id> --integration <id> --model gpt-4o-mini --schema @schema.json`), the SDKs (`session.extract({ integrationId, model, schema })`; Python `browser_extract(schema, integration_id=..., model=...)`), `gregale_browser` (`extract` action) or the hosted MCP tool `gregale_sandbox_browser_extract` (ADR-20261210083758).

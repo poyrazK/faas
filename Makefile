@@ -569,7 +569,7 @@ migrations-land: ## Merge origin/main into a migration-carrying branch: take mai
 	python3 scripts/migrations_land.py
 
 .PHONY: agent-eval-test
-agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live runs (ADR-20261026152009)
+agent-eval-test: ## Unit tests of agent-eval, first-hour acceptance and the sandbox benchmark; no live runs (ADR-20261026152009)
 	python3 scripts/agent-eval/agent_eval_test.py
 	python3 scripts/agent-eval/mcp_benchmark_test.py
 	python3 -I scripts/ops/management-mcp-client-acceptance_test.py
@@ -579,6 +579,7 @@ agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live 
 	python3 -I scripts/first-hour/qualify_release_test.py
 	python3 -I scripts/first-hour/onboarding_test.py
 	python3 scripts/ci/start-native_test.py
+	python3 -B scripts/sandbox-benchmark/benchmark_test.py
 
 AGENT_EVAL_AGENTS ?= claude
 AGENT_EVAL_TOOLSETS ?= core,all
@@ -2070,6 +2071,19 @@ sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against 
 	  *) echo "sandbox-adapters-smoke: unknown adapter $$a" >&2; exit 2 ;; \
 	  esac; \
 	done
+
+.PHONY: test-sandbox-agents-example
+test-sandbox-agents-example: ## examples/sandbox-agents through the real Claude Agent SDK, Pydantic AI, CrewAI, Google ADK and Vercel AI SDK, with a local fake model; needs Python 3.12 or 3.13, Node 22.10+ and npm
+	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
+	@cd examples/sandbox-agents/node && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && \
+	  npm install --no-save --ignore-scripts --no-audit --no-fund ../../../sdk/sandbox-e2b >/dev/null && npm test
+	@set -e; cd examples/sandbox-agents/python; for a in claude_agent pydantic_agent crewai_agent adk_agent; do \
+	  v=$$(mktemp -d); $(SANDBOX_AGENTS_PYTHON) -m venv $$v; $$v/bin/pip install -q --disable-pip-version-check -r requirements-$$a.txt; \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=../../../sdk/sandbox-e2b-python/src $$v/bin/python test_agents.py $$a || { rm -rf $$v; exit 1; }; \
+	  rm -rf $$v; done
+
+# CrewAI does not run on Python 3.14 yet.
+SANDBOX_AGENTS_PYTHON ?= $(shell command -v python3.12 || command -v python3.13 || echo python3)
 
 .PHONY: test-deepagents-sandbox
 test-deepagents-sandbox: ## @gregale/deepagents-sandbox (Deep Agents TypeScript backend, ADR-20261027090013 §12) unit tests against the pinned deepagents; needs Node 22.13+ and npm

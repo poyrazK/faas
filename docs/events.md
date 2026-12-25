@@ -1,9 +1,14 @@
 # Events and subscriptions
 
 Publish application events, subscribe workflows and consumers to them, and
-recover failed deliveries. Events are a preview; this page moved out of
-[event-driven workloads](event-driven.md) so that page can be published
-(#5709), and it is published when events reach beta.
+recover failed deliveries. Publishing, schemas, subscriptions and replays are
+in beta on Hobby, Pro and Scale.
+
+Some controls on this page are still a preview and are off until Gregale
+releases them to your account: deferred
+acknowledgments, delivery controls (pause,
+rate limits, circuit breakers, retry policies) and recovery jobs. Run
+`gregale feature list` to see what your account has.
 
 To consume records from a broker you run (Kafka, NATS JetStream, Redis
 Streams), use a broker trigger; its delivery guarantees, retries, ordering,
@@ -45,7 +50,7 @@ Event triggers reject schedule, timezone, fixed input, and overlap fields.
 Several events can start concurrent runs, subject to the existing app run quota.
 A run waiting on an event (`awaiting_event`) does not count toward that quota
 until the app has more parked runs than its plan's parked allowance: 100, 1,000
-and 10,000 per app on Hobby, Pro and Scale (ADR-20261023215834). Parked runs
+and 10,000 per app on Hobby, Pro and Scale. Parked runs
 beyond the allowance count as concurrent. A run woken by its event returns to
 `pending` and counts again, even when that takes the app over its quota; new
 runs are refused until the app is back under it. An event that would start a
@@ -61,14 +66,9 @@ through `gregale workflow list --app APP`, then use workflow status, attempt,
 and cancellation commands as usual. Ordinary subscription invocations remain
 visible through `gregale event deliveries APP`.
 
-Event starts are part of the workflow preview on Hobby and above. Enable
-`FAAS_WORKFLOWS_ENABLED=1` on apid and schedd and configure the gateway executor.
-Only the preferred live default deployment contributes workflow candidates;
+Event starts are part of workflows, on Hobby and above. Only the preferred live default deployment contributes workflow candidates;
 preview deployments, maintenance apps, inactive or held accounts, and apps
-requiring platform tenant context do not capture new recipients. Apply the
-migration and upgrade schedulers before deploying these manifests. Older
-schedulers cannot interpret workflow recipients safely. Drain accepted workflow
-receipts and finish or cancel their runs before rolling back binaries.
+requiring platform tenant context do not capture new recipients.
 
 At publish time Gregale captures matching source/type candidates with their
 workflow definitions and filters. Redeploying, disabling, or removing a trigger
@@ -94,10 +94,7 @@ through the workflow run and step commands. Disabling the workflow runtime
 leaves workflow recipients waiting without consuming new retry attempts. App
 handler side effects must remain idempotent because workflow steps may retry.
 
-See the [two-step event workflow recipe](../examples/event-workflows/README.md)
-and [ADR-432](adr/432-event-workflow-starts.md). Independent workflow admission
-and its upgrade requirements are recorded in
-[ADR-648](adr/648-independent-workflow-event-routing.md).
+See the [two-step event workflow recipe](../examples/event-workflows/README.md).
 
 ## Platform events
 
@@ -107,8 +104,7 @@ agent inbox. The thread has its own receipt history and needs no HTTP handler.
 
 Gregale publishes events about your own resources to your event bus, from
 `gregale.*` sources, so a subscription or a stored workflow can react to them
-without a webhook receiver
-([ADR-20261207230000](adr/20261207230000-platform-events-on-the-event-bus.md)):
+without a webhook receiver:
 
 | Source | Type | When | `data` |
 |---|---|---|---|
@@ -251,8 +247,7 @@ effects with an idempotency key or version check. See
 `expires_after_ms` bounds how long a delivery may wait before it starts. A
 delivery that has not started by then expires and is not run. Once a delivery
 has started, its deadline no longer applies: a failed attempt keeps retrying
-until it succeeds or is dead-lettered
-([ADR 20261031101000](adr/20261031101000-keyed-expiry-spares-started-work.md)).
+until it succeeds or is dead-lettered.
 Under `pending_updates: keep_latest`, a newer event for the key still
 supersedes a delivery that is waiting to retry; that is the policy's point.
 A dead-lettered keyed delivery whose deadline has passed cannot be replayed
@@ -301,14 +296,13 @@ A delivery whose handler fails is retried with backoff. That covers a handler
 that throws (the runner answers 500), any other 5xx, a timeout, and a handler
 that answers `408` or `429`. Any other 4xx means the handler refused the
 event, so it is not retried but moves straight to the dead-letter queue, where
-you can replay it after a fix
-([ADR 20261031100001](adr/20261031100001-event-delivery-failures.md)). Retries
+you can replay it after a fix. Retries
 are paced by the app's `retry_policy` in `gregale.yaml` when it sets one,
 waiting at most 5 minutes between attempts, otherwise 5 seconds
 doubling to 5 minutes, with ±20 % jitter. The plan limits the attempts (3 on
 Hobby, 10 on Pro, 25 on Scale), so a delivery that keeps failing is
 dead-lettered after about 15 seconds on Hobby, 20 minutes on Pro and 95
-minutes on Scale ([ADR 20261029190000](adr/20261029190000-event-delivery-retry-backoff.md)).
+minutes on Scale.
 A delivery with a `work_policy` holds the younger deliveries of its key while
 it waits, so it backs off only to 30 seconds and is dead-lettered after about
 15 seconds, 4 minutes or 11 minutes.
@@ -342,10 +336,8 @@ stored. Oversized events are rejected before acceptance with
 ### Subscription limits and removal
 
 On a production deploy, the `event_triggers` in `gregale.yaml` are the app's
-whole set of event subscriptions
-([ADR 20261031130000](adr/20261031130000-event-subscription-reconcile.md)).
-The set takes effect when that release serves all production traffic
-([release subscription activation](adr/20261129192000-release-owned-event-subscriptions.md)).
+whole set of event subscriptions.
+The set takes effect when that release serves all production traffic.
 New, removed, and changed subscriptions take effect together. A dark release
 keeps its proposed set for promotion. Rollback restores the target release's
 retained set, when available.
@@ -431,8 +423,7 @@ transaction as the side effect, so a repeat finds it and stops.
 Gregale keeps an accepted event's receipt until routing settles, then for the
 plan's settled-receipt window. The receipt is what makes a repeated
 publication of the same identity a duplicate, and what event recovery, replay
-preview and backfill read, so all of them follow the same window
-([ADR-20261023215834](adr/20261023215834-event-plan-caps.md)):
+preview and backfill read, so all of them follow the same window:
 
 | Plan | Settled-receipt window | Retained events | Retained bytes |
 |---|---:|---:|---:|
@@ -462,8 +453,7 @@ lives on the event's receipt: `gregale event deliveries APP` lists it, and
 `gregale event replay` or `gregale event recover` route it again while the
 receipt is kept. When the receipt is pruned at the end of the settled-receipt
 window, each failed recipient moves to the dead-letter queue as an
-`event_route` entry, kept for 30 days from the failure like other dead letters
-([ADR-20261026163443](adr/20261026163443-event-routing-failures-in-the-dead-letter-queue.md)):
+`event_route` entry, kept for 30 days from the failure like other dead letters:
 
 - `payload` is the published event and `error_kind` its `failure_code`;
   `error_detail` names the subscription, the event's source, id and type, when
@@ -546,14 +536,10 @@ which may share a receipt. Missing receipts retain their existing classification
 A false crossing flag does not guarantee protection: future waits and changing
 holds can still cause receipts to be pruned before recovery.
 
-Apply the retention-health migration before upgrading binaries. Remove the new
-alert rules and downgrade binaries before rolling it back. See
-[ADR-912](adr/912-event-retention-health.md).
-
 ### Pausing events
 
 Gregale can pause the event bus, platform-wide during an incident or for one
-account ([ADR-20261027125625](adr/20261027125625-events-kill-switch.md)).
+account.
 While it is paused:
 
 - Publishing answers `503 events_paused` with `Retry-After`, from
@@ -584,15 +570,14 @@ an app's runtime. Past the rate a request accepts nothing and answers `429
 event_publish_rate_limited` with the limit, the number of events it carried and
 `Retry-After`; retry the same events, with the same ids, after that delay. The
 rate is kept per API process, and the plan's retained event storage still bounds
-the sustained rate. See [ADR 20261026140000](adr/20261026140000-event-app-sources-and-publish-rate.md).
+the sustained rate.
 
 ### Publishing from inside your app
 
 Code running in your app can publish without an API key: POST one event
 envelope (at most 64 KiB) to the URL in `FAAS_EVENT_PUBLISH_ENDPOINT`. The
 platform fills in your account and app. The answer is the platform's
-decision on that event
-([ADR 20261031102000](adr/20261031102000-in-guest-publish-verdict.md)):
+decision on that event:
 
 | Status | Code | Meaning |
 |---|---|---|
@@ -664,8 +649,7 @@ handler execution succeeded.
 Newly accepted items follow input acceptance order. Duplicates keep their
 original position, rejections have none, and concurrent requests may interleave.
 Execution ordering still requires opted-in keyed delivery; there is no global
-ordering guarantee. Delivery remains at least once. See
-[ADR-911](adr/911-batch-event-publication.md).
+ordering guarantee. Delivery remains at least once.
 
 Gregale identifies an event by account, source, and id. Repeating that
 identity with the same type, schema version, and JSON data is safe. Changing
@@ -673,7 +657,7 @@ the content returns `409 Conflict` while the plan's [settled-receipt window](#se
 keeps the original receipt. Once that receipt is pruned, publishing the same
 identity again is a new event: it is delivered again under a delivery id of
 its own, which its receipt reports, even while the earlier delivery is still
-retained ([ADR 20261026010000](adr/20261026010000-event-reacceptance-delivery-identity.md)). Fanout work is stored with the event, so durable routing resumes after a
+retained. Fanout work is stored with the event, so durable routing resumes after a
 scheduler outage. Configured delivery age limits can expire stale recipients. New events capture
 their enabled source/type subscription candidates when they are accepted. A
 later subscription edit or deletion does not change that event's recipients;
@@ -693,34 +677,13 @@ cancellation and records success in one transaction. An expired routing worker
 cannot enqueue, supersede or cancel work. Recovery after an uncertain commit
 uses the stored checkpoint, including after delivery rows are pruned; it cannot
 admit another delivery or cancel work created later while the receipt is retained.
-This applies to both whole-event and independent-recipient routing once every
-scheduler is upgraded. Older receipts without snapshots and specialized object
-notification destinations keep their existing routing paths. See
-[ADR-613](adr/613-atomic-event-routing-handoff.md) for the transaction and upgrade
-boundary. Handler side effects still require application deduplication.
+Handler side effects still require application deduplication.
 
-Independent recipient routing is enabled by default (ADR-647). Each captured
-candidate has its own one-minute lease, renewed while a scheduler is still
-routing it (ADR-20261028131500), and backoff from five seconds to five
-minutes. A terminal recipient can be replayed while its siblings are routing
-or waiting to retry. Each replay gets a fresh twelve-attempt routing budget;
-the visible attempt count and history remain cumulative. Successful siblings
-are not rerun. On schedd, an unset `FAAS_EVENT_RECIPIENT_CLAIMS_ENABLED` or the
-value `1` enables adoption. Set it to `0` on every scheduler before a
-mixed-version upgrade; enable adoption after the migrations are applied and
-all API and scheduler writers support recipient ownership and atomic admission.
-Other nonempty values also disable adoption. Disabling adoption continues
-draining already adopted receipts and does not make old binaries safe to restore.
-Captured workflows use independent recipient routing too. Upgrade all
-schedulers to support atomic workflow recipient admission before enabling
-adoption during a mixed-version upgrade. Receipts without snapshots keep
-legacy routing. Explicitly disabled adoption keeps whole-event ownership for
-new receipts, including those with workflows.
-Subscription backfill jobs keep their existing recipient routing under either
-flag setting; start new jobs after the fleet upgrade is complete.
-See [ADR-647](adr/647-independent-event-routing-default.md) for qualification,
-upgrade, and fallback requirements, and
-[ADR-606](adr/606-independent-event-recipient-routing.md) for the ownership model.
+Each captured candidate is routed independently, with backoff from five seconds
+to five minutes. A terminal recipient can be replayed while its siblings are
+routing or waiting to retry. Each replay gets a fresh twelve-attempt routing
+budget; the visible attempt count and history remain cumulative. Successful
+siblings are not rerun.
 
 Publish acceptance means the event is committed on the control plane's
 primary database. Its standby replicates asynchronously, so if the primary is
@@ -728,8 +691,7 @@ lost in an unplanned failover, events accepted within the standby's
 replication lag (normally a few seconds) can be lost. A planned switchover
 loses nothing. If you must not lose an event, republish it with the same
 identity after a failover: one that survived answers `duplicate`, and one
-that was lost is accepted again. See
-[ADR 20261029093000](adr/20261029093000-event-ga-gate.md). A recipient marked
+that was lost is accepted again. A recipient marked
 `enqueued` has been handled by routing; normally it has an invocation, while
 work-policy `cancel_pending` creates a cancellation receipt instead; the receipt is `delivered` when all routing
 candidates settle, including terminal failures. Handler completion is tracked
@@ -778,8 +740,7 @@ unresolved older receipts without snapshots as `unattributed_receipts`. That
 count is account-wide and uses only the acceptance/age window, even with other
 filters. The API requires a read key, returns metadata with no-store caching,
 and bounds reads to five seconds. Narrow filters and retry on
-`event_backlog_read_timeout`. Apply the [backlog migration](adr/617-event-consumer-backlog-inspection.md)
-and consumer origin migration before upgrading the API. Workflow rows represent
+`event_backlog_read_timeout`. Workflow rows represent
 routing admission; after admission, inspect the workflow run and its steps for
 execution status and recovery. `workflow_routing` identifies a pending workflow
 admission that is not currently in a capacity wait, retry delay, or active lease.
@@ -1104,7 +1065,7 @@ checks a bounded batch on each sweep. If receipts remain unchecked at the end,
 the evidence is incomplete. A watch ending early is also inconclusive unless it
 confirmed a breach.
 
-Subscribe an [app webhook](adr/076-webhook-delivery.md) to `deployment.event_loss_detected`
+Subscribe an [app webhook](webhooks.md) to `deployment.event_loss_detected`
 for the first confirmed breach of each watch. The default action is `alert`.
 
 To opt in to automatic rollback, set `on_breach: rollback` under
@@ -1627,7 +1588,7 @@ gregale event replay-preview APP --subscription-id SUBSCRIPTION_UUID \
 ```
 
 The API is `GET /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview`;
-the Go client is `pkg/api.Client.PreviewEventReplay`. The range uses **platform
+the Go client method is `PreviewEventReplay`. The range uses **platform
 acceptance time** `[from, until)`, independent of producer event time. Events
 accepted before the subscription was created can match its current filter. The
 preview returns event metadata and receipt links without creating deliveries.
@@ -1648,8 +1609,7 @@ Settled receipts are kept for the plan's [settled-receipt window](#settled-recei
 receipts can survive longer. `earliest_retained_at` is account-wide and does not
 prove gap-free history. `history_complete` is always false. Retention can remove
 rows between pages, and delayed commits of older acceptances can change visible
-membership. This preview does not pin events or provide a frozen export. See
-[ADR-645](adr/645-subscription-retained-event-replay-preview.md) for the contract.
+membership. This preview does not pin events or provide a frozen export.
 
 To inspect historical workflow starts captured when each event was accepted,
 use the separate workflow replay preview:
@@ -1659,8 +1619,8 @@ gregale event workflow-replay-preview APP --workflow-name paid \
   --from 2026-10-01T00:00:00Z --until 2026-10-06T00:00:00Z --limit 50
 ```
 
-The API is `GET /v1/apps/{slug}/workflow-event-replay-preview`; the Go client is
-`pkg/api.Client.PreviewWorkflowEventReplay`. It scans retained envelopes in the
+The API is `GET /v1/apps/{slug}/workflow-event-replay-preview`; the Go client method is
+`PreviewWorkflowEventReplay`. It scans retained envelopes in the
 same half-open platform acceptance-time range and reports whether the named
 workflow was captured, whether its captured trigger filter matches, the latest
 routing checkpoint, and whether the durable `(outbox, workflow recipient)`
@@ -1675,8 +1635,7 @@ does not start workflow runs or create deliveries. It does not evaluate the
 current workflow definition for events where the workflow was not captured;
 those are reported as `not_captured`, while legacy envelopes without recipient
 snapshots are `unknown`. Counts are page-local, `history_complete` remains
-false, and continuation is not a frozen export. See
-[ADR-793](adr/793-workflow-event-replay-preview.md) for the contract.
+false, and continuation is not a frozen export.
 
 To start a currently eligible app workflow for retained events whose immutable
 recipient snapshot excluded it, create a durable workflow backfill:
@@ -1698,7 +1657,7 @@ deduplicates future jobs even after run retention removes the linked run.
 completion. Retryable quota and temporary target failures can be retried with
 `gregale event backfill retry JOB_UUID --yes`. The range bound, active-job
 quotas, retained-history coverage and pruning protection follow subscription
-backfills. See [ADR-794](adr/794-durable-workflow-event-backfill.md).
+backfills.
 
 To create actual independent deliveries for eligible historical events, start
 a durable backfill for the same ordinary subscription:
@@ -1753,8 +1712,7 @@ retention. An ended job cannot be retried; create a new one. Retry a bounded bat
 eligible routing failures with
 `gregale event backfill retry JOB_UUID --limit 100 --yes`; handler failures,
 retries and dead letters continue through their existing lifecycle. Completed
-job metadata and per-envelope outcomes are retained for 30 days. See
-[ADR-639](adr/639-durable-subscription-event-backfill.md) for the full contract.
+job metadata and per-envelope outcomes are retained for 30 days.
 
 Inspect outcomes when you need to locate a failed or skipped event:
 
@@ -1818,7 +1776,7 @@ A retryable backfill routing failure has the same selective routing recovery
 action, even while sibling events in the job are pending. Recovery resets just
 that delivery and keeps the job item and receipt consistent. Backfill handler
 failures use the same handler replay and dead-letter recovery as captured
-consumers. See [ADR-646](adr/646-unified-backfill-delivery-inspection.md).
+consumers.
 Routing replay and in-place dead-letter replay remain visible on the original
 receipt. Generic handler replay creates a new invocation with ledger-owned parent
 and root identity. The receipt preserves the original failure and adds `recovery`
@@ -1875,8 +1833,7 @@ identity and preserve the captured customer and environment. If the child has
 been pruned, its retained parent returns `invocation_replay_unavailable` and
 receipts suppress its handler replay action. Existing accepted replay IDs
 remain readable when an old deployment pin expires. Delivery remains at least
-once; applications still deduplicate external side effects. See
-[ADR-612](adr/612-durable-plain-invocation-replay.md).
+once; applications still deduplicate external side effects.
 
 Failed keyed handlers use `keyed_handler_replay`, which calls
 `POST /v1/invocations/{id}/replay-keyed`. It preserves the captured policy
@@ -1895,15 +1852,13 @@ Repeated keyed recovery requests return the same child, even after it completes.
 To recover again, target that child after it fails. If the child has been pruned
 while the parent remains, the parent cannot create another execution; receipts
 suppress that action. Queue-bound dead letters retain their existing in-place
-replay path. See [ADR-609](adr/609-safe-keyed-invocation-replay.md) for ordering,
-expiry and retention behavior.
+replay path.
 
 Keyed dead-letter replay keeps the original receipt and sequence. It waits
 for any same-key invocation or broker delivery already running, including a
 later sequence. An expired lease must be recovered before the replay can
 proceed. Once that ownership is resolved, pending work follows sequence order;
 other keys remain eligible. Replay preserves the original pending expiry.
-See [ADR-610](adr/610-keyed-dead-letter-replay-claim-exclusion.md).
 
 Inspect the original handler's delivery attempts and its trusted replay children:
 
@@ -1923,7 +1878,7 @@ Only recorded, retained attempts are shown. History starts with claims made
 after the attempt-ledger upgrade and is not backfilled. Closed attempts expire
 after at most 30 days, earlier for shorter result retention or invocation
 deletion; running attempts are not pruned. An empty history does not establish
-that no delivery occurred. See [ADR-611](adr/611-invocation-backed-event-attempt-history.md).
+that no delivery occurred.
 
 List a consumer's retained replay executions, newest first:
 
@@ -1994,8 +1949,7 @@ Use `--subscription-id` to narrow the view and `--before` with `next_before` fro
 JSON output to page through older rows. Cursors remain valid when their detail
 row is removed, although an older page may become empty. Summaries reflect current
 observations independently of the page cursor. Recovery uses the durable recipient
-checkpoint and does not depend on retaining every history row. See
-[ADR-616](adr/616-bounded-event-routing-history.md).
+checkpoint and does not depend on retaining every history row.
 
 To retry one terminal pre-invocation failure, pass its event ID, source, and
 subscription ID from the failure row:
@@ -2274,8 +2228,7 @@ Policies are captured at event publication or backfill job creation. Changing
 or resetting configuration leaves those snapshots intact. Reapplying a manifest
 without a retry block restores legacy defaults for future events: 12 attempts,
 5s initial backoff, 5m maximum, no duration bound, and jitter disabled. Legacy
-snapshots use those same defaults. Apply the migration and upgrade all routing
-workers before enabling custom policies.
+snapshots use those same defaults.
 
 Receipt routing diagnostics expose the captured `routing_retry_policy`,
 `retry_spent_ms`, and `retry_stop_reason`. Retained routing attempt history
@@ -2336,7 +2289,7 @@ and POST to `/reset` closes an enabled breaker. Policy fields are
 `failure_threshold_pct`, `min_samples`, `window_seconds`, `cooldown_seconds`,
 `probe_successes`, `recovery_max_rate_per_second`, and `recovery_seconds`.
 Reads require `apps:read` or `admin`; writes require `deploy:write` or `admin`
-and MFA. Apply the migration and upgrade all routing workers before enabling.
+and MFA.
 
 ### Per-consumer delivery age limits
 
@@ -2395,7 +2348,7 @@ has passed. The override applies to that replay generation, or to the explicitly
 created historical backfill job. It is persisted and audited, while ordering,
 deduplication, manual pause, and circuit controls still apply. Bulk retry and
 recovery never silently override age; recovery skips items that expire after
-selection. Apply the migration and upgrade all routing workers before enabling.
+selection.
 
 ## Select schema versions per application consumer
 

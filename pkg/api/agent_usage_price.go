@@ -27,6 +27,14 @@ func (p AgentUsagePrice) Amount(aiCostMillicents, computeMBMillis int64) int64 {
 	return total.Int64()
 }
 
+// AgentRunComputeCostMillicents is what hosted agent runs' billable memory is
+// worth to the account that runs them: plan GB-hours at AgentUsedRAMConversion
+// and the overage rate, rounded down. It ignores the plan's included GB-hours,
+// as a sandbox session's usage value does.
+func AgentRunComputeCostMillicents(billableMBMillis int64) int64 {
+	return OverageMillicentsForBillableMBSeconds(billableMBMillis / 1000 * AgentUsedRAMConversion)
+}
+
 // roundedShare is a * b / of, rounded half up.
 func roundedShare(a, b, of int64) *big.Int {
 	n := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
@@ -49,17 +57,19 @@ var agentRunOutcomes = map[string]bool{
 	"rejected":              true,
 
 	// The agent, its settings, the seller or the customer.
-	"":                         false, // the harness exited, timed out or ran out of memory
-	"cancelled":                false,
-	"tenant_suspended":         false,
-	"output_limit":             false,
-	"checkout_failed":          false,
-	"checkout_too_large":       false,
-	"context_unavailable":      false,
-	"image_unavailable":        false,
-	"invalid_run":              false,
-	"delivery_failed":          false,
-	"delivery_outcome_unknown": false,
+	"":                          false, // the harness exited, timed out or ran out of memory
+	"cancelled":                 false,
+	"tenant_suspended":          false,
+	"output_limit":              false,
+	"checkout_failed":           false,
+	"checkout_too_large":        false,
+	"context_unavailable":       false,
+	"image_unavailable":         false,
+	"invalid_run":               false,
+	"delivery_failed":           false,
+	"delivery_outcome_unknown":  false,
+	AgentOutcomeBudgetExhausted: false,
+	AgentOutcomeResultSchema:    false,
 }
 
 // AgentRunPlatformFault reports whether Gregale ended a run that did not

@@ -4,13 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "harbor-gregale"
-version = "0.1.0b1"
-description = "Run Harbor (Terminal-Bench) trials in Gregale sandbox sessions (ADR-20261027090013 §12). Not published until sandbox sessions launch."
+version = "0.1.0b2"
+description = "Run Harbor (Terminal-Bench) trials in Gregale sandbox sessions, and write cards for RL environments."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["harbor>=0.31.0,<0.32.0", "gregale-sandbox-e2b==0.1.0b1"]
-classifiers = ["Private :: Do Not Upload"]
+dependencies = ["harbor>=0.31.0,<0.32.0", "gregale-sandbox-e2b==0.1.0b2", "pyyaml>=6"]
+classifiers = ["Development Status :: 4 - Beta", "Programming Language :: Python :: 3"]
+
+[project.scripts]
+harbor-gregale = "harbor_gregale.cli:main"
+
+[project.urls]
+Homepage = "https://gregale.dev/docs/sandbox-beta"
+Source = "https://github.com/poyrazK/faas/tree/main/sdk/harbor-gregale"
 
 [tool.setuptools.packages.find]
 where = ["src"]

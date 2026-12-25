@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,7 +43,9 @@ type Claim struct {
 	RAMMB        int
 	TimeoutSec   int
 	Attempt      int
-	Harness      Harness
+	// LostNodeID is where the run's last attempt was lost; "" for a first one.
+	LostNodeID string
+	Harness    Harness
 	// ImageKey is the storage key of the image Gregale built for the version
 	// (ADR-20261223120000 §6); "" for a preset, or when it is not stored.
 	ImageKey string
@@ -76,7 +79,13 @@ type Claim struct {
 	// KeepWorkspace keeps the run's workspace, and Continue is the one it
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
-	Continue      *Continuation
+	// ConversationID is the conversation the run is a turn of, if any.
+	ConversationID string
+	Continue       *Continuation
+	// ResultSchema is the JSON Schema the run's result must match, and
+	// Deliveries what a succeeded run delivers (ADR-20261224190100).
+	ResultSchema json.RawMessage
+	Deliveries   []Delivery
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
 }
@@ -97,7 +106,8 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 	maxStarted int) (claim Claim, found bool, err error) {
 	var runID string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		window := sqlc.ListClaimableAgentRunAccountsParams{RetryDelaySeconds: api.AgentRunRequeueDelaySec, MaxRows: claimWindow}
+		window := sqlc.ListClaimableAgentRunAccountsParams{RetryDelaySeconds: api.AgentRunRequeueDelaySec,
+			RestartDelaySeconds: api.AgentRunRestartDelaySec, MaxRows: claimWindow}
 		for _, plan := range api.Plans {
 			window.Plans = append(window.Plans, string(plan))
 			window.CustomerMax = append(window.CustomerMax, int32(api.AgentCustomerShare(maxLive(string(plan)))))
@@ -115,7 +125,8 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				continue
 			}
 			head, err := s.q.ReadClaimableAgentRunHead(ctx, tx, sqlc.ReadClaimableAgentRunHeadParams{
-				AccountID: accountID, CustomerRoom: room.customer, RetryDelaySeconds: api.AgentRunRequeueDelaySec})
+				AccountID: accountID, CustomerRoom: room.customer, RetryDelaySeconds: api.AgentRunRequeueDelaySec,
+				RestartDelaySeconds: api.AgentRunRestartDelaySec})
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
@@ -192,8 +203,8 @@ func (s *Store) claimable(ctx context.Context, tx pgx.Tx, accountID string, maxL
 }
 
 // MarkRunning records the placement and the run's model spend cap, and moves
-// the run to running: from here a lost lease fails the run instead of
-// queueing it again. The AI gateway enforces the cap (ADR-20261027090010 §7).
+// the run to running: from here a lost lease fails or restarts the run
+// (RestartRun) instead of only queueing it again. The AI gateway enforces the cap (ADR-20261027090010 §7).
 func (s *Store) MarkRunning(ctx context.Context, runID, token, nodeID, instanceID string, aiBudgetMillicents int64) error {
 	return s.MarkRunningCredited(ctx, runID, token, nodeID, instanceID, aiBudgetMillicents, 0)
 }
@@ -391,6 +402,9 @@ type Finish struct {
 	DeliveriesOff bool
 	// Workspace is what the run left for a follow-up; nil records nothing.
 	Workspace *SavedWorkspace
+	// Reply is what the harness answered, when the run is a conversation's
+	// turn (ADR-20261224213000).
+	Reply Reply
 	// Usage is measured usage RecordUsage could not store; nil records
 	// nothing. A sold run is charged for its memory by it.
 	Usage *Usage
@@ -424,9 +438,15 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		if err != nil || delivering {
 			return err
 		}
+		if err := s.explainBudgetStop(ctx, tx, runID, &f); err != nil {
+			return err
+		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
-			OutcomeMessage: optText(f.OutcomeMessage), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+			OutcomeMessage: optText(truncateMessage(f.OutcomeMessage)), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
 		if err := fenced(n, err, "finish run"); err != nil {
+			return err
+		}
+		if err := s.saveReply(ctx, tx, runID, f.Reply); err != nil {
 			return err
 		}
 		if err := s.q.InsertAgentRunOutputs(ctx, tx, outputs); err != nil {
@@ -441,6 +461,11 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 // announced and never twice (ADR-20261027090010 §8). It reads what it announces from
 // the transaction: the run, its outputs and its deliveries.
 func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID string) error {
+	// Every way a run ends comes here, so a conversation's turn always gets
+	// a reply; one without text when none was saved.
+	if err := s.saveReply(ctx, tx, runID, Reply{}); err != nil {
+		return err
+	}
 	row, err := s.q.GetAgentRun(ctx, tx, sqlc.GetAgentRunParams{RunID: runID, AccountID: accountID})
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)
@@ -485,29 +510,102 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	return nil
 }
 
-// ExpireLeases queues expired starting runs again and fails expired
-// running ones, which may have reached a VM and are never replayed.
-func (s *Store) ExpireLeases(ctx context.Context) (requeued, failed int64, err error) {
-	if requeued, err = s.q.RequeueExpiredStartingAgentRuns(ctx, s.pool); err != nil {
-		return 0, 0, fmt.Errorf("requeue expired runs: %w", err)
+// Reasons a run's attempt was lost (ADR-20261224110000).
+const (
+	LostTransport = "transport_failed"
+	LostLease     = "lease_lost"
+)
+
+// Expired is what ExpireLeases did.
+type Expired struct {
+	Requeued  int64 // starting runs, which reached no VM
+	Restarted int64 // running runs, queued as their next attempt
+	Failed    int64
+}
+
+// ExpireLeases queues expired starting runs again. An expired running run
+// restarts if it has not acted outside its VM and has an attempt left of
+// maxAttempts, and fails otherwise. maxAttempts 1 restarts none.
+func (s *Store) ExpireLeases(ctx context.Context, maxAttempts int) (Expired, error) {
+	requeued, err := s.q.RequeueExpiredStartingAgentRuns(ctx, s.pool)
+	if err != nil {
+		return Expired{}, fmt.Errorf("requeue expired runs: %w", err)
 	}
+	out := Expired{Requeued: requeued}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := s.q.FailExpiredRunningAgentRuns(ctx, tx)
+		rows, err := s.q.LockExpiredRunningAgentRuns(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("fail expired runs: %w", err)
+			return fmt.Errorf("lock expired runs: %w", err)
 		}
 		for _, row := range rows {
+			restarted, err := s.restart(ctx, tx, row.AccountID, row.ID, LostLease, maxAttempts)
+			if err != nil {
+				return err
+			}
+			if restarted {
+				out.Restarted++
+				continue
+			}
+			if _, err := s.q.FailExpiredAgentRun(ctx, tx, row.ID); err != nil {
+				return fmt.Errorf("fail expired run: %w", err)
+			}
 			if err := s.notifyFinished(ctx, tx, row.AccountID, row.ID); err != nil {
 				return err
 			}
+			out.Failed++
 		}
-		failed = int64(len(rows))
 		return nil
 	})
 	if err != nil {
-		return requeued, 0, err
+		return Expired{Requeued: requeued}, err
 	}
-	return requeued, failed, nil
+	return out, nil
+}
+
+// RestartRun queues a running run whose machine was lost as its next
+// attempt, fenced on the lease. It reports false, and changes nothing, for a
+// run that must fail instead: it may have acted outside its VM, was
+// cancelled, or has used its maxAttempts.
+func (s *Store) RestartRun(ctx context.Context, runID, token, reason string, maxAttempts int) (restarted bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		accountID, err := s.q.LockLeasedAgentRun(ctx, tx, sqlc.LockLeasedAgentRunParams{RunID: runID, LeaseToken: token})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("lock lost run: %w", err)
+		}
+		restarted, err = s.restart(ctx, tx, accountID, runID, reason, maxAttempts)
+		return err
+	})
+	return restarted && err == nil, err
+}
+
+// restart moves a locked running run to its next attempt when it may, and
+// clears what the lost attempt left open.
+func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason string, maxAttempts int) (bool, error) {
+	attempt, err := s.q.RestartAgentRun(ctx, tx, sqlc.RestartAgentRunParams{RunID: runID, MaxAttempts: int32(maxAttempts),
+		RestartDelaySeconds: api.AgentRunRestartDelaySec})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("restart run: %w", err)
+	}
+	if err := s.q.ReleaseAgentRunApprovals(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("release the lost attempt's approvals: %w", err)
+	}
+	if err := s.q.DropAgentRunUsage(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("drop the lost attempt's usage: %w", err)
+	}
+	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("drop the lost attempt's live text: %w", err)
+	}
+	if err := s.q.AppendAgentRunRestartEvent(ctx, tx, sqlc.AppendAgentRunRestartEventParams{RunID: runID, AccountID: accountID,
+		Attempt: attempt, Reason: reason}); err != nil {
+		return false, fmt.Errorf("record the restart: %w", err)
+	}
+	return true, nil
 }
 
 // CancelSuspendedTenantRuns cancels the queued runs of suspended platform
@@ -579,12 +677,18 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	}
 	c := Claim{RunID: row.ID, AccountID: row.AccountID, Plan: row.Plan, AgentID: row.AgentID, AgentName: row.AgentName,
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, RAMMB: int(row.RamMb.Int32),
-		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), Template: row.PromptTemplate, LeaseToken: token,
+		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), LostNodeID: row.LostNodeID, Template: row.PromptTemplate, LeaseToken: token,
 		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+	if row.RequestedAiBudgetMillicents.Valid {
+		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
+	}
+	if err := json.Unmarshal(row.Deliveries, &c.Deliveries); err != nil {
+		return Claim{}, fmt.Errorf("decode deliveries: %w", err)
+	}
 	if row.GithubRepository.Valid {
 		c.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
 			InstallationID: row.GithubInstallationID.Int64}
@@ -631,4 +735,14 @@ func optPtrInt(n *int) pgtype.Int4 {
 		return pgtype.Int4{}
 	}
 	return pgtype.Int4{Int32: int32(*n), Valid: true}
+}
+
+// compactJSON undoes the spaces jsonb adds, which could take a document over
+// the size it was accepted at.
+func compactJSON(raw []byte) json.RawMessage {
+	var buf bytes.Buffer
+	if len(raw) == 0 || json.Compact(&buf, raw) != nil {
+		return raw
+	}
+	return buf.Bytes()
 }

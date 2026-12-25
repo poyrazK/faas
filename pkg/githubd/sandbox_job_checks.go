@@ -22,6 +22,7 @@ import (
 // on pull requests (ADR-20261223224611 §7). apid owns the runs and jobs.
 type SandboxJobCheckStore interface {
 	ClaimSandboxJobPullRequestCheck(ctx context.Context, start bool) (agentstore.SandboxJobPullRequestCheck, error)
+	SandboxPipelineProgress(ctx context.Context, account, runID string) (agentstore.SandboxPipelineProgress, error)
 	RenewSandboxJobPullRequestCheck(context.Context, agentstore.SandboxJobPullRequestCheck) (agentstore.SandboxJobPullRequestCheck, error)
 	SaveSandboxJobPullRequestCheck(context.Context, agentstore.SandboxJobPullRequestCheck) error
 	DelaySandboxJobPullRequestCheck(context.Context, agentstore.SandboxJobPullRequestCheck, time.Duration) error
@@ -82,17 +83,27 @@ func DeliverSandboxJobCheck(ctx context.Context, store SandboxJobCheckStore, che
 			job = &found
 		}
 	}
-	payload, report := sandboxJobCheckPayload(check, job)
+	var pipeline *agentstore.SandboxPipelineProgress
+	if check.WorkflowRunID != "" {
+		found, err := store.SandboxPipelineProgress(ctx, check.AccountID, check.WorkflowRunID)
+		if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			pipeline = &found
+		}
+	}
+	payload, report := sandboxJobCheckPayload(check, job, pipeline)
 	if !report {
 		return store.SaveSandboxJobPullRequestCheck(ctx, check)
 	}
 	completed := payload.Status == checkCompleted
-	if check.Completed && !completed {
+	if check.Completed && (!completed || check.Restarted) {
 		if check, err = store.RenewSandboxJobPullRequestCheck(ctx, check); err != nil {
 			return err
 		}
 	}
-	payload.ExternalID = "gregale-sandbox-job:" + check.RunID + ":" + strconv.Itoa(check.Number)
+	payload.ExternalID = sandboxJobCheckExternalID(check.RunID, check.Number)
 	digest, err := sandboxJobCheckDigest(payload)
 	if err != nil {
 		return err

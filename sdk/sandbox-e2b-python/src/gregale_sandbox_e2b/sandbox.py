@@ -14,7 +14,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import quote, urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
@@ -35,6 +35,8 @@ from .errors import (
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
 from . import volume as volume_module
 from .sync import SyncResult, sync_workspace
+from .syncrun import RunSyncedResult, run_synced
+from .wsync import Selected as SyncSelected
 from .syncwatch import SyncWatch, watch_workspace
 
 #: The harness presets a template name may be.
@@ -720,7 +722,7 @@ class Sandbox:
             f._conn.wait_ready()
         return forks
 
-    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None) -> str:
+    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None, allowed_ips: Optional[List[str]] = None) -> str:
         """Exposes a port at its preview URL and answers its host.
 
         A private port's preview token is what preview_token(port) returns.
@@ -731,12 +733,22 @@ class Sandbox:
         TCP port is open to anyone who knows its address, whatever the
         visibility; a paused session refuses its connections until it
         resumes.
+
+        allowed_ips lets only these client addresses or CIDR ranges reach
+        the port, over its preview and its TCP port; a private port still
+        needs its token. Left out, the port keeps its list; [] removes it. A
+        network with IPv6 needs its IPv6 range in the list too.
         """
         body: Dict[str, Any] = {"port": port, "visibility": visibility or self._port_visibility}
         if tcp is not None:
             body["tcp"] = tcp
+        if allowed_ips is not None:
+            body["allowed_ips"] = list(allowed_ips)
         view = self._conn.control("POST", "/ports", json_body=body)
         self._ports[port] = view
+        if allowed_ips and not view.get("allowed_ips"):
+            # An apid that ignores allowed_ips leaves the port open.
+            raise SandboxException(f"this Gregale did not restrict sandbox port {port} to allowed_ips; the port stays exposed without the restriction")
         if tcp is True and not view.get("tcp_address"):
             raise SandboxException(f"this Gregale gives sandbox port {port} no public TCP port; the port stays exposed at its preview URL")
         if tcp is False and view.get("tcp_address"):
@@ -766,6 +778,7 @@ class Sandbox:
         allow_deletes: bool = False,
         merge: bool = True,
         state_dir: Optional[str] = None,
+        only: Optional[Sequence[Union[str, SyncSelected]]] = None,
     ) -> SyncResult:
         """Gregale only: keeps local_dir and a /workspace directory (to, default
         /workspace) in step, three-way against the base the last sync agreed
@@ -780,14 +793,28 @@ class Sandbox:
         sandbox's copy as <path>.remote-conflict. A sync that would lose more
         than 50 files on one side, or over a quarter of the synced files,
         changes nothing and reports them in held_deletes unless allow_deletes
-        is set. dry_run plans only. Ignores
+        is set. dry_run plans only. only syncs just these paths, each a file or
+        a directory with everything under it, and lists the others that differ
+        in left_out; SyncSelected(path, version) with the version a dry run
+        planned raises if the sandbox changed the file since. Ignores
         node_modules/ and the like, the root's .gitignore and .gregaleignore
         and nested .gitignore files; .git is never synced. An edit to a
         large file sends only the chunks around it; a sync holds up to
         SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
         sync` for bigger ones and the git fast path.
         """
-        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir)
+        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir, only=only)
+
+    def run_synced(self, local_dir: str, cmd: Union[str, List[str]], **options: Any) -> RunSyncedResult:
+        """Gregale only: syncs local_dir, runs cmd in the synced directory as
+        commands.run does, and syncs again to bring back the files it changed.
+
+        options are sync's (but for direction and dry_run) and cwd, envs,
+        user, timeout, on_stdout and on_stderr. Nothing runs when the first
+        sync is not applied. A non-zero exit is returned in command, not
+        raised.
+        """
+        return run_synced(self._conn, self.commands, local_dir, cmd, **options)
 
     def sync_watch(
         self,
@@ -1167,6 +1194,11 @@ class Sandbox:
         return volume_module.delete_resource(opts, f"/v1/sandbox-checkpoints/{quote(name, safe='')}", f"checkpoint {name}")
 
     def create_snapshot(self) -> "SnapshotInfo":
+        """Saves the files in /workspace; Sandbox.create(snapshot_id=...) starts from them.
+
+        Unlike E2B's call it keeps no memory, processes or files outside
+        /workspace: create_checkpoint keeps those.
+        """
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
 

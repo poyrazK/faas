@@ -60,6 +60,7 @@ class FakeGregale {
       url: `https://${port}-${ID}.preview.test`,
       created_at: '2026-11-05T00:00:00Z',
       ...(visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
+      ...(this.allowlists.get(port)?.length ? { allowed_ips: this.allowlists.get(port) } : {}),
       ...(address ? { tcp_public_port: Number(address.slice(address.lastIndexOf(':') + 1)), tcp_address: address } : {}),
     };
   }
@@ -68,6 +69,9 @@ class FakeGregale {
   /** An apid of the previous release: it ignores tcp. */
   ignoreTcp = false;
   exposed = new Map<number, string>();
+  allowlists = new Map<number, string[]>();
+  /** An apid of the previous release: it ignores allowed_ips. */
+  ignoreAllowlist = false;
   fileLinks: Record<string, unknown>[] = [];
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
@@ -235,6 +239,7 @@ class FakeGregale {
       const req = JSON.parse(text);
       this.ports.push(req);
       this.exposed.set(req.port, req.visibility);
+      if (req.allowed_ips && !this.ignoreAllowlist) this.allowlists.set(req.port, req.allowed_ips);
       if (req.tcp === true && !this.ignoreTcp) this.tcp.set(req.port, this.tcpAnswer ?? `tcp.test:${50000 + req.port}`);
       if (req.tcp === false && !this.ignoreTcp) this.tcp.delete(req.port);
       return json(201, this.portView(req.port));
@@ -273,7 +278,7 @@ class FakeGregale {
       return json(201, { url: `https://9223-${ID}.preview.test/?t=sbxp1.live`, mode: JSON.parse(text).control ? 'control' : 'view', expires_at: '2026-11-05T01:00:00Z' });
     }
     if (control && method === 'GET' && path === '/v1/desktop-profiles') {
-      return json(200, { items: [{ name: 'home', bytes: 4096, generation: 1, created_at: 'c', updated_at: 'u', last_used_at: 'l' }] });
+      return json(200, { items: [{ name: 'home', bytes: 4096, generation: 1, created_at: 'c', updated_at: 'u', last_used_at: 'l', expires_at: 'e' }] });
     }
     if (control && method === 'DELETE' && path.startsWith('/v1/desktop-profiles/')) {
       this.desktopProfilesDeleted.push(decodeURIComponent(path.slice('/v1/desktop-profiles/'.length)));
@@ -647,6 +652,24 @@ test('public TCP ports', async () => {
   assert.deepEqual(await session.exposeTcpPort(6379), { port: 6379, host: '2001:db8::1', publicPort: 50001, address: '[2001:db8::1]:50001' });
 });
 
+// adr: 20261224140700 — portAllowedIps goes with every port the session
+// exposes; giving a TCP port up sends none, so the port keeps its list.
+test('portAllowedIps restricts the ports it exposes', async () => {
+  const { fake, client } = setup();
+  const portAllowedIps = ['203.0.113.0/24'];
+  const session = await client.create({ manifest: new Manifest({ entries: {} }), options: { portAllowedIps } });
+  await session.resolveExposedPort(3000);
+  await session.exposeTcpPort(5432);
+  await session.releaseTcpPort(5432);
+  assert.deepEqual(fake.ports, [
+    { port: 3000, visibility: 'private', allowed_ips: portAllowedIps },
+    { port: 5432, visibility: 'private', tcp: true, allowed_ips: portAllowedIps },
+    { port: 5432, visibility: 'private', tcp: false },
+  ]);
+  fake.ignoreAllowlist = true;
+  await assert.rejects(session.resolveExposedPort(8080), /did not restrict/);
+});
+
 test('releasing a TCP port exposes nothing and keeps the visibility', async () => {
   const { fake, client } = setup();
   const session = await client.create();
@@ -789,7 +812,7 @@ test('desktop profiles', async () => {
   assert.equal(fake.created?.browser_profile, undefined);
   assert.deepEqual(await session.saveDesktopProfile(), { bytes: 4096, sha256: 'ef' });
   assert.equal(fake.desktopProfileSaves, 1);
-  assert.deepEqual(await client.listDesktopProfiles(), [{ name: 'home', bytes: 4096, generation: 1, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l' }]);
+  assert.deepEqual(await client.listDesktopProfiles(), [{ name: 'home', bytes: 4096, generation: 1, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', expiresAt: 'e' }]);
   await client.deleteDesktopProfile('home');
   assert.deepEqual(fake.desktopProfilesDeleted, ['home']);
 });

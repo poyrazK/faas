@@ -67,6 +67,17 @@ faas_sandbox_browser_request_rules: true
 # vmmd, agentd and meterd run a release that carries it (an older meterd
 # would send the request as a CAPTCHA), and the live view is on.
 faas_sandbox_browser_help: false
+# ADR-20261223230500 §9: hosted runs on browser sessions, in two steps.
+# faas_sandbox_browser_run_workers has agentd run the runs' tool calls
+# (FAAS_AGENTD_SANDBOX_BROWSER_RUNS); the model turns are the desktop runs'
+# worker in outboundd. faas_sandbox_browser_runs then opens the routes on
+# apid (FAAS_SANDBOX_BROWSER_RUNS). Both render on only with
+# faas_sandbox_browser_help (a run asks a person). Off until every agentd,
+# outboundd and vmmd runs a release that carries browser runs and the agent
+# base image with help_status is staged
+# (docs/runbooks/SandboxSessionsSwitchOn.md, "Browser runs").
+faas_sandbox_browser_run_workers: false
+faas_sandbox_browser_runs: false
 # Amendment 2: type_secret, a browser agent typing a session credential it
 # knows only by name. Off until agentd, vmmd and the agent-base image on every
 # node run a release that carries it; renders on only with
@@ -152,6 +163,11 @@ faas_sandbox_browser_live: true
 # this in step with group_vars/compute_nodes/sandbox_previews.yml: apid mints
 # the URLs, every compute node's gatewayd-internal serves them.
 faas_sandbox_previews: true
+# ADR-20261224140700 §6: IP allowlists (allowed_ips) on sandbox ports. Turn
+# this on only once gatewayd-public and every node's gatewayd-internal run a
+# release that enforces them: an older gateway ignores the list and serves
+# the port to anyone.
+faas_sandbox_preview_allowlist: false
 
 # ADR-20261223130000 §5: private.apps (sandboxes call internal apps that list
 # the environment in sandbox_caller_environments) and private.group (sandboxes

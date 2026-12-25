@@ -118,6 +118,7 @@ func TestGuestArchiveIsRecordedAsTheHostCountedIt(t *testing.T) {
 		{"false digest", "archive", `{"bytes":7,"entries":1,"sha256":"00"}`, true},
 		{"false size", "archive", `{"bytes":1,"entries":1}`, false},
 		{"over its reservation", "an archive over it", `{"bytes":7,"entries":1}`, false},
+		{"empty", "", `{"bytes":0,"entries":0}`, false},
 		{"negative entries", "archive", `{"bytes":7,"entries":-1}`, false},
 		{"negative unpacked size", "archive", `{"bytes":7,"entries":1,"unpacked_bytes":-1}`, false},
 	} {

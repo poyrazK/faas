@@ -3875,3 +3875,11 @@ func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader)
 func SandboxNameProblem(name string, getOrCreate bool, count int, checkpoint string) string {
 	return sandboxNameProblem(name, getOrCreate, count, checkpoint)
 }
+
+// CanaryAudienceFlags builds deploy's customer stage flags.
+func CanaryAudienceFlags(who, duration string) canaryAudienceFlags {
+	return canaryAudienceFlags{who: who, duration: duration}
+}
+
+var ApplyCanaryAudience = canaryAudienceFlags.apply
+var AddCanaryAudience = canaryAudienceFlags.addTo

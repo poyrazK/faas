@@ -202,6 +202,7 @@ from .ai_supplied_model_output_limit_field import AISuppliedModelOutputLimitFiel
 from .ai_task_agent_pins import AITaskAgentPins
 from .ai_task_assignment import AITaskAssignment
 from .ai_task_assignment_arm import AITaskAssignmentArm
+from .ai_task_ci_evidence import AITaskCIEvidence
 from .ai_task_config import AITaskConfig
 from .ai_task_fallback_arm import AITaskFallbackArm
 from .ai_task_fallback_group import AITaskFallbackGroup
@@ -226,7 +227,6 @@ from .ai_task_recommendation_action import AITaskRecommendationAction
 from .ai_task_report import AITaskReport
 from .ai_task_rollout import AITaskRollout
 from .ai_task_rollout_config import AITaskRolloutConfig
-from .ai_task_rollout_config_ci import AITaskRolloutConfigCi
 from .ai_task_rollout_decision import AITaskRolloutDecision
 from .ai_task_rollout_decision_action import AITaskRolloutDecisionAction
 from .ai_task_rollout_launch import AITaskRolloutLaunch
@@ -1057,6 +1057,8 @@ from .cache_wake_refill_impact_state import CacheWakeRefillImpactState
 from .cache_wake_refill_pause import CacheWakeRefillPause
 from .cache_wake_refill_window import CacheWakeRefillWindow
 from .canary_advance_response import CanaryAdvanceResponse
+from .canary_audience import CanaryAudience
+from .canary_audience_request import CanaryAudienceRequest
 from .canary_cache_preparation import CanaryCachePreparation
 from .canary_cache_preparation_policy import CanaryCachePreparationPolicy
 from .canary_cache_preparation_recovery_action import CanaryCachePreparationRecoveryAction
@@ -3180,9 +3182,11 @@ from .get_obs_runtime_builds_expected_role import GetObsRuntimeBuildsExpectedRol
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
 from .get_org_managed_postgres_table_health_sort import GetOrgManagedPostgresTableHealthSort
+from .get_org_project_environment_include import GetOrgProjectEnvironmentInclude
 from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_profile_capture_view_kind import GetProfileCaptureViewKind
+from .get_project_environment_include import GetProjectEnvironmentInclude
 from .get_project_insight_event_catalog_response_200 import GetProjectInsightEventCatalogResponse200
 from .get_project_insight_event_catalog_response_200_events_item import (
     GetProjectInsightEventCatalogResponse200EventsItem,
@@ -6784,6 +6788,7 @@ from .project_environment_clone_operation_response_status import ProjectEnvironm
 from .project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
 from .project_environment_clone_resource_response_status import ProjectEnvironmentCloneResourceResponseStatus
 from .project_environment_clone_response import ProjectEnvironmentCloneResponse
+from .project_environment_clone_response_not_copied_item import ProjectEnvironmentCloneResponseNotCopiedItem
 from .project_environment_clone_response_shared_resources_item import ProjectEnvironmentCloneResponseSharedResourcesItem
 from .project_environment_config_change import ProjectEnvironmentConfigChange
 from .project_environment_config_change_kind import ProjectEnvironmentConfigChangeKind
@@ -6792,6 +6797,8 @@ from .project_environment_config_response import ProjectEnvironmentConfigRespons
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
 from .project_environment_config_version import ProjectEnvironmentConfigVersion
 from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
+from .project_environment_deletion_plan import ProjectEnvironmentDeletionPlan
+from .project_environment_deletion_resource import ProjectEnvironmentDeletionResource
 from .project_environment_diff_response import ProjectEnvironmentDiffResponse
 from .project_environment_domain_diff_response import ProjectEnvironmentDomainDiffResponse
 from .project_environment_domain_diff_response_kind import ProjectEnvironmentDomainDiffResponseKind
@@ -9742,6 +9749,7 @@ __all__ = (
     "AITaskAgentPins",
     "AITaskAssignment",
     "AITaskAssignmentArm",
+    "AITaskCIEvidence",
     "AITaskConfig",
     "AITaskFallbackArm",
     "AITaskFallbackGroup",
@@ -9766,7 +9774,6 @@ __all__ = (
     "AITaskReport",
     "AITaskRollout",
     "AITaskRolloutConfig",
-    "AITaskRolloutConfigCi",
     "AITaskRolloutDecision",
     "AITaskRolloutDecisionAction",
     "AITaskRolloutLaunch",
@@ -10589,6 +10596,8 @@ __all__ = (
     "CacheWakeRefillPause",
     "CacheWakeRefillWindow",
     "CanaryAdvanceResponse",
+    "CanaryAudience",
+    "CanaryAudienceRequest",
     "CanaryCachePreparation",
     "CanaryCachePreparationPolicy",
     "CanaryCachePreparationRecoveryAction",
@@ -12630,9 +12639,11 @@ __all__ = (
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
     "GetOrgManagedPostgresTableHealthSort",
+    "GetOrgProjectEnvironmentInclude",
     "GetOrgSecretRotationReportStatus",
     "GetOutboundAIPriceCatalogProvider",
     "GetProfileCaptureViewKind",
+    "GetProjectEnvironmentInclude",
     "GetProjectInsightEventCatalogResponse200",
     "GetProjectInsightEventCatalogResponse200EventsItem",
     "GetProjectInsightEventsAlign",
@@ -16004,6 +16015,7 @@ __all__ = (
     "ProjectEnvironmentCloneResourceResponse",
     "ProjectEnvironmentCloneResourceResponseStatus",
     "ProjectEnvironmentCloneResponse",
+    "ProjectEnvironmentCloneResponseNotCopiedItem",
     "ProjectEnvironmentCloneResponseSharedResourcesItem",
     "ProjectEnvironmentConfigChange",
     "ProjectEnvironmentConfigChangeKind",
@@ -16012,6 +16024,8 @@ __all__ = (
     "ProjectEnvironmentConfigResponseValues",
     "ProjectEnvironmentConfigVersion",
     "ProjectEnvironmentConfigVersionsResponse",
+    "ProjectEnvironmentDeletionPlan",
+    "ProjectEnvironmentDeletionResource",
     "ProjectEnvironmentDiffResponse",
     "ProjectEnvironmentDomainDiffResponse",
     "ProjectEnvironmentDomainDiffResponseKind",

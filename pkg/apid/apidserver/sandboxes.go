@@ -115,6 +115,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261215080439 §10: desktop runs are on once agentd and
 		// outboundd work them and the desktop image has help-status.
 		DesktopRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_RUNS")) == "1",
+		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
+		// and vmmd carry them and the agent base image has help_status.
+		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
@@ -154,6 +157,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
 		// with their charge but not offered until the operator turns this on.
 		DedicatedEgress: strings.TrimSpace(getenv("FAAS_SANDBOX_DEDICATED_EGRESS")) == "1",
+		// ADR-20261224140700 §6 rollout: IP allowlists on ports are on once
+		// every gateway enforces them; an older one serves anyone.
+		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -232,6 +238,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID
 		h.JobWorkflowEvents = s.store
+		h.JobWorkflows = s.store
+		h.JobWorkflowsEnabled = func() bool { return s.workflowRuntimeEnabled }
 		h.JobApp = s.store.AppByID
 		// ADR-20261220090000 rollout: static egress is on once schedd and
 		// agentd carry the field; an N-1 one would place the session anywhere.
@@ -260,6 +268,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.CheckJobCheckout = s.resolveSandboxCheckout
 	h.TriggerRepository = s.resolveTriggerRepository
 	h.JobPullRequest = s.sandboxJobPullRequest
+	h.JobSchedulesAllowed = s.agentStepsAllowed
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout
@@ -284,6 +293,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	// ADR-20261209153953 §4: an agent key at its budget starts no sandbox.
 	h.BudgetExhausted = s.sandboxBudgetExhausted
+	// ADR-20261214155209 amendment 4: an account at its spend cap resumes no
+	// paused session.
+	h.SpendCapReached = s.sandboxSpendCapReached
 	// ADR-20261213183141 §1–§2: an agent connection, and a keyless run,
 	// hold a capped number of open sessions.
 	h.CreatorCaps = s.sandboxCreatorCaps

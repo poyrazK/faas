@@ -41,6 +41,9 @@ type ProjectReleaseStartApp struct {
 	// PostgresBindings are the keys of the managed Postgres bindings that get a
 	// production login on the same database.
 	PostgresBindings []string `json:"postgres_bindings,omitempty"`
+	// BucketBindings are the variable prefixes of the bucket bindings that get
+	// a production key on the same bucket.
+	BucketBindings []string `json:"bucket_bindings,omitempty"`
 	// ReplacedVariables and ReplacedSecrets are production values that no
 	// deployment reads today and that a start replaces when asked to.
 	ReplacedVariables []string `json:"replaced_variables,omitempty"`
@@ -82,12 +85,20 @@ func (c *Client) PlanProjectReleaseStart(ctx context.Context, project string, re
 // StartProjectRelease publishes the first production release set of a plan.
 func (c *Client) StartProjectRelease(ctx context.Context, project string, req StartProjectReleaseRequest) (StartProjectReleaseResponse, error) {
 	var out StartProjectReleaseResponse
-	client := *c
-	if !c.requestTimeoutExplicit {
-		ctx = context.WithValue(ctx, projectReleaseStartKey{}, true)
-		client.http = c.operationHTTP(ProjectReleaseStartTimeout)
-	}
+	client, ctx := c.longOperation(ctx)
 	return out, client.do(ctx, http.MethodPost, projectReleaseSetsPath(project, "production")+"/start", req, &out)
+}
+
+// longOperation returns a client and context for a request the server answers
+// only when its work is done, past the default timeout. A timeout the caller
+// chose still applies.
+func (c *Client) longOperation(ctx context.Context) (*Client, context.Context) {
+	if c.requestTimeoutExplicit {
+		return c, ctx
+	}
+	client := *c
+	client.http = c.operationHTTP(ProjectReleaseStartTimeout)
+	return &client, context.WithValue(ctx, projectReleaseStartKey{}, true)
 }
 
 // projectReleaseStartKey marks a request that waits ProjectReleaseStartTimeout

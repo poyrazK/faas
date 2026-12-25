@@ -32,6 +32,7 @@ export type SandboxView = {
   paused_at?: string;
   durability?: 'node' | 'remote';
   forked_from?: string;
+  checkpoint_id?: string;
   stored_bytes?: number;
 };
 

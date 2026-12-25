@@ -60,8 +60,11 @@ signed with any other secret with 401 and counts it as
 
 GitHub sends installation events (`installation`, `installation_repositories`,
 and `installation_target` when a user or organization is renamed) to every App
-without a subscription. githubd answers any other subscribed event with
-`202 {"status":"ignored"}`, so extra subscriptions are harmless but useless.
+without a subscription. An App with Checks write access also gets `check_run`
+and `check_suite` without one. githubd acts on their `rerequested` action for
+sandbox job Checks (ADR-20261223224611) and ignores the rest. It
+answers any other subscribed event with `202 {"status":"ignored"}`, so extra
+subscriptions are harmless but useless.
 
 `FaasGithubAppConfigDrift` fires when GitHub reports the App without one of
 these events or one of the permissions below (ADR-20261101160300).
@@ -72,6 +75,11 @@ only queues the exact command from a person on a merged PR that matches one
 eligible saved rollout. It confirms the sender's current repository Maintain
 or Admin access with GitHub. The existing Issues write permission lets the
 App update its reply.
+
+The same event starts agents that have a `github: comment` trigger
+(ADR-20261225190000), from `@gregale <agent> <request>` on an open pull request.
+githubd checks with GitHub that the author can push to the repository, which
+needs `FAAS_GITHUBD_AUTOMATION_EVENTS=1` and no further permission.
 
 ## Permissions
 
@@ -94,6 +102,12 @@ and have each participating installation owner accept the update. Publishing
 a patch that touches `.github/workflows` also requires **Workflows** write
 access. Review and publication of a fix already pushed to GitHub only need
 **Pull requests** write access beyond the baseline permissions.
+
+Hosted agents (ADR-20261224190100) need the same: **Pull requests** write for
+`github_review`, and **Contents** write as well for `github_pull_request`.
+`github_check` and `github_comment` work with the baseline. An agent never
+changes `.github/workflows`, so it does not need **Workflows**. Without a
+permission the delivery fails and names it.
 
 ## Connect GitHub URLs
 

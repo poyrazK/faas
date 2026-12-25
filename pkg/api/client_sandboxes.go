@@ -35,6 +35,13 @@ func (c *Client) GetSandbox(ctx context.Context, id string) (Sandbox, error) {
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id), nil, &out)
 }
 
+// GetSandboxAt is GetSandbox that also answers the server's Date header, to
+// compare the session's times with this computer's clock.
+func (c *Client) GetSandboxAt(ctx context.Context, id string) (out Sandbox, date string, err error) {
+	h, err := c.doBytesWithHeader(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id), nil, &out)
+	return out, h.Get("Date"), err
+}
+
 // GetSandboxEgress reads the session's effective egress policy and domain history.
 func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress, error) {
 	var out SandboxEgress
@@ -96,6 +103,23 @@ func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPoli
 func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxList, error) {
 	var out SandboxList
 	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
+}
+
+// SandboxPreviewPolicy reads the account's default IP allowlist of sandbox
+// ports (ADR-20261224140700 §2).
+func (c *Client) SandboxPreviewPolicy(ctx context.Context) (SandboxPreviewPolicy, error) {
+	var out SandboxPreviewPolicy
+	return out, c.do(ctx, "GET", "/v1/sandbox-preview-policy", nil, &out)
+}
+
+// PutSandboxPreviewPolicy replaces the account's default IP allowlist; an
+// empty list clears it. Live sessions take it within seconds.
+func (c *Client) PutSandboxPreviewPolicy(ctx context.Context, p SandboxPreviewPolicy) (SandboxPreviewPolicy, error) {
+	if p.AllowedIPs == nil {
+		p.AllowedIPs = []string{}
+	}
+	var out SandboxPreviewPolicy
+	return out, c.do(ctx, "PUT", "/v1/sandbox-preview-policy", p, &out)
 }
 
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);

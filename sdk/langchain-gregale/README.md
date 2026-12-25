@@ -2,7 +2,7 @@
 
 Gregale sandbox sessions as a [LangChain Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) sandbox backend. Your agent's model calls stay in your process. Its shell commands and file edits run in a Firecracker microVM on Gregale.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```python
 from deepagents import create_deep_agent
@@ -17,7 +17,7 @@ finally:
     sandbox.kill()
 ```
 
-`GregaleSandbox` wraps a session from [`gregale-sandbox-e2b`](../sandbox-e2b-python), so every create option there applies: `network="web"`, `kind="persistent"`, `ports=[3000]`, `credentials=[…]`, a checkpoint. The backend does not own the session. Kill it when the agent is done, or let its idle timeout end it.
+`GregaleSandbox` wraps a session from [`gregale-sandbox-e2b`](https://github.com/poyrazK/faas/tree/main/sdk/sandbox-e2b-python), so every create option there applies: `network="web"`, `kind="persistent"`, `ports=[3000]`, `credentials=[…]`, a checkpoint. The backend does not own the session. Kill it when the agent is done, or let its idle timeout end it.
 
 ## Mapping
 

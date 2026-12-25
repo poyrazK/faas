@@ -9,6 +9,7 @@ import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
+import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.js';
 import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { controlCall, deleted } from './volume.js';
@@ -250,7 +251,7 @@ export type SandboxInfo = {
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
 
-type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string };
+type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string; allowed_ips?: string[] };
 
 function info(view: SandboxView): SandboxInfo {
   return {
@@ -342,6 +343,16 @@ export class Sandbox {
    */
   async sync(localDir: string, opts?: SyncOpts): Promise<SyncResult> {
     return syncWorkspace(this.#conn, localDir, opts);
+  }
+
+  /**
+   * Gregale only: syncs localDir, runs cmd in the synced directory (cwd by
+   * default) as commands.run does, and syncs again to bring back the files it
+   * changed. Nothing runs when the first sync is not applied. A non-zero exit
+   * is returned in command, not thrown.
+   */
+  async runSynced(localDir: string, cmd: string | string[], opts?: RunSyncedOpts): Promise<RunSyncedResult> {
+    return runSynced(this.#conn, this.commands, localDir, cmd, opts);
   }
 
   /**
@@ -652,12 +663,22 @@ export class Sandbox {
    * gives it up. Left out, a TCP port the port holds is kept. A public TCP
    * port is open to anyone who knows its address, whatever the visibility;
    * a paused session refuses its connections until it resumes.
+   *
+   * `allowedIps` lets only these client addresses or CIDR ranges reach the
+   * port, over its preview and its TCP port; a private port still needs its
+   * token. Left out, the port keeps its list; `[]` removes it. A network
+   * with IPv6 needs its IPv6 range in the list too.
    */
-  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean } = {}): Promise<string> {
+  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean; allowedIps?: string[] } = {}): Promise<string> {
     const json: Record<string, unknown> = { port, visibility: opts.visibility ?? this.#portVisibility };
     if (opts.tcp !== undefined) json.tcp = opts.tcp;
+    if (opts.allowedIps !== undefined) json.allowed_ips = opts.allowedIps;
     const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
+    if (opts.allowedIps?.length && !view.allowed_ips?.length) {
+      // An apid that ignores allowed_ips leaves the port open.
+      throw new SandboxError(`this Gregale did not restrict sandbox port ${port} to allowedIps; the port stays exposed without the restriction`);
+    }
     if (opts.tcp === true && !view.tcp_address) {
       throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`);
     }
@@ -935,6 +956,11 @@ export class Sandbox {
     }
   }
 
+  /**
+   * Saves the files in /workspace and answers an id for
+   * Sandbox.create({ snapshotId }). Unlike E2B's call it keeps no memory,
+   * processes or files outside /workspace: createCheckpoint keeps those.
+   */
   async createSnapshot(): Promise<{ snapshotId: string }> {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };

@@ -45,7 +45,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case "openapi-contract-preview":
 			available = api.ApiContractDiffEnabled()
 		case disposableRunsCapabilityKey:
-			available = s.executionAPIEnabled
+			available = s.executionAPIEnabled && s.executionsEntitled(acct.Plan)
 		case "object-storage":
 			available = s.object.ObjectStorageProvisioningReady()
 		case "github-deploys", "pr-previews":
@@ -103,7 +103,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case desktopRunsCapability:
 			// A beta, so it is listed, unlike the internal sandbox
 			// switches: the list has to say what the routes do.
-			available = s.sandboxAPI != nil && s.sandboxAPI.DesktopRuns
+			available = s.sandboxAPI != nil && (s.sandboxAPI.DesktopRuns || s.sandboxAPI.BrowserRuns)
 			if flagKey, ok := platformflags.FlagForCapability(capabilities.Capabilities[i].Key); ok {
 				available = available && s.platformFlagFor(flagKey, flagSubject(r, acct))
 			}
@@ -175,7 +175,7 @@ func (s *server) sandboxSwitchesHidden() []string {
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
 	}
-	if h == nil || !h.DesktopRuns {
+	if h == nil || !h.DesktopRuns && !h.BrowserRuns {
 		hidden = append(hidden, desktopRunsCapability)
 	}
 	// ADR-20261218142233: tools ride on checkpoints.

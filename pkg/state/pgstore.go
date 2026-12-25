@@ -6137,6 +6137,9 @@ func (s *PgStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvir
 	}); err != nil {
 		return ProjectEnvironment{}, err
 	}
+	if err := checkProjectEnvironmentLimitTx(ctx, tx, env.ProjectID); err != nil {
+		return ProjectEnvironment{}, err
+	}
 	data, err := sqlc.New().CreateTrafficProjectEnvironment(ctx, tx, sqlc.CreateTrafficProjectEnvironmentParams{
 		AccountID: uuidToPgtype(env.AccountID), ProjectID: uuidToPgtype(env.ProjectID), Slug: env.Slug, Protected: env.Protected})
 	if err != nil {
@@ -11300,7 +11303,7 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 	if emergencyGrace != nil {
 		rolloutState := NormalizeRolloutState(dep.RolloutState)
 		if IsServiceRollout(dep) || dep.CanaryTotalSteps <= 0 || dep.CanaryStep >= dep.CanaryTotalSteps ||
-			(rolloutState != "pending" && rolloutState != "rolling_out") || dep.TrafficPercent <= 0 {
+			(rolloutState != "pending" && rolloutState != "rolling_out") || !dep.CanaryServes() {
 			return dep, 0, ErrRolloutStateInvalid
 		}
 		// Require the sole serving sibling, as the meterd circuit breaker
@@ -26477,18 +26480,8 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 // first production release (ADR-20261223170000) makes and removes production
 // credentials that the serving default deployments never read.
 func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID, scope string) error {
-	if scope != "" && scope != DefaultEnvScope {
-		q, app := sqlc.New(), mustPgUUID(appID)
-		live, err := q.AppScopeHasLiveDeployment(ctx, tx, sqlc.AppScopeHasLiveDeploymentParams{AppID: app, Scope: scope})
-		if err != nil {
-			return mapErr(err)
-		}
-		if !live {
-			if err := q.EnsureAppRuntimeConfigChange(ctx, tx, app); err != nil {
-				return mapErr(err)
-			}
-			return mapErr(q.InvalidateEnvBatchSnapshots(ctx, tx, sqlc.InvalidateEnvBatchSnapshotsParams{AppID: app, Scope: scope}))
-		}
+	if done, err := stampIdleScopeBindingChange(ctx, tx, appID, scope); done || err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx,
 		`insert into app_runtime_config_changes (app_id, changed_at) values ($1, now())
@@ -26506,6 +26499,23 @@ func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appI
 		return mapErr(err)
 	}
 	return nil
+}
+
+// stampIdleScopeBindingChange handles a binding change in a scope other than
+// default that nothing serves from, and reports whether it did.
+func stampIdleScopeBindingChange(ctx context.Context, tx pgx.Tx, appID, scope string) (bool, error) {
+	if scope == "" || scope == DefaultEnvScope {
+		return false, nil
+	}
+	q, app := sqlc.New(), mustPgUUID(appID)
+	live, err := q.AppScopeHasLiveDeployment(ctx, tx, sqlc.AppScopeHasLiveDeploymentParams{AppID: app, Scope: scope})
+	if err != nil || live {
+		return false, mapErr(err)
+	}
+	if err := q.EnsureAppRuntimeConfigChange(ctx, tx, app); err != nil {
+		return false, mapErr(err)
+	}
+	return true, mapErr(q.InvalidateEnvBatchSnapshots(ctx, tx, sqlc.InvalidateEnvBatchSnapshotsParams{AppID: app, Scope: scope}))
 }
 
 // PutManagedObjectStorageSecret stores a sealed compute-binding value under

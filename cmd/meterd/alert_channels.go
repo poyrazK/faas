@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/flagnotify"
 	"github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/sandboxchallengenotify"
+	"github.com/onebox-faas/faas/pkg/sandboxprofilenotify"
 	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -233,5 +234,31 @@ func startSandboxChallengeNotifications(ctx context.Context, challenges sandboxc
 	if hasChannels {
 		n.ChannelList, n.Channels = lister, channels
 	}
+	go n.Run(ctx)
+}
+
+// startSandboxProfileNotifications emails the owners of saved browser and
+// desktop profiles that are about to be deleted for lack of use
+// (ADR-20261128180713 §2 amendment 1). Without a mail transport nobody is
+// warned: the API and CLI still show when each is deleted.
+func startSandboxProfileNotifications(ctx context.Context, notices sandboxprofilenotify.Notices, store any, m mail.Sender,
+	reg prometheus.Registerer, log *slog.Logger) {
+	people, ok := store.(sandboxprofilenotify.People)
+	if !ok || m == nil {
+		log.Info("meterd: sandbox profile expiry notices off", "store", ok, "mail", m != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_sandbox_profile_expiry_notices_total",
+		Help: "Owners due an email about saved sandbox profiles close to deletion, by outcome: sent, skipped (nobody with a verified email) or failed (tried again within the hour). ADR-20261128180713.",
+	}, []string{"outcome"})
+	for _, o := range []string{sandboxprofilenotify.OutcomeSent, sandboxprofilenotify.OutcomeSkipped, sandboxprofilenotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &sandboxprofilenotify.Notifier{Notices: notices, People: people, Mail: meterdChannelMailer{m}, Log: log,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
 	go n.Run(ctx)
 }

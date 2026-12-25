@@ -1,6 +1,6 @@
 name: ci-light
 
-# Light tier: runs on every pull request push, with a budget of about 10
+# Light tier: runs on every push to a pull request that is not a draft, with a budget of about 10
 # minutes per job. Merges to main do not run it, and a branch without a pull
 # request cannot (ADR-20261029121500, amendments 2 and 3): main-caches.yml
 # calls it on main only, when the day's caches, which pull requests restore,
@@ -42,6 +42,7 @@ name: ci-light
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
   # A merge queue tests each entry on top of main and the entries ahead of
   # it, under the same required check names. Prepared for the ruleset's
   # merge_queue rule (docs/adr/20261020214632-automatic-unit-deploy-safety-
@@ -75,6 +76,7 @@ env:
 
 jobs:
   lint:
+    if: github.event.pull_request.draft != true
     name: "light: lint, vet, build"
     runs-on: ubuntu-latest
     # golangci-lint (govet included) runs on changed packages.
@@ -317,6 +319,7 @@ jobs:
           key: go-lint-${{ runner.os }}-go${{ env.GO_VERSION }}-${{ hashFiles('go.sum') }}-${{ steps.cache-date.outputs.date }}
 
   checks:
+    if: github.event.pull_request.draft != true
     name: "light: codegen, policy, migrations"
     runs-on: ubuntu-latest
     # Cold generation builds and the complete migration history can leave
@@ -417,6 +420,8 @@ jobs:
           python3 scripts/ci/cap_past_red_light_test.py
           python3 scripts/ci/warm_main_caches_test.py
           python3 scripts/ci/trim_go_cache_test.py
+          python3 scripts/ci/draft_pr_ci_test.py
+          python3 scripts/ci/boot_contract_needed_test.py
           python3 scripts/ci/unit_smoke_test.py
           python3 scripts/ci/rollback_drill_test.py
           python3 scripts/ci/unit_watch_record_test.py
@@ -668,6 +673,7 @@ jobs:
           key: go-light-checks-${{ runner.os }}-go${{ env.GO_VERSION }}-${{ hashFiles('go.sum') }}-${{ steps.cache-date.outputs.date }}
 
   tests:
+    if: github.event.pull_request.draft != true
     name: "light: tests (shard ${{ matrix.shard }})"
     # Ubuntu 24.04 ships the PostgreSQL 16 clients used by the fixtures.
     runs-on: ubuntu-24.04
@@ -917,6 +923,17 @@ jobs:
           else
             echo "no change to examples/run-code-tool"
           fi
+      # A sandbox for five agent frameworks, each through its real package
+      # with a local fake model: no key and no billed call.
+      - name: sandbox agent framework examples
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^(examples/sandbox-agents/|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+            make test-sandbox-agents-example
+          else
+            echo "no change to examples/sandbox-agents"
+          fi
       - name: generated Python PostgreSQL starter TLS recovery
         if: matrix.shard == 1
         env:
@@ -1068,6 +1085,7 @@ jobs:
   # capabilities, not data races. The mega tier (ci.yml) still runs it with
   # -race nightly.
   boot-contract:
+    if: github.event.pull_request.draft != true
     name: boot-contract (production config)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1091,11 +1109,30 @@ jobs:
       FAAS_SKIP_PG_TESTS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      # Main's cache run always builds. Skipped steps, not a skipped job, so
+      # the required check still reports from this run.
+      - name: does the change reach daemon boot?
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          git diff --name-only "$(scripts/ci/light_diff_base.sh)" HEAD > "$RUNNER_TEMP/changed-paths.txt"
+          if [[ "$GITHUB_REF" == refs/heads/main ]] || scripts/ci/boot_contract_needed.sh "$RUNNER_TEMP/changed-paths.txt"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changed path affects how apid or imaged boots; the nightly suite runs these tests."
+          fi
       - id: cache-date
         run: |
           echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
           echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - name: restore Go build + test cache
+        if: steps.gate.outputs.run == 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -1107,10 +1144,12 @@ jobs:
             go-light-boot-${{ runner.os }}-
             go-e2e-${{ runner.os }}-
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: steps.gate.outputs.run == 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - name: boot-contract tests
+        if: steps.gate.outputs.run == 'true'
         # GitHub-hosted runners retain CAP_SYS_ADMIN in CapBnd even though the
         # unprivileged runner user has no effective capabilities. Production
         # faas-imaged.service removes it from CapabilityBoundingSet and refuses

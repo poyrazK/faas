@@ -23,6 +23,7 @@ const sandboxCheckRun, sandboxCheckJob = "11111111-1111-4111-8111-111111111111",
 type sandboxCheckStore struct {
 	check         agentstore.SandboxJobPullRequestCheck
 	job           *agentstore.SandboxJob
+	pipeline      *agentstore.SandboxPipelineProgress
 	saves, delays int
 }
 
@@ -31,7 +32,7 @@ func (s *sandboxCheckStore) ClaimSandboxJobPullRequestCheck(context.Context, boo
 }
 
 func (s *sandboxCheckStore) RenewSandboxJobPullRequestCheck(_ context.Context, c agentstore.SandboxJobPullRequestCheck) (agentstore.SandboxJobPullRequestCheck, error) {
-	c.Number, c.ID, c.Completed, c.Delivered = c.Number+1, 0, false, ""
+	c.Number, c.ID, c.Completed, c.Restarted, c.Delivered = c.Number+1, 0, false, false, ""
 	s.check = c
 	return c, nil
 }
@@ -54,6 +55,13 @@ func (s *sandboxCheckStore) SandboxJob(_ context.Context, account, id string) (a
 		return agentstore.SandboxJob{}, agentstore.ErrNotFound
 	}
 	return *s.job, nil
+}
+
+func (s *sandboxCheckStore) SandboxPipelineProgress(_ context.Context, account, _ string) (agentstore.SandboxPipelineProgress, error) {
+	if s.pipeline == nil || account != s.check.AccountID {
+		return agentstore.SandboxPipelineProgress{}, agentstore.ErrNotFound
+	}
+	return *s.pipeline, nil
 }
 
 // fakeGitHubChecks is GitHub's Checks API for one commit.
@@ -159,6 +167,40 @@ func TestSandboxJobCheckFollowsRun(t *testing.T) {
 	}
 }
 
+// A run can start over and end again between two deliveries, with the same
+// text. GitHub waits for an answer to its re-run, so it still gets a new Check.
+func TestSandboxJobCheckAnswersAQuickRerun(t *testing.T) {
+	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestDone)
+	store.check.Result, store.check.Reason = agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestFork
+	deliver()
+	deliver()
+	if github.writes != 1 {
+		t.Fatalf("%d writes for an unchanged Check", github.writes)
+	}
+	store.check.Restarted = true
+	if deliver(); github.creates != 2 || github.last() != "completed/action_required" || github.runs[0]["external_id"] == github.runs[1]["external_id"] {
+		t.Fatalf("%d creates, Checks %v", github.creates, github.runs)
+	}
+}
+
+func TestSandboxJobCheckNamesItsEvent(t *testing.T) {
+	for event, want := range map[string]string{
+		agentstore.SandboxJobEventPullRequest: "Gregale / ci", agentstore.SandboxJobEventPush: "Gregale / ci (push)",
+		agentstore.SandboxJobEventSchedule: "Gregale / ci (schedule)",
+	} {
+		store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestWaiting)
+		store.check.Event = event
+		if deliver(); github.runs[0]["name"] != want {
+			t.Fatalf("%s Check %v", event, github.runs[0])
+		}
+	}
+	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestWaiting)
+	store.check.Event, store.check.Matrix = agentstore.SandboxJobEventPush, "NODE=22,SHARD=1"
+	if deliver(); github.runs[0]["name"] != "Gregale / ci (push, NODE=22, SHARD=1)" {
+		t.Fatalf("matrix Check %v", github.runs[0])
+	}
+}
+
 func TestSandboxJobCheckGivesUp(t *testing.T) {
 	for _, tc := range []struct{ status, attempts int }{
 		{http.StatusForbidden, api.SandboxJobCheckRefusalsMax},
@@ -214,7 +256,7 @@ func TestSandboxJobCheckSummary(t *testing.T) {
 	job.Request.Steps = []api.SandboxJobStep{{Name: "build"}, {Name: "test"}, {Name: "deploy"}}
 	check := agentstore.SandboxJobPullRequestCheck{Definition: "ci", Revision: 4, JobID: sandboxCheckJob, State: agentstore.SandboxJobPullRequestDone,
 		Result: agentstore.SandboxJobPullRequestFailure, Reason: api.SandboxJobFailureCommandExit}
-	payload, ok := sandboxJobCheckPayload(check, job)
+	payload, ok := sandboxJobCheckPayload(check, job, nil)
 	if !ok || payload.Name != "Gregale / ci" || payload.Status != "completed" || payload.Conclusion != "failure" || payload.Output.Title != "Step test failed" {
 		t.Fatalf("payload %+v %+v", payload, payload.Output)
 	}
@@ -231,11 +273,60 @@ func TestSandboxJobCheckSummary(t *testing.T) {
 	lost := &agentstore.SandboxJob{ID: sandboxCheckJob, State: api.SandboxJobFailed, Progress: agentstore.SandboxJobProgress{
 		Failure: &api.SandboxJobFailure{Phase: api.SandboxJobPhaseProvisioning, Code: api.SandboxJobFailureVMLost}}}
 	check.Reason = api.SandboxJobFailureVMLost
-	if payload, _ = sandboxJobCheckPayload(check, lost); payload.Conclusion != "failure" || !strings.Contains(payload.Output.Summary, "a problem at Gregale") {
+	if payload, _ = sandboxJobCheckPayload(check, lost, nil); payload.Conclusion != "failure" || !strings.Contains(payload.Output.Summary, "a problem at Gregale") {
 		t.Fatalf("infrastructure failure reads %+v", payload.Output)
 	}
 	check.JobID, check.Reason = "", "bad reason\n<img>"
-	if payload, _ = sandboxJobCheckPayload(check, nil); strings.Contains(payload.Output.Summary, "img") || payload.Output.Title != "Did not start" {
+	if payload, _ = sandboxJobCheckPayload(check, nil, nil); strings.Contains(payload.Output.Summary, "img") || payload.Output.Title != "Did not start" {
 		t.Fatalf("unknown reason reads %+v", payload.Output)
+	}
+}
+
+func TestSandboxPipelineCheck(t *testing.T) {
+	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestRunning)
+	store.check.Workflow, store.check.WorkflowRunID = "release", "workflow-run"
+	passed := agentstore.SandboxPipelineProgressStage{Name: "unit", Status: "succeeded", Duration: 2 * time.Second, Result: &api.WorkflowSandboxResult{
+		JobID: "job-1", State: api.SandboxJobSucceeded, Definition: &api.SandboxJobDefinitionRef{Name: "unit-tests", Revision: 3}, Outputs: api.SandboxJobOutputs{"x": json.RawMessage(`"SECRET"`)}}}
+	store.pipeline = &agentstore.SandboxPipelineProgress{Status: "awaiting_event", Stages: []agentstore.SandboxPipelineProgressStage{passed,
+		{Name: "build", Status: "awaiting_event"}, {Name: "smoke", Status: "pending"}}}
+	deliver()
+	run := github.runs[0]
+	summary := run["output"].(map[string]any)["summary"].(string)
+	if github.last() != "in_progress/" || run["name"] != "Gregale / ci (pipeline release)" {
+		t.Fatalf("running pipeline shows %v", run)
+	}
+	for _, want := range []string{"| `unit` | `unit-tests`, revision 3 | succeeded | 2s | `job-1` |", "| `build` | – | running | – | – |", "| `smoke` | – | pending |"} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("summary lacks %q:\n%s", want, summary)
+		}
+	}
+
+	store.check.State, store.check.Result, store.check.Reason = agentstore.SandboxJobPullRequestDone, agentstore.SandboxJobPullRequestFailure, api.SandboxJobFailureCommandExit
+	store.pipeline.Status = "failed"
+	store.pipeline.Stages[1] = agentstore.SandboxPipelineProgressStage{Name: "build", Status: "failed", Result: &api.WorkflowSandboxResult{JobID: "job-2", State: api.SandboxJobFailed, ErrorCode: api.SandboxJobFailureCommandExit}}
+	deliver()
+	output := github.runs[0]["output"].(map[string]any)
+	if github.last() != "completed/failure" || github.creates != 1 || output["title"] != "Stage build failed" || !strings.Contains(output["summary"].(string), "gregale sandbox job logs job-2") {
+		t.Fatalf("failed pipeline shows %v", github.runs)
+	}
+	if strings.Contains(output["summary"].(string), "SECRET") {
+		t.Fatal("the Check publishes a stage's output")
+	}
+}
+
+func TestSandboxPipelineCheckVerdict(t *testing.T) {
+	check := agentstore.SandboxJobPullRequestCheck{Definition: "ci", Workflow: "release", State: agentstore.SandboxJobPullRequestDone}
+	for _, tc := range []struct{ run, result, reason, title string }{
+		{"run", agentstore.SandboxJobPullRequestSuccess, "", "Passed"},
+		{"run", agentstore.SandboxJobPullRequestSuccess, agentstore.SandboxJobPullRequestStagesSkipped, "Nothing to run"},
+		{"run", agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestSuperseded, "Replaced by a newer commit"},
+		{"", agentstore.SandboxJobPullRequestFailure, "workflow_definition_not_found", "Did not start"},
+		{"", agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestFork, "Forks do not run"},
+	} {
+		check.WorkflowRunID, check.Result, check.Reason = tc.run, tc.result, tc.reason
+		payload, ok := sandboxJobCheckPayload(check, nil, &agentstore.SandboxPipelineProgress{})
+		if !ok || payload.Output.Title != tc.title || payload.Conclusion != tc.result {
+			t.Errorf("%s %q shows %+v, want %q", tc.result, tc.reason, payload.Output, tc.title)
+		}
 	}
 }
