@@ -137,3 +137,7 @@ saving took 0.7–0.8 s together. So the VM per turn stays, and the waits around
 
 With both, the same test took 1.5–1.7 s for a Claude Code turn and 0.6–0.7 s for the script
 (medians of three runs), about 20 ms of either outside the VM.
+
+With real replies (Claude Opus 5.5 through the AI gateway, one six-turn conversation),
+short answers took 1.9–2.1 s. A 200-word answer took 6.2 s, with live text after 2.0 s. The
+last turn remembered a word from the first. The seven model calls cost USD 0.15 in all.
