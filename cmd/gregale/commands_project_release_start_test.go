@@ -24,7 +24,7 @@ func TestProjectReleaseStart(t *testing.T) {
 		wantOut    string
 		wantErr    string
 	}{
-		{name: "plan", args: []string{"shop", "--plan"}, wantOK: true, wantOut: "copy variables: MODE\n    new login on the same database: DATABASE_URL\n"},
+		{name: "plan", args: []string{"shop", "--plan"}, wantOK: true, wantOut: "copy variables: MODE\n    new login on the same database: DATABASE_URL\n    new key on the same bucket: ASSETS\n"},
 		{name: "plan with a blocker", args: []string{"shop", "--plan"}, blocked: true, wantErr: "api: set a pin window"},
 		{name: "start", args: []string{"shop", "--yes"}, wantOK: true, wantStarts: 1, wantOut: "Release r1 serves production"},
 		{name: "start with a blocker", args: []string{"shop", "--yes"}, blocked: true, wantErr: "api: set a pin window"},
@@ -37,7 +37,7 @@ func TestProjectReleaseStart(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 			t.Setenv("FAAS_TOKEN", "test-token")
 			plan := api.ProjectReleaseStartPlan{ProjectSlug: "shop", Environment: "production", Ready: !tc.blocked, PlanHash: "hash",
-				Apps: []api.ProjectReleaseStartApp{{App: "api", DeploymentID: "d1", Variables: []string{"MODE"}, PostgresBindings: []string{"DATABASE_URL"}, Checked: true}}}
+				Apps: []api.ProjectReleaseStartApp{{App: "api", DeploymentID: "d1", Variables: []string{"MODE"}, PostgresBindings: []string{"DATABASE_URL"}, BucketBindings: []string{"ASSETS"}, Checked: true}}}
 			if tc.blocked {
 				plan.Blockers = []api.ProjectReleaseStartBlocker{{Code: "retention_required", App: "api", Message: "set a pin window"}}
 			}

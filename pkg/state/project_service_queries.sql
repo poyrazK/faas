@@ -114,8 +114,22 @@ SELECT a.id::text AS app_id, a.slug,
         WHEN b.state <> 'ready' OR b.rotation_previous_generation IS NOT NULL OR b.cutover_id IS NOT NULL THEN 'not_ready' ELSE '' END) ORDER BY b.scope, b.environment_key)
     FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.scope IN ('default', 'production') AND b.state <> 'deleted'), '[]'::jsonb)::jsonb AS postgres_bindings,
   (SELECT count(*) FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.state <> 'deleted')::int AS postgres_binding_count,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('id', c.id, 'scope', c.managed_scope, 'key', c.managed_prefix, 'bucket', b.id, 'name', b.name,
+      'permission', c.permission, 'key_prefix', coalesce(c.key_prefix, ''), 'keyless', c.keyless, 'ready', b.state = 'ready',
+      'bucket_keys', (SELECT count(*) FROM object_storage_s3_credentials k WHERE k.bucket_id = b.id AND k.status = 'active' AND k.rotation_parent_id IS NULL AND k.url_request IS NULL))
+      ORDER BY c.managed_scope, c.managed_prefix)
+    FROM object_storage_s3_credentials c JOIN object_buckets b ON b.id = c.bucket_id
+    WHERE c.managed_app_id = a.id AND c.managed_scope IN ('default', 'production') AND c.status = 'active'
+      AND c.rotation_parent_id IS NULL AND c.url_request IS NULL), '[]'::jsonb)::jsonb AS bucket_bindings,
+  ARRAY(SELECT d.name FROM object_buckets d JOIN object_buckets p ON p.app_id = d.app_id AND p.name = d.name AND p.scope = 'production' AND p.state <> 'deleted'
+    WHERE d.app_id = a.id AND d.scope = 'default' AND d.state NOT IN ('deleting', 'deleted') ORDER BY d.name)::text[] AS bucket_clashes,
+  -- A clone records its source buckets with their scope, and holds a write
+  -- fence on them, until it is ready or cleaned up.
+  EXISTS (SELECT 1 FROM object_buckets d WHERE d.app_id = a.id AND d.scope = 'default' AND d.state NOT IN ('deleting', 'deleted')
+    AND (EXISTS (SELECT 1 FROM object_bucket_write_fences f WHERE f.bucket_id = d.id)
+      OR EXISTS (SELECT 1 FROM project_environment_clone_operations o WHERE o.project_id = a.project_id AND o.source_environment IN ('default', 'production')
+        AND o.status IN ('pending', 'capturing', 'copying', 'publishing', 'compensating')))) AS buckets_cloning,
   array_remove(ARRAY[
-    CASE WHEN EXISTS (SELECT 1 FROM object_storage_s3_credentials c WHERE c.managed_app_id = a.id AND c.managed_scope IN ('default', 'production') AND c.status = 'active') THEN 'object_storage' END,
     CASE WHEN EXISTS (SELECT 1 FROM secret_group_links l WHERE l.app_id = a.id AND l.scope IN ('default', 'production')) THEN 'secret_group' END,
     CASE WHEN EXISTS (SELECT 1 FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')) THEN 'secret_sync' END,
     CASE WHEN EXISTS (SELECT 1 FROM customer_operation_definitions o WHERE o.app_id = a.id AND o.scope = 'default') THEN 'operations' END,
@@ -171,6 +185,18 @@ WHERE s.app_id = copied.app_id AND s.key = copied.key AND s.scope = 'production'
 -- name: MarkProjectReleaseStartBindingsDeleting :exec
 UPDATE managed_postgres_bindings SET state = 'deleting', attempt_count = 0, last_error_code = NULL, retry_at = clock_timestamp(), updated_at = clock_timestamp()
 WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND account_id = sqlc.arg(account_id)::uuid AND scope = 'production' AND state NOT IN ('deleting', 'deleted');
+
+-- Taken before any value or app lock, as a bucket binding is created.
+-- name: LockProjectReleaseStartBuckets :exec
+SELECT b.id FROM object_buckets b JOIN apps a ON a.id = b.app_id
+WHERE a.account_id = sqlc.arg(account_id)::uuid AND a.project_id = sqlc.arg(project_id)::uuid
+  AND b.scope = 'default' AND b.state NOT IN ('deleting', 'deleted')
+ORDER BY b.id FOR UPDATE OF b;
+
+-- Deploys, clones and new bindings look for a bucket in their own scope.
+-- name: MoveProjectReleaseStartBuckets :exec
+UPDATE object_buckets SET scope = 'production'
+WHERE app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND scope = 'default' AND state NOT IN ('deleting', 'deleted');
 
 -- name: AppScopeHasLiveDeployment :one
 SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = sqlc.arg(app_id)::uuid AND d.scope = sqlc.arg(scope)::text
