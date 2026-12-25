@@ -158,10 +158,10 @@ func (m *Manager) SetAgentEgress(cfg AgentEgressConfig) error {
 func (m *Manager) agentEgressOn() bool { return m.agentEgress.cfg != nil }
 
 // agentEgressVM is whether a wake's VM leaves through the agent tunnel: a
-// sandbox session with egress. A session without network has none, and an
-// agent run reaches its model over vsock only.
+// sandbox session or a Run with egress (ADR-20261224160000). One without
+// network has none, and an agent run reaches its model over vsock only.
 func agentEgressVM(req WakeRequest) bool {
-	return req.sandboxID != "" && (req.sandboxNetwork == api.SandboxNetworkRegistries || req.sandboxNetwork == api.SandboxNetworkWeb)
+	return (req.sandboxID != "" || req.ExecutionOnly) && (req.sandboxNetwork == api.SandboxNetworkRegistries || req.sandboxNetwork == api.SandboxNetworkWeb)
 }
 
 // prepareAgentEgressWake gives a booting agent VM its address and installs
@@ -203,7 +203,7 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 	m.mu.Lock()
 	addr, ok := m.agentEgress.allocateLocked(req.Instance)
 	if ok {
-		m.agentEgress.starting[req.Instance] = agentEgressRule(cfg, lease.HostIP, addr, req.AccountID, req.sandboxID)
+		m.agentEgress.starting[req.Instance] = agentEgressRule(cfg, lease.HostIP, addr, req.AccountID, agentEgressSession(req.sandboxID, req.Instance))
 		if req.sandboxDedicatedEgress.IsValid() {
 			m.agentEgress.dedicated[addr] = req.sandboxDedicatedEgress
 		}
@@ -227,7 +227,7 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 			return nil, err
 		}
 	}
-	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID, req.sandboxEgressProxy,
+	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, agentEgressSession(req.sandboxID, req.Instance), req.sandboxEgressProxy,
 		req.sandboxBroker, req.sandboxDedicatedEgress); err != nil {
 		undo()
 		if req.sandboxDedicatedEgress.IsValid() {
@@ -269,7 +269,8 @@ func (m *Manager) agentEgressRulesLocked() []netns.AgentEgressRule {
 	var rules []netns.AgentEgressRule
 	for _, inst := range m.live {
 		if inst.agentEgressIP.IsValid() && inst.Lease.HostIP.Is4() {
-			rules = append(rules, agentEgressRule(m.agentEgress.cfg, inst.Lease.HostIP, inst.agentEgressIP, inst.AccountID, inst.SandboxID))
+			rules = append(rules, agentEgressRule(m.agentEgress.cfg, inst.Lease.HostIP, inst.agentEgressIP, inst.AccountID,
+				agentEgressSession(inst.SandboxID, inst.Lease.Instance)))
 		}
 	}
 	for id, r := range m.agentEgress.starting {

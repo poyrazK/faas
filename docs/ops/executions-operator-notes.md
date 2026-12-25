@@ -28,6 +28,29 @@ until that key is restored or the binding expires. See the
 [admission ADR](../adr/20261113010000-atomic-source-run-admission.md) for cutover and
 rollback requirements.
 
+## The Free plan
+
+`faas_code_runs_free` (`FAAS_EXECUTION_FREE_PLAN_ENABLED` on apid) opens plain
+runs to Free accounts: one unfinished run, 10 s, 256 MB (ADR-20261224120000). It
+is off by default. Deploy schedd first, because schedd keeps Free runs behind
+paid ones and to 8 live runs across the fleet. Turning it off refuses Free at
+once; admitted runs finish.
+
+## Runs that reach named hosts
+
+`faas_code_runs_network_allowlist` (`FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED`
+on apid) admits `network.mode: allowlist` on paid plans (ADR-20261224160000). It
+is off by default. Before turning it on:
+
+- release vmmd, schedd and gatewayd-internal on every node. An older
+  gatewayd-internal forwards lookups of refused names, and nothing reports it;
+- each compute node needs the egress route `web` sandboxes use: an egress
+  gateway, or `egress.sandbox_node_egress` in the manifest.
+
+These runs always cold boot. For an abuse report, search vmmd's log for
+`execution egress`: one line per run with the account and the domains it was
+granted or refused. Turning the switch off refuses new requests at once.
+
 ## Stored files and contracts
 
 Operators apply the additive migrations and upgrade schedd, vmmd, guest images,
