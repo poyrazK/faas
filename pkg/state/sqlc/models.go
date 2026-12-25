@@ -889,6 +889,59 @@ type AgentContextVersionFile struct {
 	Description string
 }
 
+// ADR-20261224213000: conversations with hosted agents; apid writes them, agentd deletes ended ones with their content.
+type AgentConversation struct {
+	ID                     pgtype.UUID
+	AccountID              pgtype.UUID
+	AgentID                pgtype.UUID
+	AgentVersion           int32
+	TenantID               pgtype.UUID
+	DedupeKey              pgtype.Text
+	Inputs                 []byte
+	CheckoutRepository     pgtype.Text
+	CheckoutCommit         pgtype.Text
+	CheckoutInstallationID pgtype.Int8
+	InputUntrusted         bool
+	NextSeq                int64
+	CreatedAt              pgtype.Timestamptz
+	LastMessageAt          pgtype.Timestamptz
+	ExpiresAt              pgtype.Timestamptz
+	DeletedAt              pgtype.Timestamptz
+}
+
+// ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
+type AgentConversationDraft struct {
+	RunID     pgtype.UUID
+	CallID    pgtype.UUID
+	Content   string
+	UpdatedAt pgtype.Timestamptz
+}
+
+// ADR-20261224213000: the messages of a conversation and the replies its runs saved.
+type AgentConversationMessage struct {
+	ConversationID pgtype.UUID
+	Seq            int64
+	Role           string
+	Content        string
+	Truncated      bool
+	Untrusted      bool
+	DedupeKey      pgtype.Text
+	RunID          pgtype.UUID
+	ErrorCode      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
+type AgentConversationToken struct {
+	ID             pgtype.UUID
+	ConversationID pgtype.UUID
+	TokenHash      []byte
+	AllowedOrigins []string
+	MessagesLeft   int32
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
 type AgentCustomerSetting struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -1958,16 +2011,17 @@ type AgentRunUsage struct {
 
 // ADR-20261223080000: the workspace a finished run left for a follow-up run, or why it left none.
 type AgentRunWorkspace struct {
-	RunID      pgtype.UUID
-	AccountID  pgtype.UUID
-	Status     string
-	Reason     pgtype.Text
-	StorageKey pgtype.Text
-	Sha256     pgtype.Text
-	SizeBytes  pgtype.Int8
-	HasSession bool
-	CreatedAt  pgtype.Timestamptz
-	ExpiresAt  pgtype.Timestamptz
+	RunID          pgtype.UUID
+	AccountID      pgtype.UUID
+	Status         string
+	Reason         pgtype.Text
+	StorageKey     pgtype.Text
+	Sha256         pgtype.Text
+	SizeBytes      pgtype.Int8
+	HasSession     bool
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	ConversationID pgtype.UUID
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.

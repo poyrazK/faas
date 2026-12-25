@@ -266,3 +266,34 @@ func TestRestartedRunsSessionNeedsItsOwnModelCall(t *testing.T) {
 		}
 	}
 }
+
+// A conversation's turn that restarts drops the live text of its lost
+// attempt, holds back the next turn, and still gets one reply.
+func TestRestartedConversationTurn(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("first")
+	lost := c.claim()
+	c.send(conv.ID, "second")
+	c.exec(`INSERT INTO agent_conversation_drafts (run_id, call_id, content) VALUES ($1, gen_random_uuid(), 'half an ans')`, lost.RunID)
+	if ok, err := c.s.RestartRun(c.ctx, lost.RunID, lost.LeaseToken, agents.LostTransport, api.AgentRunAttemptsMax); err != nil || !ok {
+		t.Fatalf("restart %v %v", ok, err)
+	}
+	if n := c.count(`SELECT count(*) FROM agent_conversation_drafts WHERE run_id=$1`, lost.RunID); n != 0 {
+		t.Fatalf("%d drafts left", n)
+	}
+	if err := c.s.AdvanceConversations(c.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.transcript(conv.ID); got != "user:first:queued user:second:" {
+		t.Fatalf("after the restart: %s", got)
+	}
+	restartDue(t, c.pool)
+	again := c.claim()
+	if again.RunID != lost.RunID || again.Attempt != 2 || again.ConversationID != conv.ID {
+		t.Fatalf("second attempt %+v", again)
+	}
+	c.end(again, agents.StateSucceeded, "answer", true)
+	if got := c.transcript(conv.ID); got != "user:first:succeeded user:second:queued assistant:answer:succeeded" {
+		t.Fatalf("after the reply: %s", got)
+	}
+}
