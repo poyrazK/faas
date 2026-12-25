@@ -1,4 +1,4 @@
--- filename: 20261225173633200_agent_schedule_health.sql
+-- filename: 20261225183517200_agent_schedule_health.sql
 -- migration-compat: expand
 
 -- +goose Up

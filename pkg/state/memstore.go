@@ -157,6 +157,9 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// sharedImageLayers holds the prepared public images accounts share
+	// (ADR-20261225133000), keyed by storage key (created lazily).
+	sharedImageLayers map[string]memSharedImageLayer
 	// consumerQuotaMu serializes CreateAPIConsumerUnderQuota's count and
 	// insert.
 	consumerQuotaMu sync.Mutex
