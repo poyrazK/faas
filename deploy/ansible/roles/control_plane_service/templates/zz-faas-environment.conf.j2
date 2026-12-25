@@ -25,6 +25,18 @@ Environment=FAAS_SANDBOX_PRIVATE_APPS=1
 # ADR-20261223130000 §5: sandboxes of a named group reach each other.
 Environment=FAAS_SANDBOX_PRIVATE_GROUPS=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_private_callers | default(false) | bool) %}
+# ADR-20261225075804 §5: apps connect to sandboxes that let them in.
+Environment=FAAS_SANDBOX_PRIVATE_CALLERS=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_private_org_apps | default(false) | bool) %}
+# ADR-20261225075804 §5: organizations' apps in private sandbox access.
+Environment=FAAS_SANDBOX_PRIVATE_ORG_APPS=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_private_tenants | default(false) | bool) %}
+# ADR-20261225075804 §5: private access in platform tenants' sandboxes.
+Environment=FAAS_SANDBOX_PRIVATE_TENANTS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) %}
 # ADR-20261112121456 §3, §6: admit sandbox network.mode web; egress leaves
 # from the agent-pool node's address.

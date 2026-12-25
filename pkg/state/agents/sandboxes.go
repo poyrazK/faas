@@ -182,6 +182,9 @@ type SandboxAdmission struct {
 	Private *api.SandboxPrivate
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
+	// ReadableOrgApps are the ids of the organizations' apps in Private that the
+	// caller may read, as apid checked (ADR-20261225075804 §3).
+	ReadableOrgApps []string
 	// TemplatePin is the template revision read by the admitting control plane.
 	TemplatePin *SandboxTemplatePin
 	// EgressProxyID is the customer egress proxy a web session leaves
@@ -356,9 +359,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
-	callsApps := a.Private != nil && len(a.Private.Apps) > 0
-	requiresAppRead := a.CLIApp != "" || callsApps
-	if requiresAppRead && (a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID)) {
+	sharesApps := a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers) > 0
+	requiresAppRead := a.CLIApp != "" || sharesApps
+	if a.CLIApp != "" && a.TenantID != "" || requiresAppRead && a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
 		return "", ErrSandboxCLIApp
 	}
 	if a.CLIApp != "" {
@@ -375,9 +378,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		if err != nil {
 			return "", err
 		}
+		// A protected snapshot is the account's own, never a tenant's.
+		if protected && a.TenantID != "" {
+			return "", ErrSandboxAppReadRequired
+		}
 		requiresAppRead = requiresAppRead || protected
 	}
-	if requiresAppRead && (!a.AppReadAllowed || a.TenantID != "") {
+	if requiresAppRead && !a.AppReadAllowed {
 		return "", ErrSandboxAppReadRequired
 	}
 	if build := a.TemplateBuild; build != nil {

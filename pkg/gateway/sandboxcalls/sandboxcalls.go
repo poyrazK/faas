@@ -44,19 +44,25 @@ var (
 	ErrAppUnavailable = errors.New("app unavailable to sandbox calls")
 )
 
+// AppQuery is a session's call to an app: the session's account and platform
+// tenant, and the environment it calls.
+type AppQuery struct{ AppID, SandboxID, AccountID, TenantID, Environment string }
+
 // AppCall is one admitted HTTP call's target.
 type AppCall struct {
 	Target       gateway.ServiceTarget
 	DeploymentID string
+	// tenantID is the calling session's platform tenant.
+	tenantID string
 }
 
 // Server serves the sandbox socket.
 type Server struct {
 	// Resolve is agentstore.Store.ResolveSandboxPrivate.
 	Resolve func(ctx context.Context, d agentstore.SandboxPrivateDial) (agentstore.SandboxPrivateTarget, error)
-	// App checks the app's side and picks the deployment. stickyKey keeps a
-	// session on one deployment of a traffic split.
-	App func(ctx context.Context, appID, accountID, environment, stickyKey string) (AppCall, error)
+	// App checks the app's side and picks the deployment, the same one of a
+	// traffic split for every call of a session.
+	App func(ctx context.Context, q AppQuery) (AppCall, error)
 	// Call forwards an admitted request to the app.
 	Call func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call AppCall)
 	// Peer carries conn to a port of a session on target.NodeID.
@@ -217,7 +223,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stripCallerHeaders(r.Header)
-	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID}, call)
+	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: call.tenantID}, call)
 }
 
 // admitApp checks both sides' access for one request, or answers the refusal.
@@ -243,12 +249,16 @@ func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxpriva
 		refuse(w, http.StatusForbidden, "this sandbox was not given access to "+h.Name)
 		return AppCall{}, false
 	}
-	call, err := s.App(lookup, target.AppID, h.AccountID, name.Environment, h.SandboxID)
+	call, err := s.App(lookup, AppQuery{AppID: target.AppID, SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: target.TenantID, Environment: name.Environment})
 	var problem *api.Problem
 	switch {
 	case errors.Is(err, ErrAppRefuses):
 		environment := api.SandboxPrivateEnvironmentName(name.Environment)
-		refuse(w, http.StatusForbidden, fmt.Sprintf("%s does not accept sandbox calls in %s; add it to the app's sandbox_caller_environments", name.App, environment))
+		setting := "sandbox_caller_environments"
+		if target.TenantID != "" {
+			setting = "tenant_" + setting
+		}
+		refuse(w, http.StatusForbidden, fmt.Sprintf("%s does not accept sandbox calls in %s; add it to the app's %s", name.App, environment, setting))
 		return AppCall{}, false
 	case errors.Is(err, ErrAppUnavailable):
 		refuse(w, http.StatusServiceUnavailable, h.Name+" has no deployment that can take calls")
@@ -261,6 +271,7 @@ func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxpriva
 		refuse(w, http.StatusServiceUnavailable, "the app could not be read; retry shortly")
 		return AppCall{}, false
 	}
+	call.tenantID = target.TenantID
 	return call, true
 }
 

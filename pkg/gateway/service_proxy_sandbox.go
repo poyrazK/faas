@@ -15,6 +15,8 @@ import (
 type SandboxServiceCaller struct {
 	SandboxID string
 	AccountID string
+	// TenantID is the session's platform tenant, empty for the account's own.
+	TenantID string
 }
 
 // trustedSandboxCallerContextKey marks a request whose X-Faas-Caller-Sandbox
@@ -63,16 +65,21 @@ func (p *ServiceProxy) ServeSandboxCall(w http.ResponseWriter, r *http.Request, 
 	if targetPath == "" {
 		targetPath = "/"
 	}
-	p.dispatch(w, r, targetPath, target, ServiceCaller{AccountID: caller.AccountID, SandboxID: caller.SandboxID}, endpoints, woken, deploymentID)
+	p.dispatch(w, r, targetPath, target, ServiceCaller{AccountID: caller.AccountID, SandboxID: caller.SandboxID, SandboxTenantID: caller.TenantID}, endpoints, woken, deploymentID)
 }
 
 // attachSandboxCaller replaces any X-Faas-Caller-Sandbox with the attested
-// session's.
+// session's. A platform tenant's session also carries the tenant, which
+// prepareGuestRequest removed from what the guest sent
+// (ADR-20261225075804 §2).
 func attachSandboxCaller(ctx context.Context, h http.Header, caller ServiceCaller) context.Context {
 	h.Del(api.SandboxCallerHeader)
 	if caller.SandboxID == "" {
 		return ctx
 	}
 	h.Set(api.SandboxCallerHeader, caller.SandboxID)
+	if caller.SandboxTenantID != "" {
+		h.Set(api.PlatformTenantIDHeader, caller.SandboxTenantID)
+	}
 	return context.WithValue(ctx, trustedSandboxCallerContextKey{}, true)
 }

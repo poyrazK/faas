@@ -5140,6 +5140,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 						booting = newBootingServiceAddressCallerLookup(deps.pgStore, deps.nodeCache.cache, newLocalNodeID(deps.pgStore, cfg.NodeName))
 					}
 					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, booting, log))
+					if callers, ok := newSandboxCallers(deps, deps.pgStore); ok && dnsPort == gateway.ServiceDiscoveryDNSPort {
+						dnsHandler.WithSandboxSessionAddresses(callers.addresses(cfg.NodeName, booting))
+					}
 					log.Info("gatewayd: service DNS answers private service addresses", "service_address_cidr", api.ServiceAddressCIDR().String())
 				}
 				// ADR-1027: app guests reach managed databases through the

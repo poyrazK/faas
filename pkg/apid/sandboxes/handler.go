@@ -150,6 +150,15 @@ type Handler struct {
 	// FAAS_SANDBOX_PRIVATE_GROUPS: they admit private.apps and private.group
 	// (ADR-20261223130000 §5).
 	PrivateApps, PrivateGroups bool
+	// PrivateCallers, PrivateOrgApps and PrivateTenants are
+	// FAAS_SANDBOX_PRIVATE_CALLERS, _ORG_APPS and _TENANTS: they admit
+	// private.callers, organizations' apps in private access, and private
+	// access to and from apps in a platform tenant's session
+	// (ADR-20261225075804 §5).
+	PrivateCallers, PrivateOrgApps, PrivateTenants bool
+	// ReadableOrgApp returns the id of the organization app slug names when
+	// the account may read it, empty when there is none.
+	ReadableOrgApp func(ctx context.Context, accountID, slug string) (string, error)
 	// BrowserActions is FAAS_SANDBOX_BROWSER_ACTIONS_API: the HTTP browser
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
@@ -518,7 +527,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
 	}
 	if src.Pull == api.ImageRunPullAlways {
-		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps) > 0 {
+		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers) > 0 {
 			return protectedSandboxPullAlways()
 		}
 		if a.WorkspaceSnapshotID != "" {

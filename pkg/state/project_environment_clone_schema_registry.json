@@ -21267,6 +21267,26 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_caller_cursors",
+    "columns": [
+      "app_id",
+      "last_index"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_callers",
+    "columns": [
+      "address_index",
+      "app_id",
+      "environment",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",

@@ -10407,6 +10407,26 @@ func (q *Queries) ForgetAgentMemory(ctx context.Context, db DBTX, arg ForgetAgen
 	return result.RowsAffected(), nil
 }
 
+const freeSandboxCallerAddress = `-- name: FreeSandboxCallerAddress :execrows
+DELETE FROM sandbox_private_callers p USING sandbox_sessions sb
+ WHERE p.app_id=$1::text::uuid AND p.address_index=$2::integer
+   AND sb.id=p.sandbox_id AND sb.state IN ('closed', 'expired', 'failed')
+`
+
+type FreeSandboxCallerAddressParams struct {
+	AppID        string
+	AddressIndex int32
+}
+
+// Gives up the address an ended session held at the app.
+func (q *Queries) FreeSandboxCallerAddress(ctx context.Context, db DBTX, arg FreeSandboxCallerAddressParams) (int64, error) {
+	result, err := db.Exec(ctx, freeSandboxCallerAddress, arg.AppID, arg.AddressIndex)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getActiveAgent = `-- name: GetActiveAgent :one
 SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=$1::text::uuid AND name=$2::text AND state='active'
@@ -15634,9 +15654,10 @@ INSERT INTO sandbox_private_apps (sandbox_id, app_id, environment, issuer_key_id
 SELECT $1::text::uuid, a.id, $2::text, nullif($3::text, '')::uuid,
        $4::boolean
   FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
- WHERE a.slug=$5::text AND a.account_id=$6::text::uuid
-   AND a.status <> 'deleted' AND NOT a.sandbox_template
-   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+ WHERE a.slug=$5::text AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND ((a.account_id=$6::text::uuid
+         AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending)))
+     OR (a.id::text=ANY($7::text[]) AND NOT o.personal_org AND NOT o.deleted_pending))
 `
 
 type InsertSandboxPrivateAppParams struct {
@@ -15646,10 +15667,12 @@ type InsertSandboxPrivateAppParams struct {
 	IssuedByAccountSession bool
 	Slug                   string
 	AccountID              string
+	ReadableOrgApps        []string
 }
 
 // ADR-20261223130000 §1: an internal app the session may call, in one
-// environment. The app must be one cli_app could link.
+// environment. The app must be one cli_app could link, or an organization's
+// app that apid checked the caller may read (ADR-20261225075804 §3).
 func (q *Queries) InsertSandboxPrivateApp(ctx context.Context, db DBTX, arg InsertSandboxPrivateAppParams) (int64, error) {
 	result, err := db.Exec(ctx, insertSandboxPrivateApp,
 		arg.SessionID,
@@ -15658,6 +15681,43 @@ func (q *Queries) InsertSandboxPrivateApp(ctx context.Context, db DBTX, arg Inse
 		arg.IssuedByAccountSession,
 		arg.Slug,
 		arg.AccountID,
+		arg.ReadableOrgApps,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxPrivateCaller = `-- name: InsertSandboxPrivateCaller :execrows
+INSERT INTO sandbox_private_callers (sandbox_id, app_id, environment, address_index, issuer_key_id, issued_by_account_session)
+SELECT $1::text::uuid, a.id, $2::text, $3::integer,
+       nullif($4::text, '')::uuid, $5::boolean
+  FROM apps a
+ WHERE a.id=$6::text::uuid
+   AND NOT EXISTS (SELECT 1 FROM apps held WHERE held.account_id=a.account_id AND held.service_address_index=$3::integer)
+ON CONFLICT (app_id, address_index) DO NOTHING
+`
+
+type InsertSandboxPrivateCallerParams struct {
+	SessionID              string
+	Environment            string
+	AddressIndex           int32
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+	AppID                  string
+}
+
+// Nothing is inserted when a session that has not ended, or an app of the
+// caller's account from before the address block was split, holds the address.
+func (q *Queries) InsertSandboxPrivateCaller(ctx context.Context, db DBTX, arg InsertSandboxPrivateCallerParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxPrivateCaller,
+		arg.SessionID,
+		arg.Environment,
+		arg.AddressIndex,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+		arg.AppID,
 	)
 	if err != nil {
 		return 0, err
@@ -21296,6 +21356,50 @@ func (q *Queries) LockSandboxCacheEntries(ctx context.Context, db DBTX, accountI
 	return err
 }
 
+const lockSandboxCallerApp = `-- name: LockSandboxCallerApp :one
+WITH app AS (
+    SELECT a.id FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+     WHERE a.slug=$3::text AND a.status <> 'deleted' AND NOT a.sandbox_template
+       AND ((a.account_id=$4::text::uuid
+             AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending)))
+         OR (a.id::text=ANY($5::text[]) AND NOT o.personal_org AND NOT o.deleted_pending))
+)
+INSERT INTO sandbox_private_caller_cursors AS c (app_id, last_index)
+SELECT app.id, $1::integer FROM app
+ON CONFLICT (app_id) DO UPDATE SET last_index =
+    CASE WHEN c.last_index >= $2::integer THEN $1::integer ELSE c.last_index + 1 END
+RETURNING c.app_id::text AS app_id, c.last_index AS next_index
+`
+
+type LockSandboxCallerAppParams struct {
+	MinIndex        int32
+	MaxIndex        int32
+	Slug            string
+	AccountID       string
+	ReadableOrgApps []string
+}
+
+type LockSandboxCallerAppRow struct {
+	AppID     string
+	NextIndex int32
+}
+
+// ADR-20261225075804 §1: an app the session lets in, chosen as
+// InsertSandboxPrivateApp chooses one. The cursor's row lock orders sessions
+// that name the app at once; next_index is the first address to try.
+func (q *Queries) LockSandboxCallerApp(ctx context.Context, db DBTX, arg LockSandboxCallerAppParams) (LockSandboxCallerAppRow, error) {
+	row := db.QueryRow(ctx, lockSandboxCallerApp,
+		arg.MinIndex,
+		arg.MaxIndex,
+		arg.Slug,
+		arg.AccountID,
+		arg.ReadableOrgApps,
+	)
+	var i LockSandboxCallerAppRow
+	err := row.Scan(&i.AppID, &i.NextIndex)
+	return i, err
+}
+
 const lockSandboxJobWaiter = `-- name: LockSandboxJobWaiter :one
 SELECT w.job_id::text AS job_id, w.sandbox_id::text AS sandbox_id, w.deadline, sb.state,
        clock_timestamp()::timestamptz AS observed_at
@@ -26245,6 +26349,75 @@ func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSan
 	return i, err
 }
 
+const resolveSandboxCaller = `-- name: ResolveSandboxCaller :one
+SELECT sb.id::text AS sandbox_id, sb.account_id::text AS account_id, p.address_index, sb.state,
+       coalesce(sb.node_id, '')::text AS node_id, coalesce(sb.instance_id, '')::text AS instance_id
+  FROM sandbox_private_callers p
+  JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN apps a ON a.id=p.app_id
+  LEFT JOIN orgs o ON o.id=a.org_id
+ WHERE p.app_id=$1::text::uuid AND p.environment=$2::text
+   AND (p.address_index=$3::integer OR p.sandbox_id=nullif($4::text, '')::uuid)
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.requires_app_read AND sb.close_requested_at IS NULL AND sb.state NOT IN ('closed', 'expired', 'failed')
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
+   AND (p.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=p.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+          AND (a.org_id IS NULL OR o.personal_org OR k.label=ANY($5::text[]))
+   ))
+   AND CASE WHEN a.org_id IS NULL THEN a.account_id=sb.account_id
+            WHEN o.personal_org THEN a.account_id=sb.account_id AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
+            ELSE sb.tenant_id IS NULL AND NOT o.deleted_pending END
+`
+
+type ResolveSandboxCallerParams struct {
+	AppID           string
+	Environment     string
+	AddressIndex    int32
+	SessionID       string
+	PersonKeyLabels []string
+}
+
+type ResolveSandboxCallerRow struct {
+	SandboxID    string
+	AccountID    string
+	AddressIndex int32
+	State        string
+	NodeID       string
+	InstanceID   string
+}
+
+// ADR-20261225075804 §1: the live session an app's environment may
+// connect to, by the address it dialled or by the session's id. Keep the owner
+// and issuer predicates in sync with ResolveSandboxPrivate. The caller of this
+// query still checks the app's own setting and an organization membership.
+func (q *Queries) ResolveSandboxCaller(ctx context.Context, db DBTX, arg ResolveSandboxCallerParams) (ResolveSandboxCallerRow, error) {
+	row := db.QueryRow(ctx, resolveSandboxCaller,
+		arg.AppID,
+		arg.Environment,
+		arg.AddressIndex,
+		arg.SessionID,
+		arg.PersonKeyLabels,
+	)
+	var i ResolveSandboxCallerRow
+	err := row.Scan(
+		&i.SandboxID,
+		&i.AccountID,
+		&i.AddressIndex,
+		&i.State,
+		&i.NodeID,
+		&i.InstanceID,
+	)
+	return i, err
+}
+
 const resolveSandboxIdentity = `-- name: ResolveSandboxIdentity :one
 SELECT sb.identity_name::text AS identity_name
   FROM sandbox_sessions sb JOIN accounts owner ON owner.id=sb.account_id
@@ -26285,13 +26458,15 @@ func (q *Queries) ResolveSandboxIdentity(ctx context.Context, db DBTX, arg Resol
 const resolveSandboxPrivate = `-- name: ResolveSandboxPrivate :one
 SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::text AS peer_id,
        coalesce(peer.state, '')::text AS peer_state, coalesce(peer.node_id, '')::text AS peer_node_id,
-       coalesce(peer.instance_id, '')::text AS peer_instance_id
+       coalesce(peer.instance_id, '')::text AS peer_instance_id, coalesce(sb.tenant_id::text, '')::text AS tenant_id
   FROM sandbox_sessions sb
   JOIN accounts owner ON owner.id=sb.account_id
-  LEFT JOIN apps a ON a.slug=$1::text AND a.account_id=sb.account_id AND a.status <> 'deleted'
+  LEFT JOIN apps a ON a.slug=$1::text AND a.status <> 'deleted'
    AND NOT a.sandbox_template
    AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
-   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND sb.requires_app_read
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
    AND EXISTS (
        SELECT 1 FROM sandbox_private_apps g
         WHERE g.sandbox_id=sb.id AND g.app_id=a.id AND g.environment=$2::text
@@ -26301,17 +26476,21 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
                  AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
                  AND k.scopes && ARRAY['admin', 'apps:read']::text[]
                  AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+                 AND (k.label=ANY($3::text[]) OR a.org_id IS NULL OR EXISTS (
+                     SELECT 1 FROM orgs po WHERE po.id=a.org_id AND po.personal_org))
           ))
    )
-   AND (a.org_id IS NULL OR EXISTS (
-       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
-         AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
-   ))
+   AND CASE WHEN a.org_id IS NULL THEN a.account_id=sb.account_id
+            ELSE EXISTS (
+       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND NOT o.deleted_pending
+         AND (NOT o.personal_org AND sb.tenant_id IS NULL
+           OR o.personal_org AND o.personal_owner_account_id=sb.account_id AND a.account_id=sb.account_id)
+   ) END
   LEFT JOIN sandbox_private_members me ON me.sandbox_id=sb.id
   LEFT JOIN LATERAL (
       SELECT t.id, t.state, t.node_id, t.instance_id
         FROM sandbox_private_members m JOIN sandbox_sessions t ON t.id=m.sandbox_id
-       WHERE m.account_id=sb.account_id AND m.group_name=me.group_name AND m.name=$3::text
+       WHERE m.account_id=sb.account_id AND m.group_name=me.group_name AND m.name=$4::text
          AND t.account_id=sb.account_id AND t.tenant_id IS NOT DISTINCT FROM sb.tenant_id
          -- A session holding app data opens itself only to its like.
          AND (sb.requires_app_read OR NOT t.requires_app_read)
@@ -26319,25 +26498,26 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
          AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
        LIMIT 1
   ) peer ON true
- WHERE sb.id=$4::text::uuid AND sb.account_id=$5::text::uuid
+ WHERE sb.id=$5::text::uuid AND sb.account_id=$6::text::uuid
    AND (
-       (sb.state IN ('ready', 'frozen') AND sb.node_id=$6::text
-          AND sb.instance_id=$7::text)
-       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$6::text
-          AND sb.placed_instance_id=$7::text)
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=$7::text
+          AND sb.instance_id=$8::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$7::text
+          AND sb.placed_instance_id=$8::text)
    )
    AND sb.close_requested_at IS NULL
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
 `
 
 type ResolveSandboxPrivateParams struct {
-	AppSlug     string
-	Environment string
-	PeerName    string
-	SessionID   string
-	AccountID   string
-	NodeID      string
-	InstanceID  string
+	AppSlug         string
+	Environment     string
+	PersonKeyLabels []string
+	PeerName        string
+	SessionID       string
+	AccountID       string
+	NodeID          string
+	InstanceID      string
 }
 
 type ResolveSandboxPrivateRow struct {
@@ -26346,16 +26526,21 @@ type ResolveSandboxPrivateRow struct {
 	PeerState      string
 	PeerNodeID     string
 	PeerInstanceID string
+	TenantID       string
 }
 
 // ADR-20261223130000 §3: what a live session's private dial may reach. No
 // row means the instance on the node is not the session's. An empty app_id
 // or peer_id means it was not given that app or has no such peer. Keep the
-// placement, owner and issuer predicates in sync with ResolveSandboxCLI.
+// placement, owner and issuer predicates in sync with ResolveSandboxCLI. An
+// organization's app also needs the owner's membership, and a tenant's session
+// the app's tenant setting; the gateway checks both (ADR-20261225075804
+// §2 and §3).
 func (q *Queries) ResolveSandboxPrivate(ctx context.Context, db DBTX, arg ResolveSandboxPrivateParams) (ResolveSandboxPrivateRow, error) {
 	row := db.QueryRow(ctx, resolveSandboxPrivate,
 		arg.AppSlug,
 		arg.Environment,
+		arg.PersonKeyLabels,
 		arg.PeerName,
 		arg.SessionID,
 		arg.AccountID,
@@ -26369,6 +26554,7 @@ func (q *Queries) ResolveSandboxPrivate(ctx context.Context, db DBTX, arg Resolv
 		&i.PeerState,
 		&i.PeerNodeID,
 		&i.PeerInstanceID,
+		&i.TenantID,
 	)
 	return i, err
 }
@@ -28495,6 +28681,38 @@ func (q *Queries) SandboxPrivateApps(ctx context.Context, db DBTX, sessionID str
 	items := []SandboxPrivateAppsRow{}
 	for rows.Next() {
 		var i SandboxPrivateAppsRow
+		if err := rows.Scan(&i.Slug, &i.Environment); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxPrivateCallers = `-- name: SandboxPrivateCallers :many
+SELECT a.slug, p.environment
+  FROM sandbox_private_callers p JOIN apps a ON a.id=p.app_id
+ WHERE p.sandbox_id=$1::text::uuid AND a.status <> 'deleted'
+ ORDER BY a.slug, p.environment
+`
+
+type SandboxPrivateCallersRow struct {
+	Slug        string
+	Environment string
+}
+
+func (q *Queries) SandboxPrivateCallers(ctx context.Context, db DBTX, sessionID string) ([]SandboxPrivateCallersRow, error) {
+	rows, err := db.Query(ctx, sandboxPrivateCallers, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxPrivateCallersRow{}
+	for rows.Next() {
+		var i SandboxPrivateCallersRow
 		if err := rows.Scan(&i.Slug, &i.Environment); err != nil {
 			return nil, err
 		}

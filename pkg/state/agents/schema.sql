@@ -996,7 +996,8 @@ CREATE TABLE apps (
  preview_of_slug text,
  slug text NOT NULL,
  status text NOT NULL,
- sandbox_template boolean NOT NULL DEFAULT false
+ sandbox_template boolean NOT NULL DEFAULT false,
+ service_address_index integer
 );
 CREATE TABLE deployments (
  id uuid NOT NULL,
@@ -1366,6 +1367,22 @@ CREATE TABLE sandbox_private_apps (
  issuer_key_id uuid,
  issued_by_account_session boolean NOT NULL DEFAULT false,
  PRIMARY KEY (sandbox_id, app_id, environment)
+);
+
+CREATE TABLE sandbox_private_callers (
+ sandbox_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ environment text NOT NULL,
+ address_index integer NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, app_id, environment)
+);
+CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON sandbox_private_callers (app_id, address_index);
+
+CREATE TABLE sandbox_private_caller_cursors (
+ app_id uuid PRIMARY KEY,
+ last_index integer NOT NULL
 );
 
 CREATE TABLE sandbox_private_members (

@@ -86,7 +86,7 @@ func (m *MemStore) ensureServiceAddressIndexLocked(app *App) {
 // whole range, any index that is free or held only by a tombstone past the
 // reuse quarantine. 0 means the range is exhausted.
 func (m *MemStore) allocateServiceAddressIndexLocked(accountID string) int {
-	if last := m.serviceAddressCursors[accountID]; last < api.ServiceAddressIndexMax {
+	if last := m.serviceAddressCursors[accountID]; last < api.ServiceAddressAppIndexMax {
 		m.serviceAddressCursors[accountID] = last + 1
 		return last + 1
 	}
@@ -104,7 +104,7 @@ func (m *MemStore) allocateServiceAddressIndexLocked(accountID string) int {
 			blocked[index] = struct{}{}
 		}
 	}
-	for index := api.ServiceAddressIndexMin; index <= api.ServiceAddressIndexMax; index++ {
+	for index := api.ServiceAddressIndexMin; index <= api.ServiceAddressAppIndexMax; index++ {
 		if _, taken := blocked[index]; taken {
 			continue
 		}

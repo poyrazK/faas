@@ -731,9 +731,9 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	if callersProblem != nil {
 		return state.App{}, callersProblem
 	}
-	sandboxCallers, sandboxCallersProblem := sandboxCallersForUpdate(req.SandboxCallerEnvironments)
-	if sandboxCallersProblem != nil {
-		return state.App{}, sandboxCallersProblem
+	setSandboxEnvironments, sandboxProblem := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}.normalized("")
+	if sandboxProblem != nil {
+		return state.App{}, sandboxProblem
 	}
 	allowedCallScopes, callScopesProblem := serviceCallScopesForCreate(req.AllowedServiceCallScopes)
 	if callScopesProblem != nil {
@@ -760,7 +760,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	}
 	appManifest := stateManifestFromAPI(lifecycle)
 	appManifest.AllowedServiceCallers = allowedCallers
-	appManifest.SandboxCallerEnvironments = sandboxCallers
+	setSandboxEnvironments(&appManifest)
 	appManifest.AllowedServiceCallScopes = allowedCallScopes
 	appManifest.ServiceBindings = bindings
 	appManifest.ServiceReliability = serviceReliability
@@ -1321,8 +1321,12 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		AllowedServiceCallers:     allowedCallers,
 		AllowedServiceCallScopes:  allowedCallScopes,
 		SandboxCallerEnvironments: sandboxCallersView(a.Manifest.SandboxCallerEnvironments),
-		EgressAllowlist:           ea,
-		EgressPorts:               append([]int{}, a.EgressPorts...),
+
+		TenantSandboxCallerEnvironments: sandboxCallersView(a.Manifest.TenantSandboxCallerEnvironments),
+		SandboxTargetEnvironments:       sandboxCallersView(a.Manifest.SandboxTargetEnvironments),
+
+		EgressAllowlist: ea,
+		EgressPorts:     append([]int{}, a.EgressPorts...),
 		// Issue #169 / #172: per-app reactive scale-up trigger
 		// targets. 0 = "disabled" (no autoscale rule). Reactive
 		// scale-up runs in pkg/sched/scaleup; the trigger reads

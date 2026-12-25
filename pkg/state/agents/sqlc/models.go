@@ -1097,14 +1097,15 @@ type ApiKey struct {
 }
 
 type App struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	OrgID           pgtype.UUID
-	ProjectID       pgtype.UUID
-	PreviewOfSlug   pgtype.Text
-	Slug            string
-	Status          string
-	SandboxTemplate bool
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	OrgID               pgtype.UUID
+	ProjectID           pgtype.UUID
+	PreviewOfSlug       pgtype.Text
+	Slug                string
+	Status              string
+	SandboxTemplate     bool
+	ServiceAddressIndex pgtype.Int4
 }
 
 type AppWebhook struct {
@@ -1867,6 +1868,20 @@ type SandboxPrivateApp struct {
 	Environment            string
 	IssuerKeyID            pgtype.UUID
 	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCaller struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	AddressIndex           int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCallerCursor struct {
+	AppID     pgtype.UUID
+	LastIndex int32
 }
 
 type SandboxPrivateMember struct {

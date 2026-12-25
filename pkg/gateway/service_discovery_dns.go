@@ -50,6 +50,7 @@ type ServiceDiscoveryDNSHandler struct {
 	prepareResolved ResolvedEgressPreparation
 	egressWarns     guestDNSWarnLimiter
 	serviceAddr     ServiceAddressLookup
+	sandboxAddr     SandboxSessionAddressLookup
 	scenarioChaos   *serviceDiscoveryDNSChaos
 	database        databaseRoute
 	objectRelay     string
@@ -311,6 +312,9 @@ func (h *ServiceDiscoveryDNSHandler) ServeDNS(w dns.ResponseWriter, req *dns.Msg
 	}
 	if h.allowedHost != nil {
 		h.serveAllowedOnly(w, req)
+		return
+	}
+	if h.serveSandboxSession(w, req) {
 		return
 	}
 	private := false

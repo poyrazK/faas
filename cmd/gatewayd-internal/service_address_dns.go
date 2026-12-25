@@ -44,20 +44,7 @@ func newServiceAddressLookup(store state.Store, nodeName string, booting booting
 	resolve := newServiceProxyResolver(store)
 	cache := &serviceAddressCache{now: time.Now, entries: make(map[serviceAddressCacheKey]serviceAddressCacheEntry)}
 	return func(ctx context.Context, remoteAddr, service string) (netip.Addr, bool) {
-		host := strings.TrimSpace(remoteAddr)
-		if parsed, _, err := net.SplitHostPort(host); err == nil {
-			host = parsed
-		}
-		caller, err := store.ServiceAddressCallerByHostIP(ctx, nodeName, host)
-		if errors.Is(err, state.ErrNotFound) && booting != nil {
-			// A cold boot runs the app before its row carries a host address;
-			// without this, a client the app opens at startup gets the bridge
-			// answer and the bridge resets its port.
-			var ok bool
-			if caller, ok = booting(ctx, host); ok {
-				err = nil
-			}
-		}
+		caller, err := serviceAddressCaller(ctx, store, nodeName, remoteAddr, booting)
 		if err != nil || !caller.ServiceAddressCapable() {
 			return netip.Addr{}, false
 		}
@@ -69,6 +56,26 @@ func newServiceAddressLookup(store state.Store, nodeName string, booting booting
 		cache.put(key, addr, ok)
 		return addr, ok
 	}
+}
+
+// serviceAddressCaller names the live or booting instance behind remoteAddr.
+func serviceAddressCaller(ctx context.Context, store interface {
+	ServiceAddressCallerByHostIP(ctx context.Context, nodeName, hostIP string) (state.ServiceAddressCaller, error)
+}, nodeName, remoteAddr string, booting bootingServiceAddressCallerLookup) (state.ServiceAddressCaller, error) {
+	host := strings.TrimSpace(remoteAddr)
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	caller, err := store.ServiceAddressCallerByHostIP(ctx, nodeName, host)
+	if errors.Is(err, state.ErrNotFound) && booting != nil {
+		// A cold boot runs the app before its row carries a host address;
+		// without this, a client the app opens at startup gets the bridge
+		// answer and the bridge resets its port.
+		if caller, ok := booting(ctx, host); ok {
+			return caller, nil
+		}
+	}
+	return caller, err
 }
 
 // bootingServiceAddressCallerLookup names the booting instance behind a

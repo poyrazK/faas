@@ -164,6 +164,9 @@ type ServiceCaller struct {
 	// SandboxID is the sandbox session that called; AppID is then empty
 	// (ADR-20261223130000 §3). Never a guest header.
 	SandboxID string
+	// SandboxTenantID is that session's platform tenant, empty for the
+	// account's own.
+	SandboxTenantID string
 	// Reliability is a caller-owned override for this declared dependency.
 	Reliability *api.ServiceReliabilityPolicy
 }

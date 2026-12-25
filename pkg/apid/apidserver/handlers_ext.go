@@ -1194,9 +1194,10 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, callerProblem)
 		return
 	}
-	sandboxCallers, sandboxCallersProblem := sandboxCallersForPatch(req.SandboxCallerEnvironments, environment.Slug)
-	if sandboxCallersProblem != nil {
-		api.WriteProblem(w, sandboxCallersProblem)
+	sandboxLists := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}
+	setSandboxEnvironments, sandboxProblem := sandboxLists.normalized(environment.Slug)
+	if sandboxProblem != nil {
+		api.WriteProblem(w, sandboxProblem)
 		return
 	}
 	allowedCallScopes, callScopesSet, callScopesProblem := serviceCallScopesForPatch(req.AllowedServiceCallScopes)
@@ -1486,12 +1487,12 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		}
 		lifecycleManifest.AllowedServiceCallers = allowedCallers
 	}
-	if req.SandboxCallerEnvironments != nil {
+	if sandboxLists.set() {
 		if lifecycleManifest == nil {
 			copyOfManifest := app.Manifest
 			lifecycleManifest = &copyOfManifest
 		}
-		lifecycleManifest.SandboxCallerEnvironments = sandboxCallers
+		setSandboxEnvironments(lifecycleManifest)
 	}
 	if callScopesSet {
 		if lifecycleManifest == nil {
@@ -2001,10 +2002,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		oldApp["allowed_service_callers"] = app.Manifest.AllowedServiceCallers
 		newApp["allowed_service_callers"] = updated.Manifest.AllowedServiceCallers
 	}
-	if req.SandboxCallerEnvironments != nil {
-		oldApp["sandbox_caller_environments"] = sandboxCallersView(app.Manifest.SandboxCallerEnvironments)
-		newApp["sandbox_caller_environments"] = sandboxCallersView(updated.Manifest.SandboxCallerEnvironments)
-	}
+	sandboxLists.changes(app.Manifest, updated.Manifest, func(field string, before, after any) { oldApp[field], newApp[field] = before, after })
 	if callScopesSet {
 		oldApp["allowed_service_call_scopes"] = app.Manifest.AllowedServiceCallScopes
 		newApp["allowed_service_call_scopes"] = updated.Manifest.AllowedServiceCallScopes

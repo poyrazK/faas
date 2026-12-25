@@ -233,6 +233,7 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 		RedisStats:             redisStats,
 		CacheEnvironmentAllows: newServiceTCPCacheEnvironmentCheck(store),
 		CacheReadOnly:          newServiceTCPCacheReadOnlyCheck(store, nodeName),
+		Sandboxes:              newServiceTCPSandboxes(deps, store),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatewayd: service TCP proxy: %w", err)

@@ -19692,6 +19692,12 @@ const (
 	// broadcast addresses are never allocated.
 	ServiceAddressIndexMin = 1
 	ServiceAddressIndexMax = 65534
+	// ServiceAddressAppIndexMax is the last index an app takes. The ones from
+	// SandboxAddressIndexMin on are the addresses at which an app reaches
+	// sandbox sessions (ADR-20261225075804), except where an app got one
+	// before the split; it keeps it.
+	ServiceAddressAppIndexMax = 32767
+	SandboxAddressIndexMin    = 32768
 	// ServiceAddressReuseQuarantine keeps a deleted app's index out of
 	// allocation far longer than a cached service DNS answer (5 s TTL) or a
 	// lingering client, so a successor app never receives its traffic.
@@ -24666,9 +24672,14 @@ const (
 // most SandboxPrivateDialsPerSecond of them, and sends apps at most
 // SandboxPrivateRequestsPerSecond, each after a burst. A gateway checks access
 // in the database for SandboxPrivateLookupsPerNode calls at once, so sessions
-// cannot take its connection pool from public traffic.
+// cannot take its connection pool from public traffic. A session lets at most
+// SandboxPrivateCallersMax app environments call it, and one app has at most
+// SandboxCallerConnsPerApp connections to sessions from a node
+// (ADR-20261225075804).
 const (
 	SandboxPrivateAppsMax           = 20
+	SandboxPrivateCallersMax        = 20
+	SandboxCallerConnsPerApp        = 512
 	SandboxCallerEnvironmentsMax    = 20
 	SandboxPrivateGroupMax          = 32
 	SandboxPrivateConnsPerSession   = 48
