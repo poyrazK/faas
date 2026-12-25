@@ -1,6 +1,7 @@
 package agentd
 
 import (
+	"context"
 	"github.com/onebox-faas/faas/pkg/desktoprun"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -33,4 +34,10 @@ func DesktopRunGroupPlan(uses []desktoprun.ToolUse, i int, answered map[string]b
 // result: steps done, the failed step's index (-1 none) and why.
 func DesktopRunGroupProgress(n int, res agentstore.SandboxActionResult) (int, int, string) {
 	return desktopRunGroup{steps: make([]agentstore.SandboxDesktopStep, n)}.progress(res)
+}
+
+// WorkBrowserRun works one step of a browser session's run on store
+// (ADR-20261223230500), as the pump's worker does.
+func WorkBrowserRun(ctx context.Context, s *Sandboxes, store desktopRunStore, claim agentstore.SandboxClaim, r agentstore.ActingSandboxDesktopRun) {
+	s.workDesktopRun(ctx, store, &actionSession{ss: &session{claim: claim}}, r)
 }

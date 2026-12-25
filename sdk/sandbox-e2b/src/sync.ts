@@ -25,6 +25,7 @@ import {
   type Entry,
   type Index,
   type Op,
+  type Selected,
   type StreamOp,
   ABSENT,
   Matcher,
@@ -34,6 +35,7 @@ import {
   bulkDeletes,
   conflictCopy,
   loadBase,
+  narrow,
   newIndex,
   nextBase,
   planSync,
@@ -42,6 +44,7 @@ import {
   saveBase,
   scan,
   syncableRemoteEntry,
+  validPath,
   validPolicy,
   version,
   workspaceRel,
@@ -75,6 +78,13 @@ export type SyncOpts = {
   merge?: boolean;
   /** Report what would change without changing anything. */
   dryRun?: boolean;
+  /**
+   * Sync only these paths, each a file or a directory with everything under
+   * it. Every other change stays on its side for a later sync, listed in
+   * leftOut. Give the version a dry run planned to take only what you
+   * reviewed: a file the sandbox changed since then throws.
+   */
+  only?: (string | Selected)[];
   /** Where the record of the last sync is kept; the CLI's directory by default. */
   stateDir?: string;
   signal?: AbortSignal;
@@ -83,7 +93,13 @@ export type SyncOpts = {
 /** chunks counts the large files' pieces, and how many the other side already had. */
 export type SyncSide = { written: number; deleted: number; bytes: number; chunks?: ChunkCounts };
 /** mkdir and rmdir are for empty directories. */
-export type SyncPlannedOp = { side: 'push' | 'pull'; op: 'put' | 'delete' | 'merge' | 'mkdir' | 'rmdir'; path: string };
+export type SyncPlannedOp = {
+  side: 'push' | 'pull';
+  op: 'put' | 'delete' | 'merge' | 'mkdir' | 'rmdir';
+  path: string;
+  /** For a pulled file, the sandbox's version, which only takes ('-' for a deleted one). */
+  version?: string;
+};
 
 export type SyncResult = {
   sandboxId: string;
@@ -109,6 +125,8 @@ export type SyncResult = {
   conflicts: Conflict[];
   leftLocal: string[];
   leftRemote: string[];
+  /** Paths only did not pick that differ. */
+  leftOut: string[];
   /** The session whose record this first sync of a fork compared with. */
   inheritedFrom?: string;
   /** Deletes over the limit: without allowDeletes they stop the sync before it changes anything. */
@@ -231,6 +249,14 @@ async function mergeConflicts(
   return out;
 }
 
+/** A path of only, checked. */
+function selected(o: string | Selected): Selected {
+  const { path: p, version: v } = typeof o === 'string' ? { path: o, version: undefined } : o;
+  const clean = p.replace(/^\.\//, '').replace(/\/$/, '');
+  if (clean !== '.' && !validPath(clean)) throw new Error(`${JSON.stringify(p)} is not a path in the synced directory`);
+  return v === undefined ? { path: clean } : { path: clean, version: v };
+}
+
 const emptySide = (): SyncSide => ({ written: 0, deleted: 0, bytes: 0 });
 
 /** What a watch (syncwatch.ts) keeps between its syncs. */
@@ -248,6 +274,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const policy = opts.onConflict ?? 'fail';
   validPolicy(direction, policy);
   const rel = workspaceRel(opts.to);
+  const only = opts.only?.map((o) => selected(o));
   const local = path.resolve(localDir);
   const matcher = new Matcher(await rootIgnore(local));
   const stateDir = opts.stateDir ?? defaultStateDir();
@@ -257,14 +284,17 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   await hashes.save();
   const remote = await remoteManifest(conn, rel, matcher, scanned.dirs.size > 0, opts.signal);
   const stateFile = basePath(stateDir, conn.sandboxId, local, rel);
-  const before = newIndex(scanned.entries);
-  const tree = treeOf(before, scanned.dirs);
+  const allLocal = newIndex(scanned.entries);
+  const tree = treeOf(allLocal, scanned.dirs);
   if (state) Object.assign(state, { tree, matcher });
-  const remoteIdx = newIndex(remote.entries);
+  const allRemote = newIndex(remote.entries);
   const own = await loadBase(stateFile, conn.sandboxId, local, rel);
-  const inherited = !own && remoteIdx.size > 0 ? await inheritBase(conn, stateDir, local, rel, remoteIdx, remote.dirs, opts.signal) : undefined;
+  const inherited = !own && allRemote.size > 0 ? await inheritBase(conn, stateDir, local, rel, allRemote, remote.dirs, opts.signal) : undefined;
   const { base: agreed, dirs: agreedDirs, gitHead }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
   const bases = new Bases(stateFile, inherited && new Bases(basePath(stateDir, inherited.from, local, rel)));
+  const changed = (only ?? []).filter((o) => o.version !== undefined && version(allRemote.get(o.path)) !== o.version).map((o) => o.path);
+  if (changed.length > 0) throw new Error(`the sandbox changed ${changed.join(', ')} since the reviewed version; nothing was changed here`);
+  const { local: before, remote: remoteIdx, leftOut } = narrow(only, agreed, allLocal, allRemote);
   const merges = opts.merge !== false && direction === 'both' && (policy === 'fail' || policy === 'keep-both');
   const merged = merges
     ? await mergeConflicts(conn, rel, local, bases, planSync(agreed, before, remoteIdx, direction, 'fail').conflicts, { base: agreed, local: before, remote: remoteIdx }, opts.signal)
@@ -279,7 +309,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   }
   const plan = planSync(base, localIdx, remoteIdx, direction, policy);
   let dirs: DirPlan = { pushMake: [], pushRemove: [], pullMake: [], pullRemove: [], base: agreedDirs };
-  if (remote.dirs) {
+  if (remote.dirs && !only) {
     const after = filesAfter(plan, localIdx, remoteIdx);
     dirs = planDirs(agreedDirs, base, { dirs: scanned.dirs, files: localIdx, after: after.local }, { dirs: remote.dirs, files: remoteIdx, after: after.remote }, direction);
   }
@@ -293,11 +323,11 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     applied: false,
     pushed: emptySide(),
     pulled: emptySide(),
-    inSync: plan.inSync,
+    inSync: plan.inSync - leftOut.filter((p) => agreed.has(p)).length,
     planned: [
-      ...plan.pull.map((op) => ({ side: 'pull' as const, op: op.kind, path: op.path })),
-      ...plan.keepBoth.map((p) => ({ side: 'pull' as const, op: 'put' as const, path: conflictCopy(p) })),
-      ...[...merged.keys()].map((p) => ({ side: 'pull' as const, op: 'merge' as const, path: p })),
+      ...plan.pull.map((op) => ({ side: 'pull' as const, op: op.kind, path: op.path, version: version(remoteIdx.get(op.path)) })),
+      ...plan.keepBoth.map((p) => ({ side: 'pull' as const, op: 'put' as const, path: conflictCopy(p), version: version(remoteIdx.get(p)) })),
+      ...[...merged.keys()].map((p) => ({ side: 'pull' as const, op: 'merge' as const, path: p, version: version(remoteIdx.get(p)) })),
       ...plan.push.map((op) => ({ side: 'push' as const, op: op.kind, path: op.path })),
       ...dirOps(dirs.pullRemove, dirs.pullMake).map((op) => ({ side: 'pull' as const, op: op.kind, path: op.path })),
       ...pushDirs.map((op) => ({ side: 'push' as const, op: op.kind, path: op.path })),
@@ -307,6 +337,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     conflicts: plan.conflicts,
     leftLocal: plan.leftLocal,
     leftRemote: plan.leftRemote,
+    leftOut,
     ...(inherited ? { inheritedFrom: inherited.from } : {}),
     heldDeletes: opts.allowDeletes ? [] : bulkDeletes(plan, base),
   };
