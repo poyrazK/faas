@@ -300,3 +300,58 @@ func TestPgAgentUsageCharges(t *testing.T) {
 		}
 	}
 }
+
+// A free run is charged nothing when it would have been charged, gives its
+// place back when it would not, and leaves the plan's included runs alone.
+func TestPgAgentTrialCharges(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, _ := seedPgAccountAndApp(t, s, ctx)
+	tenant, _, err := s.CreatePlatformTenant(ctx, account.ID, "acme", "Acme", 250)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := agents.New(pool)
+	if _, _, err := store.CreateAgent(ctx, account.ID, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
+		PromptTemplate: "go", TimeoutSec: 60}, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.PutOffer(ctx, account.ID, "triage", agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingPerRun, PriceMillicents: 500, TrialRuns: 2}, 5); err != nil {
+		t.Fatal(err)
+	}
+	month := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	plan, err := s.CreatePlatformTenantPlan(ctx, state.PlatformTenantPlan{AccountID: account.ID, Name: "gold", Currency: "USD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutPlanAgent(ctx, account.ID, plan.ID, "triage", agents.PlanAgentSpec{IncludedRunsPerMonth: 1}); err != nil {
+		t.Fatal(err)
+	}
+	card, err := s.CreatePlatformTenantRateCardVersion(ctx, state.PlatformTenantRateCardInput{AccountID: account.ID, TenantID: tenant.ID, Currency: "USD", EffectiveFrom: month})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordPlatformTenantPlanAssignment(ctx, state.PlatformTenantPlanAssignment{AccountID: account.ID, TenantID: tenant.ID,
+		PlanID: plan.ID, RateCardID: card.ID, EffectiveFrom: month}); err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range []struct {
+		state, reason string
+		amount        int64
+	}{{"failed", "not_succeeded", 0}, {"succeeded", "trial", 0}, {"succeeded", "trial", 0}, {"succeeded", "included", 0}, {"succeeded", "succeeded", 500}} {
+		run, _, err := store.AdmitRun(ctx, agents.Admission{AccountID: account.ID, Agent: "triage", TenantID: tenant.ID, Trigger: "api",
+			Limits: agents.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state = $2, finished_at = $3 WHERE id = $1`, run.ID, step.state, month.Add(time.Duration(i+1)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.ChargeFinishedAgentRuns(ctx, 10); err != nil || n != 1 {
+			t.Fatalf("run %d: charged %d, %v", i+1, n, err)
+		}
+		got, err := s.ListPlatformTenantAgentCharges(ctx, account.ID, tenant.ID, state.AgentRunChargeFilter{Since: month, Until: month.AddDate(0, 1, 0), Limit: 1})
+		if err != nil || len(got) != 1 || got[0].RunID != run.ID || got[0].Reason != step.reason || got[0].AmountMillicents != step.amount {
+			t.Fatalf("run %d: charge = %+v, %v; want %s %d", i+1, got, err, step.reason, step.amount)
+		}
+	}
+}

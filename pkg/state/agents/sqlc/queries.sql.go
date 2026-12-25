@@ -5190,6 +5190,74 @@ func (q *Queries) ClaimDueAgentTests(ctx context.Context, db DBTX, arg ClaimDueA
 	return items, nil
 }
 
+const claimDueSchedules = `-- name: ClaimDueSchedules :many
+UPDATE agent_customer_schedules s SET lease_until=now()+make_interval(secs=>$1::integer)
+ FROM agents a
+ WHERE a.id=s.agent_id AND s.id IN (SELECT d.id FROM agent_customer_schedules d
+   WHERE d.state='active' AND d.next_at<=now() AND (d.lease_until IS NULL OR d.lease_until<now())
+   ORDER BY d.next_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
+ RETURNING s.id::text AS id, s.account_id::text AS account_id, s.tenant_id::text AS tenant_id, a.name AS agent_name, s.cron, s.timezone, s.inputs,
+  s.due_at, s.refusals, s.failures,
+  coalesce((SELECT r.state FROM agent_runs r WHERE r.id=s.last_run_id), '')::text AS last_run_state,
+  coalesce((SELECT r.outcome_code FROM agent_runs r WHERE r.id=s.last_run_id), '')::text AS last_run_outcome
+`
+
+type ClaimDueSchedulesParams struct {
+	LeaseSec int32
+	MaxRows  int32
+}
+
+type ClaimDueSchedulesRow struct {
+	ID             string
+	AccountID      string
+	TenantID       string
+	AgentName      string
+	Cron           string
+	Timezone       string
+	Inputs         []byte
+	DueAt          pgtype.Timestamptz
+	Refusals       int32
+	Failures       int32
+	LastRunState   string
+	LastRunOutcome string
+}
+
+// Leases due schedules. An apid that dies holding one leaves it to the next
+// after the lease; the run's dedupe key names the planned time, so the retry
+// finds the run the first may have started.
+func (q *Queries) ClaimDueSchedules(ctx context.Context, db DBTX, arg ClaimDueSchedulesParams) ([]ClaimDueSchedulesRow, error) {
+	rows, err := db.Query(ctx, claimDueSchedules, arg.LeaseSec, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimDueSchedulesRow{}
+	for rows.Next() {
+		var i ClaimDueSchedulesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.TenantID,
+			&i.AgentName,
+			&i.Cron,
+			&i.Timezone,
+			&i.Inputs,
+			&i.DueAt,
+			&i.Refusals,
+			&i.Failures,
+			&i.LastRunState,
+			&i.LastRunOutcome,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimHumanInputs = `-- name: ClaimHumanInputs :many
 WITH due AS (
  SELECT i.id FROM agent_human_inputs i JOIN agent_live_inputs v ON v.id=i.id
@@ -5237,6 +5305,59 @@ func (q *Queries) ClaimHumanInputs(ctx context.Context, db DBTX, arg ClaimHumanI
 			&i.AnsweredBy,
 			&i.ClosedAt,
 			&i.NextAttemptAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimRunNotices = `-- name: ClaimRunNotices :many
+UPDATE agent_run_notices n SET attempts=n.attempts+1, next_at=now()+make_interval(mins=>5*(n.attempts+1))
+ FROM agent_runs r JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision, platform_tenants t
+ WHERE r.id=n.run_id AND t.id=n.tenant_id AND n.run_id IN (SELECT w.run_id FROM agent_run_notices w JOIN agent_runs f ON f.id=w.run_id
+   WHERE w.next_at<=now() AND f.finished_at IS NOT NULL ORDER BY w.next_at LIMIT $1::integer FOR UPDATE OF w SKIP LOCKED)
+ RETURNING n.run_id::text AS run_id, n.account_id::text AS account_id, n.tenant_id::text AS tenant_id, n.attempts, o.title, r.state,
+  coalesce(r.outcome_code, '')::text AS outcome_code, r.finished_at::timestamptz AS finished_at, (t.status='active')::boolean AS tenant_active
+`
+
+type ClaimRunNoticesRow struct {
+	RunID        string
+	AccountID    string
+	TenantID     string
+	Attempts     int32
+	Title        string
+	State        string
+	OutcomeCode  string
+	FinishedAt   pgtype.Timestamptz
+	TenantActive bool
+}
+
+// Finished runs whose customer waits for an email. The attempt itself is the
+// lease: the next one waits longer each time.
+func (q *Queries) ClaimRunNotices(ctx context.Context, db DBTX, maxRows int32) ([]ClaimRunNoticesRow, error) {
+	rows, err := db.Query(ctx, claimRunNotices, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimRunNoticesRow{}
+	for rows.Next() {
+		var i ClaimRunNoticesRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.AccountID,
+			&i.TenantID,
+			&i.Attempts,
+			&i.Title,
+			&i.State,
+			&i.OutcomeCode,
+			&i.FinishedAt,
+			&i.TenantActive,
 		); err != nil {
 			return nil, err
 		}
@@ -6382,6 +6503,26 @@ func (q *Queries) CompleteSandboxSnapshot(ctx context.Context, db DBTX, arg Comp
 	return result.RowsAffected(), nil
 }
 
+const confirmCustomerEmail = `-- name: ConfirmCustomerEmail :one
+UPDATE agent_customer_emails e SET confirmed_at=now(), confirm_sha256=NULL, confirm_expires_at=NULL, updated_at=now()
+ FROM platform_tenants t
+ WHERE e.confirm_sha256=$1::text AND e.confirm_expires_at>now() AND t.id=e.tenant_id AND t.status='active'
+ RETURNING e.account_id::text AS account_id, e.tenant_id::text AS tenant_id, e.email
+`
+
+type ConfirmCustomerEmailRow struct {
+	AccountID string
+	TenantID  string
+	Email     string
+}
+
+func (q *Queries) ConfirmCustomerEmail(ctx context.Context, db DBTX, confirmSha256 string) (ConfirmCustomerEmailRow, error) {
+	row := db.QueryRow(ctx, confirmCustomerEmail, confirmSha256)
+	var i ConfirmCustomerEmailRow
+	err := row.Scan(&i.AccountID, &i.TenantID, &i.Email)
+	return i, err
+}
+
 const consumeOrphanedSandboxCheckpointCaptures = `-- name: ConsumeOrphanedSandboxCheckpointCaptures :execrows
 UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
  WHERE cap.purpose='checkpoint' AND cap.state='live' AND cap.created_at < now() - interval '1 minute'
@@ -6684,6 +6825,28 @@ func (q *Queries) CountAgentRunsToday(ctx context.Context, db DBTX, accountID st
 	return column_1, err
 }
 
+const countAgentTrialRuns = `-- name: CountAgentTrialRuns :one
+SELECT ((SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=$1::text::uuid AND c.agent_id=$2::text::uuid AND c.reason='trial')
+  + (SELECT count(*) FROM agent_run_charge_queue q JOIN agent_runs r ON r.id=q.run_id
+     WHERE q.trial AND r.tenant_id=$1::text::uuid AND r.agent_id=$2::text::uuid))::integer AS used
+`
+
+type CountAgentTrialRunsParams struct {
+	TenantID string
+	AgentID  string
+}
+
+// The free runs a tenant used of an agent, over all its offers, and the ones
+// not charged yet. A run that did not count gives its place back. One
+// statement: meterd moves a run from the queue to its charge in one
+// transaction. The caller holds the account's admission lock.
+func (q *Queries) CountAgentTrialRuns(ctx context.Context, db DBTX, arg CountAgentTrialRunsParams) (int32, error) {
+	row := db.QueryRow(ctx, countAgentTrialRuns, arg.TenantID, arg.AgentID)
+	var used int32
+	err := row.Scan(&used)
+	return used, err
+}
+
 const countAgentWebhookReceipts = `-- name: CountAgentWebhookReceipts :one
 SELECT count(*)::integer FROM agent_webhook_receipts WHERE webhook_id = $1 AND received_at >= $2
 `
@@ -6695,6 +6858,22 @@ type CountAgentWebhookReceiptsParams struct {
 
 func (q *Queries) CountAgentWebhookReceipts(ctx context.Context, db DBTX, arg CountAgentWebhookReceiptsParams) (int32, error) {
 	row := db.QueryRow(ctx, countAgentWebhookReceipts, arg.WebhookID, arg.ReceivedAt)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countCustomerSchedules = `-- name: CountCustomerSchedules :one
+SELECT count(*)::integer FROM agent_customer_schedules WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid
+`
+
+type CountCustomerSchedulesParams struct {
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) CountCustomerSchedules(ctx context.Context, db DBTX, arg CountCustomerSchedulesParams) (int32, error) {
+	row := db.QueryRow(ctx, countCustomerSchedules, arg.AccountID, arg.TenantID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -6991,6 +7170,27 @@ func (q *Queries) CountQueuedSandboxSessions(ctx context.Context, db DBTX, accou
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countRunNotice = `-- name: CountRunNotice :execrows
+UPDATE agent_customer_emails SET notices_sent=CASE WHEN count_day=(now() AT TIME ZONE 'UTC')::date THEN notices_sent+1 ELSE 1 END,
+  confirms_sent=CASE WHEN count_day=(now() AT TIME ZONE 'UTC')::date THEN confirms_sent ELSE 0 END, count_day=(now() AT TIME ZONE 'UTC')::date
+ WHERE tenant_id=$1::text::uuid AND confirmed_at IS NOT NULL
+  AND (count_day<(now() AT TIME ZONE 'UTC')::date OR notices_sent<$2::integer)
+`
+
+type CountRunNoticeParams struct {
+	TenantID  string
+	MaxPerDay int32
+}
+
+// Takes one of the tenant's emails of the UTC day.
+func (q *Queries) CountRunNotice(ctx context.Context, db DBTX, arg CountRunNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, countRunNotice, arg.TenantID, arg.MaxPerDay)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const countSandboxBrowserProfiles = `-- name: CountSandboxBrowserProfiles :one
@@ -7341,6 +7541,30 @@ func (q *Queries) CreateSandboxEgressProxy(ctx context.Context, db DBTX, arg Cre
 	return i, err
 }
 
+const customerEmailConfirmations = `-- name: CustomerEmailConfirmations :one
+SELECT coalesce(sum(confirms_sent) FILTER (WHERE tenant_id=$1::text::uuid), 0)::integer AS tenant_sent,
+  coalesce(sum(confirms_sent), 0)::integer AS account_sent
+ FROM agent_customer_emails WHERE account_id=$2::text::uuid AND count_day=(now() AT TIME ZONE 'UTC')::date
+`
+
+type CustomerEmailConfirmationsParams struct {
+	TenantID  string
+	AccountID string
+}
+
+type CustomerEmailConfirmationsRow struct {
+	TenantSent  int32
+	AccountSent int32
+}
+
+// The confirmations sent this UTC day, for the tenant and for the account.
+func (q *Queries) CustomerEmailConfirmations(ctx context.Context, db DBTX, arg CustomerEmailConfirmationsParams) (CustomerEmailConfirmationsRow, error) {
+	row := db.QueryRow(ctx, customerEmailConfirmations, arg.TenantID, arg.AccountID)
+	var i CustomerEmailConfirmationsRow
+	err := row.Scan(&i.TenantSent, &i.AccountSent)
+	return i, err
+}
+
 const customerMonthCharges = `-- name: CustomerMonthCharges :one
 SELECT count(*)::bigint AS runs, coalesce(sum(c.amount_millicents) FILTER (
     WHERE NOT EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=c.run_id)), 0)::bigint AS charged_millicents
@@ -7610,6 +7834,25 @@ func (q *Queries) DeleteAgentRunWorkspace(ctx context.Context, db DBTX, runID st
 	return err
 }
 
+const deleteCustomerSchedule = `-- name: DeleteCustomerSchedule :execrows
+DELETE FROM agent_customer_schedules
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND tenant_id=$3::text::uuid
+`
+
+type DeleteCustomerScheduleParams struct {
+	ID        string
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) DeleteCustomerSchedule(ctx context.Context, db DBTX, arg DeleteCustomerScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteCustomerSchedule, arg.ID, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredAgentGitHubSubscriptions = `-- name: DeleteExpiredAgentGitHubSubscriptions :execrows
 DELETE FROM agent_github_subscriptions WHERE id IN (
   SELECT id FROM agent_github_subscriptions WHERE expires_at < $1::timestamptz
@@ -7670,6 +7913,15 @@ type DeleteReservedSandboxSnapshotParams struct {
 
 func (q *Queries) DeleteReservedSandboxSnapshot(ctx context.Context, db DBTX, arg DeleteReservedSandboxSnapshotParams) error {
 	_, err := db.Exec(ctx, deleteReservedSandboxSnapshot, arg.SnapshotID, arg.StorageKey)
+	return err
+}
+
+const deleteRunNotice = `-- name: DeleteRunNotice :exec
+DELETE FROM agent_run_notices WHERE run_id=$1::text::uuid
+`
+
+func (q *Queries) DeleteRunNotice(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, deleteRunNotice, runID)
 	return err
 }
 
@@ -10143,6 +10395,47 @@ func (q *Queries) FinishDeliveringAgentRun(ctx context.Context, db DBTX, arg Fin
 	return result.RowsAffected(), nil
 }
 
+const finishDueSchedule = `-- name: FinishDueSchedule :execrows
+UPDATE agent_customer_schedules SET state=$1::text, paused_reason=$2::text,
+  due_at=$3::timestamptz, next_at=$4::timestamptz, lease_until=NULL,
+  last_run_id=coalesce($5::text::uuid, last_run_id), last_refusal=$6::text,
+  refusals=$7::integer, failures=$8::integer, updated_at=now()
+ WHERE id=$9::text::uuid AND state='active' AND due_at=$10::timestamptz
+`
+
+type FinishDueScheduleParams struct {
+	State        string
+	PausedReason string
+	NextDueAt    pgtype.Timestamptz
+	NextAt       pgtype.Timestamptz
+	RunID        pgtype.Text
+	LastRefusal  string
+	Refusals     int32
+	Failures     int32
+	ID           string
+	DueAt        pgtype.Timestamptz
+}
+
+// Nothing when the customer changed the schedule meanwhile.
+func (q *Queries) FinishDueSchedule(ctx context.Context, db DBTX, arg FinishDueScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, finishDueSchedule,
+		arg.State,
+		arg.PausedReason,
+		arg.NextDueAt,
+		arg.NextAt,
+		arg.RunID,
+		arg.LastRefusal,
+		arg.Refusals,
+		arg.Failures,
+		arg.ID,
+		arg.DueAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishEndedSandboxBrowserRecordings = `-- name: FinishEndedSandboxBrowserRecordings :execrows
 UPDATE sandbox_browser_recordings r SET state='finished', ended_at=coalesce(sb.closed_at, now()),
   expires_at=coalesce(sb.closed_at, now()) + make_interval(days=>r.retention_days)
@@ -10597,7 +10890,7 @@ func (q *Queries) GetAgentCustomerSettings(ctx context.Context, db DBTX, arg Get
 
 const getAgentOffer = `-- name: GetAgentOffer :one
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.agent_id=$1::text::uuid AND o.account_id=$2::text::uuid
 `
@@ -10623,6 +10916,8 @@ type GetAgentOfferRow struct {
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
+	TrialRuns                  int32
+	Connections                []byte
 	CreatedAt                  pgtype.Timestamptz
 	RevisedAt                  pgtype.Timestamptz
 }
@@ -10647,6 +10942,8 @@ func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferP
 		&i.ModelKey,
 		&i.InputSchema,
 		&i.CustomerStart,
+		&i.TrialRuns,
+		&i.Connections,
 		&i.CreatedAt,
 		&i.RevisedAt,
 	)
@@ -11315,6 +11612,35 @@ func (q *Queries) GetCustomerAgentRun(ctx context.Context, db DBTX, arg GetCusto
 		&i.ChargeReason,
 		&i.ChargeMillicents,
 		&i.ChargeWaived,
+	)
+	return i, err
+}
+
+const getCustomerEmail = `-- name: GetCustomerEmail :one
+SELECT email, runs, (confirmed_at IS NOT NULL)::boolean AS confirmed, coalesce(stop_token, '')::text AS stop_token FROM agent_customer_emails
+ WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid AND email<>''
+`
+
+type GetCustomerEmailParams struct {
+	AccountID string
+	TenantID  string
+}
+
+type GetCustomerEmailRow struct {
+	Email     string
+	Runs      string
+	Confirmed bool
+	StopToken string
+}
+
+func (q *Queries) GetCustomerEmail(ctx context.Context, db DBTX, arg GetCustomerEmailParams) (GetCustomerEmailRow, error) {
+	row := db.QueryRow(ctx, getCustomerEmail, arg.AccountID, arg.TenantID)
+	var i GetCustomerEmailRow
+	err := row.Scan(
+		&i.Email,
+		&i.Runs,
+		&i.Confirmed,
+		&i.StopToken,
 	)
 	return i, err
 }
@@ -14452,11 +14778,11 @@ func (q *Queries) InsertAgentMissionWork(ctx context.Context, db DBTX, arg Inser
 
 const insertAgentOfferRevision = `-- name: InsertAgentOfferRevision :exec
 INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,
-  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,model_key,input_schema,customer_start)
+  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,model_key,input_schema,customer_start,trial_runs,connections)
  VALUES ($1::text::uuid,$2::integer,$3::text,$4::text,
   $5::integer,$6::text,$7::bigint,
   $8::integer,$9::bigint,$10::boolean,$11::text,
-  $12::json,$13::boolean)
+  $12::json,$13::boolean,$14::integer,$15::json)
 `
 
 type InsertAgentOfferRevisionParams struct {
@@ -14473,6 +14799,8 @@ type InsertAgentOfferRevisionParams struct {
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
+	TrialRuns                  int32
+	Connections                []byte
 }
 
 func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg InsertAgentOfferRevisionParams) error {
@@ -14490,6 +14818,8 @@ func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg Ins
 		arg.ModelKey,
 		arg.InputSchema,
 		arg.CustomerStart,
+		arg.TrialRuns,
+		arg.Connections,
 	)
 	return err
 }
@@ -14974,6 +15304,38 @@ func (q *Queries) InsertAgentWebhookReceipt(ctx context.Context, db DBTX, arg In
 		arg.EventBody,
 	)
 	return err
+}
+
+const insertCustomerSchedule = `-- name: InsertCustomerSchedule :one
+INSERT INTO agent_customer_schedules (account_id,tenant_id,agent_id,cron,timezone,inputs,due_at,next_at)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text,
+  $5::text,$6::jsonb,$7::timestamptz,$7::timestamptz)
+ RETURNING id::text AS id
+`
+
+type InsertCustomerScheduleParams struct {
+	AccountID string
+	TenantID  string
+	AgentID   string
+	Cron      string
+	Timezone  string
+	Inputs    []byte
+	DueAt     pgtype.Timestamptz
+}
+
+func (q *Queries) InsertCustomerSchedule(ctx context.Context, db DBTX, arg InsertCustomerScheduleParams) (string, error) {
+	row := db.QueryRow(ctx, insertCustomerSchedule,
+		arg.AccountID,
+		arg.TenantID,
+		arg.AgentID,
+		arg.Cron,
+		arg.Timezone,
+		arg.Inputs,
+		arg.DueAt,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const insertObjectImportBatch = `-- name: InsertObjectImportBatch :exec
@@ -17094,7 +17456,7 @@ func (q *Queries) ListAgentModelIntegrations(ctx context.Context, db DBTX, arg L
 
 const listAgentOffers = `-- name: ListAgentOffers :many
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.account_id=$1::text::uuid AND o.state='active' AND a.state='active'
  ORDER BY a.name
@@ -17116,6 +17478,8 @@ type ListAgentOffersRow struct {
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
+	TrialRuns                  int32
+	Connections                []byte
 	CreatedAt                  pgtype.Timestamptz
 	RevisedAt                  pgtype.Timestamptz
 }
@@ -17145,6 +17509,8 @@ func (q *Queries) ListAgentOffers(ctx context.Context, db DBTX, accountID string
 			&i.ModelKey,
 			&i.InputSchema,
 			&i.CustomerStart,
+			&i.TrialRuns,
+			&i.Connections,
 			&i.CreatedAt,
 			&i.RevisedAt,
 		); err != nil {
@@ -17861,10 +18227,13 @@ func (q *Queries) ListCustomerAgentRuns(ctx context.Context, db DBTX, arg ListCu
 const listCustomerAgents = `-- name: ListCustomerAgents :many
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
   r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
-  r.model_key, r.input_schema, r.customer_start,
+  r.model_key, r.input_schema, r.customer_start, r.trial_runs, r.connections,
   p.included_runs_per_month, p.max_runs_per_day, p.max_concurrent,
   (SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=$1::text::uuid AND c.agent_id=a.id AND c.reason='included'
-    AND c.finished_at>=date_trunc('month', now(), 'UTC'))::bigint AS included_used
+    AND c.finished_at>=date_trunc('month', now(), 'UTC'))::bigint AS included_used,
+  ((SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=$1::text::uuid AND c.agent_id=a.id AND c.reason='trial')
+   + (SELECT count(*) FROM agent_run_charge_queue q JOIN agent_runs t ON t.id=q.run_id
+      WHERE q.trial AND t.tenant_id=$1::text::uuid AND t.agent_id=a.id))::integer AS trial_used
  FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
   JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE p.account_id=$2::text::uuid AND a.state='active' AND o.state='active'
@@ -17891,10 +18260,13 @@ type ListCustomerAgentsRow struct {
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
+	TrialRuns                  int32
+	Connections                []byte
 	IncludedRunsPerMonth       int64
 	MaxRunsPerDay              pgtype.Int4
 	MaxConcurrent              pgtype.Int4
 	IncludedUsed               int64
+	TrialUsed                  int32
 }
 
 // The offered agents the tenant's plan lists, and how many of this UTC
@@ -17921,10 +18293,13 @@ func (q *Queries) ListCustomerAgents(ctx context.Context, db DBTX, arg ListCusto
 			&i.ModelKey,
 			&i.InputSchema,
 			&i.CustomerStart,
+			&i.TrialRuns,
+			&i.Connections,
 			&i.IncludedRunsPerMonth,
 			&i.MaxRunsPerDay,
 			&i.MaxConcurrent,
 			&i.IncludedUsed,
+			&i.TrialUsed,
 		); err != nil {
 			return nil, err
 		}
@@ -17964,6 +18339,71 @@ func (q *Queries) ListCustomerModelIntegrations(ctx context.Context, db DBTX, ar
 	for rows.Next() {
 		var i ListCustomerModelIntegrationsRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.AiProvider); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerSchedules = `-- name: ListCustomerSchedules :many
+SELECT s.id::text AS id, a.name AS agent_name, r.title, s.cron, s.timezone, s.inputs, s.state, s.paused_reason, s.last_refusal,
+  s.last_run_id::text AS last_run_id, s.due_at, s.created_at
+ FROM agent_customer_schedules s JOIN agents a ON a.id=s.agent_id JOIN agent_offers o ON o.agent_id=s.agent_id
+  JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE s.account_id=$1::text::uuid AND s.tenant_id=$2::text::uuid
+  AND ($3::text IS NULL OR s.id=$3::text::uuid)
+ ORDER BY s.created_at, s.id
+`
+
+type ListCustomerSchedulesParams struct {
+	AccountID string
+	TenantID  string
+	ID        pgtype.Text
+}
+
+type ListCustomerSchedulesRow struct {
+	ID           string
+	AgentName    string
+	Title        string
+	Cron         string
+	Timezone     string
+	Inputs       []byte
+	State        string
+	PausedReason string
+	LastRefusal  string
+	LastRunID    string
+	DueAt        pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+}
+
+// A tenant's schedules, oldest first (ADR-20261222164500 amendment 8).
+func (q *Queries) ListCustomerSchedules(ctx context.Context, db DBTX, arg ListCustomerSchedulesParams) ([]ListCustomerSchedulesRow, error) {
+	rows, err := db.Query(ctx, listCustomerSchedules, arg.AccountID, arg.TenantID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerSchedulesRow{}
+	for rows.Next() {
+		var i ListCustomerSchedulesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentName,
+			&i.Title,
+			&i.Cron,
+			&i.Timezone,
+			&i.Inputs,
+			&i.State,
+			&i.PausedReason,
+			&i.LastRefusal,
+			&i.LastRunID,
+			&i.DueAt,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -18305,6 +18745,42 @@ func (q *Queries) ListLiveAgentGitHubSubscriptions(ctx context.Context, db DBTX,
 			&i.ToolCallID,
 			&i.IssuedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLiveTenantConnections = `-- name: ListLiveTenantConnections :many
+SELECT provider, scopes FROM tenant_connections
+ WHERE account_id=$1::text::uuid AND platform_tenant_id=$2::text::uuid AND state IN ('active','refreshing')
+`
+
+type ListLiveTenantConnectionsParams struct {
+	AccountID string
+	TenantID  string
+}
+
+type ListLiveTenantConnectionsRow struct {
+	Provider string
+	Scopes   []string
+}
+
+// What a tenant's runs can use now. A pending or lapsed sign-in is not in it.
+func (q *Queries) ListLiveTenantConnections(ctx context.Context, db DBTX, arg ListLiveTenantConnectionsParams) ([]ListLiveTenantConnectionsRow, error) {
+	rows, err := db.Query(ctx, listLiveTenantConnections, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLiveTenantConnectionsRow{}
+	for rows.Next() {
+		var i ListLiveTenantConnectionsRow
+		if err := rows.Scan(&i.Provider, &i.Scopes); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -23104,6 +23580,25 @@ func (q *Queries) ParkAgentMissionCall(ctx context.Context, db DBTX, arg ParkAge
 	return id, err
 }
 
+const pauseCustomerSchedule = `-- name: PauseCustomerSchedule :execrows
+UPDATE agent_customer_schedules SET state='paused', paused_reason='customer', lease_until=NULL, updated_at=now()
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND tenant_id=$3::text::uuid AND state='active'
+`
+
+type PauseCustomerScheduleParams struct {
+	ID        string
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) PauseCustomerSchedule(ctx context.Context, db DBTX, arg PauseCustomerScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, pauseCustomerSchedule, arg.ID, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
@@ -23604,6 +24099,40 @@ func (q *Queries) PutAgentCustomerSettings(ctx context.Context, db DBTX, arg Put
 	return i, err
 }
 
+const putCustomerEmail = `-- name: PutCustomerEmail :exec
+INSERT INTO agent_customer_emails (tenant_id,account_id,email,runs,confirm_sha256,confirm_expires_at,stop_token,count_day,confirms_sent)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,$5::text,
+  now()+make_interval(secs=>$6::integer),$7::text,(now() AT TIME ZONE 'UTC')::date,1)
+ ON CONFLICT (tenant_id) DO UPDATE SET email=EXCLUDED.email, runs=EXCLUDED.runs, confirm_sha256=EXCLUDED.confirm_sha256,
+  confirm_expires_at=EXCLUDED.confirm_expires_at, confirmed_at=NULL, stop_token=EXCLUDED.stop_token, updated_at=now(),
+  confirms_sent=CASE WHEN agent_customer_emails.count_day=EXCLUDED.count_day THEN agent_customer_emails.confirms_sent+1 ELSE 1 END,
+  notices_sent=CASE WHEN agent_customer_emails.count_day=EXCLUDED.count_day THEN agent_customer_emails.notices_sent ELSE 0 END,
+  count_day=EXCLUDED.count_day
+`
+
+type PutCustomerEmailParams struct {
+	TenantID      string
+	AccountID     string
+	Email         string
+	Runs          string
+	ConfirmSha256 string
+	TtlSec        int32
+	StopToken     string
+}
+
+func (q *Queries) PutCustomerEmail(ctx context.Context, db DBTX, arg PutCustomerEmailParams) error {
+	_, err := db.Exec(ctx, putCustomerEmail,
+		arg.TenantID,
+		arg.AccountID,
+		arg.Email,
+		arg.Runs,
+		arg.ConfirmSha256,
+		arg.TtlSec,
+		arg.StopToken,
+	)
+	return err
+}
+
 const putSandboxCachePolicy = `-- name: PutSandboxCachePolicy :exec
 INSERT INTO sandbox_cache_policies (account_id,policy) VALUES ($1::text::uuid,$2::jsonb)
 ON CONFLICT (account_id) DO UPDATE SET policy=excluded.policy,next_check_at=now()
@@ -23898,16 +24427,42 @@ func (q *Queries) QueueAgentMissionBudgetNotices(ctx context.Context, db DBTX, a
 }
 
 const queueAgentRunCharge = `-- name: QueueAgentRunCharge :exec
-INSERT INTO agent_run_charge_queue (run_id,max_millicents) VALUES ($1::text::uuid,$2::bigint)
+INSERT INTO agent_run_charge_queue (run_id,max_millicents,trial) VALUES ($1::text::uuid,$2::bigint,$3::boolean)
 `
 
 type QueueAgentRunChargeParams struct {
 	RunID         string
 	MaxMillicents int64
+	Trial         bool
 }
 
 func (q *Queries) QueueAgentRunCharge(ctx context.Context, db DBTX, arg QueueAgentRunChargeParams) error {
-	_, err := db.Exec(ctx, queueAgentRunCharge, arg.RunID, arg.MaxMillicents)
+	_, err := db.Exec(ctx, queueAgentRunCharge, arg.RunID, arg.MaxMillicents, arg.Trial)
+	return err
+}
+
+const queueAgentRunNotice = `-- name: QueueAgentRunNotice :exec
+INSERT INTO agent_run_notices (run_id,account_id,tenant_id)
+ SELECT $1::text::uuid, e.account_id, e.tenant_id FROM agent_customer_emails e
+ WHERE e.tenant_id=$2::text::uuid AND e.account_id=$3::text::uuid AND e.confirmed_at IS NOT NULL
+  AND (e.runs='all' OR $4::boolean)
+`
+
+type QueueAgentRunNoticeParams struct {
+	RunID     string
+	TenantID  string
+	AccountID string
+	Scheduled bool
+}
+
+// With the run's admission: whether its customer asked to hear about it.
+func (q *Queries) QueueAgentRunNotice(ctx context.Context, db DBTX, arg QueueAgentRunNoticeParams) error {
+	_, err := db.Exec(ctx, queueAgentRunNotice,
+		arg.RunID,
+		arg.TenantID,
+		arg.AccountID,
+		arg.Scheduled,
+	)
 	return err
 }
 
@@ -25618,6 +26173,24 @@ func (q *Queries) ReleasedAgentVersion(ctx context.Context, db DBTX, arg Release
 	return version, err
 }
 
+const removeCustomerEmail = `-- name: RemoveCustomerEmail :execrows
+UPDATE agent_customer_emails SET email='', confirm_sha256=NULL, confirm_expires_at=NULL, confirmed_at=NULL, stop_token=NULL, updated_at=now()
+ WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid AND email<>''
+`
+
+type RemoveCustomerEmailParams struct {
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) RemoveCustomerEmail(ctx context.Context, db DBTX, arg RemoveCustomerEmailParams) (int64, error) {
+	result, err := db.Exec(ctx, removeCustomerEmail, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewAgentRunLease = `-- name: RenewAgentRunLease :one
 UPDATE agent_runs SET lease_expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
  WHERE id=$2::text::uuid AND lease_token=$3::text AND state IN ('starting','running','delivering')
@@ -26717,6 +27290,32 @@ func (q *Queries) ResolveSandboxPrivate(ctx context.Context, db DBTX, arg Resolv
 		&i.PeerInstanceID,
 	)
 	return i, err
+}
+
+const resumeCustomerSchedule = `-- name: ResumeCustomerSchedule :execrows
+UPDATE agent_customer_schedules SET state='active', paused_reason='', last_refusal='', refusals=0, failures=0, lease_until=NULL,
+  due_at=$1::timestamptz, next_at=$1::timestamptz, updated_at=now()
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid AND tenant_id=$4::text::uuid AND state='paused'
+`
+
+type ResumeCustomerScheduleParams struct {
+	DueAt     pgtype.Timestamptz
+	ID        string
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) ResumeCustomerSchedule(ctx context.Context, db DBTX, arg ResumeCustomerScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, resumeCustomerSchedule,
+		arg.DueAt,
+		arg.ID,
+		arg.AccountID,
+		arg.TenantID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resumeSandboxDesktopRun = `-- name: ResumeSandboxDesktopRun :execrows
@@ -30108,6 +30707,32 @@ func (q *Queries) SetAgentMissionBudget(ctx context.Context, db DBTX, arg SetAge
 	return i, err
 }
 
+const setCustomerEmailRuns = `-- name: SetCustomerEmailRuns :execrows
+UPDATE agent_customer_emails SET runs=$1::text, updated_at=now()
+ WHERE account_id=$2::text::uuid AND tenant_id=$3::text::uuid AND email=$4::text AND confirmed_at IS NOT NULL
+`
+
+type SetCustomerEmailRunsParams struct {
+	Runs      string
+	AccountID string
+	TenantID  string
+	Email     string
+}
+
+// A change of what to write about needs no new confirmation.
+func (q *Queries) SetCustomerEmailRuns(ctx context.Context, db DBTX, arg SetCustomerEmailRunsParams) (int64, error) {
+	result, err := db.Exec(ctx, setCustomerEmailRuns,
+		arg.Runs,
+		arg.AccountID,
+		arg.TenantID,
+		arg.Email,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSandboxBrowserProfileGeneration = `-- name: SetSandboxBrowserProfileGeneration :execrows
 UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=$1::text,
   sealed_key=$2::bytea, bytes=$3::bigint, sha256=$4::text,
@@ -30747,6 +31372,23 @@ func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSan
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const stopCustomerEmail = `-- name: StopCustomerEmail :one
+UPDATE agent_customer_emails SET email='', confirm_sha256=NULL, confirm_expires_at=NULL, confirmed_at=NULL, stop_token=NULL, updated_at=now()
+ WHERE stop_token=$1::text RETURNING account_id::text AS account_id, tenant_id::text AS tenant_id
+`
+
+type StopCustomerEmailRow struct {
+	AccountID string
+	TenantID  string
+}
+
+func (q *Queries) StopCustomerEmail(ctx context.Context, db DBTX, stopToken string) (StopCustomerEmailRow, error) {
+	row := db.QueryRow(ctx, stopCustomerEmail, stopToken)
+	var i StopCustomerEmailRow
+	err := row.Scan(&i.AccountID, &i.TenantID)
+	return i, err
 }
 
 const stopSandboxJobPullRequestRun = `-- name: StopSandboxJobPullRequestRun :execrows

@@ -43,6 +43,8 @@ type Store interface {
 	Connection(ctx context.Context, accountID, id string) (store.Connection, error)
 	Connections(ctx context.Context, accountID, tenantID, after string, limit int) ([]store.Connection, error)
 	Revoke(ctx context.Context, accountID, id, reason string) (store.Connection, error)
+	RevokeAtProvider(ctx context.Context, accountID, tenantID, provider, reason string, pendingOnly bool) (int, error)
+	TenantConnections(ctx context.Context, accountID, tenantID string) ([]store.Connection, error)
 	OpenSignIn(ctx context.Context, link string) (store.SignIn, error)
 	BeginSignIn(ctx context.Context, link, state, browser string) error
 	ReceiveCode(ctx context.Context, state, browser string, sealed []byte) (store.Returned, error)
@@ -163,37 +165,51 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request, acct state.Accou
 	if !httpkit.DecodeJSONLimit(w, r, &in, requestMaxBytes) {
 		return
 	}
-	provider, ok := tenantoauth.ByID(in.Provider)
-	if !ok {
-		api.WriteProblem(w, unknownProvider(in.Provider))
+	out, prob := h.start(r.Context(), acct, in, false)
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpkit.WriteJSON(w, http.StatusCreated, out)
+}
+
+// StartFromPage starts a sign-in for a customer on its agents page
+// (ADR-20261222164500 amendment 8), which it returns to. An earlier sign-in
+// the customer left unfinished ends, so it holds at most one per provider.
+func (h *Handler) StartFromPage(ctx context.Context, acct state.Account, in api.StartTenantConnectionRequest) (api.StartedTenantConnection, *api.Problem) {
+	if _, err := h.Store.RevokeAtProvider(ctx, acct.ID, in.Tenant, in.Provider, "replaced", true); err != nil {
+		return api.StartedTenantConnection{}, h.problemFor(acct, in.Provider, "end sign-ins", err)
+	}
+	return h.start(ctx, acct, in, true)
+}
+
+func (h *Handler) start(ctx context.Context, acct state.Account, in api.StartTenantConnectionRequest, hostedPage bool) (out api.StartedTenantConnection, prob *api.Problem) {
+	provider, ok := tenantoauth.ByID(in.Provider)
+	if !ok {
+		return out, unknownProvider(in.Provider)
+	}
 	if err := provider.CheckScopes(in.Scopes); err != nil {
-		api.WriteProblem(w, api.ErrValidation("scopes: "+err.Error()))
-		return
+		return out, api.ErrValidation("scopes: " + err.Error())
 	}
 	back, err := returnURL(in.ReturnURL)
 	if err != nil {
-		api.WriteProblem(w, api.ErrValidation("return_url "+err.Error()))
-		return
+		return out, api.ErrValidation("return_url " + err.Error())
 	}
 	limit := api.ConnectionsPerAccount[acct.Plan.PlanIndex()]
 	if limit == 0 {
-		api.WriteProblem(w, api.ErrTenantConnectionLimit(acct.Plan, "ConnectionsPerAccount", 0, 1))
-		return
+		return out, api.ErrTenantConnectionLimit(acct.Plan, "ConnectionsPerAccount", 0, 1)
 	}
 	link, ttl := secret(), api.TenantConnectionStartTTLSec*time.Second
 	expires := time.Now().Add(ttl)
-	c, err := h.Store.StartConnection(r.Context(), acct.ID, store.Start{TenantID: in.Tenant, Provider: provider.ID, Link: link,
-		ReturnURL: back.String(), ReturnOrigin: origin(back), Scopes: in.Scopes, TTL: ttl}, limit)
+	c, err := h.Store.StartConnection(ctx, acct.ID, store.Start{TenantID: in.Tenant, Provider: provider.ID, Link: link,
+		ReturnURL: back.String(), ReturnOrigin: origin(back), Scopes: in.Scopes, TTL: ttl, HostedPage: hostedPage}, limit)
 	if err != nil {
-		h.problem(w, acct, provider.ID, "start connection", err)
-		return
+		return out, h.problemFor(acct, provider.ID, "start connection", err)
 	}
-	h.Audit(r.Context(), "tenant_connection.started", acct.ID, map[string]any{"connection_id": c.ID, "tenant": c.TenantID, "provider": c.Provider, "scopes": c.Scopes})
-	w.Header().Set("Cache-Control", "no-store")
-	httpkit.WriteJSON(w, http.StatusCreated, api.StartedTenantConnection{Connection: connectionJSON(c),
-		URL: h.Origin + ConnectPath + "?" + url.Values{"link": {link}}.Encode(), ExpiresAt: expires.UTC().Truncate(time.Second)})
+	h.Audit(ctx, "tenant_connection.started", acct.ID, map[string]any{"connection_id": c.ID, "tenant": c.TenantID, "provider": c.Provider, "scopes": c.Scopes})
+	return api.StartedTenantConnection{Connection: connectionJSON(c),
+		URL: h.Origin + ConnectPath + "?" + url.Values{"link": {link}}.Encode(), ExpiresAt: expires.UTC().Truncate(time.Second)}, nil
 }
 
 // List handles GET /v1/tenant-connections.
@@ -251,33 +267,44 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request, acct state.Acco
 }
 
 func (h *Handler) problem(w http.ResponseWriter, acct state.Account, provider, what string, err error) {
+	api.WriteProblem(w, h.problemFor(acct, provider, what, err))
+}
+
+func (h *Handler) problemFor(acct state.Account, provider, what string, err error) *api.Problem {
 	var limit *store.LimitError
 	switch {
 	case errors.As(err, &limit):
-		api.WriteProblem(w, api.ErrTenantConnectionLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed))
+		return api.ErrTenantConnectionLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, store.ErrNotFound):
-		httpkit.NotFound(w, "no such resource")
+		return notFound("no such resource")
 	case errors.Is(err, store.ErrTenantNotFound):
-		httpkit.NotFound(w, "no such platform tenant")
+		return notFound("no such platform tenant")
 	case errors.Is(err, store.ErrTenantInactive):
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "The tenant is not active", "A suspended tenant cannot connect an account."))
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "The tenant is not active", "A suspended tenant cannot connect an account.")
 	case errors.Is(err, store.ErrClientExists):
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "The OAuth client exists",
-			fmt.Sprintf("%s already has a client for these customers. Delete it to register another.", provider)))
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "The OAuth client exists",
+			fmt.Sprintf("%s already has a client for these customers. Delete it to register another.", provider))
 	case errors.Is(err, store.ErrClientInUse):
-		api.WriteProblem(w, api.ErrOAuthClientInUse())
+		return api.ErrOAuthClientInUse()
 	case errors.Is(err, store.ErrNoClient):
-		api.WriteProblem(w, api.ErrOAuthClientMissing(provider))
+		return api.ErrOAuthClientMissing(provider)
 	case errors.Is(err, store.ErrReturnURL):
-		api.WriteProblem(w, api.ErrValidation("return_url must be on one of the OAuth client's return_origins"))
-	default:
-		h.fail(w, acct, what, err)
+		return api.ErrValidation("return_url must be on one of the OAuth client's return_origins")
 	}
+	return h.unavailable(acct, what, err)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, acct state.Account, what string, err error) {
+	api.WriteProblem(w, h.unavailable(acct, what, err))
+}
+
+func (h *Handler) unavailable(acct state.Account, what string, err error) *api.Problem {
 	h.Log.Error("tenant connections: "+what, "account_id", acct.ID, "err", err)
-	api.WriteProblem(w, api.ErrCapacity("connections are unavailable; try again"))
+	return api.ErrCapacity("connections are unavailable; try again")
+}
+
+func notFound(what string) *api.Problem {
+	return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", what)
 }
 
 func unknownProvider(id string) *api.Problem {
