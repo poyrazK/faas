@@ -189,9 +189,28 @@ may also declare `readiness_probe`; failed checks temporarily remove that
 instance from request routing without killing the process, and passing checks
 restore it. Readiness gates initial traffic independently of liveness.
 During a traffic-split rollout, all traffic-bearing deployments must agree on
-the primary companion and port. Gregale fails routing closed when they do not,
-so a rollout cannot accidentally bypass the proxy. Deploy matching companion
-configuration in the new revision before moving traffic.
+the primary companion and port. Gregale never routes around the proxy: if two
+serving deployments disagreed, the app would answer no request at all.
+
+### Changing the proxy
+
+Adding, removing or renaming the primary companion, or changing its port,
+cannot go through a canary or a traffic split. Production deploys use a canary
+by default, so Gregale refuses the deploy with `release_ingress_mismatch`
+before anything is built. Move all traffic at once instead:
+
+```sh
+gregale deploy --rollout immediate
+```
+
+The same check covers `gregale release traffic set`, scheduled releases and automatic
+promotion. A new image or environment for the same companion and port can use a
+canary as usual. If the app requires release approvals, which need a canary,
+turn the approval policy off for this one deploy.
+
+GitHub pushes and project deploys do not include companions. If the serving
+release has a primary companion, Gregale refuses the push's canary; deploy that
+app with `gregale deploy`.
 
 ## Multiple long-running companions
 

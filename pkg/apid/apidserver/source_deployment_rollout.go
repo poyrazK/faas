@@ -76,6 +76,9 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	} else if problem := s.validateAndPlanSidecars(req, acct, limits); problem != nil {
 		return state.Deployment{}, nil, problem
 	}
+	if problem := s.deployIngressProblem(r.Context(), app, req); problem != nil {
+		return state.Deployment{}, nil, problem
+	}
 	sched.park(req)
 	rollout, problem := buildDeploymentForInsert(app, req, overrides, limits, acct.Plan)
 	if problem == nil {

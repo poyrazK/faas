@@ -1508,7 +1508,14 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		if localImage.uploadID != "" {
 			useProjectLocalImage(&enqParams, localImage)
 		}
-		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
+		var enqRes apidsource.EnqueueResult
+		var enqErr error
+		if p := enqueueIngressProblem(ctx, s.store, s.log, app, environment, enqParams); p != nil {
+			enqErr = p
+			_ = os.Remove(staged)
+		} else {
+			enqRes, enqErr = apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
+		}
 		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" {
 			_ = os.Remove(staged)
 		}
