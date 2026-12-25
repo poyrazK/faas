@@ -11,7 +11,10 @@ export type QueueLeaseMessage = {
    * Opaque; acts only while this lease is current.
    */
   receipt: string;
-  payload: Record<string, any>;
+  /**
+   * The message as sent; any JSON value, including null.
+   */
+  payload: any;
   headers?: Record<string, string>;
   attempt: number;
   enqueued_at: string;
