@@ -270,7 +270,7 @@ func (h *heldAgentRuns) take(runID, leaseToken string) *agentRunSession {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	held, ok := h.runs[runID]
-	if !ok || subtle.ConstantTimeCompare([]byte(held.session.leaseToken), []byte(leaseToken)) != 1 {
+	if !ok || leaseToken == "" || subtle.ConstantTimeCompare([]byte(held.session.leaseToken), []byte(leaseToken)) != 1 {
 		return nil
 	}
 	held.timer.Stop()
