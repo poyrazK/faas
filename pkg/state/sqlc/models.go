@@ -1771,6 +1771,8 @@ type AgentRun struct {
 	OfferRevision               pgtype.Int4
 	CustomerStarted             bool
 	RequestedAiBudgetMillicents pgtype.Int8
+	// ADR-20261224110000: when the workflow step that started this run stops waiting for it.
+	WorkflowWaitUntil pgtype.Timestamptz
 }
 
 type AgentRunAiReservation struct {
@@ -1862,6 +1864,10 @@ type AgentRunCapabilitySummary struct {
 	TaintedAt    pgtype.Timestamptz
 	// ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.
 	TaintSource pgtype.Text
+	// ADR-20261224110000: the tool_calls that could only read, or never ran.
+	SafeToolCalls int32
+	// ADR-20261224110000: when a model call of the run first could have acted at the provider.
+	ActedAt pgtype.Timestamptz
 }
 
 type AgentRunCharge struct {
@@ -2228,7 +2234,10 @@ type AiModelBalanceNotice struct {
 	AllowanceMonth      pgtype.Date
 	FullMillicents      int64
 	AvailableMillicents int64
+	AddedMillicents     int64
+	RefundedMillicents  int64
 	Level               string
+	LevelMillicents     int64
 	FilledAt            pgtype.Timestamptz
 	MailAfter           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz

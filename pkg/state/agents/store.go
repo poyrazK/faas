@@ -323,6 +323,8 @@ type WorkflowLink struct {
 	RunID string
 	Step  string
 	Event string
+	// Wait is how long the step waits for the run.
+	Wait time.Duration
 }
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
@@ -872,6 +874,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if w := a.Workflow; w != nil {
 		params.WorkflowRunID, params.WorkflowStep, params.WorkflowEvent = optText(w.RunID), optText(w.Step), optText(w.Event)
+		params.WorkflowWaitSeconds = pgtype.Float8{Float64: w.Wait.Seconds(), Valid: w.Wait > 0}
 	}
 	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
 	if err != nil {

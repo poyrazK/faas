@@ -8048,7 +8048,14 @@ type AgentRunStart struct {
 	// image_key is the storage key of the agent's own image, built from its
 	// repository (ADR-20261223120000 §6): the run boots it in place of the
 	// preset layer, and never from a snapshot. Empty: the preset.
-	ImageKey      string `protobuf:"bytes,16,opt,name=image_key,json=imageKey,proto3" json:"image_key,omitempty"`
+	ImageKey string `protobuf:"bytes,16,opt,name=image_key,json=imageKey,proto3" json:"image_key,omitempty"`
+	// attempt is the run's attempt, from 1 (ADR-20261224110000). A later one
+	// gets a VM name of its own, so a lost attempt's VM still being torn down
+	// cannot collide with it. 0 (an older agentd): the first.
+	Attempt int32 `protobuf:"varint,17,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// avoid_node_id is the node the last attempt was lost on; schedd uses it
+	// only when no other agent-pool node has room. Empty: none.
+	AvoidNodeId   string `protobuf:"bytes,18,opt,name=avoid_node_id,json=avoidNodeId,proto3" json:"avoid_node_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8191,6 +8198,20 @@ func (x *AgentRunStart) GetContextPkgKey() string {
 func (x *AgentRunStart) GetImageKey() string {
 	if x != nil {
 		return x.ImageKey
+	}
+	return ""
+}
+
+func (x *AgentRunStart) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *AgentRunStart) GetAvoidNodeId() string {
+	if x != nil {
+		return x.AvoidNodeId
 	}
 	return ""
 }
@@ -13761,7 +13782,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"-\n" +
 	"\x0eAgentRunExtend\x12\x1b\n" +
 	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x11\n" +
-	"\x0fAgentRunProceed\"\xc0\x04\n" +
+	"\x0fAgentRunProceed\"\xfe\x04\n" +
 	"\rAgentRunStart\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -13780,7 +13801,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0fcontext_src_key\x18\r \x01(\tR\rcontextSrcKey\x12(\n" +
 	"\x10context_deps_key\x18\x0e \x01(\tR\x0econtextDepsKey\x12&\n" +
 	"\x0fcontext_pkg_key\x18\x0f \x01(\tR\rcontextPkgKey\x12\x1b\n" +
-	"\timage_key\x18\x10 \x01(\tR\bimageKey\"\x8d\x01\n" +
+	"\timage_key\x18\x10 \x01(\tR\bimageKey\x12\x18\n" +
+	"\aattempt\x18\x11 \x01(\x05R\aattempt\x12\"\n" +
+	"\ravoid_node_id\x18\x12 \x01(\tR\vavoidNodeId\"\x8d\x01\n" +
 	"\rAgentRunRelay\x12\x1f\n" +
 	"\vlease_token\x18\x01 \x01(\tR\n" +
 	"leaseToken\x12\x1b\n" +

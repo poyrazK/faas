@@ -2121,6 +2121,13 @@ message AgentRunStart {
   // repository (ADR-20261223120000 §6): the run boots it in place of the
   // preset layer, and never from a snapshot. Empty: the preset.
   string image_key = 16;
+  // attempt is the run's attempt, from 1 (ADR-20261224110000). A later one
+  // gets a VM name of its own, so a lost attempt's VM still being torn down
+  // cannot collide with it. 0 (an older agentd): the first.
+  int32 attempt = 17;
+  // avoid_node_id is the node the last attempt was lost on; schedd uses it
+  // only when no other agent-pool node has room. Empty: none.
+  string avoid_node_id = 18;
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010

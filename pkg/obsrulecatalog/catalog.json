@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "785145d1b01ee3f054d046750506a0178cfd80191e87c7cfd0a0b6e3e745eac6",
+      "revision": "418600b501587237691c8092292459a0e22372f44d0b77e8388516e25c0c5997",
       "files": [
         "faas.rules.yml"
       ],
@@ -5111,11 +5111,11 @@
           "group_name": "faas_slo",
           "rule_name": "FaasAIModelSupplierRefusing",
           "definition": {
-            "expression_hash": "2f2707e376843cd5ae83f7fd6b8bfdff867ef77677644f6b1ffd629481b603a4",
+            "expression_hash": "106c317a4d5d7286fbf1eded1bc7e86aa9f03ce6809df704487444107ef48df3",
             "labels_hash": "4ddbb096fa0d3ee1bb36d126f9403039f672a2cbbf406ada700c02f8d15d3ff5",
             "for_seconds": 0,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "46f0a1f07f5c7bb328fc5ff4c6541791054eee389cf21120b4a9a3aece3918ed"
+            "fingerprint": "1f36af6097515fc4aad540d55e8ef12fd36d67a2642459b47eeb33a69e80d493"
           }
         },
         {
@@ -7659,11 +7659,11 @@
           "group_name": "faas_slo",
           "rule_name": "FaasAIModelSupplierFailing",
           "definition": {
-            "expression_hash": "04d1bfa20bfd3d0b873867b5e2b145a2f86ec17b4f4469846db9fdbbd4c8c02b",
+            "expression_hash": "00296dfc31e7db255d7cf009d6b17293c769be45f63fb45bbd824770a858daf0",
             "labels_hash": "33b573f07422e2f698ffae7093f1803839593a1b73b5853a656e861a4d64e711",
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "ce7ff38a461e24d36e9f9ef1e5dc207a2c32b21fd17d5dbb46f15ffb3531dd18"
+            "fingerprint": "78d40b03f7889509f8f53bbd8f23871d3d199c890adf0bc9e0e3274d23456c2c"
           }
         },
         {
@@ -8112,7 +8112,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "767211a70b87a596e2ce9482188229a97a540e5528edfc9ae3807965464e9558",
+      "revision": "cc78389aa6e5b617d121d7643e900bc78da89bfda16c37789c3ce0abc6ccb8f1",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -13431,11 +13431,11 @@
           "group_name": "faas_slo",
           "rule_name": "FaasAIModelSupplierRefusing",
           "definition": {
-            "expression_hash": "2f2707e376843cd5ae83f7fd6b8bfdff867ef77677644f6b1ffd629481b603a4",
+            "expression_hash": "106c317a4d5d7286fbf1eded1bc7e86aa9f03ce6809df704487444107ef48df3",
             "labels_hash": "4ddbb096fa0d3ee1bb36d126f9403039f672a2cbbf406ada700c02f8d15d3ff5",
             "for_seconds": 0,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "46f0a1f07f5c7bb328fc5ff4c6541791054eee389cf21120b4a9a3aece3918ed"
+            "fingerprint": "1f36af6097515fc4aad540d55e8ef12fd36d67a2642459b47eeb33a69e80d493"
           }
         },
         {
@@ -16070,11 +16070,11 @@
           "group_name": "faas_slo",
           "rule_name": "FaasAIModelSupplierFailing",
           "definition": {
-            "expression_hash": "04d1bfa20bfd3d0b873867b5e2b145a2f86ec17b4f4469846db9fdbbd4c8c02b",
+            "expression_hash": "00296dfc31e7db255d7cf009d6b17293c769be45f63fb45bbd824770a858daf0",
             "labels_hash": "33b573f07422e2f698ffae7093f1803839593a1b73b5853a656e861a4d64e711",
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "ce7ff38a461e24d36e9f9ef1e5dc207a2c32b21fd17d5dbb46f15ffb3531dd18"
+            "fingerprint": "78d40b03f7889509f8f53bbd8f23871d3d199c890adf0bc9e0e3274d23456c2c"
           }
         },
         {
