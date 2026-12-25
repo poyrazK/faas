@@ -571,6 +571,20 @@ UPDATE agent_runs SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_se
  WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state IN ('starting','running','delivering')
  RETURNING (cancel_requested_at IS NOT NULL)::boolean AS cancel_requested;
 
+-- name: HandOverAgentRun :execrows
+-- ADR-20261225190100: a running run without an owner waits for the next
+-- agentd. Its lease token stays, because its model calls are fenced on it.
+UPDATE agent_runs SET lease_owner=NULL, lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='running';
+
+-- name: AdoptAgentRun :one
+UPDATE agent_runs SET lease_owner=sqlc.arg(lease_owner)::text,
+  lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
+ WHERE id=(SELECT r.id FROM agent_runs r
+   WHERE r.lease_token IS NOT NULL AND r.lease_owner IS NULL AND r.state='running' AND r.lease_expires_at>now()
+   ORDER BY r.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+ RETURNING id::text AS id, account_id::text AS account_id, lease_token::text AS lease_token;
+
 -- name: RequeueAgentRun :execrows
 -- Only a starting run, which reached no VM, goes back to the queue.
 UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, started_at=NULL, updated_at=now()
@@ -8639,6 +8653,19 @@ SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: LastAgentRunToFollowUp :one
+-- The newest finished run about the same GitHub target and commit that a
+-- follow-up can continue (ADR-20261225190000). Kept workspaces are few per
+-- account, so the search starts from them.
+SELECT r.id::text AS id
+ FROM agent_run_workspaces w JOIN agent_runs r ON r.id=w.run_id
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND r.agent_id=sqlc.arg(agent_id)::text::uuid AND r.agent_version=sqlc.arg(agent_version)::integer
+ AND r.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid
+ AND lower(r.github_repository)=lower(sqlc.arg(repository)::text) AND r.github_number=sqlc.arg(number)::bigint
+ AND r.checkout_commit=sqlc.arg(commit)::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
+ ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
 
 -- name: InsertAgentRunContinuation :exec
 INSERT INTO agent_run_continuations (run_id, account_id, from_run_id)
