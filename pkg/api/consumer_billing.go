@@ -72,6 +72,7 @@ type ConsumerBillingInvoice struct {
 	PaymentStatus        string     `json:"payment_status,omitempty"`
 	AmountMinor          int64      `json:"amount_minor"`
 	AmountRemainingMinor *int64     `json:"amount_remaining_minor,omitempty"`
+	AmountRefundedMinor  *int64     `json:"amount_refunded_minor,omitempty"`
 	DueAt                *time.Time `json:"due_at,omitempty"`
 	PaidAt               *time.Time `json:"paid_at,omitempty"`
 	HostedInvoiceURL     string     `json:"hosted_invoice_url,omitempty"`
