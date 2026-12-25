@@ -49,17 +49,30 @@ func (s *Store) StartSandboxJobSchedule(ctx context.Context, due SandboxJobDueSc
 		if err := s.advanceSandboxJobSchedule(ctx, tx, due, next, ""); err != nil {
 			return err
 		}
+		trigger, err := s.q.GetSandboxJobTrigger(ctx, tx, sqlc.GetSandboxJobTriggerParams{AccountID: due.AccountID, Name: due.Definition})
+		if err != nil {
+			return err
+		}
+		matched, err := matchedSandboxJobTrigger(due.Definition, trigger.Workflow, trigger.Matrix)
+		if err != nil {
+			return err
+		}
 		waiting, err := s.q.CountWaitingSandboxJobPullRequestRuns(ctx, tx, due.AccountID)
 		if err != nil {
 			return err
 		}
-		if int(waiting) >= api.SandboxJobPullRequestRunsWaitingMax {
-			return &LimitError{Limit: SandboxJobPullRequestRunLimit, Max: api.SandboxJobPullRequestRunsWaitingMax, Observed: int(waiting) + 1}
+		if int(waiting)+len(matched.combinations) > api.SandboxJobPullRequestRunsWaitingMax {
+			return &LimitError{Limit: SandboxJobPullRequestRunLimit, Max: api.SandboxJobPullRequestRunsWaitingMax, Observed: int(waiting) + len(matched.combinations)}
 		}
-		return s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
-			AccountID: due.AccountID, Name: due.Definition, Repository: due.Repository, RepositoryID: due.RepositoryID, InstallationID: due.InstallationID,
-			Event: SandboxJobEventSchedule, Branch: due.Schedule.Branch, HeadSha: headSHA, Repeatable: repeatablePullRequestReasons,
-		})
+		for _, combination := range matched.combinations {
+			if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
+				AccountID: due.AccountID, Name: due.Definition, Repository: due.Repository, RepositoryID: due.RepositoryID, InstallationID: due.InstallationID,
+				Event: SandboxJobEventSchedule, Branch: due.Schedule.Branch, HeadSha: headSHA, Matrix: combination, Workflow: matched.workflow, Repeatable: repeatablePullRequestReasons,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
