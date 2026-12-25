@@ -19,7 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// A run's checkpoints (ADR-20261224190000) are what a rewind restores: the
+// A run's checkpoints (ADR-20261224211500) are what a rewind restores: the
 // workspace as it was before each model call. Checkpoint 0 is the whole
 // workspace before the harness starts; every later one holds what changed
 // since the one before it. All are workspace archives, so checkpoint N is

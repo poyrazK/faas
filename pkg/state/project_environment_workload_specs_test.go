@@ -223,3 +223,20 @@ func testEnvironmentWorkloadSettings(t *testing.T, store workloadSpecTestStore) 
 		t.Fatalf("deleted stage history = %v", err)
 	}
 }
+
+// adr: 20261223130000 §1 — the environments that take sandbox calls are one
+// list on the app: settings of an environment neither carry nor change it.
+func TestWorkloadSettingsLeaveSandboxCallersOnTheApp(t *testing.T) {
+	source := state.App{Manifest: state.AppManifest{RequestTimeoutS: 17, SandboxCallerEnvironments: []string{"staging"}}}
+	settings, err := state.WorkloadSettingsFromApp(source)
+	if err != nil || settings.Manifest.SandboxCallerEnvironments != nil || settings.Manifest.RequestTimeoutS != 17 {
+		t.Fatalf("settings carry %v, timeout %d, %v", settings.Manifest.SandboxCallerEnvironments, settings.Manifest.RequestTimeoutS, err)
+	}
+	if len(source.Manifest.SandboxCallerEnvironments) != 1 {
+		t.Fatal("reading the settings changed the app")
+	}
+	got, err := settings.ApplyTo(state.App{Manifest: state.AppManifest{SandboxCallerEnvironments: []string{"preview"}}})
+	if err != nil || !reflect.DeepEqual(got.Manifest.SandboxCallerEnvironments, []string{"preview"}) || got.Manifest.RequestTimeoutS != 17 {
+		t.Fatalf("applied: %v, timeout %d, %v", got.Manifest.SandboxCallerEnvironments, got.Manifest.RequestTimeoutS, err)
+	}
+}

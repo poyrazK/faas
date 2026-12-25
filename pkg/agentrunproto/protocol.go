@@ -56,7 +56,7 @@ const (
 	FrameWorkspace uint32 = 7
 	// FrameCheckpoint announces a checkpoint and FrameCheckpointData is one
 	// chunk of its archive, sent while the harness runs, only when the
-	// request asks for them (ADR-20261224190000).
+	// request asks for them (ADR-20261224211500).
 	FrameCheckpoint     uint32 = 8
 	FrameCheckpointData uint32 = 9
 

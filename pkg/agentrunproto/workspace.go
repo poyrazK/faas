@@ -274,7 +274,7 @@ func (d *deadlineReader) Read(p []byte) (int, error) {
 // the image ships there and the earlier run deleted stays deleted. Writes stay
 // inside each directory (os.Root); entry count and unpacked bytes are bounded
 // by c. It stops at deadline. With c.Layers the archive is that many, each
-// applied over the ones before it (ADR-20261224190000).
+// applied over the ones before it (ADR-20261224211500).
 func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, deadline time.Time) error {
 	in := bufio.NewReader(&deadlineReader{archive, deadline})
 	gz, err := gzip.NewReader(in)

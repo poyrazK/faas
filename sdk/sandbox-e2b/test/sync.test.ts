@@ -9,10 +9,12 @@ import { existsSync, promises as fsp, readFileSync, statSync, writeFileSync } fr
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { Sandbox, SyncConflictError, keptSyncs, undoSync } from '../src/index.js';
 import { CHUNK_MAX, CHUNK_THRESHOLD, chunkFile } from '../src/chunks.js';
 import { Bases, HashFile } from '../src/synckeep.js';
 import { mergeText } from '../src/textmerge.js';
+import { type DirSide, applyDirs, planDirs } from '../src/syncdirs.js';
 import * as w from '../src/wsync.js';
 
 const FIXTURES = path.join(process.cwd(), 'test', 'fixtures');
@@ -152,9 +154,16 @@ test('the push stream this SDK writes reads back as its ops, and Go reads the fi
       { kind: 'delete', path: 'gone.txt', base: old },
     ];
     assert.deepEqual(w.readStream(stream).map(streamOpJSON), want);
+    const dirOps: w.DirOp[] = [
+      { kind: 'rmdir', path: 'old' },
+      { kind: 'mkdir', path: long.slice(0, 121) },
+    ];
+    const dirs = { stream: (await w.writeStream(dir, dirOps)).toString('base64'), ops: dirOps };
     const fixture = path.join(FIXTURES, 'wsync-push-stream.json');
-    if (process.env.UPDATE_WSYNC_FIXTURES === '1') writeFileSync(fixture, JSON.stringify({ stream: stream.toString('base64'), ops: want }) + '\n');
+    if (process.env.UPDATE_WSYNC_FIXTURES === '1') writeFileSync(fixture, JSON.stringify({ stream: stream.toString('base64'), ops: want, dirs }) + '\n');
     const saved = JSON.parse(readFileSync(fixture, 'utf8'));
+    assert.deepEqual(saved.dirs.ops, dirOps);
+    assert.deepEqual(gunzipSync(Buffer.from(saved.dirs.stream, 'base64')), gunzipSync(Buffer.from(dirs.stream, 'base64')));
     assert.deepEqual(saved.ops, want, 'wsync-push-stream.json is stale: rerun with UPDATE_WSYNC_FIXTURES=1');
     assert.deepEqual(w.readStream(Buffer.from(saved.stream, 'base64')).map(streamOpJSON), want);
   } finally {
@@ -177,7 +186,37 @@ const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
 
 /** A session whose /workspace is a real directory, applying pushes the way guest-init does. */
-function fakeSandbox(workspace: string) {
+/** Takes the directory entries out of a push stream; readStream, which pulls read with, refuses them. */
+function takeDirs(gz: Uint8Array): { rest: Buffer; remove: string[]; make: string[] } {
+  const tar = gunzipSync(gz);
+  const out = { rest: Buffer.alloc(0), remove: [] as string[], make: [] as string[] };
+  const keep: Buffer[] = [];
+  let pax: Buffer | undefined;
+  for (let off = 0; off + 512 <= tar.length; ) {
+    const h = tar.subarray(off, off + 512);
+    const size = parseInt(h.subarray(124, 136).toString('ascii'), 8) || 0;
+    const end = off + 512 + Math.ceil(size / 512) * 512;
+    const block = tar.subarray(off, end);
+    off = end;
+    if (h[156] === 0x78) {
+      pax = block;
+      continue;
+    }
+    if (h[156] === 0x35) {
+      const records = pax!.subarray(512).toString('utf8');
+      assert.ok(!records.includes('GREGALE.sync.base'));
+      (records.includes('GREGALE.sync.op=rmdir') ? out.remove : out.make).push(h.subarray(0, h.indexOf(0)).toString('utf8'));
+    } else {
+      keep.push(...(pax ? [pax] : []), block);
+    }
+    pax = undefined;
+  }
+  out.rest = gzipSync(Buffer.concat(keep));
+  return out;
+}
+
+/** dirs is how the session takes empty directories: 'refused' by a gateway from before them, 'unknown' to its guest. */
+function fakeSandbox(workspace: string, dirs: 'synced' | 'refused' | 'unknown' = 'synced') {
   const calls: string[] = [];
   /** The chunk store guest-init keeps, and what it has been sent. */
   const store = new Map<string, Buffer>();
@@ -222,12 +261,17 @@ function fakeSandbox(workspace: string) {
       });
       return new Response(stream, { status: 200 });
     }
+    if (session.state === 'closed') return json(404, { title: 'Not Found', status: 404, code: 'sandbox_not_found', detail: 'closed' });
     if (sub === '/files:manifest') {
       const req = JSON.parse(String(body));
       const m = new w.Matcher(req.ignore);
+      if (req.dirs && dirs === 'refused') return json(400, { title: 'Bad Request', status: 400, code: 'validation_failed', detail: 'unknown field "dirs"' });
+      if (!existsSync(path.join(workspace, req.path))) return json(404, { title: 'Not Found', status: 404, code: 'sandbox_entry_not_found', detail: 'no such directory' });
       const res = await w.scan(path.join(workspace, req.path), m);
       const lines = res.entries.map((e) => JSON.stringify(e));
-      lines.push(JSON.stringify({ end: { entries: res.entries.length, bytes: res.bytes } }));
+      const listed = req.dirs && dirs === 'synced';
+      if (listed) for (const [d, skips] of res.dirs) lines.push(JSON.stringify({ path: d, type: 'dir', hash: '', ...(skips ? { size: 1 } : {}) }));
+      lines.push(JSON.stringify({ end: { entries: res.entries.length, bytes: res.bytes, ...(listed ? { dirs: true } : {}) } }));
       return new Response(lines.join('\n') + '\n', { status: 200 });
     }
     const dir = path.join(workspace, url.searchParams.get('path') ?? '.');
@@ -260,7 +304,10 @@ function fakeSandbox(workspace: string) {
       return new Response(w.writeChunkTar(want.map((h) => [h, store.get(h)!])), { status: 200 });
     }
     if (sub === '/files:sync') {
-      const ops = w.readStream(body as Uint8Array);
+      const taken = takeDirs(body as Uint8Array);
+      assert.ok(dirs === 'synced' || taken.remove.length + taken.make.length === 0);
+      await fsp.mkdir(dir, { recursive: true });
+      const ops = w.readStream(taken.rest);
       for (const op of ops) {
         if (!op.chunks) continue;
         const got = op.chunks.map((c) => store.get(c.hash));
@@ -276,6 +323,7 @@ function fakeSandbox(workspace: string) {
       }
       const dels = ops.filter((o) => o.kind === 'delete').map((o): w.Op => ({ kind: 'delete', path: o.path, base: o.base! }));
       const deleted = await w.applyDeletes(dir, dels);
+      await applyDirs(dir, taken.remove, taken.make);
       return json(200, { written: applied.written, deleted: deleted.deleted, bytes: applied.bytes });
     }
     return json(404, { code: 'not_found' });
@@ -900,4 +948,91 @@ test('Sandbox.syncWatch reports a conflict, goes on, and ends with the session',
     await watch.stop();
     await fsp.mkdir(remote);
   });
+});
+
+test('directories are planned the way pkg/wsync plans them', () => {
+  const files = (paths: string[] | null): w.Index => w.newIndex((paths ?? []).map((p) => ({ path: p, type: 'file', hash: w.hashLink(p) })));
+  const side = (s: { dirs: Record<string, boolean>; files: string[] | null; after: string[] | null }): DirSide => ({ dirs: new Map(Object.entries(s.dirs)), files: files(s.files), after: files(s.after) });
+  assert.ok(V.dirs.length > 0);
+  for (const c of V.dirs) {
+    const p = planDirs(c.base ?? [], files(c.base_files), side(c.local), side(c.remote), c.direction);
+    const want = c.plan;
+    assert.deepEqual([p.pushMake, p.pushRemove, p.pullMake, p.pullRemove, p.base], [want.push_make ?? [], want.push_remove ?? [], want.pull_make ?? [], want.pull_remove ?? [], want.base ?? []], c.name);
+  }
+});
+
+test('Sandbox.sync makes and removes empty directories on both sides', async () => {
+  await pair({}, async ({ local, remote, state, sb }) => {
+    const mk = (root: string, d: string) => fsp.mkdir(path.join(root, d), { recursive: true });
+    const has = (root: string, d: string) => existsSync(path.join(root, d));
+    await mk(local, 'here/deep');
+    await mk(remote, 'there');
+    await put(local, '.gitignore', '*.log\n');
+    await put(local, 'logs/x.log', 'x');
+    let r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual(r.planned, [
+      { side: 'push', op: 'put', path: '.gitignore' },
+      { side: 'pull', op: 'mkdir', path: 'there' },
+      { side: 'push', op: 'mkdir', path: 'here/deep' },
+    ]);
+    assert.ok(has(remote, 'here/deep') && has(local, 'there') && !has(remote, 'logs'));
+    assert.equal((await sb.sync(local, { stateDir: state })).planned.length, 0);
+
+    // Removed on one side, removed on the other.
+    await fsp.rm(path.join(local, 'here'), { recursive: true });
+    await fsp.rm(path.join(remote, 'there'), { recursive: true });
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual(r.planned.map((o) => `${o.side} ${o.op} ${o.path}`), ['pull rmdir there', 'push rmdir here/deep']);
+    assert.ok(!has(remote, 'here') && !has(local, 'there') && has(local, 'logs/x.log'));
+    assert.equal((await sb.sync(local, { stateDir: state })).planned.length, 0);
+
+    // A directory whose last file is deleted stays where it was left.
+    await put(local, 'kept/f', 'f');
+    await sb.sync(local, { stateDir: state });
+    await fsp.rm(path.join(local, 'kept/f'));
+    await sb.sync(local, { stateDir: state });
+    assert.ok(has(remote, 'kept') && !has(remote, 'kept/f') && has(local, 'kept'));
+
+    // The sandbox directory does not exist yet.
+    const only = path.join(local, 'here-only');
+    await mk(local, 'here-only/empty');
+    r = await sb.sync(only, { stateDir: state, to: 'fresh' });
+    assert.ok(r.applied && has(remote, 'fresh/empty'));
+  });
+});
+
+test('Sandbox.sync leaves empty directories alone with a session from before them', async () => {
+  for (const old of ['refused', 'unknown'] as const) {
+    const [local, remote, state] = [await tmpdir(), await tmpdir(), await tmpdir()];
+    try {
+      const f = fakeSandbox(remote, old);
+      const sb = await Sandbox.connect(ID, f.opts);
+      await fsp.mkdir(path.join(local, 'empty'));
+      await put(local, 'a.txt', 'a');
+      const r = await sb.sync(local, { stateDir: state });
+      assert.ok(r.applied);
+      assert.deepEqual(r.planned, [{ side: 'push', op: 'put', path: 'a.txt' }], old);
+      assert.ok(!existsSync(path.join(remote, 'empty')));
+      const fresh = await sb.sync(local, { stateDir: state, to: 'fresh' });
+      assert.deepEqual(fresh.planned, [{ side: 'push', op: 'put', path: 'a.txt' }], old);
+    } finally {
+      for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+    }
+  }
+});
+
+test('making and removing directories passes through no link', async () => {
+  const [root, outside] = [await tmpdir(), await tmpdir()];
+  try {
+    await fsp.mkdir(path.join(outside, 'd'));
+    await fsp.symlink(outside, path.join(root, 'link'));
+    await put(root, 'file', 'x');
+    await put(root, 'full/f', 'x');
+    await applyDirs(root, ['full', 'link', 'link/d'], ['link/new', 'file', 'file/under']);
+    assert.deepEqual(await fsp.readdir(outside), ['d']);
+    assert.ok(existsSync(path.join(root, 'full/f')) && existsSync(path.join(root, 'link')));
+    await assert.rejects(applyDirs(root, ['../x'], []), /not a directory inside/);
+  } finally {
+    for (const d of [root, outside]) await fsp.rm(d, { recursive: true, force: true });
+  }
 });

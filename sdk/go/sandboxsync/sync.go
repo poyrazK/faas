@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -37,6 +36,7 @@ const (
 	codeMissingChunks = "sandbox_sync_missing_chunks"
 	codeUnsupported   = "sandbox_unsupported"
 	codeNotReady      = "sandbox_not_ready"
+	codeValidation    = "validation_failed"
 )
 
 // Directions and conflict policies.
@@ -112,7 +112,7 @@ type Side struct {
 // PlannedOp is one change a sync makes.
 type PlannedOp struct {
 	Side string `json:"side"` // push or pull
-	Op   string `json:"op"`   // put, delete or merge
+	Op   string `json:"op"`   // put, delete, merge, or mkdir and rmdir for an empty directory
 	Path string `json:"path"`
 }
 
@@ -233,7 +233,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	} else {
 		hashes = openHashes(stateDir, local)
 	}
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes,
+	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true,
 		Limits: wsync.ScanLimits{MaxEntries: MaxEntries}})
 	if err != nil {
 		return Result{}, fmt.Errorf("read the local directory: %w", err)
@@ -244,15 +244,16 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	s := &session{c: c, id: sandboxID}
 	// The scan's matcher holds the nested .gitignore patterns too.
 	matcher = scanned.Matcher
-	remoteEntries, err := s.manifest(ctx, rel, matcher)
+	remoteEntries, remoteDirs, err := s.manifest(ctx, rel, matcher, len(scanned.Dirs) > 0)
 	if err != nil {
 		return Result{}, fmt.Errorf("read the sandbox directory: %w", err)
 	}
 	statePath := BasePath(stateDir, sandboxID, local, rel)
-	agreed, gitHead := loadBase(statePath, sandboxID, local, rel)
+	kept := loadBase(statePath, sandboxID, local, rel)
+	agreed, gitHead := wsync.NewIndex(kept.Entries), kept.GitHead
 	before, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
 	if state != nil {
-		state.tree = maps.Clone(before)
+		state.tree = scanned.Tree()
 		state.matcher.Store(matcher)
 	}
 	bases := wsync.OpenBases(statePath)
@@ -287,6 +288,18 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	for _, op := range plan.Push {
 		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPush, Op: op.Kind, Path: op.Path})
 	}
+	dirs := wsync.DirPlan{Base: kept.Dirs}
+	if remoteDirs != nil {
+		localAfter, remoteAfter := plan.After(localIdx, remoteIdx)
+		dirs = wsync.PlanDirs(kept.Dirs, base, wsync.DirSide{Dirs: scanned.Dirs, Files: localIdx, After: localAfter},
+			wsync.DirSide{Dirs: remoteDirs, Files: remoteIdx, After: remoteAfter}, direction)
+	}
+	for _, op := range dirs.PullOps() {
+		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: op.Kind, Path: op.Path})
+	}
+	for _, op := range dirs.PushOps() {
+		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPush, Op: op.Kind, Path: op.Path})
+	}
 	if !o.AllowDeletes {
 		for _, b := range plan.BulkDeletes(base) {
 			res.HeldDeletes = append(res.HeldDeletes, HeldDelete(b))
@@ -305,7 +318,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		}
 		pulled := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, here, remoteIdx)
 		if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
-			Entries: sortedIndex(pulled), GitHead: gitHead}); err != nil {
+			Entries: sortedIndex(pulled), Dirs: kept.Dirs, GitHead: gitHead}); err != nil {
 			return fmt.Errorf("the pulled files were written, but the sync's record could not be saved: %w", err)
 		}
 		return nil
@@ -334,13 +347,17 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		res.Pulled.Written += wrote.Written
 		state.wrote(m.entries)
 	}
-	if len(plan.Push) > 0 {
-		pushed, err := s.push(ctx, rel, root, plan.Push, remoteIdx)
+	if err := wsync.ApplyDirs(root, ".", dirs.PullRemove, dirs.PullMake, nil); err != nil {
+		return res, errors.Join(err, savePulled(base, localIdx))
+	}
+	state.dirs(dirs)
+	if push := append(plan.Push, dirs.PushOps()...); len(push) > 0 {
+		pushed, err := s.push(ctx, rel, root, push, remoteIdx)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Code == codeMissingChunks {
 			// The sandbox dropped a chunk it had (an edit there, a full
 			// store): send again once.
-			pushed, err = s.push(ctx, rel, root, plan.Push, remoteIdx)
+			pushed, err = s.push(ctx, rel, root, push, remoteIdx)
 		}
 		if errors.As(err, &apiErr) && apiErr.Code == codeSyncConflict {
 			res.Conflicts = apiErr.Conflicts
@@ -354,7 +371,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	res.Applied = true
 	next := plan.NextBase(base, localIdx, remoteIdx)
 	if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
-		Entries: sortedIndex(next), GitHead: gitHead}); err != nil {
+		Entries: sortedIndex(next), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
 		return res, fmt.Errorf("the sync finished, but its record could not be saved (the next sync compares the trees afresh): %w", err)
 	}
 	if merges {
@@ -618,25 +635,47 @@ func (c *Client) send(ctx context.Context, method, p string, q url.Values, beare
 // manifest reads the sandbox directory's manifest; a directory that does
 // not exist yet is empty. An entry the local side would skip (.git,
 // staging, ignored) or could not hold is dropped, so a pull never writes
-// there whatever the sandbox lists.
-func (s *session) manifest(ctx context.Context, rel string, matcher *wsync.Matcher) ([]wsync.Entry, error) {
-	req, err := json.Marshal(map[string]any{"path": rel, "ignore": matcher.Patterns()})
+// there whatever the sandbox lists. dirs is nil when the session cannot
+// sync empty directories; for a directory that does not exist yet that is
+// asked only when wantDirs.
+func (s *session) manifest(ctx context.Context, rel string, matcher *wsync.Matcher, wantDirs bool) (entries []wsync.Entry, dirs wsync.Dirs, err error) {
+	var apiErr *APIError
+	entries, dirs, err = s.readManifest(ctx, rel, matcher.Patterns(), true, matcher)
+	if errors.As(err, &apiErr) && apiErr.Code == codeValidation { // from before directory lists
+		entries, dirs, err = s.readManifest(ctx, rel, matcher.Patterns(), false, matcher)
+	}
+	if !errors.As(err, &apiErr) || apiErr.Code != codeEntryNotFound {
+		return entries, dirs, err
+	}
+	if wantDirs {
+		if _, dirs, err := s.readManifest(ctx, ".", []string{"*"}, true, matcher); err == nil && dirs != nil {
+			return nil, wsync.Dirs{}, nil
+		}
+	}
+	return nil, nil, nil
+}
+
+func (s *session) readManifest(ctx context.Context, rel string, ignore []string, withDirs bool, matcher *wsync.Matcher) ([]wsync.Entry, wsync.Dirs, error) {
+	ask := map[string]any{"path": rel, "ignore": ignore}
+	if withDirs {
+		ask["dirs"] = true
+	}
+	req, err := json.Marshal(ask)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	body, err := s.data(ctx, http.MethodPost, "/files:manifest", nil, "application/json", "application/x-ndjson", req)
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.Code == codeEntryNotFound {
-		return nil, nil
-	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = body.Close() }()
 	var entries []wsync.Entry
+	dirs := wsync.Dirs{}
+	var end *struct {
+		Dirs bool `json:"dirs"`
+	}
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	ended := false
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
@@ -644,29 +683,38 @@ func (s *session) manifest(ctx context.Context, rel string, matcher *wsync.Match
 		}
 		var l struct {
 			wsync.Entry
-			End *json.RawMessage `json:"end"`
+			End *struct {
+				Dirs bool `json:"dirs"`
+			} `json:"end"`
 		}
 		if err := json.Unmarshal(line, &l); err != nil {
-			return nil, fmt.Errorf("read the sandbox manifest: %w", err)
+			return nil, nil, fmt.Errorf("read the sandbox manifest: %w", err)
 		}
 		if l.End != nil {
-			ended = true
+			end = l.End
 			continue
 		}
-		if len(entries) >= MaxEntries {
-			return nil, fmt.Errorf("the sandbox directory holds more than %d files", MaxEntries)
+		if len(entries)+len(dirs) >= MaxEntries {
+			return nil, nil, fmt.Errorf("the sandbox directory holds more than %d files", MaxEntries)
 		}
-		if wsync.SyncableRemoteEntry(l.Entry, matcher) {
+		if l.Type == wsync.TypeDir {
+			if wsync.SyncableRemoteDir(l.Path, matcher) {
+				dirs[l.Path] = l.Size > 0
+			}
+		} else if wsync.SyncableRemoteEntry(l.Entry, matcher) {
 			entries = append(entries, l.Entry)
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if !ended {
-		return nil, errors.New("the sandbox manifest was cut short; sync again")
+	if end == nil {
+		return nil, nil, errors.New("the sandbox manifest was cut short; sync again")
 	}
-	return entries, nil
+	if !end.Dirs {
+		dirs = nil
+	}
+	return entries, dirs, nil
 }
 
 // ---- The base both sides agreed on -----------------------------------------
@@ -677,7 +725,9 @@ type baseFile struct {
 	Local     string        `json:"local"`
 	Remote    string        `json:"remote"`
 	Entries   []wsync.Entry `json:"entries"`
-	GitHead   string        `json:"git_head,omitempty"`
+	// Dirs are the empty directories both sides had.
+	Dirs    []string `json:"dirs,omitempty"`
+	GitHead string   `json:"git_head,omitempty"`
 }
 
 // BasePath names the base file of one local and sandbox directory pair in
@@ -687,16 +737,16 @@ func BasePath(stateDir, sandboxID, local, rel string) string {
 	return filepath.Join(stateDir, hex.EncodeToString(sum[:16])+".json")
 }
 
-func loadBase(p, sandboxID, local, rel string) (wsync.Index, string) {
+func loadBase(p, sandboxID, local, rel string) baseFile {
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return wsync.Index{}, ""
+		return baseFile{}
 	}
 	var b baseFile
 	if json.Unmarshal(data, &b) != nil || b.Version != 1 || b.SandboxID != sandboxID || b.Local != local || b.Remote != rel {
-		return wsync.Index{}, ""
+		return baseFile{}
 	}
-	return wsync.NewIndex(b.Entries), b.GitHead
+	return b
 }
 
 func saveBase(p string, b baseFile) error {

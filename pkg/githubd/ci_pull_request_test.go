@@ -124,7 +124,12 @@ func TestCIPullRequestServiceOwnershipAndRecoveryDecorator(t *testing.T) {
 	if _, err := wrapped.GetCIPullRequest(t.Context(), "owner", 42, "octo/api", 42); err == nil || strings.Contains(err.Error(), "private-") {
 		t.Fatal("service leaked provider failure")
 	}
-	for _, repo := range []string{"", "../api", "octo/..", "octo/a/b", "octo/api?token=secret"} {
+	for _, repo := range []string{"octo/.github", "octo/_site", "octo/-x"} {
+		if !validCIPullRequestInput(repo, 42) {
+			t.Errorf("%s is refused", repo)
+		}
+	}
+	for _, repo := range []string{"", "../api", "octo/.", "octo/..", "octo/a/b", "octo/api?token=secret"} {
 		if _, err := wrapped.GetCIPullRequest(t.Context(), "owner", 42, repo, 42); err == nil {
 			t.Fatal("unsafe repository reached provider")
 		}

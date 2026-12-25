@@ -1,6 +1,6 @@
 package main
 
-// adr: 20261224190000 — a run with checkpoints has its model calls held.
+// adr: 20261224211500 — a run with checkpoints has its model calls held.
 
 import (
 	"bufio"

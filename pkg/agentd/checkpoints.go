@@ -21,7 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
-// Checkpoints (ADR-20261224190000). A run whose version takes them sends its
+// Checkpoints (ADR-20261224211500). A run whose version takes them sends its
 // workspace as it was before each model call, each time only what changed.
 // agentd spools every archive and stores it in the background, in order. The
 // first one it cannot store ends that: a later one would miss its changes.

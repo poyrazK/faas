@@ -1,6 +1,6 @@
 //go:build metal
 
-// adr: 20261224190000 — a finished run goes back to one of its model calls:
+// adr: 20261224211500 — a finished run goes back to one of its model calls:
 // guest-init's checkpoints reach storage through vmmd, schedd and agentd,
 // and a new run's VM gets the files and session of that step.
 package agentchain_test

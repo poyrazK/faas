@@ -26,7 +26,7 @@ import (
 // run's disk, not in memory, and closed to the harness.
 const agentCheckpointSpool = "/.gregale-checkpoints"
 
-// agentCheckpoints takes a run's checkpoints (ADR-20261224190000): one
+// agentCheckpoints takes a run's checkpoints (ADR-20261224211500): one
 // before the harness starts, then what changed before each model call.
 type agentCheckpoints struct {
 	log   *slog.Logger

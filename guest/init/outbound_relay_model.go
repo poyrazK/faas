@@ -15,7 +15,7 @@ import (
 
 // modelCallRelay relays app connections one HTTP request at a time, so a
 // model call can be held until the run's checkpoint is taken
-// (ADR-20261224190000). Without one the relay copies bytes unread.
+// (ADR-20261224211500). Without one the relay copies bytes unread.
 type modelCallRelay struct {
 	conns chan net.Conn
 	srv   *http.Server

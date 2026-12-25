@@ -55,7 +55,7 @@ type Checkout struct {
 	MaxExtractedBytes int64  `json:"max_extracted_bytes"`
 	MaxEntries        int    `json:"max_entries"`
 	// Layers is how many workspace archives follow one another, each applied
-	// over the ones before (ADR-20261224190000). Zero: one.
+	// over the ones before (ADR-20261224211500). Zero: one.
 	Layers int `json:"layers,omitempty"`
 }
 

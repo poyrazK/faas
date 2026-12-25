@@ -193,7 +193,7 @@ func TestVMMClientRunAgentRelaysTheWorkspace(t *testing.T) {
 	}
 }
 
-// adr: 20261224190000 — checkpoints pass through schedd in order and apart
+// adr: 20261224211500 — checkpoints pass through schedd in order and apart
 // from the run's output, and only those the run asked for.
 func TestVMMClientRunAgentRelaysCheckpoints(t *testing.T) {
 	step := func(n int) [2]string {

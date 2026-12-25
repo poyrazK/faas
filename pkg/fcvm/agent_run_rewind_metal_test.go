@@ -1,6 +1,6 @@
 //go:build metal
 
-// adr: 20261224190000 — a run can be rewound: what guest-init kept before any
+// adr: 20261224211500 — a run can be rewound: what guest-init kept before any
 // of its model calls is enough for a new VM to go on from there.
 package fcvm
 

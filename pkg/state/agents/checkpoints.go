@@ -11,7 +11,7 @@ import (
 )
 
 // A version with checkpoints also keeps a run's workspace as it was before
-// each model call (ADR-20261224190000). Each checkpoint holds what changed
+// each model call (ADR-20261224211500). Each checkpoint holds what changed
 // since the one before, so going back to a step needs all of them up to it.
 
 // SavedCheckpoint is one checkpoint's archive, stored at Key.

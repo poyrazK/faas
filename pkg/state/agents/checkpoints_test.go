@@ -1,6 +1,6 @@
 package agents_test
 
-// adr: 20261224190000 — a run goes back to a checkpoint only when every one
+// adr: 20261224211500 — a run goes back to a checkpoint only when every one
 // up to it is stored, and an account keeps those of its newest runs.
 
 import (

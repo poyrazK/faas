@@ -1,0 +1,242 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+// What a platform tenant sees and does with the agents it buys
+// (ADR-20261222164500 slice 4). Nothing here carries the seller's cost,
+// model, prompt, log or integration names.
+
+// Problem codes of a customer's requests.
+const (
+	CodeAgentCustomerLimit  = "agent_customer_limit"
+	CodeAgentStartsPaused   = "agent_starts_paused"
+	CodeAgentNotInPlan      = "agent_not_in_plan"
+	CodeAgentInputsInvalid  = "agent_inputs_invalid"
+	CodeAgentStartsBusy     = "agent_starts_busy"
+	CodeAgentSpendHeld      = "agent_spend_held"
+	CodeAgentUnavailable    = "agent_unavailable"
+	CodeAgentRunSellerOwned = "agent_run_seller_owned"
+	CodeAgentPageSession    = "agent_page_session_ended"
+	CodeAgentPageForgery    = "agent_page_request_refused"
+)
+
+// States of a run as its customer sees it.
+const (
+	CustomerRunQueued    = "queued"
+	CustomerRunRunning   = "running"
+	CustomerRunSucceeded = "succeeded"
+	CustomerRunFailed    = "failed"
+	CustomerRunTimedOut  = "timed_out"
+	CustomerRunCancelled = "cancelled"
+)
+
+// CustomerAgent is an agent the tenant's plan lists.
+type CustomerAgent struct {
+	Agent       string               `json:"agent"`
+	Title       string               `json:"title"`
+	Description string               `json:"description,omitempty"`
+	Pricing     CustomerAgentPricing `json:"pricing"`
+	// ModelKey is customer when runs need the tenant's own provider key.
+	ModelKey             string          `json:"model_key"`
+	InputSchema          json.RawMessage `json:"input_schema,omitempty"`
+	CanStart             bool            `json:"can_start"`
+	IncludedRunsPerMonth int64           `json:"included_runs_per_month"`
+	IncludedRunsUsed     int64           `json:"included_runs_used"`
+	MaxRunsPerDay        *int            `json:"max_runs_per_day,omitempty"`
+	MaxConcurrent        *int            `json:"max_concurrent,omitempty"`
+}
+
+// CustomerAgentPricing is what a run costs the customer, in USD millicents.
+// Under usage pricing it names the most a run can cost and not the seller's
+// markup, which would give away its cost.
+type CustomerAgentPricing struct {
+	Model           string `json:"model"`
+	PriceMillicents *int64 `json:"price_millicents,omitempty"`
+	// MaxRunMillicents is the most one run started now can cost.
+	MaxRunMillicents *int64 `json:"max_run_millicents,omitempty"`
+	// ChargeFailedRuns: a run that fails, times out or is cancelled is
+	// charged for what it used, unless Gregale caused the failure.
+	ChargeFailedRuns bool `json:"charge_failed_runs"`
+}
+
+type CustomerAgentList struct {
+	Items []CustomerAgent `json:"items"`
+}
+
+// CustomerAgentUsage is the tenant's agent bill for a UTC month, in USD
+// millicents. Started covers only the runs the tenant started itself:
+// charged, the most the unfinished ones can still cost, and the limit on
+// both together.
+type CustomerAgentUsage struct {
+	Currency          string                    `json:"currency"`
+	Month             string                    `json:"month"`
+	Runs              int64                     `json:"runs"`
+	ChargedMillicents int64                     `json:"charged_millicents"`
+	Started           CustomerAgentStartedUsage `json:"started"`
+}
+
+type CustomerAgentStartedUsage struct {
+	ChargedMillicents  int64 `json:"charged_millicents"`
+	ReservedMillicents int64 `json:"reserved_millicents"`
+	LimitMillicents    int64 `json:"limit_millicents"`
+}
+
+// CreateCustomerAgentRunRequest is the body of
+// POST /v1/platform-tenant-self/agents/{agent}/runs.
+type CreateCustomerAgentRunRequest struct {
+	Inputs    json.RawMessage `json:"inputs"`
+	DedupeKey string          `json:"dedupe_key,omitempty"`
+}
+
+// CustomerAgentRun is a run as its customer sees it. Inputs and DedupeKey
+// are set only on runs the customer started.
+type CustomerAgentRun struct {
+	ID                string                  `json:"id"`
+	Agent             string                  `json:"agent"`
+	Title             string                  `json:"title"`
+	State             string                  `json:"state"`
+	StartedByCustomer bool                    `json:"started_by_customer"`
+	Inputs            json.RawMessage         `json:"inputs,omitempty"`
+	DedupeKey         string                  `json:"dedupe_key,omitempty"`
+	CancelRequestedAt *time.Time              `json:"cancel_requested_at,omitempty"`
+	QueuedAt          time.Time               `json:"queued_at"`
+	StartedAt         *time.Time              `json:"started_at,omitempty"`
+	FinishedAt        *time.Time              `json:"finished_at,omitempty"`
+	Charge            *CustomerAgentRunCharge `json:"charge,omitempty"`
+}
+
+// CustomerAgentRunCharge is what a finished run cost; a run is charged
+// within minutes of finishing.
+type CustomerAgentRunCharge struct {
+	AmountMillicents int64  `json:"amount_millicents"`
+	Reason           string `json:"reason"`
+	Waived           bool   `json:"waived"`
+}
+
+type CustomerAgentRunList struct {
+	Items      []CustomerAgentRun `json:"items"`
+	NextBefore string             `json:"next_before,omitempty"`
+}
+
+// CustomerAgentRunOutputs is a finished run's result and files.
+type CustomerAgentRunOutputs struct {
+	Result json.RawMessage   `json:"result,omitempty"`
+	Files  []AgentOutputFile `json:"files"`
+}
+
+// CustomerAgentRunEvent is one entry of a run's reduced timeline: a state
+// change, a cancel request, or an approval the customer may decide.
+type CustomerAgentRunEvent struct {
+	Seq        int64     `json:"seq"`
+	Type       string    `json:"type"`
+	At         time.Time `json:"at"`
+	State      string    `json:"state,omitempty"`
+	ApprovalID string    `json:"approval_id,omitempty"`
+}
+
+// CustomerAgentRunEventList is a page of the timeline. A page can be empty
+// before the end, so read on from NextAfter until Finished.
+type CustomerAgentRunEventList struct {
+	Items     []CustomerAgentRunEvent `json:"items"`
+	NextAfter int64                   `json:"next_after"`
+	Finished  bool                    `json:"finished"`
+}
+
+// CustomerAgentRunApproval is a waiting tool call the seller lets the
+// customer decide. The summary describes the call's arguments: nobody can
+// approve what they cannot see.
+type CustomerAgentRunApproval struct {
+	ID               string `json:"id"`
+	RunID            string `json:"run_id"`
+	Tool             string `json:"tool"`
+	ArgumentsSummary string `json:"arguments_summary"`
+	// ArgumentsIncomplete says the call sends more than the summary shows.
+	ArgumentsIncomplete bool       `json:"arguments_incomplete,omitempty"`
+	State               string     `json:"state"`
+	CreatedAt           time.Time  `json:"created_at"`
+	ExpiresAt           time.Time  `json:"expires_at"`
+	DecidedAt           *time.Time `json:"decided_at,omitempty"`
+}
+
+type CustomerAgentRunApprovalList struct {
+	Items []CustomerAgentRunApproval `json:"items"`
+}
+
+// AgentPageLinkRequest is the body of
+// POST /v1/account/platform-tenants/{id}/agents-link. Scopes are the
+// platform_tenant:agents scopes the page gets; reading is always one of
+// them, and the only one when left out. SellerName is what the page calls
+// the seller.
+type AgentPageLinkRequest struct {
+	SellerName string   `json:"seller_name,omitempty"`
+	Scopes     []string `json:"scopes,omitempty"`
+}
+
+// AgentPageLink opens a customer's agents page once, until ExpiresAt.
+type AgentPageLink struct {
+	URL       string    `json:"url"`
+	Scopes    []string  `json:"scopes"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// OpenAgentPageRequest is the body of POST /v1/customer-agents/session.
+type OpenAgentPageRequest struct {
+	Link string `json:"link"`
+}
+
+// AgentPageSession is what the page knows about its session. Every write
+// carries CSRFToken in the X-Gregale-CSRF header.
+type AgentPageSession struct {
+	SellerName   string    `json:"seller_name,omitempty"`
+	CustomerName string    `json:"customer_name"`
+	Scopes       []string  `json:"scopes"`
+	CSRFToken    string    `json:"csrf_token"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+// AgentCustomerSettingsRequest is the body of
+// PUT /v1/account/agent-customer-settings and
+// PUT /v1/account/platform-tenants/{id}/agent-settings. It replaces the
+// settings: an absent monthly spend limit inherits.
+type AgentCustomerSettingsRequest struct {
+	StartsPaused           bool   `json:"starts_paused"`
+	MonthlySpendMillicents *int64 `json:"monthly_spend_millicents,omitempty"`
+}
+
+// AgentCustomerSettings are the seller's limits on the runs its customers
+// start, and what applies once inherited values are filled in.
+type AgentCustomerSettings struct {
+	StartsPaused           bool                           `json:"starts_paused"`
+	MonthlySpendMillicents *int64                         `json:"monthly_spend_millicents"`
+	Effective              AgentCustomerEffectiveSettings `json:"effective"`
+	UpdatedAt              *time.Time                     `json:"updated_at,omitempty"`
+}
+
+type AgentCustomerEffectiveSettings struct {
+	StartsPaused           bool  `json:"starts_paused"`
+	MonthlySpendMillicents int64 `json:"monthly_spend_millicents"`
+}
+
+// ErrAgentCustomerLimit refuses a customer's start past one of its own
+// limits.
+func ErrAgentCustomerLimit(limit string, max, observed int64) *Problem {
+	return NewProblem(http.StatusTooManyRequests, CodeAgentCustomerLimit, "Agent run limit reached",
+		fmt.Sprintf("Your limit %s is %d; this run needs %d.", limit, max, observed)).
+		WithLimit(max, observed).
+		WithDocs(docsBase + "/agents")
+}
+
+// ErrAgentPageRateLimited refuses a call past the budget of one session of
+// the hosted agents page.
+func ErrAgentPageRateLimited(retryAfter string) *Problem {
+	return NewProblem(http.StatusTooManyRequests, CodeAPIRateLimited, "Too many requests",
+		fmt.Sprintf("this page may make %d requests a minute; wait a moment", AgentCustomerPageCallsPerMinute)).
+		WithLimit(AgentCustomerPageCallsPerMinute, AgentCustomerPageCallsPerMinute).
+		WithHeader("Retry-After", retryAfter).
+		WithDocs(docsBase + "/error-codes#api_rate_limited")
+}

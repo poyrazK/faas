@@ -14,7 +14,7 @@ import (
 // its session files, for one that appends them only after it has sent the
 // next model call, as Claude Code does. Without the wait a
 // checkpoint would hold a step's files and not its result
-// (ADR-20261224190000).
+// (ADR-20261224211500).
 type sessionResults struct {
 	home    string
 	paths   []string
