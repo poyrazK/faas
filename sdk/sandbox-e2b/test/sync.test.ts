@@ -1096,3 +1096,40 @@ test('clockOffset trusts this clock within the Date header\'s second', () => {
   assert.equal(clockOffset(at + 60_000, at + 61_000, date), -59_000);
   assert.equal(clockOffset(at, at, null), 0);
 });
+
+test('Sandbox.runSynced sends the edits, runs the command and brings its files back', async () => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  try {
+    await put(local, 'a.txt', 'mine');
+    const f = fakeSandbox(remote);
+    const runs: { cmd: string[]; workdir: string }[] = [];
+    const fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+      const url = new URL(String(input));
+      if (init.method === 'POST' && url.pathname.endsWith('/exec')) {
+        assert.equal(await read(remote, 'a.txt'), 'mine');
+        runs.push(JSON.parse(String(init.body)));
+        await put(remote, 'report.txt', 'r');
+        return Response.json({ handle: 'c1' });
+      }
+      if (url.pathname.endsWith('/exec/c1')) {
+        const first = url.searchParams.get('stdout_offset') === '0';
+        return Response.json({ handle: 'c1', running: false, exit_code: 2, stdout: first ? Buffer.from('out\n').toString('base64') : '', stderr: '', stdout_offset: 4, stderr_offset: 0 });
+      }
+      return f.opts.fetch(input, init);
+    };
+    const sb = await Sandbox.connect(ID, { ...f.opts, fetch });
+    let r = await sb.runSynced(local, ['npm', 'test'], { stateDir: state, to: '/workspace' });
+    assert.deepEqual([r.command?.exitCode, r.command?.stdout, r.after?.applied], [2, 'out\n', true]);
+    assert.deepEqual([runs[0]?.cmd, runs[0]?.workdir], [['npm', 'test'], '/workspace']);
+    assert.equal(await read(local, 'report.txt'), 'r');
+
+    await put(local, 'a.txt', 'here');
+    await put(remote, 'a.txt', 'there');
+    r = await sb.runSynced(local, 'npm test', { stateDir: state });
+    assert.equal(r.before.applied, false);
+    assert.equal(r.command, undefined);
+    assert.equal(runs.length, 1);
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
