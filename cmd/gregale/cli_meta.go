@@ -3959,6 +3959,8 @@ var cliCommands = []cliCommand{
 			{Name: "release-notify", Group: "Rollout and health", Short: "Slack or email channels told when a scheduled release starts or cannot start (with --at)", Value: "CHANNEL,..."},
 			{Name: "canary-preset", Group: "Rollout and health", Short: "deprecated: use --rollout. Canary ladder preset", Value: "PRESET", ClosedSet: []string{"none", "slow", "balanced", "aggressive", "1-10-50-100", "adaptive", "custom"}},
 			{Name: "canary-stages", Group: "Rollout and health", Short: "deprecated: use --rollout; custom percent@duration canary stages (requires --canary-preset custom)", Value: "STAGES"},
+			{Name: "canary-audience", Group: "Rollout and health", Short: "preview: release to these customers first, then to everyone in stages: customer:ID, customer:ref:REF, plan:NAME or cohort:KEY", Value: "WHO,..."},
+			{Name: "canary-audience-for", Group: "Rollout and health", Short: "how long only the chosen customers get the release, 5m to 24h (default 1h)", Value: "DURATION"},
 			{Name: "safe", Group: "Rollout and health", Short: "deprecated: use --rollout safe"},
 			{Name: "require-authn", Group: "Access and secrets", Short: "require bearer auth on every request"},
 			{Name: "no-require-authn", Group: "Access and secrets", Short: "drop the token requirement"},

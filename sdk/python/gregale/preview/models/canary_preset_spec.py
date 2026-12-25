@@ -10,6 +10,7 @@ from ..models.canary_preset_spec_preset import CanaryPresetSpecPreset, check_can
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.canary_audience_request import CanaryAudienceRequest
     from ..models.custom_stage import CustomStage
 
 
@@ -37,6 +38,9 @@ class CanaryPresetSpec:
     stages: list[CustomStage] | Unset = UNSET
     """Per-stage ladder. Required when preset='custom' (the API handler 422s otherwise); ignored for catalog
     presets (the catalog resolution runs server-side)."""
+    audience: CanaryAudienceRequest | Unset = UNSET
+    """A customer stage: only these customers get the new release first, then the canary continues to everyone.
+    Preview."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -49,6 +53,10 @@ class CanaryPresetSpec:
                 stages_item = stages_item_data.to_dict()
                 stages.append(stages_item)
 
+        audience: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.audience, Unset):
+            audience = self.audience.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -58,11 +66,14 @@ class CanaryPresetSpec:
         )
         if stages is not UNSET:
             field_dict["stages"] = stages
+        if audience is not UNSET:
+            field_dict["audience"] = audience
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.canary_audience_request import CanaryAudienceRequest
         from ..models.custom_stage import CustomStage
 
         d = dict(src_dict)
@@ -77,9 +88,17 @@ class CanaryPresetSpec:
 
                 stages.append(stages_item)
 
+        _audience = d.pop("audience", UNSET)
+        audience: CanaryAudienceRequest | Unset
+        if isinstance(_audience, Unset):
+            audience = UNSET
+        else:
+            audience = CanaryAudienceRequest.from_dict(_audience)
+
         canary_preset_spec = cls(
             preset=preset,
             stages=stages,
+            audience=audience,
         )
 
         canary_preset_spec.additional_properties = d
