@@ -1239,10 +1239,10 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	captureID := uuid.NewString()
 	ss.mu.Lock()
 	ss.pausing, ss.captureID, ss.pauseAsked, ss.pauseVersions = true, captureID, s.now(), nil
-	base := deltaBaseKey(ss.restoredFrom)
+	base, cut := deltaBaseKey(ss.restoredFrom), ss.lease.PauseCutsCalls
 	ss.mu.Unlock()
-	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
-	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base}
+	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "cut_calls", cut, "capture_id", captureID)
+	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base, CutCalls: cut}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: pause}}); err != nil {
 		s.pauseRefused(ctx, ss, "send failed")
 	}

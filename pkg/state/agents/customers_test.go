@@ -385,6 +385,34 @@ func TestCustomerRunsLeaveRoomForTheSeller(t *testing.T) {
 	}
 }
 
+// The customers' share holds within the accounts' turns: a customer's waiting
+// run past it neither takes its account's turn nor holds back the seller's
+// own run behind it.
+func TestCustomerShareWithinAccountTurns(t *testing.T) {
+	s, pool := selling(t, 0, agents.PlanAgentSpec{})
+	ctx := context.Background()
+	other := secondAccount(t, pool, s)
+	var customers []string
+	for range 3 {
+		run, _, err := start(s, tenant, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		customers = append(customers, run.ID)
+	}
+	own := admit(t, s, agents.Admission{}).ID
+	theirs := admit(t, s, agents.Admission{AccountID: other}).ID
+	for i, want := range []string{customers[0], theirs, customers[1], own} {
+		claim, found, err := s.ClaimRun(ctx, "agentd-1", uuid.NewString(), time.Minute, maxLive(4))
+		if err != nil || !found || claim.RunID != want {
+			t.Fatalf("claim %d: %s %v %v, want %s", i, claim.RunID, found, err, want)
+		}
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd-1", uuid.NewString(), time.Minute, maxLive(4)); err != nil || found {
+		t.Fatalf("claimed %s past the customers' share: %v", claim.RunID, err)
+	}
+}
+
 func TestCustomerShareOfTheDay(t *testing.T) {
 	s, pool := selling(t, 0, agents.PlanAgentSpec{})
 	ctx := context.Background()

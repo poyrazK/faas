@@ -751,7 +751,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = h.Backend.Release(context.WithoutCancel(ctx), integration.ID, decision.LeaseID)
 	}()
 	if isAgentRun {
-		if !h.reserveAgentRunSpend(ctx, w, agentRun, agentRunGrant, integration, aiPlan, decision.LeaseID, requestTimeout, metricIntegrationID) {
+		if !h.reserveAgentRunSpend(ctx, w, r, admittedAgentRunCall{run: agentRun, grant: agentRunGrant, integration: integration, plan: aiPlan,
+			ai: aiReq, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
 			return
 		}
 		// Settlement, deferred later, runs first and turns the reservation
@@ -1491,9 +1492,10 @@ func (h *Handler) admitWithOutputCap(w http.ResponseWriter, r *http.Request, spe
 }
 
 // AIOutputCappedHeader carries the output ceiling the gateway wrote into a
-// call that named none so its reservation fits the budget left
-// (ADR-20261128190000). Each answer stops at it; finish_reason "length"
-// (stop_reason "max_tokens") marks one that reached it.
+// call so its reservation fits the budget left: one that named none
+// (ADR-20261128190000), or any call of an agent run (ADR-20261224143815).
+// Each answer stops at it; finish_reason "length" (stop_reason "max_tokens")
+// marks one that reached it.
 const AIOutputCappedHeader = "X-Gregale-AI-Output-Capped"
 
 // admissionRefusalProblem names a refused admission by what refused it
