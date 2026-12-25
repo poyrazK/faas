@@ -22,6 +22,8 @@ type SandboxJobTrigger struct {
 	PushBranches   []string `json:"push_branches,omitempty" jsonschema:"Exact names of the branches whose pushes run the definition, at most 16. Omit to run on no pushes."`
 	// Schedule also runs the definition at set times.
 	Schedule *SandboxJobSchedule `json:"schedule,omitempty" jsonschema:"Also run the definition on a branch at set times"`
+	// Matrix starts one job per combination of its values for every run above.
+	Matrix SandboxJobMatrix `json:"matrix,omitempty" jsonschema:"Environment variables with the values each one takes, such as {\"NODE\": [\"20\", \"22\"]}. Runs one job per combination, at most 16, each with its own GitHub Check. Values are public in the Check names."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
@@ -32,6 +34,9 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if t.SkipPullRequests && (len(t.PushBranches) == 0 && t.Schedule == nil || len(t.BaseBranches) > 0) {
 		return ErrValidation("skip_pull_requests needs push_branches or a schedule, and no base_branches")
+	}
+	if prob := t.Matrix.Validate(); prob != nil {
+		return prob
 	}
 	if prob := validateTriggerBranches("base_branches", t.BaseBranches); prob != nil {
 		return prob

@@ -22452,6 +22452,7 @@ type SandboxJobPullRequestRun struct {
 	UpdatedAt           pgtype.Timestamptz
 	Event               string
 	Branch              string
+	Matrix              string
 }
 
 type SandboxJobPullRequestTrigger struct {
@@ -22471,6 +22472,7 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleNextAt   pgtype.Timestamptz
 	ScheduleTryAt    pgtype.Timestamptz
 	ScheduleError    string
+	Matrix           []byte
 }
 
 type SandboxJobSecret struct {
