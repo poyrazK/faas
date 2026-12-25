@@ -1,4 +1,4 @@
--- filename: 20261225101831100_statement_invoice_refunds.sql
+-- filename: 20261225125519100_statement_invoice_refunds.sql
 -- migration-compat: expand
 -- ADR-20261224090000: what Stripe refunded of a paid exported invoice, and
 -- when it is next read. The invoice's payment status stays 'paid'.

@@ -1723,6 +1723,8 @@ type SandboxJobPullRequestRun struct {
 	RepositoryID        int64
 	InstallationID      int64
 	PullNumber          int64
+	Event               string
+	Branch              string
 	HeadSha             string
 	State               string
 	Result              pgtype.Text
@@ -1741,14 +1743,16 @@ type SandboxJobPullRequestRun struct {
 }
 
 type SandboxJobPullRequestTrigger struct {
-	AccountID      pgtype.UUID
-	Name           string
-	Repository     string
-	RepositoryID   int64
-	InstallationID int64
-	BaseBranches   []string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	BaseBranches     []string
+	PushBranches     []string
+	SkipPullRequests bool
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type SandboxJobSecret struct {
