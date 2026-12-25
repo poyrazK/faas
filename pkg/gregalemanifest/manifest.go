@@ -28,6 +28,7 @@ package gregalemanifest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2613,6 +2614,7 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		}
 	}
 	seen := make(map[triggerKey]struct{}, len(m.Triggers))
+	realtimeApps := map[string]string{}
 	for i, t := range m.Triggers {
 		switch t.Kind {
 		case TriggerKindCron,
@@ -2630,8 +2632,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 			return fmt.Errorf("trigger[%d]: unsupported trigger kind %q (supported kinds: %s)",
 				i, t.Kind, supportedKindsList())
 		}
-		// App is universal — every kind binds to one app.
-		if t.App == "" {
+		// Every kind binds to one app. Like a realtime endpoint, a realtime
+		// trigger may leave it out for the app being deployed.
+		if t.App == "" && (t.Kind != TriggerKindRealtime || len(m.Functions) > 0) {
 			return fmt.Errorf("trigger[%d]: app is required", i)
 		}
 		// Slug is required for non-cron kinds (the cron path derives
@@ -2733,6 +2736,15 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 				i, t.App, t.Kind, t.Slug)
 		}
 		seen[k] = struct{}{}
+		// A realtime trigger without an app belongs to the deployed app, so
+		// it cannot share its slug with one that names an app.
+		if t.Kind == TriggerKindRealtime {
+			if app, dup := realtimeApps[t.Slug]; dup && (app == "" || t.App == "") {
+				return fmt.Errorf("trigger[%d]: duplicate realtime trigger %q: one names app %q and one names none, so both belong to the deployed app",
+					i, t.Slug, cmp.Or(app, t.App))
+			}
+			realtimeApps[t.Slug] = t.App
+		}
 	}
 	if m.EventLossPolicy != nil {
 		if len(m.Functions) != 0 || m.EventTriggers == nil {

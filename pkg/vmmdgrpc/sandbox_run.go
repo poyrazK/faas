@@ -66,6 +66,10 @@ const (
 	sandboxActivityEvery = time.Second
 	// sandboxDestroyTimeout bounds the teardown after the stream ends.
 	sandboxDestroyTimeout = 10 * time.Second
+	// sandboxCutWait is how long a cutting pause waits for the calls it
+	// ended, looking every sandboxCutPoll.
+	sandboxCutWait = 5 * time.Second
+	sandboxCutPoll = 10 * time.Millisecond
 )
 
 // sandboxActivity is one session VM's calls. thawMu serializes the thaw of a
@@ -105,8 +109,11 @@ type sandboxActivity struct {
 	// pausing refuses new calls while a pause captures the VM
 	// (ADR-20261122132055 §2).
 	pausing bool
-	thawMu  sync.Mutex
-	thawed  chan struct{}
+	// calls are the calls in flight a cutting pause can end, by the cancel
+	// of their context (ADR-20261224160500).
+	calls  map[*sandboxCall]struct{}
+	thawMu sync.Mutex
+	thawed chan struct{}
 
 	outbox chan *vmmdpb.RunSandboxEvent
 	// webLog is set when the caller asked for the domain log
@@ -245,6 +252,38 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// errSandboxCallCut ends a call's context when a pause cuts it.
+var errSandboxCallCut = errors.New("the sandbox is pausing: its account may run nothing")
+
+// sandboxCall is one call a cutting pause can end.
+type sandboxCall struct{ cancel context.CancelCauseFunc }
+
+// beginCall is tryBegin for a call that ends when a pause cuts its context.
+// The caller calls end once the call is over.
+func (a *sandboxActivity) beginCall(ctx context.Context) (callCtx context.Context, end func(), ok bool) {
+	callCtx, cancel := context.WithCancelCause(ctx)
+	call := &sandboxCall{cancel: cancel}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pausing {
+		cancel(nil)
+		return nil, nil, false
+	}
+	if a.calls == nil {
+		a.calls = map[*sandboxCall]struct{}{}
+	}
+	a.calls[call] = struct{}{}
+	a.inFlight++
+	a.dirty = true
+	return callCtx, func() {
+		a.mu.Lock()
+		delete(a.calls, call)
+		a.mu.Unlock()
+		cancel(nil)
+		a.end(time.Now())
+	}, true
+}
+
 // acceptsPassive reports whether a passive call may reach the VM: no
 // pause or handoff is under way. It begins nothing.
 func (a *sandboxActivity) acceptsPassive() bool {
@@ -280,6 +319,47 @@ func (a *sandboxActivity) beginPause() bool {
 	}
 	a.pausing = true
 	return true
+}
+
+// beginCuttingPause is beginPause for an account that may run nothing
+// (ADR-20261224160500): it refuses new calls, ends those in flight and waits
+// up to wait for them. A cut call has no guest connection left, so one that
+// still waits for its own caller to read does not hold the pause back. It
+// reports false when vmmd itself still reads or writes the guest.
+func (a *sandboxActivity) beginCuttingPause(ctx context.Context, wait time.Duration) bool {
+	a.mu.Lock()
+	if a.pausing || a.handingOff || a.handedOff.Load() {
+		a.mu.Unlock()
+		return false
+	}
+	a.pausing = true
+	for call := range a.calls {
+		call.cancel(errSandboxCallCut)
+	}
+	a.mu.Unlock()
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	poll := time.NewTicker(sandboxCutPoll)
+	defer poll.Stop()
+	for expired := false; ; {
+		a.mu.Lock()
+		quiet := a.holds == 0 && (a.inFlight == 0 || expired && a.inFlight == len(a.calls))
+		if !quiet && expired {
+			a.pausing = false
+		}
+		a.mu.Unlock()
+		if quiet || expired {
+			return quiet
+		}
+		select {
+		case <-poll.C:
+		case <-deadline.C:
+			expired = true
+		case <-ctx.Done():
+			a.endPause()
+			return false
+		}
+	}
 }
 
 func (a *sandboxActivity) endPause() {
@@ -1116,7 +1196,11 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	if id, err := uuid.Parse(p.GetCaptureId()); err != nil || id.String() != p.GetCaptureId() {
 		return refuse("invalid")
 	}
-	if act.forking.Load() || !act.beginPause() {
+	begin := act.beginPause
+	if p.GetCutCalls() {
+		begin = func() bool { return act.beginCuttingPause(ctx, sandboxCutWait) }
+	}
+	if act.forking.Load() || !begin() {
 		return refuse("busy")
 	}
 	defer act.endPause()
@@ -1286,6 +1370,12 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 			return fcvm.SandboxWakeRequest{}, invalid("docker goes with the agent or Ubuntu base, an image or a template")
 		}
 		wake.Docker = true
+	}
+	if domains := start.GetPrivateDomains(); len(domains) > 0 {
+		if (sandboxproto.Request{Op: sandboxproto.OpPrivateStart, PrivateDomains: domains}).Validate() != nil {
+			return fcvm.SandboxWakeRequest{}, invalid("private_domains must be the session's private names")
+		}
+		wake.PrivateDomains = domains
 	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
@@ -1658,6 +1748,19 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			argv = append(argv, "--submit")
 		}
 		argv = append(argv, "--", a.GetText())
+	case api.SandboxBrowserActionTypeSecret:
+		// ADR-20261202083459 amendment 2: runTypeSecret adds the
+		// credential's sites and hands its value to standard input.
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if problem := api.ValidateSandboxBrowserTypeSecret(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if a.GetSubmit() {
+			argv = append(argv, "--submit")
+		}
+		argv = append(argv, "--name", a.GetText())
 	case "press":
 		if !sandboxActionKeys[a.GetKey()] {
 			return nil, 0, 0, "key is not one press takes"
@@ -1906,10 +2009,11 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		// Persist performs its own activity, thaw and readiness checks.
 		return s.checkpointAction(ctx, wake, a.GetActionId())
 	}
-	if !act.tryBegin() {
+	ctx, end, ok := act.beginCall(ctx)
+	if !ok {
 		return actionDone(a.GetActionId(), "the session is pausing")
 	}
-	defer func() { act.end(time.Now()) }()
+	defer end()
 	s.beginActivity(wake.Instance)
 	defer s.endActivity(wake.Instance)
 	if err := s.thawSandbox(ctx, wake.Instance, act); err != nil {
@@ -1940,7 +2044,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	}
 	var res fcvm.SandboxTaskResult
 	var err error
-	if a.GetKind() == api.SandboxDesktopActionTypeSecret {
+	if a.GetKind() == api.SandboxDesktopActionTypeSecret || a.GetKind() == api.SandboxBrowserActionTypeSecret {
 		res, err = s.runTypeSecret(ctx, runner, wake, a, argv, timeout, maxOutput)
 	} else {
 		res, err = runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)

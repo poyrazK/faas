@@ -78,7 +78,7 @@ export type SandboxOpts = ConnectionOpts & {
    * value in only on HTTPS requests to the credential's hosts. Implies
    * network web unless network is registries.
    */
-  credentials?: SandboxCredential[];
+  credentials?: (SandboxCredential | TypedCredential)[];
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -763,7 +763,8 @@ export class Sandbox {
    * url, ref, selector, text, submit, key, direction, values, wait_for,
    * wait_ms, paths, tab, max_chars, screenshot, full_page, dialog, button,
    * click_count, to_ref, to_selector, checked (ADR-20261211201414), and
-   * request_help's reason (ADR-20261202083459 amendment 1). For
+   * request_help's reason and type_secret's name (ADR-20261202083459
+   * amendments 1 and 2). For
    * example `browserAct('click', { selector: '#row', click_count: 2 })` or
    * `browserAct('wait', { wait_for: 'network_idle' })`.
    */
@@ -953,6 +954,25 @@ export type SandboxCredential = {
   headers?: string[];
   /** Query parameters the placeholder is swapped in. */
   query?: string[];
+};
+
+/**
+ * A credential a browser or desktop session's type_secret action types by
+ * name into a page on one of its hosts (ADR-20261202083459 amendment 2). The
+ * session's agent and code are never given the value.
+ */
+export type TypedCredential = {
+  use: 'type';
+  /** The name type_secret takes: lower-case letters, digits, - and _. */
+  name: string;
+  /** The sites whose https pages it may be typed into. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** The value is a TOTP seed (base32): its current code is typed. */
+  totp?: boolean;
 };
 
 /** The create request for opts, as POST /v1/sandboxes takes it. */

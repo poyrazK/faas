@@ -2030,6 +2030,12 @@ the account the journeys sign in as.
      scripts/e2e-journeys.sh --tier full --run '^TestProductControlMCP$'
    ```
 
+7. **Per-key monthly cap.** Needs what the customer API key journey needs:
+
+   ```sh
+   GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 scripts/e2e-journeys.sh --tier full --run '^TestProductControlKeyCaps$'
+   ```
+
 Leave `product_control_signup_enabled` off: self-serve signup with a card stays
 internal until a live provider is qualified (see Provider qualification).
 
@@ -2038,6 +2044,12 @@ runs a release with ADR-20261223083954: an older replica drops a catalog's
 `mcp` block when it republishes the catalog. While it is off, a catalog with
 the block is refused (`product_customer_mcp_unavailable`) and the customer
 MCP route answers as missing.
+
+A call to the customer MCP server with no credential is answered 401 with
+where to sign in. Those calls do not count as failed sign-ins; they have
+their own limit per client address, `product_control_mcp_discovery_per_minute`
+(default 120, applied without a restart). Over it they answer 429, and calls
+that present a key or token are not affected.
 
 The server's address on the product app's own domain is served by
 `gatewayd-public`: an edge that runs an older release leaves `/mcp` with the

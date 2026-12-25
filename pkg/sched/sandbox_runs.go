@@ -104,6 +104,9 @@ type SandboxAdmission struct {
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
+	// PrivateDomains are the private names the guest resolves
+	// (ADR-20261223130000 §2).
+	PrivateDomains []string
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -504,6 +507,9 @@ type SandboxSpec struct {
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
+	// PrivateDomains are the private names the guest resolves
+	// (ADR-20261223130000 §2).
+	PrivateDomains []string
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -554,6 +560,9 @@ type SandboxControl struct {
 	// DeltaBaseKey is a pause's delta base: the mem key of the session's
 	// previous capture (memory delta amendment), or empty.
 	DeltaBaseKey string
+	// CutCalls makes a pause end the calls in flight instead of being
+	// refused while one runs (ADR-20261224160500).
+	CutCalls bool
 	// Network is a live network update (ADR-20261210094342 §3).
 	Network *SandboxNetworkUpdate
 }
@@ -885,7 +894,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a),
+		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
 		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -1105,6 +1114,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		BrowserDialogs:       sandboxDialogsForVMM(spec),
 		BrowserRequestRules:  sandboxRequestRulesForVMM(spec),
 		Docker:               spec.Docker,
+		PrivateDomains:       spec.PrivateDomains,
 		Task:                 sandboxTaskToProto(spec.Task),
 		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
@@ -1311,7 +1321,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		}
 	case SandboxOpPause:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey,
+				CutCalls: req.CutCalls}}}
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {

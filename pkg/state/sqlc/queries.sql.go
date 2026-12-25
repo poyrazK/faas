@@ -11654,6 +11654,27 @@ func (q *Queries) ControlApplicationStandardOperation(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
+const copyBuildArtifactAgentCard = `-- name: CopyBuildArtifactAgentCard :exec
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search
+  FROM source_build_rootfs f JOIN agent_cards c ON c.deployment_id = f.deployment_id
+  JOIN deployments d ON d.app_id = c.app_id
+ WHERE f.id = $1::uuid AND d.id = $2::uuid
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type CopyBuildArtifactAgentCardParams struct {
+	ArtifactID   pgtype.UUID
+	DeploymentID pgtype.UUID
+}
+
+// A candidate that reuses a signed build serves the card of the deployment
+// that was built.
+func (q *Queries) CopyBuildArtifactAgentCard(ctx context.Context, db DBTX, arg CopyBuildArtifactAgentCardParams) error {
+	_, err := db.Exec(ctx, copyBuildArtifactAgentCard, arg.ArtifactID, arg.DeploymentID)
+	return err
+}
+
 const copyDeploymentAgentCard = `-- name: CopyDeploymentAgentCard :exec
 INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
 SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
@@ -12888,6 +12909,21 @@ func (q *Queries) CountReadinessSubscriptions(ctx context.Context, db DBTX, arg 
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countStandingProjectEnvironments = `-- name: CountStandingProjectEnvironments :one
+SELECT count(*)::bigint FROM project_environments e
+WHERE e.project_id = $1::uuid
+  AND NOT EXISTS (SELECT 1 FROM project_environment_branches b WHERE b.environment_id = e.id)
+`
+
+// A project's environments without its branches, which have their own plan
+// limit (ProjectEnvironmentsMax).
+func (q *Queries) CountStandingProjectEnvironments(ctx context.Context, db DBTX, projectID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countStandingProjectEnvironments, projectID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countStoredWorkflowRevisions = `-- name: CountStoredWorkflowRevisions :one
@@ -98441,6 +98477,49 @@ func (q *Queries) ReadProjectEnvironmentCloneInventoryPresent(ctx context.Contex
 	return items, nil
 }
 
+const readProjectEnvironmentCloneLeftBehind = `-- name: ReadProjectEnvironmentCloneLeftBehind :one
+SELECT EXISTS (SELECT 1 FROM crons c WHERE c.app_id = ANY($1::uuid[])
+           AND c.deployment_scope = $2::text)::boolean AS crons,
+       EXISTS (SELECT 1 FROM event_subscriptions s WHERE s.app_id = ANY($1::uuid[])
+           AND s.deployment_scope = $2::text)::boolean AS event_subscriptions,
+       EXISTS (SELECT 1 FROM api_consumers c WHERE c.app_id = ANY($1::uuid[])
+           AND c.environment_id IS NOT DISTINCT FROM $3::uuid
+           AND c.status = 'active' AND c.revoked_at IS NULL AND c.platform_tenant_id IS NULL)::boolean AS consumers,
+       EXISTS (SELECT 1 FROM alert_rules r WHERE r.app_id = ANY($1::uuid[])
+           AND r.environment_id IS NOT DISTINCT FROM $3::uuid)::boolean AS alert_rules,
+       EXISTS (SELECT 1 FROM stored_workflows w WHERE w.app_id = ANY($1::uuid[])
+           AND w.environment_id IS NOT DISTINCT FROM $3::uuid)::boolean AS stored_workflows
+`
+
+type ReadProjectEnvironmentCloneLeftBehindParams struct {
+	AppIds        []pgtype.UUID
+	Scope         string
+	EnvironmentID pgtype.UUID
+}
+
+type ReadProjectEnvironmentCloneLeftBehindRow struct {
+	Crons              bool
+	EventSubscriptions bool
+	Consumers          bool
+	AlertRules         bool
+	StoredWorkflows    bool
+}
+
+// What the source environment holds that a plain clone does not copy. An
+// environment_id of NULL is production.
+func (q *Queries) ReadProjectEnvironmentCloneLeftBehind(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneLeftBehindParams) (ReadProjectEnvironmentCloneLeftBehindRow, error) {
+	row := db.QueryRow(ctx, readProjectEnvironmentCloneLeftBehind, arg.AppIds, arg.Scope, arg.EnvironmentID)
+	var i ReadProjectEnvironmentCloneLeftBehindRow
+	err := row.Scan(
+		&i.Crons,
+		&i.EventSubscriptions,
+		&i.Consumers,
+		&i.AlertRules,
+		&i.StoredWorkflows,
+	)
+	return i, err
+}
+
 const readProjectEnvironmentCloneLegacySettings = `-- name: ReadProjectEnvironmentCloneLegacySettings :one
 SELECT (to_jsonb(a) || jsonb_build_object('public_auth_basic_sealed', encode(a.public_auth_basic, 'base64'),
        'only_allow_declared_routes', a.only_declared_routes, 'retry_policy_json', a.retry_policy))::jsonb AS app, coalesce(to_jsonb(r), '{}'::jsonb)::jsonb AS route
@@ -111461,6 +111540,7 @@ WITH filtered AS (
             WHEN 'referrer_host' THEN referrer_host
             WHEN 'ua_family' THEN ua_family
             WHEN 'status' THEN status::text
+            WHEN 'status_class' THEN (status / 100)::text || 'xx'
             WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
             ELSE route
         END::text AS dimension,
@@ -112336,6 +112416,7 @@ WITH buckets AS (
                WHEN 'referrer_host' THEN referrer_host
                WHEN 'ua_family' THEN ua_family
                WHEN 'status' THEN status::text
+               WHEN 'status_class' THEN (status / 100)::text || 'xx'
                WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
                ELSE route
            END::text AS dimension,
@@ -117996,6 +118077,26 @@ func (q *Queries) SaveComparisonCanaryCheck(ctx context.Context, db DBTX, arg Sa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveDeploymentAgentCard = `-- name: SaveDeploymentAgentCard :exec
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, $1::jsonb, $2::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = $3::uuid
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type SaveDeploymentAgentCardParams struct {
+	Card         []byte
+	Search       string
+	DeploymentID pgtype.UUID
+}
+
+// ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+// source declares.
+func (q *Queries) SaveDeploymentAgentCard(ctx context.Context, db DBTX, arg SaveDeploymentAgentCardParams) error {
+	_, err := db.Exec(ctx, saveDeploymentAgentCard, arg.Card, arg.Search, arg.DeploymentID)
+	return err
 }
 
 const saveEnvironmentGitOpsProgress = `-- name: SaveEnvironmentGitOpsProgress :execrows
