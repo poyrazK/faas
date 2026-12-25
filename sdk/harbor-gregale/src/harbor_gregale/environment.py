@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import math
 import os
 import re
@@ -22,9 +24,11 @@ from typing import Any, Dict, List, Optional, override
 from gregale_sandbox_e2b import (
     AsyncSandbox,
     CommandExitException,
+    NotFoundException,
     RateLimitException,
+    SandboxException,
 )
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.environments.capabilities import EnvironmentCapabilities, EnvironmentResourceCapabilities
@@ -51,6 +55,10 @@ TIMED_OUT = 124
 TRANSFER_TIMEOUT_S = 300
 FILE_REQUEST_TIMEOUT_S = 300
 POLL_REQUEST_TIMEOUT_S = 60
+#: The label of a checkpoint that harbor_gregale.warm saved: its NAME.
+WARM_LABEL = "harbor-warm"
+#: What a checkpoint's 63 characters leave for NAME.
+WARM_NAME_MAX = 43
 
 # su takes a name, and Harbor may give a uid. It keeps the environment and
 # the working directory. util-linux's su -c starts a new session, which a kill
@@ -72,6 +80,12 @@ class GregaleOptions(EnvironmentOptions):
     ready_timeout_sec: float = Field(default=900, gt=0, description="Longest wait for a session to start, its first image pull included.")
     allow_subdomains: bool = Field(default=False, description="Run tasks whose network allowlist names hosts, opening each host with all its subdomains.")
     labels: Dict[str, str] = Field(default_factory=dict, description="Labels to put on every session.")
+    warm: Optional[str] = Field(default=None, description="Start from the sandboxes that `harbor-gregale warm save` saved under this name, the agent installed.")
+
+    @field_validator("warm")
+    @classmethod
+    def _warm_name(cls, value: Optional[str]) -> Optional[str]:
+        return None if value is None else warm_name(value)
 
     @model_validator(mode="after")
     def _absolute_workdir(self) -> "GregaleOptions":
@@ -152,23 +166,18 @@ class GregaleEnvironment(BaseEnvironment):
 
     @override
     async def start(self, force_build: bool) -> None:
-        opts = self.options
-        source: Dict[str, Any] = {"image": self.task_env_config.docker_image}
-        if opts.template:
-            source = {"template": opts.template.replace("{name}", self.environment_name)}
-        elif force_build and (self.environment_dir / DOCKERFILE_NAME).exists():
+        session: Dict[str, Any] = {
+            "lifetime": self.options.lifetime_sec,
+            "metadata": {"harbor-session": _label(self.session_id), **self.options.labels},
+            "ready_timeout": self.options.ready_timeout_sec,
+            "request_timeout": POLL_REQUEST_TIMEOUT_S,
+        }
+        source = self._source()
+        if force_build and "image" in source and (self.environment_dir / DOCKERFILE_NAME).exists():
             self.logger.warning("Gregale does not build during a trial; using the prebuilt image %s", source["image"])
-        ram_mb = self._resource_limit_value("memory", auto_mode=ResourceMode.LIMIT)
-        self._sandbox = await AsyncSandbox.create(
-            **source,
-            **self._network(),
-            ram_mb=max(math.ceil(ram_mb / RAM_STEP_MB), 1) * RAM_STEP_MB if ram_mb else None,
-            vcpu=opts.vcpu,
-            lifetime=opts.lifetime_sec,
-            metadata={"harbor-session": _label(self.session_id), **opts.labels},
-            ready_timeout=opts.ready_timeout_sec,
-            request_timeout=POLL_REQUEST_TIMEOUT_S,
-        )
+        self._sandbox = await self._start_warm(session)
+        if self._sandbox is None:
+            self._sandbox = await AsyncSandbox.create(**source, **self._network(), ram_mb=self._ram_mb(), vcpu=self.options.vcpu, **session)
         self.logger.debug("Gregale session %s runs %s", self._sandbox.sandbox_id, next(iter(source.values())))
         try:
             await self._must(f"mkdir -p {shlex.quote(self._workdir)}", "create the working directory")
@@ -177,6 +186,43 @@ class GregaleEnvironment(BaseEnvironment):
         except BaseException:
             await asyncio.shield(self.stop(delete=True))
             raise
+
+    def _source(self) -> Dict[str, Any]:
+        if self.options.template:
+            return {"template": self.options.template.replace("{name}", self.environment_name)}
+        return {"image": self.task_env_config.docker_image}
+
+    def _ram_mb(self) -> Optional[int]:
+        ram_mb = self._resource_limit_value("memory", auto_mode=ResourceMode.LIMIT)
+        return max(math.ceil(ram_mb / RAM_STEP_MB), 1) * RAM_STEP_MB if ram_mb else None
+
+    @property
+    def warm_checkpoint(self) -> Optional[str]:
+        """The checkpoint that --ek warm=NAME starts from. Tasks share one when
+        nothing that shapes their sandbox differs. None without NAME, and where
+        a saved sandbox does not fit: a checkpoint's network cannot be changed,
+        and a separate verifier has no use for the agent."""
+        if not self.options.warm or self.network_policy.network_mode != NetworkMode.PUBLIC or not self.session_id.endswith("__env"):
+            return None
+        shape = [self._source(), self._ram_mb(), self.options.vcpu, self._workdir, self.environment_id, self.task_env_config.model_dump(mode="json")]
+        digest = hashlib.sha256(json.dumps(shape, sort_keys=True).encode()).hexdigest()
+        return f"harbor-{self.options.warm}-{digest[:12]}"
+
+    async def _start_warm(self, session: Dict[str, Any]) -> Optional[AsyncSandbox]:
+        name = self.warm_checkpoint
+        if name is None:
+            return None
+        try:
+            # It takes the checkpoint's image, memory, vCPUs and network.
+            return await AsyncSandbox.create(checkpoint=name, **session)
+        except NotFoundException:
+            why = "there is none for this task as it is now"
+        except SandboxException as err:
+            if getattr(err.__cause__, "code", "") != "sandbox_checkpoint_not_ready":
+                raise
+            why = "it is not ready"
+        self.logger.warning("Starting without the saved sandbox %s: %s. Save it with: harbor-gregale warm save", name, why)
+        return None
 
     def _network(self) -> Dict[str, Any]:
         mode, hosts = self.network_policy.network_mode, list(self.network_policy.allowed_hosts)
@@ -344,6 +390,14 @@ class GregaleEnvironment(BaseEnvironment):
 def _label(text: str) -> str:
     """text as a label value: 63 of [A-Za-z0-9._-], alphanumeric at both ends."""
     return re.sub(r"[^A-Za-z0-9._-]", "-", text)[:63].strip("._-") or "trial"
+
+
+def warm_name(text: str) -> str:
+    """text as part of a checkpoint's name: lowercase letters, digits and inner hyphens."""
+    name = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    if not 0 < len(name) <= WARM_NAME_MAX:
+        raise ValueError(f"warm takes a name of 1 to {WARM_NAME_MAX} letters, digits and hyphens")
+    return name
 
 
 def _timeout_cap(err: RateLimitException) -> Optional[int]:

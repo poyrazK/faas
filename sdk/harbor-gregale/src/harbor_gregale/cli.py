@@ -1,4 +1,4 @@
-"""harbor-gregale: cards for RL environments and for agents scored on them."""
+"""harbor-gregale: cards for RL environments and for agents scored on them, and saved sandboxes for faster trials."""
 
 from __future__ import annotations
 
@@ -30,7 +30,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="harbor-gregale")
-    card = top.add_subparsers(required=True, metavar="card").add_parser("card", help="Describe an RL environment, check its rewards, and score agents on it")
+    groups = top.add_subparsers(required=True, metavar="card|warm")
+    _warm_parser(groups.add_parser("warm", help="Save sandboxes with an agent installed, so that trials skip the install"))
+    card = groups.add_parser("card", help="Describe an RL environment, check its rewards, and score agents on it")
     sub = card.add_subparsers(required=True, metavar="command")
 
     def command(name: str, run, help: str) -> argparse.ArgumentParser:
@@ -48,11 +50,7 @@ def _parser() -> argparse.ArgumentParser:
     def runs(name: str, run, help: str) -> argparse.ArgumentParser:
         p = command(name, run, help)
         p.add_argument("--env", default=GREGALE, choices=[GREGALE, "docker"], help="Where the trials run (default: gregale)")
-        p.add_argument("--task", action="append", metavar="GLOB", help="Only tasks with these names")
-        p.add_argument("--concurrent", type=_positive, default=2, help="Trials at once")
-        p.add_argument("--ek", action="append", default=[], metavar="NAME=VALUE", help="An option of the Gregale environment")
-        p.add_argument("--jobs-dir", type=Path, default=Path("jobs"), help="Where Harbor keeps the trials")
-        p.add_argument("-y", "--yes", action="store_true", help="Start without asking")
+        _trial_arguments(p)
         return p
 
     p = runs("check", _check, "Run each task's own solution and an agent that does nothing, and put both rewards on the card")
@@ -74,6 +72,34 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--model", help="Which model, when the jobs ran several")
     p.add_argument("-o", "--output", type=Path, default=Path(cards.AGENT_CARD))
     return top
+
+
+def _trial_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--task", action="append", metavar="GLOB", help="Only tasks with these names")
+    p.add_argument("--concurrent", type=_positive, default=2, help="Trials at once")
+    p.add_argument("--ek", action="append", default=[], metavar="NAME=VALUE", help="An option of the Gregale environment")
+    p.add_argument("--jobs-dir", type=Path, default=Path("jobs"), help="Where Harbor keeps the trials")
+    p.add_argument("-y", "--yes", action="store_true", help="Start without asking")
+
+
+def _warm_parser(warm: argparse.ArgumentParser) -> None:
+    sub = warm.add_subparsers(required=True, metavar="command")
+
+    def command(name: str, run, help: str) -> argparse.ArgumentParser:
+        p = sub.add_parser(name, help=help, description=help)
+        p.set_defaults(run=run)
+        return p
+
+    p = command("save", _warm_save, "Install an agent once per kind of sandbox the tasks use, and save each one")
+    p.add_argument("dir", type=Path, help="A Harbor task, or a folder of tasks")
+    p.add_argument("-a", "--agent", required=True, help="Harbor's name for the agent, or MODULE:CLASS")
+    p.add_argument("--ak", action="append", default=[], metavar="NAME=VALUE", help="An option of the agent, such as version=2.1.0")
+    p.add_argument("--name", help="What trials pass as --ek warm=NAME (default: the agent and its version)")
+    p.add_argument("--again", action="store_true", help="Also replace sandboxes that are saved already")
+    _trial_arguments(p)
+    command("list", _warm_list, "List the saved sandboxes")
+    p = command("delete", _warm_delete, "Delete the sandboxes saved under a name")
+    p.add_argument("name")
 
 
 def _positive(text: str) -> int:
@@ -201,9 +227,7 @@ def _run(
     with cards.locked(args.dir):
         card = _refresh(args)
         cards.write_environment_card(args.dir, card)
-    named = {t.name for t in card.tasks if not args.task or any(fnmatch.fnmatch(t.name, g) for g in args.task)}
-    if not named:
-        raise cards.CardError("No task has such a name.")
+    named = _named(args, [t.name for t in card.tasks])
     needed, impossible = plan(card)
     chosen = [name for name in needed if name in named]
     if not chosen:
@@ -248,6 +272,13 @@ def _run(
     if invalid:
         raise cards.CardError(f"The results are saved, but the card needs another card write. {invalid}")
     return code
+
+
+def _named(args: argparse.Namespace, names: List[str]) -> List[str]:
+    named = [n for n in names if not args.task or any(fnmatch.fnmatch(n, g) for g in args.task)]
+    if not named:
+        raise cards.CardError("No task has such a name.")
+    return named
 
 
 async def _refused(args: argparse.Namespace, dirs: Dict[str, Path], options: Dict[str, Any]) -> Dict[str, str]:
@@ -329,6 +360,112 @@ async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[st
             err = err.exceptions[0]
         return Path(job.job_dir), f"{type(err).__name__}: {err}"
     return Path(job.job_dir), None
+
+
+def _warm_name(text: str) -> str:
+    from .environment import warm_name
+
+    try:
+        return warm_name(text)
+    except ValueError as err:
+        raise cards.CardError(f"{err}. Choose one with --name.") from err
+
+
+def _warm_save(args: argparse.Namespace) -> int:
+    from harbor.models.task.task import Task
+
+    from . import warm
+
+    options, agent = _options(args.ek), warm.agent_config(args.agent, _options(args.ak))
+    if "warm" in options:
+        raise cards.CardError("Name the saved sandboxes with --name.")
+    name = options["warm"] = _warm_name(args.name or "-".join(filter(None, [args.agent.rsplit(":", 1)[-1], str(agent.kwargs.get("version") or "")])))
+    dirs = {Task(path).name: path for path in cards.task_dirs(args.dir)}
+    dirs = {task: dirs[task] for task in _named(args, list(dirs))}
+    _preflight(options)
+
+    async def plan() -> Tuple[Dict[str, List[str]], Dict[str, str], Dict[str, Optional[str]], bool]:
+        """The tasks of each checkpoint, why tasks have none, what is saved,
+        and whether the agent installs itself again anyway."""
+        wanted: Dict[str, List[str]] = {}
+        problems: Dict[str, str] = {}
+        reinstalls = False
+        for task, path in dirs.items():
+            try:
+                checkpoint, reinstalls = await warm.checkpoint_of(path, agent, options)
+                wanted.setdefault(checkpoint, []).append(task)
+            except Exception as err:
+                problems[task] = str(err) or type(err).__name__
+        return wanted, problems, {c: await warm.state_of(c) for c in wanted}, reinstalls
+
+    wanted, problems, states, reinstalls = _api(plan())
+    for checkpoint, state in states.items():
+        if state == "saving":
+            problems[checkpoint] = "It is being saved. Try again in a few minutes."
+    chosen = {c: dirs[tasks[0]] for c, tasks in wanted.items() if states[c] in (None, "failed") or (args.again and states[c] == "ready")}
+    if chosen:
+        print(f"{_n(len(chosen), 'install')} of {_safe(args.agent)}, each saved for its tasks. Sandbox time and the storage count toward your plan.")
+        if not args.yes and not _confirmed():
+            raise cards.CardError("Nothing ran. Pass --yes to start without asking.")
+        folder = args.jobs_dir / ("warm-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+        done = _api(warm.save(chosen, agent, options, folder, args.concurrent))
+        problems |= done.problems
+        for checkpoint, seconds in done.installs.items():
+            print(f"  {checkpoint}: {_n(len(wanted[checkpoint]), 'task')}, the install took {seconds:.0f} s")
+        states |= dict.fromkeys(done.installs, "ready")
+        print(f"Trials: {folder}")
+    ready = sum(len(tasks) for c, tasks in wanted.items() if states[c] == "ready" and c not in problems)
+    print(f"{ready} of {_n(len(dirs), 'task')} can start from a saved sandbox.")
+    for what, problem in problems.items():
+        print(f"  {_safe(what)}: {_safe(problem)}")
+    if ready:
+        print(f"Use them with: --ek warm={name}" + (" --ak skip_install=true" if reinstalls else ""))
+        if reinstalls:
+            print(f"Without skip_install, {_safe(args.agent)} installs itself again. With it, trials of tasks that have no saved sandbox fail.")
+    return 1 if problems else 0
+
+
+def _warm_list(args: argparse.Namespace) -> int:
+    from . import warm
+
+    _preflight({})
+    found = _api(warm.saved())
+    for c in found:
+        print(f"{c.labels[warm.WARM_LABEL]}\t{c.name}\t{c.state}\t{(c.stored_bytes or 0) / 1e6:.0f} MB\t{c.created_at}")
+    if not found:
+        print("No saved sandboxes. Save some with: harbor-gregale warm save")
+    return 0
+
+
+def _warm_delete(args: argparse.Namespace) -> int:
+    from gregale_sandbox_e2b import AsyncSandbox
+
+    from . import warm
+
+    _preflight({})
+    name = _warm_name(args.name)
+
+    async def delete() -> int:
+        found = await warm.saved(name)
+        for c in found:
+            await AsyncSandbox.delete_checkpoint(c.id)
+        return len(found)
+
+    count = _api(delete())
+    if not count:
+        raise cards.CardError(f"Nothing is saved as {name}.")
+    print(f"Deleted {count} saved under {name}.")
+    return 0
+
+
+def _api(call: Any) -> Any:
+    """asyncio.run, with what the API refuses as this command's error."""
+    from gregale_sandbox_e2b import SandboxException
+
+    try:
+        return asyncio.run(call)
+    except SandboxException as err:
+        raise cards.CardError(str(err)) from err
 
 
 def _broken(card: cards.EnvironmentCard) -> Dict[str, str]:

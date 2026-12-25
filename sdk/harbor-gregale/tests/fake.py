@@ -6,8 +6,10 @@ import base64
 import http.client
 import io
 import json
+import shutil
 import subprocess
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -38,7 +40,10 @@ def js(status, body):
 
 
 class FakeGregale:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, checkpoints=None):
+        #: The account's, by name; tests share them between sessions.
+        self.checkpoints = {} if checkpoints is None else checkpoints
+        self.checkpoint_limit = 20
         self.root = root
         for name in ROOTS:
             (root / name).mkdir()
@@ -54,6 +59,29 @@ class FakeGregale:
         for name in ROOTS:
             text = text.replace(f"/{name}", f"{self.root}/{name}")
         return text
+
+    def _capture(self, body):
+        if body["name"] in self.checkpoints:
+            return js(409, {"code": "sandbox_checkpoint_exists", "detail": "exists"})
+        if len(self.checkpoints) >= self.checkpoint_limit:
+            return js(403, {"code": "agent_limit", "detail": f"SandboxCheckpointsMax is {self.checkpoint_limit}", "limit": self.checkpoint_limit})
+        disk = self.root.parent / f"saved-{uuid.uuid4().hex}"
+        shutil.copytree(self.root, disk)
+        self.checkpoints[body["name"]] = {"id": body["name"], "state": "ready", "disk": disk, **body}
+        return js(202, {"id": body["name"], "state": "saving"})
+
+    def _checkpoint(self, method, name):
+        def view(kept):
+            return {k: v for k, v in kept.items() if k != "disk"}
+
+        if not name:
+            return js(200, {"items": [view(k) for k in self.checkpoints.values()]})
+        if name not in self.checkpoints:
+            return js(404, {"code": "sandbox_checkpoint_not_found", "detail": "no such checkpoint"})
+        if method == "DELETE":
+            del self.checkpoints[name]
+            return Response(204)
+        return js(200, view(self.checkpoints[name]))
 
     def _start(self, body):
         self.execs.append(body)
@@ -101,8 +129,24 @@ class FakeGregale:
         parts = urlsplit(url)
         query = {k: v[0] for k, v in parse_qs(parts.query).items()}
         base = f"/v1/sandboxes/{ID}"
+        if parts.path.startswith("/v1/sandbox-checkpoints"):
+            return self._checkpoint(method, parts.path.removeprefix("/v1/sandbox-checkpoints").strip("/"))
+        if parts.path == f"{base}/checkpoints":
+            return self._capture(json.loads(body))
         if parts.path == "/v1/sandboxes":
-            self.created.append(json.loads(body))
+            body = json.loads(body)
+            self.created.append(body)
+            if body.get("checkpoint"):
+                kept = self.checkpoints.get(body["checkpoint"])
+                shape = {k for k, v in body.items() if v is not None} - {"checkpoint", "kind", "labels", "idle_timeout_s", "lifetime_s"}
+                if shape:
+                    return js(400, {"code": "validation_error", "detail": f"a session from a checkpoint takes the checkpoint's shape, not {shape}"})
+                if kept is None:
+                    return js(404, {"code": "sandbox_checkpoint_not_found", "detail": "no such checkpoint"})
+                if kept["state"] != "ready":
+                    return js(409, {"code": "sandbox_checkpoint_not_ready", "detail": "not ready"})
+                for name in ROOTS:
+                    shutil.copytree(kept["disk"] / name, self.root / name, dirs_exist_ok=True)
         if parts.path in ("/v1/sandboxes", base):
             if method == "DELETE":
                 self.deleted += 1

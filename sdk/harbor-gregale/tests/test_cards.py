@@ -544,7 +544,7 @@ class Score(Case):
             r["config"]["timeout_multiplier"] = 3
             r["config"]["agent"]["override_timeout_sec"] = 36000
             r["config"]["environment"]["override_gpus"] = 0
-            r["config"]["environment"]["kwargs"] = {"template": "other", "labels": {}}
+            r["config"]["environment"]["kwargs"] = {"template": "other", "labels": {}, "warm": "tool"}
             r["config"]["agent"]["extra_allowed_hosts"] = ["pypi.org"]
             if r["task_name"] == "acme/good":
                 r["verifier_result"] = None

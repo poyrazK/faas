@@ -43,6 +43,18 @@ with no Gregale API, table or release switch; and baselines measured by running.
    trial's sandbox: the unit tests, whose fake API runs commands on the developer's
    machine, use stand-ins, and the fake refuses the real ones.
 
+7. `warm save` (amendment 2, owner 2026-12-25) runs Harbor's install-only trial once per
+   distinct sandbox and saves the session as a checkpoint (ADR-20261209094558). With
+   `--ek warm=NAME` a trial starts from it. Measured on 2026-12-25: Claude Code's setup
+   went from 50 s to 2–4 s, mini-swe-agent's from 24 s to 2 s.
+   - The checkpoint's name holds a digest of what shapes the sandbox, so an edited task
+     misses it and starts cold. It can be slow, never wrong.
+   - Only the `warm save` command saves, and only after a trial that ran no agent. An
+     ordinary trial never does: its sandbox may hold a solved task.
+   - A session takes its network from the checkpoint and cannot narrow it, so tasks with a
+     restricted network always start cold. So do separate verifiers.
+   - Tags are not resolved: a new image or template under the same name needs `--again`.
+
 ## Consequences
 
 - A card is an unsigned file: a claim to rerun, not proof. Signed or hosted results

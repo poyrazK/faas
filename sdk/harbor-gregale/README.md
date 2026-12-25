@@ -31,6 +31,7 @@ Pass these with `--ek name=value`.
 | `ready_timeout_sec` | `900` | Longest wait for a session to start, its first image pull included |
 | `allow_subdomains` | `false` | Run tasks whose allowlist names hosts; see [How it maps](#how-it-maps) |
 | `labels` | — | Labels for every session, as JSON |
+| `warm` | — | Start from sandboxes saved under this name; see [Faster trials](#faster-trials) |
 
 Each session also gets the label `harbor-session` with Harbor's session ID, so `gregale sandbox session list` shows which trial it runs.
 
@@ -53,6 +54,30 @@ The network policy holds for the whole session, so a task whose phases need diff
 **Command time.** Your plan caps how long one command may run: 300 seconds on Hobby, 1,800 on Pro and 3,600 on Scale. An installed agent (Claude Code, Codex) is one command, so on Hobby it stops after 5 minutes whatever the task allows. The log says so the first time. Use Pro or Scale for such agents.
 
 **The image's environment.** A session does not apply the image's own `ENV` and `WORKDIR` to commands. If the task has a `Dockerfile`, both come from its last stage, with what that stage inherits from earlier stages it is built `FROM`. A task whose `WORKDIR` uses a variable the `Dockerfile` does not set is refused until you set `[environment].workdir` or `--ek workdir`, and the log names each `ENV` that could not be read in full. If it has only an image, set them in `task.toml` (`[environment].workdir`, `[environment.env]`), which matters for an image that puts its tools on a `PATH` of its own.
+
+## Faster trials
+
+Harbor installs the agent again in every trial. Install it once and start each trial from the saved sandbox:
+
+```bash
+harbor-gregale warm save path/to/tasks -a claude-code
+harbor run -p path/to/tasks -a claude-code -m anthropic/claude-haiku-5-5 \
+  --env harbor_gregale:GregaleEnvironment --ek warm=claude-code
+```
+
+Measured on Gregale on 2026-12-25, with a Python image and 2 GB of memory:
+
+| Agent | Install, each trial | From a saved sandbox |
+|---|---|---|
+| Claude Code | 49–52 s | 2–4 s |
+| mini-swe-agent | 23–25 s | 2 s |
+
+- **What is saved.** The task's sandbox after the install, before any task work. Tasks share one when their image, files in `environment/`, memory and the other `[environment]` settings are the same. Saving runs no model and gives the agent none of your keys. It does set the task's own `[environment.env]`, so do not save tasks that keep a secret there.
+- **What it costs.** One install and a few minutes of sandbox time per saved sandbox, then storage until you delete it. One with 2 GB of memory stored about 2.1 GB. Your plan limits how many you can keep. `warm save` asks first (`-y` skips that).
+- **Agents that install themselves again.** Claude Code, Codex and OpenCode see that they are installed. Most others need `--ak skip_install=true`, and `warm save` says so. With it, a trial that has no saved sandbox fails.
+- **When a trial starts cold.** A task you edited, or run with other `--ek` or `--override-*` settings than you saved it with, starts as usual and logs a warning. So do tasks with a restricted network, because a saved sandbox keeps the network it was saved with, and separate verifiers.
+- **When to save again.** The saved sandbox keeps its agent version and image. After a new agent release, or a new image or template under the same name, run `warm save --again`. Pin a version with `--ak version=2.1.0`; it becomes part of the name.
+- **Cleaning up.** `harbor-gregale warm list` shows what you store; `harbor-gregale warm delete claude-code` removes it.
 
 ## Cards for RL environments
 

@@ -705,8 +705,8 @@ _SETTINGS = {
     "environment": ("override_cpus", "override_memory_mb", "override_storage_mb", "override_gpus", "override_tpu", "cpu_enforcement_policy", "memory_enforcement_policy", "extra_allowed_hosts", "mounts", "extra_docker_compose", "env"),
     "verifier": ("override_timeout_sec", "max_timeout_sec", "extra_allowed_hosts", "import_path", "kwargs", "env"),
 }
-#: --ek options that do not reach the agent.
-_PLAIN_OPTIONS = {"labels", "ready_timeout_sec"}
+#: --ek options that do not change what the agent works with.
+_PLAIN_OPTIONS = {"labels", "ready_timeout_sec", "warm"}
 
 
 def _changed_settings(trials: List[Trial]) -> List[str]:
