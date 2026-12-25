@@ -833,6 +833,7 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 		VersionAffinityCookie:        app.Manifest.VersionAffinityCookie,
 		VersionAffinityManagedCookie: app.Manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        app.Manifest.RevisionPinTTLSeconds,
+		OldTabProtection:             app.Manifest.OldTabProtection,
 		ProjectID:                    app.ProjectID,
 		NodeID:                       app.NodeID,
 		HasLiveDeployment:            len(liveDeployments) > 0,

@@ -437,7 +437,10 @@ type App struct {
 	// rollout cookie. It is mutually exclusive with VersionAffinityCookie.
 	VersionAffinityManagedCookie bool
 	RevisionPinTTLSeconds        int
-	ProjectID                    string
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded (ADR-20261225160000).
+	OldTabProtection bool
+	ProjectID        string
 }
 
 type concurrencyAdmissionConfig struct {
@@ -1037,6 +1040,7 @@ type Handler struct {
 	publicRoutingPolicy         PublicRoutingPinner
 	publicRoutingStride         publicRoutingStride
 	publicRoutingFreezes        publicRoutingFreezes
+	oldTabs                     *oldTabs
 	publicRoutingRefusals       publicRoutingRefusalLog
 	devBridgeAuthorize          func(*http.Request) *api.Problem
 	previewBrowserAuthorize     PreviewBrowserGrantAuthorizer
@@ -6421,6 +6425,14 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.oldTabs != nil && browserFileRequest(r) {
+		h.serveOldTabFile(w, r)
+		return
+	}
+	h.serveRequest(w, r)
+}
+
+func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request) {
 	// Outermost: a gRPC caller gets the platform's errors as gRPC statuses;
 	// the recorders below still see the HTTP status (grpc_platform_error.go).
 	check := h.takeCacheCheck(r)
@@ -7471,6 +7483,9 @@ haveApp:
 	var asyncRule *EdgeRuleAsyncResolved
 	if !app.APISandboxRun && !deploymentSmoke && !browserGranted {
 		asyncRule = h.matchAsyncRoute(r, sidecarName)
+	}
+	if !app.APISandboxRun && !deploymentSmoke && asyncRule == nil && sidecarName == "" {
+		h.selectOldTabRelease(r, app, projectReleaseScope)
 	}
 	if h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, asyncRule != nil)) {
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})

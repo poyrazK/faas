@@ -203,7 +203,7 @@ var undoableAppSettings = []string{
 	"cors_default_enabled", "cors_default_origins", "cpu_millicores", "declared_routes",
 	"egress_allowlist", "egress_ports", "eviction_priority", "function_concurrency",
 	"idle_timeout_s", "maintenance_mode", "max_concurrency", "min_instances",
-	"only_allow_declared_routes", "platform_tenant_required", "ram_mb", "release_policy",
+	"old_tab_protection", "only_allow_declared_routes", "platform_tenant_required", "ram_mb", "release_policy",
 	"release_probe_paths", "request_timeout_s", "require_authn", "require_signed",
 	"resource_profile", "retry_policy", "revision_pin_ttl_seconds", "route_metrics_enabled",
 	"session_affinity", "streaming_enabled", "version_affinity_cookie",

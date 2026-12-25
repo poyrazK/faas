@@ -94,6 +94,9 @@ func main() {
 	if os.Getenv(dependencyInputsHelperEnv) == nextStandaloneHelperValue && os.Getpid() != 1 {
 		os.Exit(runNextStandalone(os.Args[1:]))
 	}
+	if os.Getenv(dependencyInputsHelperEnv) == nextDeploymentHelperValue && os.Getpid() != 1 {
+		os.Exit(runNextDeploymentID(os.Args[1:]))
+	}
 	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
 		os.Exit(runNodeTrace(os.Args[1:]))
 	}
@@ -2242,6 +2245,11 @@ func buildArgv(m api.BuildManifest) []string {
 		// Never fails the build; see runNextStandalone.
 		prepare += " && { " + dependencyInputsHelperEnv + "=" + nextStandaloneHelperValue + " /proc/1/exe " +
 			shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + strconv.Itoa(m.AppLayerMaxMB) + " || true; }"
+	}
+	if nextDeploymentBuild(m) {
+		// Never fails the build; see runNextDeploymentID.
+		prepare += " && { " + dependencyInputsHelperEnv + "=" + nextDeploymentHelperValue + " /proc/1/exe " +
+			shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + shellQuote(m.NextDeploymentID) + " || true; }"
 	}
 	if nodeTraceBuild(m) {
 		// After the Next.js stamp, which the trace leaves to Next; never

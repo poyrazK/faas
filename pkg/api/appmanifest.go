@@ -344,6 +344,9 @@ type AppManifest struct {
 	// RevisionPinTTLSeconds opts into retaining replaced revisions for exact
 	// client pins. Zero disables skew protection.
 	RevisionPinTTLSeconds int `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded, for the pin window (ADR-20261225160000).
+	OldTabProtection bool `json:"old_tab_protection,omitempty"`
 	// ReleasePolicy selects how a production release with a serving
 	// predecessor rolls out when the deploy names no rollout policy
 	// (ADR-1446). Empty or "safe" is the adaptive health-gated canary with
@@ -940,6 +943,9 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 	}
 	if m.RevisionPinTTLSeconds < 0 || m.RevisionPinTTLSeconds > RevisionPinMaxTTLSeconds {
 		return fmt.Errorf("app manifest: revision_pin_ttl_seconds must be between 0 and %d", RevisionPinMaxTTLSeconds)
+	}
+	if m.OldTabProtection && m.RevisionPinTTLSeconds == 0 {
+		return fmt.Errorf("app manifest: old_tab_protection needs revision_pin_ttl_seconds above 0")
 	}
 	if !ValidReleasePolicy(m.ReleasePolicy) {
 		return fmt.Errorf("app manifest: release_policy must be %q, %q or %q", ReleasePolicySafe, ReleasePolicyFast, ReleasePolicyImmediate)

@@ -60,6 +60,16 @@ func nextStandaloneBuild(sharedRuntime string, env func(string) string) bool {
 	return sharedRuntime != "" && sharedruntime.NextStandaloneEnabled(env(sharedruntime.NextStandaloneEnv))
 }
 
+// nextDeploymentID is the deployment ID a Next.js build of app carries, so
+// its page data and server action requests name the release their tab loaded
+// (ADR-20261225160000), or "" when old tab protection is off.
+func nextDeploymentID(app state.App, deploymentID string) string {
+	if !app.Manifest.OldTabProtection || app.Type == state.AppTypeFunction {
+		return ""
+	}
+	return deploymentID
+}
+
 // nodeTraceBuild reports whether a build on the shared runner base
 // sharedRuntime ("" for none) lists the node_modules files the app loads
 // (ADR-20261130205742); FAAS_NODE_TRACE=0 turns it off. guest-init applies

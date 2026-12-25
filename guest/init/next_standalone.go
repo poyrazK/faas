@@ -58,9 +58,17 @@ func stampNextStandalonePlan(planPath, workdir string, capMB int) error {
 	if err != nil {
 		return fmt.Errorf("stamp Railpack plan: %w", err)
 	}
+	if err := replaceRailpackPlan(planPath, stamped); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Next.js: building with output \"standalone\"; the app ships only its server's files if the whole app is over its plan's %d MB app layer\n", capMB)
+	return nil
+}
+
+func replaceRailpackPlan(planPath string, stamped []byte) error {
 	if len(stamped) > api.PublicBuildPlanMaxBytes {
 		// The public-build-URL helper that runs next refuses a larger plan.
-		return fmt.Errorf("stamped plan is %d bytes, over %d: %w", len(stamped), api.PublicBuildPlanMaxBytes, sharedruntime.ErrNotNextStandalone)
+		return fmt.Errorf("stamped plan is %d bytes, over %d", len(stamped), api.PublicBuildPlanMaxBytes)
 	}
 	// A temp file renamed over the plan: a failed write (a full disk) leaves
 	// Railpack's plan whole rather than truncated.
@@ -76,7 +84,6 @@ func stampNextStandalonePlan(planPath, workdir string, capMB int) error {
 	if err := os.Rename(tmp.Name(), planPath); err != nil {
 		return fmt.Errorf("replace Railpack plan: %w", err)
 	}
-	fmt.Fprintf(os.Stderr, "Next.js: building with output \"standalone\"; the app ships only its server's files if the whole app is over its plan's %d MB app layer\n", capMB)
 	return nil
 }
 
