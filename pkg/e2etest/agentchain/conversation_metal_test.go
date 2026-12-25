@@ -39,10 +39,10 @@ type turnTimes struct {
 	Total      int64  `json:"total_ms"`
 	FirstDraft int64  `json:"first_draft_ms,omitempty"` // live text; 0: none
 	Queue      int64  `json:"queue_ms"`                 // sent until agentd claims the run
-	Start      int64  `json:"start_ms"`                 // claimed until the harness runs, the boot included
-	Boot       int64  `json:"boot_ms"`
-	Run        int64  `json:"run_ms"`    // the harness, and saving what it left
-	Finish     int64  `json:"finish_ms"` // finished until the client has the reply
+	Start      int64  `json:"start_ms"`                 // claimed until a node has taken it
+	Boot       int64  `json:"boot_ms"`                  // part of Run: until Firecracker has started the VM
+	Run        int64  `json:"run_ms"`                   // the guest's boot, the workspace, the harness, and saving what it left
+	Finish     int64  `json:"finish_ms"`                // finished until the client's stream has the reply
 	State      string `json:"state"`
 	reply      string
 }
@@ -150,9 +150,26 @@ func (c apiClient) converse(agent string, turns int, message func(turn int) stri
 		c.do(http.MethodGet, "/v1/agent-runs/"+reply.RunID, nil, &run)
 		c.addRun(&turn, run, at)
 		turn.State, turn.reply = reply.State, reply.Content
+		if i == 2 {
+			c.logTimeline(agent, run)
+		}
 		out = append(out, turn)
 	}
 	return out
+}
+
+// logTimeline prints when each step of a run happened, counted from when a
+// node took it, and what the harness printed.
+func (c apiClient) logTimeline(agent string, run api.AgentRun) {
+	c.t.Helper()
+	var page api.AgentRunEventList
+	c.do(http.MethodGet, "/v1/agent-runs/"+run.ID+"/events", nil, &page)
+	for _, e := range page.Items {
+		c.t.Logf("TIMELINE %s %+d ms %s %s", agent, e.At.Sub(*run.RunningAt).Milliseconds(), e.Type, e.Data)
+	}
+	var out api.AgentRunOutputs
+	c.do(http.MethodGet, "/v1/agent-runs/"+run.ID+"/outputs", nil, &out)
+	c.t.Logf("TIMELINE %s %+d ms finished, outcome %+v, log %q", agent, run.FinishedAt.Sub(*run.RunningAt).Milliseconds(), run.Outcome, out.LogTail)
 }
 
 type streamEvent struct {
