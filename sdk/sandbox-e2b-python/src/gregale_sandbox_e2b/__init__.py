@@ -37,6 +37,7 @@ from .filesystem import (
     WriteInfo,
 )
 from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
+from .syncrun import RunSyncedResult
 from .syncwatch import SyncWatch
 from .synckeep import KeptSync, UndoSyncResult, kept_syncs, undo_sync
 from .volume import Volume
@@ -86,6 +87,7 @@ __all__ = [
     "Pty",
     "PtySize",
     "RateLimitException",
+    "RunSyncedResult",
     "Sandbox",
     "SandboxException",
     "SandboxInfo",
