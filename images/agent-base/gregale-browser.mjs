@@ -59,6 +59,11 @@
 //                                            browser downloaded since the
 //                                            last report (ADR-20261201180101)
 //
+//   gregale-browser act type_secret --ref N --name N --site HOST...
+//                       [--submit] [--code]    types standard input into a
+//                                            text field on one of the
+//                                            sites (ADR-20261202083459
+//                                            amendment 2)
 //   gregale-browser act <kind> ... --selector-b64 B64
 //                                            name an element action's
 //                                            element by CSS selector, not
@@ -766,7 +771,10 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       done({ ok: false, error: `the profile was not loaded: ${err.message}` });
     });
   });
-  const capture = captureStore(captureSettings());
+  const secrets = secretStore();
+  rmSync(secretsMarker(), { force: true });
+  scrubTimeline = secrets.scrub;
+  const capture = captureStore({ ...captureSettings(), scrub: secrets.scrub, scrubBase64: secrets.scrubBase64 });
   const dialogs = dialogStore({ ...dialogSettings(), humanControl: () => heldControl(),
     log: (e) => {
       capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
@@ -775,7 +783,7 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
   const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(),
     warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
   const shots = deviceShots();
-  captureServer(capture, captureSocket(), undefined, dialogs, rules, undefined, shots);
+  captureServer(capture, captureSocket(), undefined, dialogs, rules, undefined, shots, secrets);
   watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules, shots).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
@@ -1041,7 +1049,7 @@ async function fetchMain(argv) {
 
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
 // keys press may press, with their CDP key event fields.
-export const ACT_KINDS = ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
+export const ACT_KINDS = ['navigate', 'click', 'type', 'type_secret', 'press', 'scroll', 'back', 'snapshot',
   'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp', 'drag', 'check'];
 // MCP_TOOLS are the Playwright MCP tools act mcp calls (ADR-20261202083459
 // §4), as api.SandboxBrowserMCPTools lists them; vmmd checked their
@@ -1101,6 +1109,11 @@ export function actArgs(argv) {
       out.submit = true;
       continue;
     }
+    if (flag === '--code') {
+      // type_secret's value is a one-time code.
+      out.code = true;
+      continue;
+    }
     if (flag === '--full-page') {
       // ADR-20261208072512 §1: the screenshot is the whole page.
       out.fullPage = true;
@@ -1112,6 +1125,20 @@ export function actArgs(argv) {
         throw new Error(`gregale-browser act: --for must be one of ${WAIT_FOR.join(', ')}`);
       }
       out.waitFor = raw;
+      continue;
+    }
+    if (flag === '--name') {
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(raw || '')) {
+        throw new Error('gregale-browser act: --name must be a typed credential\'s name');
+      }
+      out.name = raw;
+      continue;
+    }
+    if (flag === '--site') {
+      if (!/^(\*\.)?[a-z0-9.-]{1,253}$/.test(raw || '')) {
+        throw new Error('gregale-browser act: --site must be a host name');
+      }
+      (out.sites = out.sites || []).push(raw);
       continue;
     }
     if (flag === '--key') {
@@ -1226,6 +1253,7 @@ export function actArgs(argv) {
     navigate: url,
     click: target,
     type: () => target() && out.value !== undefined,
+    type_secret: () => target() && out.value === undefined && out.name && out.sites,
     press: () => out.key,
     scroll: () => out.direction,
     back: () => true,
@@ -1284,10 +1312,13 @@ export function actArgs(argv) {
   if ((out.toRef || out.toSelector) && kind !== 'drag') {
     throw new Error('gregale-browser act: --to-ref and --to-selector-b64 go with drag');
   }
+  if ((out.name || out.sites || out.code) && kind !== 'type_secret') {
+    throw new Error('gregale-browser act: --name, --site and --code go with type_secret');
+  }
   if (out.checked !== undefined && kind !== 'check') {
     throw new Error('gregale-browser act: --checked goes with check');
   }
-  if (out.selector && !['click', 'hover', 'type', 'select', 'upload', 'drag', 'check'].includes(kind) &&
+  if (out.selector && !['click', 'hover', 'type', 'type_secret', 'select', 'upload', 'drag', 'check'].includes(kind) &&
     !(kind === 'wait' && out.waitFor === 'selector')) {
     throw new Error('gregale-browser act: --selector-b64 goes with an element action or a wait for selector');
   }
@@ -1296,7 +1327,7 @@ export function actArgs(argv) {
   }
   if (!need[kind]()) {
     throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref or ` +
-      '--selector-b64; type: a target and -- <text>; select: a target and -- <values>; upload: a target and -- <paths under ' +
+      '--selector-b64; type: a target and -- <text>; type_secret: a target, --name and --site; select: a target and -- <values>; upload: a target and -- <paths under ' +
       '/workspace>; drag: a target and --to-ref or --to-selector-b64; check: a target and --checked; press: --key; ' +
       'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab; mcp: --tool and -- <JSON object>)');
   }
@@ -1376,7 +1407,7 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX, start = 1) {
     const e = { ref, role, name };
     if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el &&
       !(payHost(el.ownerDocument.location.hostname) && ${CARD_FIELD}(el))) {
-      e.value = clean(el.value);
+      e.value = el.hasAttribute('data-gregale-secret') && el.value ? '[redacted]' : clean(el.value);
     }
     if (role === 'checkbox' || role === 'radio') e.checked = !!el.checked;
     elements.push(e);
@@ -2285,6 +2316,17 @@ function clearScript(query) {
   const hit = ${FRAME_FIND}('${query}');
   if (!hit) return false;
   const el = hit.el;
+  // What type_secret typed is replaced, and its cover goes with it.
+  if (el.hasAttribute('data-gregale-secret')) {
+    // Deleted as a person would, so the page hears of it.
+    el.focus();
+    if (typeof el.select === 'function') el.select();
+    el.ownerDocument.execCommand('delete');
+    if (!el.value) {
+      el.removeAttribute('data-gregale-secret');
+      el.style.removeProperty('-webkit-text-security');
+    }
+  }
   el.focus();
   if ('value' in el && typeof el.select === 'function') { el.select(); }
   else if (el.isContentEditable) { el.ownerDocument.getSelection().selectAllChildren(el); }
@@ -2506,10 +2548,11 @@ const CHECK_FN = `function (attr) {
 
 // REF_KINDS are the actions on a ref's element, which may be in a
 // cross-origin frame (ADR-20261128180713 §4).
-const REF_KINDS = new Set(['click', 'drag', 'check', 'hover', 'type', 'select', 'upload']);
+const REF_KINDS = new Set(['click', 'drag', 'check', 'hover', 'type', 'type_secret', 'select', 'upload']);
 
 const FILE_INPUT_FN = `function () { return this.tagName === 'INPUT' && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
 const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
+const PAGE_TEXT_FN = `function () { return this.body ? this.body.innerText : ''; }`;
 const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
 
 // actOn takes one action on the session's active tab and returns its
@@ -2672,6 +2715,7 @@ export async function actOn(port, args, dialogs = null) {
           'fill it in the live view');
       }
     };
+    let typed;
     // query finds the action's element: its ref's, or the attribute act
     // marks a selector's element with (ADR-20261211201414 §1), so a
     // selector never renumbers the snapshot's refs.
@@ -2881,6 +2925,20 @@ export async function actOn(port, args, dialogs = null) {
           }
           break;
         }
+        case 'type_secret': {
+          // ADR-20261202083459 amendment 2.
+          await noPayment();
+          await point();
+          typed = await typeSecret(cdp, frame, query, args);
+          if (!typed) {
+            throw refError();
+          }
+          if (args.submit) {
+            await key('Enter');
+            await settle(500);
+          }
+          break;
+        }
         case 'select': {
           await noPayment();
           await point();
@@ -2930,8 +2988,22 @@ export async function actOn(port, args, dialogs = null) {
           const met = async () => {
             switch (args.waitFor) {
               case 'text':
+                // Once a secret was typed, only text act would answer
+                // counts, so a wait cannot confirm a guess.
+                if (existsSync(secretsMarker())) {
+                  for (const f of [null, ...(await frames.list().catch(() => []))]) {
+                    const text = (await callOn('document', PAGE_TEXT_FN, [], f).catch(() => null))?.value;
+                    if (text && (await withoutSecrets(text)).includes(args.value)) {
+                      return true;
+                    }
+                  }
+                  return false;
+                }
                 return anyFrame(HAS_TEXT_FN, [args.value]);
               case 'url_contains':
+                if (existsSync(secretsMarker())) {
+                  return (await withoutSecrets(await evaluate('location.href'))).includes(args.value);
+                }
                 return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
               case 'ref_gone':
                 return !(await locate(query)) && !(await evalIn(cdp, null, `!!${refObject()}`));
@@ -3006,8 +3078,13 @@ export async function actOn(port, args, dialogs = null) {
           await settle(0);
         }
       }
-      const snap = await frameSnapshot(cdp, await frames.list().catch(() => []), await evaluate(snapshotScript(args.maxChars)),
-        args.maxChars);
+      // Typed secrets are taken out before the text is cut to maxChars.
+      const secret = existsSync(secretsMarker());
+      const maxChars = args.maxChars + (secret ? SECRET_SLACK : 0);
+      const snap = await frameSnapshot(cdp, await frames.list().catch(() => []), await evaluate(snapshotScript(maxChars)), maxChars);
+      if (secret) {
+        Object.assign(snap, await textWithoutSecrets(snap.text, snap.truncated, args.maxChars));
+      }
       const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
         text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages, snap) };
       if (blocked > 0) {
@@ -3015,6 +3092,9 @@ export async function actOn(port, args, dialogs = null) {
       }
       if (waitMet !== undefined) {
         page.wait_met = waitMet;
+      }
+      if (typed) {
+        page.typed_secret = typed;
       }
       const challenge = await detectChallenge(() => evaluate(CHALLENGE_SIGNALS));
       if (challenge) {
@@ -3081,6 +3161,332 @@ export function dialogOnTab(d, state) {
     delete v.tab;
   }
   return v;
+}
+
+// ---- Typed secrets (ADR-20261202083459 amendment 2) ------------------------
+//
+// act type_secret types a credential the agent only knows by name: vmmd hands
+// the value to it on standard input. The value goes into a text field of a
+// page on one of the credential's sites, drawn as dots. start keeps the typed
+// values in its memory and takes them out of what the agent reads back: every
+// act's answer, and the network and console capture. It answers a text with
+// them taken out, never a value.
+
+// A one-time code stops being a secret soon after it expires, and six digits
+// are common in a page's text.
+const SECRET_CODE_MS = 5 * 60_000;
+const SECRET_VALUE_MAX = 4096;
+const SECRETS_MAX = 64;
+// Shorter values are not looked for in texts: they are part of ordinary words.
+const SECRET_TEXT_MIN = 4;
+// SECRET_SLACK is how much more of a page's text act reads than it answers,
+// so a cut never falls inside a secret before it is taken out: more than the
+// longest secret takes with every character escaped.
+const SECRET_SLACK = 25_000;
+// A text cut short elsewhere may end in the start of a secret.
+const SECRET_PREFIX_MIN = 6;
+const SECRET_REDACTED = '[redacted]';
+const SECRET_PIECE = 128;
+
+const SECRET_ENTITIES = { '"': 'quot', "'": 'apos', '<': 'lt', '>': 'gt' };
+
+// secretCharPattern matches c as itself and as a URL, JSON, a script or HTML
+// writes it, escaped more than once too. Letters and digits are written as
+// they are.
+function secretCharPattern(c) {
+  if (/[A-Za-z0-9]/.test(c)) {
+    return c;
+  }
+  const code = c.charCodeAt(0);
+  const hex = code.toString(16).padStart(2, '0');
+  // Each text has one way to match, so a page cannot make a match slow.
+  if (c === '%') {
+    return `(?:%(?:25)*|\\\\{1,4}(?:u00|x)25|&(?:amp;)*(?:#0*37|#x0*25);)`;
+  }
+  if (c === '&') {
+    return `(?:%(?:25)*26|\\\\{1,4}(?:u00|x)26|&(?:amp;)*(?:(?:#0*38|#x0*26);)?)`;
+  }
+  const named = SECRET_ENTITIES[c] ? `${SECRET_ENTITIES[c]}|` : '';
+  return `(?:%(?:25)*${hex}|\\\\{1,4}(?:u00|x)${hex}|&(?:amp;)*(?:${named}#0*${code}|#x0*${hex});|\\\\{0,4}\\x${hex})`;
+}
+
+// secretParts are a value's characters, with a run of spaces and pluses, which
+// a form swaps, or of backslashes as one.
+function secretParts(value) {
+  return (value.trim() || value).match(/[ +]+|\\+|[^ +\\]/g);
+}
+
+// secretPatterns match a value in a text. A long value is looked for in
+// pieces, since one pattern for all of it is more than a browser's regular
+// expressions take. They are built before the value is typed, and an error
+// never says what for.
+function secretPatterns(value) {
+  const parts = secretParts(value);
+  const pieces = [];
+  for (let i = 0; i < parts.length; i += SECRET_PIECE) {
+    // The last piece takes a short rest with it.
+    const end = parts.length - i < 2 * SECRET_PIECE ? parts.length : i + SECRET_PIECE;
+    pieces.push(parts.slice(i, end).join(''));
+    if (end === parts.length) {
+      break;
+    }
+  }
+  try {
+    const out = pieces.filter((p) => p.trim().length >= SECRET_TEXT_MIN).flatMap((p) => [secretPattern(p), secretBase64Pattern(p)]);
+    out.forEach((p) => ''.replace(p, '')); // a pattern too large fails on its first use
+    return out;
+  } catch {
+    throw new Error('no pattern finds this secret in a text');
+  }
+}
+
+// secretPattern matches a value in a text: each character in any of its
+// written forms, a run of spaces as any run, and backslashes doubled or not.
+function secretPattern(value) {
+  return new RegExp(secretParts(value).map((p) => {
+    if (p[0] === ' ' || p[0] === '+') {
+      const least = Math.max(1, p.split('+').length - 1);
+      return `(?:[\\s+]|%(?:25)*(?:20|2b|0a|09|0d)|\\\\{1,4}(?:u00|x)2b|&(?:amp;)*(?:nbsp|#0*43|#x0*2b);){${least},}`;
+    }
+    return p[0] === '\\' ? `(?:\\\\{${p.length},}|(?:%(?:25)*5c|\\\\{1,4}(?:u00|x)5c)+)` : secretCharPattern(p);
+  }).join(''), 'gi');
+}
+
+// secretSpellings are a value as it is and as a form, a URL, JSON and HTML
+// commonly write it.
+function secretSpellings(value) {
+  return [...new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value), new URLSearchParams({ v: value }).toString().slice(2),
+    value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')])];
+}
+
+// secretBase64Pattern matches a value inside base64 of a longer text (a Basic
+// credential, an encoded body): at each of the three places it can start, the
+// characters only it decides, and the ones it shares with its neighbours.
+function secretBase64Pattern(value) {
+  const cores = new Set();
+  for (const spelling of secretSpellings(value)) {
+    for (let at = 0; at < 3; at++) {
+      const all = Buffer.concat([Buffer.alloc(at), Buffer.from(spelling)]);
+      const core = all.toString('base64').slice(Math.ceil((at * 8) / 6), Math.floor((all.length * 8) / 6));
+      if (core.length >= SECRET_TEXT_MIN) {
+        cores.add(core.replace(/\+/g, '(?:[+-]|%2[Bb])').replace(/\//g, '(?:[/_]|%2[Ff])'));
+      }
+    }
+  }
+  return new RegExp(`[A-Za-z0-9+/_-]?(?:${[...cores].sort((a, b) => b.length - a.length).join('|')})[A-Za-z0-9+/_-]?={0,2}`, 'g');
+}
+
+// secretStore keeps the session's typed values.
+export function secretStore({ now = Date.now } = {}) {
+  const values = new Map();
+  const kept = () => {
+    const out = [];
+    for (const [value, s] of values) {
+      if (s.until <= now()) {
+        values.delete(value);
+      } else if (s.patterns) {
+        out.push(s);
+      }
+    }
+    return out.sort((a, b) => b.length - a.length);
+  };
+  const text = (t, all) => {
+    let out = t;
+    for (const s of all) {
+      for (const pattern of s.patterns) {
+        out = out.replace(pattern, SECRET_REDACTED);
+      }
+    }
+    out = out.replace(/(?:\[redacted\]){2,}/g, SECRET_REDACTED);
+    for (const { spellings } of all) {
+      for (const f of spellings) {
+        for (let n = Math.min(f.length - 1, out.length); n >= SECRET_PREFIX_MIN; n--) {
+          if (out.endsWith(f.slice(0, n))) {
+            return out.slice(0, -n) + SECRET_REDACTED;
+          }
+        }
+      }
+    }
+    return out;
+  };
+  // base64 is data with the values taken out of what it encodes.
+  const base64 = (data, all) => {
+    const raw = Buffer.from(data, 'base64').toString('latin1');
+    const out = text(raw, all);
+    return out === raw ? data : Buffer.from(out, 'latin1').toString('base64');
+  };
+  const walk = (v, all, captured) => {
+    if (typeof v === 'string') {
+      return text(v, all);
+    }
+    if (Array.isArray(v)) {
+      return v.map((x) => walk(x, all, captured));
+    }
+    if (v && typeof v === 'object') {
+      const encoded = captured && v.encoding === 'base64';
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [text(k, all),
+        encoded && (k === 'body' || k === 'text') && typeof x === 'string' ? base64(x, all) : walk(x, all, captured)]));
+    }
+    return v;
+  };
+  const scrub = (work) => (v, ...rest) => {
+    const all = values.size > 0 ? kept() : [];
+    return all.length > 0 ? work(v, all, ...rest) : v;
+  };
+  return {
+    add(value, code = false) {
+      if (typeof value !== 'string' || !/^[\x20-\x7e]+$/.test(value) || value.length > SECRET_VALUE_MAX) {
+        throw new Error('a typed secret is 1 to 4096 bytes of printable ASCII');
+      }
+      if (!values.has(value) && values.size >= SECRETS_MAX) {
+        kept(); // the expired ones make room
+        if (values.size >= SECRETS_MAX) {
+          throw new Error(`a session types at most ${SECRETS_MAX} different secrets`);
+        }
+      }
+      const until = Math.max(values.get(value)?.until || 0, code ? now() + SECRET_CODE_MS : Infinity);
+      const spellings = secretSpellings(value);
+      const patterns = value.trim().length < SECRET_TEXT_MIN ? null : secretPatterns(value);
+      values.set(value, { until, length: value.length, spellings, patterns });
+    },
+    // scrub answers v, a JSON value, with the typed values taken out.
+    scrub: scrub(walk),
+    // scrubCapture is scrub of a capture read or a HAR, whose bodies marked
+    // base64 are looked through decoded.
+    scrubCapture: scrub((v, all) => walk(v, all, true)),
+    // scrubBase64 is scrub of what a base64 string encodes.
+    scrubBase64: scrub(base64),
+  };
+}
+
+// secretsMarker is there once the session typed a secret: from then on act
+// answers nothing start did not look through.
+function secretsMarker(dir = stateDir()) {
+  return join(dir, 'secrets-typed');
+}
+
+// rememberSecret has start keep value before it is typed.
+async function rememberSecret(value, code) {
+  try {
+    await captureWrite('/secret', { value, code: !!code });
+  } catch (err) {
+    throw new Error(`the secret was not typed: this session's browser could not keep it out of what it reads back (${err.message})`);
+  }
+  writeFileSync(secretsMarker(), '', { mode: 0o600 });
+}
+
+// withoutSecrets is what act may print of v.
+export async function withoutSecrets(v, { marker = secretsMarker(), socket = captureSocket() } = {}) {
+  if (!existsSync(marker)) {
+    return v;
+  }
+  return captureWrite('/scrub', { value: v }, socket).then((r) => r.value, () => {
+    throw new Error('the action ended, but its answer could not be checked for typed secrets; take a snapshot');
+  });
+}
+
+// textWithoutSecrets is a page's text, read SECRET_SLACK characters past
+// maxChars, with typed secrets taken out and only then cut.
+async function textWithoutSecrets(text, truncated, maxChars) {
+  const chars = Array.from(await withoutSecrets(text));
+  // What a cut left of a secret can only be in the slack.
+  const whole = truncated ? Math.max(0, chars.length - SECRET_SLACK) : chars.length;
+  return { text: chars.slice(0, Math.min(maxChars, whole)).join(''), truncated: truncated || chars.length > maxChars };
+}
+
+// printAnswer prints act's answer, and printFailure why it has none.
+async function printAnswer(out) {
+  process.stdout.write(JSON.stringify(await withoutSecrets(out)) + '\n');
+}
+
+async function printFailure(err) {
+  console.log(await withoutSecrets(err.message).catch((e) => e.message));
+}
+
+// readSecret reads the value vmmd hands type_secret on standard input.
+function readSecret() {
+  const raw = readFileSync(0);
+  if (raw.length < 1 || raw.length > SECRET_VALUE_MAX || raw.some((b) => b < 0x20 || b > 0x7e)) {
+    throw new Error('type_secret reads 1 to 4096 bytes of printable ASCII on standard input');
+  }
+  return raw.toString('latin1');
+}
+
+// TYPE_SECRET_FN runs in a world of its own in the field's frame, so the
+// page's scripts cannot answer its checks for it, and checks and types in one
+// go, so the page cannot navigate in between. Every page from the field's up
+// to the tab must be https and on one of the sites.
+const TYPE_SECRET_FN = `function (query, value, sites) {
+  const hit = ${FRAME_FIND}(query);
+  if (!hit) return null;
+  const el = hit.el, win = el.ownerDocument.defaultView;
+  if (el.tagName !== 'INPUT' || !/^(text|password|email|tel|search|url|number)$/.test(el.type)) {
+    return { problem: 'the element is not a text or password field' };
+  }
+  if (el.disabled || el.readOnly) return { problem: 'the field cannot be edited' };
+  for (const origin of [win.origin, ...win.location.ancestorOrigins]) {
+    let u = null;
+    try { u = new URL(origin); } catch (e) { return { problem: 'the field is on a page with no address' }; }
+    if (u.protocol !== 'https:') return { problem: 'the page ' + origin + ' is not https' };
+    const host = u.hostname.toLowerCase().replace(/\\.$/, '');
+    if (!sites.some((s) => s.startsWith('*.') ? host.endsWith(s.slice(1)) : host === s)) {
+      return { problem: 'the page on ' + host + " is not one of the credential's sites (" + sites.join(', ') + ')' };
+    }
+  }
+  if (el.maxLength > 0 && el.maxLength < value.length) {
+    return { problem: 'the field takes only ' + el.maxLength + ' characters, fewer than the credential has' };
+  }
+  // The value stays drawn as dots for as long as the page is open: in this
+  // field, in one the page puts in its place, and when the page restyles it.
+  // Without autocomplete, the browser writes the field into neither its form
+  // history nor its session file.
+  const cover = (e) => {
+    if (e.style.getPropertyValue('-webkit-text-security') !== 'disc') e.style.setProperty('-webkit-text-security', 'disc', 'important');
+    if (!e.hasAttribute('data-gregale-secret')) e.setAttribute('data-gregale-secret', '');
+    if (e.getAttribute('autocomplete') !== 'off') e.setAttribute('autocomplete', 'off');
+  };
+  const doc = el.ownerDocument, root = el.getRootNode();
+  const watched = globalThis.gregaleSecrets || (globalThis.gregaleSecrets = new Map());
+  if (value.length >= ${SECRET_TEXT_MIN} && !(watched.get(root) || []).includes(value)) {
+    watched.set(root, [...(watched.get(root) || []), value]);
+    const look = () => {
+      for (const e of root.querySelectorAll('input,textarea')) if (e.value.includes(value)) cover(e);
+    };
+    new MutationObserver(look).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'type', 'value'] });
+    root.addEventListener('input', look, true);
+    // A script that sets a field's value changes nothing an observer sees.
+    setInterval(look, 100);
+  }
+  el.focus();
+  if (root.activeElement !== el) return { problem: 'the field did not take the focus' };
+  cover(el);
+  el.select();
+  // A page may take the text and empty the field at once.
+  let took = false;
+  const typed = () => { took = true; };
+  win.addEventListener('input', typed, true);
+  doc.execCommand('insertText', false, value);
+  win.removeEventListener('input', typed, true);
+  if (el.validity.badInput || (!el.value && !took)) return { problem: 'the field did not take the text' };
+  return { site: new URL(win.origin).hostname, field: el.type === 'password' ? 'password' : 'text' };
+}`;
+
+// typeSecret types args.value into query's field, and answers the site and
+// field it went into, or null when the field left the page.
+async function typeSecret(cdp, frame, query, args) {
+  await rememberSecret(args.value, args.code);
+  const session = frame ? frame.session : undefined;
+  const frameId = frame ? frame.frameId : (await cdp.send('Page.getFrameTree')).frameTree.frame.id;
+  const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'gregale-secret' }, session);
+  const { result, exceptionDetails } = await cdp.send('Runtime.callFunctionOn', { functionDeclaration: TYPE_SECRET_FN, executionContextId,
+    arguments: [query, args.value, args.sites].map((value) => ({ value })), returnByValue: true }, session);
+  if (exceptionDetails) {
+    throw new Error(`${args.name} was not typed: the page could not be checked`);
+  }
+  if (result.value && result.value.problem) {
+    throw new Error(`${args.name} was not typed: ${result.value.problem}`);
+  }
+  return result.value && { name: args.name, ...result.value };
 }
 
 // ---- Playwright MCP (ADR-20261202083459 §4) --------------------------------
@@ -3334,6 +3740,12 @@ export async function mcpAct(port, args, deadline) {
     }
   } finally {
     clearMCPOutput();
+  }
+  // Typed secrets go before the cut, which could leave part of one.
+  for (const c of (Array.isArray(result?.content) ? result.content : [])) {
+    if (c.type === 'text' && typeof c.text === 'string') {
+      c.text = await withoutSecrets(c.text);
+    }
   }
   const out = mcpResult(args.tool, result, args.maxChars);
   if (started) {
@@ -3938,6 +4350,9 @@ async function actMain(argv) {
     const args = actArgs(argv);
     const deadline = Date.now() + args.timeout * 1000 - 1000;
     actionId = args.actionId;
+    if (args.kind === 'type_secret') {
+      args.value = readSecret();
+    }
     if (!(await waitFor(CDP_PORT, 2))) {
       throw new Error('the session browser is not running');
     }
@@ -3966,15 +4381,15 @@ async function actMain(argv) {
       }
     }
     if (page.challenge) {
-      recordEvent('challenge', { action_id: args.actionId, url: page.url, ...page.challenge });
+      recordEvent('challenge', { action_id: args.actionId, url: await withoutSecrets(page.url), ...page.challenge });
     }
     const downloads = await actionDownloads(deadline);
     if (downloads.length > 0) {
       page.downloads = downloads;
     }
-    process.stdout.write(JSON.stringify(page) + '\n');
+    await printAnswer(page);
   } catch (err) {
-    console.log(err.message);
+    await printFailure(err);
     code = 1;
   } finally {
     clearTimeout(timer);
@@ -4074,6 +4489,9 @@ export function recordingConfig(area = recordingArea()) {
   return c;
 }
 
+// scrubTimeline takes typed secrets out of the timeline; start sets it.
+let scrubTimeline = (fields) => fields;
+
 // recordEvent appends one timeline line, stamped with milliseconds since
 // the recording started. It does nothing while recording is off; a failure
 // to write loses the line, never the action.
@@ -4083,7 +4501,7 @@ export function recordEvent(type, fields = {}, area = recordingArea(), now = Dat
     return;
   }
   try {
-    appendFileSync(join(area, 'events.jsonl'), JSON.stringify({ t: Math.max(0, now - cfg.started_at), type, ...fields }) + '\n', { mode: 0o600 });
+    appendFileSync(join(area, 'events.jsonl'), JSON.stringify({ t: Math.max(0, now - cfg.started_at), type, ...scrubTimeline(fields) }) + '\n', { mode: 0o600 });
   } catch {
     // The timeline is best effort.
   }
@@ -4388,10 +4806,11 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
 }
 
 // PROFILE_SKIP are what a saved profile leaves out (ADR-20261128180713 §2):
-// caches anywhere in it, and Chromium's locks.
+// caches anywhere in it, Chromium's locks, and its session files and form
+// history, which hold what was typed into a page's fields.
 export const PROFILE_SKIP = new Set(['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache', 'DawnCache',
   'DawnGraphiteCache', 'DawnWebGPUCache', 'Crashpad', 'component_crx_cache', 'SingletonLock', 'SingletonSocket', 'SingletonCookie',
-  'BrowserMetrics', 'Crash Reports']);
+  'BrowserMetrics', 'Crash Reports', 'Sessions', 'Web Data', 'Web Data-journal']);
 export const PROFILE_COOKIES = 'gregale-cookies.json';
 
 // profileArea is the staging area vmmd archives a profile from and unpacks
@@ -4940,7 +5359,8 @@ function bodyBytes(data, base64) {
 // or gets its body); network reads page by version, so a request read while
 // pending is read again once it ends.
 export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = CAPTURE_CONSOLE_MAX, bodies = false,
-  bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20 } = {}) {
+  bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20, scrub = (v) => v,
+  scrubBase64 = (v) => v } = {}) {
   const requests = [];
   const live = new Map();
   const logs = [];
@@ -4997,14 +5417,17 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
         close(prior, p.timestamp);
       }
       const req = p.request || {};
-      const url = cut(redactURL(`${req.url || ''}${req.urlFragment || ''}`), CAPTURE_URL_MAX);
+      // Typed secrets go here, so neither a cut nor the reads' URL filter
+      // tells part of one.
+      const url = cut(scrub(redactURL(`${req.url || ''}${req.urlFragment || ''}`)), CAPTURE_URL_MAX);
       const e = { key, seq: ++requestSeq, version: ++version, tab, state: 'pending', method: req.method || 'GET', url: url.text, urlTruncated: url.truncated,
         type: p.type || '', initiator: p.initiator?.type || '', startedAt: new Date((p.wallTime || Date.now() / 1000) * 1000).toISOString(),
         t0: p.timestamp, requestHeaders: redactHeaders(req.headers), fromCache: false };
       if (typeof req.postData === 'string') {
         e.requestBodyBytes = Buffer.byteLength(req.postData);
         if (bodies) {
-          e.requestBody = Buffer.from(req.postData).subarray(0, CAPTURE_REQUEST_BODY_MAX).toString('utf8');
+          // Before the cut, which could leave part of a typed secret.
+          e.requestBody = Buffer.from(scrub(req.postData)).subarray(0, CAPTURE_REQUEST_BODY_MAX).toString('utf8');
         }
       } else if (req.hasPostData) {
         e.requestBodyBytes = -1;
@@ -5098,8 +5521,8 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       return true;
     },
     console(tab, entry) {
-      const text = cut(entry.text, CAPTURE_TEXT_MAX);
-      const url = cut(redactURL(entry.url), CAPTURE_URL_MAX);
+      const text = cut(scrub(String(entry.text ?? '')), CAPTURE_TEXT_MAX);
+      const url = cut(scrub(redactURL(entry.url)), CAPTURE_URL_MAX);
       const at = Number.isFinite(entry.time) ? new Date(entry.time) : new Date();
       logs.push({ seq: ++consoleSeq, tab, time: at.toISOString(), level: entry.level, source: entry.source, text: text.text,
         textTruncated: text.truncated, url: url.text, line: entry.line || 0 });
@@ -5131,7 +5554,8 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       if (!e.body) {
         throw new Error(`request ${seq} has no kept body: it is pending, had none, was over ${CAPTURE_BODY_MAX >> 20} MiB or was dropped for newer ones`);
       }
-      const raw = e.body.base64 ? Buffer.from(e.body.data, 'base64') : Buffer.from(e.body.data);
+      // Before the cut, as a request's body is.
+      const raw = e.body.base64 ? Buffer.from(scrubBase64(e.body.data), 'base64') : Buffer.from(scrub(e.body.data));
       // A text body JSON escapes heavily (control characters) is cut
       // further, so the answer always fits vmmd's output cap.
       for (let n = Math.min(raw.length, CAPTURE_BODY_READ_MAX); ; n = Math.floor(n * 3 / 4)) {
@@ -5616,12 +6040,14 @@ export function captureQuery(params) {
 // on a unix socket only start's user reaches. A socket it cannot serve
 // leaves the browser running without capture reads.
 export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null,
-  settings = { paymentFrames: paymentFramesSetting() }, shots = null) {
+  settings = { paymentFrames: paymentFramesSetting() }, shots = null, secrets = null) {
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
     let status = 200;
     let out;
+    let picture = false;
+    let captured = true;
     try {
       out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
       if (out === undefined && rules && u.pathname === '/request-rules') {
@@ -5630,6 +6056,16 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
       if (out === undefined && shots && req.method === 'POST' && u.pathname === '/device-screenshot') {
         const { tab, params } = JSON.parse(await readRequestBody(req));
         out = { data: await shots.capture(tab, params) };
+        picture = true;
+      }
+      if (out === undefined && secrets && req.method === 'POST' && u.pathname === '/secret') {
+        const { value, code } = JSON.parse(await readRequestBody(req));
+        secrets.add(value, code);
+        out = { kept: true };
+      }
+      if (out === undefined && secrets && req.method === 'POST' && u.pathname === '/scrub') {
+        out = { value: JSON.parse(await readRequestBody(req, 32 << 20)).value };
+        captured = false;
       }
       switch (out === undefined ? u.pathname : '') {
         case '':
@@ -5660,6 +6096,11 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
     } catch (err) {
       status = 409;
       out = { error: err.message };
+    }
+    // What act and the HAR file get, with what type_secret typed taken out.
+    // A picture's base64 is no text: a short secret may be in it by chance.
+    if (secrets && !picture) {
+      out = captured ? secrets.scrubCapture(out) : secrets.scrub(out);
     }
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(out));
@@ -5850,9 +6291,11 @@ async function captureActMain(argv) {
     recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
     const out = await Promise.race([captureAct(args), late]);
+    // start took typed secrets out of what it read; a second look would
+    // break a base64 body.
     process.stdout.write(JSON.stringify(out) + '\n');
   } catch (err) {
-    console.log(err.message);
+    await printFailure(err);
     code = 1;
   } finally {
     clearTimeout(timer);
@@ -6686,9 +7129,9 @@ async function storageStateActMain(argv) {
     args.deadline = storageStateDeadline(args.timeout);
     const out = await Promise.race([args.kind === 'storage_state_import' ? storageStateImport(args) : storageStateExport(args), late]);
     recordEvent('storage_state', { action_id: args.actionId, kind: args.kind, cookies: out.cookies, origins: out.origins });
-    process.stdout.write(JSON.stringify(out) + '\n');
+    await printAnswer(out);
   } catch (err) {
-    console.log(err.message);
+    await printFailure(err);
     code = 1;
   } finally {
     clearTimeout(timer);
@@ -6951,9 +7394,9 @@ async function pdfActMain(argv) {
     const dialogs = dialogClient();
     const since = await dialogs.last().catch(() => null);
     const out = await Promise.race([printPDF(CDP_PORT, args, since === null ? null : dialogs), late]);
-    process.stdout.write(JSON.stringify(out) + '\n');
+    await printAnswer(out);
   } catch (err) {
-    console.log(err.message);
+    await printFailure(err);
     code = 1;
   } finally {
     clearTimeout(timer);
@@ -7208,13 +7651,13 @@ async function extractActMain(argv) {
     const since = await dialogs.last().catch(() => null);
     const out = await Promise.race([readExtractPage(CDP_PORT, args, since === null ? null : dialogs), late]);
     if (out.no_match) {
-      process.stdout.write(JSON.stringify({ code: EXTRACT_SELECTOR_NO_MATCH, detail: `the selector ${JSON.stringify(args.selector)} matched nothing on the page` }) + '\n');
+      await printAnswer({ code: EXTRACT_SELECTOR_NO_MATCH, detail: `the selector ${JSON.stringify(args.selector)} matched nothing on the page` });
       code = 1;
     } else {
-      process.stdout.write(JSON.stringify(out) + '\n');
+      await printAnswer(out);
     }
   } catch (err) {
-    console.log(err.message);
+    await printFailure(err);
     code = 1;
   } finally {
     clearTimeout(timer);

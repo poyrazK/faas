@@ -2,6 +2,7 @@
 
 - **Status:** proposed
 - **Date:** 2026-10-17
+- **Amended by ADR-20261224143815** (proposed), §7: a call too large for the run's spend cap gets a lower output ceiling instead of a refusal.
 - **Amended by ADR-20261027090019** (proposed), §3: a run that names a context gets its repository and dependencies from read-only context drives, not a per-run checkout.
 - **Amended by ADR-20261027090016** (proposed), §7: model calls join one per-run capability policy, budget and audit with tools, web and data.
 - **Amended by ADR-20261027090015** (proposed), §1 (preset snapshots are captured after a warm-up run, and their shared pages count once per node).
@@ -193,7 +194,10 @@ New tables, all accessed through sqlc, with a CHECK on every state column:
 
 **Admission and claiming.**
 - apid admits a run by serializing on the account (a per-account transaction advisory lock, so other writers of the account row never wait), then checking plan and tenant limits and the dedupe key, all in one transaction. A dedupe key already present returns the existing run. Dedupe keys are scoped to the agent and the tenant.
-- agentd claims queued runs with `FOR UPDATE SKIP LOCKED` under an opaque lease token, the ADR-171 pattern. It then asks an agent node's schedd for an instance (ADR-20261027090014 §1).
+- agentd claims queued runs under an opaque lease token, the ADR-171 pattern. It then asks an agent node's schedd for an instance (ADR-20261027090014 §1).
+- **Accounts take turns** (2026-12-24). A free slot goes to the account with the fewest started runs, then to the one whose oldest run has waited longest. An account's own runs keep their order. Before this, agentd looked at the 64 oldest queued runs, so one account's backlog could hide every other account's runs. Runs of a suspended customer, and runs customers started past their share (ADR-20261222164500 §2, §7), are left out first, so they hold back none of the account's other runs.
+- **A run that no node has room for** goes back to the queue and is tried again after `AgentRunRequeueDelaySec`. Its account waits with it; other accounts' runs are claimed meanwhile, and the replica no longer pauses all claims.
+- **One account never holds every slot.** agentd passes over an account whose started runs fill all but one of the replica's slots (`faas_agentd_concurrency`), even when its plan allows more. With one slot the rule does not apply.
 
 **Cancellation.**
 - Cancelling a `queued` run is terminal at once.
