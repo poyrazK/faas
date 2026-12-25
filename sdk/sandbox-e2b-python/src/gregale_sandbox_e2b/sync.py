@@ -17,7 +17,7 @@ import dataclasses
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import wsync
 from .chunks import ChunkCounts, pull_chunks, push_chunks
@@ -49,6 +49,9 @@ class SyncPlannedOp:
     side: str  # "push" or "pull"
     op: str  # "put", "delete", "merge", or "mkdir" and "rmdir" for an empty directory
     path: str
+    #: For a pulled file, the sandbox's version, which only takes ("-" for a
+    #: deleted one).
+    version: Optional[str] = None
 
 
 @dataclass
@@ -70,6 +73,8 @@ class SyncResult:
     conflicts: List[wsync.Conflict] = field(default_factory=list)
     left_local: List[str] = field(default_factory=list)
     left_remote: List[str] = field(default_factory=list)
+    #: Paths only did not pick that differ.
+    left_out: List[str] = field(default_factory=list)
     #: Deletes over the limit: without ``allow_deletes`` they stop the sync
     #: before it changes anything.
     held_deletes: List[wsync.BulkDelete] = field(default_factory=list)
@@ -230,6 +235,15 @@ class SyncState:
     matcher: wsync.Matcher = field(default_factory=lambda: wsync.Matcher([]))
 
 
+def _selected(o: Union[str, wsync.Selected]) -> wsync.Selected:
+    """A path of only, checked."""
+    s = wsync.Selected(o) if isinstance(o, str) else o
+    p = (s.path[2:] if s.path.startswith("./") else s.path).rstrip("/")
+    if p != "." and not wsync.valid_path(p):
+        raise ValueError(f"{s.path!r} is not a path in the synced directory")
+    return wsync.Selected(p, s.version)
+
+
 def sync_workspace(
     conn: Connection,
     local_dir: str,
@@ -241,11 +255,13 @@ def sync_workspace(
     allow_deletes: bool = False,
     merge: bool = True,
     state_dir: Optional[str] = None,
+    only: Optional[Sequence[Union[str, wsync.Selected]]] = None,
     state: Optional[SyncState] = None,
 ) -> SyncResult:
     """Syncs local_dir with a directory of the session's workspace."""
     wsync.valid_policy(direction, on_conflict)
     rel = wsync.workspace_rel(to)
+    picked = None if only is None else [_selected(o) for o in only]
     local = os.path.abspath(local_dir)
     matcher = wsync.Matcher(wsync.root_ignore(local))
     state_dir = state_dir or default_state_dir()
@@ -256,19 +272,23 @@ def sync_workspace(
     hashes.save()
     remote_entries, remote_dirs = _remote_manifest(conn, rel, matcher, bool(local_dirs))
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
-    before = wsync.new_index(scanned)
-    tree = tree_of(before, local_dirs)
+    all_local = wsync.new_index(scanned)
+    tree = tree_of(all_local, local_dirs)
     if state:
         state.tree, state.matcher = tree, matcher
-    remote_idx = wsync.new_index(remote_entries)
+    all_remote = wsync.new_index(remote_entries)
     record, inherited = wsync.load_base(state_file, conn.sandbox_id, local, rel), None
-    if record is None and remote_idx:
-        found = inherit_base(conn, state_dir, local, rel, remote_idx, remote_dirs)
+    if record is None and all_remote:
+        found = inherit_base(conn, state_dir, local, rel, all_remote, remote_dirs)
         if found:
             record, inherited = found
     record = record or wsync.Agreed()
     agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
     bases = Bases(state_file, Bases(wsync.base_path(state_dir, inherited, local, rel)) if inherited else None)
+    changed = [o.path for o in picked or [] if o.version is not None and wsync.version(all_remote.get(o.path)) != o.version]
+    if changed:
+        raise SandboxException(f"the sandbox changed {', '.join(changed)} since the reviewed version; nothing was changed here")
+    before, remote_idx, left_out = wsync.narrow(picked, agreed, all_local, all_remote)
     merges = merge and direction == "both" and on_conflict in ("fail", "keep-both")
     merged: Dict[str, _Merged] = {}
     if merges:
@@ -280,7 +300,7 @@ def sync_workspace(
     local_idx = {**before, **{p: m.entry for p, m in merged.items()}}
     plan = wsync.plan_sync(base, local_idx, remote_idx, direction, on_conflict)
     dirs = DirPlan(base=agreed_dirs)
-    if remote_dirs is not None:
+    if remote_dirs is not None and picked is None:
         local_after, remote_after = files_after(plan, local_idx, remote_idx)
         dirs = plan_dirs(agreed_dirs, base, DirSide(local_dirs, local_idx, local_after), DirSide(remote_dirs, remote_idx, remote_after), direction)
     result = SyncResult(
@@ -289,10 +309,10 @@ def sync_workspace(
         remote="/workspace" if rel == "." else f"/workspace/{rel}",
         direction=direction,
         dry_run=dry_run,
-        in_sync=plan.in_sync,
-        planned=[SyncPlannedOp("pull", op.kind, op.path) for op in plan.pull]
-        + [SyncPlannedOp("pull", "put", wsync.conflict_copy(p)) for p in plan.keep_both]
-        + [SyncPlannedOp("pull", "merge", p) for p in merged]
+        in_sync=plan.in_sync - sum(p in agreed for p in left_out),
+        planned=[SyncPlannedOp("pull", op.kind, op.path, wsync.version(remote_idx.get(op.path))) for op in plan.pull]
+        + [SyncPlannedOp("pull", "put", wsync.conflict_copy(p), wsync.version(remote_idx.get(p))) for p in plan.keep_both]
+        + [SyncPlannedOp("pull", "merge", p, wsync.version(remote_idx.get(p))) for p in merged]
         + [SyncPlannedOp("push", op.kind, op.path) for op in plan.push]
         + [SyncPlannedOp("pull", *op) for op in dirs.pull_ops()]
         + [SyncPlannedOp("push", *op) for op in dirs.push_ops()],
@@ -300,6 +320,7 @@ def sync_workspace(
         conflicts=plan.conflicts,
         left_local=plan.left_local,
         left_remote=plan.left_remote,
+        left_out=left_out,
         held_deletes=[] if allow_deletes else wsync.bulk_deletes(plan, base),
         merged=list(merged),
         inherited_from=inherited,
