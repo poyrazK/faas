@@ -7213,7 +7213,7 @@ var cliCommands = []cliCommand{
 					{Name: "input", Short: "inputs as a JSON object, or @FILE", Value: "JSON"},
 					{Name: "checkout", Short: "start from a GitHub commit instead of local files", Value: "OWNER/REPO@COMMIT"},
 					{Name: "no-files", Short: "start without working files", Bool: true},
-					{Name: "github", Short: "issue or pull request for github_comment deliveries", Value: "OWNER/REPO#NUMBER"},
+					{Name: "github", Short: "issue or pull request for GitHub deliveries", Value: "OWNER/REPO#NUMBER"},
 					{Name: "deliver", Short: "make the agent's deliveries", Bool: true},
 					{Name: "local", Short: "run in a container on this machine, with your own model key", Bool: true},
 					{Name: "json", Short: "Print the run and its outputs as JSON", Bool: true},

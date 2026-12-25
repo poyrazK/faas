@@ -114,7 +114,10 @@ type RealService struct {
 	CIPullRequests CIPullRequestClient
 	// IssueComments writes agent deliveries' marker comments (ADR-20261027090010 §8).
 	IssueComments IssueCommentClient
-	CIChanges     CIChangedFilesClient
+	// AgentResults writes agent runs' reviews, checks and pull requests
+	// (ADR-20261224190100).
+	AgentResults AgentResultClient
+	CIChanges    CIChangedFilesClient
 	// PullRequestDiffs reads pull requests for agent runs; nil answers
 	// Unimplemented.
 	PullRequestDiffs PullRequestDiffClient
