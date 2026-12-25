@@ -2218,6 +2218,14 @@ const (
 	StatementInvoiceSyncTickInterval = time.Minute
 	StatementInvoiceSyncLease        = 5 * time.Minute
 	StatementInvoiceSyncBatchSize    = 50
+	// Refunds of a paid Stripe invoice are read every
+	// StatementInvoiceRefundCheckInterval for StatementInvoiceRefundDailyFor
+	// after payment, then every StatementInvoiceRefundLateInterval until
+	// StatementInvoiceRefundWindow ends (ADR-20261224090000).
+	StatementInvoiceRefundCheckInterval = 24 * time.Hour
+	StatementInvoiceRefundDailyFor      = 30 * 24 * time.Hour
+	StatementInvoiceRefundLateInterval  = 7 * 24 * time.Hour
+	StatementInvoiceRefundWindow        = 180 * 24 * time.Hour
 	// The daily overdue email lists at most this many invoices.
 	StatementInvoiceOverdueDigestMax = 20
 	// One export attempt holds its statement this long, so a concurrent
@@ -14268,7 +14276,7 @@ var (
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
 	// SandboxJobTriggersMax caps the saved job definitions an account runs
-	// on pull requests and pushes (ADR-20261223224611). Free runs no jobs.
+	// on pull requests, pushes and schedules (ADR-20261223224611). Free runs no jobs.
 	SandboxJobTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
@@ -14425,6 +14433,12 @@ const (
 	SandboxJobDefinitionRevisionsMax   = 256
 	SandboxJobTriggerBranchesMax       = 16
 	SandboxJobTriggerBranchMaxBytes    = 200
+	// Scheduled jobs: the most runs in an hour, how late a due one may still
+	// start, and the wait before it is tried again.
+	SandboxJobScheduleRunsPerHourMax = 1
+	SandboxJobScheduleLateSeconds    = 3600
+	SandboxJobScheduleRetrySeconds   = 60
+	SandboxJobScheduleCronMaxBytes   = 128
 	// Jobs on pull requests and pushes (ADR-20261223224611): runs waiting for a job per
 	// account, how long one waits for capacity, and how long a finished
 	// record outlives its job.
@@ -15252,6 +15266,28 @@ const (
 	// GitHub's 65,536-character limit with room for the hidden marker. A
 	// longer body is cut at a character boundary and marked truncated.
 	AgentGitHubCommentMaxBytes = 60_000
+	// AgentResultSchemaMaxBytes bounds a version's result_schema
+	// (ADR-20261224190100).
+	AgentResultSchemaMaxBytes = 32 << 10
+	// AgentResultRepairMinSec is the time a run must have left for the turn
+	// that fixes a result its schema refuses.
+	AgentResultRepairMinSec = 20
+	// AgentGitHubReviewCommentsMax bounds one review's inline comments, and
+	// AgentGitHubReviewCommentMaxBytes one comment.
+	AgentGitHubReviewCommentsMax     = 50
+	AgentGitHubReviewCommentMaxBytes = 8 << 10
+	// AgentGitHubTitleMaxBytes bounds the title of a check or pull request.
+	AgentGitHubTitleMaxBytes = 250
+	// AgentRepositoryChangesMaxFiles and AgentRepositoryChangesMaxBytes bound
+	// the checkout changes one pull request carries; larger changes fail the
+	// delivery. The bytes fit one gRPC message to githubd.
+	AgentRepositoryChangesMaxFiles = 300
+	AgentRepositoryChangesMaxBytes = 2 << 20
+	// AgentGitHubBinaryFilesMax bounds the changed files of one pull request
+	// that are not text. Each is a write of its own, and GitHub allows about
+	// 80 of those a minute. AgentGitHubBlobUploads of them run at a time.
+	AgentGitHubBinaryFilesMax = 60
+	AgentGitHubBlobUploads    = 8
 	// AgentDeliveryWindowSec is how long a succeeded run's deliveries may
 	// take, retries included, before an unfinished delivery ends.
 	AgentDeliveryWindowSec = 900
@@ -24826,6 +24862,13 @@ const (
 	// coordinates back to the screen.
 	SandboxDesktopScaleWidth  = 1280
 	SandboxDesktopScaleHeight = 800
+	// gregale_transfer_sandbox_files (ADR-20261218140941 amendment 16)
+	// relays files between two sessions, on the MCP server for a remote
+	// connection: it compares at most SandboxTransferEntriesMax files a side
+	// and sends at most SandboxTransferBytesMax. A fork point records as
+	// many files. The CLI's own transfers have the archive's limits.
+	SandboxTransferEntriesMax = 50_000
+	SandboxTransferBytesMax   = 256 << 20
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's

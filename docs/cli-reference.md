@@ -6138,6 +6138,30 @@ Examples:
 gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
 ```
 
+#### sandbox session transfer
+
+Bring one session&#39;s file changes into another, such as a fork&#39;s into its source
+
+`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--dry-run] <from-id> <to-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-dir <WORKSPACE_DIRECTORY>` | directory to read in the first session (default /workspace) |  |
+| `--to-dir <WORKSPACE_DIRECTORY>` | directory to change in the second session (default: --from-dir) |  |
+| `--on-conflict <POLICY>` | a path changed in both sessions: fail (default), from (take the first session&#39;s) or to (keep the second&#39;s) | one of `fail` · `from` · `to` |
+| `--only <[VERSION=]PATH>` | take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since |  |
+| `--allow-deletes` | delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops |  |
+| `--dry-run` | print what would change without changing anything |  |
+
+Examples:
+
+```sh
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
+```
+
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
+
 #### sandbox session watch
 
 Print a desktop session&#39;s live view link to watch or take over
@@ -6564,7 +6588,7 @@ Delete a definition and all its revisions
 
 #### sandbox job trigger
 
-Run a saved definition on pull requests and pushes
+Run a saved definition on pull requests, pushes and a schedule
 
 `gregale sandbox job trigger <get|set|delete>`
 
@@ -6576,27 +6600,31 @@ Show a definition&#39;s trigger
 
 ##### sandbox job trigger set
 
-Run a definition on a repository&#39;s pull requests and pushes
+Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--no-pull-requests] [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--repo <OWNER/REPO>` | connected GitHub repository | required |
 | `--base <BRANCH>` | run only for pull requests into this branch (default every branch) |  |
 | `--push <BRANCH>` | also run on pushes to this branch |  |
-| `--no-pull-requests` | run only on pushes |  |
+| `--schedule <CRON>` | also run at these times, as a cron expression |  |
+| `--schedule-branch <BRANCH>` | branch that the schedule tests |  |
+| `--timezone <ZONE>` | IANA timezone of the schedule (default UTC) |  |
+| `--no-pull-requests` | do not run on pull requests |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
 
 Examples:
 
 ```sh
 gregale sandbox job trigger set ci --repo acme/api --base main --push main
+gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule "0 3 * * *" --schedule-branch main
 ```
 
 ##### sandbox job trigger delete
 
-Stop running a definition on GitHub events
+Stop running a definition on its own
 
 `gregale sandbox job trigger delete <definition>`
 

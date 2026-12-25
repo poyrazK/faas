@@ -427,7 +427,7 @@ func newPushTest(t *testing.T) (*pullRequestTest, *string, *error) {
 	t.Helper()
 	f := newPullRequestTest(t)
 	f.s.trigger.PushBranches, f.s.trigger.SkipPullRequests = []string{"main"}, true
-	f.s.run.Number, f.s.run.Branch = 0, "main"
+	f.s.run.Number, f.s.run.Branch, f.s.run.Event = 0, "main", agentstore.SandboxJobEventPush
 	head, headErr := f.s.run.HeadSHA, error(nil)
 	f.h.JobPullRequest = func(context.Context, string, int64, string, int64) (ci.PullRequestState, error) {
 		t.Error("a push read a pull request")
