@@ -161,6 +161,8 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
 - Use the current acceptance gates in spec §14 and `docs/STATUS.md`. Milestone
   labels are historical context; a feature is not complete until its current
   capability, operational, and recovery evidence is green.
+- Draft PRs run no CI, and their checks show as skipped, not passed. Run `make test-changed` and
+  `make lint-changed`, then mark the PR ready (`gh pr ready`) to start CI.
 - Small PRs (reviewable in ~10 min). PR description names the milestone; architecture
   changes name an ADR. New quota/limit → add to `pkg/api/limits.go` + docs, never inline.
 - A GA customer feature also gets a journey in `tests/journeys` (black-box, CLI and

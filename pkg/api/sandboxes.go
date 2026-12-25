@@ -1757,6 +1757,10 @@ type SandboxBrowserProfile struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	LastUsedAt time.Time `json:"last_used_at"`
 	InUseBy    string    `json:"in_use_by,omitempty"`
+	// ExpiresAt is when the profile is deleted if no session uses it before
+	// then; absent while a live session holds it. Its owner is emailed
+	// SandboxBrowserProfileExpiryNoticeDays ahead.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // CreateBrowserProfileRequest creates an organization's empty browser

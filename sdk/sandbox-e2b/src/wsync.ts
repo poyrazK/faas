@@ -1202,7 +1202,7 @@ export function userCacheDir(): string {
   }
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string };
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; synced_at_ms?: number };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1210,20 +1210,24 @@ export function basePath(stateDir: string, sandboxId: string, local: string, rel
   return path.join(stateDir, sum.slice(0, 32) + '.json');
 }
 
-export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<{ base: Index; dirs: string[]; gitHead?: string }> {
+/** The record of a sync; syncedAt is when it was saved, in Unix milliseconds. */
+export type Agreed = { base: Index; dirs: string[]; gitHead?: string; syncedAt?: number };
+
+/** The pair's record, or undefined when it was never synced here. */
+export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<Agreed | undefined> {
   try {
     const b = JSON.parse(await fsp.readFile(file, 'utf8')) as BaseFile;
-    if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return { base: new Map(), dirs: [] };
-    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head };
+    if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return undefined;
+    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head, syncedAt: b.synced_at_ms };
   } catch {
-    return { base: new Map(), dirs: [] };
+    return undefined;
   }
 }
 
-export async function saveBase(file: string, b: Omit<BaseFile, 'version'>): Promise<void> {
+export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'synced_at_ms'>): Promise<void> {
   await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = path.join(path.dirname(file), `.sync-${randomUUID()}`);
-  const body: BaseFile = { version: 1, ...b };
+  const body: BaseFile = { version: 1, ...b, synced_at_ms: Date.now() };
   if (!body.git_head) delete body.git_head;
   if (!body.dirs?.length) delete body.dirs;
   await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });

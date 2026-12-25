@@ -147,7 +147,7 @@ func (m *MemStore) DiscoverProfileCanaryChecks(_ context.Context, now time.Time)
 
 func profileCanaryDeploymentInFlight(d Deployment) bool {
 	rolloutState := NormalizeRolloutState(d.RolloutState)
-	return d.Status == DeployLive && d.TrafficPercent > 0 && d.CanaryTotalSteps > 0 && d.CanaryStep < d.CanaryTotalSteps && (rolloutState == "pending" || rolloutState == "rolling_out")
+	return d.Status == DeployLive && d.CanaryServes() && d.CanaryTotalSteps > 0 && d.CanaryStep < d.CanaryTotalSteps && (rolloutState == "pending" || rolloutState == "rolling_out")
 }
 
 func (m *MemStore) profileCanaryStableLocked(candidate Deployment) (Deployment, int) {

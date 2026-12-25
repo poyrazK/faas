@@ -79828,6 +79828,9 @@ CREATE TABLE public.sandbox_browser_profiles (
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'browser'::text NOT NULL,
     requires_app_read boolean DEFAULT false NOT NULL,
+    expiry_notice_at timestamp with time zone,
+    expiry_mail_after timestamp with time zone,
+    expiry_mailed_at timestamp with time zone,
     CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
@@ -80430,17 +80433,24 @@ CREATE TABLE public.sandbox_job_pull_request_runs (
     next_at timestamp with time zone DEFAULT now() NOT NULL,
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    event text DEFAULT 'pull_request'::text NOT NULL,
+    branch text DEFAULT ''::text NOT NULL,
     CONSTRAINT sandbox_job_pull_request_runs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_check CHECK (((state = 'done'::text) = (result IS NOT NULL))),
     CONSTRAINT sandbox_job_pull_request_runs_check1 CHECK (((state <> 'running'::text) OR (job_id IS NOT NULL))),
+    CONSTRAINT sandbox_job_pull_request_runs_event_check CHECK ((event = ANY (ARRAY['pull_request'::text, 'push'::text, 'schedule'::text]))),
     CONSTRAINT sandbox_job_pull_request_runs_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_head_sha_check CHECK ((head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text)),
     CONSTRAINT sandbox_job_pull_request_runs_infrastructure_retry_check CHECK ((infrastructure_retry >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_installation_id_check CHECK ((installation_id > 0)),
-    CONSTRAINT sandbox_job_pull_request_runs_pull_number_check CHECK ((pull_number > 0)),
     CONSTRAINT sandbox_job_pull_request_runs_repository_check CHECK ((repository <> ''::text)),
     CONSTRAINT sandbox_job_pull_request_runs_repository_id_check CHECK ((repository_id > 0)),
     CONSTRAINT sandbox_job_pull_request_runs_result_check CHECK ((result = ANY (ARRAY['success'::text, 'failure'::text, 'timed_out'::text, 'cancelled'::text, 'action_required'::text]))),
+    CONSTRAINT sandbox_job_pull_request_runs_source_check CHECK (
+CASE
+    WHEN (event = 'pull_request'::text) THEN ((pull_number > 0) AND (branch = ''::text))
+    ELSE ((pull_number = 0) AND (branch <> ''::text))
+END),
     CONSTRAINT sandbox_job_pull_request_runs_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'running'::text, 'done'::text]))),
     CONSTRAINT sandbox_job_pull_request_runs_stop_reason_check CHECK ((stop_reason = ANY (ARRAY[''::text, 'superseded'::text, 'pull_request_closed'::text])))
 );
@@ -80459,8 +80469,11 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     base_branches text[] DEFAULT '{}'::text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    push_branches text[] DEFAULT '{}'::text[] NOT NULL,
+    skip_pull_requests boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_triggers_push_branches_check CHECK ((cardinality(push_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_repository_check CHECK ((repository <> ''::text)),
     CONSTRAINT sandbox_job_pull_request_triggers_repository_id_check CHECK ((repository_id > 0))
 );
@@ -103497,14 +103510,6 @@ ALTER TABLE ONLY public.sandbox_job_pull_request_checks
 
 
 --
--- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_account_id_name_repository_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sandbox_job_pull_request_runs
-    ADD CONSTRAINT sandbox_job_pull_request_runs_account_id_name_repository_id_key UNIQUE (account_id, name, repository_id, pull_number, head_sha);
-
-
---
 -- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120568,6 +120573,13 @@ CREATE INDEX sandbox_job_pull_request_runs_done_idx ON public.sandbox_job_pull_r
 --
 
 CREATE INDEX sandbox_job_pull_request_runs_due_idx ON public.sandbox_job_pull_request_runs USING btree (next_at, id) WHERE (state <> 'done'::text);
+
+
+--
+-- Name: sandbox_job_pull_request_runs_source_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_job_pull_request_runs_source_key ON public.sandbox_job_pull_request_runs USING btree (account_id, name, repository_id, event, pull_number, branch, head_sha);
 
 
 --

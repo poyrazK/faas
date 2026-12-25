@@ -13,22 +13,22 @@ import (
 
 type triggerFixture struct {
 	*definitionFixture
-	trigger      *api.SandboxJobPullRequestTrigger
+	trigger      *api.SandboxJobTrigger
 	repositoryID int64
 	full         bool
 }
 
-func (s *triggerFixture) SandboxJobPullRequestTrigger(ctx context.Context, owner, name string) (api.SandboxJobPullRequestTrigger, error) {
+func (s *triggerFixture) SandboxJobTrigger(ctx context.Context, owner, name string) (api.SandboxJobTrigger, error) {
 	if _, err := s.SandboxJobDefinition(ctx, owner, name, 0); err != nil {
-		return api.SandboxJobPullRequestTrigger{}, err
+		return api.SandboxJobTrigger{}, err
 	}
 	if s.trigger == nil {
-		return api.SandboxJobPullRequestTrigger{}, agentstore.ErrSandboxJobTriggerNotFound
+		return api.SandboxJobTrigger{}, agentstore.ErrSandboxJobTriggerNotFound
 	}
 	return *s.trigger, nil
 }
 
-func (s *triggerFixture) PutSandboxJobPullRequestTrigger(_ context.Context, _, _ string, repositoryID int64, t api.SandboxJobPullRequestTrigger, _ int) error {
+func (s *triggerFixture) PutSandboxJobTrigger(_ context.Context, _, _ string, repositoryID int64, t api.SandboxJobTrigger, _ int) error {
 	if s.full {
 		return agentstore.ErrSandboxJobTriggerLimit
 	}
@@ -36,7 +36,7 @@ func (s *triggerFixture) PutSandboxJobPullRequestTrigger(_ context.Context, _, _
 	return nil
 }
 
-func (s *triggerFixture) DeleteSandboxJobPullRequestTrigger(context.Context, string, string) error {
+func (s *triggerFixture) DeleteSandboxJobTrigger(context.Context, string, string) error {
 	if s.trigger == nil {
 		return agentstore.ErrSandboxJobTriggerNotFound
 	}
@@ -44,7 +44,7 @@ func (s *triggerFixture) DeleteSandboxJobPullRequestTrigger(context.Context, str
 	return nil
 }
 
-func TestSandboxJobPullRequestTrigger(t *testing.T) {
+func TestSandboxJobTrigger(t *testing.T) {
 	ctx := t.Context()
 	f := newStepFixture(t)
 	s := &triggerFixture{definitionFixture: &definitionFixture{sandboxJobFixtureStore: f.jobs}}
@@ -65,19 +65,19 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 			t.Fatalf("%s: got %v, want %d %s", what, err, status, code)
 		}
 	}
-	put := func(name string, trigger api.SandboxJobPullRequestTrigger) error {
-		_, err := c.PutSandboxJobPullRequestTrigger(ctx, name, trigger)
+	put := func(name string, trigger api.SandboxJobTrigger) error {
+		_, err := c.PutSandboxJobTrigger(ctx, name, trigger)
 		return err
 	}
-	trigger := api.SandboxJobPullRequestTrigger{Repository: "ACME/api", BaseBranches: []string{"main"}}
+	trigger := api.SandboxJobTrigger{Repository: "ACME/api", BaseBranches: []string{"main"}}
 
 	refused("no definition", put("ci", trigger), 404, api.CodeSandboxJobDefinitionNotFound)
 	if _, err := c.PutSandboxJobDefinition(ctx, "ci", api.CreateSandboxJobRequest{Command: []string{"make", "test"}}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := c.GetSandboxJobPullRequestTrigger(ctx, "ci")
+	_, err := c.GetSandboxJobTrigger(ctx, "ci")
 	refused("read before save", err, 404, api.CodeSandboxJobTriggerNotFound)
-	refused("unreadable repository", put("ci", api.SandboxJobPullRequestTrigger{Repository: "acme/private"}), 403, api.CodeGitHubRepoNotAccessible)
+	refused("unreadable repository", put("ci", api.SandboxJobTrigger{Repository: "acme/private"}), 403, api.CodeGitHubRepoNotAccessible)
 
 	// Without GitHub's ID a renamed repository would stop matching.
 	refused("no repository ID", put("ci", trigger), 503, api.CodeSourceRefUnavailable)
@@ -85,8 +85,8 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 		t.Fatal("a trigger without a repository ID was stored")
 	}
 	githubID = 42
-	want := api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}
-	saved, err := c.PutSandboxJobPullRequestTrigger(ctx, "ci", trigger)
+	want := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}
+	saved, err := c.PutSandboxJobTrigger(ctx, "ci", trigger)
 	if err != nil || !reflect.DeepEqual(saved, want) || s.repositoryID != githubID {
 		t.Fatalf("saved %+v (repository ID %d) %v, want %+v", saved, s.repositoryID, err, want)
 	}
@@ -97,13 +97,13 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 	// Switched off, a saved trigger can still be read and removed.
 	f.h.JobPullRequests = false
 	refused("switched off", put("ci", trigger), 422, api.CodeSandboxUnsupported)
-	if got, err := c.GetSandboxJobPullRequestTrigger(ctx, "ci"); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := c.GetSandboxJobTrigger(ctx, "ci"); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("read %+v %v, want %+v", got, err, want)
 	}
-	if err := c.DeleteSandboxJobPullRequestTrigger(ctx, "ci"); err != nil {
+	if err := c.DeleteSandboxJobTrigger(ctx, "ci"); err != nil {
 		t.Fatal(err)
 	}
-	refused("remove twice", c.DeleteSandboxJobPullRequestTrigger(ctx, "ci"), 404, api.CodeSandboxJobTriggerNotFound)
+	refused("remove twice", c.DeleteSandboxJobTrigger(ctx, "ci"), 404, api.CodeSandboxJobTriggerNotFound)
 
 	// The active revision decides; a definition with secrets is refused.
 	f.h.JobPullRequests = true
