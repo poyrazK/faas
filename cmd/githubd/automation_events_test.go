@@ -50,6 +50,16 @@ func TestNewApidAutomationEvents(t *testing.T) {
 	}
 }
 
+func TestNewApidSandboxJobReruns(t *testing.T) {
+	live := &liveApidBridgeClient{c: &publishGitHubEventClient{}}
+	if newApidSandboxJobReruns(false, live) != nil || newApidSandboxJobReruns(true, stubApidBridgeClient{}) != nil {
+		t.Fatal("re-runs without the switch or a live bridge")
+	}
+	if newApidSandboxJobReruns(true, live) == nil {
+		t.Fatal("no re-runs with the switch and a live bridge")
+	}
+}
+
 func TestApidAutomationEventsMapsBridgeErrors(t *testing.T) {
 	event := githubd.AutomationEvent{DeliveryID: "72d3162e-cc78-11e3-81ab-4c9367dc0958", InstallationID: 7,
 		Type: "pull_request.opened", Data: []byte(`{}`)}
