@@ -650,6 +650,33 @@ func (q *Queries) AdoptAgent(ctx context.Context, db DBTX, arg AdoptAgentParams)
 	return result.RowsAffected(), nil
 }
 
+const adoptAgentRun = `-- name: AdoptAgentRun :one
+UPDATE agent_runs SET lease_owner=$1::text,
+  lease_expires_at=now()+make_interval(secs=>$2::double precision), updated_at=now()
+ WHERE id=(SELECT r.id FROM agent_runs r
+   WHERE r.lease_token IS NOT NULL AND r.lease_owner IS NULL AND r.state='running' AND r.lease_expires_at>now()
+   ORDER BY r.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+ RETURNING id::text AS id, account_id::text AS account_id, lease_token::text AS lease_token
+`
+
+type AdoptAgentRunParams struct {
+	LeaseOwner string
+	TtlSeconds float64
+}
+
+type AdoptAgentRunRow struct {
+	ID         string
+	AccountID  string
+	LeaseToken string
+}
+
+func (q *Queries) AdoptAgentRun(ctx context.Context, db DBTX, arg AdoptAgentRunParams) (AdoptAgentRunRow, error) {
+	row := db.QueryRow(ctx, adoptAgentRun, arg.LeaseOwner, arg.TtlSeconds)
+	var i AdoptAgentRunRow
+	err := row.Scan(&i.ID, &i.AccountID, &i.LeaseToken)
+	return i, err
+}
+
 const adoptedAgentVersion = `-- name: AdoptedAgentVersion :one
 SELECT coalesce(max(a.adopted_version),0)::integer AS version FROM agents a
  WHERE a.id=$1::text::uuid AND NOT EXISTS (SELECT 1 FROM deployments d
@@ -13548,6 +13575,27 @@ type GrowSandboxNamedVolumeParams struct {
 // A volume grows only while no session writes it, and never shrinks.
 func (q *Queries) GrowSandboxNamedVolume(ctx context.Context, db DBTX, arg GrowSandboxNamedVolumeParams) (int64, error) {
 	result, err := db.Exec(ctx, growSandboxNamedVolume, arg.SizeGb, arg.VolumeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const handOverAgentRun = `-- name: HandOverAgentRun :execrows
+UPDATE agent_runs SET lease_owner=NULL, lease_expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
+ WHERE id=$2::text::uuid AND lease_token=$3::text AND state='running'
+`
+
+type HandOverAgentRunParams struct {
+	TtlSeconds float64
+	RunID      string
+	LeaseToken string
+}
+
+// ADR-20261225190100: a running run without an owner waits for the next
+// agentd. Its lease token stays, because its model calls are fenced on it.
+func (q *Queries) HandOverAgentRun(ctx context.Context, db DBTX, arg HandOverAgentRunParams) (int64, error) {
+	result, err := db.Exec(ctx, handOverAgentRun, arg.TtlSeconds, arg.RunID, arg.LeaseToken)
 	if err != nil {
 		return 0, err
 	}
