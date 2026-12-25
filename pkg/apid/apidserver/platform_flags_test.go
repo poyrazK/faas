@@ -57,14 +57,18 @@ func decodeBody[T any](t *testing.T, code int, body []byte, want int) T {
 // bootOnPlatformFlags are the hand-written flags released to every account
 // before an operator writes them.
 var bootOnPlatformFlags = map[string]bool{
-	platformflags.TrafficRevocationFence: true, // ADR-570 kill switch
-	platformflags.PostgresCustomRoles:    true, // beta, ADR-20261125232048
-	platformflags.CustomerFlags:          true, // flags and analytics beta, ADR-20261210122852 amendment 4
-	platformflags.ProductAnalytics:       true,
-	platformflags.EdgeFlags:              true,
-	platformflags.FlagNotifications:      true,
-	platformflags.SavedInsights:          true,
-	platformflags.IssueRuntimeFailures:   true, // ADR-20261215205834
+	platformflags.TrafficRevocationFence:       true, // ADR-570 kill switch
+	platformflags.PostgresCustomRoles:          true, // beta, ADR-20261125232048
+	platformflags.CustomerFlags:                true, // flags and analytics beta, ADR-20261210122852 amendment 4
+	platformflags.ProductAnalytics:             true,
+	platformflags.EdgeFlags:                    true,
+	platformflags.FlagNotifications:            true,
+	platformflags.SavedInsights:                true,
+	platformflags.IssueRuntimeFailures:         true, // ADR-20261215205834
+	platformflags.AIGatewayModelComparisons:    true, // AI evaluation beta, ADR-20261223121730
+	platformflags.AIGatewayDevCredentialsAndCI: true,
+	platformflags.AIGatewayTaskOutcomes:        true,
+	platformflags.AIGatewayTaskCanaries:        true,
 }
 
 func TestPlatformFlagsAdminLifecycle(t *testing.T) {

@@ -6,6 +6,8 @@
  * Start or replace a prompt canary. Omitted margins take the route canary defaults.
  */
 export type PutOutboundAIPromptCanaryRequest = {
+  max_cost_increase_percent?: number;
+  max_flagged_rate_increase?: number;
   version: number;
   percent: number;
   max_error_rate_increase?: number;

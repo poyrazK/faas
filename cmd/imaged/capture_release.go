@@ -41,6 +41,11 @@ type platformReleases struct {
 	// gates the catalog index refresh.
 	upstreamBases   func(platformflags.Subject) bool
 	upstreamBasesOn func() bool
+	// sharedImages releases prepared public images shared across accounts
+	// (ADR-20261225133000); sharedImagesOn reports its kill switch, which
+	// gates preparing popular images.
+	sharedImages   func(platformflags.Subject) bool
+	sharedImagesOn func() bool
 	// devLayerUploadAsync is dev_layer_upload_async_enabled
 	// (ADR-20261204195146).
 	devLayerUploadAsync *atomic.Bool
@@ -89,6 +94,12 @@ func startPlatformReleases(ctx context.Context, getenv func(string) string, stor
 		},
 		upstreamBasesOn: func() bool {
 			return flags.Snapshot().GloballyEnabled(platformflags.UpstreamSharedBases)
+		},
+		sharedImages: func(subject platformflags.Subject) bool {
+			return flags.Enabled(platformflags.SharedSandboxImages, subject)
+		},
+		sharedImagesOn: func() bool {
+			return flags.Snapshot().GloballyEnabled(platformflags.SharedSandboxImages)
 		},
 		devLayerUploadAsync: devLayerUploadAsync,
 	}, nil
