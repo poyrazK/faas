@@ -181,7 +181,8 @@ func (l *localCalls) freshFor(id string) http.Header {
 // status, with a body that follows what it writes.
 func (l *localCalls) RoundTrip(r *http.Request) (*http.Response, error) {
 	id := sandboxOfPath(r.URL.Path)
-	in := r.Clone(r.Context())
+	ctx := r.Context()
+	in := r.Clone(ctx)
 	if in.Body == nil {
 		in.Body = http.NoBody
 	}
@@ -189,7 +190,7 @@ func (l *localCalls) RoundTrip(r *http.Request) (*http.Response, error) {
 		in.Header.Set("Authorization", "Bearer "+token)
 	}
 	pr, pw := io.Pipe()
-	stop := context.AfterFunc(r.Context(), func() { _ = pr.CloseWithError(context.Cause(r.Context())) })
+	stop := context.AfterFunc(ctx, func() { _ = pr.CloseWithError(context.Cause(ctx)) })
 	out := &localAnswer{header: http.Header{}, body: pw, started: make(chan struct{})}
 	l.running.Go(func() {
 		defer stop()
@@ -211,8 +212,8 @@ func (l *localCalls) RoundTrip(r *http.Request) (*http.Response, error) {
 	})
 	select {
 	case <-out.started:
-	case <-r.Context().Done():
-		return nil, r.Context().Err()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	if out.sent.Get(api.SandboxTokenHeader) != "" {
 		l.mu.Lock()
