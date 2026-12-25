@@ -3004,6 +3004,13 @@ const (
 	CanaryAudienceMaxCustomers    = 100
 	CanaryAudienceMaxPlans        = 10
 	CanaryAudienceMaxCohorts      = 10
+	// CanaryAudienceTelemetryRowsPerMinute caps the request telemetry apid
+	// keeps per app for judging a customer stage on a plan that otherwise
+	// keeps none (Free).
+	CanaryAudienceTelemetryRowsPerMinute = 300
+	// CanaryAudienceStageCacheTTL is how long apid reuses whether such an
+	// app is in a customer stage.
+	CanaryAudienceStageCacheTTL = 15 * time.Second
 )
 
 // An idle app has no users for a canary to protect (ADR-1321 amendment 1).

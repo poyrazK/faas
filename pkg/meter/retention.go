@@ -243,7 +243,7 @@ const retentionRequestTelemetryPlanAwareBatchSQL = `DELETE FROM public.request_t
                                                        AND NOT (ac.plan = 'free' AND EXISTS (
                                                            SELECT 1 FROM public.deployments d
                                                            WHERE d.app_id = rt.app_id AND d.status = 'live'
-                                                             AND d.rollout_state = 'rolling_out' AND d.canary_step < d.canary_total_steps
+                                                             AND d.rollout_state IN ('pending', 'rolling_out') AND d.canary_step < d.canary_total_steps
                                                              AND rt.received_at >= date_trunc('minute', d.canary_step_started_at)))
                                                        LIMIT $1
                                                    )`

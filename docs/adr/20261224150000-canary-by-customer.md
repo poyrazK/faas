@@ -64,13 +64,22 @@ hostnames, tenant JWTs) and already caches their plan and cohorts for flags.
   meterd cannot skip them.
 - **Deadline.** The stuck-rollout guard aborts any stage after 30 minutes. For
   a customer stage it waits for the set time plus 24 hours.
-- **Evidence on Free.** Free request telemetry is normally deleted within the
-  hour, which would erase a customer stage's requests before it has 20. Rows
-  of a canary's current stage are kept until the stage ends.
+- **Evidence on Free.** Free keeps no request telemetry. While an app's canary
+  is in its customer stage, apid keeps the app's rows (at most 300 a minute)
+  to judge it, and retention leaves them until the stage ends. They feed no
+  analytics.
+- **At 0% but serving.** `Deployment.CanaryServes` is the test for a canary
+  with users on it. Sidecar ingress, security quarantine, release-gate and
+  route probes, profile checks, route health, config restarts, the
+  `min_instances` floor and pressure parking use it instead of a traffic
+  share above 0%. As in any canary, two live releases with different primary
+  ingress sidecars fail closed.
+- **Approvals** count the customer stage as stage 1. Waiting there counts the policy's
+  timeout from the first recorded wait, because the stage ends on requests and
+  not at a time known in advance.
 - **Emergency recovery.** Automatic aborts for an expired worker lease or a
   crash loop looked for a candidate above 0% traffic; they now also cover a
   release in its customer stage.
-- **Approvals** count the customer stage as stage 1.
 
 ## Limits
 

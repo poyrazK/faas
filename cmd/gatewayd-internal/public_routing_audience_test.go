@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +45,18 @@ func TestPublicRoutingAudiencePostgresViewMatchesExactRead(t *testing.T) {
 	}
 	if len(snapshot.Weights) != 1 || snapshot.Weights[0].ID != serving.ID {
 		t.Fatalf("general roster = %+v, want only the serving release", snapshot.Weights)
+	}
+
+	// Host resolution reads the candidate's ingress and quarantine too.
+	router := pgRouter{store: f.store, appsSuffix: ".apps.gregale.dev", tenantSurfacesEnabled: func() bool { return false }}
+	host := f.app.Slug + router.appsSuffix
+	f.ingress(t, candidate.ID, 8081)
+	if _, _, err := router.ResolveHost(t.Context(), host); err == nil || !strings.Contains(err.Error(), "primary companion ingress") {
+		t.Fatalf("a candidate-only auth proxy did not fail closed: %v", err)
+	}
+	f.ingress(t, serving.ID, 8081)
+	if resolved, found, err := router.ResolveHost(t.Context(), host); err != nil || !found || resolved.PrimaryIngressPort != 8081 {
+		t.Fatalf("matching ingress: found=%v port=%d err=%v", found, resolved.PrimaryIngressPort, err)
 	}
 
 	// The chosen customers stay on the candidate through the percentages.

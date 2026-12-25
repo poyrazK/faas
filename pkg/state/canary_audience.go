@@ -3,8 +3,11 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/api/canary"
@@ -118,4 +121,82 @@ func (d Deployment) CanaryAudienceDeadline() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return d.CanaryStepStartedAt.Add(duration + api.CanaryAudienceMaxWait), true
+}
+
+// CanaryAudienceStageReader reports whether an app has a canary in its
+// customer stage.
+type CanaryAudienceStageReader interface {
+	AppInCanaryAudienceStage(ctx context.Context, appID string) (bool, error)
+}
+
+// RolloutHoldStartReader reads when the current canary step was first held
+// for a rule. ok is false when it was not.
+type RolloutHoldStartReader interface {
+	FirstRolloutHoldAt(ctx context.Context, deploymentID, rule string) (at time.Time, ok bool, err error)
+}
+
+var (
+	_ CanaryAudienceStageReader = (*PgStore)(nil)
+	_ CanaryAudienceStageReader = (*MemStore)(nil)
+	_ RolloutHoldStartReader    = (*PgStore)(nil)
+	_ RolloutHoldStartReader    = (*MemStore)(nil)
+)
+
+// AppInCanaryAudienceStage implements CanaryAudienceStageReader.
+func (s *PgStore) AppInCanaryAudienceStage(ctx context.Context, appID string) (bool, error) {
+	active, err := sqlc.New().AppInCanaryAudienceStage(ctx, s.pool, uuidToPgtype(appID))
+	if err != nil {
+		return false, fmt.Errorf("read customer stage: %w", err)
+	}
+	return active, nil
+}
+
+// AppInCanaryAudienceStage mirrors PgStore.
+func (m *MemStore) AppInCanaryAudienceStage(_ context.Context, appID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range m.deployments {
+		if d.AppID == appID && d.Status == DeployLive && d.DeletedAt == nil && d.InCanaryAudienceStage() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// FirstRolloutHoldAt implements RolloutHoldStartReader.
+func (s *PgStore) FirstRolloutHoldAt(ctx context.Context, deploymentID, rule string) (time.Time, bool, error) {
+	at, err := sqlc.New().FirstRolloutHold(ctx, s.pool, sqlc.FirstRolloutHoldParams{DeploymentID: uuidToPgtype(deploymentID), Rule: rule})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read first rollout hold: %w", err)
+	}
+	return at.Time, true, nil
+}
+
+// FirstRolloutHoldAt mirrors PgStore.
+func (m *MemStore) FirstRolloutHoldAt(_ context.Context, deploymentID, rule string) (time.Time, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deploymentByAnyIDLocked(deploymentID)
+	if !ok || d.CanaryStepStartedAt == nil {
+		return time.Time{}, false, nil
+	}
+	var first time.Time
+	for _, a := range m.deploymentAudit {
+		var data struct {
+			Decision struct {
+				Rule string `json:"rule"`
+			} `json:"decision"`
+		}
+		if a.Kind != DeployRolloutHeld || !sameDeploymentID(a.DeploymentID.String(), d.ID) || a.At.Before(*d.CanaryStepStartedAt) ||
+			json.Unmarshal(a.Data, &data) != nil || data.Decision.Rule != rule {
+			continue
+		}
+		if first.IsZero() || a.At.Before(first) {
+			first = a.At
+		}
+	}
+	return first, !first.IsZero(), nil
 }
