@@ -1,4 +1,4 @@
--- filename: 20261225193452100_alert_agent_run_metrics.sql
+-- filename: 20261225202350100_alert_agent_run_metrics.sql
 -- migration-compat: expand
 -- ADR-20261225110748 step 1: agent_run_failures counts hosted agent runs that
 -- failed, timed out or ran out of memory; agent_missed_runs counts an agent's

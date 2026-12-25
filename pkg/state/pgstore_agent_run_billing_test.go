@@ -32,13 +32,13 @@ func TestPgStoreAgentRunBilling(t *testing.T) {
 		VALUES ($1::uuid, 1, $2::uuid, 'codex', 'triage', 300)`, agentID, account.ID); err != nil {
 		t.Fatalf("insert agent version: %v", err)
 	}
-	// record inserts a run and its one usage record, as agentd does when
-	// the run's VM ends, recorded age ago.
+	// record inserts an ended run and its one usage record, as agentd does
+	// when the run's VM ends, recorded age ago.
 	record := func(billableMBMs int64, age time.Duration) string {
 		t.Helper()
 		var runID string
-		if err := pool.QueryRow(ctx, `INSERT INTO agent_runs (account_id, agent_id, agent_version, trigger, timeout_sec)
-			VALUES ($1::uuid, $2::uuid, 1, 'api', 300) RETURNING id::text`, account.ID, agentID).Scan(&runID); err != nil {
+		if err := pool.QueryRow(ctx, `INSERT INTO agent_runs (account_id, agent_id, agent_version, trigger, timeout_sec, state, finished_at)
+			VALUES ($1::uuid, $2::uuid, 1, 'api', 300, 'succeeded', now()) RETURNING id::text`, account.ID, agentID).Scan(&runID); err != nil {
 			t.Fatalf("insert run: %v", err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_usage (run_id, account_id, method, samples, expected_samples,
@@ -127,6 +127,24 @@ func TestPgStoreAgentRunBilling(t *testing.T) {
 	}
 	if n := agentRunUsageRows(t, pool, ctx, old); n != 0 {
 		t.Fatalf("an old record wrote %d usage rows", n)
+	}
+
+	// A run that has not ended is not metered yet: if its machine was lost,
+	// the next attempt replaces the record (ADR-20261224110000).
+	unended := record(512*1000, 0)
+	for _, state := range []string{"running", "queued", "starting"} {
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state=$2, finished_at=NULL WHERE id=$1::uuid`, unended, state); err != nil {
+			t.Fatal(err)
+		}
+		if got := meter(api.SandboxRunningBillingLive); got.Sessions != 0 {
+			t.Fatalf("metered a %s run: %+v", state, got)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state='failed', finished_at=now() WHERE id=$1::uuid`, unended); err != nil {
+		t.Fatal(err)
+	}
+	if got := meter(api.SandboxRunningBillingLive); got.Sessions != 1 {
+		t.Fatalf("an ended run was not metered: %+v", got)
 	}
 
 	// The account's month usage counts the run with its sessions.
