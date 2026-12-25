@@ -28,6 +28,9 @@ type memAnalyticsEvent struct {
 }
 
 func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
+	if e.source == AnalyticsSourceBrowser && (kind == AnalyticsUnitExposureSubject || kind == AnalyticsUnitExposureCustomer) {
+		return AnalyticsUnitRef{}, false // browser events never feed experiments
+	}
 	if subject, _ := analyticsSubjectUnit(kind); subject {
 		return AnalyticsUnitRef{SubjectHash: e.subjectHash}, e.subjectHash != nil
 	}
