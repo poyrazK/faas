@@ -15716,7 +15716,12 @@ type RunSandboxPause struct {
 	// base its memory may upload as a delta against (ADR-20261122132055
 	// memory delta amendment). vmmd uses it only with sandbox_capture_deltas
 	// on, for a Diff capture over at most half the image.
-	DeltaBaseKey  string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// cut_calls ends the calls in flight and pauses, where a pause otherwise
+	// is refused while a call runs: agentd sets it for an account that is held
+	// for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
+	// that predates it refuses as before.
+	CutCalls      bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -15763,6 +15768,13 @@ func (x *RunSandboxPause) GetDeltaBaseKey() string {
 		return x.DeltaBaseKey
 	}
 	return ""
+}
+
+func (x *RunSandboxPause) GetCutCalls() bool {
+	if x != nil {
+		return x.CutCalls
+	}
+	return false
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -29811,11 +29823,12 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0eRunSandboxFork\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
-	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"V\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"s\n" +
 	"\x0fRunSandboxPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
-	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xb8\x01\n" +
+	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\"\xb8\x01\n" +
 	"\x10RunSandboxLocale\x12\x16\n" +
 	"\x06locale\x18\x01 \x01(\tR\x06locale\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x17\n" +

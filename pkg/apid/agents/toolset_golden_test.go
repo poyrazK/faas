@@ -36,6 +36,7 @@ var toolsetSwitches = []struct {
 }{
 	{"extract", func(h *agents.Handler) { h.BrowserExtract = true }},
 	{"form", func(h *agents.Handler) { h.BrowserFormActions = true }},
+	{"browser_type_secret", func(h *agents.Handler) { h.BrowserTypeSecret = true }},
 	{"desktop", func(h *agents.Handler) {
 		h.DesktopOpen = func(context.Context, state.Account, string, []api.SandboxCredential, agentstore.SandboxActionArgs,
 			agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {

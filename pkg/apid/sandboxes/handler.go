@@ -172,6 +172,11 @@ type Handler struct {
 	// 1), once meterd, agentd, schedd and vmmd carry it. It needs
 	// BrowserLive; off, it is sandbox_browser_help_unavailable.
 	BrowserHelp bool
+	// BrowserTypeSecret is FAAS_SANDBOX_BROWSER_TYPE_SECRET: type_secret and
+	// typed credentials on browser sessions (ADR-20261202083459 amendment
+	// 2), once vmmd and the agent base image carry them. It needs
+	// Credentials.
+	BrowserTypeSecret bool
 	// BrowserRequestRules is FAAS_SANDBOX_BROWSER_REQUEST_RULES: request
 	// rules on create and the request-rules route (ADR-20261214102716 §8),
 	// once vmmd and the agent base image carry them. Off, they are
@@ -477,6 +482,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 		}
 	}
 	if prob == nil {
+		prob = h.identity(r, acct, body, &admission)
+	}
+	if prob == nil {
 		prob = h.privateAccess(r, body.Private, &admission)
 	}
 	if prob == nil && body.Template != "" {
@@ -659,15 +667,26 @@ func linkedAppAccessDenied() *api.Problem {
 }
 
 // executionSandbox protects routes that grant entry to, or expose data
-// from, a sandbox whose guest processes can use the linked app.
+// from, a sandbox whose guest processes can use the linked app or identity.
 func (h *Handler) executionSandbox(w http.ResponseWriter, r *http.Request, acct state.Account, operation string) (agentstore.Sandbox, bool) {
+	return h.accessibleSandbox(w, r, acct, operation, sessionAccess)
+}
+
+// readableSandbox protects routes that only report on a sandbox and give no
+// way into it, so its identity needs no scope of its own.
+func (h *Handler) readableSandbox(w http.ResponseWriter, r *http.Request, acct state.Account, operation string) (agentstore.Sandbox, bool) {
+	return h.accessibleSandbox(w, r, acct, operation, linkedAppAccess)
+}
+
+func (h *Handler) accessibleSandbox(w http.ResponseWriter, r *http.Request, acct state.Account, operation string,
+	access func(*http.Request, state.Account, agentstore.Sandbox) *api.Problem) (agentstore.Sandbox, bool) {
 	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, operation, err))
 		return agentstore.Sandbox{}, false
 	}
-	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
-		api.WriteProblem(w, linkedAppAccessDenied())
+	if prob := access(r, acct, sb); prob != nil {
+		api.WriteProblem(w, prob)
 		return agentstore.Sandbox{}, false
 	}
 	return sb, true
@@ -871,7 +890,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
 		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
-		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID}
+		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID, Identity: sb.Identity}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
@@ -890,6 +909,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	if out.Labels == nil {
 		out.Labels = map[string]string{}
 	}
+	out.EndedInError = api.SandboxEndedInError(sb.State)
 	if sb.OutcomeCode != "" {
 		out.Outcome = &api.SandboxOutcome{Code: sb.OutcomeCode, Message: sb.OutcomeMessage}
 	}
