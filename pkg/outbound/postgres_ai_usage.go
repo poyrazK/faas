@@ -264,6 +264,9 @@ func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, inte
 	if plan.lease && record.task != nil {
 		queueTaskCall(batch, opened.limits.accountID, record)
 	}
+	if record.SupplierID != "" {
+		queueSuppliedCharge(batch, opened.limits.accountID, opened.limits.plan, record)
+	}
 	results := tx.SendBatch(ctx, batch)
 	crossings, err := scanAIUsageRows(results, record, opened, plan)
 	if closeErr := results.Close(); err == nil {
@@ -442,7 +445,7 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 		}
 	}
 	if plan.customer {
-		for range 2 {
+		for range aiCustomerRollupStatements(record) {
 			if _, err := results.Exec(); err != nil {
 				return nil, err
 			}

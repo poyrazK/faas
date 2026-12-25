@@ -63,3 +63,14 @@ ON CONFLICT(account_id,installation_id) DO UPDATE SET verified_at=excluded.verif
 
 -- name: GitHubConnectionVerifications :many
 SELECT installation_id,verified_at,access FROM github_connection_verifications WHERE account_id=$1;
+
+-- name: FailAgentContextGitSyncs :exec
+-- Context packages that follow a branch through an installation that lost the
+-- repository (ADR-20261218233807 amendment 10): their status says so instead
+-- of showing the last good sync. No repositories means all of them.
+UPDATE agent_context_git_syncs y SET state='failed', finished_at=now(), owner='', lease_until=NULL,
+ error_code='agent_context_repository_unreadable',
+ error='the Gregale GitHub App no longer has access to '||s.repository||'; give it access again and the package follows the branch as before'
+FROM agent_context_git_sources s
+WHERE s.account_id=y.account_id AND s.name=y.name AND y.pr_number=0 AND s.installation_id=sqlc.arg(installation_id)
+AND (cardinality(sqlc.arg(repositories)::text[])=0 OR lower(s.repository)=ANY(sqlc.arg(repositories)::text[]));

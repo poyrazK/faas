@@ -37,6 +37,39 @@ func queuePersistentVolume(t *testing.T, s *agentstore.Store, runFor time.Durati
 	return sb.ID
 }
 
+// adr: 20261224160500 — a call in flight holds back an ordinary pause, and not
+// the pause of a session whose account is held.
+func TestHeldAccountsPauseCutsCalls(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	id := queuePersistent(t, store, time.Hour)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{id: "pause-calls"}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, id).State == agentstore.SandboxReady })
+	if _, err := store.PauseSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	cuts := func() []bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return append([]bool(nil), fake.pauseCuts...)
+	}
+	waitFor(t, "the refused pause", func() bool { return len(cuts()) == 1 && sandboxState(t, store, id).State == agentstore.SandboxReady })
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET abuse_hold_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	if !<-done {
+		t.Fatal("nothing was claimed")
+	}
+	if sb := sandboxState(t, store, id); sb.State != agentstore.SandboxPaused {
+		t.Fatalf("session = %+v, want paused", sb)
+	}
+	if got := cuts(); len(got) != 2 || got[0] || !got[1] {
+		t.Fatalf("pauses cut calls %v, want only the held account's", got)
+	}
+}
+
 func TestPersistentSandboxPausesOnRequestAndResumes(t *testing.T) {
 	_, store := openStore(t)
 	ctx := context.Background()
@@ -437,18 +470,28 @@ func TestPausedSandboxClosedWithoutAVM(t *testing.T) {
 	}
 }
 
-// adr: 20261207161113 §1 — a resume whose Docker did not start leaves the
-// session paused with its workspace (never failed, which would delete the
-// volume), not retried on its own, and its outcome says why; a later resume
-// clears it.
-func TestSandboxResumeWhoseDockerDidNotStartShowsWhy(t *testing.T) {
+// adr: 20261207161113 §1, 20261223130000 §2 — a resume whose Docker or
+// private access did not start leaves the session paused with its workspace
+// (never failed, which would delete the volume), not retried on its own, and
+// its outcome says why; a later resume clears it.
+func TestSandboxResumeThatDidNotStartShowsWhy(t *testing.T) {
+	for _, tc := range []struct{ script, code, reason string }{
+		{"docker-refused", "docker_unavailable", "dockerd exited before it was ready"},
+		{"private-refused", "private_unavailable", "cannot give private access yet"},
+	} {
+		t.Run(tc.script, func(t *testing.T) { testSandboxResumeShowsWhy(t, tc.script, tc.code, tc.reason) })
+	}
+}
+
+func testSandboxResumeShowsWhy(t *testing.T, script, code, reason string) {
+	t.Helper()
 	_, store := openStore(t)
 	ctx := context.Background()
 	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
 	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{})
 	id, _ := pausedSession(t, store, sbx, fake)
 	fake.mu.Lock()
-	fake.scripts[id] = "docker-refused"
+	fake.scripts[id] = script
 	fake.mu.Unlock()
 	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
 		t.Fatal(err)
@@ -458,10 +501,10 @@ func TestSandboxResumeWhoseDockerDidNotStartShowsWhy(t *testing.T) {
 	}
 	sb := sandboxState(t, store, id)
 	if sb.State != agentstore.SandboxPaused || sb.ResumeRequestedAt != nil {
-		t.Fatalf("after Docker failed on resume = %+v, want paused with no retry", sb)
+		t.Fatalf("after a refused resume = %+v, want paused with no retry", sb)
 	}
-	if sb.OutcomeCode != "docker_unavailable" || !strings.Contains(sb.OutcomeMessage, "dockerd exited before it was ready") {
-		t.Fatalf("outcome = %q %q, want docker_unavailable with the guest's reason", sb.OutcomeCode, sb.OutcomeMessage)
+	if sb.OutcomeCode != code || !strings.Contains(sb.OutcomeMessage, reason) {
+		t.Fatalf("outcome = %q %q, want %s with the guest's reason", sb.OutcomeCode, sb.OutcomeMessage, code)
 	}
 	fake.mu.Lock()
 	delete(fake.scripts, id)

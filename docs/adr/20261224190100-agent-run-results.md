@@ -78,6 +78,10 @@ does not change, and an outcome the platform caused is kept.
 With `continue_from`, a run that kept its workspace goes on from where the money
 ran out.
 
+For an agent sold to customers (ADR-20261222164500), only the seller can set it.
+It does not change what the run may charge: that maximum still comes from the
+version's cap, so a customer never pays more than the offer showed.
+
 ## Limits of this change
 
 - A run that fails writes no check. A required check then stays missing, which

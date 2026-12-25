@@ -7,7 +7,16 @@ CREATE TABLE accounts (
  id uuid NOT NULL,
  plan text NOT NULL,
  status text NOT NULL,
- abuse_hold_at timestamptz
+ suspended_reason text,
+ abuse_hold_at timestamptz,
+ abuse_hold_reason text
+);
+CREATE TABLE account_abuse_strikes (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ account_id uuid NOT NULL,
+ reason text NOT NULL,
+ app_id uuid,
+ struck_at timestamptz NOT NULL
 );
 CREATE TABLE orgs (
  id uuid NOT NULL,
@@ -15,7 +24,12 @@ CREATE TABLE orgs (
  personal_owner_account_id uuid,
  deleted_pending boolean NOT NULL,
  plan text NOT NULL,
- slug text NOT NULL
+ slug text NOT NULL,
+ status text NOT NULL,
+ suspended_reason text,
+ abuse_hold_at timestamptz,
+ abuse_hold_reason text,
+ updated_at timestamptz NOT NULL
 );
 CREATE TABLE api_consumers (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -53,7 +67,8 @@ CREATE TABLE notification_channels (
 CREATE TABLE platform_tenants (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
- status text NOT NULL
+ status text NOT NULL,
+ name text NOT NULL
 );
 CREATE TABLE app_webhooks (
  id uuid NOT NULL,
@@ -336,6 +351,7 @@ CREATE TABLE sandbox_sessions (
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
  placed_instance_id text,
  requires_app_read boolean NOT NULL DEFAULT false,
+ identity_name text,
  pinned_template_rootfs_key text,
  pinned_registry_rootfs_key text,
  pinned_template_start_cmd text,
@@ -1345,6 +1361,22 @@ CREATE TABLE sandbox_cli_apps (
  issued_by_account_session boolean NOT NULL DEFAULT false
 );
 
+CREATE TABLE sandbox_private_apps (
+ sandbox_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ environment text NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, app_id, environment)
+);
+
+CREATE TABLE sandbox_private_members (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ group_name text NOT NULL,
+ name text NOT NULL
+);
+
 CREATE TABLE agent_event_webhooks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,
@@ -2121,6 +2153,104 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
+-- ADR-20261222164500 slice 2 (migration 20261224201203200).
+ALTER TABLE agent_runs ADD COLUMN offer_revision integer;
+ALTER TABLE agent_runs ADD COLUMN customer_started boolean NOT NULL DEFAULT false;
+CREATE TABLE agent_offers (
+ agent_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'active',
+ latest_revision integer NOT NULL DEFAULT 1,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_offer_revisions (
+ agent_id uuid NOT NULL,
+ revision integer NOT NULL,
+ title text NOT NULL,
+ description text NOT NULL DEFAULT '',
+ agent_version integer,
+ pricing_model text NOT NULL,
+ price_millicents bigint NOT NULL,
+ ai_markup_basis_points integer NOT NULL DEFAULT 0,
+ compute_millicents_per_gb_hour bigint NOT NULL DEFAULT 0,
+ charge_failed_runs boolean NOT NULL DEFAULT false,
+ model_key text NOT NULL DEFAULT 'seller',
+ input_schema json,
+ customer_start boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE platform_tenant_model_keys (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ provider text NOT NULL,
+ authorization_sealed bytea NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (tenant_id, provider)
+);
+CREATE TABLE agent_run_charge_queue (
+ run_id uuid PRIMARY KEY,
+ max_millicents bigint NOT NULL
+);
+CREATE TABLE platform_tenant_rate_cards (
+ platform_tenant_id uuid NOT NULL,
+ currency text NOT NULL,
+ unit text NOT NULL,
+ effective_from timestamptz NOT NULL
+);
+CREATE TABLE platform_tenant_plans (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ currency text NOT NULL
+);
+CREATE TABLE platform_tenant_plan_agents (
+ plan_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ included_runs_per_month bigint NOT NULL DEFAULT 0,
+ max_runs_per_day integer,
+ max_concurrent integer,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- ADR-20261222164500 slice 4 (migration 20261224201203600).
+CREATE TABLE agent_customer_settings (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ tenant_id uuid,
+ starts_paused boolean NOT NULL DEFAULT false,
+ monthly_spend_millicents bigint,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE NULLS NOT DISTINCT (account_id, tenant_id)
+);
+-- meterd writes charges and pkg/state owns the tables below; only the
+-- columns a customer's runs and limits read.
+CREATE TABLE agent_run_charges (
+ run_id uuid PRIMARY KEY,
+ tenant_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ amount_millicents bigint NOT NULL,
+ reason text NOT NULL,
+ finished_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_charge_waivers (
+ run_id uuid PRIMARY KEY
+);
+CREATE TABLE platform_tenant_plan_assignments (
+ tenant_id uuid NOT NULL,
+ plan_id uuid NOT NULL,
+ effective_from timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE platform_tenant_spend_caps (
+ platform_tenant_id uuid PRIMARY KEY,
+ capped boolean NOT NULL DEFAULT false,
+ month_start timestamptz
+);
+CREATE TABLE platform_tenant_overdue_holds (
+ platform_tenant_id uuid PRIMARY KEY
+);
 CREATE TABLE sandbox_tool_spend (
  tool_id uuid NOT NULL,
  period_start timestamptz NOT NULL,
@@ -2266,4 +2396,17 @@ CREATE TABLE agent_images (
  created_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, digest)
+);
+
+-- migrations/20261224201203800_agent_page_sessions.sql
+CREATE TABLE agent_page_sessions (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ seller_name text NOT NULL,
+ scopes text[] NOT NULL,
+ link_sha256 text,
+ session_sha256 text,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
 );

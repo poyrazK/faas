@@ -299,8 +299,11 @@ type Admission struct {
 	// it answers (ADR-20261030125501 §4).
 	Callback *RunCallback
 	// Issue links a run to the issue it explains (ADR-20261223090000).
-	Issue  *IssueLink
-	Limits AdmitLimits
+	Issue *IssueLink
+	// Customer is set when the tenant starts the run itself, with its own
+	// token (ADR-20261222164500 §7).
+	Customer *CustomerStart
+	Limits   AdmitLimits
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -688,13 +691,16 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return nil
 			}
 		}
-		number := a.Version
-		if number == 0 {
-			if number, err = s.defaultVersion(ctx, tx, agent, a.AccountID, a.DeploymentID); err != nil {
+		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
+		if err != nil {
+			return err
+		}
+		if a.Customer != nil {
+			if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
 				return err
 			}
 		}
-		id, err = s.admitVersion(ctx, tx, a, agent.ID, number)
+		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, offer)
 		return err
 	})
 	if err != nil {
@@ -705,14 +711,20 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 }
 
 // admitVersion checks the run's limits and targets against the version and
-// inserts the run with its links.
-func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int) (string, error) {
+// inserts the run with its links. The run is charged under offer; an offer
+// of revision 0 charges nothing.
+func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int, offer Offer) (string, error) {
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
 		return "", err
 	}
 	if err := s.checkAdmission(ctx, tx, a, version); err != nil {
 		return "", err
+	}
+	if offer.Revision != 0 {
+		if err := s.checkOffer(ctx, tx, a, offer, version); err != nil {
+			return "", err
+		}
 	}
 	// A follow-up run gets the checkout with the workspace and fetches
 	// nothing, so it needs no installation.
@@ -726,7 +738,7 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
 		return "", err
 	}
-	id, err := s.insertRun(ctx, tx, a, agentID, version)
+	id, err := s.insertRun(ctx, tx, a, agentID, version, offer)
 	if err != nil {
 		return "", err
 	}
@@ -831,7 +843,7 @@ func (s *Store) resolveInstallation(ctx context.Context, tx pgx.Tx, accountID st
 	return installation, nil
 }
 
-func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version) (string, error) {
+func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer) (string, error) {
 	inputs := a.Inputs
 	if len(inputs) == 0 {
 		inputs = json.RawMessage(`{}`)
@@ -845,6 +857,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
 		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -860,9 +873,19 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if w := a.Workflow; w != nil {
 		params.WorkflowRunID, params.WorkflowStep, params.WorkflowEvent = optText(w.RunID), optText(w.Step), optText(w.Event)
 	}
+	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
+	if err != nil {
+		return "", err
+	}
 	id, err := s.q.InsertAgentRun(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
+	}
+	if offer.Revision != 0 {
+		// meterd charges the run once it finishes (ADR-20261222164500 §3).
+		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun}); err != nil {
+			return "", fmt.Errorf("queue agent run charge: %w", err)
+		}
 	}
 	return id, nil
 }
