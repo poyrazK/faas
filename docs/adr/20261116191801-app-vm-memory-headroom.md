@@ -106,12 +106,20 @@ or more reached `memory.max` before the kernel slowed it at all. The metal
 tests behind amendment "app memory.high" used 256 MB and 1 GB VMs and passed.
 At 1/32 (3.1%) the delay at the fence is about 60 ms per batch for every size.
 
-Measured on metal (EC2 nested KVM, kernel 7.0, 2 GB guest holding 80% of its
-RAM, four parallel writers). How far usage passes `memory.high` depends on how
-long pages stay under writeback, not on the fence: 11-18 MB on the plain NVMe,
-20-28 MB with its writes limited to 80 MB/s, 30 MB at 30 MB/s. At 30 MB/s the
-24 MB headroom was OOM-killed within 10 s in both runs, with prod's
-signature; 64 MB survived both with 34 MB to spare.
+Measured on metal (EC2 nested KVM, kernel 7.0; a guest holding 80% of its RAM,
+four parallel writers, the disk limited to 30 MB/s), usage passes
+`memory.high` by about 1.5% of the VM's RAM at every size:
+
+| RAM | Peak over `memory.high` | 24 MB headroom | Scaled headroom |
+| --- | --- | --- | --- |
+| 512 MB | 9 MB | survives | 24 MB, the same |
+| 1 GB | 15-16 MB | survives, 8 MB to spare | 32 MB, 17 MB to spare |
+| 2 GB | 30 MB | OOM-killed within 10 s, 2 of 2 | 64 MB, 34 MB to spare, 2 of 2 |
+| 4 GB | 60 MB | OOM-killed within 30 s | 128 MB, 68 MB to spare |
+
+A faster disk leaves fewer pages under writeback: at 2 GB the overshoot was
+20-28 MB at 80 MB/s and 11-18 MB at full NVMe speed, which is why the kill
+was rare.
 
 **A session whose VM ends says so.** The same kills showed that nobody ended
 the session: vmmd sent the exit to schedd as an app liveness failure, which
