@@ -45,7 +45,7 @@ func (p *webAgentPlan) findSuppliedModel(ctx context.Context, client *api.Client
 		return nil
 	}
 	if p.integrationID != "" || p.keyExplicit {
-		return fmt.Errorf("Gregale supplies %s, so it needs no key and no --integration", p.model)
+		return fmt.Errorf("%s is supplied by Gregale, so it needs no key and no --integration", p.model)
 	}
 	models, err := client.ListGregaleAIModels(ctx)
 	if err != nil {
