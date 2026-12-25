@@ -33,6 +33,14 @@ const (
 	sandboxAllowanceMessage = "the account used up its Free plan's included compute for this month; sandboxes start again next month or on a paid plan"
 )
 
+// sandboxBlockedMessages is the reason on a session stopped because its
+// account may run nothing (ADR-20261224160500).
+var sandboxBlockedMessages = map[string]string{
+	agentstore.SandboxOutcomeAccountSuspended: "the account is suspended",
+	agentstore.SandboxOutcomeAccountHeld:      "the account is on hold for review; contact support",
+	agentstore.SandboxOutcomeAccountDeleted:   "the account is being deleted",
+}
+
 // sandboxKeyGuardStore is the sandbox store's part this file uses.
 type sandboxKeyGuardStore interface {
 	CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, message string) ([]agentstore.SandboxRef, error)
@@ -40,6 +48,8 @@ type sandboxKeyGuardStore interface {
 	DeadKeysWithOpenSandboxes(ctx context.Context, limit int) ([]string, error)
 	FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]string, error)
 	StopAccountSandboxesForAllowance(ctx context.Context, accountID, message string) ([]agentstore.SandboxRef, error)
+	BlockedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]agentstore.BlockedSandboxAccount, error)
+	StopAccountSandboxes(ctx context.Context, accountID, code, message string) ([]agentstore.SandboxRef, error)
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
 	MeterAgentRunUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
 	MeterSandboxRunningUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
@@ -77,6 +87,7 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 	}
 	s.meterSandboxRunningUse(ctx, st)
 	s.stopSandboxesPastAllowance(ctx, st)
+	s.stopSandboxesOfBlockedAccounts(ctx, st)
 	s.mailSandboxRunningBillingNotices(ctx)
 	charges, err := st.ChargeSandboxBudgets(ctx, api.OverageMillicentsPerGBHour, api.ScopeAgent, api.MCPLoginKeyLabel)
 	if err != nil {
@@ -112,6 +123,34 @@ func (s *server) stopSandboxesPastAllowance(ctx context.Context, st sandboxKeyGu
 		}
 		if len(refs) > 0 {
 			s.log.Info("sandbox_key_guard.allowance_stopped", "account_id", accountID, "sessions", len(refs))
+		}
+	}
+}
+
+// stopSandboxesOfBlockedAccounts stops the sessions of accounts that are
+// suspended, held for abuse or waiting for deletion (ADR-20261224160500). The
+// paths that block an account park its apps, and a sandbox session is not
+// one. Persistent sessions pause and paused ones stay, because an operator
+// can lift a suspension or a hold, and the owner can take back a deletion.
+func (s *server) stopSandboxesOfBlockedAccounts(ctx context.Context, st sandboxKeyGuardStore) {
+	accounts, err := st.BlockedAccountsWithRunningSandboxes(ctx, sandboxKeyGuardBatch)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.blocked_accounts", "err", err)
+		return
+	}
+	for _, a := range accounts {
+		refs, err := st.StopAccountSandboxes(ctx, a.AccountID, a.Reason, sandboxBlockedMessages[a.Reason])
+		if err != nil {
+			s.log.Warn("sandbox_key_guard.blocked_stop", "account_id", a.AccountID, "reason", a.Reason, "err", err)
+			continue
+		}
+		for _, ref := range refs {
+			s.audit.Emit(ctx, "sandbox.account_stopped", &ref.AccountID, map[string]any{
+				"sandbox_id": ref.ID, "reason": a.Reason,
+			})
+		}
+		if len(refs) > 0 {
+			s.log.Info("sandbox_key_guard.blocked_stopped", "account_id", a.AccountID, "reason", a.Reason, "sessions", len(refs))
 		}
 	}
 }

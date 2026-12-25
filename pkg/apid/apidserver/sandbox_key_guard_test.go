@@ -6,6 +6,7 @@ package apidserver_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -25,6 +26,7 @@ type fakeSandboxKeys struct {
 	accountID string
 	dead      []string
 	suspended []string
+	blocked   []agentstore.BlockedSandboxAccount
 	charges   []agentstore.SandboxBudgetCharge
 
 	mu      sync.Mutex
@@ -44,6 +46,20 @@ func (f *fakeSandboxKeys) StopAccountSandboxesForAllowance(_ context.Context, ac
 	defer f.mu.Unlock()
 	f.stopped = append(f.stopped, accountID)
 	return []agentstore.SandboxRef{{ID: "00000000-0000-4000-8000-0000000000cc", AccountID: accountID}}, nil
+}
+
+func (f *fakeSandboxKeys) BlockedAccountsWithRunningSandboxes(context.Context, int) ([]agentstore.BlockedSandboxAccount, error) {
+	return f.blocked, nil
+}
+
+func (f *fakeSandboxKeys) StopAccountSandboxes(_ context.Context, accountID, code, message string) ([]agentstore.SandboxRef, error) {
+	if message == "" {
+		return nil, fmt.Errorf("no message for %s", code)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, closedByKey{"account:" + accountID, code})
+	return []agentstore.SandboxRef{{ID: "00000000-0000-4000-8000-0000000000dd", AccountID: accountID}}, nil
 }
 
 func (f *fakeSandboxKeys) CloseSandboxesCreatedByKey(_ context.Context, keyID, code, _ string) ([]agentstore.SandboxRef, error) {
@@ -162,6 +178,19 @@ func TestSandboxKeyGuard(t *testing.T) {
 			}
 			if got := fake.closes(); len(got) != 0 {
 				t.Fatalf("%s: closes = %+v, want none", tc.name, got)
+			}
+		}
+	})
+
+	// adr: 20261224160500 — the pass stops the sessions of accounts that may
+	// run nothing, each with its reason.
+	t.Run("guard pass stops sessions of blocked accounts", func(t *testing.T) {
+		for _, reason := range []string{agentstore.SandboxOutcomeAccountSuspended, agentstore.SandboxOutcomeAccountHeld, agentstore.SandboxOutcomeAccountDeleted} {
+			fake := &fakeSandboxKeys{accountID: e.acct.ID, blocked: []agentstore.BlockedSandboxAccount{{AccountID: e.acct.ID, Reason: reason}}}
+			e.s.SetSandboxKeyGuardForTest(fake)
+			e.s.GuardSandboxKeysForTest(ctx)
+			if got, want := fake.closes(), []closedByKey{{"account:" + e.acct.ID, reason}}; !slices.Equal(got, want) {
+				t.Fatalf("%s: stopped %+v, want %+v", reason, got, want)
 			}
 		}
 	})

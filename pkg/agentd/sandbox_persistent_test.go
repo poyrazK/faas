@@ -37,6 +37,39 @@ func queuePersistentVolume(t *testing.T, s *agentstore.Store, runFor time.Durati
 	return sb.ID
 }
 
+// adr: 20261224160500 — a call in flight holds back an ordinary pause, and not
+// the pause of a session whose account is held.
+func TestHeldAccountsPauseCutsCalls(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	id := queuePersistent(t, store, time.Hour)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{id: "pause-calls"}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, id).State == agentstore.SandboxReady })
+	if _, err := store.PauseSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	cuts := func() []bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return append([]bool(nil), fake.pauseCuts...)
+	}
+	waitFor(t, "the refused pause", func() bool { return len(cuts()) == 1 && sandboxState(t, store, id).State == agentstore.SandboxReady })
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET abuse_hold_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	if !<-done {
+		t.Fatal("nothing was claimed")
+	}
+	if sb := sandboxState(t, store, id); sb.State != agentstore.SandboxPaused {
+		t.Fatalf("session = %+v, want paused", sb)
+	}
+	if got := cuts(); len(got) != 2 || got[0] || !got[1] {
+		t.Fatalf("pauses cut calls %v, want only the held account's", got)
+	}
+}
+
 func TestPersistentSandboxPausesOnRequestAndResumes(t *testing.T) {
 	_, store := openStore(t)
 	ctx := context.Background()

@@ -392,18 +392,58 @@ UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), u
 
 -- agentd (ADR-20261027090014 §1) owns every transition after queued.
 
--- name: ListClaimableAgentRuns :many
--- Oldest first. Rows another replica holds are skipped, not waited on. A
--- suspended tenant's run never starts (ADR-20261222164500 §2), and runs
--- customers started past their share of the account's concurrency are left
--- out, so they never fill the window ahead of the seller's own (§7).
-SELECT r.id::text AS id, r.account_id::text AS account_id, r.customer_started FROM agent_runs r
- WHERE r.state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
-   WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
-  AND (NOT r.customer_started OR (SELECT count(*) FROM agent_runs l
-         WHERE l.account_id=r.account_id AND l.customer_started AND l.state IN ('starting','running','delivering'))
-       < coalesce((SELECT (sqlc.arg(customer_max)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)] FROM accounts a WHERE a.id=r.account_id), 0))
- ORDER BY r.queued_at, r.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF r SKIP LOCKED;
+-- name: ListClaimableAgentRunAccounts :many
+-- The accounts with a run to start: the fewest started runs first, then the
+-- longest wait. One row per account, so one account's backlog neither fills
+-- the claim window nor takes a slot before an account with fewer runs.
+-- An account's runs keep their order. When its oldest run went back to the
+-- queue (which moves updated_at), the account waits retry_delay_seconds, so
+-- a run no node can place does not take every turn. A queued run asked to
+-- cancel, as when its issue is erased, does not wait: claiming it ends it.
+-- No other run of an account that is suspended, held for abuse or waiting
+-- for deletion is claimed (ADR-20261224160500, as SandboxAccountBlocked).
+-- Two kinds of run are left out before the oldest is picked, so they never
+-- hold back the runs behind them (ADR-20261222164500): a suspended tenant's
+-- (§2), and those customers started past their share of the account's
+-- concurrency (§7).
+-- The list locks nothing: ClaimRun takes the account's lock and reads its
+-- oldest run again with ReadClaimableAgentRunHead.
+WITH heads AS (
+ SELECT DISTINCT ON (r.account_id) r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+  WHERE r.state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+    WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
+   AND (NOT r.customer_started OR (SELECT count(*) FROM agent_runs l
+          WHERE l.account_id=r.account_id AND l.customer_started AND l.state IN ('starting','running','delivering'))
+        < coalesce((SELECT (sqlc.arg(customer_max)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)] FROM accounts a WHERE a.id=r.account_id), 0))
+  ORDER BY r.account_id, r.queued_at, r.id
+)
+SELECT h.account_id::text AS account_id FROM heads h
+ CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
+  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
+ WHERE h.cancel_requested_at IS NOT NULL OR (
+  (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision))
+  AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=h.account_id AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL))))
+ ORDER BY live.started, h.queued_at, h.id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ReadClaimableAgentRunHead :one
+-- The account's oldest queued run ListClaimableAgentRunAccounts would pick,
+-- unless it waits for its next try or the account is blocked. customer_room
+-- says whether a run a customer started may still start. Read under the
+-- account's lock, so it sees every claim committed before it.
+SELECT h.id::text AS id FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+  WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state='queued'
+   AND NOT EXISTS (SELECT 1 FROM platform_tenants t WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
+   AND (sqlc.arg(customer_room)::boolean OR NOT r.customer_started)
+  ORDER BY r.queued_at, r.id LIMIT 1) h
+ WHERE h.cancel_requested_at IS NOT NULL OR (
+  (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision))
+  AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=h.account_id AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL))));
 
 -- name: AgentRunQueueStats :one
 -- Every account's queued runs and how long the oldest has waited, for
@@ -419,12 +459,14 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-runs:' || sqlc.arg(acco
 
 -- name: AccountAgentLoad :one
 -- Live sandbox sessions share the account's concurrency with live runs
--- (ADR-20261027090013 §7).
-SELECT a.plan,
-  ((SELECT count(*) FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering'))
-   + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live,
-  (SELECT count(*) FROM agent_runs r WHERE r.account_id=a.id AND r.customer_started AND r.state IN ('starting','running','delivering'))::integer AS customer_live
- FROM accounts a WHERE a.id=sqlc.arg(account_id)::text::uuid;
+-- (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
+-- those customers started.
+SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS customer_live,
+  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
+ FROM accounts a CROSS JOIN LATERAL
+  (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
+    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
+ WHERE a.id=sqlc.arg(account_id)::text::uuid;
 
 -- name: StartAgentRun :execrows
 UPDATE agent_runs SET state='starting', lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
@@ -991,6 +1033,83 @@ SELECT DISTINCT sb.account_id::text AS account_id FROM sandbox_sessions sb
    OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org AND o.status='suspended' AND o.suspended_reason='free_quota'))
  LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: ListBlockedAccountsWithRunningSandboxSessions :many
+-- ADR-20261224160500: accounts (or organizations) under an abuse hold,
+-- waiting for deletion or suspended for another reason than a used-up Free
+-- allowance, that still have a session StopAccountSandboxes would act on.
+-- The reason is the outcome_code of the sessions it closes.
+SELECT DISTINCT sb.account_id::text AS account_id, b.reason::text AS reason
+ FROM sandbox_sessions sb JOIN (
+  SELECT a.id, CASE WHEN a.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN a.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END AS reason
+   FROM accounts a WHERE a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending'
+    OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')
+  UNION ALL
+  SELECT o.id, CASE WHEN o.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN o.deleted_pending OR o.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END
+   FROM orgs o WHERE NOT o.personal_org AND (o.abuse_hold_at IS NOT NULL OR o.deleted_pending OR o.status='deleted_pending'
+    OR (o.status='suspended' AND o.suspended_reason IS DISTINCT FROM 'free_quota'))
+ ) b ON b.id=sb.account_id
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: SandboxAccountBlocked :one
+-- ADR-20261224160500: whether the account (or organization) is suspended,
+-- held for abuse or waiting for deletion. agentd starts none of its sessions.
+SELECT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sqlc.arg(account_id)::text::uuid
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sqlc.arg(account_id)::text::uuid AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))::boolean AS blocked;
+
+-- name: StopSandboxSessionForAbuse :one
+-- ADR-20261112121456 amendment 2: schedd stops the one session whose VM
+-- reached an egress abuse ceiling. A session that keeps nothing is asked to
+-- close with the reason; a persistent one is asked to pause. No row means
+-- the session is not running or was asked within repeat_seconds, so two
+-- schedds that see one signal count it once.
+UPDATE sandbox_sessions SET
+  close_requested_at=CASE WHEN kind='persistent' THEN close_requested_at ELSE now() END,
+  close_reason_code=CASE WHEN kind='persistent' THEN close_reason_code ELSE sqlc.arg(outcome_code)::text END,
+  close_reason_message=CASE WHEN kind='persistent' THEN close_reason_message ELSE sqlc.arg(outcome_message)::text END,
+  pause_requested_at=CASE WHEN kind='persistent' THEN now() ELSE pause_requested_at END,
+  resume_requested_at=CASE WHEN kind='persistent' THEN NULL ELSE resume_requested_at END,
+  updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND close_requested_at IS NULL
+ AND ((kind<>'persistent' AND state IN ('starting','ready','frozen','resuming'))
+   OR (kind='persistent' AND state IN ('ready','frozen')
+     AND (pause_requested_at IS NULL OR pause_requested_at <= now()-make_interval(secs=>sqlc.arg(repeat_seconds)::double precision))))
+RETURNING account_id::text AS account_id;
+
+-- name: RecordSandboxAbuseStrike :exec
+-- The stop's strike (ADR-20261113133500), in the stop's transaction.
+INSERT INTO account_abuse_strikes (account_id, reason, struck_at)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(reason)::text, now());
+
+-- name: HoldStruckAccount :one
+-- Places the ADR-361 account abuse hold on an account (or organization) with
+-- hold_strikes strikes within the window, unless it is held. It runs in the
+-- stop's transaction and once more after it, so of two strikes committed at
+-- once the later call sees both.
+WITH struck AS (
+  SELECT count(*) AS strikes FROM account_abuse_strikes s
+   WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.struck_at > now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision)
+), held_account AS (
+  UPDATE accounts a SET abuse_hold_at=now(), abuse_hold_reason=sqlc.arg(reason)::text FROM struck
+   WHERE a.id=sqlc.arg(account_id)::text::uuid AND a.abuse_hold_at IS NULL AND struck.strikes >= sqlc.arg(hold_strikes)::integer RETURNING a.id
+), held_org AS (
+  UPDATE orgs o SET abuse_hold_at=now(), abuse_hold_reason=sqlc.arg(reason)::text, updated_at=now() FROM struck
+   WHERE o.id=sqlc.arg(account_id)::text::uuid AND NOT o.personal_org AND o.abuse_hold_at IS NULL
+   AND struck.strikes >= sqlc.arg(hold_strikes)::integer RETURNING o.id
+)
+SELECT (EXISTS (SELECT 1 FROM held_account) OR EXISTS (SELECT 1 FROM held_org))::boolean AS held;
+
+-- name: PruneAbuseStrikes :exec
+-- As abusestrikes' PruneStrikes: strikes past the window never count again.
+DELETE FROM account_abuse_strikes WHERE struck_at <= now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision);
+
 -- name: RequestRunningSandboxSessionsCloseByAccount :many
 -- The account's running sessions that keep nothing (not persistent) are
 -- asked to close with the reason; a session already asked is not returned
@@ -1277,13 +1396,21 @@ UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, i
 
 -- name: RenewSandboxSessionLease :one
 -- Renewing also records the last call agentd has seen, so last_activity_at
--- costs no write per call. It returns what apid may have changed.
+-- costs no write per call. It returns what apid may have changed, and
+-- whether a requested pause ends the calls in flight: it does for an account
+-- ListBlockedAccountsWithRunningSandboxSessions names (ADR-20261224160500).
 UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision),
   last_activity_at=greatest(last_activity_at, sqlc.arg(last_activity_at)::timestamptz), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested,
+  (pause_requested_at IS NOT NULL AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sandbox_sessions.account_id
+    AND (a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending' OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')))
+   OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sandbox_sessions.account_id AND NOT o.personal_org
+    AND (o.abuse_hold_at IS NOT NULL OR o.deleted_pending OR o.status='deleted_pending'
+     OR (o.status='suspended' AND o.suspended_reason IS DISTINCT FROM 'free_quota')))))::boolean AS pause_cuts_calls,
+  (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
   (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
   EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
            AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
