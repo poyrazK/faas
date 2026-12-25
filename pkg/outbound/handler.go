@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -449,6 +450,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"The account's AI calls per second are at the plan limit", "1")
 		return
 	}
+	if integration.GregaleSupplied() {
+		if !h.suppliedModelsOn(integration) {
+			h.Metrics.ObserveRejection(metricIntegrationID, codeSuppliedUnavailable)
+			w.Header().Set("X-Gregale-Outbound-Rejection", codeSuppliedUnavailable)
+			writeProblem(w, http.StatusForbidden, codeSuppliedUnavailable, "Models supplied by Gregale are not available to this account", "")
+			return
+		}
+		if r.Method == http.MethodGet && path == aimodels.PathModels {
+			writeSuppliedModels(w, integration)
+			return
+		}
+	}
 	aiEndUser, aiAffinity, ok := aiCallerKeys(r, integration)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "outbound_ai_user_invalid")
@@ -502,7 +515,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var managedAuthorization string
 	var poolKeys []ManagedKey
-	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource != CredentialSourceCustomerSealed {
+	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource != CredentialSourceCustomerSealed && !integration.GregaleSupplied() {
 		managedAuthorization = h.managedAuthorization[integration.ID]
 		if !ValidManagedAuthorization(managedAuthorization) {
 			writeProblem(w, http.StatusServiceUnavailable, "outbound_provider_credential_unavailable", "Outbound provider credential is unavailable", "1")
@@ -558,6 +571,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		bindingAppID = internal.trial.app
 		bindingDailyRequestLimit = integration.BindingDailyRequestLimits[bindingAppID]
 		bindingDailyAITokenLimit = integration.BindingDailyAITokenLimits[bindingAppID]
+	}
+	if integration.GregaleSupplied() {
+		var refused *aiCallRejection
+		if integration, refused = selectSuppliedModel(r, integration, path, aiReq); refused != nil {
+			h.Metrics.ObserveRejection(metricIntegrationID, refused.code)
+			w.Header().Set("X-Gregale-Outbound-Rejection", refused.code)
+			writeProblem(w, refused.status, refused.code, refused.title, "")
+			return
+		}
 	}
 	aiPlan, rejection := planAICall(r, integration, bindingAppID, path, aiReq, aiForm)
 	if aiPlan != nil {
@@ -667,6 +689,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GatewayOwn:                     (isInternal || isReplay) && appID == "",
 		CustomerKey:                    agentRunGrant.CustomerKey,
 	}
+	if integration.Supplied != nil {
+		spec.SupplierID = integration.Supplied.SupplierID
+	}
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && !decision.Granted && batch == nil && realtime == realtimeNone {
 		decision, err = h.admitWithOutputCap(w, r, spec, decision, integration, aiPlan, aiReq)
@@ -709,6 +734,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if call, ok := r.Context().Value(rolloutKey{}).(*rolloutCall); ok {
 		call.admitted++
+	}
+	if integration.Supplied != nil {
+		// Cooldown and breaker state belong to the integration, whose models
+		// can have different suppliers: one failing must not stop the others.
+		decision.CircuitBreakerFailureThreshold = 0
 	}
 	h.Metrics.ObserveAdmission(metricIntegrationID, "granted")
 	h.Metrics.IncInFlight(metricIntegrationID)
@@ -768,6 +798,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer h.dropUnconfirmedBatch(ctx, batch)
 	}
 	var moderation aiModerationOutcome
+	if integration.Supplied != nil {
+		if managedAuthorization, ok = h.prepareSuppliedCall(ctx, w, integration, aiPlan, aiReq); !ok {
+			return
+		}
+	}
 	if agentRunGrant.CustomerKey {
 		if managedAuthorization, ok = h.customerKeyAuthorization(ctx, w, integration, agentRunGrant.TenantID); !ok {
 			return
@@ -829,6 +864,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstreamReq.Header = forwardedHeaders(r.Header)
+	if integration.Supplied != nil {
+		upstreamReq.Header = suppliedRequestHeaders(r.Header)
+	}
 	if integration.AIProvider != "" {
 		// ADR-1435: the transport negotiates compression and decompresses, so
 		// usage and response checks read plain bytes.
@@ -858,6 +896,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheEligible := internal.trial == nil && internal.comparison == nil && workflowIdentity == nil && batch == nil && !isQualification && (outboundCacheRequestEligible(upstreamReq, integration.ResponseCacheTTLSeconds) ||
 		aiCacheEligible(upstreamReq, aiReq, integration.ResponseCacheTTLSeconds))
+	if integration.Supplied != nil && requestCacheControlDisablesCaching(r.Header) {
+		// The supplier's request does not carry the caller's header.
+		cacheEligible = false
+	}
 	cacheKey := ""
 	if cacheEligible {
 		// Keyed before the credential is applied: every key of a pool, and
@@ -940,7 +982,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// the integration's cooldown and breaker nor trips them for others.
 		sharedHealth := !agentRunGrant.CustomerKey
 		cooldown, ok := h.Backend.(ProviderCooldownBackend)
-		if !sharedHealth {
+		if integration.Supplied != nil {
+			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "skipped")
+		} else if !sharedHealth {
 			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "customer_key")
 		} else if !ok {
 			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "unavailable")
@@ -1039,7 +1083,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			trial.sent = true
 		}
 		resp, attempts, err = h.doWithRetries(dependencyCtx, client, upstreamReq, integration.ID, metricIntegrationID,
-			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil)
+			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil, integration.Supplied == nil)
 		if breaker != nil {
 			outcome := outboundCircuitOutcome(resp, err)
 			if outcome != CircuitOutcomeNeutral {
@@ -1052,8 +1096,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			cancel()
 		}
+		cacheTTL := integration.ResponseCacheTTLSeconds
+		if err == nil && integration.Supplied != nil {
+			// Before the cache stores it, so a cached answer is clean too.
+			cacheTTL = suppliedCacheTTL(resp, cacheTTL, time.Now())
+			hideSupplier(resp)
+		}
 		if err == nil && cacheEligible {
-			h.responseCache.storeResponse(cacheKey, resp, integration.ResponseCacheTTLSeconds, time.Now(), h.MaxResponseHeaderBytes, h.MaxResponseHeaders, h.MaxResponseBytes)
+			h.responseCache.storeResponse(cacheKey, resp, cacheTTL, time.Now(), h.MaxResponseHeaderBytes, h.MaxResponseHeaders, h.MaxResponseBytes)
 			if semanticVector != nil && resp.StatusCode == http.StatusOK {
 				// A hit still needs the answer in the response cache.
 				h.semanticIndex.add(integration.ID, semantic.partition, cacheKey, semanticVector)
@@ -1506,6 +1556,12 @@ func admissionRefusalProblem(reason string) (code, title string) {
 	switch {
 	case strings.HasSuffix(reason, ReasonReservationSuffix):
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
+	case reason == ReasonSuppliedCredit:
+		return codeSuppliedCredit, titleSuppliedCredit
+	case reason == ReasonSuppliedCredit+ReasonHeldSuffix:
+		return codeSuppliedCreditHeld, titleSuppliedCreditHeld
+	case reason == ReasonSupplierPaused:
+		return codeSupplierPaused, titleSupplierPaused
 	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
 		return CodeOutboundRateLimited, titleOutboundRateLimited
 	case reason == ReasonCustomerDailyTokenLimit || reason == ReasonCustomerDailyCostLimit:
@@ -1549,7 +1605,7 @@ const sdkRetryWaitLimit = 60
 // within the SDK's wait (official SDK compatibility test, 2026-12-06).
 func refusalWorthRetrying(code, retryAfter string) bool {
 	switch code {
-	case CodeAIReservationExceedsBudget:
+	case CodeAIReservationExceedsBudget, codeSuppliedCredit, codeSupplierPaused:
 		return false
 	case CodeOutboundBudgetExhausted:
 		seconds, err := strconv.Atoi(retryAfter)
@@ -1565,6 +1621,12 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 		w.Header().Set(ShouldRetryHeader, "false")
 	}
 	switch code {
+	case codeSuppliedCredit:
+		writeProblem(w, http.StatusPaymentRequired, codeSuppliedCredit, titleSuppliedCredit, "")
+	case codeSuppliedCreditHeld:
+		writeProblem(w, http.StatusTooManyRequests, codeSuppliedCreditHeld, titleSuppliedCreditHeld, retry)
+	case codeSupplierPaused:
+		writeProblem(w, http.StatusServiceUnavailable, codeSupplierPaused, titleSupplierPaused, retry)
 	case CodeAIReservationExceedsBudget:
 		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
 	case CodeOutboundRateLimited:

@@ -52155,8 +52155,8 @@ components:
         runs_enabled: {type: boolean, description: Whether account policy grants use by stateless Runs.}
         credential_source:
           type: string
-          enum: [operator_env, customer_sealed]
-          description: Who supplies the provider Authorization value.
+          enum: [operator_env, customer_sealed, gregale]
+          description: Who supplies the provider Authorization value; gregale marks the integration for models Gregale supplies.
         credential_configured:
           type: boolean
           description: Whether the selected source currently has a credential; never reveals its value.

@@ -61,6 +61,7 @@ const (
 	operatorConfigFile               = "operator_config.go"  // ADR-132 — operator runtime configuration
 	obsFile                          = "obs.go"              // Obs-Meta + Trace-IDs Mega-PR / C7 — operator obs backend DTOs + ObsHealthResponse
 	corsPresetsFile                  = "cors_preset_dto.go"  // issue #975 #4 PR-B / ADR-129 — CORS preset DTOs
+	aiModelsFile                     = "ai_models.go"        // ADR-20261223123851 — models supplied by Gregale
 	uploadSessionFile                = "upload_session.go"   // issue #1182 §P1 PR-1 — resumable upload session DTOs
 	managedPostgresFile              = "managed_postgres.go"
 	envBatchFile                     = "env_batch.go"        // ADR-20261103171917
@@ -2739,6 +2740,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "obs_input_health.go"),
 		filepath.Join(root, "pkg", "api", "obs_wake.go"),
 		filepath.Join(root, "pkg", "api", corsPresetsFile),
+		filepath.Join(root, "pkg", "api", aiModelsFile),
 		filepath.Join(root, "pkg", "api", canaryCustomStageFile),
 		filepath.Join(root, "pkg", "api", uploadSessionFile),
 		filepath.Join(root, "pkg", "api", managedPostgresFile),

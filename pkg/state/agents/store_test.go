@@ -247,7 +247,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261223213000: a session's OIDC identity.
-		"20261225003421100_sandbox_session_identity.sql"} {
+		"20261225022833100_sandbox_session_identity.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

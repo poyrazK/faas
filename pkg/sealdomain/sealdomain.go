@@ -167,6 +167,7 @@ var registry = []Spec{
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
 		cols("outbound_integration_credential_keys", "authorization_sealed"),
+		cols("ai_model_suppliers", "authorization_sealed"),
 		// ADR-20261222164500 slice 3: a platform tenant's own model keys.
 		cols("platform_tenant_model_keys", "authorization_sealed"),
 		// ADR-20261027090017: a seller's OAuth clients and what its tenants
