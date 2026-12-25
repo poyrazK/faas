@@ -67110,11 +67110,12 @@ paths:
     post:
       tags: [queues]
       operationId: queueSend
-      summary: Enqueue a row on the per-app FIFO queue.
+      summary: Send a message to one of the app's queues.
       description: |
-        Cap-checked against the plan's MaxQueueDepth (Hobby 5, Pro 25,
-        Scale 100). The drain re-checks at dispatch tick. API keys require
-        `queues:send`, `deploy:write`, or `admin`.
+        Refused with 429 when the app's pending messages are at the plan's
+        limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+        pending bytes are. API keys require `queues:send`, `deploy:write`,
+        or `admin`.
       x-faas-queue-leases: false
       parameters:
         - $ref: '#/components/parameters/Slug'
@@ -67132,8 +67133,15 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueueSendResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PlanSourceBytes' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/send-batch:
     post:
@@ -67163,8 +67171,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/QueueSendBatchResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PlanSourceBytes' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/postgres-changes:
     get:
@@ -67583,9 +67597,11 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queue-bindings:
     description: Production queue bindings. Stage environment or scope queries are rejected before production access or idempotent replay. Stage definitions use the project environment workload queue-bindings endpoint.
@@ -67616,8 +67632,10 @@ paths:
                 items: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags: [queues]
       operationId: createQueueBinding
@@ -67638,9 +67656,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queue-bindings/{id}:
     description: Production queue binding identity. Stage environment or scope queries are rejected; stage definitions use logical names in the project environment workload queue-bindings endpoint.
@@ -67659,8 +67680,10 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     patch:
       tags: [queues]
       operationId: updateQueueBinding
@@ -67678,9 +67701,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
       tags: [queues]
       operationId: deleteQueueBinding
@@ -67689,8 +67715,11 @@ paths:
         '204': { description: Queue binding deleted. }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queue-bindings/{id}/status:
     description: Production consumer status. Stage environment or scope queries are rejected before reading production counters.
@@ -67716,8 +67745,11 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingStatusResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/receive:
     post:
@@ -67738,9 +67770,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/QueueReceiveResponse' }
         '204': { description: No row dispatched within the budget. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{id}/ack:
     post:
@@ -67754,9 +67791,13 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204': { description: No body. The ack (or a re-ack) was accepted. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ADR-1140 — pull leases for worker and job consumers.
   /v1/apps/{slug}/queues/{queue}/leases:
@@ -67791,9 +67832,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{queue}/leases:ack:
     post:
@@ -67817,8 +67861,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseReceiptsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{queue}/leases:nack:
     post:
@@ -67847,8 +67895,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseReceiptsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{queue}/leases:extend:
     post:
@@ -67872,8 +67924,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseReceiptsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # Issue #394 — queue introspection (read-only).
   /v1/apps/{slug}/queues/state:
@@ -67895,9 +67951,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueueStateResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/peek:
     get:
@@ -67922,9 +67982,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueuePeekResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/dead_letter:
     get:
@@ -67949,9 +68013,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueueDeadLetterResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/dead_letter/{id}/replay:
     post:
@@ -67985,9 +68053,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AsyncInvokeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # Issue #1278 — unified app-scoped dead-letter ledger. The legacy
   # queue-specific and trigger-specific DLQ routes remain supported.
@@ -94072,10 +94144,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueSendResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413':
           $ref: '#/components/responses/PlanSourceBytes'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94113,10 +94192,16 @@ paths:
                 $ref: '#/components/schemas/QueueSendBatchResponse'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413':
           $ref: '#/components/responses/PlanSourceBytes'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94169,10 +94254,12 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags:
       - queues
@@ -94198,12 +94285,15 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Create a first-class queue binding. Owners, admins and developers can configure
         and operate queues. Requires current membership and the corresponding credential scope. Mutations require
         organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94244,10 +94334,12 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Get one queue binding. Owners, admins, developers and viewers can read metadata.
         Requires current membership and the corresponding credential scope. Mutations require organization billing
         adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94273,12 +94365,15 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Update one queue binding. Owners, admins and developers can configure and
         operate queues. Requires current membership and the corresponding credential scope. Mutations require organization
         billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94294,10 +94389,13 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Delete one queue binding. Owners, admins and developers can configure and
         operate queues. Requires current membership and the corresponding credential scope. Mutations require organization
         billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94344,10 +94442,13 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/orgs/{organization}/apps/{slug}/queues/receive:
     post:
       tags:
@@ -94374,12 +94475,17 @@ paths:
                 $ref: '#/components/schemas/QueueReceiveResponse'
         '204':
           description: 'Organization queues: Long-poll for the next dispatched row. No row dispatched within the budget.'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94402,12 +94508,16 @@ paths:
       responses:
         '204':
           description: 'Organization queues: Ack a queue row (idempotent). No body. The ack (or a re-ack) was accepted.'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Ack a queue row (idempotent). Owners, admins and developers can configure
         and operate queues. Requires current membership and the corresponding credential scope. Mutations require
         organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94466,12 +94576,15 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94508,10 +94621,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Complete leased messages. Owners, admins and developers can configure and
         operate queues. Requires current membership and the corresponding credential scope. Mutations require organization
         billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94560,10 +94677,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94599,10 +94720,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Extend the visibility timeout of leased messages. Owners, admins and developers
         can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations
         require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94637,12 +94762,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueStateResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94677,12 +94806,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueuePeekResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94717,12 +94850,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueDeadLetterResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94781,12 +94918,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AsyncInvokeResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -170894,8 +171035,8 @@ components:
         environment: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Original environment of the completed invocation in this queue feed." }
         queue_binding_id: { type: string, description: "Retained binding identity of the completed queue invocation; absent for legacy work." }
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
-        payload: { type: object, additionalProperties: true }
-        result: { type: object, additionalProperties: true }
+        payload: { description: "The message as sent; any JSON value, including null." }
+        result: { description: "What the handler returned; any JSON value, including null." }
         state: { type: string, description: "How the message settled: completed, failed or cancelled. A failed or cancelled message's result is its error." }
         trace_id: { type: string, pattern: '^[a-f0-9]{32}$' }
         traceparent: { type: string, description: "W3C traceparent propagated from the producer." }
@@ -170915,7 +171056,7 @@ components:
       properties:
         id: { type: string }
         receipt: { type: string, description: "Opaque; acts only while this lease is current." }
-        payload: { type: object, additionalProperties: true }
+        payload: { description: "The leased message as sent; any JSON value, including null." }
         headers: { type: object, additionalProperties: { type: string } }
         attempt: { type: integer, minimum: 1 }
         enqueued_at: { type: string, format: date-time }
