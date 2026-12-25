@@ -105,7 +105,7 @@ func cmdSandboxSessionPreviewToken(args []string) int {
 	}
 	positional := fs.Args()
 	if len(positional) != 2 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox session preview-token create <id> <port> [--user-data JSON] [--ttl DURATION]", "sandbox-sessions")
+		PrintUsage(os.Stderr, "usage: gregale sandbox session token create <id> <port> [--user-data JSON] [--ttl DURATION]", "sandbox-sessions")
 		return 1
 	}
 	port, req, err := sandboxPreviewTokenRequest(positional[1], *userData, *ttl)

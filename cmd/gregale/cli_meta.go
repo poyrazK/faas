@@ -6445,7 +6445,7 @@ var cliCommands = []cliCommand{
 					{Name: "user-data", Short: "JSON object the port's app reads from the Gregale-Preview-User-Data header", Value: "JSON"},
 					{Name: "ttl", Short: "how long the token lasts, at most 1h (default 1h)", Value: "DURATION"},
 				},
-				Examples: []string{`gregale sandbox session preview-token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
+				Examples: []string{`gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
 			{Name: "usage", Short: "Show a session's measured use and cost, or the account's sandbox use by label", Positionals: []string{"[id]"},
 				Flags: []cliFlag{
 					{Name: "by", Short: "group the account's use by this label's values", Value: "LABEL"},
@@ -7161,6 +7161,18 @@ var cliCommands = []cliCommand{
 					"gregale agent create support --site https://www.example.com",
 					"gregale agent create support --prompt \"Answer questions about our store.\" --daily-cost 2",
 				}},
+			{Name: "update", Short: "Bring an agent's files up to the newest starter and keep your changes",
+				Notes: []string{
+					"Works on files only. Deploy the agent afterwards.",
+					"agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.",
+					"If you changed the agent's own code, nothing is changed and the command exits 1, unless you pass --replace-changed.",
+				},
+				Flags: []cliFlag{
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					{Name: "dry-run", Short: "show what would change and change nothing", Bool: true},
+					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},
+				},
+				Examples: []string{"gregale agent update --dry-run", "gregale agent update --path ./support"}},
 		},
 	},
 	{
