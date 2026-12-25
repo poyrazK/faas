@@ -14882,6 +14882,28 @@ const (
 	AgentMissionParkedResumeBatch  = 32
 	AgentMissionParkedLeaseSeconds = 60
 	AgentMissionParkedAttempts     = 10
+	// Mission tasks (ADR-20261225073835). A task is one unit of max_jobs and
+	// counts toward AgentMissionWorkPerMinute; its messages share
+	// AgentMissionPostsMax with the mission's channel.
+	AgentMissionParticipantsMax     = 64
+	AgentMissionTaskBriefMaxBytes   = 16 << 10
+	AgentMissionTaskLabelsMax       = 8
+	AgentMissionTaskLabelMaxBytes   = 128
+	AgentMissionTaskNeedsMax        = 16
+	AgentMissionTaskSchemaMaxBytes  = 16 << 10
+	AgentMissionTaskMessageMaxChars = 10000 // a result's JSON too
+	AgentMissionTaskPlanMax         = 50
+	AgentMissionTaskAttempts        = 5
+	AgentMissionTaskDefaultLease    = 300  // seconds
+	AgentMissionTaskMinLease        = 30   // seconds
+	AgentMissionTaskMaxLease        = 3600 // seconds
+	AgentMissionTaskPageSize        = 100
+	AgentMissionFeedMaxWaitSeconds  = 25
+	// The feed shows a mission event once it is this old, so one that
+	// commits late is never skipped.
+	AgentMissionFeedSettleSeconds = 2
+	// The most one claim may report as its own cost.
+	AgentMissionReportedMaxCents = 1_000_000
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act

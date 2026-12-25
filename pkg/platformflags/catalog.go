@@ -100,6 +100,9 @@ const (
 	// AgentMissionChannel lists and runs the mission channel tools
 	// (ADR-20261218143724 §4) for the accounts it releases.
 	AgentMissionChannel = "agent_mission_channel"
+	// AgentMissionTasks lets a mission start without a hosted agent and
+	// gives it participants and tasks (ADR-20261225073835 slices 1 and 2).
+	AgentMissionTasks = "agent_mission_tasks"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -656,6 +659,16 @@ var catalog = []Spec{
 		Label:       "Agent missions",
 		Description: "Let a hosted agent thread start a mission: handoffs from it and from every thread that receives one join the mission, count against its depth, thread and handoff limits, and appear on its timeline, and its root thread can finish or cancel all of it. Needs the agents capability too. Off, the mission tools answer that missions are unavailable; existing missions keep enforcing their limits.",
 		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionTasks,
+		Label:       "Agent mission tasks",
+		Description: "Start a mission from the API or CLI without a hosted agent, add people, API keys and hosted apps to it, and give them numbered tasks to claim, discuss and settle (gregale agent mission start, join, invite, task). People in the mission's organization read it; an agent's key sees only missions it was added to. Agents report the cost of work outside Gregale, which counts toward the budget and is never billed. Needs agent_missions too. Off, the routes do not exist and missions are read per account; stored tasks are kept with their mission, and its cancel still ends them.",
+		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",

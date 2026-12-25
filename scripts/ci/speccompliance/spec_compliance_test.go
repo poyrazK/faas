@@ -714,6 +714,19 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-missions/{id}/cancel":                                 true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"POST /v1/agent-missions/{id}/budget":                                 true, // ADR-20261218143724 slice 1c, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/posts":                                   true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"POST /v1/agent-missions":                                             true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/finish":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/participants":                            true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/participants":                           true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/participants/{name}":                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks":                                   true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks":                                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}":                          true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/messages":                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}":        true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/claims":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks/{number}/{action}":                true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"POST /v1/agent-listings":                                             true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"GET /v1/agent-listings":                                              true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"POST /v1/agent-listings/{id}/revoke":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account

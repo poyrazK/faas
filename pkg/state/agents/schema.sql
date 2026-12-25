@@ -5,6 +5,7 @@
 -- ADR-076 webhook ledger, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,
+ email text NOT NULL,
  plan text NOT NULL,
  status text NOT NULL,
  suspended_reason text,
@@ -31,6 +32,12 @@ CREATE TABLE orgs (
  abuse_hold_reason text,
  updated_at timestamptz NOT NULL
 );
+CREATE TABLE org_memberships (
+ org_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ role text NOT NULL,
+ removed_at timestamptz
+);
 CREATE TABLE api_consumers (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -52,7 +59,8 @@ CREATE TABLE api_keys (
  scopes text[] NOT NULL,
  label text,
  status text NOT NULL,
- expires_at timestamptz
+ expires_at timestamptz,
+ runs_principal_id uuid NOT NULL DEFAULT gen_random_uuid()
 );
 CREATE TABLE runtime_config_entries (
  config_key text NOT NULL,
@@ -1797,9 +1805,9 @@ CREATE TABLE agent_missions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,
     org_id uuid,
-    root_app_id uuid NOT NULL,
+    root_app_id uuid,
     root_app text NOT NULL,
-    root_endpoint uuid NOT NULL,
+    root_endpoint uuid,
     root_thread text NOT NULL,
     root_call text NOT NULL,
     root_org text NOT NULL DEFAULT '',
@@ -1822,7 +1830,80 @@ CREATE TABLE agent_missions (
     topics integer NOT NULL DEFAULT 0,
     a2a_consumer_id uuid,
     a2a_context_id text NOT NULL DEFAULT '',
+    started_by uuid,
+    started_key uuid,
+    started_name text NOT NULL DEFAULT '',
+    tasks integer NOT NULL DEFAULT 0,
+    task_seq bigint NOT NULL DEFAULT 0,
+    task_posts integer NOT NULL DEFAULT 0,
     UNIQUE (root_endpoint, root_thread)
+);
+
+-- ADR-20261225073835 slice 1: mission tasks.
+CREATE TABLE agent_mission_participants (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    mission_id uuid NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    account_id uuid NOT NULL,
+    key_principal uuid,
+    app_id uuid,
+    added_by text NOT NULL DEFAULT '',
+    joined_at timestamptz NOT NULL,
+    removed_at timestamptz
+);
+
+CREATE TABLE agent_mission_tasks (
+    mission_id uuid NOT NULL,
+    number integer NOT NULL,
+    title text NOT NULL,
+    brief text NOT NULL DEFAULT '',
+    labels text[] NOT NULL DEFAULT '{}',
+    needs integer[] NOT NULL DEFAULT '{}',
+    assignee_id uuid,
+    result_schema jsonb,
+    state text NOT NULL,
+    created_by uuid NOT NULL,
+    created_by_name text NOT NULL,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    attempts integer NOT NULL DEFAULT 0,
+    claim_number integer NOT NULL DEFAULT 0,
+    claimed_by uuid,
+    claim_hash bytea,
+    lease_until timestamptz,
+    result jsonb,
+    finished_at timestamptz,
+    PRIMARY KEY (mission_id, number)
+);
+
+CREATE TABLE agent_mission_task_claims (
+    mission_id uuid NOT NULL,
+    number integer NOT NULL,
+    claim_number integer NOT NULL,
+    participant_id uuid NOT NULL,
+    participant text NOT NULL,
+    claimed_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    outcome text NOT NULL DEFAULT '',
+    reported_millicents bigint,
+    PRIMARY KEY (mission_id, number, claim_number)
+);
+
+CREATE TABLE agent_mission_task_messages (
+    mission_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    number integer NOT NULL,
+    kind text NOT NULL,
+    state text NOT NULL DEFAULT '',
+    author_id uuid,
+    author text NOT NULL,
+    author_kind text NOT NULL,
+    body text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    redacted_at timestamptz,
+    redacted_by text NOT NULL DEFAULT '',
+    PRIMARY KEY (mission_id, seq)
 );
 
 CREATE TABLE agent_mission_topics (

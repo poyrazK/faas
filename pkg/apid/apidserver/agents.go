@@ -77,6 +77,9 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		}
 		return s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(acct, app))
 	}
+	h.MissionTasksReleased = func(r *http.Request, acct state.Account) bool {
+		return s.platformFlagFor(platformflags.AgentMissionTasks, flagSubject(r, acct))
+	}
 	// ADR-20261218143724 §2: the agent directory has its own flag.
 	h.DirectoryReleased = func(ctx context.Context, acct state.Account, appID string) bool {
 		app, err := s.store.AppByID(ctx, appID)
@@ -318,6 +321,24 @@ func (s *server) agentMissionRoute(serve func(*agents.Handler, http.ResponseWrit
 			serve(h, w, r, acct)
 		}
 	}
+}
+
+// agentMissionTaskRoute serves a mission task route once the
+// agent_mission_tasks flag is on too (ADR-20261225073835).
+func (s *server) agentMissionTaskRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentMissionRoute(func(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentMissionTasks, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "mission tasks are not available for this account"))
+			return
+		}
+		serve(h, w, r, acct)
+	})
+}
+
+// startAgentMission starts a mission in the organization the request acts
+// under.
+func startAgentMission(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h.StartMission(w, r, acct, requestOrgID(r))
 }
 
 // agentDirectoryRoute serves an owner directory route once the
