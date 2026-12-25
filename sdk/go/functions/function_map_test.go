@@ -132,7 +132,7 @@ func TestMapYieldsEveryResultInOrder(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			platform, env := newMapPlatform(t, p)
 			next := 0
-			for r, err := range Map[int, int](t.Context(), "resize", seq(250), env) {
+			for r, err := range Map[int, int](context.Background(), "resize", seq(250), env) {
 				if err != nil || r.Err != nil || r.Index != next || r.Value != next*2 || r.InvocationID == "" {
 					t.Fatalf("result %d = %+v, %v", next, r, err)
 				}
@@ -150,7 +150,7 @@ func TestMapFailedInputsAreErrorsBesideResults(t *testing.T) {
 	_, env := newMapPlatform(t, mapPlatform{tooBig: 1, fail: 3})
 	codes := map[int]string{}
 	count := 0
-	for r, err := range Map[int, int](t.Context(), "resize", seq(6), env, WithUnordered()) {
+	for r, err := range Map[int, int](context.Background(), "resize", seq(6), env, WithUnordered()) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,16 +175,16 @@ func TestMapStopsOnARefusalOrTheContext(t *testing.T) {
 		}
 		return last
 	}
-	if err := last(t.Context(), mapPlatform{refuseSends: []int{402}}, "resize"); err == nil || !strings.Contains(err.Error(), "refused_send") {
+	if err := last(context.Background(), mapPlatform{refuseSends: []int{402}}, "resize"); err == nil || !strings.Contains(err.Error(), "refused_send") {
 		t.Errorf("plan refusal = %v", err)
 	}
-	if err := last(t.Context(), mapPlatform{refuseSends: []int{503, 503, 503, 503, 503, 503}}, "resize"); err == nil {
+	if err := last(context.Background(), mapPlatform{refuseSends: []int{503, 503, 503, 503, 503, 503}}, "resize"); err == nil {
 		t.Error("a platform that stays unavailable did not end the map")
 	}
-	if err := last(t.Context(), mapPlatform{}, "nobody"); err == nil || !strings.Contains(err.Error(), "not callable") {
+	if err := last(context.Background(), mapPlatform{}, "nobody"); err == nil || !strings.Contains(err.Error(), "not callable") {
 		t.Errorf("uncallable name = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	refused := make([]int, 1000)
 	for i := range refused {
@@ -198,12 +198,12 @@ func TestMapStopsOnARefusalOrTheContext(t *testing.T) {
 func TestSendMapIsCollectedFromItsIDs(t *testing.T) {
 	fastMapBackoff(t)
 	platform, env := newMapPlatform(t, mapPlatform{tooBig: 1, fail: 2})
-	ids, err := SendMap(t.Context(), "resize", seq(1500), env)
+	ids, err := SendMap(context.Background(), "resize", seq(1500), env)
 	if err != nil || len(ids) != 1500 || ids[1] != "" || ids[0] == "" {
 		t.Fatalf("SendMap = %d ids, %v", len(ids), err)
 	}
 	next := 0
-	for r, err := range MapResults[int](t.Context(), "resize", ids, env) {
+	for r, err := range MapResults[int](context.Background(), "resize", ids, env) {
 		if err != nil || r.Index != next || (r.Err != nil) != (next == 1 || next == 2) {
 			t.Fatalf("result %d = %+v, %v", next, r, err)
 		}
@@ -212,14 +212,14 @@ func TestSendMapIsCollectedFromItsIDs(t *testing.T) {
 	if next != 1500 {
 		t.Fatalf("collected %d results", next)
 	}
-	for r, err := range MapResults[int](t.Context(), "resize", []string{"gone"}, env) {
+	for r, err := range MapResults[int](context.Background(), "resize", []string{"gone"}, env) {
 		var missing *Error
 		if err != nil || !errors.As(r.Err, &missing) || missing.Code != "function_invocation_missing" {
 			t.Fatalf("expired result = %+v, %v", r, err)
 		}
 	}
 	before := platform.requests
-	for range Map[int, int](t.Context(), "resize", nil, env) {
+	for range Map[int, int](context.Background(), "resize", nil, env) {
 		t.Fatal("an empty map yielded a result")
 	}
 	if platform.requests != before {
