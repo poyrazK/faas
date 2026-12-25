@@ -415,7 +415,7 @@ func OpenAIRequest(in Input) ([]byte, error) {
 	if in.Model == "" || strings.TrimSpace(in.Goal) == "" {
 		return nil, errors.New("desktoprun: a request needs a model and a goal")
 	}
-	input := []any{userText(goalMessage(in.Goal, in.Schema))}
+	input := []any{userText(in.goalMessage())}
 	for _, st := range in.Steps {
 		var items []json.RawMessage
 		if err := json.Unmarshal(st.Content, &items); err != nil {

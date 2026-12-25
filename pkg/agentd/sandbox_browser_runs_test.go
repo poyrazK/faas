@@ -32,6 +32,10 @@ func (f *browserRunStore) SandboxDesktopRunsToAct(context.Context, []string) ([]
 	return nil, errors.New("not used")
 }
 
+func (f *browserRunStore) CloseSessionsOfEndedOneCallRuns(context.Context, []string) (int, error) {
+	return 0, errors.New("not used")
+}
+
 func (f *browserRunStore) SaveSandboxDesktopRunResults(_ context.Context, _ agentstore.ActingSandboxDesktopRun,
 	results []agentstore.SandboxDesktopRunResult, done bool) (bool, error) {
 	f.results, f.done = slices.Clone(results), done

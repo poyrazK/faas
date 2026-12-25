@@ -82,6 +82,8 @@ type Input struct {
 	// desktop; Confirm is its rule for steps that are hard to undo (§3).
 	View    string
 	Confirm string
+	// StartURL is the page a one-call run starts at (§6).
+	StartURL string
 }
 
 // system and tools are the run's prompt and tools: a desktop's, or a
@@ -140,7 +142,11 @@ func System(typed []TypedCredential) string {
 }
 
 // goalMessage is the first user message: the goal, and the answer's form.
-func goalMessage(goal string, schema json.RawMessage) string {
+func (in Input) goalMessage() string {
+	goal, schema := in.Goal, in.Schema
+	if in.StartURL != "" {
+		goal += "\n\nThe browser is on an empty page. Start with navigate to " + in.StartURL
+	}
 	if len(schema) == 0 {
 		return "Goal:\n" + goal + "\n\nWhen you are done, answer in plain text with what you did and what you found."
 	}
@@ -236,7 +242,7 @@ func Request(in Input) ([]byte, error) {
 	if in.Model == "" || strings.TrimSpace(in.Goal) == "" {
 		return nil, errors.New("desktoprun: a request needs a model and a goal")
 	}
-	messages := []message{{Role: "user", Content: []any{textBlock{Type: "text", Text: goalMessage(in.Goal, in.Schema)}}}}
+	messages := []message{{Role: "user", Content: []any{textBlock{Type: "text", Text: in.goalMessage()}}}}
 	for _, st := range in.Steps {
 		messages = append(messages, message{Role: "assistant", Content: st.Content},
 			message{Role: "user", Content: toolResults(st.Results)})

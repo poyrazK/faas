@@ -36,6 +36,7 @@ type desktopRunStore interface {
 	SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string) ([]agentstore.ActingSandboxDesktopRun, error)
 	SaveSandboxDesktopRunResults(ctx context.Context, r agentstore.ActingSandboxDesktopRun, results []agentstore.SandboxDesktopRunResult,
 		done bool) (bool, error)
+	CloseSessionsOfEndedOneCallRuns(ctx context.Context, sessionIDs []string) (int, error)
 	WaitSandboxDesktopRun(ctx context.Context, r agentstore.ActingSandboxDesktopRun, reason string) (bool, error)
 	ResumeSandboxDesktopRun(ctx context.Context, r agentstore.ActingSandboxDesktopRun) (bool, error)
 	FailActingSandboxDesktopRun(ctx context.Context, runID, code, detail string) (bool, error)
@@ -123,6 +124,12 @@ func (s *Sandboxes) pumpDesktopRuns(ctx context.Context) {
 	ids := make([]string, 0, len(held))
 	for id := range held {
 		ids = append(ids, id)
+	}
+	// A one-call run's session ends with it (ADR-20261223230500 §6): at once
+	// here, so it does not bill until the sweep, which also covers sessions
+	// no replica holds.
+	if _, err := store.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil {
+		s.log.Warn("agentd: close sessions of ended browser runs", "err", err)
 	}
 	runs, err := store.SandboxDesktopRunsToAct(ctx, ids)
 	if err != nil {
