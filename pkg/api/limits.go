@@ -15355,6 +15355,9 @@ const (
 	ExecutionArtifactMaxPathBytes   = 256
 	ExecutionPlaintextFieldMaxBytes = 1 << 20
 	ExecutionPIDsMax                = 64
+	// ExecutionNetworkAllowMax bounds the domain names one allowlist Run may
+	// reach (ADR-20261224160000 §1).
+	ExecutionNetworkAllowMax = 20
 	// Source Run admission keys remain bound for 24 hours after admission.
 	ExecutionIdempotencyRetentionSeconds = 24 * 60 * 60
 	ExecutionIdempotencyKeyMaxBytes      = 255
