@@ -527,3 +527,25 @@ func (in FlagEventIngest) foldsConversions() bool {
 func (in FlagEventIngest) keepsAnonymous(e FlagConversionEvent) bool {
 	return in.Anonymous && in.Analytics && in.analyticsSource() == AnalyticsSourceBrowser && e.CustomerID == "" && e.Subject != ""
 }
+
+// withinQuota returns the events the month's quota still has room for, in
+// order, and how many of them are anonymous visitors'. Those take at most
+// AnonymousQuota: anyone can copy a browser key from a page, and must not be
+// able to use up the quota of events that name a customer.
+func (in FlagEventIngest) withinQuota(events []FlagConversionEvent, accepted, acceptedAnonymous int64) ([]FlagConversionEvent, int64) {
+	out := events[:0:0]
+	var anonymous int64
+	for _, e := range events {
+		if accepted+int64(len(out)) >= in.Quota {
+			break
+		}
+		if in.keepsAnonymous(e) {
+			if acceptedAnonymous+anonymous >= in.AnonymousQuota {
+				continue
+			}
+			anonymous++
+		}
+		out = append(out, e)
+	}
+	return out, anonymous
+}

@@ -189,7 +189,7 @@ func TestAnalyticsIngestKeyLookupFailureIsRetryable(t *testing.T) {
 // when it carries a subject and analytics_anonymous_visitors is on; server
 // keys always name one.
 func TestAnalyticsIngestAnonymousVisitors(t *testing.T) {
-	e, _, _ := flagEventsRuntime(t, api.PlanPro)
+	e, _, customer := flagEventsRuntime(t, api.PlanPro)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
 	server := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"})
 	browser := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Name: "web", Kind: "browser", AllowedOrigins: []string{"https://shop.example"}})
@@ -211,6 +211,12 @@ func TestAnalyticsIngestAnonymousVisitors(t *testing.T) {
 	web := map[string]string{"Authorization": "Bearer " + browser.Key, "Origin": "https://shop.example"}
 	send("flag off", web, 0, 1, 2)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.AnalyticsAnonymousVisitors)
+	send("name no other event registered", web, 0, 1, 1)
+	backend := map[string]string{"Authorization": "Bearer " + server.Key}
+	register := api.IngestEventsRequest{Events: []api.IngestEvent{{FlagEvent: api.FlagEvent{Name: "landing", CustomerID: customer, At: now}}}}
+	if res := e.Do(t, http.MethodPost, "/v1/events", register, backend); res.Code != http.StatusOK {
+		t.Fatalf("register the name = %d %s", res.Code, res.Body.String())
+	}
 	send("browser key", web, 1, 1, 1)
-	send("server key", map[string]string{"Authorization": "Bearer " + server.Key}, 0, 1, 2)
+	send("server key", backend, 0, 1, 2)
 }

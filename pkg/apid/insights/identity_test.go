@@ -126,7 +126,11 @@ func TestAnonymousVisitorWithoutCustomer(t *testing.T) {
 	if res, err := f.store.IngestFlagEvents(f.ctx, in); err != nil || res.Accepted != 0 || res.DroppedUnknownCustomer != 3 {
 		t.Fatalf("ingest while off = %+v, %v; want all dropped", res, err)
 	}
-	in.Anonymous = true
+	in.Anonymous, in.AnonymousQuota = true, 500
+	if res, err := f.store.IngestFlagEvents(f.ctx, in); err != nil || res.Accepted != 0 || res.DroppedNameLimit != 2 {
+		t.Fatalf("ingest under a new name = %+v, %v; want none, a visitor registers no name", res, err)
+	}
+	f.track(t, f.ev(a, "landing", 30*24*h, nil)) // registers the name, outside the queried week
 	if res, err := f.store.IngestFlagEvents(f.ctx, in); err != nil || res.Accepted != 2 || res.DroppedUnknownCustomer != 1 {
 		t.Fatalf("browser ingest = %+v, %v; want the two with a subject", res, err)
 	}

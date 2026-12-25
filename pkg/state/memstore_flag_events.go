@@ -10,7 +10,7 @@ import (
 // memFlagEvents mirrors flag_event_usage, flag_event_names and
 // flag_conversion_daily for MemStore (ADR 20261115163113).
 type memFlagEvents struct {
-	usage map[string][2]int64        // account|month -> accepted, dropped
+	usage map[string][3]int64        // account|month -> accepted, dropped, accepted anonymous
 	names map[string]map[string]bool // environment -> names
 	daily map[flagConversionKeyMem]*FlagConversionDay
 	// experiments by ID, and units by experiment ID then customer.
@@ -58,7 +58,7 @@ type FlagConversionDay struct {
 
 func (m *MemStore) flagEventsLocked() *memFlagEvents {
 	if m.flagEvents == nil {
-		m.flagEvents = &memFlagEvents{usage: map[string][2]int64{}, names: map[string]map[string]bool{}, daily: map[flagConversionKeyMem]*FlagConversionDay{}}
+		m.flagEvents = &memFlagEvents{usage: map[string][3]int64{}, names: map[string]map[string]bool{}, daily: map[flagConversionKeyMem]*FlagConversionDay{}}
 	}
 	return m.flagEvents
 }
@@ -87,11 +87,13 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 		names = map[string]bool{}
 		fe.names[in.Scope.EnvironmentID] = names
 	}
-	named := kept[:0:0]
 	for _, e := range kept {
-		if !names[e.Name] && len(names) < in.MaxNames {
+		if !in.keepsAnonymous(e) && !names[e.Name] && len(names) < in.MaxNames {
 			names[e.Name] = true
 		}
+	}
+	named := kept[:0:0]
+	for _, e := range kept {
 		if names[e.Name] {
 			named = append(named, e)
 			continue
@@ -101,17 +103,15 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 	now := in.Now.UTC()
 	usageKey := in.Scope.AccountID + "|" + time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
 	usage := fe.usage[usageKey]
-	granted := int64(len(named))
-	if left := in.Quota - usage[0]; granted > left {
-		granted = max(left, 0)
-	}
-	res.DroppedQuota = len(named) - int(granted)
-	usage[0] += granted
+	granted, anonymous := in.withinQuota(named, usage[0], usage[2])
+	res.DroppedQuota = len(named) - len(granted)
+	usage[0] += int64(len(granted))
 	usage[1] += int64(res.DroppedQuota)
+	usage[2] += anonymous
 	fe.usage[usageKey] = usage
 	res.MonthAccepted, res.MonthDropped = usage[0], usage[1]
-	res.Accepted = int(granted)
-	for _, e := range named[:granted] {
+	res.Accepted = len(granted)
+	for _, e := range granted {
 		if !in.foldsConversions() {
 			break
 		}
@@ -132,7 +132,7 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 		}
 	}
 	if in.Analytics {
-		m.memAddAnalyticsLocked(in, named[:granted])
+		m.memAddAnalyticsLocked(in, granted)
 	}
 	return res, nil
 }

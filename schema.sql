@@ -57654,6 +57654,8 @@ CREATE TABLE public.flag_event_usage (
     month date NOT NULL,
     accepted bigint DEFAULT 0 NOT NULL,
     dropped bigint DEFAULT 0 NOT NULL,
+    accepted_anonymous bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT flag_event_usage_anonymous_chk CHECK (((accepted_anonymous >= 0) AND (accepted_anonymous <= accepted))),
     CONSTRAINT flag_event_usage_chk CHECK (((accepted >= 0) AND (dropped >= 0) AND (month = (date_trunc('month'::text, (month)::timestamp with time zone))::date)))
 );
 

@@ -3,12 +3,14 @@
 package state_test
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -334,11 +336,17 @@ func TestPg_AnalyticsAnonymousVisitors(t *testing.T) {
 	now := day.Add(12 * h)
 	scope := state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env}
 	in := state.FlagEventIngest{Scope: scope, Quota: 1000, MaxNames: 10, Now: now, Analytics: true, MaxPropertyKeys: 10,
-		Source: state.AnalyticsSourceBrowser, Anonymous: true, Events: []state.FlagConversionEvent{
+		Source: state.AnalyticsSourceBrowser, Anonymous: true, AnonymousQuota: 500, Events: []state.FlagConversionEvent{
 			{Name: "landing", Subject: "anon-1", At: now.Add(-3 * h), Value: 5, Properties: map[string]string{"page": "home"}},
 			{Name: "landing", Subject: "user-1", CustomerID: a, At: now.Add(-2 * h), Value: 7},
 			{Name: "landing", At: now.Add(-h)},
 		}}
+	// A visitor's event registers no property key, so a customer's does.
+	setup := in
+	setup.Events = []state.FlagConversionEvent{{Name: "setup", CustomerID: a, At: now.AddDate(0, 0, -5), Properties: map[string]string{"page": "x"}}}
+	if res, err := s.IngestFlagEvents(ctx, setup); err != nil || res.Accepted != 1 {
+		t.Fatalf("setup = %+v, %v", res, err)
+	}
 	if res, err := s.IngestFlagEvents(ctx, in); err != nil || res.Accepted != 2 || res.DroppedUnknownCustomer != 1 {
 		t.Fatalf("ingest = %+v, %v; want 2 accepted, 1 without subject dropped", res, err)
 	}
@@ -408,5 +416,67 @@ func TestPg_AnalyticsAnonymousVisitors(t *testing.T) {
 
 	if _, err := f.pool.Exec(ctx, `UPDATE analytics_events SET source = 'server' WHERE customer_id IS NULL`); err == nil {
 		t.Error("a server event without a customer was stored; want the CHECK to refuse it")
+	}
+}
+
+// ADR-20261220100138 §3: anyone can copy a browser key, so visitors' events
+// take only their part of the quota and register no names or property keys.
+func TestPg_AnalyticsAnonymousVisitorBounds(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "anonymous-bounds-pg")
+	scope := state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env}
+	testAnonymousVisitorBounds(t, f.s, scope, f.tenant("a"))
+}
+
+func TestMem_AnalyticsAnonymousVisitorBounds(t *testing.T) {
+	m := state.NewMemStore()
+	acct, err := m.CreateAccount(context.Background(), "bounds@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, _, err := m.CreatePlatformTenant(context.Background(), acct.ID, "a", "A", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testAnonymousVisitorBounds(t, m, state.FeatureFlagScope{AccountID: acct.ID, ProjectID: "p", EnvironmentID: "e"}, tenant.ID)
+}
+
+func testAnonymousVisitorBounds(t *testing.T, s interface {
+	state.FlagEventStore
+	ExportAnalyticsEvents(context.Context, state.AnalyticsExportQuery) ([]state.AnalyticsExportRow, error)
+}, scope state.FeatureFlagScope, customer string) {
+	t.Helper()
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
+	event := func(name, customer string, props map[string]string) state.FlagConversionEvent {
+		return state.FlagConversionEvent{Name: name, CustomerID: customer, Subject: "s", At: now.Add(-time.Hour), Properties: props}
+	}
+	ingest := func(step string, accepted, quota, names int, events ...state.FlagConversionEvent) {
+		t.Helper()
+		res, err := s.IngestFlagEvents(ctx, state.FlagEventIngest{Scope: scope, Quota: 6, AnonymousQuota: 3, Anonymous: true, MaxNames: 2, MaxPropertyKeys: 2,
+			Now: now, Analytics: true, Source: state.AnalyticsSourceBrowser, Events: events})
+		if err != nil || res.Accepted != accepted || res.DroppedQuota != quota || res.DroppedNameLimit != names {
+			t.Fatalf("%s = %+v, %v; want %d accepted, %d over quota, %d names", step, res, err, accepted, quota, names)
+		}
+	}
+	ingest("visitor's new names", 0, 0, 3, event("junk_1", "", nil), event("junk_2", "", nil), event("junk_3", "", nil))
+	// The visitor's event may use a name and key registered in its own batch.
+	ingest("customer registers", 2, 0, 0,
+		event("landing", "", map[string]string{"page": "home", "junk": "x"}), event("landing", customer, map[string]string{"page": "home"}))
+	ingest("customer's second name and key", 1, 0, 0, event("order", customer, map[string]string{"sku": "1"}))
+	ingest("visitors over their part", 2, 2, 0, event("landing", "", nil), event("landing", "", nil), event("landing", "", nil), event("landing", "", nil))
+	ingest("customer keeps the rest", 1, 1, 0, event("landing", "", nil), event("order", customer, nil))
+	ingest("whole quota used", 0, 2, 0, event("landing", "", nil), event("order", customer, nil))
+
+	rows, err := s.ExportAnalyticsEvents(ctx, state.AnalyticsExportQuery{EnvironmentID: scope.EnvironmentID, From: now.Add(-2 * time.Hour), Until: now, Limit: 10})
+	if err != nil || len(rows) != 6 {
+		t.Fatalf("stored = %d, %v; want 6", len(rows), err)
+	}
+	keys := map[string]int{}
+	for _, r := range rows {
+		for k := range r.Properties {
+			keys[k]++
+		}
+	}
+	if !maps.Equal(keys, map[string]int{"page": 2, "sku": 1}) {
+		t.Errorf("stored property keys = %v; want page twice and sku, never junk", keys)
 	}
 }

@@ -3,6 +3,8 @@ package state
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -41,7 +43,10 @@ type FlagEventIngest struct {
 	MaxPropertyKeys int
 	// Anonymous also accepts browser events that carry a subject but no
 	// customer: visitors who have not signed up (ADR-20261220100138 §3).
-	Anonymous bool
+	// AnonymousQuota is the part of Quota they may take. They use only
+	// event names and property keys that other events registered.
+	Anonymous      bool
+	AnonymousQuota int64
 	// Source is where the events came from (AnalyticsSource*; "" is the
 	// app). Browser events are product analytics only: they never reach
 	// experiments or rollout metrics (ADR 20261205221000 §1).
@@ -82,7 +87,8 @@ type flagConversionFold struct {
 // IngestFlagEvents drops events for customers that are not active platform
 // tenants of the account (but keeps anonymous visitors' when in.Anonymous
 // accepts them) and events whose name would exceed the
-// environment's name bound, then takes the remaining events from the
+// environment's name bound (or that no other event registered, for an
+// anonymous visitor's), then takes the remaining events from the
 // month's quota and folds them into daily rows, all in one transaction.
 func (s *PgStore) IngestFlagEvents(ctx context.Context, in FlagEventIngest) (FlagEventIngestResult, error) {
 	var res FlagEventIngestResult
@@ -108,14 +114,11 @@ func (s *PgStore) IngestFlagEvents(ctx context.Context, in FlagEventIngest) (Fla
 		if err != nil {
 			return fmt.Errorf("flag events: lock usage: %w", err)
 		}
-		granted := int64(len(events))
-		if left := in.Quota - usage.Accepted; granted > left {
-			granted = max(left, 0)
-		}
-		res.DroppedQuota = len(events) - int(granted)
-		events = events[:granted]
+		within, anonymous := in.withinQuota(events, usage.Accepted, usage.AcceptedAnonymous)
+		res.DroppedQuota = len(events) - len(within)
+		events = within
 		totals, err := q.AddFlagEventUsage(ctx, tx, sqlc.AddFlagEventUsageParams{
-			AccountID: acct, Month: pgMonth, Accepted: granted, Dropped: int64(res.DroppedQuota)})
+			AccountID: acct, Month: pgMonth, Accepted: int64(len(events)), AcceptedAnonymous: anonymous, Dropped: int64(res.DroppedQuota)})
 		if err != nil {
 			return fmt.Errorf("flag events: add usage: %w", err)
 		}
@@ -174,16 +177,15 @@ func activeTenantEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, acct pg
 }
 
 func knownNameEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in FlagEventIngest, acct, env pgtype.UUID, events []FlagConversionEvent, res *FlagEventIngestResult) ([]FlagConversionEvent, error) {
-	names := map[string]bool{}
+	names, register := map[string]bool{}, map[string]bool{}
 	for _, e := range events {
 		names[e.Name] = false
+		if !in.keepsAnonymous(e) {
+			register[e.Name] = true
+		}
 	}
-	list := make([]string, 0, len(names))
-	for n := range names {
-		list = append(list, n)
-	}
-	sort.Strings(list)
-	for _, n := range list {
+	list := slices.Sorted(maps.Keys(names))
+	for _, n := range slices.Sorted(maps.Keys(register)) {
 		if _, err := q.AddFlagEventName(ctx, tx, sqlc.AddFlagEventNameParams{EnvironmentID: env, Name: n, AccountID: acct, MaxNames: int64(in.MaxNames)}); err != nil {
 			return nil, fmt.Errorf("flag events: name: %w", err)
 		}

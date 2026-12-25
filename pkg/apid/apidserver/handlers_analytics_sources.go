@@ -301,7 +301,8 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	quota := api.Plan(acct.Plan).FlagEventsPerMonth()
 	res, err := store.IngestFlagEvents(r.Context(), state.FlagEventIngest{Scope: key.Scope(), Quota: quota, MaxNames: api.FlagEventNamesMaxPerEnvironment,
-		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source, Anonymous: anonymous})
+		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source,
+		Anonymous: anonymous, AnonymousQuota: api.Plan(acct.Plan).AnonymousEventsPerMonth()})
 	if err != nil {
 		s.log.Error("analytics events ingest", "err", err, "environment", key.EnvironmentID)
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))

@@ -833,7 +833,7 @@ var catalog = []Spec{
 		Key:   AnalyticsAnonymousVisitors,
 		Label: "Analytics anonymous visitors",
 		Description: "Accept analytics events sent with a browser key that carry a subject but name no customer: visitors who have not signed up. " +
-			"They count in subject insights only. Turn it on only after every apid and meterd runs a release that reads such events. " +
+			"They count in subject insights only, take at most half the monthly event quota and register no event names or property keys. Turn it on only after every apid and meterd runs a release that reads such events. " +
 			"Off, an event without a customer is counted invalid; stored ones stay readable.",
 		ADR:        "ADR-20261220100138",
 		Consumers:  []string{"apid"},
