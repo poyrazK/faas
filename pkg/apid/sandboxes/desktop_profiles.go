@@ -86,8 +86,7 @@ func (h *Handler) ListDesktopProfiles(w http.ResponseWriter, r *http.Request, ac
 	}
 	out := api.SandboxDesktopProfileList{Items: make([]api.SandboxBrowserProfile, 0, len(rows))}
 	for _, p := range rows {
-		out.Items = append(out.Items, api.SandboxBrowserProfile{Name: p.Name, Bytes: p.Bytes, Generation: p.Generation, CreatedAt: p.CreatedAt,
-			UpdatedAt: p.UpdatedAt, LastUsedAt: p.LastUsedAt, InUseBy: p.InUseBy})
+		out.Items = append(out.Items, browserProfileView(p))
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

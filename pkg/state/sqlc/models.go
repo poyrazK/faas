@@ -22065,6 +22065,9 @@ type SandboxBrowserProfile struct {
 	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
 	Kind            string
 	RequiresAppRead bool
+	ExpiryNoticeAt  pgtype.Timestamptz
+	ExpiryMailAfter pgtype.Timestamptz
+	ExpiryMailedAt  pgtype.Timestamptz
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -22223,6 +22226,8 @@ type SandboxDesktopRun struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	View             pgtype.Text
+	Confirm          pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {
@@ -22388,17 +22393,21 @@ type SandboxJobPullRequestRun struct {
 	NextAt              pgtype.Timestamptz
 	RecordedAt          pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	Event               string
+	Branch              string
 }
 
 type SandboxJobPullRequestTrigger struct {
-	AccountID      pgtype.UUID
-	Name           string
-	Repository     string
-	RepositoryID   int64
-	InstallationID int64
-	BaseBranches   []string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	BaseBranches     []string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	PushBranches     []string
+	SkipPullRequests bool
 }
 
 type SandboxJobSecret struct {
