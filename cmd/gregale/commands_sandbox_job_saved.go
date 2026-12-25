@@ -1,0 +1,290 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// cmdSandboxJobSaved manages the account's saved job definitions. A
+// definition is the file `sandbox job run --file` reads, without a source.
+func cmdSandboxJobSaved(args []string) int {
+	const usage = "usage: gregale sandbox job definition <list|get|set|run|delete>"
+	if len(args) == 0 || sandboxJobHelp(args) {
+		PrintUsage(os.Stdout, usage, "sandbox-jobs")
+		return 0
+	}
+	switch args[0] {
+	case "list":
+		return cmdSandboxJobSavedList(args[1:])
+	case "get":
+		return cmdSandboxJobSavedGet(args[1:])
+	case "set":
+		return cmdSandboxJobSavedSet(args[1:])
+	case "run":
+		return cmdSandboxJobSavedRun(args[1:])
+	case "delete":
+		return cmdSandboxJobSavedDelete(args[1:])
+	}
+	PrintUsage(os.Stderr, usage, "sandbox-jobs")
+	return 1
+}
+
+// parseSavedJobArgs parses flags around one definition name.
+func parseSavedJobArgs(fs *flag.FlagSet, args []string, usage string, boolFlags ...string) (string, int, bool) {
+	if sandboxJobHelp(args) {
+		PrintUsage(os.Stdout, usage, "sandbox-jobs")
+		return "", 0, false
+	}
+	flags, names := splitArgsForFlags(args, boolFlags...)
+	if fs.Parse(flags) != nil || rejectUnexpectedFlagArgs(fs) || len(names) != 1 {
+		PrintUsage(os.Stderr, usage, "sandbox-jobs")
+		return "", 1, false
+	}
+	if prob := api.ValidateSandboxJobDefinitionRef(names[0], 0); prob != nil {
+		return "", printErr("Invalid sandbox job definition", prob), false
+	}
+	return names[0], 0, true
+}
+
+func cmdSandboxJobSavedList(args []string) int {
+	if len(args) != 0 {
+		PrintUsage(os.Stderr, "usage: gregale sandbox job definition list", "sandbox-jobs")
+		if sandboxJobHelp(args) {
+			return 0
+		}
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	list, err := client.ListSandboxJobDefinitions(context.Background())
+	if err != nil {
+		return printErr("Could not list sandbox job definitions", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(list))
+	}
+	if len(list.Items) == 0 && len(list.Drafts) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "No saved sandbox job definitions.")
+		return 0
+	}
+	table := tabwriter.NewWriter(osStdout, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "NAME\tREVISION\tSTATUS")
+	for _, item := range list.Items {
+		_, _ = fmt.Fprintf(table, "%s\t%d\tactive\n", item.Name, item.Revision)
+	}
+	for _, item := range list.Drafts {
+		_, _ = fmt.Fprintf(table, "%s\t%d\tdraft\n", item.Name, item.Revision)
+	}
+	if err := table.Flush(); err != nil {
+		return printErr("Could not write sandbox job definitions", err)
+	}
+	return 0
+}
+
+func cmdSandboxJobSavedGet(args []string) int {
+	fs := newFlagSet("sandbox job definition get", flag.ContinueOnError)
+	revision := fs.Int("revision", 0, "saved revision (default the active one)")
+	name, code, ok := parseSavedJobArgs(fs, args, "usage: gregale sandbox job definition get <name> [--revision N]")
+	if !ok {
+		return code
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	def, err := client.GetSandboxJobDefinition(context.Background(), name, *revision)
+	if err != nil {
+		return printErr("Could not read the sandbox job definition", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(def))
+	}
+	draft := ""
+	if def.Draft {
+		draft = " (draft)"
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s revision %d%s, saved %s\n", def.Name, def.Revision, draft, def.CreatedAt.UTC().Format(time.RFC3339))
+	if len(def.Spec.Command) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Command: %q\n", def.Spec.Command)
+	}
+	for _, step := range def.Spec.Steps {
+		_, _ = fmt.Fprintf(osStdout, "Step %s: %q\n", step.Name, step.Command)
+	}
+	_, _ = fmt.Fprintln(osStdout, "Add --json for every setting.")
+	return 0
+}
+
+func cmdSandboxJobSavedSet(args []string) int {
+	fs := newFlagSet("sandbox job definition set", flag.ContinueOnError)
+	file := fs.String("file", "", "versioned sandbox job JSON definition")
+	name, code, ok := parseSavedJobArgs(fs, args, "usage: gregale sandbox job definition set <name> --file PATH")
+	if !ok {
+		return code
+	}
+	if *file == "" {
+		return printErr("Invalid sandbox job definition", errors.New("give a path with --file"))
+	}
+	definition, err := readSandboxJobDefinition(*file)
+	if err != nil {
+		return printErr("Invalid sandbox job definition", err)
+	}
+	if definition.Source != "" {
+		return printErr("Invalid sandbox job definition", errors.New("remove source: a saved definition gets its source when it runs"))
+	}
+	if prob := definition.ValidateDefinition(); prob != nil {
+		return printErr("Invalid sandbox job definition", prob)
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	def, err := client.PutSandboxJobDefinition(context.Background(), name, definition.CreateSandboxJobRequest)
+	if err != nil {
+		return printErr("Could not save the sandbox job definition", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(def))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Saved %s revision %d\n", def.Name, def.Revision)
+	return 0
+}
+
+func cmdSandboxJobSavedRun(args []string) int {
+	const usage = "usage: gregale sandbox job definition run <name> [--repo OWNER/REPO [--ref REF] | --snapshot ID] [--revision N] [--check] [--detach] [--key KEY]"
+	fs := newFlagSet("sandbox job definition run", flag.ContinueOnError)
+	var req api.SandboxJobDefinitionRun
+	fs.StringVar(&req.Repository, "repo", "", "connected GitHub repository")
+	fs.StringVar(&req.Ref, "ref", "", "branch, tag or commit")
+	fs.Int64Var(&req.InstallationID, "install-id", 0, "GitHub App installation ID")
+	fs.StringVar(&req.SnapshotID, "snapshot", "", "use an existing workspace snapshot")
+	fs.IntVar(&req.Revision, "revision", 0, "saved revision (default the active one)")
+	check := fs.Bool("check", false, "validate the job without starting it")
+	detach := fs.Bool("detach", false, "return the job ID immediately")
+	key := fs.String("key", "", "idempotency key to reuse on submission retry")
+	name, code, ok := parseSavedJobArgs(fs, args, usage, "check", "detach")
+	if !ok {
+		return code
+	}
+	if (req.Repository == "") == (req.SnapshotID == "") {
+		return printErr("Invalid sandbox job source", errors.New("give exactly one of --repo and --snapshot"))
+	}
+	if *key == "" {
+		*key = uuid.NewString()
+	}
+	if !api.ValidSandboxJobKey(*key) {
+		return printErr("Invalid job key", errors.New("give up to 128 printable ASCII characters without spaces"))
+	}
+	client, err := authedClientWithDeployTimeout(api.SandboxSourceUploadTimeout)
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *check {
+		result, err := client.CheckSandboxJobDefinition(ctx, name, req)
+		if err != nil {
+			return printErr("Sandbox job check failed", err)
+		}
+		return printSandboxJobCheck(result, "")
+	}
+	job, err := client.RunSandboxJobDefinition(ctx, name, *key, req)
+	return completeSandboxJobSubmission(ctx, client, job, *key, *detach, nil, err)
+}
+
+func cmdSandboxJobSavedDelete(args []string) int {
+	fs := newFlagSet("sandbox job definition delete", flag.ContinueOnError)
+	name, code, ok := parseSavedJobArgs(fs, args, "usage: gregale sandbox job definition delete <name>")
+	if !ok {
+		return code
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	if err := client.DeleteSandboxJobDefinition(context.Background(), name); err != nil {
+		return printErr("Could not delete the sandbox job definition", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(map[string]string{"name": name, "status": "deleted"}))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Deleted %s and its revisions\n", name)
+	return 0
+}
+
+// cmdSandboxJobTrigger manages the pull request trigger of a saved
+// definition (ADR-20261223224611).
+func cmdSandboxJobTrigger(args []string) int {
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--install-id ID] | delete <definition>"
+	if len(args) == 0 || sandboxJobHelp(args) {
+		PrintUsage(os.Stdout, usage, "sandbox-jobs")
+		return 0
+	}
+	action := args[0]
+	if action != "get" && action != "set" && action != "delete" {
+		PrintUsage(os.Stderr, usage, "sandbox-jobs")
+		return 1
+	}
+	fs := newFlagSet("sandbox job trigger "+action, flag.ContinueOnError)
+	var trigger api.SandboxJobPullRequestTrigger
+	var bases stringList
+	if action == "set" {
+		fs.StringVar(&trigger.Repository, "repo", "", "connected GitHub repository")
+		fs.Int64Var(&trigger.InstallationID, "install-id", 0, "GitHub App installation ID")
+		fs.Var(&bases, "base", "run only for pull requests into this branch (repeatable; default every branch)")
+	}
+	name, code, ok := parseSavedJobArgs(fs, args[1:], usage)
+	if !ok {
+		return code
+	}
+	trigger.BaseBranches = bases
+	if action == "set" {
+		if prob := trigger.Validate(); prob != nil {
+			return printErr("Invalid pull request trigger", prob)
+		}
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx := context.Background()
+	switch action {
+	case "delete":
+		if err := client.DeleteSandboxJobPullRequestTrigger(ctx, name); err != nil {
+			return printErr("Could not delete the pull request trigger", err)
+		}
+		if jsonOutput {
+			return jsonOut(writeJSON(map[string]string{"name": name, "status": "deleted"}))
+		}
+		_, _ = fmt.Fprintf(osStdout, "%s no longer runs on pull requests\n", name)
+		return 0
+	case "set":
+		trigger, err = client.PutSandboxJobPullRequestTrigger(ctx, name, trigger)
+	default:
+		trigger, err = client.GetSandboxJobPullRequestTrigger(ctx, name)
+	}
+	if err != nil {
+		return printErr("Could not "+action+" the pull request trigger", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(trigger))
+	}
+	into := "any branch"
+	if len(trigger.BaseBranches) > 0 {
+		into = strings.Join(trigger.BaseBranches, ", ")
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s runs on pull requests in %s into %s\nGitHub Check: Gregale / %s\n", name, trigger.Repository, into, name)
+	return 0
+}

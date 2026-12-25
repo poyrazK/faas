@@ -52,6 +52,8 @@ const (
 	Githubd_GetCIPullRequest_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/GetCIPullRequest"
 	Githubd_WritePostgresMigrationCheck_FullMethodName = "/onebox.faas.githubd.v1.Githubd/WritePostgresMigrationCheck"
 	Githubd_GetCIChangedFiles_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
+	Githubd_GetMergeBase_FullMethodName                = "/onebox.faas.githubd.v1.Githubd/GetMergeBase"
+	Githubd_GetPullRequestDiff_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetPullRequestDiff"
 	Githubd_GetProtectedBranchEvidence_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
 	Githubd_GetReleaseJob_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetReleaseJob"
 	Githubd_GetPushWorkflowRun_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetPushWorkflowRun"
@@ -229,6 +231,15 @@ type GithubdClient interface {
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(ctx context.Context, in *GetCIChangedFilesRequest, opts ...grpc.CallOption) (*GetCIChangedFilesResponse, error)
+	// The merge base of two exact commits, whatever the size of the comparison.
+	// apid compares a pull request's context package with it when
+	// GetCIChangedFiles cannot be complete (ADR-20261218233807, amendment 10).
+	// Local socket only.
+	GetMergeBase(ctx context.Context, in *GetMergeBaseRequest, opts ...grpc.CallOption) (*GetMergeBaseResponse, error)
+	// GetPullRequestDiff reads a pull request's text and its diff at one commit
+	// for an agent run (ADR-20261027090010 amendment 2). Served on the local
+	// control-plane socket.
+	GetPullRequestDiff(ctx context.Context, in *GetPullRequestDiffRequest, opts ...grpc.CallOption) (*GetPullRequestDiffResponse, error)
 	// Read-only qualification of a classic review protection policy for an
 	// exact repository ID and current branch head. This is not approval of a
 	// merge or environment revision. Served on the local control-plane socket.
@@ -524,6 +535,26 @@ func (c *githubdClient) GetCIChangedFiles(ctx context.Context, in *GetCIChangedF
 	return out, nil
 }
 
+func (c *githubdClient) GetMergeBase(ctx context.Context, in *GetMergeBaseRequest, opts ...grpc.CallOption) (*GetMergeBaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMergeBaseResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetMergeBase_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) GetPullRequestDiff(ctx context.Context, in *GetPullRequestDiffRequest, opts ...grpc.CallOption) (*GetPullRequestDiffResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPullRequestDiffResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetPullRequestDiff_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *githubdClient) GetProtectedBranchEvidence(ctx context.Context, in *GetProtectedBranchEvidenceRequest, opts ...grpc.CallOption) (*GetProtectedBranchEvidenceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetProtectedBranchEvidenceResponse)
@@ -807,6 +838,15 @@ type GithubdServer interface {
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error)
+	// The merge base of two exact commits, whatever the size of the comparison.
+	// apid compares a pull request's context package with it when
+	// GetCIChangedFiles cannot be complete (ADR-20261218233807, amendment 10).
+	// Local socket only.
+	GetMergeBase(context.Context, *GetMergeBaseRequest) (*GetMergeBaseResponse, error)
+	// GetPullRequestDiff reads a pull request's text and its diff at one commit
+	// for an agent run (ADR-20261027090010 amendment 2). Served on the local
+	// control-plane socket.
+	GetPullRequestDiff(context.Context, *GetPullRequestDiffRequest) (*GetPullRequestDiffResponse, error)
 	// Read-only qualification of a classic review protection policy for an
 	// exact repository ID and current branch head. This is not approval of a
 	// merge or environment revision. Served on the local control-plane socket.
@@ -943,6 +983,12 @@ func (UnimplementedGithubdServer) WritePostgresMigrationCheck(context.Context, *
 }
 func (UnimplementedGithubdServer) GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCIChangedFiles not implemented")
+}
+func (UnimplementedGithubdServer) GetMergeBase(context.Context, *GetMergeBaseRequest) (*GetMergeBaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMergeBase not implemented")
+}
+func (UnimplementedGithubdServer) GetPullRequestDiff(context.Context, *GetPullRequestDiffRequest) (*GetPullRequestDiffResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPullRequestDiff not implemented")
 }
 func (UnimplementedGithubdServer) GetProtectedBranchEvidence(context.Context, *GetProtectedBranchEvidenceRequest) (*GetProtectedBranchEvidenceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProtectedBranchEvidence not implemented")
@@ -1347,6 +1393,42 @@ func _Githubd_GetCIChangedFiles_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_GetMergeBase_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMergeBaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetMergeBase(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetMergeBase_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetMergeBase(ctx, req.(*GetMergeBaseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_GetPullRequestDiff_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPullRequestDiffRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetPullRequestDiff(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetPullRequestDiff_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetPullRequestDiff(ctx, req.(*GetPullRequestDiffRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_GetProtectedBranchEvidence_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetProtectedBranchEvidenceRequest)
 	if err := dec(in); err != nil {
@@ -1641,6 +1723,14 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCIChangedFiles",
 			Handler:    _Githubd_GetCIChangedFiles_Handler,
+		},
+		{
+			MethodName: "GetMergeBase",
+			Handler:    _Githubd_GetMergeBase_Handler,
+		},
+		{
+			MethodName: "GetPullRequestDiff",
+			Handler:    _Githubd_GetPullRequestDiff_Handler,
 		},
 		{
 			MethodName: "GetProtectedBranchEvidence",

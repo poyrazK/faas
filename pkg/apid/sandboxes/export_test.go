@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -18,6 +19,9 @@ func (h *Handler) JobCredentials(r *http.Request, acct state.Account, req *agent
 func (s *SandboxJobSecretService) CommandEnv(ctx context.Context, account string, input agentstore.SandboxJobInput) (map[string]string, []api.SandboxJobSecretBinding, *api.Problem) {
 	return s.commandEnv(ctx, account, input)
 }
+
+// JobCacheDigest exposes jobCacheDigest to sandboxes_test.
+var JobCacheDigest = jobCacheDigest
 
 // SandboxJobSecretNamespace exposes sandboxJobSecretNamespace.
 var SandboxJobSecretNamespace = sandboxJobSecretNamespace
@@ -35,3 +39,8 @@ var ToolCallOverdue = toolCallOverdue
 
 // AppendRunOutput exposes appendRunOutput to sandboxes_test.
 var AppendRunOutput = appendRunOutput
+
+// ToolRunDelay exposes toolRunDelay to sandboxes_test.
+func (h *Handler) ToolRunDelay(run *agentstore.SandboxToolRun, slow time.Duration) time.Duration {
+	return h.toolRunDelay(run, slow)
+}

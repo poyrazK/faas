@@ -114,7 +114,8 @@ type Lease struct {
 	// processGeneration distinguishes a failed restore from the replacement
 	// cold boot using the same instance ID and allocator slot.
 	processGeneration uint64
-	// sandboxCLI selects the sandbox-only guest-initiated channel.
+	// sandboxCLI marks a sandbox session: it opens the sandbox-only
+	// guest-initiated channel and closes the ones apps use (opensHostPort).
 	sandboxCLI *sandboxCLIIdentity
 	// sandboxDocker selects the Docker Hub cache's guest-initiated channel
 	// (ADR-20261207161113 §6).
@@ -197,6 +198,9 @@ type Lease struct {
 	// beside SandboxManifest when a brokered session boots with template
 	// commands (ADR-20261208174206 §5); "" otherwise.
 	SandboxEgressTrustBoot string
+	// SandboxPrivateBoot is /etc/faas/sandbox-private.json, staged beside
+	// sandbox.json when a cold boot's commands run before private_start.
+	SandboxPrivateBoot string
 	// cacheExportManifest is a deferred cache export run's build.json
 	// (WakeRequest.CacheExportManifest), staged before boot. Only boot reads
 	// it, so the native launch journal does not carry it. A string keeps

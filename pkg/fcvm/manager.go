@@ -1034,6 +1034,9 @@ type Manager struct {
 	paths              Paths
 	fcVersion          string // the running Firecracker version; snapshots load only on a match
 	log                *slog.Logger
+	// sandboxIdentitySigner is set once at startup, after the vsock
+	// receivers are registered.
+	sandboxIdentitySigner atomic.Pointer[SandboxIdentitySigner]
 
 	mu   sync.Mutex
 	live map[string]*Instance
@@ -4315,7 +4318,9 @@ type WakeRequest struct {
 	sandboxDockerBoot string
 	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
 	sandboxEgressTrustBoot string
-	RehearsalRunID         string // exact durable containment run; ordinary legacy callers may omit it
+	// sandboxPrivateBoot is Lease.SandboxPrivateBoot.
+	sandboxPrivateBoot string
+	RehearsalRunID     string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
 	// deployment's policy either way, and refuses a mismatch.
@@ -5474,6 +5479,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.AgentRunManifest = req.agentRunManifest
 	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
+	lease.SandboxPrivateBoot = req.sandboxPrivateBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
 	if req.IdentityReload && !req.ExecutionOnly {
 		lease.restoreIdentity = newRestoreIdentityExpectation()

@@ -172,6 +172,7 @@ touch them. The tables below map each earlier name.
 | `gregale wake` | `gregale app wake` |
 | `gregale wake-ahead` | `gregale app wake-ahead` |
 | `gregale wake-timeline` | `gregale app wake-timeline` |
+| `gregale web-agents` | `gregale agent` |
 | `gregale webhooks` | `gregale webhook` |
 | `gregale workers` | `gregale worker` |
 | `gregale workflows` | `gregale workflow` |
@@ -244,10 +245,13 @@ touch them. The tables below map each earlier name.
 | `gregale ai app-limit` | `gregale ai app-limit set` |
 | `gregale ai content-policy` | `gregale ai content-policy get` |
 | `gregale ai content-policy` | `gregale ai content-policy set` |
+| `gregale ai credit` | `gregale ai credit buy` |
+| `gregale ai credit` | `gregale ai credit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit set` |
 | `gregale ai integrations` | `gregale ai integration delete` |
 | `gregale ai integrations` | `gregale ai integration list` |
+| `gregale ai models` | `gregale ai model list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
 | `gregale ai request-policy` | `gregale ai request-policy get` |
 | `gregale ai request-policy` | `gregale ai request-policy set` |
@@ -884,6 +888,7 @@ touch them. The tables below map each earlier name.
 | `gregale triggers dlq` | `gregale trigger dlq list` |
 | `gregale upload-cache cleanup` | `gregale config upload-cache prune` |
 | `gregale usage object-storage` | `gregale bucket usage` |
+| `gregale web-agents create` | `gregale agent create` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |
 | `gregale workflows cancel-queued-preview` | `gregale workflow cancel --queued <QUEUED> --dry-run` |

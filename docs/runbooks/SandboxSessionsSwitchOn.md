@@ -186,6 +186,26 @@ The account's email names the session and `gregale sandbox browser watch <id>
 --control`. `sandbox_browser_help_requests_total{reason="other"}` goes up by
 one.
 
+### Browser typed credentials
+
+`faas_sandbox_browser_type_secret` renders apid's
+`FAAS_SANDBOX_BROWSER_TYPE_SECRET` (ADR-20261202083459 amendment 2): a browser
+agent's `type_secret`. It renders on only with `faas_sandbox_credentials`.
+Turn it on only once agentd and vmmd on every compute node run a release that
+carries it and `imaged agent base ready` names the new agent-base image; a
+session on an older image fails the action. Check it on your own account with
+a test site and a test value:
+
+```
+export CRM_TEST=<test value>
+gregale sandbox session create --browser --type-credential-value login=CRM_TEST@<site>
+gregale sandbox browser action run <id> navigate --url https://<site>/login
+gregale sandbox browser action run <id> type_secret --selector 'input[type=password]' --name login
+```
+
+The result names the credential and the site, the screenshot shows dots, and
+the value is in no result. The same action on another site is refused.
+
 ### Shared static egress pool
 
 `faas_sandbox_static_egress` (`group_vars/control_plane/sandbox_sessions.yml`)
@@ -205,6 +225,16 @@ First check, on the node, that its sessions leave from that address:
 
 ```
 sudo ip netns exec faas-agentgw curl -4 -sS https://1.1.1.1/cdn-cgi/trace | grep ^ip=
+```
+
+A node with tenant IPv6 (manifest `egress.tenant_ipv6`) also gives its
+sessions IPv6, so add its IPv6 address the same way (`--ip <IPv6 address>`,
+once apid runs a release with migration `20261224120926100`). Without that
+row, a session's IPv6 traffic leaves from an address customers cannot find.
+Read the address on the node:
+
+```
+sudo ip netns exec faas-agentgw curl -6 -sS --resolve 'one.one.one.one:443:[2606:4700:4700::1111]' https://one.one.one.one/cdn-cgi/trace | grep ^ip=
 ```
 
 Customers copy the published list (`GET /v1/sandbox-egress-addresses`) into
@@ -575,6 +605,22 @@ jobs are refused. Before rolling agentd or schedd back, also let the
 template jobs already admitted finish
 (`SELECT count(*) FROM sandbox_jobs WHERE request->>'template' <> '' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
 reaches 0).
+
+## 13. Sandbox identities
+
+`sandbox_identity_enabled` lets paid accounts create sessions that mint OIDC
+tokens (ADR-20261223213000). Before turning it on:
+
+1. Check that every apid and every vmmd runs a release with this ADR. An older
+   apid does not check the `sandboxes:identity` scope.
+2. Check that each sandbox node has the workload identity key
+   ([workload identity](../workload-identity.md#provision-with-ansible-adr-1141))
+   and that the issuer URL serves the matching JWKS.
+3. Set the switch, create a session with `--identity test`, and run
+   `gregale identity-token --audience test` in it.
+
+Turning the switch off stops new tokens at once. Tokens already minted last up
+to five minutes.
 
 ## Off switch
 

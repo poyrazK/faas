@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
 import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
+import type { HostedAgentRunWorkspace } from './HostedAgentRunWorkspace.js';
 /**
  * A run of a hosted agent.
  */
@@ -40,5 +41,10 @@ export type HostedAgentRun = {
   finished_at?: string;
   outcome?: HostedAgentOutcome;
   usage?: HostedAgentRunUsage;
+  /**
+   * The finished run this run continues.
+   */
+  continued_from?: string;
+  workspace?: HostedAgentRunWorkspace;
 };
 

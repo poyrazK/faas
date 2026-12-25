@@ -11,7 +11,7 @@ import (
 
 // PolicyInvalidDetail explains a rejected AI policy; integration creation
 // in apidserver shares it.
-const PolicyInvalidDetail = "ai_provider must be openai, anthropic, gemini, azure_openai, bedrock or vertex; token limits (1 to 100,000,000,000), cost limits (1 to 1,000,000,000,000 millicents) and the request log require a provider; request_log_content requires the request log; log_export and allow_unmetered require a provider; trace limits require a provider: trace_max_calls 1 to 1,000,000, trace_max_cost_millicents 1 to 1,000,000,000,000 and trace_max_repeated_tool_calls 1 to 1,000; online_evaluation needs request_log_content, a sample_percent of 1 to 100, a judge_integration_id naming one of the account's enabled AI integrations, a judge_model and a rubric of at most 1,000 bytes; quality_alerts requires a provider"
+const PolicyInvalidDetail = "ai_provider must be openai, anthropic, gemini, azure_openai, bedrock or vertex, and stay openai for models supplied by Gregale; token limits (1 to 100,000,000,000), cost limits (1 to 1,000,000,000,000 millicents) and the request log require a provider; request_log_content requires the request log; log_export and allow_unmetered require a provider; trace limits require a provider: trace_max_calls 1 to 1,000,000, trace_max_cost_millicents 1 to 1,000,000,000,000 and trace_max_repeated_tool_calls 1 to 1,000; online_evaluation needs request_log_content, a sample_percent of 1 to 100, a judge_integration_id naming one of the account's enabled AI integrations, a judge_model and a rubric of at most 1,000 bytes; quality_alerts requires a provider"
 
 func (s *Service) aiStore(w http.ResponseWriter) (state.OutboundAIStore, bool) {
 	store, ok := s.Host.Store().(state.OutboundAIStore)
@@ -52,6 +52,10 @@ func (s *Service) PutPolicy(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := agentAllowanceGate(acct, req); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	store, ok := s.aiStore(w)
 	if !ok {
 		return
@@ -73,7 +77,15 @@ func (s *Service) PutPolicy(w http.ResponseWriter, r *http.Request, acct state.A
 		policy.OnlineEvalModel, policy.OnlineEvalRubric = evaluation.JudgeModel, evaluation.Rubric
 	}
 	err := store.SetOutboundAIPolicy(r.Context(), acct.ID, integrationID, policy)
-	s.writeResult(w, err, "customer outbound integration not found", policyInvalidDetail(req))
+	switch {
+	case errors.Is(err, state.ErrOutboundIntegrationLimit):
+		problem(w, http.StatusTooManyRequests, "outbound_integration_limit",
+			"The plan has no room for another AI integration. Delete the one you have, or move to a paid plan")
+	case errors.Is(err, state.ErrOutboundAIAgentOrigin):
+		api.WriteProblem(w, api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan))
+	default:
+		s.writeResult(w, err, "customer outbound integration not found", policyInvalidDetail(req))
+	}
 }
 
 // policyInvalidDetail explains a refused policy: the semantic cache's
@@ -83,6 +95,19 @@ func policyInvalidDetail(req api.PutOutboundAIPolicyRequest) string {
 		return api.OutboundAISemanticCacheInvalidDetail
 	}
 	return PolicyInvalidDetail
+}
+
+// agentAllowanceGate refuses settings outside the agent allowance on a plan
+// that has nothing else of the AI gateway (ADR-20261223163000 slice 3).
+func agentAllowanceGate(acct state.Account, req api.PutOutboundAIPolicyRequest) *api.Problem {
+	if _, ok := api.OutboundAIAgentAllowanceForPlan(acct.Plan); !ok {
+		return nil
+	}
+	if (req.AIProvider == "" || req.AIProvider == api.OutboundAIProviderAnthropic) &&
+		!req.RequestLogContent && !req.LogExport && !req.QualityAlerts && req.OnlineEvaluation == nil {
+		return nil
+	}
+	return api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan)
 }
 
 // semanticCacheGate refuses an enabled semantic cache on a plan without it
@@ -222,7 +247,7 @@ func (s *Service) PutPrices(w http.ResponseWriter, r *http.Request, acct state.A
 // contentPolicyInvalidDetail explains a rejected content policy (ADR-997).
 const contentPolicyInvalidDetail = "email, payment_card, iban and secret must be off, redact or block; blocked_terms at most 32 " +
 	"distinct printable terms of 1 to 128 bytes; an active policy requires an AI provider; moderation.action must be off, flag or block, " +
-	"and an active check needs kind openai_moderation (an OpenAI integration, without prompt_injection) or classifier (with a model), " +
+	"and an active check needs kind openai_moderation (an OpenAI integration with your own key, without prompt_injection) or classifier (with a model), " +
 	"integration_id naming one of this account's enabled AI integrations, distinct categories from prompt_injection, harassment, hate, " +
 	"self_harm, sexual, violence and illicit, and on_error allow or block; response.email, payment_card, iban and secret must be off, " +
 	"redact or block, response.blocked_terms off or block, and response.moderation off, flag or block, which needs a complete " +
@@ -238,6 +263,14 @@ func (s *Service) PutContentPolicy(w http.ResponseWriter, r *http.Request, acct 
 	var policy api.OutboundAIContentPolicy
 	if err := httpkit.DecodeJSONSized(r, &policy, 16<<10); err != nil || !policy.Valid() {
 		problem(w, http.StatusBadRequest, api.CodeValidation, contentPolicyInvalidDetail)
+		return
+	}
+	// The agent allowance keeps the checks that run inside the gateway; a
+	// moderation check is a model call of its own. An account that moved down
+	// with one on can turn it off here.
+	if _, limited := api.OutboundAIAgentAllowanceForPlan(acct.Plan); limited &&
+		(policy.Moderation.Active() || policy.Response.Normalized().Moderation != api.OutboundAIContentOff) {
+		api.WriteProblem(w, api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan))
 		return
 	}
 	store, ok := s.Host.Store().(state.OutboundAIContentPolicyStore)

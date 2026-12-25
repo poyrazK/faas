@@ -62,6 +62,13 @@ The agent works on a copy of your files. Gregale's tools, budgets and
 deliveries are not available in a local run, and the container has network
 access, which a run on Gregale does not.
 
+Codex runs its commands in its own sandbox. Some Linux distributions, such as
+Ubuntu 24.04, do not let a container start it, and the command then stops
+before the run. Leave out `--local` there. An image of your own gets the
+permissions this sandbox needs only if `run` starts `codex`; a script file that
+starts it does not count. Do not install `bubblewrap` in that image: Codex then
+uses it instead of its own, and it does not start in a container.
+
 ## Start runs with triggers
 
 | Trigger | Starts a run |
@@ -98,6 +105,46 @@ and it runs once per version.
 gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
+
+## What an agent can do in a repository
+
+A run with a repository starts in it. The harness reads the project's own
+instructions (`AGENTS.md`, or `CLAUDE.md` for Claude Code), and it can edit
+files and run commands such as your tests. A run has no network access, so
+tests that install packages or call a service fail.
+
+In the prompt, name result files by their full path, such as
+`/work/output/result.json`. Edits to the repository stay in the run's machine
+and are deleted with it, unless the agent keeps its workspace.
+
+A run about a pull request also gets:
+
+- `/input/pull_request.json`: the title, description, base and head commits, and
+  whether the diff is `complete`, `truncated` (over 1 MiB) or `too_large`.
+  `checkout_matches` is false when the run's repository is at another commit
+  than the diff.
+- `/input/pull_request.diff`: what the pull request changes.
+
+The files are missing when GitHub does not answer in time, so a prompt should
+not depend on them.
+
+A pull request can change those instructions and tests. Gregale treats what
+the run then does as untrusted: see `sensitive` tools in
+[agent run tools](agent-run-tools.md).
+
+## Time and spend limits
+
+Every run can read its limits from the environment:
+
+| Variable | Value |
+|---|---|
+| `GREGALE_RUN_TIMEOUT_SEC` | How long the run may take |
+| `GREGALE_RUN_DEADLINE` | When it is stopped, in Unix seconds |
+| `GREGALE_RUN_BUDGET_USD` | What its model calls may cost, when it can call a model |
+
+With a preset harness and its own command, the prompt also ends with these
+limits. If your prompt asks for a result early and updates to it, a run that is
+stopped has something to show.
 
 ## Run your own image
 

@@ -23,7 +23,7 @@ func admitSandbox(t *testing.T, s *agents.Store, a agents.SandboxAdmission) agen
 }
 
 func sandboxAdmission(a agents.SandboxAdmission) agents.SandboxAdmission {
-	if a.CLIApp != "" {
+	if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps) > 0 {
 		a.AppReadAllowed = true
 	}
 	if a.AccountID == "" {
@@ -74,14 +74,14 @@ func TestSandboxSessions(t *testing.T) {
 
 	// Update and close change only a live session.
 	later := expires.Add(time.Hour)
-	if got, err := s.UpdateSandboxTimeouts(ctx, account, sb.ID, 60, later); err != nil || got.IdleTimeoutSec != 60 || !got.ExpiresAt.Equal(later) {
+	if got, err := s.UpdateSandboxTimeouts(ctx, account, sb.ID, 60, 0, later); err != nil || got.IdleTimeoutSec != 60 || !got.ExpiresAt.Equal(later) {
 		t.Fatalf("update %+v %v", got, err)
 	}
 	closed, err := s.CloseSandbox(ctx, account, sb.ID)
 	if err != nil || closed.State != agents.SandboxClosed || closed.ClosedAt == nil || closed.OutcomeCode != "closed" {
 		t.Fatalf("close a queued session %+v %v", closed, err)
 	}
-	if _, err := s.UpdateSandboxTimeouts(ctx, account, sb.ID, 30, later); !errors.Is(err, agents.ErrFinished) {
+	if _, err := s.UpdateSandboxTimeouts(ctx, account, sb.ID, 30, 0, later); !errors.Is(err, agents.ErrFinished) {
 		t.Fatalf("update an ended session: %v", err)
 	}
 	if again, err := s.CloseSandbox(ctx, account, sb.ID); err != nil || !again.ClosedAt.Equal(*closed.ClosedAt) || again.CloseRequestedAt != nil {

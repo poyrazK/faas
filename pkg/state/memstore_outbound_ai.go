@@ -26,6 +26,10 @@ func copyInt64Ptr(in *int64) *int64 {
 	return &value
 }
 
+// outboundCredentialSourceGregale marks the integration for the models Gregale
+// supplies.
+const outboundCredentialSourceGregale = "gregale"
+
 // SetOutboundAIPolicy mirrors the PgStore customer-only AI settings update.
 func (m *MemStore) SetOutboundAIPolicy(_ context.Context, accountID, integrationID string, policy OutboundAIPolicy) error {
 	if !policy.valid() {
@@ -36,6 +40,9 @@ func (m *MemStore) SetOutboundAIPolicy(_ context.Context, accountID, integration
 	offer, ok := m.outboundIntegrationOffers[integrationID]
 	if !ok || offer.AccountID != accountID || offer.OwnerKind != "customer" || !offer.Enabled {
 		return ErrNotFound
+	}
+	if offer.CredentialSource == outboundCredentialSourceGregale && policy.Provider != api.OutboundAIProviderOpenAI {
+		return ErrInvalidArgument
 	}
 	if policy.OnlineEvalPercent != nil {
 		judge, ok := m.outboundIntegrationOffers[policy.OnlineEvalJudgeIntegrationID]
@@ -49,6 +56,17 @@ func (m *MemStore) SetOutboundAIPolicy(_ context.Context, accountID, integration
 		if offer.RequestPolicy.ResponseCacheTTLSeconds <= 0 || !ok || embedding.AccountID != accountID || !embedding.Enabled ||
 			embedding.OwnerKind != "customer" || !slices.Contains(api.OutboundAISemanticCacheEmbeddingProviders, embedding.AIProvider) {
 			return ErrInvalidArgument
+		}
+	}
+	if policy.Provider != "" && offer.AIProvider == "" {
+		others := 0
+		for id, other := range m.outboundIntegrationOffers {
+			if id != integrationID && other.AccountID == accountID && other.OwnerKind == "customer" && other.Enabled && other.AIProvider != "" {
+				others++
+			}
+		}
+		if err := outboundAIAgentConversion(m.accounts[accountID].Plan, offer.Origin, others); err != nil {
+			return err
 		}
 	}
 	offer.AISemanticCache = semantic
@@ -206,7 +224,8 @@ func (m *MemStore) SetOutboundAIContentPolicy(_ context.Context, accountID, inte
 	if policy.Moderation.Active() || policy.Response.Moderation != api.OutboundAIModerationOff {
 		moderator, ok := m.outboundIntegrationOffers[policy.Moderation.IntegrationID]
 		if !ok || moderator.AccountID != accountID || moderator.OwnerKind != "customer" || !moderator.Enabled || moderator.AIProvider == "" ||
-			(policy.Moderation.Kind == api.OutboundAIModerationKindOpenAI && moderator.AIProvider != api.OutboundAIProviderOpenAI) {
+			(policy.Moderation.Kind == api.OutboundAIModerationKindOpenAI &&
+				(moderator.AIProvider != api.OutboundAIProviderOpenAI || moderator.CredentialSource == outboundCredentialSourceGregale)) {
 			return ErrInvalidArgument
 		}
 		policy.Moderation.Categories = append([]string{}, policy.Moderation.Categories...)

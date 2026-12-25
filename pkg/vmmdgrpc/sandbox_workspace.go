@@ -10,6 +10,8 @@ package vmmdgrpc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,10 +141,11 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxPersistTimeoutSec)*time.Second)
 	defer cancel()
 	// A pause capturing the VM refuses the persist, as it does a call.
-	if !act.tryBegin() {
+	ctx, end, ok := act.beginCall(ctx)
+	if !ok {
 		return nil, status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 	}
-	defer func() { act.end(time.Now()) }()
+	defer end()
 	s.beginActivity(instance)
 	defer s.endActivity(instance)
 	if err := s.thawSandbox(ctx, instance, act); err != nil {
@@ -265,7 +268,9 @@ func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID,
 }
 
 // writeGuestArchive streams the guest's archive_create req into key in
-// store. A failure deletes whatever was written.
+// store. A failure deletes whatever was written. The size and SHA-256 it
+// returns are the host's own count of the stream, since agentd records and
+// bills them; the guest's are only claims.
 func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID string, req sandboxproto.Request, store storage.StorageBackend, key string) (sandboxproto.ArchiveResult, error) {
 	sessions, ok := s.vmm.(sandboxSessions)
 	if !ok {
@@ -286,10 +291,17 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 		stored <- err
 	}()
 	var result sandboxproto.ArchiveResult
+	var received int64
+	sum := sha256.New()
 	guestErr := sandboxproto.Do(ctx, conn, req, func(_ uint32, body []byte) error {
-		_, err := pw.Write(body)
+		n, err := io.MultiWriter(pw, sum).Write(body)
+		received += int64(n)
 		return err
 	}, &result)
+	if guestErr == nil && (result.Entries < 0 || (result.UnpackedBytes != nil && *result.UnpackedBytes < 0)) {
+		guestErr = fmt.Errorf("%w: a negative count", sandboxproto.ErrDownloadMismatch)
+	}
+	result.Bytes, result.SHA256 = received, hex.EncodeToString(sum.Sum(nil))
 	_ = pw.CloseWithError(guestErr)
 	storeErr := <-stored
 	if guestErr == nil && storeErr == nil {
@@ -300,6 +312,10 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 	switch {
 	case errors.As(guestErr, &refused):
 		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(sandboxproto.Problem(sandboxproto.ErrorFrame{Code: refused.Code, Message: refused.Message}))
+	case errors.Is(guestErr, sandboxproto.ErrDownloadMismatch):
+		// The store failed too, but only because its input ended with guestErr.
+		s.log.Warn("sandbox: guest misreported its archive; not kept", "instance", instance, "err", guestErr)
+		return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the sandbox reported a size that does not match the archive it sent; it was not kept")
 	case guestErr != nil && ctx.Err() == nil && storeErr == nil:
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the sandbox session closed before the archive was written")
 	case ctx.Err() != nil:

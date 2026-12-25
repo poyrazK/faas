@@ -51,10 +51,12 @@ func TestRequestTimeseriesConsentAndProjection(t *testing.T) {
 					case "/v1/apps/alpha/analytics/timeseries":
 						reads.Add(1)
 						q := r.URL.Query()
-						if q.Get("since") != "3h45m" || q.Get("until") != timeseriesUntil || q.Get("route") != "GET /orders" || q.Get("method") != "GET" || len(q) != 4 {
+						if q.Get("since") != "3h45m" || q.Get("until") != timeseriesUntil || q.Get("route") != "GET /orders" || q.Get("method") != "GET" || q.Get("status") != "4xx" || len(q) != 5 {
 							t.Error("changed exact native pair/window or forwarded output/grouping arguments")
 						}
-						_ = json.NewEncoder(w).Encode(requestTimeseriesFixture("GET /orders", "GET", false))
+						n := requestTimeseriesFixture("GET /orders", "GET", false)
+						n.Status = "4xx"
+						_ = json.NewEncoder(w).Encode(n)
 					default:
 						t.Errorf("unexpected timeseries read %s", r.URL.Path)
 						w.WriteHeader(404)
@@ -75,7 +77,7 @@ func TestRequestTimeseriesConsentAndProjection(t *testing.T) {
 				}
 				denied := mode == "denied" || mode == "replaced" || mode == "allowlist_denied"
 				cs, ctx := connectConfiguredTestServer(t, b, opts, version)
-				args := requestTimeseriesArgs{App: "alpha", Since: "3h45m", Until: timeseriesUntil, Route: "GET /orders", Method: "get", Limit: 4}
+				args := requestTimeseriesArgs{App: "alpha", Since: "3h45m", Until: timeseriesUntil, Route: "GET /orders", Method: "get", Status: "4xx", Limit: 4}
 				out := callTool(t, ctx, cs, "gregale_get_request_analytics_timeseries", args, denied)
 				if denied {
 					if reads.Load() != 0 || mode != "allowlist_denied" && string(out["code"]) != `"request_access_denied"` {
@@ -86,7 +88,7 @@ func TestRequestTimeseriesConsentAndProjection(t *testing.T) {
 				encoded, _ := json.Marshal(out)
 				var v requestTimeseriesView
 				_ = json.Unmarshal(encoded, &v)
-				if reads.Load() != 1 || v.AppID != "app-1" || v.Scope != "app_wide" || v.SeriesScope != "route_method" || v.Route != args.Route || v.Method != "GET" || v.Until != args.Until || v.SourceCompleteness != "unknown" || v.Freshness != "unknown" || v.ErrorBasis != "http_status_gte_400" || v.Order != "oldest_first" {
+				if reads.Load() != 1 || v.AppID != "app-1" || v.Scope != "app_wide" || v.SeriesScope != "route_method" || v.Route != args.Route || v.Method != "GET" || v.StatusFilter != "4xx" || v.Until != args.Until || v.SourceCompleteness != "unknown" || v.Freshness != "unknown" || v.ErrorBasis != "http_status_gte_400" || v.Order != "oldest_first" {
 					t.Fatal("lost exact pair, native window, scope or uncertainty")
 				}
 				if len(v.Points) != 4 || v.NativePointCount != 5 || v.ReturnedPointCount != 4 || !v.PointsTruncated || !v.Points[0].Partial || v.Points[0].WindowFrom != v.From || v.Points[0].WindowUntil != "2026-10-16T10:00:00Z" || v.Points[0].P50MS == nil || *v.Points[0].P50MS != 0 || v.Points[1].P50MS != nil || !v.Points[1].ZeroFilled || v.Points[2].ZeroFilled || v.Points[2].P95MS == nil || *v.Points[2].P95MS != 0 {
@@ -126,6 +128,8 @@ func TestRequestTimeseriesSelections(t *testing.T) {
 		{name: "blank_route", args: requestTimeseriesArgs{Route: "  ", Method: "GET"}, bad: true},
 		{name: "credential", args: requestTimeseriesArgs{Route: "/" + testToken, Method: "GET"}, bad: true},
 		{name: "long_route", args: requestTimeseriesArgs{Route: "/" + strings.Repeat("界", 100), Method: "GET"}, bad: true},
+		{name: "status", args: requestTimeseriesArgs{Status: "404"}},
+		{name: "bad_status", args: requestTimeseriesArgs{Status: "oops"}, bad: true},
 		{name: "small_limit", args: requestTimeseriesArgs{Limit: -1}, bad: true},
 		{name: "large_limit", args: requestTimeseriesArgs{Limit: api.MCPAnalyticsPointsMax + 1}, bad: true},
 		{name: "bad_window", args: requestTimeseriesArgs{Since: "0s"}, bad: true},

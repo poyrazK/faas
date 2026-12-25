@@ -99,6 +99,7 @@ func appSettingsFieldLabels(request api.UpdateAppRequest) []string {
 var appSettingsAdditionalLabels = map[string]string{
 	"visibility":                      "Public edge exposure",
 	"allowed_service_callers":         "Allowed service callers",
+	"sandbox_caller_environments":     "Environments that accept sandbox calls",
 	"allowed_service_call_scopes":     "Allowed service call scopes",
 	"service_binding_targets":         "Service binding targets",
 	"service_reliability":             "Service dependency reliability",
@@ -109,6 +110,7 @@ var appSettingsAdditionalLabels = map[string]string{
 	"after_restore":                   "After-restore hook",
 	"before_checkpoint":               "Before-checkpoint hook",
 	"warmup":                          "Snapshot warm-up path",
+	"issue_capture":                   "Automatic issue capture",
 	"pause":                           "Pause tier",
 	"profiling":                       "Profiling",
 	"startup_deadline_s":              "Startup deadline (seconds)",
