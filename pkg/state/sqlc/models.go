@@ -22291,6 +22291,8 @@ type SandboxDesktopRun struct {
 	FinishedAt       pgtype.Timestamptz
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
