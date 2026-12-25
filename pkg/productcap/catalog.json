@@ -96,6 +96,22 @@
       ]
     },
     {
+      "id": "agent-conversations",
+      "name": "Agent conversations",
+      "category": "runtime",
+      "description": "Talk with a hosted agent over many messages, with live text, saved replies and browser access to one conversation.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224213000-agent-conversations",
+      "acceptance_test": "pkg/state/agents/conversations_test.go::TestConversationTurns",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-chat",
+        "/v1/agent-conversations",
+        "/v1/agents/{}/conversations"
+      ]
+    },
+    {
       "id": "agent-insights",
       "name": "Agent failure explanations",
       "category": "runtime",

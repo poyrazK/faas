@@ -64,6 +64,9 @@ const (
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
 	AgentMemory = "agent_memory"
+	// AgentConversationTurns lets accounts hold conversations with hosted
+	// agents (ADR-20261224213000).
+	AgentConversationTurns = "agent_conversation_turns"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -349,6 +352,15 @@ var catalog = []Spec{
 			"runs a release with agent memory, and outboundd has FAAS_OUTBOUND_AGENT_MEMORY=1: otherwise nothing is remembered.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224201500",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentConversationTurns,
+		Label: "Conversations with hosted agents",
+		Description: "Start conversations with hosted agents and send them messages. Turn it on only after every agentd runs a release that saves " +
+			"replies: an older one ends a turn with an empty reply. Reading, stopping and deleting work whatever it says.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224213000",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
