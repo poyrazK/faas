@@ -48,6 +48,9 @@ var cliTreeVerbs = []string{
 	// `sandbox session fork` starts copies of a paused or running persistent
 	// session (ADR-20261122132055).
 	"fork",
+	// `sandbox session transfer` brings one session's file changes into
+	// another (ADR-20261218140941 amendment 16).
+	"transfer",
 	// branch: a lazy copy of a project environment (ADR-20261031193635 and the
 	// ADR-20261026145832 glossary); a --branch flag still names a Git branch.
 	"branch",
