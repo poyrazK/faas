@@ -1,0 +1,83 @@
+{
+  "Procfile": [
+    "197c8a086ea7ae2a3285e70630b2dd52ea97dfd4c0ab9faf81d5ca6d636ee71a"
+  ],
+  "README.md": [
+    "828190d1608881573418cd5269c7ece08e6b1ab0d7741d3872f99b54e591a0a7",
+    "473ab4c1ad81b8e0e8719d911a19e5d5ae29d60e9646798473c11772f9149a8c",
+    "46dfb5894246e8989b67f89abe7e10cdd3a4167a2a8fc9bb95aab719d19d247e"
+  ],
+  "agent.json": [
+    "f39d55d58673a546c82da0c2abffd6df4603186f6554e30cfa58e0e5dde5107d"
+  ],
+  "agent.md": [
+    "6ed8df2e5ed284e02ad7ebfa39c9d8f95ffaccceab0544e231ddb4747fbacc3a"
+  ],
+  "app.js": [
+    "24fb80488d55178a65084cbc435df4fcfbbf1dda4cbbe9dfc34f1a68db5d887e",
+    "05efdd9696ab73d5d4cb7bd829220ac96aee5562af5347103b69fb3877734912"
+  ],
+  "config.js": [
+    "4afa065b68fa91823c53b45302df38c516a035a9aa85c93904ba69376b6b95c1",
+    "27eac9673b058384483128b3f3b93ff3dd295fbf1576bb4b7954401fe429e4a5"
+  ],
+  "gregale.yaml": [
+    "5a96edd7f7d50d0ec9ce9760cce4ffef18da422b2144332e8797e7e28a4fb4c4"
+  ],
+  "handler.js": [
+    "d2a9b06f19930a34e19ee05233752f3453256f396aaa91593ac8037a93ed47ab",
+    "1d5fb64c4f9084ed220a7c7cdaf22574d5ce1e8547365649b0c7438293addb66"
+  ],
+  "knowledge/example.md": [
+    "c77e190ee7c61e29779d2f379792679e20c63ed8cb54de0ba1ef2e89f7489f49"
+  ],
+  "limits.js": [
+    "613d2eb7734300c358412cebd20450be557c609d93f9a11bb256ca371e6b455a",
+    "ec7ca6de2200f637bbffc148ca062f6e389b851eb3fe4dc1f8459b6044e25758",
+    "d59019d991574ffddff79e331c4720d8ca15eb7378fffd8708490e2d2eaf7e2c"
+  ],
+  "loop.js": [
+    "a10afa8a4d06a30a9dcb05034ed278ebe6f17d7c9208963a597fcd6fcab981e4",
+    "7da2fd4a58a172331d543a4df005046f6b8f6680995c9c0688b4e3371cc0afb3"
+  ],
+  "package-lock.json": [
+    "1e96a707f185fee24f3f353a968fafcca6f2c8c01d2bde7a5495e17c70005366"
+  ],
+  "package.json": [
+    "55a872efce690ca57942514ccd9212ad28383d0b5e857955f72021b06269e69a"
+  ],
+  "page-tools.js": [
+    "18ca73e4aba592a514140f8286b7d31b920c774b5a23ebc1aea659dd286f8729"
+  ],
+  "public/agent.js": [
+    "2e5ac8d9d50d294a4ed9786117afe4bdd778b554663b0572978345661a4e937f",
+    "dd8ce74501fcf83c9a55ef4ec14b7962f06a906b4fbb0bccc40dac20d822e85a"
+  ],
+  "public/chat.css": [
+    "5440c650d3611c80bbc0e9352236e4a747310c0371e20f3ae8fdb8f0caab6d4e",
+    "58e11e77b8b0179322b6579a35c854cc9a6b62d3fec8bb6f183e1770ce98125e"
+  ],
+  "public/chat.html": [
+    "a44d591a6f240ad73593f28b1c2fdc7b024bdaee8f8dd72ed0d0e09dced590a7"
+  ],
+  "public/chat.js": [
+    "c2128feb39a0e3fb7f3e1beed72d3b07157328851c633c545bff141cf061f71f",
+    "9794a64033b86d3f9bbef6d2d2b6f4926d7ba13b6bb9d4a91a315b7f83133276"
+  ],
+  "state.js": [
+    "522d19ac7fc74271e461bda326cf576f0eececde021aee3a68113dd12ec52544",
+    "b2cc1836d97b88810824fe893ff7fd121bdd674fb8da8b7b23f66c3b878c9444"
+  ],
+  "test/app.test.js": [
+    "0ed0437bb3bbc3508a677ea82228d7eafd07049c49c55b4fc3203631fb9489b4",
+    "8db4935c9848432aca39da157e71b5aea08db7cc84c40fa693bdef579394aaf1",
+    "6d507781e011d850dc1365c457656166367033dca0ccb1d283a068dc8281ef71"
+  ],
+  "tools.js": [
+    "9fd96ad4ae57f4f2e00d08fdfdd82dd3190498c07d2a0584a97450acace64b20",
+    "ec96c307a40cb60d412dda7f187dbdf297935072aa964dee0b519b801bc62092"
+  ],
+  "user.js": [
+    "ba22fe354da2174aea971e25e1d00de61d5c9ac4ef111d9cd3368340a23cff7a"
+  ]
+}

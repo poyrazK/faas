@@ -1,5 +1,6 @@
 // Reads the files that make the agent: agent.json, agent.md and knowledge/.
 import { readFileSync, readdirSync } from "node:fs";
+import { setLimits } from "./limits.js";
 
 // Every message sends the whole prompt, so a large folder makes each one slow
 // and costly. Give the agent a search tool (tools.js) past this size.
@@ -10,6 +11,7 @@ export function loadAgent(root = new URL("./", import.meta.url)) {
   const config = JSON.parse(read("agent.json"));
   if (typeof config.model !== "string" || !config.model) throw new Error("agent.json: set model");
   if (!Array.isArray(config.allowed_origins ?? [])) throw new Error("agent.json: allowed_origins must be a list");
+  setLimits(config.limits);
   const names = knowledgeFiles(new URL("knowledge/", root)).filter((name) => /\.(md|txt)$/.test(name)).sort();
   const knowledge = names.map((name) => `<document name="${name}">\n${read(`knowledge/${name}`).trim()}\n</document>`);
   const system = [read("agent.md").trim(), ...(knowledge.length ? [`<knowledge>\n${knowledge.join("\n")}\n</knowledge>`] : [])].join("\n\n");

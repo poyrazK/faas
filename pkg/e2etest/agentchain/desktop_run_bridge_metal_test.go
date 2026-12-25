@@ -12,6 +12,7 @@ package agentchain_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -123,6 +124,13 @@ type desktopRunEvalRequest struct {
 	// OpenAIScript stands in for an OpenAI model (amendment 3): each entry
 	// is one turn's Responses output items, stored unchanged.
 	OpenAIScript []json.RawMessage `json:"openai_script,omitempty"`
+	// The rest is a browser run's (TestMetalBrowserRun): its view and
+	// confirm rule, turn as a script that reads the steps so far (nil calls
+	// answer the run), what a person does once the run waits for one, and
+	// the model key when the environment does not hold it.
+	view, confirm, key string
+	turn               func(steps []agentstore.SandboxDesktopRunStep) []scriptedCall
+	waiting            func(reason string) error
 }
 
 type scriptedCall struct {
@@ -154,8 +162,8 @@ type desktopRunEvalResult struct {
 // until it ends.
 func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequest) (desktopRunEvalResult, error) {
 	res := desktopRunEvalResult{AgentdSteps: os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS") == "1"}
-	key := os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY")
-	if key == "" && req.Script == nil && req.OpenAIScript == nil {
+	key := cmp.Or(req.key, os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY"))
+	if key == "" && req.Script == nil && req.OpenAIScript == nil && req.turn == nil {
 		return res, errors.New("set FAAS_E2E_ANTHROPIC_API_KEY for hosted runs")
 	}
 	if req.Model == "" {
@@ -170,12 +178,14 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 	timeout := time.Duration(max(req.TimeoutS, 60)) * time.Second
 	began := time.Now()
 	id, _, err := d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
-		Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps}, nil, 100, 100)
+		Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps,
+		View: req.view, Confirm: req.confirm}, nil, 100, 100)
 	if err != nil {
 		return res, fmt.Errorf("create run: %w", err)
 	}
 	res.RunID = id
 	var acting time.Time
+	answered := -1 // the step whose request for a person was answered
 	for {
 		run, err := d.agents.GetSandboxDesktopRun(ctx, d.account, req.SessionID, id)
 		if err != nil {
@@ -193,6 +203,12 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 			res.State = "timed_out"
 			break
 		}
+		if run.State == api.SandboxDesktopRunWaitingForPerson && req.waiting != nil && run.Steps != answered {
+			if err := req.waiting(run.HelpReason); err != nil {
+				return res, err
+			}
+			answered = run.Steps
+		}
 		c, ok, err := d.agents.ClaimSandboxDesktopRun(ctx, 5*time.Minute)
 		if err != nil {
 			return res, fmt.Errorf("claim run: %w", err)
@@ -207,6 +223,8 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 		called := time.Now()
 		if req.OpenAIScript != nil {
 			err = scriptedOpenAIDesktopRunTurn(ctx, d.agents, c, req.OpenAIScript)
+		} else if req.turn != nil {
+			err = scriptedBrowserRunTurn(ctx, d.agents, c, req.turn)
 		} else if req.Script != nil {
 			err = scriptedDesktopRunTurn(ctx, d.agents, c, req.Script)
 		} else {
@@ -247,7 +265,7 @@ func thinkDesktopRun(ctx context.Context, store *agentstore.Store, key string, c
 	if err != nil {
 		return err
 	}
-	in := desktoprun.Input{Model: c.Model, Goal: c.Goal}
+	in := desktoprun.Input{Model: c.Model, Goal: c.Goal, View: c.View, Confirm: c.Confirm}
 	for _, st := range steps {
 		step := desktoprun.Step{Content: st.Content}
 		for _, r := range st.Results {
@@ -302,20 +320,46 @@ func scriptedDesktopRunTurn(ctx context.Context, store *agentstore.Store, c agen
 		_, err := store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: &answer})
 		return err
 	}
+	return recordScriptedTurn(ctx, store, c, len(steps), script[len(steps)], desktoprun.ToolsetName)
+}
+
+// scriptedBrowserRunTurn stores the turn the script writes from the steps so
+// far, or answers once it writes none.
+func scriptedBrowserRunTurn(ctx context.Context, store *agentstore.Store, c agentstore.ClaimedSandboxDesktopRun,
+	turn func([]agentstore.SandboxDesktopRunStep) []scriptedCall) error {
+	steps, err := store.SandboxDesktopRunSteps(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	calls := turn(steps)
+	if calls == nil {
+		answer := "scripted"
+		_, err := store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: &answer})
+		return err
+	}
+	return recordScriptedTurn(ctx, store, c, len(steps), calls, "")
+}
+
+// recordScriptedTurn stores calls as the run's step n, of toolset's members
+// when it names one.
+func recordScriptedTurn(ctx context.Context, store *agentstore.Store, c agentstore.ClaimedSandboxDesktopRun, n int, calls []scriptedCall, toolset string) error {
 	var blocks []map[string]any
-	for k, call := range script[len(steps)] {
+	for k, call := range calls {
 		input := call.Input
 		if len(input) == 0 {
 			input = json.RawMessage("{}")
 		}
-		blocks = append(blocks, map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", len(steps), k), "name": call.Name,
-			"toolset_name": desktoprun.ToolsetName, "input": input})
+		block := map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", n, k), "name": call.Name, "input": input}
+		if toolset != "" {
+			block["toolset_name"] = toolset
+		}
+		blocks = append(blocks, block)
 	}
 	content, err := json.Marshal(blocks)
 	if err != nil {
 		return err
 	}
-	c.Steps = len(steps)
+	c.Steps = n
 	_, err = store.RecordSandboxDesktopRunTurn(ctx, c, agentstore.SandboxDesktopRunTurn{Content: content})
 	return err
 }
@@ -416,11 +460,14 @@ func runScriptedOpenAIDesktopRun(t *testing.T, ctx context.Context, d *desktopTo
 	t.Logf("scripted OpenAI run, agentd steps %t: %d actions, %.1f s in all", res.AgentdSteps, res.Actions, res.AgentS)
 }
 
-// anthropicMessages posts one Messages request.
+// anthropicMessages posts one Messages request, to Anthropic or to the base
+// URL FAAS_E2E_ANTHROPIC_BASE_URL names, such as an AI gateway integration
+// (https://ai.<domain>/i/<integration>), whose access token is then the key.
 func anthropicMessages(ctx context.Context, key string, body []byte) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		cmp.Or(os.Getenv("FAAS_E2E_ANTHROPIC_BASE_URL"), "https://api.anthropic.com")+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}
