@@ -24,6 +24,7 @@ from .chunks import ChunkCounts, pull_chunks, push_chunks
 from .connection import Connection
 from .errors import InvalidArgumentException, NotFoundException, SandboxException, SyncConflictException
 from .syncdirs import DirPlan, DirSide, apply_dirs, files_after, plan_dirs, syncable_remote_dir, tree_of
+from .syncinherit import inherit_base
 from .synckeep import MERGE_MAX_BYTES, Bases, HashFile, Keeper, default_state_dir, is_text, mergeable, read_entry, sha256
 from .textmerge import merge_text
 
@@ -77,6 +78,8 @@ class SyncResult:
     #: The local files this sync replaced or deleted:
     #: ``undo_sync(local_dir, from_id=kept_as)`` brings them back.
     kept_as: Optional[str] = None
+    #: The session whose record this first sync of a fork compared with.
+    inherited_from: Optional[str] = None
 
 
 def _remote_manifest(conn: Connection, rel: str, matcher: wsync.Matcher, want_dirs: bool) -> Tuple[List[wsync.Entry], Optional[wsync.Dirs]]:
@@ -253,13 +256,19 @@ def sync_workspace(
     hashes.save()
     remote_entries, remote_dirs = _remote_manifest(conn, rel, matcher, bool(local_dirs))
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
-    agreed, agreed_dirs, git_head = wsync.load_base(state_file, conn.sandbox_id, local, rel)
     before = wsync.new_index(scanned)
     tree = tree_of(before, local_dirs)
     if state:
         state.tree, state.matcher = tree, matcher
     remote_idx = wsync.new_index(remote_entries)
-    bases = Bases(state_file)
+    record, inherited = wsync.load_base(state_file, conn.sandbox_id, local, rel), None
+    if record is None and remote_idx:
+        found = inherit_base(conn, state_dir, local, rel, remote_idx, remote_dirs)
+        if found:
+            record, inherited = found
+    record = record or wsync.Agreed()
+    agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
+    bases = Bases(state_file, Bases(wsync.base_path(state_dir, inherited, local, rel)) if inherited else None)
     merges = merge and direction == "both" and on_conflict in ("fail", "keep-both")
     merged: Dict[str, _Merged] = {}
     if merges:
@@ -293,6 +302,7 @@ def sync_workspace(
         left_remote=plan.left_remote,
         held_deletes=[] if allow_deletes else wsync.bulk_deletes(plan, base),
         merged=list(merged),
+        inherited_from=inherited,
     )
     if plan.conflicts or result.held_deletes or dry_run:
         return result
