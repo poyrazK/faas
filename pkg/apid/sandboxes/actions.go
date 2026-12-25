@@ -95,6 +95,9 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		if p == nil {
 			p = h.browserHelpRefusal(acct, body.Kind)
 		}
+		if p == nil && body.Kind == api.SandboxBrowserActionTypeSecret && !h.BrowserTypeSecret {
+			p = api.ErrSandboxBrowserTypeSecretUnavailable()
+		}
 	} else {
 		args, p = desktopAPIActionArgs(body)
 	}
@@ -149,8 +152,12 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 // refused.
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
 	help := body.Kind == api.SandboxBrowserActionRequestHelp
-	if body.Name != "" || body.Reason != "" && !help {
-		return agentstore.SandboxActionArgs{}, api.ErrValidation("reason goes with request_help, and name with a desktop session's desktop_type_secret")
+	secret := body.Kind == api.SandboxBrowserActionTypeSecret
+	if body.Name != "" && !secret || body.Reason != "" && !help {
+		return agentstore.SandboxActionArgs{}, api.ErrValidation("reason goes with request_help, and name with type_secret (desktop_type_secret on a desktop session)")
+	}
+	if secret && body.Text != nil {
+		return agentstore.SandboxActionArgs{}, api.ErrValidation("type_secret takes the typed credential's name only, never its value")
 	}
 	if help && body.Text != nil {
 		return agentstore.SandboxActionArgs{}, api.ErrValidation("request_help takes a reason, not text")
@@ -164,6 +171,9 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 	}
 	if help {
 		args.Text = body.Reason
+	}
+	if secret {
+		args.Text = body.Name
 	}
 	if args.MaxChars == 0 {
 		args.MaxChars = api.SandboxBrowserSnapshotDefaultChars

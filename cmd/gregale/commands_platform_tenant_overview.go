@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -71,6 +72,7 @@ func printCustomer360(out api.Customer360Response) {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Linked: %d consumers, %d surfaces\n", len(out.Identity.Consumers), len(out.Identity.Surfaces))
 	printCustomer360Health(out.HealthScore)
+	printCustomer360Upgrade(out.UpgradeSignal)
 	_, _ = fmt.Fprintln(osStdout)
 
 	_, _ = fmt.Fprintf(osStdout, "Usage: %d requests, %d errors, %d ms compute\n", out.Usage.Requests, out.Usage.Errors, out.Usage.ComputeMS)
@@ -79,6 +81,9 @@ func printCustomer360(out api.Customer360Response) {
 	if out.Cost.AICostMillicents > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  compute %s, AI gateway %s\n", formatMillicents(out.Cost.Currency, out.Cost.ComputeCostMillicents),
 			formatMillicents(out.AI.Currency, out.Cost.AICostMillicents))
+	}
+	if out.Cost.AgentAICostMillicents > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  agent runs' models %s\n", formatMillicents(api.BillingCurrency, out.Cost.AgentAICostMillicents))
 	}
 	if out.Cost.MarginMillicents != nil {
 		_, _ = fmt.Fprintf(osStdout, "Margin: %s\n", formatMillicents(out.Cost.Currency, *out.Cost.MarginMillicents))
@@ -99,6 +104,7 @@ func printCustomer360(out api.Customer360Response) {
 		_ = tw.Flush()
 	}
 	printCustomer360AI(out.AI)
+	printCustomer360Agents(out.Agents)
 	printCustomer360User(out.User)
 	if len(out.Flags) > 0 {
 		_, _ = fmt.Fprintln(osStdout)
@@ -172,6 +178,23 @@ func printCustomer360AI(ai api.Customer360AI) {
 	_ = tw.Flush()
 }
 
+// printCustomer360Agents prints the customer's hosted agent runs
+// (ADR-20261222164500); nothing when it had none.
+func printCustomer360Agents(a *api.Customer360Agents) {
+	if a == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "\nAgent runs: %d finished, %d succeeded, %s\n", a.Runs, a.Succeeded, formatMillicents(a.Currency, a.AICostMillicents))
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "AGENT\tRUNS\tSUCCEEDED\tFAILED\tCANCELLED\tMODEL COST\tNOT SUCCEEDED\tCHARGED")
+	for _, u := range a.Usage {
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", firstNonEmpty(u.AgentName, u.AgentID), u.Runs, u.Succeeded, u.Failed,
+			u.Cancelled, formatMillicents(a.Currency, u.AICostMillicents), formatMillicents(a.Currency, u.UnsuccessfulAICostMillicents),
+			formatMillicents(a.Currency, u.RevenueMillicents))
+	}
+	_ = tw.Flush()
+}
+
 // printCustomer360Health prints the health score and its reasons
 // (ADR-20261220191127); nothing when the capability is off.
 func printCustomer360Health(h *api.Customer360HealthScore) {
@@ -196,5 +219,26 @@ func printCustomer360Health(h *api.Customer360HealthScore) {
 			line += " · owner only"
 		}
 		_, _ = fmt.Fprintln(osStdout, line)
+	}
+}
+
+// printCustomer360Upgrade prints what the customer was refused and the plan
+// that would help (ADR-20261223121500); nothing without refusals.
+func printCustomer360Upgrade(u *api.CustomerUpgradeSignal) {
+	if u == nil || len(u.Reasons) == 0 {
+		return
+	}
+	label := "Refused"
+	if u.Signal {
+		label = "Wants more: refused"
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s %d times on %d of the last %d days\n", label, u.Refusals, u.Days, api.UpgradeSignalWindowDays)
+	for _, r := range u.Reasons {
+		_, _ = fmt.Fprintf(osStdout, "  %s (%d)\n", strings.TrimSpace(r.Kind+" "+r.Feature), r.Refusals)
+	}
+	if u.SuggestedPlan != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Plan that would help: %s\n", u.SuggestedPlan.Name)
+	} else {
+		_, _ = fmt.Fprintln(osStdout, "  No self-serve plan would help")
 	}
 }

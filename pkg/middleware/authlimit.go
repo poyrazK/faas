@@ -391,7 +391,9 @@ func AuthLimitWithLimiter(cfg AuthLimitConfig, lim *Limiter) func(http.Handler) 
 			mark, ok := r.Context().Value(authDiscoveryKey{}).(*authDiscoveryMark)
 			if !ok {
 				mark = &authDiscoveryMark{}
-				r = r.WithContext(context.WithValue(r.Context(), authDiscoveryKey{}, mark))
+				// In place: the metrics around this read the principal that
+				// sign-in puts on the same request.
+				*r = *r.WithContext(context.WithValue(r.Context(), authDiscoveryKey{}, mark))
 			}
 			rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rw, r)
