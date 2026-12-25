@@ -99,6 +99,61 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(ensure_template(self.image(), poll=0, **opts), name)
         self.assertEqual(sum(method == "POST" for method, _, _ in calls), 1)
 
+    def test_first_use_takes_a_newer_build_of_the_same_content(self) -> None:
+        state = {"built": 0, "polls": 0}
+
+        def answer(method: str, path: str) -> Tuple[int, Any]:
+            if method == "PUT":
+                return 200, {"app": "sbt-1"}
+            if method == "POST":
+                state["built"] += 1
+                return 202, {"id": "dep-1"}
+            if not state["built"]:
+                return 404, {"code": "sandbox_template_not_found"}
+            state["polls"] += 1
+            live = state["polls"] > 3
+            return 200, {"ready": live, "build": {"id": "dep-2", "status": "live" if live else "building"}}
+
+        _, opts = fake(answer)
+        self.assertTrue(ensure_template(Template().apt_install("ffmpeg"), build_timeout=2, poll=0, **opts).startswith("img-"))
+        with self.assertRaisesRegex(SandboxException, "dep-1 was replaced by a newer one, dep-2"):
+            Template.build(Template(), "mine", poll=0, **opts)
+
+    def test_limit_deletes_only_images_that_never_built(self) -> None:
+        old = [
+            {"name": "img-" + "a" * 24, "ready": False, "build": {"id": "1", "status": "failed"}},
+            {"name": "img-" + "b" * 24, "ready": True, "build": {"id": "2", "status": "failed"}},
+            {"name": "img-" + "c" * 24, "ready": False, "build": {"id": "3", "status": "building"}},
+            {"name": "mine", "ready": False, "build": {"id": "4", "status": "failed"}},
+        ]
+        deleted = []
+        built = []
+
+        def answer(method: str, path: str) -> Tuple[int, Any]:
+            name = path.rsplit("/", 1)[-1]
+            if method == "PUT":
+                return (201, {"app": "sbt-1"}) if deleted else (403, {"code": "agent_limit", "detail": "full"})
+            if method == "POST":
+                built.append(path)
+                return 202, {"id": "dep-1"}
+            if method == "DELETE":
+                deleted.append(name)
+                return 204, None
+            if path == "/v1/sandbox-templates":
+                return 200, {"items": old}
+            known = next((t for t in old if t["name"] == name), None)
+            if known:
+                return 200, known
+            return (200, {"ready": True}) if built else (404, {"code": "sandbox_template_not_found"})
+
+        _, opts = fake(answer)
+        ensure_template(Template().apt_install("ffmpeg"), poll=0, **opts)
+        self.assertEqual(deleted, ["img-" + "a" * 24])
+
+    def test_env_values_are_literal_unless_they_extend_themselves(self) -> None:
+        got = Template().set_envs({"PATH": "/opt/bin:$PATH:${PATH}", "HOME": '$PATHX "$PATH"', "A": "$AB"}).to_dockerfile()
+        self.assertEqual(got.splitlines()[1:], ['ENV PATH="/opt/bin:$PATH:${PATH}"', 'ENV HOME="\\$PATHX \\"\\$PATH\\""', 'ENV A="\\$AB"'])
+
     def test_failed_build_says_why(self) -> None:
         def answer(method: str, path: str) -> Tuple[int, Any]:
             if method == "PUT":

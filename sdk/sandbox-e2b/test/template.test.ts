@@ -96,6 +96,63 @@ test('a template is built once, then reused', async (t) => {
   assert.equal(f.calls.filter((c) => c.method === 'POST').length, 1);
 });
 
+test('two first uses at once both get the image', async () => {
+  // The API shows only the newest build, and it replaces the one before it.
+  const builds: string[] = [];
+  let polls = 0;
+  const f = fake((c) => {
+    if (c.method === 'PUT') return { status: 200, body: { app: 'sbt-1' } };
+    if (c.method === 'POST') return { status: 202, body: { id: `dep-${builds.push(c.path)}` } };
+    if (!builds.length) return { status: 404, body: { code: 'sandbox_template_not_found' } };
+    const live = ++polls > 6;
+    return { status: 200, body: { ready: live, build: { id: `dep-${builds.length}`, status: live ? 'live' : 'building' } } };
+  });
+  const make = () => ensureTemplate(Template().aptInstall('ffmpeg'), { ...f.opts, buildTimeoutMs: 2000 });
+  const [a, b] = await Promise.all([make(), make()]);
+  assert.equal(a, b);
+  assert.equal(builds.length, 2);
+});
+
+test('a named build that a newer one replaced says so', async () => {
+  const f = fake((c) => {
+    if (c.method === 'PUT') return { status: 200, body: { app: 'sbt-1' } };
+    if (c.method === 'POST') return { status: 202, body: { id: 'dep-1' } };
+    return { status: 200, body: { ready: true, build: { id: 'dep-2', status: 'live' } } };
+  });
+  await assert.rejects(Template.build(Template(), 'mine', f.opts), /dep-1 was replaced by a newer one, dep-2/);
+});
+
+test('at the template limit only images that never built are deleted', async () => {
+  const id = (c: string) => `img-${c.repeat(24)}`;
+  const old = [
+    { name: id('a'), ready: false, build: { id: '1', status: 'failed' } },
+    { name: id('b'), ready: true, build: { id: '2', status: 'failed' } },
+    { name: id('c'), ready: false, build: { id: '3', status: 'building' } },
+    { name: 'mine', ready: false, build: { id: '4', status: 'failed' } },
+  ];
+  const deleted: string[] = [];
+  let built = false;
+  const f = fake((c) => {
+    const name = c.path.split('/').at(-1) as string;
+    if (c.method === 'PUT') return deleted.length ? { status: 201, body: { app: 'sbt-1' } } : { status: 403, body: { code: 'agent_limit', detail: 'full' } };
+    if (c.method === 'POST') built = true;
+    if (c.method === 'POST') return { status: 202, body: { id: 'dep-1' } };
+    if (c.method === 'DELETE') deleted.push(name);
+    if (c.method === 'DELETE') return { status: 204 };
+    if (c.path === '/v1/sandbox-templates') return { status: 200, body: { items: old } };
+    const known = old.find((t) => t.name === name);
+    if (known) return { status: 200, body: known };
+    return built ? { status: 200, body: { ready: true } } : { status: 404, body: { code: 'sandbox_template_not_found' } };
+  });
+  await ensureTemplate(Template().aptInstall('ffmpeg'), f.opts);
+  assert.deepEqual(deleted, [id('a')]);
+});
+
+test('an environment value is literal unless it extends itself', () => {
+  const file = Template().setEnvs({ PATH: '/opt/bin:$PATH:${PATH}', HOME: '$PATHX "$PATH"', A: '$AB' }).toDockerfile();
+  assert.deepEqual(file.split('\n').slice(1, 4), ['ENV PATH="/opt/bin:$PATH:${PATH}"', 'ENV HOME="\\$PATHX \\"\\$PATH\\""', 'ENV A="\\$AB"']);
+});
+
 test('a failed build says why', async () => {
   const f = fake((c) => {
     if (c.method === 'PUT') return { status: 200, body: { app: 'sbt-1' } };

@@ -122,7 +122,11 @@ export class TemplateBuilder {
     return this.#step(`RUN ${JSON.stringify(['/bin/sh', '-c', list.join(' && ')])}`, opts.user);
   }
 
-  /** Installs Debian or Ubuntu packages, as root. */
+  /**
+   * Installs Debian or Ubuntu packages, as root. On a base image with its own
+   * non-root user, name that user with setUser: a Dockerfile cannot ask for
+   * the base's user back.
+   */
   aptInstall(packages: string | string[]): this {
     const list = words(packages).map(quote).join(' ');
     return this.runCmd(
@@ -142,12 +146,16 @@ export class TemplateBuilder {
     return this.runCmd(`npm install${flags} ${words(packages).map(quote).join(' ')}`);
   }
 
-  /** Sets environment variables for later steps and the sessions. */
+  /**
+   * Sets environment variables for later steps and the sessions. Values are
+   * literal, except that a variable can extend itself: { PATH: '/opt/bin:$PATH' }.
+   */
   setEnvs(envs: Record<string, string>): this {
     for (const [key, value] of Object.entries(envs)) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new InvalidArgumentError(`${JSON.stringify(key)} is not a variable name`);
       if (/[\r\n\0]/.test(value)) throw new InvalidArgumentError(`${key} must be one line`);
-      this.#step(`ENV ${key}="${value.replace(/[\\"$]/g, '\\$&')}"`);
+      const literal = new RegExp(`[\\\\"]|\\$(?!${key}(?![A-Za-z0-9_])|\\{${key}\\})`, 'g');
+      this.#step(`ENV ${key}="${value.replace(literal, '\\$&')}"`);
     }
     return this;
   }
@@ -306,14 +314,20 @@ async function find(name: string, opts: ConnectionOpts): Promise<TemplateInfo | 
   }
 }
 
-/** Polls until build id, or the newest build when id is empty, has ended. */
+/**
+ * Polls until build id is live. Without an id any build of the name will do,
+ * because a name made from the content always means the same image.
+ */
 async function wait(name: string, id: string, opts: TemplateBuildOpts): Promise<TemplateInfo> {
   const limit = opts.buildTimeoutMs ?? BUILD_TIMEOUT_MS;
   const until = Date.now() + limit;
   for (;;) {
     const info = await find(name, opts);
     if (!info) throw new SandboxError(`template ${name} was deleted while it was building`);
-    if (info.build && (!id || info.build.id === id) && DONE.has(info.build.status)) {
+    if (!id && info.ready) return info;
+    // The API shows only the newest build, so another id means ours lost.
+    if (id && info.build && info.build.id !== id) throw new SandboxError(`template ${name}: build ${id} was replaced by a newer one, ${info.build.id}`);
+    if (info.build && DONE.has(info.build.status)) {
       if (info.build.status === 'live') return info;
       throw new SandboxError(`template ${name}: build ${info.build.id} ${info.build.status}: ${info.build.error || 'no error recorded'}`);
     }
@@ -323,7 +337,7 @@ async function wait(name: string, id: string, opts: TemplateBuildOpts): Promise<
   }
 }
 
-async function publish(name: string, template: TemplateBuilder, rendered: RenderedTemplate, opts: TemplateBuildOpts): Promise<TemplateInfo> {
+async function publish(name: string, template: TemplateBuilder, rendered: RenderedTemplate, opts: TemplateBuildOpts, anyBuild = false): Promise<TemplateInfo> {
   const source = await archive(rendered);
   const info = await controlCall<TemplateInfo>(opts, `template ${name}`, 'PUT', path(name), template.commands);
   const boundary = `gregale-${createHash('sha256').update(source).digest('hex')}`;
@@ -338,7 +352,7 @@ async function publish(name: string, template: TemplateBuilder, rendered: Render
   } catch (err) {
     throw toSandboxError(err, `template ${name}`);
   }
-  return await wait(name, build.id, opts);
+  return await wait(name, anyBuild ? '' : build.id, opts);
 }
 
 /**
@@ -350,8 +364,31 @@ export async function ensureTemplate(template: TemplateBuilder, opts: TemplateBu
   const info = await find(rendered.name, opts);
   if (info?.ready) return rendered.name;
   if (info?.build && !DONE.has(info.build.status)) await wait(rendered.name, '', opts);
-  else await publish(rendered.name, template, rendered, opts);
+  else await publishContent(template, rendered, opts);
   return rendered.name;
+}
+
+/**
+ * Publishes an image under its content's name. At the plan's template limit it
+ * deletes the images that never built, which no session can use, and tries
+ * once more. Images that work are the caller's to delete.
+ */
+async function publishContent(template: TemplateBuilder, rendered: RenderedTemplate, opts: TemplateBuildOpts): Promise<void> {
+  try {
+    await publish(rendered.name, template, rendered, opts, true);
+  } catch (err) {
+    if (!(err instanceof SandboxError) || !(err.cause instanceof ApiError) || err.cause.code !== 'agent_limit' || !(await deleteFailedImages(opts))) throw err;
+    await publish(rendered.name, template, rendered, opts, true);
+  }
+}
+
+async function deleteFailedImages(opts: ConnectionOpts): Promise<boolean> {
+  let deleted = false;
+  for (const t of await Template.list(opts)) {
+    if (!/^img-[0-9a-f]{24}$/.test(t.name) || t.ready || t.build?.status !== 'failed') continue;
+    deleted = (await Template.delete(t.name, opts)) || deleted;
+  }
+  return deleted;
 }
 
 type TemplateFactory = {

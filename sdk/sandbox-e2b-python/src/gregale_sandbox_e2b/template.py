@@ -120,7 +120,11 @@ class Template:
         return self._step("RUN " + _json(["/bin/sh", "-c", " && ".join(commands)]), user)
 
     def apt_install(self, packages: Union[str, List[str]]) -> "Template":
-        """Installs Debian or Ubuntu packages, as root."""
+        """Installs Debian or Ubuntu packages, as root.
+
+        On a base image with its own non-root user, name that user with
+        set_user: a Dockerfile cannot ask for the base's user back.
+        """
         names = " ".join(map(_quote, _words(packages)))
         return self.run_cmd(
             "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "
@@ -138,13 +142,18 @@ class Template:
         return self.run_cmd(f"npm install{flags} " + " ".join(map(_quote, _words(packages))))
 
     def set_envs(self, envs: Dict[str, str]) -> "Template":
-        """Sets environment variables for later steps and the sessions."""
+        """Sets environment variables for later steps and the sessions.
+
+        Values are literal, except that a variable can extend itself:
+        {"PATH": "/opt/bin:$PATH"}.
+        """
         for key, value in envs.items():
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
                 raise InvalidArgumentException(f"{key!r} is not a variable name")
             if re.search(r"[\r\n\0]", value):
                 raise InvalidArgumentException(f"{key} must be one line")
-            escaped = re.sub(r'[\\"$]', lambda m: "\\" + m.group(0), value)
+            literal = rf'[\\"]|\$(?!{key}(?![A-Za-z0-9_])|\{{{key}\}})'
+            escaped = re.sub(literal, lambda m: "\\" + m.group(0), value)
             self._step(f'ENV {key}="{escaped}"')
         return self
 
@@ -299,14 +308,20 @@ def _find(name: str, opts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def _wait(name: str, build_id: str, build_timeout: float, poll: float, opts: Dict[str, Any]) -> Dict[str, Any]:
-    """Polls until build_id, or the newest build when it is empty, has ended."""
+    """Polls until build_id is live. Without an id any build of the name will
+    do, because a name made from the content always means the same image."""
     until = time.monotonic() + build_timeout
     while True:
         info = _find(name, opts)
         if info is None:
             raise SandboxException(f"template {name} was deleted while it was building")
         build = info.get("build") or {}
-        if build and build_id in ("", build["id"]) and build["status"] in _DONE:
+        if not build_id and info.get("ready"):
+            return info
+        # The API shows only the newest build, so another id means ours lost.
+        if build_id and build and build["id"] != build_id:
+            raise SandboxException(f"template {name}: build {build_id} was replaced by a newer one, {build['id']}")
+        if build and build["status"] in _DONE:
             if build["status"] == "live":
                 return info
             raise SandboxException(f"template {name}: build {build['id']} {build['status']}: {build.get('error') or 'no error recorded'}")
@@ -315,7 +330,7 @@ def _wait(name: str, build_id: str, build_timeout: float, poll: float, opts: Dic
         time.sleep(poll)
 
 
-def _publish(name: str, template: Template, rendered: RenderedTemplate, build_timeout: float, poll: float, opts: Dict[str, Any]) -> Dict[str, Any]:
+def _publish(name: str, template: Template, rendered: RenderedTemplate, build_timeout: float, poll: float, opts: Dict[str, Any], any_build: bool = False) -> Dict[str, Any]:
     source = _archive(rendered)
     commands = {"start_cmd": template._start_cmd, "ready_cmd": template._ready_cmd, "ready_timeout_s": template._ready_timeout}
     info = control(opts, f"template {name}", "PUT", _path(name), commands)
@@ -329,7 +344,7 @@ def _publish(name: str, template: Template, rendered: RenderedTemplate, build_ti
         )
     except ApiError as err:
         raise to_sandbox_error(err, f"template {name}") from err
-    return _wait(name, build["id"], build_timeout, poll, opts)
+    return _wait(name, "" if any_build else build["id"], build_timeout, poll, opts)
 
 
 def ensure_template(template: Template, build_timeout: float = _BUILD_TIMEOUT_S, poll: float = _POLL_S, **opts: Any) -> str:
@@ -342,8 +357,33 @@ def ensure_template(template: Template, build_timeout: float = _BUILD_TIMEOUT_S,
     if info and info.get("build") and info["build"]["status"] not in _DONE:
         _wait(rendered.name, "", build_timeout, poll, opts)
     else:
-        _publish(rendered.name, template, rendered, build_timeout, poll, opts)
+        _publish_content(template, rendered, build_timeout, poll, opts)
     return rendered.name
+
+
+def _publish_content(template: Template, rendered: RenderedTemplate, build_timeout: float, poll: float, opts: Dict[str, Any]) -> None:
+    """Publishes an image under its content's name.
+
+    At the plan's template limit it deletes the images that never built, which
+    no session can use, and tries once more. Images that work are the
+    caller's to delete.
+    """
+    try:
+        _publish(rendered.name, template, rendered, build_timeout, poll, opts, any_build=True)
+    except SandboxException as err:
+        refusal = err.__cause__
+        if not isinstance(refusal, ApiError) or refusal.code != "agent_limit" or not _delete_failed_images(opts):
+            raise
+        _publish(rendered.name, template, rendered, build_timeout, poll, opts, any_build=True)
+
+
+def _delete_failed_images(opts: Dict[str, Any]) -> bool:
+    deleted = False
+    for item in Template.list(**opts):
+        failed = (item.get("build") or {}).get("status") == "failed"
+        if failed and not item.get("ready") and re.fullmatch(r"img-[0-9a-f]{24}", item["name"]):
+            deleted = Template.delete(item["name"], **opts) or deleted
+    return deleted
 
 
 def resolve_template(template: Union[str, Template, None], opts: Dict[str, Any]) -> Optional[str]:
