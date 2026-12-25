@@ -62,6 +62,22 @@ seller and customer, revoking ends the link) and `run_without_a_connection`.
 Not covered: a sign-in at a real provider, and so its tokens, refresh and
 revocation; the connection webhooks.
 
+Agents sold to customers (internal `agent-offers` capability,
+ADR-20261222164500) have `TestAgentsSoldToCustomers` (full tier; skips while
+`agents`, `agent-offers` or API monetization is hidden for the account). Two
+customers each buy one agent, one priced per run and one by usage, and start
+the runs with their own tokens; the runs are scripts, so no model is used:
+`agents_offered` (a second `agent offer set` keeps the first one's terms),
+`customers_see_their_agent` (and nothing of the seller's),
+`included_run_is_free`, `next_run_costs_the_price`,
+`usage_run_costs_its_memory` (exact amount), `failed_run_follows_its_offer`,
+`customers_are_isolated` (runs, events, outputs, cancel, start and the seller's
+charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
+spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
+`margin_counts_memory` and `page_opens_once`. Not covered: model cost and its
+markup, a customer's own model key, an approval the customer decides, a
+waiver after a finalized statement, a suspended customer.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
