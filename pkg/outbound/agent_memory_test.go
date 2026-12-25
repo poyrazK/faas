@@ -7,6 +7,7 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -217,7 +218,7 @@ func TestAgentMemoryOverPostgres(t *testing.T) {
 	if slices.ContainsFunc(m.list(""), func(m agents.RunMemory) bool { return m.Text == "Uses pnpm." }) {
 		t.Fatal("the replaced fact is still there")
 	}
-	if _, err := m.store.ChangeRunMemory(ctx, m.account, "triage", m.list("")[0].ID, agents.RunMemoryChange{Text: "Ships on Fridays.", By: "account"}); err != agents.ErrMemoryExists {
+	if _, err := m.store.ChangeRunMemory(ctx, m.account, "triage", m.list("")[0].ID, agents.RunMemoryChange{Text: "Ships on Fridays.", By: "account"}); !errors.Is(err, agents.ErrMemoryExists) {
 		t.Fatalf("a duplicate edit: %v", err)
 	}
 

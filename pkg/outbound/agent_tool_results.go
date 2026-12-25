@@ -186,7 +186,7 @@ func (s *AgentToolResults) handler(run AgentRunIdentity) mcp.ToolHandler {
 	return func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var in readResultArgs
 		if err := json.Unmarshal(req.Params.Arguments, &in); err != nil || in.ID == "" || in.Offset < 0 || in.Limit < 0 {
-			return errorResult(api.AgentCapabilityReadResult + ": send an id, and offset and limit as whole numbers of at least 0"), nil
+			return errorResult(api.AgentCapabilityReadResult + ": send an id, and offset and limit as whole numbers of at least 0"), nil //nolint:nilerr // the refusal is the tool's answer.
 		}
 		if len(in.Query) > api.AgentToolResultQueryMaxBytes {
 			return errorResult(fmt.Sprintf("%s: query is over %d bytes (AgentToolResultQueryMaxBytes)",
