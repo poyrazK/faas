@@ -31,8 +31,9 @@ func TestServeSandboxCallNamesTheSession(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodGet, "http://billing.internal/invoices/7", nil)
 	req.Header.Set(api.SandboxCallerHeader, "forged")
+	req.Header.Set(api.PlatformTenantIDHeader, "forged")
 	rec := httptest.NewRecorder()
-	proxy.ServeSandboxCall(rec, req, SandboxServiceCaller{SandboxID: "sbx-1", AccountID: "acct"}, ServiceTarget{AppID: "app-billing"}, "dep-new")
+	proxy.ServeSandboxCall(rec, req, SandboxServiceCaller{SandboxID: "sbx-1", AccountID: "acct", TenantID: "tenant-1"}, ServiceTarget{AppID: "app-billing"}, "dep-new")
 	if rec.Code != http.StatusTeapot || got == nil {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
@@ -41,6 +42,15 @@ func TestServeSandboxCallNamesTheSession(t *testing.T) {
 	}
 	if v := got.Header.Values(api.SandboxCallerHeader); len(v) != 1 || v[0] != "sbx-1" {
 		t.Fatalf("caller header = %v", v)
+	}
+	if v := got.Header.Values(api.PlatformTenantIDHeader); len(v) != 1 || v[0] != "tenant-1" || !guestReceivesFaasHeader(got.Context(), api.PlatformTenantIDHeader) {
+		t.Fatalf("tenant header = %v", v)
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://billing.internal/", nil)
+	req.Header.Set(api.PlatformTenantIDHeader, "forged")
+	proxy.ServeSandboxCall(httptest.NewRecorder(), req, SandboxServiceCaller{SandboxID: "sbx-1", AccountID: "acct"}, ServiceTarget{AppID: "app-billing"}, "dep-new")
+	if v := got.Header.Values(api.PlatformTenantIDHeader); len(v) != 0 {
+		t.Fatalf("the account's own session carries tenant %v", v)
 	}
 	if !guestReceivesFaasHeader(got.Context(), api.SandboxCallerHeader) {
 		t.Fatal("the caller header stops at the guest boundary")

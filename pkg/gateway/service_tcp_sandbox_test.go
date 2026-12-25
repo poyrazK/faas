@@ -1,0 +1,111 @@
+// adr: 20261225075804 §1 — an app's connection reaches the session at the
+// address it dialled, on the ports sandboxes serve.
+package gateway
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"testing"
+
+	"github.com/miekg/dns"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestServiceTCPProxySandboxes(t *testing.T) {
+	h := newTCPTestHarness(t)
+	h.targets[netip.MustParseAddr("198.19.200.9")] = ServiceTCPTarget{AppID: "old", AccountID: "acct", Plan: api.PlanPro, TCPPorts: []int{5432}}
+	h.provider.set("old", ServiceEndpoint{InstanceID: "i-old", NodeID: "node-a", Port: 8080})
+	var reached []Target
+	var forwardErr error
+	h.proxy.cfg.Sandboxes = &ServiceTCPSandboxes{
+		Resolve: func(_ context.Context, app, deployment string, address netip.Addr) (SandboxSessionTarget, bool, error) {
+			if app != "api" || deployment != "api-dep" {
+				t.Errorf("resolved for %s %s", app, deployment)
+			}
+			switch address.String() {
+			case "198.19.128.1":
+				return SandboxSessionTarget{SandboxID: "sbx", AccountID: "acct", NodeID: "node-b", InstanceID: "vm"}, true, nil
+			case "198.19.128.2":
+				return SandboxSessionTarget{}, false, ErrServiceTCPTargetUnavailable
+			case "198.19.128.3":
+				return SandboxSessionTarget{}, false, errors.New("database down")
+			case "198.19.0.7":
+				t.Error("an app's address was looked up as a session's")
+			}
+			return SandboxSessionTarget{}, false, nil
+		},
+		Forward: func(_ context.Context, _ net.Conn, target Target) error {
+			reached = append(reached, target)
+			return forwardErr
+		},
+	}
+	for _, tc := range []struct{ dst, outcome, reason string }{
+		{"198.19.128.1:5432", "success", ""},
+		{"198.19.128.1:80", "success", ""},
+		{"198.19.128.1:25", "", "reserved_port"},
+		{"198.19.128.1:53", "", "reserved_port"},
+		{"198.19.128.1:443", "", "reserved_port"},
+		{"198.19.128.2:5432", "", "target_unavailable"},
+		{"198.19.128.3:5432", "", "registry_unavailable"},
+		{"198.19.128.4:5432", "", "unknown_service"},
+		{"198.19.200.9:22", "", "undeclared_port"}, // an app from before the split
+		{"198.19.0.7:22", "", "undeclared_port"},
+	} {
+		if outcome, reason := h.serve(t, "caller", tc.dst); outcome != tc.outcome || reason != tc.reason {
+			t.Errorf("%s: %q %q, want %q %q", tc.dst, outcome, reason, tc.outcome, tc.reason)
+		}
+	}
+	if len(reached) != 2 || reached[0] != (Target{AppID: "sbx", NodeID: "node-b", InstanceID: "vm", Port: 5432}) {
+		t.Fatalf("reached %+v", reached)
+	}
+	forwardErr = errors.New("port closed")
+	if outcome, _ := h.serve(t, "caller", "198.19.128.1:1"); outcome != "error" {
+		t.Errorf("a failed connection ended as %q", outcome)
+	}
+	if _, reason := h.serve(t, "stranger", "198.19.128.1:80"); reason != "unknown_caller" {
+		t.Errorf("an unknown caller: %q", reason)
+	}
+}
+
+func TestServiceDiscoveryDNSSandboxSessions(t *testing.T) {
+	const session = "6f3c0e0e-3f0a-4a51-9a63-4a8b4b6f0001"
+	const broken = "6f3c0e0e-3f0a-4a51-9a63-4a8b4b6f0002"
+	h, err := NewServiceDiscoveryDNSHandler(netip.MustParseAddr("10.100.0.1"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.WithSandboxSessionAddresses(func(_ context.Context, _, id string) (netip.Addr, bool, error) {
+		if id == broken {
+			return netip.Addr{}, false, errors.New("database down")
+		}
+		return netip.MustParseAddr("198.19.128.1"), id == session, nil
+	})
+	for _, tc := range []struct {
+		name    string
+		qtype   uint16
+		rcode   int
+		address string
+	}{
+		{session, dns.TypeA, dns.RcodeSuccess, "198.19.128.1"},
+		{"6F3C0E0E-3F0A-4A51-9A63-4A8B4B6F0001", dns.TypeA, dns.RcodeSuccess, "198.19.128.1"},
+		{session, dns.TypeAAAA, dns.RcodeSuccess, ""},
+		{"6f3c0e0e-3f0a-4a51-9a63-4a8b4b6f0009", dns.TypeA, dns.RcodeNameError, ""},
+		{"6f3c0e0e-3f0a-4a51-9a63-4a8b4b6f0009", dns.TypeAAAA, dns.RcodeNameError, ""},
+		{broken, dns.TypeA, dns.RcodeServerFailure, ""},
+		{"db", dns.TypeA, dns.RcodeNameError, ""},
+		{"a." + session, dns.TypeA, dns.RcodeNameError, ""},
+	} {
+		req, w := new(dns.Msg), &serviceDiscoveryResponseWriter{}
+		req.SetQuestion(tc.name+".sandbox.internal.", tc.qtype)
+		h.ServeDNS(w, req)
+		if w.msg == nil || w.msg.Rcode != tc.rcode || (len(w.msg.Answer) == 1) != (tc.address != "") {
+			t.Fatalf("%s type %d: %v", tc.name, tc.qtype, w.msg)
+		}
+		if tc.address != "" && w.msg.Answer[0].(*dns.A).A.String() != tc.address {
+			t.Errorf("%s: %v", tc.name, w.msg.Answer[0])
+		}
+	}
+}

@@ -8,9 +8,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// sandboxPrivateFlags reads --private-app APP[@ENV], --private-group and
-// --private-name (ADR-20261223130000 §1). It returns nil when none is set.
-func sandboxPrivateFlags(apps []string, group, name string, count int) (*api.SandboxPrivate, error) {
+// sandboxPrivateFlags reads --private-app and --private-caller APP[@ENV],
+// --private-group and --private-name (ADR-20261223130000 §1). It returns nil when none is set.
+func sandboxPrivateFlags(apps, callers []string, group, name string, count int) (*api.SandboxPrivate, error) {
 	if (group == "") != (name == "") {
 		return nil, errors.New("--private-group and --private-name go together")
 	}
@@ -22,10 +22,14 @@ func sandboxPrivateFlags(apps []string, group, name string, count int) (*api.San
 		app, environment, _ := strings.Cut(v, "@")
 		in.Apps = append(in.Apps, api.SandboxPrivateApp{App: app, Environment: environment})
 	}
+	for _, v := range callers {
+		app, environment, _ := strings.Cut(v, "@")
+		in.Callers = append(in.Callers, api.SandboxPrivateCaller{App: app, Environment: environment})
+	}
 	if _, problem := api.NormalizeSandboxPrivate(in); problem != nil {
 		return nil, errors.New(problem.Detail)
 	}
-	if len(in.Apps) == 0 && group == "" {
+	if len(in.Apps) == 0 && len(in.Callers) == 0 && group == "" {
 		return nil, nil
 	}
 	return in, nil
@@ -39,14 +43,17 @@ func printSandboxPrivate(p *api.SandboxPrivate) {
 	for _, a := range p.Apps {
 		_, _ = fmt.Fprintf(osStdout, "  calls http://%s  (%s in %s; the app must allow sandboxes there)\n", a.Host, a.App, a.Environment)
 	}
+	for _, c := range p.Callers {
+		_, _ = fmt.Fprintf(osStdout, "  reached at %s by %s in %s; the app must list it in --sandbox-targets\n", p.Host, c.App, c.Environment)
+	}
 	if p.Group != "" {
 		_, _ = fmt.Fprintf(osStdout, "  reached at %s.%s.internal by the group %s\n", p.Name, api.SandboxPrivateGroupLabel, p.Group)
 	}
 }
 
-// sandboxCallersFlag reads --sandbox-callers: environments separated by
-// commas, or none.
-func sandboxCallersFlag(v string) (*[]string, error) {
+// sandboxEnvironmentsFlag reads one of an app's lists of environments that
+// take part in private sandbox calls: names separated by commas, or none.
+func sandboxEnvironmentsFlag(field, v string) (*[]string, error) {
 	out := []string{}
 	if v != "none" {
 		for _, name := range strings.Split(v, ",") {
@@ -58,7 +65,7 @@ func sandboxCallersFlag(v string) (*[]string, error) {
 			return nil, errors.New("name the environments, such as production,staging, or none")
 		}
 	}
-	if _, problem := api.NormalizeSandboxCallerEnvironments(out); problem != nil {
+	if _, problem := api.NormalizeSandboxEnvironments(field, out); problem != nil {
 		return nil, errors.New(problem.Detail)
 	}
 	return &out, nil

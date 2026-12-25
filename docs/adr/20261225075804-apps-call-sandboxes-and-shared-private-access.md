@@ -1,0 +1,104 @@
+# ADR-20261225075804: Apps call sandboxes; private access for organizations and tenants
+
+- **Status:** proposed (owner decisions 2026-12-25)
+- **Amends:** [ADR-20261223130000](20261223130000-sandbox-private-calls.md)
+- **Related:** ADR-576 (service addresses), ADR-226 (platform tenants), ADR-202610171901 (organization app access)
+
+## Context
+
+A sandbox can call internal apps, and sandboxes of a group reach each other.
+Three gaps are left. An app cannot reach a server in a sandbox without a public
+port. A session cannot name an organization's app. A platform tenant's session
+cannot call apps at all.
+
+Owner decisions:
+
+1. App to sandbox needs both sides, as sandbox to app does.
+2. It carries any TCP port, not only HTTP.
+3. A paused session is not resumed by a connection.
+4. An app opens itself to tenants' sandboxes with a setting of its own.
+
+## Decision
+
+### 1. Apps connect to sandboxes
+
+`private.callers` on a session lists apps and environments (production when
+omitted). An app lists in `sandbox_target_environments` the environments whose
+code may connect to sandboxes. Both are needed. The app connects to
+`<session id>.sandbox.internal`.
+
+- **Address.** Each caller of a session gets an index in the service address
+  block (198.19.0.0/16, ADR-576), unique for the app. Nothing changes in a
+  guest, in nftables or in vmmd: the host already sends that block to the
+  service TCP proxy in gatewayd-internal.
+- **Split of the block.** Sessions take indices 32768 to 65534 and apps 1 to
+  32767. An app that already holds a higher index keeps it, and sessions skip
+  it. An app's session addresses are handed out in turn, so a client that kept
+  an old address does not soon reach another session.
+- **Names.** Service DNS answers the name only for an app both sides let in.
+  Anything else under `sandbox.internal` does not exist, so an app cannot
+  learn which sessions there are.
+- **Connection.** The proxy names the calling instance by its source address,
+  reads its deployment's environment, and checks both sides again. It then uses
+  `port_connect` on the session's node, as a group's connections do. A session
+  that is not `ready` or `frozen` is refused.
+- **Ports.** All but 25, 53, 465 and 587, and 443, 10080 and 10081, which the
+  service address block gives to the HTTP service proxy.
+- **Caller identity.** The session sees a TCP connection and no caller.
+
+### 2. Platform tenants
+
+A tenant's session may use `private.apps` and `private.callers`. The apps must
+be in the account that has the tenant.
+
+- An app accepts them only for environments in
+  `tenant_sandbox_caller_environments`. `sandbox_caller_environments` does not
+  cover them, so an app open to the account's own sandboxes stays closed.
+- The gateway sets `X-Faas-Platform-Tenant-Id` from the session's row and
+  removes any the guest sent. The app can use it to choose the tenant's data.
+- A suspended tenant's sessions lose access.
+- Such a session has the protection of any session with app access: using it
+  needs app read access, so a sandbox-only key cannot reach an app through it.
+
+### 3. Organizations
+
+`private.apps` and `private.callers` may name a company organization's app that
+the caller can read. App names are unique on the platform, so the request does
+not change.
+
+- Only the person reaches one: a browser session or the key of an interactive
+  sign-in, as for every organization resource. Another API key does not.
+- The gateway checks the session owner's membership and role on every request
+  and every connection. Leaving the organization, or losing the role, ends
+  access at the next one. An open TCP connection lasts until it closes.
+
+### 4. Limits
+
+In `pkg/api/limits.go`: 20 callers per session, 512 connections from one app to
+sessions on a node, and 256 into one session from a node.
+
+### 5. Rollout
+
+Three switches on apid gate new sessions, all off:
+`FAAS_SANDBOX_PRIVATE_CALLERS`, `FAAS_SANDBOX_PRIVATE_ORG_APPS` and
+`FAAS_SANDBOX_PRIVATE_TENANTS`. They go on only once every node's
+gatewayd-internal carries this release. An older one refuses the calls. App to
+sandbox also needs `service_tcp_dns` on the node, as private TCP between apps
+does.
+
+## Alternatives
+
+- **An address block of its own.** Needs a new accept rule in every namespace
+  and a new host rule, and does nothing for instances that already run.
+- **One address per session for all apps.** Organizations' apps live in
+  different accounts, so the index would have to be unique platform-wide.
+- **HTTP only, through the service proxy.** Does not carry databases, and
+  needs a name in the path or the Host header.
+- **One setting for the account's and the tenants' sandboxes.** Adding tenants
+  later would open every app that already takes sandbox calls.
+
+## Consequences
+
+- An app instance that started before its node had service addresses cannot
+  resolve a session's name until it restarts.
+- HTTPS on 443 to a session does not work; another port does.

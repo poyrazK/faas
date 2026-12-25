@@ -219,8 +219,13 @@ func TestSandboxSessionCreate(t *testing.T) {
 	if p := f.created.Private; code != 0 || p == nil || len(p.Apps) != 2 || p.Apps[1].App != "billing" || p.Apps[1].Environment != "staging" || p.Group != "eval-7" || p.Name != "db" {
 		t.Fatalf("create with private access = %d (request %+v)", code, p)
 	}
+	code, _ = runSessionCLI(t, srv, "sandbox", "session", "create", "--private-caller", "orders@staging")
+	if p := f.created.Private; code != 0 || p == nil || len(p.Callers) != 1 || p.Callers[0].App != "orders" || p.Callers[0].Environment != "staging" {
+		t.Fatalf("create with a caller = %d (request %+v)", code, p)
+	}
 	for _, args := range [][]string{
 		{"--private-group", "eval-7"},
+		{"--private-caller", "orders@sandbox"},
 		{"--private-app", "billing@sandbox"},
 		{"--private-group", "g", "--private-name", "n", "--count", "2"},
 		{"--count", "0"},

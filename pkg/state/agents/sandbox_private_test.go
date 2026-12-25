@@ -3,6 +3,7 @@ package agents_test
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -57,9 +58,6 @@ func TestSandboxPrivateApps(t *testing.T) {
 		if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Private: grant(app, "default")})); !errors.As(err, &refused) || refused.App != app {
 			t.Errorf("%s: %v", app, err)
 		}
-	}
-	if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Private: grant("billing", "default"), TenantID: tenant})); !errors.Is(err, agents.ErrSandboxCLIApp) {
-		t.Errorf("tenant session: %v", err)
 	}
 	sb := admitSandbox(t, s, agents.SandboxAdmission{Private: grant("billing", "staging"), CLIAppIssuerKeyID: privateKeyID})
 	if !sb.RequiresAppRead || sb.Private == nil || sb.Private.Apps[0].Host != "billing.staging.internal" {
@@ -185,5 +183,178 @@ func TestSandboxPrivateGroupCap(t *testing.T) {
 	_, err := s.CreateSandbox(t.Context(), sandboxAdmission(agents.SandboxAdmission{Private: &api.SandboxPrivate{Group: "g", Name: "extra"}}))
 	if !errors.As(err, &limit) || limit.Limit != "SandboxPrivateGroupMax" {
 		t.Fatalf("past the cap: %v", err)
+	}
+}
+
+const (
+	companyAppID   = "12345678-4444-4444-4444-444444444444"
+	personalKeyID  = "12345678-5555-5555-5555-555555555555"
+	loginKeyID     = "12345678-6666-6666-6666-666666666666"
+	companyOrgApps = "acme-api"
+)
+
+// adr: 20261225075804 §2, §3 — a tenant's session keeps its tenant on every
+// dial, and an organization's app takes the person's sessions only.
+func TestSandboxPrivateAppsOfTenantsAndOrganizations(t *testing.T) {
+	pool, s := privateFixture(t)
+	ctx := t.Context()
+	seedCompanyApp(t, pool)
+	grant := func(app string) *api.SandboxPrivate {
+		return &api.SandboxPrivate{Apps: []api.SandboxPrivateApp{{App: app, Environment: "default"}}}
+	}
+	resolve := func(sb agents.Sandbox, app string) agents.SandboxPrivateTarget {
+		t.Helper()
+		placePrivate(t, pool, sb.ID, "node", sb.ID)
+		got, err := s.ResolveSandboxPrivate(ctx, agents.SandboxPrivateDial{SandboxID: sb.ID, AccountID: account, NodeID: "node", Instance: sb.ID, App: app, Environment: "default"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	theirs := admitSandbox(t, s, agents.SandboxAdmission{Private: grant("billing"), TenantID: tenant})
+	if got := resolve(theirs, "billing"); got.AppID != privateAppID || got.TenantID != tenant || !theirs.RequiresAppRead {
+		t.Errorf("a tenant's session: %+v", got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status='suspended' WHERE id=$1`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolve(theirs, "billing"); got.AppID != "" {
+		t.Errorf("a suspended tenant's session: %+v", got)
+	}
+
+	var refused *agents.SandboxPrivateAppError
+	if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Private: grant(companyOrgApps)})); !errors.As(err, &refused) {
+		t.Errorf("an organization's app apid did not check: %v", err)
+	}
+	readable := []string{companyAppID}
+	for key, want := range map[string]string{"": companyAppID, loginKeyID: companyAppID, personalKeyID: ""} {
+		sb := admitSandbox(t, s, agents.SandboxAdmission{Private: grant(companyOrgApps), ReadableOrgApps: readable, CLIAppIssuerKeyID: key})
+		if got := resolve(sb, companyOrgApps); got.AppID != want {
+			t.Errorf("key %q reached %+v, want app %q", key, got, want)
+		}
+	}
+}
+
+// seedCompanyApp adds a company organization's app that another member
+// created, the account's personal key and its sign-in key.
+func seedCompanyApp(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for _, q := range []string{
+		`DELETE FROM orgs WHERE id='` + testOrg + `'`,
+		`INSERT INTO orgs (id, personal_org) VALUES ('` + testOrg + `', false)`,
+		`INSERT INTO apps (id, account_id, slug, org_id) VALUES ('` + companyAppID + `', '` + other + `', '` + companyOrgApps + `', '` + testOrg + `')`,
+		`INSERT INTO api_keys (id, account_id, org_id, scopes) VALUES ('` + personalKeyID + `', '` + account + `', '` + privatePersonal + `', ARRAY['apps:read'])`,
+		`INSERT INTO api_keys (id, account_id, org_id, scopes, label) VALUES ('` + loginKeyID + `', '` + account + `', '` + privatePersonal + `', ARRAY['admin'], '` + api.CLILoginKeyLabel + `')`,
+	} {
+		if _, err := pool.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// adr: 20261225075804 §1 — each app environment a session lets in has an
+// address that means that session to that app only.
+func TestSandboxPrivateCallers(t *testing.T) {
+	pool, s := privateFixture(t)
+	ctx := t.Context()
+	seedCompanyApp(t, pool)
+	// An app from before the block was split holds the second address.
+	if _, err := pool.Exec(ctx, `UPDATE apps SET service_address_index=$1 WHERE slug='company'`, api.SandboxAddressIndexMin+1); err != nil {
+		t.Fatal(err)
+	}
+	callers := func(list ...api.SandboxPrivateCaller) *api.SandboxPrivate { return &api.SandboxPrivate{Callers: list} }
+	billing := api.SandboxPrivateCaller{App: "billing", Environment: "default"}
+	first := admitSandbox(t, s, agents.SandboxAdmission{Private: callers(billing, api.SandboxPrivateCaller{App: "billing", Environment: "staging"}), CLIAppIssuerKeyID: privateKeyID})
+	second := admitSandbox(t, s, agents.SandboxAdmission{Private: callers(billing, api.SandboxPrivateCaller{App: companyOrgApps, Environment: "default"}), ReadableOrgApps: []string{companyAppID}})
+	if first.Private == nil || len(first.Private.Callers) != 2 || first.Private.Host != first.ID+".sandbox.internal" || !first.RequiresAppRead {
+		t.Fatalf("session = %+v", first.Private)
+	}
+	if domains, err := s.SandboxPrivateDomains(ctx, first.ID); err != nil || len(domains) != 0 {
+		t.Fatalf("a session that calls nothing resolves %v, %v", domains, err)
+	}
+	dial := func(app, environment string, by any) (agents.SandboxCallerTarget, error) {
+		d := agents.SandboxCallerDial{AppID: app, Environment: environment}
+		switch v := by.(type) {
+		case string:
+			d.SandboxID = v
+		case netip.Addr:
+			d.Address = v
+		}
+		return s.ResolveSandboxCaller(ctx, d)
+	}
+	seen := map[netip.Addr]bool{}
+	for _, tc := range []struct{ app, environment, session string }{
+		{privateAppID, "default", first.ID}, {privateAppID, "staging", first.ID}, {privateAppID, "default", second.ID},
+	} {
+		got, err := dial(tc.app, tc.environment, tc.session)
+		if err != nil || got.SandboxID != tc.session || got.AccountID != account || seen[got.Address] {
+			t.Fatalf("%+v by name: %+v, %v", tc, got, err)
+		}
+		seen[got.Address] = true
+		index, _ := api.ServiceAddressIndexOf(got.Address)
+		if index < api.SandboxAddressIndexMin || index == api.SandboxAddressIndexMin+1 {
+			t.Errorf("%+v got index %d", tc, index)
+		}
+		if again, err := dial(tc.app, tc.environment, got.Address); err != nil || again != got {
+			t.Errorf("%+v by address: %+v, %v", tc, again, err)
+		}
+		if _, err := dial(companyAppID, "staging", got.Address); !errors.Is(err, agents.ErrNotFound) {
+			t.Errorf("another app reached %s: %v", got.Address, err)
+		}
+	}
+	for name, f := range map[string]func() (agents.SandboxCallerTarget, error){
+		"environment not let in":  func() (agents.SandboxCallerTarget, error) { return dial(privateAppID, "staging", second.ID) },
+		"app not let in":          func() (agents.SandboxCallerTarget, error) { return dial(companyAppID, "default", first.ID) },
+		"neither name nor adress": func() (agents.SandboxCallerTarget, error) { return dial(privateAppID, "default", nil) },
+	} {
+		if got, err := f(); !errors.Is(err, agents.ErrNotFound) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	if got, err := dial(companyAppID, "default", second.ID); err != nil || got.SandboxID != second.ID {
+		t.Errorf("an organization's app: %+v, %v", got, err)
+	}
+	placePrivate(t, pool, first.ID, "node", "vm")
+	if got, err := dial(privateAppID, "default", first.ID); err != nil || got.State != agents.SandboxReady || got.NodeID != "node" || got.Instance != "vm" {
+		t.Errorf("a ready session: %+v, %v", got, err)
+	}
+	for _, tc := range []struct{ name, change, undo string }{
+		{"held owner", `UPDATE accounts SET abuse_hold_at=now() WHERE id='` + account + `'`, `UPDATE accounts SET abuse_hold_at=NULL WHERE id='` + account + `'`},
+		{"revoked key", `UPDATE api_keys SET status='revoked'`, `UPDATE api_keys SET status='active'`},
+		{"deleted app", `UPDATE apps SET status='deleted' WHERE slug='billing'`, `UPDATE apps SET status='active' WHERE slug='billing'`},
+		{"transferred app", `UPDATE apps SET org_id='` + testOrg + `' WHERE slug='billing'`, `UPDATE apps SET org_id='` + privatePersonal + `' WHERE slug='billing'`},
+		{"closing", `UPDATE sandbox_sessions SET close_requested_at=now()`, `UPDATE sandbox_sessions SET close_requested_at=NULL`},
+	} {
+		if _, err := pool.Exec(ctx, tc.change); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := dial(privateAppID, "default", first.ID); !errors.Is(err, agents.ErrNotFound) {
+			t.Errorf("%s: %+v, %v", tc.name, got, err)
+		}
+		if _, err := pool.Exec(ctx, tc.undo); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Once every address was used, one that an ended session held is taken
+	// again and one that a live session holds is not.
+	held, err := dial(privateAppID, "default", first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_private_caller_cursors SET last_index=$1`, api.ServiceAddressIndexMax); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now(), lease_token=NULL, lease_expires_at=NULL WHERE id=$1`, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	third := admitSandbox(t, s, agents.SandboxAdmission{Private: callers(billing)})
+	got, err := dial(privateAppID, "default", third.ID)
+	if err != nil || got.Address == held.Address {
+		t.Errorf("after the last address: %+v, %v", got, err)
+	}
+	var refused *agents.SandboxPrivateAppError
+	if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Private: callers(api.SandboxPrivateCaller{App: "foreign", Environment: "default"})})); !errors.As(err, &refused) || refused.Field != "private.callers" {
+		t.Errorf("another account's app: %v", err)
 	}
 }

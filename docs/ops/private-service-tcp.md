@@ -70,16 +70,16 @@ The rejection reasons are a closed set:
 | Reason | Meaning |
 |---|---|
 | `not_service_address` | The connection was not DNATed from the service block. |
-| `reserved_port` | The guest dialed 10080, 10081 or 443, which belong to the HTTP mesh. |
+| `reserved_port` | The guest dialed 10080, 10081 or 443, which belong to the HTTP mesh, or a mail or DNS port of a sandbox session. |
 | `unknown_caller` | The source address does not map to a live instance on this node. |
 | `identity_unavailable` | The source address could not be checked against instance state. |
 | `unknown_service` | No app in the caller's account holds the address. |
-| `target_unavailable` | The target is in maintenance, security quarantine, or a held, suspended or deleted account. |
+| `target_unavailable` | The target is a sandbox session that is not running, or is in maintenance, security quarantine, or a held, suspended or deleted account. |
 | `denied`, `binding_denied`, `caller_denied`, `preview_denied` | Service policy denied the call, as on the HTTP mesh. |
 | `authorization_unavailable` | The service policy check itself failed. |
 | `call_scope` | The target grants this caller only method/path scopes, which raw TCP cannot honour. |
 | `undeclared_port` | The target did not declare that TCP port. |
-| `account_limit` | `ServiceTCPSessionsPerAccount` was reached for the account's plan on this node. |
+| `account_limit` | `ServiceTCPSessionsPerAccount` was reached for the account's plan on this node, or `SandboxCallerConnsPerApp` for an app's connections to sandbox sessions. |
 | `global_limit` | `ServiceTCPSessionsPerNodeMax` was reached on this node. |
 | `release` | The caller's project release graph could not route the call. |
 | `wake_queue_full`, `wake_failed`, `no_replica` | A parked target could not be woken within 30 s. |

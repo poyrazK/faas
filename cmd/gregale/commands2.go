@@ -331,6 +331,8 @@ func cmdApp(args []string) int {
 	preAuthBurst := fs.Int("pre-auth-burst", 0, "pre-auth burst per source")
 	releasePolicy := fs.String("release-policy", "", "default rollout for production releases: safe|fast|immediate")
 	sandboxCallers := fs.String("sandbox-callers", "", "environments whose deployments accept private calls from sandbox sessions, such as production,staging, or none")
+	tenantSandboxCallers := fs.String("tenant-sandbox-callers", "", "environments whose deployments accept private calls from platform tenants' sandbox sessions, or none")
+	sandboxTargets := fs.String("sandbox-targets", "", "environments whose code may connect to sandbox sessions that name the app with --private-caller, or none")
 	releaseProbePaths := fs.String("release-probe-paths", "", "comma-separated GET paths (at most 3) the default rollout probe checks instead of /; empty restores /")
 	healthPath := fs.String("health-path", "", "monitor-facing health path (default /healthz)")
 	healthPathWakes := fs.Bool("health-path-wakes", false, "allow health probes to wake the app (Pro/Scale only)")
@@ -697,12 +699,22 @@ func cmdApp(args []string) int {
 		}
 		req.ReleasePolicy = &v
 	}
-	if explicit["sandbox-callers"] {
-		environments, err := sandboxCallersFlag(*sandboxCallers)
-		if err != nil {
-			return printErr("Invalid --sandbox-callers", err)
+	for _, list := range []struct {
+		flag, value, field string
+		set                **[]string
+	}{
+		{"sandbox-callers", *sandboxCallers, "sandbox_caller_environments", &req.SandboxCallerEnvironments},
+		{"tenant-sandbox-callers", *tenantSandboxCallers, "tenant_sandbox_caller_environments", &req.TenantSandboxCallerEnvironments},
+		{"sandbox-targets", *sandboxTargets, "sandbox_target_environments", &req.SandboxTargetEnvironments},
+	} {
+		if !explicit[list.flag] {
+			continue
 		}
-		req.SandboxCallerEnvironments = environments
+		environments, err := sandboxEnvironmentsFlag(list.field, list.value)
+		if err != nil {
+			return printErr("Invalid --"+list.flag, err)
+		}
+		*list.set = environments
 	}
 	if explicit["release-probe-paths"] {
 		paths := []string{}

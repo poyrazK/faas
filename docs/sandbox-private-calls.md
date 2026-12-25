@@ -1,7 +1,7 @@
 # Call apps and other sandboxes privately
 
-A sandbox session can call your internal apps, and sessions of a group can
-reach each other. The traffic stays inside Gregale and works in every network
+A sandbox session can call your internal apps, your apps can connect to a
+sandbox, and sessions of a group can reach each other. The traffic stays inside Gregale and works in every network
 mode, `none` included. Neither side needs a public URL or a token.
 
 ## Call an app from a sandbox
@@ -45,9 +45,63 @@ removes one that anybody else sends, so the app can trust it.
 
 During a traffic split, a session stays on one deployment.
 
-Your API key must be able to read apps (`apps:read`), and the apps must be in
-your personal account. A session created for a platform tenant cannot call
-apps.
+Your API key must be able to read apps (`apps:read`).
+
+## Connect an app to a sandbox
+
+An app can open connections to a server in a sandbox, on any TCP port. Both
+sides agree here too.
+
+1. Let the app's production code connect to sandboxes:
+
+   ```sh
+   gregale app orders --sandbox-targets production
+   ```
+
+2. Name the app when you create the session:
+
+   ```sh
+   gregale sandbox session create --private-caller orders
+   ```
+
+   Over HTTP that is `"private": {"callers": [{"app": "orders"}]}`. The answer
+   has the session's name in `private.host`.
+
+3. Connect from the app:
+
+   ```sh
+   curl http://<session id>.sandbox.internal:8080
+   psql -h <session id>.sandbox.internal -U postgres
+   ```
+
+- A server can listen on `127.0.0.1` or on all addresses.
+- A frozen session thaws for a connection. A paused one does not resume: the
+  connection fails until you resume it.
+- Ports 25, 53, 443, 465, 587, 10080 and 10081 are not available.
+- The server sees no caller name. Only the apps you named can connect.
+
+## Use an organization's apps
+
+You can name an app of your organization in either direction if your role can
+read it. Sign in with `gregale login` or use the dashboard: other API keys reach
+only the apps of your personal account.
+
+Access ends when you leave the organization or lose the role. The next request
+or connection is refused.
+
+## Sandboxes of platform tenants
+
+A session you create for a [platform tenant](platform-tenants.md) can call your
+apps too. The app allows it with a setting of its own:
+
+```sh
+gregale app orders --tenant-sandbox-callers production
+```
+
+`--sandbox-callers` does not cover tenants' sessions. Gregale sends the tenant's
+ID in `X-Faas-Platform-Tenant-Id`, and a sandbox cannot set or change it. Use it
+to return only that tenant's data. The apps must be in the account that has the
+tenant.
 
 ## Connect sandboxes to each other
 
@@ -76,10 +130,12 @@ psql -h db.sandbox.internal -U postgres
 
 | Limit | Value |
 |---|---|
-| Apps a session can name | 20 |
+| Apps a session can name to call | 20 |
+| Apps a session can let in | 20 |
+| Open connections from one app to sandboxes, on one machine | 512 |
 | Sessions in a group | 32 |
 | Open private connections per session | 48 |
-| Open private connections into one session, from the sessions on one machine | 256 |
+| Open private connections into one session, from one machine | 256 |
 | Open private connections per account on one machine | 512 |
 | Requests a session sends to apps | 100 a second, after a burst of 200 |
 
@@ -90,8 +146,9 @@ whole connection ends.
 
 | You see | Why |
 |---|---|
-| The name does not resolve | The session was not created with that app or group |
+| The name does not resolve | The session was not created with that app or group. In an app: the app does not list its environment in `--sandbox-targets`, or it started before its machine had private TCP, so deploy it again |
 | 403 `sandbox_private_denied` | The app does not list the environment, or the session has no access to it. The answer says which |
 | 429 `sandbox_private_denied` | The session sent requests too fast. Wait for the `Retry-After` seconds |
 | 503 `sandbox_private_denied` | The app has no deployment in that environment, or is in maintenance; or access could not be checked, so retry |
-| The connection closes at once | The group has no running session with that name, nothing listens on the port, or a [limit](#limits) is reached |
+| The connection from an app closes at once | The session is paused or ended, nothing listens on the port, or a [limit](#limits) is reached |
+| The connection to a group member closes at once | The group has no running session with that name, nothing listens on the port, or a [limit](#limits) is reached |
