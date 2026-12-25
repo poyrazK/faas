@@ -3,7 +3,7 @@
 A broker trigger consumes records from a message broker you run and invokes
 your app with them: Kafka, NATS JetStream or Redis Streams. Create one with
 `gregale trigger create --kind kafka|nats|redis_streams`, `POST /v1/triggers`,
-or a `triggers:` entry in `gregale.yaml`. Broker triggers are available on
+or a `triggers:` entry in `gregale.yaml`. Broker triggers are in beta on
 Pro and Scale; Hobby has the in-platform `queue` and `realtime` kinds
 ([events](events.md), [realtime](realtime.md)).
 

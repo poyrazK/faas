@@ -26,13 +26,13 @@ scale the worker pool on the backlog.
 
 The SDK consumers lease with `wait_seconds`, run your handler, ack on success
 and nack (retry under the binding's policy) when it throws. While a handler
-runs they extend its lease at half the visibility timeout, and on SIGTERM they
+runs they extend its lease every third of the visibility timeout, and on SIGTERM they
 stop leasing and let in-flight messages finish within the app's stop grace
 period. Inside a Gregale VM they authenticate with a workload-identity token,
 so the image needs no API key.
 
 ```js
-import { consumeQueue } from '@gregale/sdk-node/preview/queues/runtime';
+import { consumeQueue } from '@gregale/sdk-node/queues/runtime';
 
 consumeQueue({ app: 'my-worker', queue: 'jobs', concurrency: 4 }, async (message, { signal }) => {
   await resize(message.payload, { signal }); // signal aborts if the lease is lost
@@ -41,13 +41,17 @@ consumeQueue({ app: 'my-worker', queue: 'jobs', concurrency: 4 }, async (message
 
 ```python
 import asyncio
-from gregale.preview.queue_consumer import consume_queue
+from gregale.queue_consumer import consume_queue
 
 async def handle(message):
     await resize(message.payload)  # message.lease_lost is set if the lease is lost
 
 asyncio.run(consume_queue(app="my-worker", queue="jobs", handler=handle, concurrency=4))
 ```
+
+These import paths need an SDK newer than 0.1.15. In 0.1.15 and earlier, import
+from `@gregale/sdk-node/preview/queues/runtime` or
+`gregale.preview.queue_consumer`.
 
 Outside Gregale, pass `apiKey` / `api_key` (a key with `queues:consume`).
 `concurrency` is per process; the binding's `max_concurrency` still caps the
