@@ -20,9 +20,16 @@ const (
 // holds log output, output values, test names or error messages.
 func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *agentstore.SandboxJob) (checkRunRequest, bool) {
 	out := checkRunRequest{Name: "Gregale / " + check.Definition, Status: checkQueued}
+	var scope []string
 	if check.Event == agentstore.SandboxJobEventPush || check.Event == agentstore.SandboxJobEventSchedule {
 		// A pull request's head can be the same commit.
-		out.Name += " (" + check.Event + ")"
+		scope = append(scope, check.Event)
+	}
+	if check.Matrix != "" {
+		scope = append(scope, strings.ReplaceAll(check.Matrix, ",", ", "))
+	}
+	if len(scope) > 0 {
+		out.Name += " (" + strings.Join(scope, ", ") + ")"
 	}
 	title, text := "Queued", "The job is waiting to start."
 	switch check.State {

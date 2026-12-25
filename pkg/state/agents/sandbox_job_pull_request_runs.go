@@ -2,7 +2,9 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -97,12 +99,14 @@ func (l SandboxJobPullRequestLink) Key() string {
 // a pull request, or of a Branch that was pushed or is on a schedule.
 type SandboxJobPullRequestRun struct {
 	SandboxJobPullRequestLink
-	Event                     string
-	AccountID, Definition     string
-	Repository                string
-	RepositoryID              int64
-	InstallationID            int64
-	HeadSHA                   string
+	Event                 string
+	AccountID, Definition string
+	Repository            string
+	RepositoryID          int64
+	InstallationID        int64
+	HeadSHA               string
+	// Matrix is the combination this run tests, or empty.
+	Matrix                    string
 	State, Reason, StopReason string
 	JobID                     string
 	// Recheck asks a running run to read its pull request again.
@@ -125,46 +129,76 @@ func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string,
 		if !e.Start {
 			return nil
 		}
-		event, names, err := s.matchSandboxJobTriggers(ctx, tx, account, e)
-		if err != nil || len(names) == 0 {
+		event, triggers, err := s.matchSandboxJobTriggers(ctx, tx, account, e)
+		if err != nil || len(triggers) == 0 {
 			return err
 		}
 		waiting, err := s.q.CountWaitingSandboxJobPullRequestRuns(ctx, tx, account)
 		if err != nil {
 			return err
 		}
-		for _, name := range names {
-			var result, reason string
-			switch {
-			case e.Fork:
-				result, reason = SandboxJobPullRequestActionRequired, SandboxJobPullRequestFork
-			case int(waiting) >= api.SandboxJobPullRequestRunsWaitingMax:
-				result, reason = SandboxJobPullRequestFailure, SandboxJobPullRequestRunLimit
-			default:
-				waiting++
-			}
-			if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
-				AccountID: account, Name: name, Repository: e.Repository, RepositoryID: e.RepositoryID, InstallationID: e.InstallationID,
-				Event: event, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA, Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
-			}); err != nil {
-				return err
+		for _, trigger := range triggers {
+			for _, combination := range trigger.combinations {
+				var result, reason string
+				switch {
+				case e.Fork:
+					result, reason = SandboxJobPullRequestActionRequired, SandboxJobPullRequestFork
+				case int(waiting) >= api.SandboxJobPullRequestRunsWaitingMax:
+					result, reason = SandboxJobPullRequestFailure, SandboxJobPullRequestRunLimit
+				default:
+					waiting++
+				}
+				if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
+					AccountID: account, Name: trigger.name, Repository: e.Repository, RepositoryID: e.RepositoryID, InstallationID: e.InstallationID,
+					Event: event, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA, Matrix: combination,
+					Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	})
 }
 
-func (s *Store) matchSandboxJobTriggers(ctx context.Context, tx pgx.Tx, account string, e SandboxJobPullRequestEvent) (string, []string, error) {
+// sandboxJobTriggerMatch is a trigger an event starts, with its matrix
+// combinations, or one empty one.
+type sandboxJobTriggerMatch struct {
+	name         string
+	combinations []string
+}
+
+func matchedSandboxJobTrigger(name string, raw []byte) (sandboxJobTriggerMatch, error) {
+	var matrix api.SandboxJobMatrix
+	if err := json.Unmarshal(raw, &matrix); err != nil {
+		return sandboxJobTriggerMatch{}, fmt.Errorf("decode sandbox job trigger matrix: %w", err)
+	}
+	return sandboxJobTriggerMatch{name: name, combinations: matrix.Combinations()}, nil
+}
+
+func (s *Store) matchSandboxJobTriggers(ctx context.Context, tx pgx.Tx, account string, e SandboxJobPullRequestEvent) (string, []sandboxJobTriggerMatch, error) {
+	var out []sandboxJobTriggerMatch
+	add := func(name string, matrix []byte) error {
+		match, err := matchedSandboxJobTrigger(name, matrix)
+		out = append(out, match)
+		return err
+	}
 	if e.PushBranch != "" {
-		names, err := s.q.MatchSandboxJobPushTriggers(ctx, tx, sqlc.MatchSandboxJobPushTriggersParams{
+		rows, err := s.q.MatchSandboxJobPushTriggers(ctx, tx, sqlc.MatchSandboxJobPushTriggersParams{
 			AccountID: account, RepositoryID: e.RepositoryID, Branch: e.PushBranch,
 		})
-		return SandboxJobEventPush, names, err
+		for _, row := range rows {
+			err = errors.Join(err, add(row.Name, row.Matrix))
+		}
+		return SandboxJobEventPush, out, err
 	}
-	names, err := s.q.MatchSandboxJobPullRequestTriggers(ctx, tx, sqlc.MatchSandboxJobPullRequestTriggersParams{
+	rows, err := s.q.MatchSandboxJobPullRequestTriggers(ctx, tx, sqlc.MatchSandboxJobPullRequestTriggersParams{
 		AccountID: account, RepositoryID: e.RepositoryID, BaseBranch: e.BaseBranch,
 	})
-	return SandboxJobEventPullRequest, names, err
+	for _, row := range rows {
+		err = errors.Join(err, add(row.Name, row.Matrix))
+	}
+	return SandboxJobEventPullRequest, out, err
 }
 
 // SandboxJobPullRequestRerun is a verified request from GitHub to run a commit
@@ -226,7 +260,7 @@ func (s *Store) ClaimSandboxJobPullRequestRun(ctx context.Context) (SandboxJobPu
 	return SandboxJobPullRequestRun{
 		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Branch: row.Branch, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
 		Event:                     row.Event, AccountID: row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
-		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
+		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, Matrix: row.Matrix, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
 		JobID: row.JobID, Recheck: row.Recheck, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
 	}, nil
 }

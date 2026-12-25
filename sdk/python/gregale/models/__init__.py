@@ -104,8 +104,49 @@ from .agent_undo_item_status import AgentUndoItemStatus
 from .agent_undo_plan import AgentUndoPlan
 from .agent_undo_request import AgentUndoRequest
 from .agent_undo_result import AgentUndoResult
+from .ai_comparison import AIComparison
+from .ai_comparison_answer import AIComparisonAnswer
+from .ai_comparison_excluded import AIComparisonExcluded
+from .ai_comparison_pair import AIComparisonPair
+from .ai_comparison_previews import AIComparisonPreviews
+from .ai_comparison_request import AIComparisonRequest
+from .ai_comparison_request_expected import AIComparisonRequestExpected
+from .ai_comparison_state import AIComparisonState
+from .ai_comparison_target import AIComparisonTarget
+from .ai_comparison_verdict import AIComparisonVerdict
 from .ai_deployment_usage import AIDeploymentUsage
 from .ai_deployment_usage_list import AIDeploymentUsageList
+from .ai_development_call import AIDevelopmentCall
+from .ai_development_issue import AIDevelopmentIssue
+from .ai_development_issue_environment import AIDevelopmentIssueEnvironment
+from .ai_development_overview import AIDevelopmentOverview
+from .ai_development_secret import AIDevelopmentSecret
+from .ai_development_suite import AIDevelopmentSuite
+from .ai_development_token import AIDevelopmentToken
+from .ai_development_token_environment import AIDevelopmentTokenEnvironment
+from .ai_task_assignment import AITaskAssignment
+from .ai_task_assignment_arm import AITaskAssignmentArm
+from .ai_task_ci_evidence import AITaskCIEvidence
+from .ai_task_config import AITaskConfig
+from .ai_task_group import AITaskGroup
+from .ai_task_group_arm import AITaskGroupArm
+from .ai_task_group_dimension import AITaskGroupDimension
+from .ai_task_metrics import AITaskMetrics
+from .ai_task_outcome import AITaskOutcome
+from .ai_task_outcome_status import AITaskOutcomeStatus
+from .ai_task_recommendation import AITaskRecommendation
+from .ai_task_recommendation_action import AITaskRecommendationAction
+from .ai_task_report import AITaskReport
+from .ai_task_rollout import AITaskRollout
+from .ai_task_rollout_config import AITaskRolloutConfig
+from .ai_task_rollout_decision import AITaskRolloutDecision
+from .ai_task_rollout_decision_action import AITaskRolloutDecisionAction
+from .ai_task_rollout_list import AITaskRolloutList
+from .ai_task_rollout_review import AITaskRolloutReview
+from .ai_task_rollout_review_targets_item import AITaskRolloutReviewTargetsItem
+from .ai_task_rollout_state import AITaskRolloutState
+from .ai_task_study import AITaskStudy
+from .ai_task_study_list import AITaskStudyList
 from .alert_anomaly_evaluation import AlertAnomalyEvaluation
 from .alert_anomaly_evaluation_reason import AlertAnomalyEvaluationReason
 from .alert_delivery_anomaly_evidence import AlertDeliveryAnomalyEvidence
@@ -5170,8 +5211,49 @@ __all__ = (
     "AgentUndoPlan",
     "AgentUndoRequest",
     "AgentUndoResult",
+    "AIComparison",
+    "AIComparisonAnswer",
+    "AIComparisonExcluded",
+    "AIComparisonPair",
+    "AIComparisonPreviews",
+    "AIComparisonRequest",
+    "AIComparisonRequestExpected",
+    "AIComparisonState",
+    "AIComparisonTarget",
+    "AIComparisonVerdict",
     "AIDeploymentUsage",
     "AIDeploymentUsageList",
+    "AIDevelopmentCall",
+    "AIDevelopmentIssue",
+    "AIDevelopmentIssueEnvironment",
+    "AIDevelopmentOverview",
+    "AIDevelopmentSecret",
+    "AIDevelopmentSuite",
+    "AIDevelopmentToken",
+    "AIDevelopmentTokenEnvironment",
+    "AITaskAssignment",
+    "AITaskAssignmentArm",
+    "AITaskCIEvidence",
+    "AITaskConfig",
+    "AITaskGroup",
+    "AITaskGroupArm",
+    "AITaskGroupDimension",
+    "AITaskMetrics",
+    "AITaskOutcome",
+    "AITaskOutcomeStatus",
+    "AITaskRecommendation",
+    "AITaskRecommendationAction",
+    "AITaskReport",
+    "AITaskRollout",
+    "AITaskRolloutConfig",
+    "AITaskRolloutDecision",
+    "AITaskRolloutDecisionAction",
+    "AITaskRolloutList",
+    "AITaskRolloutReview",
+    "AITaskRolloutReviewTargetsItem",
+    "AITaskRolloutState",
+    "AITaskStudy",
+    "AITaskStudyList",
     "AlertAnomalyEvaluation",
     "AlertAnomalyEvaluationReason",
     "AlertDeliveryAnomalyEvidence",
