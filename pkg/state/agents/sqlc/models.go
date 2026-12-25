@@ -854,6 +854,17 @@ type AgentRunEventContent struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+type AgentRunFailureExplanation struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	GroupID       string
+	Untrusted     bool
+	HadContent    bool
+	InputsCleared bool
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID

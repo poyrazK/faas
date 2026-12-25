@@ -13326,6 +13326,11 @@ var (
 	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
 	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
 
+	// AgentInsightExplanationsPerDay bounds the failure explanations an
+	// account starts per UTC day (ADR-20261224201600). Each also counts as an
+	// agent run.
+	AgentInsightExplanationsPerDay = [4]int{0, 5, 25, 100}
+
 	// AgentRunTimeoutMaxSec caps a run's wall clock. Matches
 	// JobTaskTimeoutSec.
 	AgentRunTimeoutMaxSec = [4]int{0, 300, 1800, 3600}
@@ -14415,6 +14420,19 @@ const (
 	AgentInsightGroupsMax   = 100
 	AgentInsightSamplesMax  = 5
 	AgentInsightResolveRuns = 20
+	// An explanation of a group is one capped agent run. Each sample gives it
+	// its last AgentInsightSampleEventsMax events and at most
+	// AgentInsightSampleMaxBytes of recorded content, one side of an event at
+	// most AgentInsightPartMaxBytes. The model spend is billed by the
+	// customer's own provider. A suggested prompt has to fit every paid
+	// plan's AgentResultMaxBytes with the rest of the answer.
+	AgentInsightSampleEventsMax     = 40
+	AgentInsightSampleMaxBytes      = 24 << 10
+	AgentInsightPartMaxBytes        = 6 << 10
+	AgentInsightPromptMaxBytes      = 32 << 10
+	AgentInsightAIBudgetMillicents  = 50_000
+	AgentInsightTimeoutSec          = 300
+	AgentInsightExplanationsListMax = 10
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10

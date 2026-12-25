@@ -26737,6 +26737,20 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_failure_explanations",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "created_at",
+      "group_id",
+      "had_content",
+      "inputs_cleared",
+      "run_id",
+      "untrusted"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_issues",
     "columns": [
       "account_id",

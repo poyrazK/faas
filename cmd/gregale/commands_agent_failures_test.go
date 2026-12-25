@@ -66,3 +66,43 @@ func TestAgentFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentFailureExplain(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/triage/failures/g1/explanations" {
+			http.Error(w, "unexpected "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		done := api.AgentFailureExplanation{ID: "run-1", GroupID: "g1", State: api.IssueExplanationSucceeded, UntrustedSamples: true, MetadataOnly: true,
+			Answer: &api.AgentFailureAnswer{Summary: "It times out\x1b[2J.", Cause: "The page is slow.", Confidence: "low", SuggestedPrompt: "Fetch {{url}} once.",
+				Evidence: []api.AgentFailureEvidence{{Reference: "r1 event 4", Detail: "timeout"}}}}
+		if r.Method == http.MethodPost {
+			_ = json.NewEncoder(w).Encode(done)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.AgentFailureExplanationList{Items: []api.AgentFailureExplanation{done}})
+	}))
+	defer srv.Close()
+	for _, args := range [][]string{{"agent", "failure", "explain", "triage", "g1", "--wait"}, {"agent", "failure", "explanation", "list", "triage", "g1"}} {
+		main.ResetJSONOut(t)
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("FAAS_API", srv.URL)
+		t.Setenv("FAAS_TOKEN", "fp_test_x")
+		t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
+		stderr, restoreErr := main.CaptureStderr(t)
+		stdout, restoreOut := main.CaptureStdout(t)
+		code := main.Run(args)
+		restoreOut()
+		restoreErr()
+		if code != 0 || strings.Contains(stdout.String(), "\x1b") {
+			t.Fatalf("%v: exit %d\n%s%s", args, code, stdout, stderr)
+		}
+		for _, want := range []string{"The page is slow.", "r1 event 4: timeout", "Fetch {{url}} once.", "not applied", "recorded no content", "read outside content"} {
+			if !strings.Contains(stdout.String(), want) {
+				t.Errorf("%v: stdout lacks %q:\n%s", args, want, stdout)
+			}
+		}
+	}
+}

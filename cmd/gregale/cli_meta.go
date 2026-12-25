@@ -7175,6 +7175,17 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent failure list pr-triage", "gregale agent failure list pr-triage --days 30"}},
+			{Name: "failures-explain", Short: "Ask a model why a group of runs fails", Positionals: []string{"<agent>", "<group>"},
+				Notes: []string{"It starts an agent run without tools that reads some of the failed runs. Your own model provider bills it, up to $0.50.", "A suggested prompt is shown for review and never applied."},
+				Flags: []cliFlag{
+					{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"},
+					{Name: "wait", Short: "wait for the answer", Bool: true},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent failure explain pr-triage 3f2a9c1d5e6b7a80 --wait"}},
+			{Name: "failures-explanations", Short: "Show the explanations of a group of failed runs", Positionals: []string{"<agent>", "<group>"},
+				Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+				Examples: []string{"gregale agent failure explanation list pr-triage 3f2a9c1d5e6b7a80"}},
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},

@@ -577,6 +577,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent pull", "agents pull"},
 	{"agent adopt", "agents adopt"},
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
+	{"agent failure explain", "agents failures-explain"},
+	{"agent failure explanation list", "agents failures-explanations"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},

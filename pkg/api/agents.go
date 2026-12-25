@@ -99,6 +99,11 @@ const (
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
 	// CodeIssueExplanationNotFound: the issue has no such explanation.
 	CodeIssueExplanationNotFound = "issue_explanation_not_found"
+	// CodeAgentFailureGroupNotFound: the agent has no such failure group.
+	CodeAgentFailureGroupNotFound = "agent_failure_group_not_found"
+	// CodeAgentFailureIntegration: as CodeIssueExplanationIntegration, for an
+	// explanation of failed runs.
+	CodeAgentFailureIntegration = "agent_failure_integration_required"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).
@@ -782,7 +787,8 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "IssueExplanationsPerDay" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
+		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
 	return NewProblem(status, CodeAgentLimit, "Agent limit reached",

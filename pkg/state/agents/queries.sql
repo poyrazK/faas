@@ -7870,3 +7870,51 @@ SELECT g.state, g.outcome_code::text AS outcome_code, g.tool::text AS tool, g.to
 SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
   AND queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND finished_at IS NOT NULL AND state <> 'cancelled' AND trigger NOT IN ('dev','test');
+
+-- name: ListFailureSamples :many
+-- The runs an explanation reads, newest first, with what made each untrusted.
+SELECT r.id::text AS id, r.agent_version, r.trigger, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  coalesce(r.outcome_message, '')::text AS outcome_message, r.finished_at,
+  (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted
+ FROM agent_runs r LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.id::text=ANY(sqlc.arg(run_ids)::text[])
+ ORDER BY r.finished_at DESC, r.id;
+
+-- name: ListFailureSampleEvents :many
+-- A sample's last events, newest first, with the content still kept.
+SELECT e.seq, e.type, e.data, e.created_at, coalesce(c.input, '')::text AS input, coalesce(c.output, '')::text AS output
+ FROM agent_run_events e LEFT JOIN agent_run_event_contents c ON c.run_id=e.run_id AND c.seq=e.seq
+   AND c.created_at > now() - make_interval(days=>sqlc.arg(retention_days)::integer)
+ WHERE e.run_id=sqlc.arg(run_id)::text::uuid ORDER BY e.seq DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ActiveFailureExplanation :one
+SELECT r.id::text AS id FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.agent_id=sqlc.arg(agent_id)::text::uuid AND l.group_id=sqlc.arg(group_id)::text
+  AND r.finished_at IS NULL ORDER BY l.created_at DESC LIMIT 1;
+
+-- name: CountFailureExplanationsToday :one
+SELECT count(*)::integer FROM agent_run_failure_explanations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: InsertFailureExplanation :exec
+INSERT INTO agent_run_failure_explanations (run_id, account_id, agent_id, group_id, untrusted, had_content)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(group_id)::text,
+  sqlc.arg(untrusted)::boolean, sqlc.arg(had_content)::boolean);
+
+-- name: ListFailureExplanations :many
+SELECT l.run_id::text AS run_id, l.group_id, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  coalesce(r.outcome_message, '')::text AS outcome_message, r.queued_at, r.running_at, r.finished_at, o.result,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
+ FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.agent_id=sqlc.arg(agent_id)::text::uuid AND l.group_id=sqlc.arg(group_id)::text
+ ORDER BY l.created_at DESC, l.run_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ClearFailureExplanationInputs :execrows
+-- The samples' content was copied for the run only, so it goes with the run's
+-- end and not with the run.
+WITH done AS (
+  UPDATE agent_run_failure_explanations SET inputs_cleared=true WHERE run_id IN (
+    SELECT l.run_id FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id
+     WHERE NOT l.inputs_cleared AND r.finished_at IS NOT NULL ORDER BY l.created_at LIMIT sqlc.arg(max_rows)::integer)
+  RETURNING run_id)
+UPDATE agent_runs r SET inputs='{}' FROM done WHERE r.id=done.run_id;

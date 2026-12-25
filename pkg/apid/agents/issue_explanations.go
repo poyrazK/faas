@@ -77,7 +77,8 @@ func (h *Handler) ExplainIssue(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, prob)
 		return
 	}
-	name, version, err := h.ensureExplainer(ctx, acct, integration)
+	name, version, err := h.ensureExplainer(ctx, acct, explainerAgentPrefix+integration.ID[:8], "Explains Gregale Issues on request. Managed by Gregale.",
+		explainerSpec(integration, issues.ExplanationPrompt, api.IssueExplanationTimeoutSec, api.IssueExplanationAIBudgetMillicents))
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_run.explain_issue", err))
 		return
@@ -160,7 +161,9 @@ func (h *Handler) issueRuns(w http.ResponseWriter) (IssueRunStore, bool) {
 }
 
 // explainerIntegration is the named integration, or the account's only one.
-func (h *Handler) explainerIntegration(ctx context.Context, store IssueRunStore, acct state.Account, id string) (agentstore.ModelIntegration, *api.Problem) {
+func (h *Handler) explainerIntegration(ctx context.Context, store interface {
+	ModelIntegrations(ctx context.Context, accountID string, limit int) ([]agentstore.ModelIntegration, error)
+}, acct state.Account, id string) (agentstore.ModelIntegration, *api.Problem) {
 	list, err := store.ModelIntegrations(ctx, acct.ID, api.IssueExplanationIntegrationsMax)
 	if err != nil {
 		return agentstore.ModelIntegration{}, h.problem(acct, "agent_run.explain_issue", err)
@@ -186,16 +189,14 @@ func (h *Handler) explainerIntegration(ctx context.Context, store IssueRunStore,
 		"Model integration needed", detail)
 }
 
-// ensureExplainer returns the integration's explainer agent at a version that
-// matches explainerSpec exactly. An agent whose latest version was edited gets
+// ensureExplainer returns the explainer agent of that name at a version that
+// matches want exactly. An agent whose latest version was edited gets
 // a new version, so an edit never gives an explanation run a tool.
-func (h *Handler) ensureExplainer(ctx context.Context, acct state.Account, integration agentstore.ModelIntegration) (string, int, error) {
-	name := explainerAgentPrefix + integration.ID[:8]
-	want := explainerSpec(integration)
+func (h *Handler) ensureExplainer(ctx context.Context, acct state.Account, name, description string, want agentstore.VersionSpec) (string, int, error) {
 	_, latest, err := h.Store.Agent(ctx, acct.ID, name)
 	if errors.Is(err, agentstore.ErrNotFound) {
 		maxAgents := api.AgentsPerAccount[acct.Plan.PlanIndex()]
-		_, created, createErr := h.Store.CreateAgent(ctx, acct.ID, name, "Explains Gregale Issues on request. Managed by Gregale.", want, maxAgents)
+		_, created, createErr := h.Store.CreateAgent(ctx, acct.ID, name, description, want, maxAgents)
 		if !errors.Is(createErr, agentstore.ErrNameTaken) {
 			return name, created.Version, createErr
 		}
@@ -211,14 +212,14 @@ func (h *Handler) ensureExplainer(ctx context.Context, acct state.Account, integ
 	return name, added.Version, err
 }
 
-func explainerSpec(integration agentstore.ModelIntegration) agentstore.VersionSpec {
+func explainerSpec(integration agentstore.ModelIntegration, prompt string, timeoutSec int, budgetMillicents int64) agentstore.VersionSpec {
 	return agentstore.VersionSpec{
 		Harness:            withPresetDefaults(agentstore.Harness{Preset: explainerPresets[integration.Provider]}),
-		PromptTemplate:     issues.ExplanationPrompt,
+		PromptTemplate:     prompt,
 		RAMMB:              explainerRAMMB(integration.Provider),
-		TimeoutSec:         api.IssueExplanationTimeoutSec,
+		TimeoutSec:         timeoutSec,
 		Integrations:       map[string]string{integration.Provider: integration.ID},
-		AIBudgetMillicents: api.IssueExplanationAIBudgetMillicents,
+		AIBudgetMillicents: budgetMillicents,
 	}
 }
 
@@ -272,27 +273,42 @@ func explanationJSON(run agentstore.IssueRun) api.IssueExplanation {
 	}
 	_ = json.Unmarshal(run.Inputs, &input)
 	out.Omitted = input.Omitted
-	switch run.State {
-	case agentstore.StateQueued:
-		out.State = api.IssueExplanationQueued
-	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateDelivering:
-		out.State = api.IssueExplanationRunning
-	case agentstore.StateCancelled:
-		out.State = api.IssueExplanationCancelled
-	case agentstore.StateSucceeded:
+	switch out.State = explanationState(run.State); out.State {
+	case api.IssueExplanationSucceeded:
 		answer, err := issues.ParseExplanation(run.Result, run.Inputs)
 		if err != nil {
-			out.State = api.IssueExplanationFailed
-			out.Failure = &api.AgentRunOutcome{Code: "answer_unusable", Message: "The run finished without a usable answer. Its log is in the agent run's outputs."}
+			out.State, out.Failure = api.IssueExplanationFailed, unusableAnswer()
 			return out
 		}
-		out.State, out.Answer = api.IssueExplanationSucceeded, &answer
-	default:
-		out.State = api.IssueExplanationFailed
-		out.Failure = &api.AgentRunOutcome{Code: run.OutcomeCode, Message: run.OutcomeMessage}
-		if out.Failure.Code == "" {
-			out.Failure.Code = run.State
-		}
+		out.Answer = &answer
+	case api.IssueExplanationFailed:
+		out.Failure = explanationFailure(run.State, run.OutcomeCode, run.OutcomeMessage)
 	}
 	return out
+}
+
+// explanationState is the reader's state of an explanation's run.
+func explanationState(runState string) string {
+	switch runState {
+	case agentstore.StateQueued:
+		return api.IssueExplanationQueued
+	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateDelivering:
+		return api.IssueExplanationRunning
+	case agentstore.StateCancelled:
+		return api.IssueExplanationCancelled
+	case agentstore.StateSucceeded:
+		return api.IssueExplanationSucceeded
+	}
+	return api.IssueExplanationFailed
+}
+
+func explanationFailure(runState, code, message string) *api.AgentRunOutcome {
+	if code == "" {
+		code = runState
+	}
+	return &api.AgentRunOutcome{Code: code, Message: message}
+}
+
+func unusableAnswer() *api.AgentRunOutcome {
+	return &api.AgentRunOutcome{Code: "answer_unusable", Message: "The run finished without a usable answer. Its log is in the agent run's outputs."}
 }

@@ -2264,3 +2264,13 @@ CREATE TABLE agent_images (
  last_used_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, digest)
 );
+CREATE TABLE agent_run_failure_explanations (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ group_id text NOT NULL,
+ untrusted boolean NOT NULL,
+ had_content boolean NOT NULL,
+ inputs_cleared boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);

@@ -287,3 +287,18 @@ newest error message and the IDs of its 5 newest runs, so you can open their
 timelines. `status` is `resolved` after 20 runs of a newer version have finished
 without that failure, and `open` again if it returns. Cancelled, dev and test runs
 are not counted.
+
+### Ask why a group fails
+
+`gregale agent failure explain <agent> <group> --wait`, or `POST
+/v1/agents/{agent}/failures/{group}/explanations`, starts an agent run that reads up
+to 5 of the group's runs and the prompt they used. It has no tools. It uses your own
+OpenAI or Anthropic integration, up to $0.50 of model spend, and counts as an agent run.
+
+The answer has a cause, its evidence and a confidence, and a new prompt when a prompt
+change can fix the failure. Nothing applies that prompt: review it and release it
+yourself. The run reads what the failed runs read and wrote only if their version sets
+`record_content`; otherwise `metadata_only` is true and the answer rests on outcomes
+and tool names. `untrusted_samples` is true when one of the runs read outside content,
+which can have shaped the answer. The copy of that content is deleted after the
+explaining run ends.

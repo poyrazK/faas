@@ -212,6 +212,8 @@ touch them. The tables below map each earlier name.
 | `gregale agents dev` | `gregale agent dev` |
 | `gregale agents directory get` | `gregale agent directory get` |
 | `gregale agents directory list` | `gregale agent directory list` |
+| `gregale agents failures-explain` | `gregale agent failure explain` |
+| `gregale agents failures-explanations` | `gregale agent failure explanation list` |
 | `gregale agents failures` | `gregale agent failure list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |

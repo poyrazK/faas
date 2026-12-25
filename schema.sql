@@ -43057,6 +43057,29 @@ COMMENT ON TABLE public.agent_run_events IS 'ADR-20261222121500: append-only met
 
 
 --
+-- Name: agent_run_failure_explanations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_failure_explanations (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    group_id text NOT NULL,
+    untrusted boolean NOT NULL,
+    had_content boolean NOT NULL,
+    inputs_cleared boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE agent_run_failure_explanations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_failure_explanations IS 'ADR-20261224201600: the group of failed runs an agent run explains.';
+
+
+--
 -- Name: agent_run_issues; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -86211,6 +86234,14 @@ ALTER TABLE ONLY public.agent_run_events
 
 
 --
+-- Name: agent_run_failure_explanations agent_run_failure_explanations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_failure_explanations
+    ADD CONSTRAINT agent_run_failure_explanations_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_issues agent_run_issues_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106097,6 +106128,27 @@ CREATE INDEX agent_run_continuations_from_idx ON public.agent_run_continuations 
 --
 
 CREATE INDEX agent_run_event_contents_created_idx ON public.agent_run_event_contents USING btree (created_at);
+
+
+--
+-- Name: agent_run_failure_explanations_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_failure_explanations_account_idx ON public.agent_run_failure_explanations USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_run_failure_explanations_group_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_failure_explanations_group_idx ON public.agent_run_failure_explanations USING btree (agent_id, group_id, created_at DESC);
+
+
+--
+-- Name: agent_run_failure_explanations_uncleared_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_failure_explanations_uncleared_idx ON public.agent_run_failure_explanations USING btree (created_at) WHERE (NOT inputs_cleared);
 
 
 --
@@ -132393,6 +132445,14 @@ ALTER TABLE ONLY public.agent_run_event_contents
 
 ALTER TABLE ONLY public.agent_run_events
     ADD CONSTRAINT agent_run_events_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_run_timelines(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_failure_explanations agent_run_failure_explanations_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_failure_explanations
+    ADD CONSTRAINT agent_run_failure_explanations_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

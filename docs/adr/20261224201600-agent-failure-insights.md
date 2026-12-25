@@ -28,8 +28,11 @@ grouping failures is missing.
    access asks for an explanation of one group. A model reads up to
    `AgentInsightSamplesMax` samples' recorded content and the prompt template,
    then returns a cause, the evidence by run and event, and whether the prompt
-   can fix it. With no recorded content the answer is metadata only and says so.
-   The customer's integration pays, under the caller `agent_insight`.
+   can fix it, with a new prompt to review when it can. With no recorded content the
+   answer is metadata only and says so. It is an ordinary agent run without tools, like
+   an issue's explanation (ADR-20261223090000), so the customer's integration pays and
+   nothing new calls a model. Its inputs copy recorded content, so they are cleared
+   once the run has ended.
 4. **A suggestion becomes a pull request, or else a draft** (owner decision). An
    agent declared in a connected repository gets a draft pull request that
    changes its prompt file, with replay results of the group's samples and of
@@ -49,6 +52,8 @@ grouping failures is missing.
 | `AgentInsightGroupsMax` | 100, most runs first |
 | `AgentInsightSamplesMax` | 5 failed runs, and 5 successful for replay |
 | `AgentInsightExplanationsPerDay` | 0 / 5 / 25 / 100 by plan |
+| `AgentInsightSampleMaxBytes` | 24 KiB of recorded content per sample |
+| `AgentInsightAIBudgetMillicents`, `AgentInsightTimeoutSec` | $0.50 and 5 minutes per explanation |
 | `AgentInsightResolveRuns` | 20 |
 
 ## Rollout
@@ -57,8 +62,9 @@ grouping failures is missing.
    read what the owner can already read run by run, so they need only hosted agent
    access. An MCP tool follows.
    Steps 2 and 3 are dark behind an internal capability `agent-insights`.
-2. Explanations.
-3. Suggestions with replay. Needs PR #9337. The draft pull request reuses
+2. Explanations: `/v1/agents/{agent}/failures/{group}/explanations` and
+   `gregale agent failure explain`.
+3. Suggestions as a pull request or draft, with replay. Needs PR #9337. The draft pull request reuses
    `pkg/environmentgitops/proposal`.
 
 ## Rejected

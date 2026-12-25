@@ -480,6 +480,18 @@ func (s *server) listAgentFailures(w http.ResponseWriter, r *http.Request, acct 
 	}
 }
 
+func (s *server) explainAgentFailure(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ExplainFailure(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailureExplanations(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailureExplanations(w, r, acct)
+	}
+}
+
 func (s *server) getAgentRunEventContent(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRunEventContent(w, r, acct)

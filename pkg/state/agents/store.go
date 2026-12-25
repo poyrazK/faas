@@ -290,8 +290,11 @@ type Admission struct {
 	// it answers (ADR-20261030125501 §4).
 	Callback *RunCallback
 	// Issue links a run to the issue it explains (ADR-20261223090000).
-	Issue  *IssueLink
-	Limits AdmitLimits
+	Issue *IssueLink
+	// Failure links a run to the failure group it explains
+	// (ADR-20261224201600).
+	Failure *FailureLink
+	Limits  AdmitLimits
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -679,6 +682,16 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return nil
 			}
 		}
+		if a.Failure != nil {
+			active, err := s.checkFailureRun(ctx, tx, a)
+			if err != nil {
+				return err
+			}
+			if active != "" {
+				id, existing = active, true
+				return nil
+			}
+		}
 		number := a.Version
 		if number == 0 {
 			if number, err = s.defaultVersion(ctx, tx, agent, a.AccountID, a.DeploymentID); err != nil {
@@ -721,7 +734,7 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkContinuation, s.linkCallback} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}
