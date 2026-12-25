@@ -1,4 +1,4 @@
--- filename: 20261225023004100_sandbox_session_egress.sql
+-- filename: 20261225120656100_sandbox_session_egress.sql
 -- migration-compat: expand
 
 -- +goose Up
