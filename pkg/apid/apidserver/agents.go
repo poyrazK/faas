@@ -261,7 +261,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	if tokens, ok := h.Store.(agents.ConversationTokenStore); ok {
 		h.ConversationTokens = tokens
 	}
-	h.ConversationsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct) }
+	h.ConversationsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
+	}
 	h.ChatAccount = s.agentChatAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
