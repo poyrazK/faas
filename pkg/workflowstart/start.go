@@ -137,7 +137,7 @@ func Start(ctx context.Context, store Store, req Request) (Result, error) {
 	}
 	if req.Accept != nil {
 		if prob := req.Accept(*definition); prob != nil {
-			return Result{Problem: prob}, nil
+			return Result{Problem: prob}, nil //nolint:nilerr // a refusal, not a failure
 		}
 	}
 	snapshot, err := json.Marshal(definition)

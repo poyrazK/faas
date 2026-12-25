@@ -93,7 +93,12 @@ func TestSandboxJobPipelineRuns(t *testing.T) {
 		t.Fatalf("another account read the source: %v", err)
 	}
 	f.record(b, nil)
-	if next := f.claim(); next.HeadSHA != b || next.Workflow != "release" {
+	next := f.claim()
+	if next.HeadSHA != b { // The event also made the older run due.
+		f.ok(f.DelaySandboxJobPullRequestRun(ctx, next, time.Hour, ""))
+		next = f.claim()
+	}
+	if next.HeadSHA != b || next.Workflow != "release" {
 		t.Fatalf("next commit %+v", next)
 	}
 }
