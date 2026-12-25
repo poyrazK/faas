@@ -650,6 +650,33 @@ func (q *Queries) AdoptAgent(ctx context.Context, db DBTX, arg AdoptAgentParams)
 	return result.RowsAffected(), nil
 }
 
+const adoptAgentRun = `-- name: AdoptAgentRun :one
+UPDATE agent_runs SET lease_owner=$1::text,
+  lease_expires_at=now()+make_interval(secs=>$2::double precision), updated_at=now()
+ WHERE id=(SELECT r.id FROM agent_runs r
+   WHERE r.lease_token IS NOT NULL AND r.lease_owner IS NULL AND r.state='running' AND r.lease_expires_at>now()
+   ORDER BY r.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+ RETURNING id::text AS id, account_id::text AS account_id, lease_token::text AS lease_token
+`
+
+type AdoptAgentRunParams struct {
+	LeaseOwner string
+	TtlSeconds float64
+}
+
+type AdoptAgentRunRow struct {
+	ID         string
+	AccountID  string
+	LeaseToken string
+}
+
+func (q *Queries) AdoptAgentRun(ctx context.Context, db DBTX, arg AdoptAgentRunParams) (AdoptAgentRunRow, error) {
+	row := db.QueryRow(ctx, adoptAgentRun, arg.LeaseOwner, arg.TtlSeconds)
+	var i AdoptAgentRunRow
+	err := row.Scan(&i.ID, &i.AccountID, &i.LeaseToken)
+	return i, err
+}
+
 const adoptedAgentVersion = `-- name: AdoptedAgentVersion :one
 SELECT coalesce(max(a.adopted_version),0)::integer AS version FROM agents a
  WHERE a.id=$1::text::uuid AND NOT EXISTS (SELECT 1 FROM deployments d
@@ -13880,6 +13907,27 @@ func (q *Queries) GrowSandboxNamedVolume(ctx context.Context, db DBTX, arg GrowS
 	return result.RowsAffected(), nil
 }
 
+const handOverAgentRun = `-- name: HandOverAgentRun :execrows
+UPDATE agent_runs SET lease_owner=NULL, lease_expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
+ WHERE id=$2::text::uuid AND lease_token=$3::text AND state='running'
+`
+
+type HandOverAgentRunParams struct {
+	TtlSeconds float64
+	RunID      string
+	LeaseToken string
+}
+
+// ADR-20261225190100: a running run without an owner waits for the next
+// agentd. Its lease token stays, because its model calls are fenced on it.
+func (q *Queries) HandOverAgentRun(ctx context.Context, db DBTX, arg HandOverAgentRunParams) (int64, error) {
+	result, err := db.Exec(ctx, handOverAgentRun, arg.TtlSeconds, arg.RunID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const handoffSandboxToolStatement = `-- name: HandoffSandboxToolStatement :execrows
 UPDATE sandbox_tool_statements SET handoff_invoice_id=$1::text
  WHERE account_id=$2::text::uuid AND id=$3::text::uuid
@@ -17628,6 +17676,45 @@ func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAg
 	var conversation_id string
 	err := row.Scan(&conversation_id)
 	return conversation_id, err
+}
+
+const lastAgentRunToFollowUp = `-- name: LastAgentRunToFollowUp :one
+SELECT r.id::text AS id
+ FROM agent_run_workspaces w JOIN agent_runs r ON r.id=w.run_id
+ WHERE w.account_id=$1::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND r.agent_id=$2::text::uuid AND r.agent_version=$3::integer
+ AND r.tenant_id IS NOT DISTINCT FROM $4::text::uuid
+ AND lower(r.github_repository)=lower($5::text) AND r.github_number=$6::bigint
+ AND r.checkout_commit=$7::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
+ ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
+`
+
+type LastAgentRunToFollowUpParams struct {
+	AccountID    string
+	AgentID      string
+	AgentVersion int32
+	TenantID     pgtype.Text
+	Repository   string
+	Number       int64
+	Commit       string
+}
+
+// The newest finished run about the same GitHub target and commit that a
+// follow-up can continue (ADR-20261225190000). Kept workspaces are few per
+// account, so the search starts from them.
+func (q *Queries) LastAgentRunToFollowUp(ctx context.Context, db DBTX, arg LastAgentRunToFollowUpParams) (string, error) {
+	row := db.QueryRow(ctx, lastAgentRunToFollowUp,
+		arg.AccountID,
+		arg.AgentID,
+		arg.AgentVersion,
+		arg.TenantID,
+		arg.Repository,
+		arg.Number,
+		arg.Commit,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lastSandboxStorageSweep = `-- name: LastSandboxStorageSweep :one
