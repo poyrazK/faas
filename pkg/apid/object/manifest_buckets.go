@@ -251,19 +251,21 @@ func (s *Service) ensureManifestBucketBinding(ctx context.Context, acct state.Ac
 		return nil, nil
 	}
 	id := ManifestBucketBindingID(bucket, app.ID, want.Prefix)
-	// A deleted binding keeps its row as revoked; its stable ID cannot be
-	// reused, so a re-bind after a delete takes a fresh one. The active scan
+	// A deleted binding keeps its row as revoked, and the binding an app had
+	// before its first production release keeps the ID in default. The stable
+	// ID cannot be reused, so a re-bind takes a fresh one. The active scan
 	// above finds it on every later apply.
-	if existing, lookupErr := store.GetObjectS3Credential(ctx, acct.ID, bucket.ID, id); lookupErr == nil && existing.Status != state.ObjectS3CredentialStatusActive {
+	if existing, lookupErr := store.GetObjectS3Credential(ctx, acct.ID, bucket.ID, id); lookupErr == nil &&
+		(existing.Status != state.ObjectS3CredentialStatusActive || existing.ManagedScope != bucket.Scope) {
 		id = uuid.NewString()
 	}
 	credential, prob, err := s.newObjectStorageComputeBinding(ctx, acct, app, bucket, api.CreateObjectStorageComputeBindingRequest{
 		Label: want.Label, Prefix: want.Prefix, Permission: want.Permission, KeyPrefix: want.KeyPrefix, Keyless: want.Keyless,
-	}, id)
+	}, computeBindingOptions{id: id})
 	if errors.Is(err, state.ErrConflict) {
 		// A concurrent apply may have won the insert of the same identity.
 		if existing, lookupErr := store.GetObjectS3Credential(ctx, acct.ID, bucket.ID, id); lookupErr == nil &&
-			existing.Status == state.ObjectS3CredentialStatusActive && existing.ManagedAppID == app.ID && existing.Permission == want.Permission &&
+			existing.Status == state.ObjectS3CredentialStatusActive && existing.ManagedAppID == app.ID && existing.ManagedScope == bucket.Scope && existing.Permission == want.Permission &&
 			existing.KeyPrefix == want.KeyPrefix && existing.Keyless == want.Keyless {
 			return nil, nil
 		}

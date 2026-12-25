@@ -41,6 +41,9 @@ type ProjectReleaseStartApp struct {
 	// PostgresBindings are the keys of the managed Postgres bindings that get a
 	// production login on the same database.
 	PostgresBindings []string `json:"postgres_bindings,omitempty"`
+	// BucketBindings are the variable prefixes of the bucket bindings that get
+	// a production key on the same bucket.
+	BucketBindings []string `json:"bucket_bindings,omitempty"`
 	// ReplacedVariables and ReplacedSecrets are production values that no
 	// deployment reads today and that a start replaces when asked to.
 	ReplacedVariables []string `json:"replaced_variables,omitempty"`

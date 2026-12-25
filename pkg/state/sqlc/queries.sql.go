@@ -75140,6 +75140,17 @@ func (q *Queries) ObjectBucketRetry(ctx context.Context, db DBTX, arg ObjectBuck
 	return result.RowsAffected(), nil
 }
 
+const objectBucketScope = `-- name: ObjectBucketScope :one
+SELECT scope FROM object_buckets WHERE id=$1
+`
+
+func (q *Queries) ObjectBucketScope(ctx context.Context, db DBTX, id pgtype.UUID) (string, error) {
+	row := db.QueryRow(ctx, objectBucketScope, id)
+	var scope string
+	err := row.Scan(&scope)
+	return scope, err
+}
+
 const objectBucketWriteFenceDelete = `-- name: ObjectBucketWriteFenceDelete :execrows
 DELETE FROM object_bucket_write_fences
 WHERE bucket_id=$1 AND token=$2
