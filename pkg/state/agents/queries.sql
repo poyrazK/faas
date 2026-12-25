@@ -3871,10 +3871,12 @@ DELETE FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
 
 -- name: RecheckSandboxJobPullRequestRuns :exec
--- Every event of a pull request makes its live runs read it again.
+-- Every event of a pull request makes its live runs read it again. A push only
+-- matters to a run of the same commit that is being stopped: it starts over.
 UPDATE sandbox_job_pull_request_runs SET recheck=true, next_at=now(), updated_at=now()
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
-  AND pull_number=sqlc.arg(pull_number) AND state<>'done';
+  AND pull_number=sqlc.arg(pull_number) AND branch=sqlc.arg(branch)::text AND state<>'done'
+  AND (branch='' OR (head_sha=sqlc.arg(head_sha)::text AND stop_reason<>''));
 
 -- name: MatchSandboxJobPullRequestTriggers :many
 SELECT name FROM sandbox_job_pull_request_triggers
@@ -3896,13 +3898,14 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='waiting';
 -- A redelivered event changes nothing. A commit whose run stopped before it
 -- could give a verdict starts over under a new generation, so reopening the
 -- pull request or pushing the commit again tests it.
-INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,state,result,reason)
+INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,recheck,state,result,reason)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),
-        sqlc.arg(event),sqlc.arg(pull_number),sqlc.arg(branch),sqlc.arg(head_sha),CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END,
+        sqlc.arg(event),sqlc.arg(pull_number),sqlc.arg(branch),sqlc.arg(head_sha),
+        sqlc.arg(event)='pull_request',CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END,
         NULLIF(sqlc.arg(result)::text,''),sqlc.arg(reason))
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
-    stop_reason='', recheck=true, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY(sqlc.arg(repeatable)::text[]);
 
@@ -3920,7 +3923,7 @@ ORDER BY r.name, r.event, r.pull_number, r.branch FOR UPDATE OF r;
 UPDATE sandbox_job_pull_request_runs SET
     repository=sqlc.arg(repository), installation_id=sqlc.arg(installation_id),
     state=CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF(sqlc.arg(result)::text,''), reason=sqlc.arg(reason),
-    stop_reason='', recheck=true, generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=sqlc.arg(id)::text::uuid AND state='done';
 

@@ -410,9 +410,33 @@ func TestSandboxJobPushRuns(t *testing.T) {
 		t.Fatalf("waiting for the job counted %s against the run", waited.Age)
 	}
 	f.endJob(job, api.SandboxJobSucceeded)
-	if ended := f.claimAfter(main.RunID); ended.StopReason != "" {
+	ended := f.claimAfter(main.RunID)
+	if ended.StopReason != "" {
 		t.Fatalf("a push stopped the running job: %+v", ended)
 	}
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, ended, agents.SandboxJobPullRequestSuccess, ""))
+
+	// A commit pushed back while its run stops runs after all.
+	d := pullRequestSHA("d")
+	push(d, "main")
+	fourth := f.claimNamed(d)
+	if live, err := f.ReplaceSandboxJobPullRequestRuns(ctx, fourth); err != nil || live != 1 {
+		t.Fatalf("%d live runs %v, want the waiting push", live, err)
+	}
+	push(c, "main")
+	stopping := f.claimAfter(third.RunID)
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, stopping, agents.SandboxJobPullRequestCancelled, stopping.StopReason))
+	if got := f.outcome("ci", c); got != "waiting/-//1" {
+		t.Fatalf("the commit pushed back is %s", got)
+	}
+}
+
+// claimNamed claims the run of a commit now.
+func (f *pullRequestRuns) claimNamed(sha string) agents.SandboxJobPullRequestRun {
+	f.t.Helper()
+	var id string
+	f.ok(f.pool.QueryRow(f.t.Context(), `SELECT id FROM sandbox_job_pull_request_runs WHERE head_sha=$1`, sha).Scan(&id))
+	return f.claimAfter(id)
 }
 
 // claimAfter claims one named run now.

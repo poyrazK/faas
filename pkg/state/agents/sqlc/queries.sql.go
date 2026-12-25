@@ -23940,18 +23940,28 @@ func (q *Queries) ReadSandboxPipelineContext(ctx context.Context, db DBTX, arg R
 const recheckSandboxJobPullRequestRuns = `-- name: RecheckSandboxJobPullRequestRuns :exec
 UPDATE sandbox_job_pull_request_runs SET recheck=true, next_at=now(), updated_at=now()
 WHERE account_id=$1::text::uuid AND repository_id=$2
-  AND pull_number=$3 AND state<>'done'
+  AND pull_number=$3 AND branch=$4::text AND state<>'done'
+  AND (branch='' OR (head_sha=$5::text AND stop_reason<>''))
 `
 
 type RecheckSandboxJobPullRequestRunsParams struct {
 	AccountID    string
 	RepositoryID int64
 	PullNumber   int64
+	Branch       string
+	HeadSha      string
 }
 
-// Every event of a pull request makes its live runs read it again.
+// Every event of a pull request makes its live runs read it again. A push only
+// matters to a run of the same commit that is being stopped: it starts over.
 func (q *Queries) RecheckSandboxJobPullRequestRuns(ctx context.Context, db DBTX, arg RecheckSandboxJobPullRequestRunsParams) error {
-	_, err := db.Exec(ctx, recheckSandboxJobPullRequestRuns, arg.AccountID, arg.RepositoryID, arg.PullNumber)
+	_, err := db.Exec(ctx, recheckSandboxJobPullRequestRuns,
+		arg.AccountID,
+		arg.RepositoryID,
+		arg.PullNumber,
+		arg.Branch,
+		arg.HeadSha,
+	)
 	return err
 }
 
@@ -24353,13 +24363,14 @@ func (q *Queries) RecordSandboxJobPublication(ctx context.Context, db DBTX, arg 
 }
 
 const recordSandboxJobPullRequestRun = `-- name: RecordSandboxJobPullRequestRun :exec
-INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,state,result,reason)
+INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,recheck,state,result,reason)
 VALUES ($1::text::uuid,$2,$3,$4,$5,
-        $6,$7,$8,$9,CASE WHEN $10::text='' THEN 'waiting' ELSE 'done' END,
+        $6,$7,$8,$9,
+        $6='pull_request',CASE WHEN $10::text='' THEN 'waiting' ELSE 'done' END,
         NULLIF($10::text,''),$11)
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
-    stop_reason='', recheck=true, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY($12::text[])
 `
@@ -26079,7 +26090,7 @@ const rerunSandboxJobPullRequestRun = `-- name: RerunSandboxJobPullRequestRun :e
 UPDATE sandbox_job_pull_request_runs SET
     repository=$1, installation_id=$2,
     state=CASE WHEN $3::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF($3::text,''), reason=$4,
-    stop_reason='', recheck=true, generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=$5::text::uuid AND state='done'
 `

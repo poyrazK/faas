@@ -115,12 +115,10 @@ type SandboxJobPullRequestRun struct {
 // head commit. A redelivered event starts nothing twice.
 func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string, e SandboxJobPullRequestEvent) error {
 	return s.locked(ctx, account, func(tx pgx.Tx) error {
-		if e.PushBranch == "" { // A push leaves the branch's live runs alone.
-			if err := s.q.RecheckSandboxJobPullRequestRuns(ctx, tx, sqlc.RecheckSandboxJobPullRequestRunsParams{
-				AccountID: account, RepositoryID: e.RepositoryID, PullNumber: e.Number,
-			}); err != nil {
-				return err
-			}
+		if err := s.q.RecheckSandboxJobPullRequestRuns(ctx, tx, sqlc.RecheckSandboxJobPullRequestRunsParams{
+			AccountID: account, RepositoryID: e.RepositoryID, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA,
+		}); err != nil {
+			return err
 		}
 		if !e.Start {
 			return nil
