@@ -29,10 +29,10 @@ func TestFunctionImageBecomesTheDeployBase(t *testing.T) {
 			Base map[string]string `json:"base"`
 		} `json:"deploy"`
 		Steps map[string]struct {
-			Inputs        []any `json:"inputs"`
+			Inputs        []any            `json:"inputs"`
 			Commands      []map[string]any `json:"commands"`
-			Secrets       []string            `json:"secrets"`
-			DeployOutputs []any               `json:"deployOutputs"`
+			Secrets       []string         `json:"secrets"`
+			DeployOutputs []any            `json:"deployOutputs"`
 		} `json:"steps"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
