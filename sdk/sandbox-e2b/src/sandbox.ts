@@ -11,6 +11,7 @@ import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
 import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
+import { ensureTemplate, TemplateBuilder } from './template.js';
 import { controlCall, deleted } from './volume.js';
 
 /** The harness presets a template name may be. */
@@ -344,11 +345,14 @@ export class Sandbox {
     return watchWorkspace(this.#conn, localDir, opts);
   }
 
-  /** Creates a session and waits until it runs. */
+  /**
+   * Creates a session and waits until it runs. A Template() is built the
+   * first time its content is used and reused after that.
+   */
   static async create<S extends typeof Sandbox>(this: S, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async create<S extends typeof Sandbox>(this: S, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async create<S extends typeof Sandbox>(this: S, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
-    const opts = sandboxOpts(a, b);
+  static async create<S extends typeof Sandbox>(this: S, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async create<S extends typeof Sandbox>(this: S, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
+    const opts = await sandboxOpts(a, b);
     const api = new Api(opts);
     let view: SandboxView;
     try {
@@ -377,10 +381,10 @@ export class Sandbox {
    * every session of the batch is closed and the error is thrown.
    */
   static async createMany<S extends typeof Sandbox>(this: S, count: number, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
-  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
-  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
     if (!Number.isInteger(count) || count < 1) throw new InvalidArgumentError('count must be a whole number of at least 1');
-    const opts = sandboxOpts(a, b);
+    const opts = await sandboxOpts(a, b);
     const api = new Api(opts);
     let views: SandboxView[];
     try {
@@ -931,7 +935,9 @@ export type CheckpointInfo = {
   ready_at?: string;
 };
 
-function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
+/** The options of one call; a template in code is built first, or found. */
+async function sandboxOpts(a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<SandboxOpts> {
+  if (a instanceof TemplateBuilder) return { ...b, template: await ensureTemplate(a, b) };
   return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
 }
 

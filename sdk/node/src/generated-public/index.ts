@@ -869,6 +869,7 @@ export type { FlagsEnvironment } from './models/FlagsEnvironment.js';
 export type { FlagsKey } from './models/FlagsKey.js';
 export type { FlagsProjectSlug } from './models/FlagsProjectSlug.js';
 export type { FlagVariant } from './models/FlagVariant.js';
+export type { FunctionImage } from './models/FunctionImage.js';
 export type { FunnelAlertHistoryEntry } from './models/FunnelAlertHistoryEntry.js';
 export type { FunnelAlertHistoryPage } from './models/FunnelAlertHistoryPage.js';
 export type { FunnelAlertReleaseTimeline } from './models/FunnelAlertReleaseTimeline.js';

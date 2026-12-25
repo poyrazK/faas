@@ -22,6 +22,9 @@ A key you leave out keeps the app's current setting. `concurrency` is the
 function's `function_concurrency`; see [Let one function worker serve several
 requests at once](functions-concurrency.md).
 
+To add system packages, set `image:`; see [Add system packages to a
+function](functions-image-in-code.md).
+
 ## Plain values with `env:`
 
 ```yaml

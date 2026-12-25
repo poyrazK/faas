@@ -130952,6 +130952,7 @@ components:
         idle_timeout_s: { type: [integer, "null"] }
         request_timeout_s: { type: integer, minimum: 0, maximum: 30, description: "Configured per-app request wall-clock timeout in seconds; 0 means the plan/type default." }
         function_concurrency: { type: integer, minimum: 0, maximum: 80, description: "Requests one Node or Python function worker serves at once. 0 or 1 keeps one request per worker; the plan's concurrency_per_vm bound caps it. Python runs sync handlers on threads. Takes effect on the next deploy." }
+        function_image: { $ref: '#/components/schemas/FunctionImage' }
         function_callables: { type: object, additionalProperties: { type: string }, description: "Names this function's typed client may call and their app slugs, set by functions-project deploys. Stamped into the guest as GREGALE_FUNCTIONS on the next deploy." }
         function_input_schema: {type: object, additionalProperties: true, description: "JSON Schema an SDK functions client's calls to this function are checked against; a call whose body does not match is refused with 422 function_input_invalid. Set from the function's input in gregale.yaml by CLI deploys."}
         min_instances: { type: integer }
@@ -136448,6 +136449,8 @@ components:
           minimum: 0
           maximum: 80
           description: "Changes how many requests one Node or Python function worker serves at once. 0 or 1 restores one request per worker; capped by the plan's concurrency_per_vm. Existing functions pick up the change on their next deploy."
+        function_image:
+          $ref: '#/components/schemas/FunctionImage'
         function_callables:
           type: [object, "null"]
           additionalProperties: { type: string }
@@ -137449,6 +137452,21 @@ components:
           minimum: 0
           example: 1.0
 
+    FunctionImage:
+      type: object
+      additionalProperties: false
+      description: "What a function adds to its runtime's base image. Packages install first, then the commands run in order, as root in the build, before the function's source is copied in."
+      properties:
+        packages:
+          type: array
+          maxItems: 64
+          items: { type: string, maxLength: 128 }
+          description: "System packages of the runtime's distribution: Debian on node24 and python312, Alpine on node22 and go124-alpine, Wolfi on python313. An entry may pin the distribution's version as name=version."
+        run:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 4096 }
+          description: "Shell commands, one image layer each."
     AfterRestoreHook:
       description: "Optional loopback callback that must succeed after snapshot restore, or after a frozen instance resumes, before the instance becomes ready."
       type: object

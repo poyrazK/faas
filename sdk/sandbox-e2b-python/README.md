@@ -46,6 +46,7 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
 - `Desktop.create(resolution=(1280, 800))` (Pro and Scale) is E2B Desktop's sandbox: `screenshot()`, `left_click(x, y)`, `write`, `press(["ctrl", "c"])`, `scroll`, `drag`, `launch("chromium", url)`, windows, and `stream.get_url(view_only=...)` for the noVNC live view behind a private preview token. Every action runs `gregale-desktop` in the session as an argv, never shell text.
 - `files.watch_dir` watches inside /workspace; the handle's `get_new_events()` returns the changes since the last call (ADR-20261212122259).
 - `get_metrics(start, end)` returns a running session's 5-second samples of the last hour; a session that is not running returns `[]` and is never resumed (ADR-20261214155209).
+- `Template()` writes an image in code: `Sandbox.create(Template().from_python_image("3.13").apt_install("ffmpeg"))` builds it the first time and reuses it after that. `Template.build(template, name)`, `list`, `exists` and `delete` manage templates (`AsyncTemplate` for asyncio). Building needs a key with `deploy:write`.
 - Unsupported calls (`pause` on an ephemeral session, MCP) raise `UnsupportedException` naming the call and the alternative.
 
 Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

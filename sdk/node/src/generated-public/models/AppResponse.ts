@@ -7,6 +7,7 @@ import type { AppEffectiveLimits } from './AppEffectiveLimits.js';
 import type { AppManifest } from './AppManifest.js';
 import type { AppServiceBinding } from './AppServiceBinding.js';
 import type { DeclaredRoute } from './DeclaredRoute.js';
+import type { FunctionImage } from './FunctionImage.js';
 import type { ParkedDeploymentRef } from './ParkedDeploymentRef.js';
 import type { PreviewServiceCallsPolicy } from './PreviewServiceCallsPolicy.js';
 import type { PublicAuthStatus } from './PublicAuthStatus.js';
@@ -71,6 +72,7 @@ export type AppResponse = {
    * Requests one Node or Python function worker serves at once. 0 or 1 keeps one request per worker; the plan's concurrency_per_vm bound caps it. Python runs sync handlers on threads. Takes effect on the next deploy.
    */
   function_concurrency?: number;
+  function_image?: FunctionImage;
   /**
    * Names this function's typed client may call and their app slugs, set by functions-project deploys. Stamped into the guest as GREGALE_FUNCTIONS on the next deploy.
    */

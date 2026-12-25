@@ -133,6 +133,10 @@ type BuildManifest struct {
 	// deterministic copy-only plan for handler-only Node/Python sources that
 	// intentionally have no package manifest for Railpack to detect.
 	Function bool `json:"function,omitempty"`
+	// FunctionImage is what a function adds to RuntimeBaseRef before its
+	// source is copied in (ADR-20261225170000). The guest echoes its digest,
+	// so an older guest cannot silently build without it.
+	FunctionImage *FunctionImage `json:"function_image,omitempty"`
 	// SharedRuntime marks a container app's source build on a shared runner
 	// base (docs/adr/1500-shared-runtime-source-apps.md): Runtime and
 	// RuntimeBaseRef name that base, and the guest leaves system packages to
@@ -239,13 +243,16 @@ type BuildDone struct {
 	DockerfileBuildSHA256 string `json:"dockerfile_build_sha256,omitempty"`
 	// GoCommand acknowledges the Go command the build compiled
 	// (ADR-20261025134512); empty when the manifest named none.
-	GoCommand     string `json:"go_command,omitempty"`
-	SchemaVersion int    `json:"schema_version"`
-	BuildID       string `json:"build_id"`
-	ExitCode      int    `json:"exit_code"`
-	OCIImagePath  string `json:"oci_image_path"` // path on drive1, typically /build/out/image.tar
-	LogTail       string `json:"log_tail"`
-	FailureClass  string `json:"failure_class,omitempty"`
+	GoCommand string `json:"go_command,omitempty"`
+	// FunctionImageSHA256 acknowledges the applied function image
+	// (ADR-20261225170000); empty when the manifest carried none.
+	FunctionImageSHA256 string `json:"function_image_sha256,omitempty"`
+	SchemaVersion       int    `json:"schema_version"`
+	BuildID             string `json:"build_id"`
+	ExitCode            int    `json:"exit_code"`
+	OCIImagePath        string `json:"oci_image_path"` // path on drive1, typically /build/out/image.tar
+	LogTail             string `json:"log_tail"`
+	FailureClass        string `json:"failure_class,omitempty"`
 	// FailureCode is the RFC 7807 code guest-init identified (e.g.
 	// "app_arch_mismatch" when the build VM's kernel returned
 	// ENOEXEC on the customer binary; "dep_install_failed" with a

@@ -38,6 +38,10 @@ type FunctionSpec struct {
 	MinInstances    *int              `yaml:"min_instances,omitempty"`
 	Concurrency     int               `yaml:"concurrency,omitempty"`
 	Env             map[string]string `yaml:"env,omitempty"`
+	// Image adds system packages and commands to the runtime's base image
+	// (ADR-20261225170000). An omitted key leaves the app's image alone and
+	// an empty one, `image: {}`, clears it.
+	Image *api.FunctionImage `yaml:"image,omitempty"`
 	// PruneEnv makes Env the function's whole default-scope env: a deploy
 	// removes every other key. Off, keys the manifest drops stay on the app.
 	PruneEnv bool `yaml:"prune_env,omitempty"`
@@ -89,10 +93,10 @@ type FunctionSpec struct {
 }
 
 // HasPreDeploySettings reports whether the function sets anything that must
-// be on its app before the deployment is built: RAM and concurrency shape
+// be on its app before the deployment is built: RAM, concurrency and image shape
 // the build, and env and secrets reach the first wake.
 func (fn FunctionSpec) HasPreDeploySettings() bool {
-	return fn.RAMMB != 0 || fn.RequestTimeoutS != 0 || fn.Concurrency != 0 || len(fn.Env) > 0 || fn.PruneEnv || len(fn.SecretsFromEnv) > 0 ||
+	return fn.RAMMB != 0 || fn.Image != nil || fn.RequestTimeoutS != 0 || fn.Concurrency != 0 || len(fn.Env) > 0 || fn.PruneEnv || len(fn.SecretsFromEnv) > 0 ||
 		len(fn.Hooks) > 0
 }
 
@@ -301,6 +305,9 @@ func validateFunctionSettings(field string, fn FunctionSpec, limits api.Limits) 
 	}
 	if fn.Concurrency < 0 || fn.Concurrency > limits.ConcurrencyPerVMBound {
 		return fmt.Errorf("%s.concurrency %d must be between 1 and %d on the %s plan", field, fn.Concurrency, limits.ConcurrencyPerVMBound, limits.Plan)
+	}
+	if err := fn.Image.Validate(fn.Runtime); err != nil {
+		return fmt.Errorf("%s.%w", field, err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(fn.Env)) {
 		if problem := api.ValidateEnvKey(key); problem != nil {

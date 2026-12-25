@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from ..models.app_response_function_input_schema import AppResponseFunctionInputSchema
     from ..models.app_service_binding import AppServiceBinding
     from ..models.declared_route import DeclaredRoute
+    from ..models.function_image import FunctionImage
     from ..models.parked_deployment_ref import ParkedDeploymentRef
     from ..models.public_auth_status import PublicAuthStatus
     from ..models.retry_policy_dto import RetryPolicyDTO
@@ -123,6 +124,9 @@ class AppResponse:
     function_concurrency: int | Unset = UNSET
     """Requests one Node or Python function worker serves at once. 0 or 1 keeps one request per worker; the plan's
     concurrency_per_vm bound caps it. Python runs sync handlers on threads. Takes effect on the next deploy."""
+    function_image: FunctionImage | Unset = UNSET
+    """What a function adds to its runtime's base image. Packages install first, then the commands run in order, as
+    root in the build, before the function's source is copied in."""
     function_callables: AppResponseFunctionCallables | Unset = UNSET
     """Names this function's typed client may call and their app slugs, set by functions-project deploys. Stamped
     into the guest as GREGALE_FUNCTIONS on the next deploy."""
@@ -356,6 +360,10 @@ class AppResponse:
         request_timeout_s = self.request_timeout_s
 
         function_concurrency = self.function_concurrency
+
+        function_image: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.function_image, Unset):
+            function_image = self.function_image.to_dict()
 
         function_callables: dict[str, Any] | Unset = UNSET
         if not isinstance(self.function_callables, Unset):
@@ -624,6 +632,8 @@ class AppResponse:
             field_dict["request_timeout_s"] = request_timeout_s
         if function_concurrency is not UNSET:
             field_dict["function_concurrency"] = function_concurrency
+        if function_image is not UNSET:
+            field_dict["function_image"] = function_image
         if function_callables is not UNSET:
             field_dict["function_callables"] = function_callables
         if function_input_schema is not UNSET:
@@ -744,6 +754,7 @@ class AppResponse:
         from ..models.app_response_function_input_schema import AppResponseFunctionInputSchema
         from ..models.app_service_binding import AppServiceBinding
         from ..models.declared_route import DeclaredRoute
+        from ..models.function_image import FunctionImage
         from ..models.parked_deployment_ref import ParkedDeploymentRef
         from ..models.public_auth_status import PublicAuthStatus
         from ..models.retry_policy_dto import RetryPolicyDTO
@@ -842,6 +853,13 @@ class AppResponse:
         request_timeout_s = d.pop("request_timeout_s", UNSET)
 
         function_concurrency = d.pop("function_concurrency", UNSET)
+
+        _function_image = d.pop("function_image", UNSET)
+        function_image: FunctionImage | Unset
+        if isinstance(_function_image, Unset):
+            function_image = UNSET
+        else:
+            function_image = FunctionImage.from_dict(_function_image)
 
         _function_callables = d.pop("function_callables", UNSET)
         function_callables: AppResponseFunctionCallables | Unset
@@ -1225,6 +1243,7 @@ class AppResponse:
             idle_timeout_s=idle_timeout_s,
             request_timeout_s=request_timeout_s,
             function_concurrency=function_concurrency,
+            function_image=function_image,
             function_callables=function_callables,
             function_input_schema=function_input_schema,
             deployment_availability=deployment_availability,
