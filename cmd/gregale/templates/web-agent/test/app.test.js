@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createApp, frameAncestors, gatewayHeaders } from "../app.js";
 import { loadAgent } from "../config.js";
-import { limits, VisitorLimiter } from "../limits.js";
+import { limits, setLimits, VisitorLimiter } from "../limits.js";
 import { pageResults, readPageTools } from "../page-tools.js";
 import { networkOf, newConversation, openState, sealState, visitorID } from "../state.js";
 import { readUser } from "../user.js";
@@ -336,4 +336,15 @@ test("only a fresh HS256 token from the site names a user", () => {
     [jwt({ sub: 7, exp }), /needs sub/], [jwt(null), /needs sub/], ["a.b", /not a JWT/], [7, /not a JWT/]];
   for (const [token, why] of bad) assert.throws(() => readUser(userSecret, token), why);
   assert.throws(() => readUser("", jwt({ sub: "ada", exp })), /AGENT_USER_SECRET is not set/);
+});
+
+test("agent.json changes a limit, and a wrong one is refused", (t) => {
+  const before = { ...limits };
+  t.after(() => Object.assign(limits, before));
+  setLimits({ messagesPerMinute: 20 });
+  assert.equal(limits.messagesPerMinute, 20);
+  assert.equal(new VisitorLimiter().perMinute, 20);
+  assert.throws(() => setLimits({ perMinute: 5 }), /use one of messageChars/);
+  for (const bad of [0, 1.5, "20", null]) assert.throws(() => setLimits({ turns: bad }), /limits\.turns must be/);
+  assert.equal(limits.turns, before.turns);
 });

@@ -20,7 +20,7 @@ func servingCanary(d state.Deployment) bool {
 	rolloutState := state.NormalizeRolloutState(d.RolloutState)
 	return d.Status == state.DeployLive && (rolloutState == "pending" || rolloutState == "rolling_out") &&
 		d.CanaryTotalSteps > 0 && d.CanaryStep < d.CanaryTotalSteps &&
-		d.TrafficPercent > 0 && !state.IsServiceRollout(d)
+		d.CanaryServes() && !state.IsServiceRollout(d)
 }
 
 // emergencyAbortSweep only stops canaries with traffic. The store rechecks

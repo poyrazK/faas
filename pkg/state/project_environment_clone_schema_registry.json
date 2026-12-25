@@ -21499,7 +21499,9 @@
     "columns": [
       "account_id",
       "attempts",
+      "branch",
       "claim",
+      "event",
       "generation",
       "head_sha",
       "id",
@@ -21530,8 +21532,10 @@
       "created_at",
       "installation_id",
       "name",
+      "push_branches",
       "repository",
       "repository_id",
+      "skip_pull_requests",
       "updated_at"
     ],
     "kind": "operational"
@@ -27090,6 +27094,7 @@
       "cache_read_tokens",
       "calls",
       "claimed_at",
+      "confirm",
       "created_at",
       "data",
       "error_code",
@@ -27110,7 +27115,8 @@
       "state",
       "steps",
       "typed_credentials",
-      "updated_at"
+      "updated_at",
+      "view"
     ],
     "kind": "operational"
   },
@@ -29342,6 +29348,9 @@
       "bytes",
       "created_at",
       "delete_requested_at",
+      "expiry_mail_after",
+      "expiry_mailed_at",
+      "expiry_notice_at",
       "generation",
       "id",
       "kind",

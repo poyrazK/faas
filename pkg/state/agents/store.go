@@ -884,6 +884,13 @@ func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Ve
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return err
 	}
+	// ADR-20261214155209 amendment 4: a run's VM is billed, so an account at
+	// its spend cap starts none, whichever path asked for it.
+	if reached, ok, err := s.spendCapReachedIn(ctx, tx, a.AccountID); err != nil {
+		return err
+	} else if ok {
+		return &SpendCapError{CapCents: reached.CapCents, ObservedCents: reached.ObservedCents}
+	}
 	if v.TimeoutSec > a.Limits.TimeoutMaxSec {
 		return &LimitError{Limit: "AgentRunTimeoutMaxSec", Max: a.Limits.TimeoutMaxSec, Observed: v.TimeoutSec}
 	}

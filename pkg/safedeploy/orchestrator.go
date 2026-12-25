@@ -313,6 +313,11 @@ func (o *Orchestrator) walkRow(ctx context.Context, d state.Deployment, now time
 		// operator CLI is still the manual escape hatch).
 		if d.CanaryStepStartedAt != nil {
 			elapsed := now.Sub(*d.CanaryStepStartedAt)
+			// A customer stage lasts its set time and then waits for its
+			// customers (ADR-20261224150000); past that deadline it is stuck.
+			if deadline, ok := d.CanaryAudienceDeadline(); ok && now.Before(deadline) {
+				return
+			}
 			if elapsed > StuckAfterDuration && o.awaitingApproval(ctx, d, now) {
 				stats.AwaitingApproval++
 				return

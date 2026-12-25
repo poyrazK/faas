@@ -258,3 +258,22 @@ func TestGitHubEventsRerun(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubEventsPush(t *testing.T) {
+	const data = `{"installation_id":7,"repository":{"id":42,"full_name":"octo/api","private":false},"branch":"main","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+	store := newFakeGitHubEventStore(state.AccountActive)
+	var got []api.GitHubPushEvent
+	events := agents.GitHubEvents{Store: store, Allowed: func(state.Account) bool { return true },
+		Pushes: func(_ context.Context, _ state.Account, e api.GitHubPushEvent) error {
+			got = append(got, e)
+			return nil
+		}}
+	if _, err := events.Push(t.Context(), gitHubEventDelivery, 7, []byte(data)); err != nil || len(got) != 1 || got[0].Branch != "main" || len(store.accepted) != 0 {
+		t.Fatalf("pushes %+v, %d published: %v", got, len(store.accepted), err)
+	}
+	for _, bad := range []string{strings.Replace(data, `"main"`, `""`, 1), strings.Replace(data, `"id":42`, `"id":0`, 1), strings.Replace(data, ":7,", ":8,", 1)} {
+		if _, err := events.Push(t.Context(), gitHubEventDelivery, 7, []byte(bad)); !errors.Is(err, api.ErrGitHubEventInvalid) {
+			t.Fatalf("Push(%s) = %v", bad, err)
+		}
+	}
+}

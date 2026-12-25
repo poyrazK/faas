@@ -592,6 +592,31 @@ export function planSync(base: Index, local: Index, remote: Index, direction: Di
   return plan;
 }
 
+/** One path a sync may change: a file, or a directory with everything under it. version is the sandbox's version of the file that was reviewed. */
+export type Selected = { path: string; version?: string };
+
+/** pkg/wsync's Selection.Has. */
+function picks(only: Selected[], p: string): boolean {
+  const under = (q: string) => only.some((o) => o.path === '.' || q === o.path || q.startsWith(`${o.path}/`));
+  return under(p) || (p.endsWith(CONFLICT_COPY_SUFFIX) && under(p.slice(0, -CONFLICT_COPY_SUFFIX.length)));
+}
+
+/** pkg/wsync's Selection.Narrow: every path not picked is as it was after the last sync, on both sides. */
+export function narrow(only: Selected[] | undefined, base: Index, local: Index, remote: Index): { local: Index; remote: Index; leftOut: string[] } {
+  if (!only) return { local, remote, leftOut: [] };
+  const l: Index = new Map();
+  const r: Index = new Map();
+  const leftOut: string[] = [];
+  for (const p of unionPaths(base, local, remote)) {
+    const picked = picks(only, p);
+    const [here, there] = picked ? [local.get(p), remote.get(p)] : [base.get(p), base.get(p)];
+    if (here) l.set(p, here);
+    if (there) r.set(p, there);
+    if (!picked && version(local.get(p)) !== version(remote.get(p))) leftOut.push(p);
+  }
+  return { local: l, remote: r, leftOut };
+}
+
 /** The most files a sync loses on one side unasked (pkg/wsync's BulkDeleteMax). */
 export const BULK_DELETE_MAX = 50;
 /** The most of the agreed tree it loses unasked, once it loses BULK_DELETE_MIN files. */

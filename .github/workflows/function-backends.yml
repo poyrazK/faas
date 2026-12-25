@@ -7,6 +7,7 @@ name: function backend concurrency
 # suite nightly and on dispatch.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
     paths:
       - 'guest/runners/**'
       - 'pkg/functionlifetime/**'
@@ -49,6 +50,7 @@ concurrency:
 
 jobs:
   portable:
+    if: github.event.pull_request.draft != true
     name: shared workers and TLS PostgreSQL
     runs-on: ubuntu-latest
     timeout-minutes: 45
