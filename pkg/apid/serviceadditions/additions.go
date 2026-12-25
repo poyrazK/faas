@@ -180,7 +180,9 @@ func ValidateHeader(header string, values int, mode string, configuration bool, 
 func ReservationProblem(err error, plan api.Plan) *api.Problem {
 	var quota *state.QuotaError
 	if errors.As(err, &quota) {
-		return api.ErrPlanLimitApps(api.MustLimitsFor(plan), quota.Observed)
+		// Additions report the count they would reach.
+		return api.ErrPlanLimitApps(api.MustLimitsFor(plan), quota.Observed).
+			WithPlanUpgrade(plan, api.PlanFitsApps(quota.Observed))
 	}
 	// A new service's hostname can expose an oversized policy (ADR-570).
 	if problem := trafficproblem.Policy(err, nil); problem != nil {

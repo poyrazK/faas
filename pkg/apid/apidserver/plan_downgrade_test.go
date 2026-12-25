@@ -57,6 +57,9 @@ func TestPlanDowngradeRefusedUntilAppsFit(t *testing.T) {
 					t.Fatalf("detail %q lacks task %q", problem.Detail, task)
 				}
 			}
+			if problem.PlanUpgrade != nil {
+				t.Fatalf("a downgrade refusal offers an upgrade: %+v", problem.PlanUpgrade)
+			}
 			acct, err := store.AccountByID(t.Context(), env.Acct().ID)
 			if err != nil {
 				t.Fatal(err)

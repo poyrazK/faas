@@ -173643,6 +173643,15 @@ components:
         median_command_ms: { type: number }
         mean_compute_mb_seconds: { type: number }
 
+    PlanUpgrade:
+      description: The lowest Gregale plan that lifts a plan-limit refusal, and its price. Omitted when no plan lifts it.
+      type: object
+      required: [plan, monthly_price_cents, currency]
+      properties:
+        plan: { type: string, enum: [hobby, pro, scale], description: The plan to move to. }
+        monthly_price_cents: { type: integer, format: int64, minimum: 1, description: "The plan's monthly list price in cents, before tax." }
+        currency: { type: string, enum: [usd], description: The currency of the price. }
+
     Problem:
       type: object
       required: [title, status, code]
@@ -173812,6 +173821,7 @@ components:
             On a `consumer_plan_limit_exceeded` 429, the API's hosted page
             where the consumer moves to another plan. On a platform tenant's
             request budget or missing feature refusal, the tenant's plan page.
+        plan_upgrade: { $ref: '#/components/schemas/PlanUpgrade' }
         feature:
           type: string
           description: |
