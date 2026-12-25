@@ -208,46 +208,46 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 		return raw
 	}
 	click := func(page, name string) scriptedCall {
-		return scriptedCall{"click", in(map[string]int{"ref": refOf(page, name)})}
+		return scriptedCall{Name: "click", Input: in(map[string]int{"ref": refOf(page, name)})}
 	}
 	// Each turn is written from the page the last one answered with.
 	turns := []func(page string) []scriptedCall{
 		func(string) []scriptedCall {
-			return []scriptedCall{{"navigate", in(map[string]string{"url": "http://127.0.0.1:8090/"})}}
+			return []scriptedCall{{Name: "navigate", Input: in(map[string]string{"url": "http://127.0.0.1:8090/"})}}
 		},
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Plain mug")} },
 		func(p string) []scriptedCall {
-			return []scriptedCall{{"select", in(map[string]any{"ref": refOf(p, "Colour"), "values": []string{"Blue"}})}}
+			return []scriptedCall{{Name: "select", Input: in(map[string]any{"ref": refOf(p, "Colour"), "values": []string{"Blue"}})}}
 		},
 		func(p string) []scriptedCall {
-			return []scriptedCall{{"type", in(map[string]any{"ref": refOf(p, "Quantity"), "text": "2", "submit": false})}}
+			return []scriptedCall{{Name: "type", Input: in(map[string]any{"ref": refOf(p, "Quantity"), "text": "2", "submit": false})}}
 		},
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Add to cart")} },
 		func(string) []scriptedCall {
-			return []scriptedCall{{"request_help", in(map[string]string{"reason": "sign_in"})}}
+			return []scriptedCall{{Name: "request_help", Input: in(map[string]string{"reason": "sign_in"})}}
 		},
-		func(string) []scriptedCall { return []scriptedCall{{"screenshot", nil}} },
+		func(string) []scriptedCall { return []scriptedCall{{Name: "screenshot"}} },
 		func(string) []scriptedCall {
-			return []scriptedCall{{"request_help", in(map[string]string{"reason": "confirmation"})}}
+			return []scriptedCall{{Name: "request_help", Input: in(map[string]string{"reason": "confirmation"})}}
 		},
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Place order")} },
 		// The session leaves dialogs open, so the click answers with the
 		// dialog and the next turn answers it.
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Gift note")} },
 		func(string) []scriptedCall {
-			return []scriptedCall{{"answer_dialog", in(map[string]any{"accept": true, "text": ""})}}
+			return []scriptedCall{{Name: "answer_dialog", Input: in(map[string]any{"accept": true, "text": ""})}}
 		},
 		// The first click numbers the controls again, so the second one's
 		// ref is refused.
 		func(p string) []scriptedCall {
 			ref := refOf(p, "Gift note")
-			return []scriptedCall{{"click", in(map[string]any{"ref": ref, "dialog": "dismiss", "dialog_text": ""})},
-				{"click", in(map[string]any{"ref": ref, "dialog": "accept", "dialog_text": ""})}}
+			return []scriptedCall{{Name: "click", Input: in(map[string]any{"ref": ref, "dialog": "dismiss", "dialog_text": ""})},
+				{Name: "click", Input: in(map[string]any{"ref": ref, "dialog": "accept", "dialog_text": ""})}}
 		},
 		// A ref that is not on the page fails its call, and the rest of the
 		// turn does not run.
 		func(string) []scriptedCall {
-			return []scriptedCall{{"click", in(map[string]int{"ref": 900})}, {"back", nil}}
+			return []scriptedCall{{Name: "click", Input: in(map[string]int{"ref": 900})}, {Name: "back"}}
 		},
 	}
 	var helped []string
