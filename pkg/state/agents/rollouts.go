@@ -191,7 +191,8 @@ type rolloutEvidence struct {
 }
 
 func (s *Store) versionRuns(ctx context.Context, tx pgx.Tx, agentID string, version int, since pgtype.Timestamptz, limit int) (api.AgentRolloutSide, error) {
-	row, err := s.q.AgentVersionRunStats(ctx, tx, sqlc.AgentVersionRunStatsParams{AgentID: agentID, Version: int32(version), Since: since, MaxRows: int32(limit)})
+	row, err := s.q.AgentVersionRunStats(ctx, tx, sqlc.AgentVersionRunStatsParams{AgentID: agentID, Version: int32(version), Since: since, MaxRows: int32(limit),
+		JudgingOutcomes: api.AgentRunJudgingOutcomes()})
 	if err != nil {
 		return api.AgentRolloutSide{}, fmt.Errorf("read version's runs: %w", err)
 	}

@@ -8,6 +8,9 @@ import (
 func TestCompare(t *testing.T) {
 	for name, tc := range map[string]struct{ before, after, want string }{
 		"same":           {`{"a":1,"b":[1,2]}`, `{"b":[1,2],"a":1.0}`, `null`},
+		"large number":   {`{"id":12345678901234567}`, `{"id":12345678901234568}`, `[{"pointer":"/id","before":12345678901234567,"after":12345678901234568}]`},
+		"same exponent":  {`{"a":[1e3,-0]}`, `{"a":[1000,0]}`, `null`},
+		"empty values":   {`{"a":{},"b":[],"c":null}`, `{"a":{},"b":[],"c":null}`, `null`},
 		"value":          {`{"a":1}`, `{"a":2}`, `[{"pointer":"/a","before":1,"after":2}]`},
 		"added, removed": {`{"a":1}`, `{"b":1}`, `[{"pointer":"/a","before":1},{"pointer":"/b","after":1}]`},
 		"to null":        {`{"a":1}`, `{"a":null}`, `[{"pointer":"/a","before":1,"after":null}]`},

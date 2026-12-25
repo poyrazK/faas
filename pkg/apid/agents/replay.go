@@ -70,6 +70,14 @@ func (h *Handler) replayAdmission(ctx context.Context, store DevRunStore, acct s
 		return h.problem(acct, "agent_run.get", err)
 	}
 	a.Prompt, a.Inputs, a.Checkout, a.Context, a.InputUntrusted = past.Prompt, past.Inputs, past.Checkout, past.Context, untrusted
-	a.GitHub = past.GitHub
+	// The account's installation may be another one by now; admission finds it.
+	if a.Checkout != nil {
+		checkout := *a.Checkout
+		checkout.InstallationID = 0
+		a.Checkout = &checkout
+	}
+	if past.GitHub != nil {
+		a.GitHub = &agentstore.GitHubTarget{Repository: past.GitHub.Repository, Number: past.GitHub.Number}
+	}
 	return h.runContextProblem(acct, *a)
 }

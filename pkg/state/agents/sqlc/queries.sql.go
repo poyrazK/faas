@@ -3251,17 +3251,18 @@ SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeede
  FROM (SELECT id,state FROM agent_runs
   WHERE agent_id=$1::text::uuid AND agent_version=$2::integer AND finished_at IS NOT NULL
    AND state IN ('succeeded','failed','timed_out','out_of_memory')
-   AND (state<>'failed' OR exit_code IS NOT NULL OR outcome_code='invalid_result')
+   AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY($3::text[]))
    AND NOT version_fixed
-   AND ($3::timestamptz IS NULL OR finished_at>=$3::timestamptz)
-  ORDER BY finished_at DESC LIMIT $4::integer) r
+   AND ($4::timestamptz IS NULL OR finished_at>=$4::timestamptz)
+  ORDER BY finished_at DESC LIMIT $5::integer) r
 `
 
 type AgentVersionRunStatsParams struct {
-	AgentID string
-	Version int32
-	Since   pgtype.Timestamptz
-	MaxRows int32
+	AgentID         string
+	Version         int32
+	JudgingOutcomes []string
+	Since           pgtype.Timestamptz
+	MaxRows         int32
 }
 
 type AgentVersionRunStatsRow struct {
@@ -3270,9 +3271,9 @@ type AgentVersionRunStatsRow struct {
 	SpentMillicents int64
 }
 
-// The latest finished runs of a version. A failed run whose harness did not
-// end by itself says nothing about the version (the rule of release tests:
-// judgeReleaseTest), nor does one that a person cancelled. Runs whose caller
+// The latest finished runs of a version. A failed run counts only when it says
+// something about the version (api.AgentRunJudgesAgent, also the rule of
+// release tests), and one that a person cancelled does not. Runs whose caller
 // chose the version are not the traffic a rollout compares.
 // since compares the end of a run: the run that starts a rollout is queued at
 // the start of its transaction, just before the rollout's own start.
@@ -3280,6 +3281,7 @@ func (q *Queries) AgentVersionRunStats(ctx context.Context, db DBTX, arg AgentVe
 	row := db.QueryRow(ctx, agentVersionRunStats,
 		arg.AgentID,
 		arg.Version,
+		arg.JudgingOutcomes,
 		arg.Since,
 		arg.MaxRows,
 	)

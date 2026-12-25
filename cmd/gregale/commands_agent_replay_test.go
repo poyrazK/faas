@@ -44,9 +44,9 @@ func (f *fakeReplayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.runs[run.ID] = run
 		_ = json.NewEncoder(w).Encode(run)
 	case r.URL.Path == "/v1/agent-runs" && r.URL.Query().Get("before") == "":
-		_ = json.NewEncoder(w).Encode(api.AgentRunList{Items: []api.AgentRun{{ID: "queued", State: "queued"}, {ID: "child", State: agentRunSucceeded, ContinuedFrom: "a"}, {ID: "a", State: agentRunSucceeded}}, NextBefore: "a"})
+		_ = json.NewEncoder(w).Encode(api.AgentRunList{Items: f.list("queued", "stopped", "child", "a"), NextBefore: "a"})
 	case r.URL.Path == "/v1/agent-runs":
-		_ = json.NewEncoder(w).Encode(api.AgentRunList{Items: []api.AgentRun{{ID: "b", State: agentRunFailed}, {ID: "c", State: agentRunSucceeded}}})
+		_ = json.NewEncoder(w).Encode(api.AgentRunList{Items: f.list("b", "c", "slow")})
 	case sub == "inputs":
 		_ = json.NewEncoder(w).Encode(f.inputs)
 	case sub == "outputs":
@@ -61,6 +61,25 @@ func (f *fakeReplayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// list is a page of runs. Only slow and the runs of the fixture can be replayed.
+func (f *fakeReplayAPI) list(ids ...string) []api.AgentRun {
+	out := make([]api.AgentRun, 0, len(ids))
+	for _, id := range ids {
+		run, ok := f.runs[id]
+		if !ok {
+			run = finishedRun(id, map[string]string{"stopped": agentRunCancelled, "queued": "queued"}[id], 1)
+			if id == "queued" {
+				run.FinishedAt = nil
+			}
+			if id == "child" {
+				run.State, run.ContinuedFrom = agentRunSucceeded, "a"
+			}
+		}
+		out = append(out, run)
+	}
+	return out
+}
+
 func finishedRun(id, state string, seconds int) api.AgentRun {
 	start := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	end := start.Add(time.Duration(seconds) * time.Second)
@@ -69,7 +88,7 @@ func finishedRun(id, state string, seconds int) api.AgentRun {
 
 func replayFixture(t *testing.T) (*fakeReplayAPI, *bytes.Buffer) {
 	t.Helper()
-	f := &fakeReplayAPI{ends: map[string]string{}, runs: map[string]api.AgentRun{"a": finishedRun("a", agentRunSucceeded, 10), "b": finishedRun("b", agentRunFailed, 10), "c": finishedRun("c", agentRunSucceeded, 10)},
+	f := &fakeReplayAPI{ends: map[string]string{}, runs: map[string]api.AgentRun{"a": finishedRun("a", agentRunSucceeded, 10), "b": finishedRun("b", agentRunFailed, 10), "c": finishedRun("c", agentRunSucceeded, 10), "slow": finishedRun("slow", "timed_out", 10)},
 		results: map[string]string{"a": `{"verdict":"ok"}`, "re-a": `{"verdict":"bad"}`, "b": `{}`, "re-b": `{}`, "c": `{}`, "re-c": `{}`}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -110,6 +129,10 @@ func TestAgentReplay(t *testing.T) {
 		}
 	}
 
+	f.requests = nil
+	if code := cmdAgents([]string{"replay", "triage", "--path", dir, "--last", "4"}); code != 0 || replayedRuns(f) != "a b c slow" {
+		t.Fatalf("with a run that timed out: exit %d, replayed %q", code, replayedRuns(f))
+	}
 	f.requests, f.ends = nil, map[string]string{"b": agentRunFailed}
 	if code := cmdAgents([]string{"replay", "triage", "--path", dir, "--run", "b"}); code != 0 || replayedRuns(f) != "b" {
 		t.Fatalf("a run that failed before: exit %d, replayed %q", code, replayedRuns(f))

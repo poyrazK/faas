@@ -18,6 +18,8 @@ func TestAgentTestCases(t *testing.T) {
 		"inline inputs":        {yaml: "    tests: [{ name: one, inputs: { pr: 7 }, advisory: true }]\n"},
 		"allowed tool":         {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_browse] }]\n"},
 		"checkout":             {yaml: "    tests: [{ name: one, checkout: acme/shop@" + commit + " }]\n"},
+		"managed user":         {yaml: "    tests: [{ name: one, checkout: jane_acme/.github@" + commit + " }]\n"},
+		"checkout of dots":     {yaml: "    tests: [{ name: one, checkout: ../shop@" + commit + " }]\n", want: "checkout"},
 		"checkout of a branch": {yaml: "    tests: [{ name: one, checkout: acme/shop@main }]\n", want: "checkout"},
 		"tool not declared":    {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_sandbox] }]\n", want: "allow_tools"},
 		"connection tool":      {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__refund] }]\n"},

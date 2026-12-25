@@ -93,7 +93,7 @@ func (r *rollout) finish(version int, state, outcome string, spend int64) {
 	if _, err := r.pool.Exec(ctx, `INSERT INTO agent_run_ai_spend (run_id,account_id,spent_millicents) SELECT id,account_id,$2 FROM agent_runs WHERE agent_version=$1 AND finished_at IS NULL`, version, spend); err != nil {
 		r.t.Fatal(err)
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE agent_runs SET state=$2, outcome_code=nullif($3,''), exit_code=CASE WHEN $3='exit_code' THEN 1 END, started_at=now(), finished_at=now() WHERE agent_version=$1 AND finished_at IS NULL`, version, state, outcome); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE agent_runs SET state=$2, outcome_code=nullif(nullif($3,''),'exit_code'), exit_code=CASE WHEN $3='exit_code' THEN 1 WHEN $3 IN ('outputs_unavailable','workspace') THEN 0 END, started_at=now(), finished_at=now() WHERE agent_version=$1 AND finished_at IS NULL`, version, state, outcome); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -175,6 +175,10 @@ func TestRolloutGoesBack(t *testing.T) {
 	r.finish(2, agents.StateFailed, "lease_lost", 0)
 	r.runs(6, 2)
 	r.finish(2, agents.StateFailed, "image_unavailable", 0)
+	for _, outcome := range []string{"outputs_unavailable", "workspace"} {
+		r.runs(6, 2)
+		r.finish(2, agents.StateFailed, outcome, 0)
+	}
 	r.finish(1, agents.StateSucceeded, "", 1000)
 	if decided := r.judge(); len(decided) != 0 {
 		t.Fatalf("failures of the platform decided it: %+v", decided)
@@ -184,7 +188,7 @@ func TestRolloutGoesBack(t *testing.T) {
 	if decided := r.judge(); len(decided) != 0 {
 		t.Fatalf("one failure decided it: %+v", decided)
 	}
-	r.runs(6, 2)
+	r.runs(5, 2)
 	r.finish(2, agents.StateFailed, "exit_code", 0)
 	decided := r.judge()
 	if len(decided) != 1 || decided[0].State != api.AgentRolloutReverted || decided[0].Reason != api.AgentRolloutReasonFailures {

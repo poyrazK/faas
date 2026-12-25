@@ -3,6 +3,7 @@ package api
 import (
 	"math"
 	"math/big"
+	"slices"
 )
 
 // AgentUsagePrice prices what a hosted agent run used
@@ -73,6 +74,26 @@ func AgentRunPlatformFault(outcomeCode string, reported bool) bool {
 	}
 	platform, known := agentRunOutcomes[outcomeCode]
 	return platform || !known
+}
+
+// AgentRunJudgesAgent reports whether a failed run says something about its
+// agent version, for test cases and rollouts: the harness ended by itself
+// (exited: the run's VM returned a result), and Gregale did not end the run.
+func AgentRunJudgesAgent(outcomeCode string, exited bool) bool {
+	return exited && !AgentRunPlatformFault(outcomeCode, exited)
+}
+
+// AgentRunJudgingOutcomes are the codes AgentRunJudgesAgent accepts of a run
+// that exited, in order.
+func AgentRunJudgingOutcomes() []string {
+	out := []string{"invalid_result"}
+	for code, platform := range agentRunOutcomes {
+		if !platform {
+			out = append(out, code)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // AgentRunOutcomeClassified reports whether a code is classified.

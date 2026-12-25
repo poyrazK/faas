@@ -122,7 +122,8 @@ func runsToReplay(ctx context.Context, client *Client, agent string, ids []strin
 			return nil, err
 		}
 		for _, listed := range page.Items {
-			if listed.State != agentRunSucceeded && listed.State != agentRunFailed || listed.ContinuedFrom != "" {
+			// A cancelled run may have ended before it did anything.
+			if listed.FinishedAt == nil || listed.State == agentRunCancelled || listed.ContinuedFrom != "" {
 				continue
 			}
 			// Only reading one run gives its usage.

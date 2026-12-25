@@ -15,8 +15,8 @@ const pastRunID = "7f9c2ba4-0000-4000-8000-000000000000"
 func pastRun() *agentstore.Run {
 	prompt := "Do it"
 	return &agentstore.Run{ID: pastRunID, AgentName: "triage", Trigger: "api", Prompt: &prompt, Inputs: json.RawMessage(`{"n":1}`),
-		Checkout: &agentstore.Checkout{Repository: "acme/shop", Commit: strings.Repeat("1", 40)},
-		GitHub:   &agentstore.GitHubTarget{Repository: "acme/shop", Number: 7}}
+		Checkout: &agentstore.Checkout{Repository: "acme/shop", Commit: strings.Repeat("1", 40), InstallationID: 5},
+		GitHub:   &agentstore.GitHubTarget{Repository: "acme/shop", Number: 7, InstallationID: 5}}
 }
 
 // adr: 20261223120000 §10 — a replay starts from what the past run started
@@ -32,8 +32,8 @@ func TestReplayRun(t *testing.T) {
 	if a.Prompt == nil || *a.Prompt != "Do it" || string(a.Inputs) != `{"n":1}` || a.Checkout == nil || a.Checkout.Repository != "acme/shop" || !a.InputUntrusted || a.TenantID != "" {
 		t.Fatalf("admission %+v", a)
 	}
-	if a.GitHub == nil || a.GitHub.Number != 7 {
-		t.Fatalf("the replay lost its pull request: %+v", a.GitHub)
+	if a.GitHub == nil || *a.GitHub != (agentstore.GitHubTarget{Repository: "acme/shop", Number: 7}) || a.Checkout.InstallationID != 0 {
+		t.Fatalf("the replay wants its pull request and today's installation: %+v, %+v", a.GitHub, a.Checkout)
 	}
 	got := f.declared[0].Spec
 	if got.KeepWorkspace {

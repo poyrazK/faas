@@ -427,4 +427,5 @@ func printAgentDevResult(client *Client, id string) int {
 const (
 	agentRunSucceeded = "succeeded"
 	agentRunFailed    = "failed"
+	agentRunCancelled = "cancelled"
 )

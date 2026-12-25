@@ -237,6 +237,9 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 		if tool.Name != api.AgentCapabilityWebSearch && !slices.Contains(api.AgentCapabilityTools, tool.Name) {
 			return fmt.Errorf("the tool %s cannot be written to gregale.yaml", tool.Name)
 		}
+		if policy.Approver(tool.Name) != api.AgentApproverSeller {
+			return fmt.Errorf("the customer may approve %s, which cannot be written to gregale.yaml", tool.Name)
+		}
 		if out.Tools == nil {
 			out.Tools = map[string]string{}
 		}

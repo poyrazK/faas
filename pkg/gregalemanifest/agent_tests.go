@@ -37,8 +37,10 @@ type AgentTestExpectConfig struct {
 }
 
 var (
-	agentTestName     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	agentTestCheckout = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]{0,38}/\.?[A-Za-z0-9_-][A-Za-z0-9._-]{0,98})@([0-9a-f]{40})$`)
+	agentTestName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	// The repository rule of a run's checkout (validCheckout), without the
+	// names "." and "..". Logins of managed users hold an underscore.
+	agentTestCheckout = regexp.MustCompile(`^([A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100})@([0-9a-f]{40})$`)
 )
 
 func (t *AgentTestConfig) inputsFile() (string, bool) {
@@ -125,6 +127,9 @@ func (t *AgentTestConfig) checkout() (*api.AgentCheckout, error) {
 	m := agentTestCheckout.FindStringSubmatch(t.Checkout)
 	if m == nil {
 		return nil, fmt.Errorf("checkout %q must be owner/repo@ and the full 40-character commit SHA", t.Checkout)
+	}
+	if owner, name, _ := strings.Cut(m[1], "/"); owner == "." || owner == ".." || name == "." || name == ".." {
+		return nil, fmt.Errorf("checkout %q does not name a GitHub repository", t.Checkout)
 	}
 	return &api.AgentCheckout{Repository: m[1], Commit: m[2]}, nil
 }

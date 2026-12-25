@@ -130,6 +130,9 @@ func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 		"int-8": func(a *api.Agent) {
 			a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{Connections: []api.AgentConnection{{Name: "billing", Integration: "int-8", Path: "/mcp", Tools: []api.AgentConnectionTool{{Name: "lookup"}}}}}
 		},
+		"customer may approve": func(a *api.Agent) {
+			a.Version.CapabilityPolicy.Tools = []api.AgentCapabilityTool{{Name: api.AgentCapabilitySandbox, Mode: api.AgentCapabilityApprove, Approver: api.AgentApproverCustomer}}
+		},
 		"int-9":   func(a *api.Agent) { a.Version.Integrations["openai"] = "int-9" },
 		"managed": func(a *api.Agent) { a.AppID = "app-1" },
 	} {

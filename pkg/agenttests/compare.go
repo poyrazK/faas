@@ -3,6 +3,7 @@ package agenttests
 import (
 	"encoding/json"
 	"maps"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,7 +37,11 @@ func Compare(before, after json.RawMessage) []Change {
 }
 
 func compare(out []Change, pointer string, a, b any) []Change {
-	if verifycontract.JSONEqual(a, b) {
+	if x, ok := a.(json.Number); ok {
+		if y, ok := b.(json.Number); ok && sameNumber(x, y) {
+			return out
+		}
+	} else if !holdsValues(a) && verifycontract.JSONEqual(a, b) {
 		return out
 	}
 	switch a := a.(type) {
@@ -72,6 +77,29 @@ func compare(out []Change, pointer string, a, b any) []Change {
 		return out
 	}
 	return append(out, Change{Pointer: pointer, Before: encode(a), After: encode(b)})
+}
+
+// holdsValues reports an object or array, whose values are compared one by one.
+func holdsValues(v any) bool {
+	switch v.(type) {
+	case map[string]any, []any:
+		return true
+	}
+	return false
+}
+
+// sameNumber compares numbers by value: 1 is 1.0, and whole numbers past
+// what a float64 can tell apart differ. A long exponent is not expanded.
+func sameNumber(a, b json.Number) bool {
+	if a == b {
+		return true
+	}
+	if len(a) > 64 || len(b) > 64 || strings.ContainsAny(string(a+b), "eE") {
+		return verifycontract.JSONEqual(a, b)
+	}
+	x, okX := new(big.Rat).SetString(string(a))
+	y, okY := new(big.Rat).SetString(string(b))
+	return okX && okY && x.Cmp(y) == 0
 }
 
 func encode(v any) json.RawMessage {
