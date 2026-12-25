@@ -57,3 +57,7 @@ service that refuses because of your plan counts as failed, so choose a
 If you publish a result, publish its `result.json` too: it has every sample. It
 holds no keys. Sandboxes that could not be deleted are listed at the end, and the
 command then fails. Delete them yourself, because a paused one may never expire.
+
+A create call that fails can still leave a sandbox, and the benchmark never
+learns its ID. It prints how many creates failed at each service. Look in your
+account for those: a persistent Gregale sandbox has no expiry.

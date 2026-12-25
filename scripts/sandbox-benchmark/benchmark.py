@@ -42,7 +42,7 @@ class Run:
 
     def __init__(self, adapters, clock=time.monotonic, log=lambda line: print(line, file=sys.stderr, flush=True)):
         self.adapters, self.clock, self.log = adapters, clock, log
-        self.samples, self.leaked = [], []
+        self.samples, self.leaked, self.unsure = [], [], {}
         self.lock = threading.Lock()
 
     def record(self, kind, name, attempt, **values):
@@ -51,6 +51,15 @@ class Run:
             self.samples.append(sample)
         took = f"{sample['ms']} ms" if sample["ok"] else sample["error"]
         self.log(f"{kind} {name} #{attempt}: {took}")
+
+    def create(self, adapter, **options):
+        """A create that fails may still have left a sandbox, whose ID nobody told us."""
+        try:
+            return adapter.create(**options)
+        except BaseException:
+            with self.lock:
+                self.unsure[adapter.name] = self.unsure.get(adapter.name, 0) + 1
+            raise
 
     def answer(self, adapter, box):
         """Fails unless a command in the sandbox gives this attempt's answer."""
@@ -78,7 +87,7 @@ class Run:
             gate.wait()
         begun = self.clock()
         try:
-            box = adapter.create()
+            box = self.create(adapter)
             created = self.clock()
             self.answer(adapter, box)
             self.record(kind, adapter.name, attempt, ok=True, ms=ms(begun, self.clock()), create_ms=ms(begun, created), **extra)
@@ -96,7 +105,7 @@ class Run:
         box, begun = None, None
         token = secrets.token_hex(8)
         try:
-            box = adapter.create(persistent=True)
+            box = self.create(adapter, persistent=True)
             pid = adapter.run(box, f"echo {token} > kept; nohup sleep 86400 > /dev/null 2>&1 < /dev/null & echo $!").strip()
             if not pid.isdigit():
                 raise RuntimeError(f"no process started before the pause: {pid[:80]!r}")
@@ -105,7 +114,9 @@ class Run:
             paused = self.clock()
             begun = self.clock()
             box = adapter.resume(box)
-            out = adapter.run(box, f"cat kept; kill -0 {pid} && echo running").split()
+            # The command must exit 0 when the process is gone: some SDKs raise on
+            # another exit code, and that is not a failed resume.
+            out = adapter.run(box, f"cat kept; if kill -0 {pid} 2> /dev/null; then echo running; fi").split()
             ended = self.clock()
             if out[:1] != [token]:
                 raise RuntimeError(f"the file did not survive the pause: {' '.join(out)[:80]!r}")
@@ -131,7 +142,7 @@ class Run:
         """What the default sandbox looks like from inside."""
         box = None
         try:
-            box = adapter.create()
+            box = self.create(adapter)
             cpus, memory_kb = adapter.run(box, "nproc; awk '/MemTotal/{print $2}' /proc/meminfo").split()[:2]
             return {"cpus": int(cpus), "memory_mb": int(memory_kb) // 1024}
         except Exception as error:  # noqa: BLE001
@@ -198,6 +209,7 @@ def report(result):
              f"Measured {result['started_at']} to {result['ended_at']} from {setup['location']}. "
              f"Order seed {setup['seed']}, memory {setup['memory_mb'] or 'left at each default'}"
              + (" MB." if setup["memory_mb"] else "."), "",
+             *([f"**Incomplete: this run was {result['stopped']}, so some attempts are missing.**", ""] if result.get("stopped") else []),
              "| Service | SDK | CPUs | Memory |", "|---|---|---|---|"]
     for name, service in result["providers"].items():
         shape = service["shape"]
@@ -243,6 +255,10 @@ def run(args):
     if not args.yes:
         sys.exit(f"this creates {created(args)} sandboxes at each of {', '.join(names)}, {max(args.burst_size, 1)} at once, "
                  "on your accounts. Add --yes to start.")
+    try:  # before anything costs money
+        open(args.out, "a", encoding="utf-8").close()
+    except OSError as error:
+        sys.exit(f"cannot write {args.out}: {error.strerror}")
     bench = Run({n: services.PROVIDERS[n](args.memory_mb) for n in names})
     seed = args.seed if args.seed is not None else secrets.randbelow(10**6)
     started, shapes, stopped = now(), {}, None
@@ -254,12 +270,14 @@ def run(args):
               "setup": {"location": args.location, "seed": seed, "memory_mb": args.memory_mb, "starts": args.starts, "resumes": args.resumes,
                         "burst_size": args.burst_size, "burst_rounds": args.burst_rounds, "python": platform.python_version(), "os": platform.system()},
               "providers": {n: {"sdk": f"{services.PROVIDERS[n].package} {metadata.version(services.PROVIDERS[n].package)}", "shape": shapes.get(n, {})} for n in names},
-              "samples": bench.samples, "leaked": bench.leaked}
+              "samples": bench.samples, "leaked": bench.leaked, "failed_creates": bench.unsure}
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1)
     print(report(result))
     for box in bench.leaked:
         print(f"NOT DELETED at {box['provider']}: {box['sandbox']} ({box['error']})", file=sys.stderr)
+    for name, count in sorted(bench.unsure.items()):
+        print(f"CHECK {name}: {count} creates failed and may have left a sandbox; look in your account", file=sys.stderr)
     return 1 if bench.leaked or stopped else 0
 
 

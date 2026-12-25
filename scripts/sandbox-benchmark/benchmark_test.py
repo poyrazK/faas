@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -109,6 +110,44 @@ class BenchmarkTest(unittest.TestCase):
         r.resume(Fake("forgetful", forgets=True), 1)
         self.assertEqual([s["ok"] for s in r.samples], [False, False])
         self.assertIn("did not survive", r.samples[1]["error"])
+
+    def test_a_process_that_did_not_survive_is_not_a_failed_resume(self):
+        class Shell(Fake):
+            """Runs the command, and raises on a bad exit code as the SDKs do."""
+
+            def run(self, box, command):
+                if command.startswith("echo"):
+                    self.kept[box] = command.split()[1]
+                    with open(os.path.join(d, "kept"), "w", encoding="utf-8") as f:
+                        f.write(self.kept[box] + "\n")
+                    return f"{pid}\n"
+                return subprocess.run(["sh", "-c", command], cwd=d, check=True, capture_output=True, text=True, timeout=10).stdout
+
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        for pid, alive in ((os.getpid(), True), (gone.pid, False)):
+            with tempfile.TemporaryDirectory() as d:
+                r = bench(f := Shell())
+                r.resume(f, 1)
+            self.assertEqual((r.samples[0]["ok"], r.samples[0].get("process_kept")), (True, alive), r.samples)
+
+    def test_counts_creates_that_may_have_left_a_sandbox(self):
+        r = bench(f := Fake(fails={"create": 2}))
+        r.start(f, 1)
+        r.resume(f, 1)
+        self.assertEqual(r.unsure, {"fake": 2})
+
+    def test_an_unwritable_file_stops_it_before_it_spends(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, _, _, fake = self.command("--yes", "--out", os.path.join(d, "none", "r.json"))
+        self.assertIn("cannot write", code)
+        self.assertEqual(fake.made, 0)
+
+    def test_an_interrupted_run_says_so(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(benchmark.Run, "all", side_effect=KeyboardInterrupt):
+            code, out, _, _ = self.command("--yes", "--out", os.path.join(d, "r.json"))
+        self.assertEqual(code, 1)
+        self.assertIn("Incomplete: this run was interrupted", out)
 
     def test_reports_what_it_could_not_delete(self):
         f = Fake(fails={"delete": 2})
