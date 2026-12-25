@@ -107,7 +107,7 @@ hosting:
   health: /healthz
 ```
 
-Keep it cheap and free of side effects. A running app must keep answering
+Keep it fast and free of side effects. A running app must keep answering
 its health path; see [Deployment overrides](deploy-overrides.md) for how
 Gregale restarts an instance that stops answering.
 
@@ -147,33 +147,138 @@ gregale app health my-api --errors
 gregale logs my-api
 ```
 
-A new app can be private: its URL answers `401` until you allow anonymous
-requests, and `gregale deploy` says so when it finishes. One command makes it
-public:
+## Who can open a new app
+
+On Hobby, Pro and Scale a new app starts private: its URL answers `401` until
+you let anonymous requests in. On Free it starts public. For a website or a
+public API, put the choice in `gregale.yaml`, so the first deploy is already
+open:
+
+```yaml
+access: public
+```
+
+For an app that is already deployed without it, one command does the same:
 
 ```bash
 gregale app update my-api --no-require-authn
 ```
 
-It removes the API key requirement, including the bearer check on the public
-URL that paid plans start with. Access you chose yourself (basic auth, an IP
-allowlist or internal only) stays; the command says so, and
-`--public-auth open` removes it.
+Both remove the API key requirement. Access you chose yourself (basic auth, an
+IP allowlist or internal only) stays; the command says so, and
+`--public-auth open` removes it. Every production deploy applies the file, so
+a setting changed by hand goes back to what the file says. See
+[Make an app private](app-access-control.md) for the other modes, and
+[Quickstart](quickstart.md) for testing a private app without opening it.
 
-See [Quickstart](quickstart.md) for testing a private app without making it
-public.
+To check a deploy, request a page your app serves, not its health path, which
+Gregale can answer at the edge without your app:
+
+```bash
+curl -i https://my-api.gregale.app/
+```
+
+## Behind Gregale's proxy
+
+TLS ends at Gregale's edge, and your app receives plain HTTP. Most frameworks
+therefore think a request came over `http://` from a private address until you
+tell them which headers to trust. We deployed a small app that prints what it
+receives. Every request had:
+
+| Header | Value |
+| --- | --- |
+| `Host` | the name the visitor used: `<app>.gregale.app` or your own domain |
+| `X-Forwarded-Proto` | `https`. A visitor who uses `http://` is redirected to `https://` before the app sees anything |
+| `X-Forwarded-For` | the visitor's IP address, one value. Gregale replaces whatever the client sent |
+| `X-Real-Ip` | the same address |
+
+The connection itself comes from an internal address, which is what an app
+shows as the client IP when it doesn't read `X-Forwarded-For`.
+
+Read the scheme from `X-Forwarded-Proto` and the visitor from
+`X-Forwarded-For`, and take the host name from `Host`. Leave
+`X-Forwarded-Host` alone: `Host` is already right, and any client can send
+that header.
+
+Health checks and [crons](crons.md) call the app directly, so they carry an
+internal address as `Host` and none of the `X-Forwarded-*` headers. An app
+that redirects plain HTTP or rejects unknown hosts must let them through;
+[the Django guide](deploy-django.md#scheduled-and-background-work) shows how.
+
+Skipping the proxy settings causes the same few problems everywhere: links and
+redirects that start with `http://`, login cookies marked `Secure` that are
+never set, forms refused by an origin check, and a rate limiter that treats
+all visitors as one. The setting for each framework:
+
+| Framework | Setting |
+| --- | --- |
+| Django | [`SECURE_PROXY_SSL_HEADER`](deploy-django.md#https) |
+| FastAPI | [`--forwarded-allow-ips '*'`](deploy-fastapi.md#https-links-and-visitor-ips) for Uvicorn |
+| Flask | [`ProxyFix`](deploy-flask.md#https-links-and-visitor-ips) |
+| Laravel | [`trustProxies`](deploy-laravel.md#https-links-and-visitor-ips) |
+| Express | [`trust proxy`](deploy-express.md#https-cookies-and-visitor-ips) |
+| NestJS | [`trust proxy`](deploy-nestjs.md#https-cookies-and-visitor-ips) |
+| Spring Boot | [`server.forward-headers-strategy`](deploy-spring-boot.md#https-links-and-visitor-ips) |
+| SvelteKit | [`ADDRESS_HEADER`](deploy-sveltekit.md#https-forms-and-visitor-ips) |
+| Nuxt | [`getRequestIP`](deploy-nuxt.md#https-links-and-visitor-ips) |
+| Go | [read the headers](deploy-go.md#https-links-and-visitor-ips) |
 
 ## Configuration, secrets and databases
 
 - Set configuration and secrets with `gregale env set --app my-api KEY=value`;
   they arrive as environment variables. See [Secrets](secrets.md).
-- Add a managed database with
-  `gregale add postgres --app my-api`. Its URL arrives as
-  `DATABASE_URL`. See [Managed PostgreSQL](postgres.md).
 - Run migrations as a release command: `release:` in the `Procfile` or
   `release.command` in `gregale.yaml`. It runs before the new version takes
   traffic, and a failure leaves the previous version serving. See
   [Safe releases](releases.md#releases-that-change-the-database).
+- Declare a managed database in `gregale.yaml`. The first deploy creates it,
+  waits until it is ready, and gives the app `DATABASE_URL` and the release
+  command its own migration credential:
 
-The filesystem is ephemeral: keep state in a database or object storage, not
-on local disk.
+  ```yaml
+  release:
+    command: npm run migrate
+  databases:
+    - database: my-api-db
+      env: DATABASE_URL
+      access: read_write
+      create:
+        postgres_major: 17
+    - database: my-api-db
+      env: MIGRATION_DATABASE_URL
+      access: migration
+  ```
+
+  For an app that is already deployed,
+  `gregale add postgres --app my-api --with-migrations` does the same. Managed
+  PostgreSQL needs the Hobby plan or higher. See
+  [Managed PostgreSQL](postgres.md).
+
+The filesystem is ephemeral: keep state in a database or
+[object storage](object-storage.md), not on local disk.
+
+## Use your own domain
+
+After the first deploy is live, add the domain, create the DNS records the
+command prints, and wait for the certificate:
+
+```bash
+gregale domain create --app my-api --domain www.example.com
+gregale domain verify www.example.com --wait --timeout 10m
+```
+
+Some frameworks also need the name in their own settings, such as Django's
+`ALLOWED_HOSTS`. See [Domains](domains.md).
+
+## What a running app costs
+
+Compute is billed by an instance's memory and the time it runs. Each instance
+counts its RAM plus 8 MB, and a parked app counts nothing. On Hobby, the 200
+GB-RAM-hours in the $10 price run one 512 MB instance for about 394 hours a
+month. Past that, usage is $0.05 per GB-RAM-hour, up to your
+[spend cap](billing.md#spend-cap). One 512 MB instance that never parks uses
+about 371 GB-RAM-hours, which makes $18.54 on Hobby.
+
+Domains, logs, previews and rollouts have no price of their own; only the
+compute they run on counts. See [Plans and pricing](plans.md) and
+[Cost controls](cost-controls.md).
