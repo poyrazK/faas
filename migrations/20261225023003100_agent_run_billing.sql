@@ -1,4 +1,4 @@
--- filename: 20261224222349100_agent_run_billing.sql
+-- filename: 20261225023003100_agent_run_billing.sql
 -- migration-compat: expand
 
 -- +goose Up

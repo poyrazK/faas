@@ -1,4 +1,4 @@
--- filename: 20261224222349200_agent_run_usage_recorded_idx.sql
+-- filename: 20261225023003200_agent_run_usage_recorded_idx.sql
 -- migration-compat: expand
 -- ADR-20261214155209 amendment 3: the billing pass reads the last week of
 -- agent run usage records by recorded_at. A build that was interrupted

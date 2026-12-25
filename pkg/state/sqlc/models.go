@@ -2165,6 +2165,77 @@ type AgentWorkerRoute struct {
 	Worker     pgtype.Text
 }
 
+type AiModelCreditEntry struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	Kind             string
+	AmountMillicents int64
+	Provider         string
+	ProviderRef      pgtype.Text
+	OrderRef         pgtype.Text
+	PaidCents        pgtype.Int8
+	Note             string
+	CreatedAt        pgtype.Timestamptz
+}
+
+type AiModelEarlyRefund struct {
+	Provider      string
+	RefundRef     string
+	OrderRef      string
+	RefundedCents int64
+	CreatedAt     pgtype.Timestamptz
+}
+
+type AiModelSetting struct {
+	Singleton                bool
+	HobbyAllowanceMillicents int64
+	ProAllowanceMillicents   int64
+	ScaleAllowanceMillicents int64
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type AiModelSupplier struct {
+	ID                       pgtype.UUID
+	Name                     string
+	Origin                   string
+	AuthorizationSealed      []byte
+	ResaleApproval           string
+	DailyCostLimitMillicents int64
+	Enabled                  bool
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type AiModelSupplierDay struct {
+	SupplierID     pgtype.UUID
+	UsageDate      pgtype.Date
+	CostMillicents int64
+}
+
+type AiModelWallet struct {
+	AccountID               pgtype.UUID
+	CreditMillicents        int64
+	AllowanceMonth          pgtype.Date
+	AllowanceUsedMillicents int64
+	UpdatedAt               pgtype.Timestamptz
+}
+
+type AiSuppliedModel struct {
+	Name                         string
+	SupplierID                   pgtype.UUID
+	SupplierModel                string
+	Kind                         string
+	OutputLimitField             string
+	InputMillicentsPerMtok       int64
+	CachedInputMillicentsPerMtok int64
+	OutputMillicentsPerMtok      int64
+	ContextTokens                int64
+	MaxOutputTokens              int64
+	Enabled                      bool
+	CreatedAt                    pgtype.Timestamptz
+	UpdatedAt                    pgtype.Timestamptz
+}
+
 type AlertChannelResolveRetry struct {
 	RuleID        pgtype.UUID
 	ChannelID     pgtype.UUID
