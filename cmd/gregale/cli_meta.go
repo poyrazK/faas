@@ -6931,6 +6931,21 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261225220552.
+		Name:    "sandbox-preview-domains",
+		DocSlug: "sandbox-preview-domains",
+		Short:   "Serve sandbox previews on your own domain",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the account's preview domains"},
+			{Name: subAdd, Short: "Register a domain and show the DNS records to publish", Positionals: []string{"<domain>"},
+				Notes:    []string{"Every sandbox of the account then also answers at https://<port>-<sandbox id>.<domain>, with one wildcard certificate that Gregale renews. Use a domain that is not under your main site: code in a sandbox receives the cookies of its parent domain. Pro and Scale plans only."},
+				Examples: []string{"gregale sandbox preview domain add preview.example-sandboxes.com"}},
+			{Name: subGet, Short: "Show a domain's records, state and certificate", Positionals: []string{"<domain>"}},
+			{Name: "verify", Short: "Check a domain's DNS records now", Positionals: []string{"<domain>"}},
+			{Name: "remove", Short: "Remove a domain; its preview addresses stop answering", Positionals: []string{"<domain>"}},
+		},
+	},
+	{
 		// ADR-20261224140700 §2.
 		Name:    "sandbox-preview-policy",
 		DocSlug: "sandbox-preview-policy",

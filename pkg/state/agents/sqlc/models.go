@@ -1955,6 +1955,34 @@ type SandboxPort struct {
 	AllowedIps    []string
 }
 
+type SandboxPreviewCertificate struct {
+	DomainID      pgtype.UUID
+	Ca            string
+	Failures      int32
+	LastError     string
+	AttemptedAt   pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	Sha256        pgtype.Text
+	ChainPem      pgtype.Text
+	KeySealed     []byte
+	KeyKid        pgtype.Text
+	NotBefore     pgtype.Timestamptz
+	NotAfter      pgtype.Timestamptz
+}
+
+type SandboxPreviewDomain struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Domain         string
+	ChallengeToken string
+	VerifiedAt     pgtype.Timestamptz
+	MissingSince   pgtype.Timestamptz
+	RoutingOk      bool
+	DelegationOk   bool
+	CheckedAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
 type SandboxPreviewPolicy struct {
 	AccountID  pgtype.UUID
 	AllowedIps []string

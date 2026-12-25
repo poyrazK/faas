@@ -78,6 +78,10 @@
   ansible.builtin.include_tasks: edge_tls.yml
   when: faas_seal_domain_edge_tls_identity_src | length > 0 or faas_seal_domain_edge_tls_recipient_src | length > 0
 
+- name: seal_domains — preview-tls domain
+  ansible.builtin.include_tasks: preview_tls.yml
+  when: faas_seal_domain_preview_tls_identity_src | length > 0
+
 - name: seal_domains — neon domain
   ansible.builtin.include_tasks: neon.yml
   when: faas_seal_domain_neon_identity_src | length > 0

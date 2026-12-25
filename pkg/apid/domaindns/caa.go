@@ -53,7 +53,7 @@ func lookupCAASet(ctx context.Context, name string, servers []string, queries *i
 		}
 		seen[name] = true
 		(*queries)++
-		response, err := queryCAA(ctx, name, servers)
+		response, err := query(ctx, name, dns.TypeCAA, servers)
 		if err != nil {
 			return nil, err
 		}
@@ -78,8 +78,8 @@ func lookupCAASet(ctx context.Context, name string, servers []string, queries *i
 	return nil, errors.New("CAA lookup exceeds query limit")
 }
 
-func queryCAA(ctx context.Context, name string, servers []string) (*dns.Msg, error) {
-	question := new(dns.Msg).SetQuestion(name, dns.TypeCAA)
+func query(ctx context.Context, name string, qtype uint16, servers []string) (*dns.Msg, error) {
+	question := new(dns.Msg).SetQuestion(name, qtype)
 	var lastErr error
 	for _, server := range servers {
 		client := &dns.Client{Timeout: api.DomainDoctorDNSTimeout}
@@ -99,7 +99,7 @@ func queryCAA(ctx context.Context, name string, servers []string) (*dns.Msg, err
 	if lastErr == nil {
 		lastErr = errors.New("no DNS resolver configured")
 	}
-	return nil, fmt.Errorf("CAA lookup: %w", lastErr)
+	return nil, fmt.Errorf("%s lookup: %w", dns.TypeToString[qtype], lastErr)
 }
 
 // CAAPermission describes concrete-host issuance with the configured challenges.

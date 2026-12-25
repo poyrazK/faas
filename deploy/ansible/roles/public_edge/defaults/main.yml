@@ -70,6 +70,9 @@ faas_public_edge_extra_tls_files: "{{ faas_public_edge_extra_domains | product([
 faas_custom_domain_tls: false
 faas_custom_domain_acme_email: ""
 faas_public_edge_ask_url: "http://127.0.0.1:9092/v1/internal/tls/ask"
+# Where Caddy asks for sandbox preview domains' wildcard certificates, on the
+# same listener; used with faas_sandbox_preview_domains.
+faas_public_edge_certificate_url: "http://127.0.0.1:9092/v1/internal/tls/certificate"
 # The platform site answers only Cloudflare and loopback (a local cloudflared,
 # local probes). It serves a Cloudflare origin certificate, and a direct client
 # could otherwise send its own CF-Connecting-IP and choose the IP that ip, geo,

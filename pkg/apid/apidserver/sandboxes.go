@@ -40,6 +40,24 @@ func (s *server) startSandboxToolWorkers(ctx context.Context) {
 	go s.sandboxAPI.RunToolCalls(ctx)
 }
 
+var _ sandboxes.PreviewDomainStore = (*agentstore.Store)(nil)
+
+// sandboxPreviewDomains wires previews on customers' own domains
+// (ADR-20261225220552 §7), on once gatewayd-public, every gatewayd-internal,
+// edgednsd and the edge's Caddy site carry them.
+func sandboxPreviewDomains(getenv func(string) string) sandboxes.PreviewDomainOptions {
+	target := api.CustomDomainTarget()
+	if target == "" {
+		target = appsDomainFunc()
+	}
+	return sandboxes.PreviewDomainOptions{
+		On:            strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_DOMAINS")) == "1",
+		Target:        target,
+		ChallengeZone: strings.ToLower(strings.Trim(strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE")), ".")),
+		Owned:         func() []string { return ownedDomainsFunc() },
+	}
+}
+
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
 // Their routes belong to the agents capability, like the agent API. The
 // token key derives from the session key, which every apid replica shares;
@@ -160,6 +178,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261224140700 §6 rollout: IP allowlists on ports are on once
 		// every gateway enforces them; an older one serves anyone.
 		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
+		PreviewDomains:   sandboxPreviewDomains(getenv),
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.

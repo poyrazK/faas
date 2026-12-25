@@ -31,12 +31,17 @@ const (
 	// plane and only the compute edges' gatewayd-public open it, so neither
 	// the daemon that talks to guests nor the one that reads customer
 	// credentials holds it.
-	EdgeTLS  Domain = "edge-tls"
-	Alerting Domain = "alerting"
-	Storage  Domain = "storage"
-	Delivery Domain = "delivery"
-	Control  Domain = "control"
-	Account  Domain = "account"
+	EdgeTLS Domain = "edge-tls"
+	// PreviewTLS holds the keys of sandbox preview domains' certificates
+	// (ADR-20261225220552 §4), customers' own names. edgednsd seals them;
+	// only the control plane's gatewayd-public opens them, never a compute
+	// edge.
+	PreviewTLS Domain = "preview-tls"
+	Alerting   Domain = "alerting"
+	Storage    Domain = "storage"
+	Delivery   Domain = "delivery"
+	Control    Domain = "control"
+	Account    Domain = "account"
 	// Neon holds the per-project Neon API keys (ADR-20261112160000 §3).
 	// neond seals and opens them on the control plane; apid, which asks
 	// neond to call Neon, never holds the identity.
@@ -206,6 +211,9 @@ var registry = []Spec{
 	// publicly trusted key for every app host.
 	{Domain: EdgeTLS, Readers: []string{"gatewayd-public"}, Roles: computeOnly, Wired: true, Columns: join(
 		cols("edge_tls_certificates", "key_sealed"),
+	)},
+	{Domain: PreviewTLS, Readers: []string{"gatewayd-public"}, Roles: cpOnly, Wired: true, Columns: join(
+		cols("sandbox_preview_certificates", "key_sealed"),
 	)},
 	{Domain: Alerting, Readers: []string{"meterd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("alert_rules", "webhook_secret_sealed"),

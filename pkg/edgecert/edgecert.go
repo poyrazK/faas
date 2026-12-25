@@ -81,6 +81,12 @@ type Orderer interface {
 // recipient. It checks that the CA signed this key for exactly these names
 // before anything is stored.
 func Issue(ctx context.Context, o Orderer, names []string, recipient *agekey.Recipient) (Certificate, error) {
+	return issue(ctx, o, names, recipient, KeyNamespace, api.EdgeCertificateLifetimeMax)
+}
+
+// issue is Issue with the sealed key's namespace and the longest lifetime the
+// certificate may have.
+func issue(ctx context.Context, o Orderer, names []string, recipient *agekey.Recipient, namespace string, lifetimeMax time.Duration) (Certificate, error) {
 	if recipient == nil {
 		return Certificate{}, errors.New("edgecert: no recipient to seal the key to")
 	}
@@ -92,7 +98,7 @@ func Issue(ctx context.Context, o Orderer, names []string, recipient *agekey.Rec
 	if err != nil {
 		return Certificate{}, fmt.Errorf("edgecert: order %s from %s: %w", strings.Join(names, ","), o.CA(), err)
 	}
-	leaf, err := checkLeaf(chainPEM, key, names)
+	leaf, err := checkLeaf(chainPEM, key, names, lifetimeMax)
 	if err != nil {
 		return Certificate{}, err
 	}
@@ -100,7 +106,7 @@ func Issue(ctx context.Context, o Orderer, names []string, recipient *agekey.Rec
 	if err != nil {
 		return Certificate{}, fmt.Errorf("edgecert: encode key: %w", err)
 	}
-	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{recipient}, KeyNamespace, der, 0)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{recipient}, namespace, der, 0)
 	clear(der)
 	if err != nil {
 		return Certificate{}, fmt.Errorf("edgecert: seal key: %w", err)
@@ -122,7 +128,7 @@ func Issue(ctx context.Context, o Orderer, names []string, recipient *agekey.Rec
 
 // checkLeaf parses the chain's first certificate and checks it carries key
 // and exactly names.
-func checkLeaf(chainPEM []byte, key *ecdsa.PrivateKey, names []string) (*x509.Certificate, error) {
+func checkLeaf(chainPEM []byte, key *ecdsa.PrivateKey, names []string, lifetimeMax time.Duration) (*x509.Certificate, error) {
 	block, _ := pem.Decode(chainPEM)
 	if block == nil || block.Type != "CERTIFICATE" {
 		return nil, errors.New("edgecert: the CA returned no PEM certificate")
@@ -146,12 +152,12 @@ func checkLeaf(chainPEM []byte, key *ecdsa.PrivateKey, names []string) (*x509.Ce
 	if !leaf.NotAfter.After(leaf.NotBefore) {
 		return nil, errors.New("edgecert: the leaf's validity is empty")
 	}
-	// Every compute edge holds this key, so its certificate must expire
+	// Every compute edge holds an apps-domain key, so its certificate must expire
 	// soon after a compromised node copies it (ADR-20261108100000). A CA
 	// that ignored the profile gets the order counted as failed rather than
 	// a long-lived key handed to the fleet.
-	if lifetime := leaf.NotAfter.Sub(leaf.NotBefore); lifetime > api.EdgeCertificateLifetimeMax {
-		return nil, fmt.Errorf("edgecert: the leaf lives %s, longer than %s; the CA did not apply the %q profile", lifetime, api.EdgeCertificateLifetimeMax, api.EdgeCertificateProfile)
+	if lifetime := leaf.NotAfter.Sub(leaf.NotBefore); lifetime > lifetimeMax {
+		return nil, fmt.Errorf("edgecert: the leaf lives %s, longer than %s; the CA did not apply the ordered profile", lifetime, lifetimeMax)
 	}
 	return leaf, nil
 }

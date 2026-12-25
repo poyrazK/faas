@@ -259,6 +259,8 @@ type SandboxPreviewRoute struct {
 	TCPPorts map[int]int
 	// AllowedIPs are the account's and the ports' IP allowlists.
 	AllowedIPs api.SandboxAllowlists
+	// Domains are the account's verified preview domains.
+	Domains []string
 }
 
 // PreviewRoute reads a session's route. ErrNotFound: no such session.
@@ -276,7 +278,7 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 	}
 	r := SandboxPreviewRoute{AccountID: row.AccountID, Plan: row.Plan, State: row.State, NodeID: row.NodeID,
 		InstanceID: row.InstanceID, Ports: map[int]string{}, TCPPorts: map[int]int{},
-		AllowedIPs: api.SandboxAllowlists{Ports: parsePortAllowedIPs(row.PortAllowedIps)}}
+		AllowedIPs: api.SandboxAllowlists{Ports: parsePortAllowedIPs(row.PortAllowedIps)}, Domains: row.PreviewDomains}
 	if len(row.AccountAllowedIps) > 0 {
 		r.AllowedIPs.Account = parsePrefixes(row.AccountAllowedIps)
 	}

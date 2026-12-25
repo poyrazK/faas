@@ -14271,6 +14271,10 @@ var (
 	// sandbox port's allowed_ips (ADR-20261224140700 §3). Free may only
 	// clear a list.
 	SandboxPreviewAllowedIPsMax = [4]int{0, 8, 16, 64}
+	// SandboxPreviewDomainsMax bounds the customer domains that serve an
+	// account's sandbox previews (ADR-20261225220552 §1): the plans with app
+	// wildcards. A gateway stops serving them after a downgrade to 0.
+	SandboxPreviewDomainsMax = [4]int{0, 0, 2, 10}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
@@ -24355,6 +24359,20 @@ const (
 	EdgeCertificateOrderTimeout    = 10 * time.Minute
 	EdgeCertificateNamesMax        = 10
 	EdgeCertificateKeepAfterExpiry = 90 * 24 * time.Hour
+	// Sandbox preview domains' wildcard certificates (ADR-20261225220552 §4):
+	// 90-day ones from the CA's default profile, renewed
+	// SandboxPreviewCertRenewBefore their expiry. A failed order waits
+	// SandboxPreviewCertRetryMin, doubling to SandboxPreviewCertRetryMax. At
+	// most SandboxPreviewCertOrdersPerHour orders start in an hour, and
+	// SandboxPreviewCertAccountOrdersPerHour of one account, far below Let's
+	// Encrypt's 300 per 3 hours for the ACME account they share.
+	SandboxPreviewCertRenewBefore          = 30 * 24 * time.Hour
+	SandboxPreviewCertLifetimeMax          = 100 * 24 * time.Hour
+	SandboxPreviewCertRetryMin             = time.Hour
+	SandboxPreviewCertRetryMax             = 24 * time.Hour
+	SandboxPreviewCertOrdersPerHour        = 20
+	SandboxPreviewCertAccountOrdersPerHour = 5
+	SandboxPreviewCertCheckInterval        = 30 * time.Second
 	// A compute edge reloads the certificates on each pg_notify and at
 	// least every EdgeCertificateReloadInterval, which covers a notice
 	// missed while its LISTEN connection was down; it reconnects after

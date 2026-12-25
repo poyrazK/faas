@@ -30,6 +30,7 @@ type config struct {
 	edgePort    string
 	metricsAddr string
 	cert        certConfig
+	preview     previewConfig
 	watch       watchConfig
 }
 
@@ -151,6 +152,9 @@ func configFromEnv(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	c.cert = cert
+	if c.preview, err = previewConfigFromEnv(getenv, cert.enabled()); err != nil {
+		return config{}, err
+	}
 	watch, err := watchConfigFromEnv(getenv)
 	if err != nil {
 		return config{}, err
@@ -237,6 +241,37 @@ func certConfigFromEnv(getenv func(string) string) (certConfig, error) {
 	if len(missing) > 0 {
 		return certConfig{}, fmt.Errorf("edgednsd: the certificate needs %s", strings.Join(missing, ", "))
 	}
+	return c, nil
+}
+
+// previewConfig is the sandbox preview domains' certificates
+// (ADR-20261225220552 §4), ordered with certConfig's account and zone.
+type previewConfig struct {
+	challengeZone string
+	recipientFile string
+}
+
+func (c previewConfig) enabled() bool { return c.challengeZone != "" && c.recipientFile != "" }
+
+// previewConfigFromEnv reads the preview certificates' settings:
+//
+//   - FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE: a name in FAAS_EDGEDNS_CERT_ZONE_ID's
+//     zone, below which each preview domain has one challenge name;
+//   - FAAS_EDGEDNS_PREVIEW_CERT_RECIPIENT_FILE: the preview-tls seal
+//     domain's recipient; empty orders nothing.
+func previewConfigFromEnv(getenv func(string) string, certs bool) (previewConfig, error) {
+	c := previewConfig{recipientFile: strings.TrimSpace(getenv("FAAS_EDGEDNS_PREVIEW_CERT_RECIPIENT_FILE"))}
+	if c.recipientFile == "" {
+		return previewConfig{}, nil
+	}
+	zone, err := api.NormalizeSandboxPreviewDomain(getenv("FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE"))
+	if err != nil {
+		return previewConfig{}, fmt.Errorf("edgednsd: FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE: %w", err)
+	}
+	if zone == "" || !certs {
+		return previewConfig{}, errors.New("edgednsd: preview certificates need FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE and the FAAS_EDGEDNS_CERT_* settings")
+	}
+	c.challengeZone = zone
 	return c, nil
 }
 

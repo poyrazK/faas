@@ -7488,6 +7488,17 @@ func (q *Queries) CountSandboxPorts(ctx context.Context, db DBTX, arg CountSandb
 	return column_1, err
 }
 
+const countSandboxPreviewDomains = `-- name: CountSandboxPreviewDomains :one
+SELECT count(*)::bigint FROM sandbox_preview_domains WHERE account_id = $1::text::uuid
+`
+
+func (q *Queries) CountSandboxPreviewDomains(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxPreviewDomains, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSandboxSessionDomains = `-- name: CountSandboxSessionDomains :one
 SELECT count(*) FILTER (WHERE refused = '')::integer AS granted,
        count(*) FILTER (WHERE refused <> '')::integer AS refused
@@ -8298,6 +8309,24 @@ func (q *Queries) DeleteSandboxPort(ctx context.Context, db DBTX, arg DeleteSand
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteSandboxPreviewDomain = `-- name: DeleteSandboxPreviewDomain :one
+DELETE FROM sandbox_preview_domains
+ WHERE account_id = $1::text::uuid AND domain = $2::text
+RETURNING id::text AS id
+`
+
+type DeleteSandboxPreviewDomainParams struct {
+	AccountID string
+	Domain    string
+}
+
+func (q *Queries) DeleteSandboxPreviewDomain(ctx context.Context, db DBTX, arg DeleteSandboxPreviewDomainParams) (string, error) {
+	row := db.QueryRow(ctx, deleteSandboxPreviewDomain, arg.AccountID, arg.Domain)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const deleteSandboxSessionCapture = `-- name: DeleteSandboxSessionCapture :execrows
@@ -12559,7 +12588,9 @@ SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
   coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
   coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips,
-  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips
+  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips,
+  ARRAY(SELECT d.domain FROM sandbox_preview_domains d
+    WHERE d.account_id=sb.account_id AND d.verified_at IS NOT NULL ORDER BY d.domain)::text[] AS preview_domains
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_preview_policies pol ON pol.account_id=sb.account_id
  CROSS JOIN LATERAL (
@@ -12593,6 +12624,7 @@ type GetSandboxPreviewRouteRow struct {
 	TcpPorts          string
 	PortAllowedIps    string
 	AccountAllowedIps []string
+	PreviewDomains    []string
 }
 
 // What gatewayd-internal caches to route a preview host: the session's
@@ -12615,6 +12647,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 		&i.TcpPorts,
 		&i.PortAllowedIps,
 		&i.AccountAllowedIps,
+		&i.PreviewDomains,
 	)
 	return i, err
 }
@@ -16683,6 +16716,22 @@ func (q *Queries) InsertSandboxNamedVolume(ctx context.Context, db DBTX, arg Ins
 	return id, err
 }
 
+const insertSandboxPreviewDomain = `-- name: InsertSandboxPreviewDomain :exec
+INSERT INTO sandbox_preview_domains (account_id, domain, challenge_token)
+VALUES ($1::text::uuid, $2::text, $3::text)
+`
+
+type InsertSandboxPreviewDomainParams struct {
+	AccountID      string
+	Domain         string
+	ChallengeToken string
+}
+
+func (q *Queries) InsertSandboxPreviewDomain(ctx context.Context, db DBTX, arg InsertSandboxPreviewDomainParams) error {
+	_, err := db.Exec(ctx, insertSandboxPreviewDomain, arg.AccountID, arg.Domain, arg.ChallengeToken)
+	return err
+}
+
 const insertSandboxPrivateApp = `-- name: InsertSandboxPrivateApp :execrows
 INSERT INTO sandbox_private_apps (sandbox_id, app_id, environment, issuer_key_id, issued_by_account_session)
 SELECT $1::text::uuid, a.id, $2::text, nullif($3::text, '')::uuid,
@@ -20465,6 +20514,128 @@ func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandbox
 	return items, nil
 }
 
+const listSandboxPreviewDomains = `-- name: ListSandboxPreviewDomains :many
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token, d.verified_at, d.missing_since,
+  d.routing_ok, d.delegation_ok, d.checked_at, d.created_at,
+  coalesce(c.last_error, '')::text AS cert_error, c.not_after AS cert_not_after, c.next_attempt_at AS cert_next_attempt_at
+ FROM sandbox_preview_domains d LEFT JOIN sandbox_preview_certificates c ON c.domain_id = d.id
+ WHERE d.account_id = $1::text::uuid
+   AND ($2::text = '' OR d.domain = $2::text)
+ ORDER BY d.domain
+`
+
+type ListSandboxPreviewDomainsParams struct {
+	AccountID string
+	Domain    string
+}
+
+type ListSandboxPreviewDomainsRow struct {
+	ID                string
+	AccountID         string
+	Domain            string
+	ChallengeToken    string
+	VerifiedAt        pgtype.Timestamptz
+	MissingSince      pgtype.Timestamptz
+	RoutingOk         bool
+	DelegationOk      bool
+	CheckedAt         pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	CertError         string
+	CertNotAfter      pgtype.Timestamptz
+	CertNextAttemptAt pgtype.Timestamptz
+}
+
+// An account's preview domains with their certificates' state, one of them
+// when domain is not empty. Neither the chain nor the key leaves the table.
+func (q *Queries) ListSandboxPreviewDomains(ctx context.Context, db DBTX, arg ListSandboxPreviewDomainsParams) ([]ListSandboxPreviewDomainsRow, error) {
+	rows, err := db.Query(ctx, listSandboxPreviewDomains, arg.AccountID, arg.Domain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxPreviewDomainsRow{}
+	for rows.Next() {
+		var i ListSandboxPreviewDomainsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Domain,
+			&i.ChallengeToken,
+			&i.VerifiedAt,
+			&i.MissingSince,
+			&i.RoutingOk,
+			&i.DelegationOk,
+			&i.CheckedAt,
+			&i.CreatedAt,
+			&i.CertError,
+			&i.CertNotAfter,
+			&i.CertNextAttemptAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxPreviewDomainsDue = `-- name: ListSandboxPreviewDomainsDue :many
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token
+ FROM sandbox_preview_domains d
+ WHERE d.checked_at IS NULL OR d.checked_at < $1::timestamptz
+    OR (NOT (d.verified_at IS NOT NULL AND d.routing_ok AND d.delegation_ok)
+        AND d.created_at > $2::timestamptz AND d.checked_at < $3::timestamptz)
+ ORDER BY d.checked_at NULLS FIRST LIMIT $4::integer
+`
+
+type ListSandboxPreviewDomainsDueParams struct {
+	VerifiedBefore pgtype.Timestamptz
+	CreatedAfter   pgtype.Timestamptz
+	PendingBefore  pgtype.Timestamptz
+	Max            int32
+}
+
+type ListSandboxPreviewDomainsDueRow struct {
+	ID             string
+	AccountID      string
+	Domain         string
+	ChallengeToken string
+}
+
+// Domains whose records apid should read again: verified ones a day after
+// the last check, unfinished ones every few minutes in their first week.
+func (q *Queries) ListSandboxPreviewDomainsDue(ctx context.Context, db DBTX, arg ListSandboxPreviewDomainsDueParams) ([]ListSandboxPreviewDomainsDueRow, error) {
+	rows, err := db.Query(ctx, listSandboxPreviewDomainsDue,
+		arg.VerifiedBefore,
+		arg.CreatedAfter,
+		arg.PendingBefore,
+		arg.Max,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxPreviewDomainsDueRow{}
+	for rows.Next() {
+		var i ListSandboxPreviewDomainsDueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Domain,
+			&i.ChallengeToken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxSessionDomains = `-- name: ListSandboxSessionDomains :many
 SELECT d.domain, d.refused, d.first_seen
   FROM sandbox_session_domains d JOIN sandbox_sessions s ON s.id = d.sandbox_id
@@ -24155,6 +24326,16 @@ func (q *Queries) NotifySandboxExtractionDone(ctx context.Context, db DBTX, sess
 	return err
 }
 
+const notifySandboxPreviewDomains = `-- name: NotifySandboxPreviewDomains :exec
+SELECT pg_notify('sandbox_preview_domains', $1::text)
+`
+
+// Tells edgednsd and the public edge that a preview domain changed.
+func (q *Queries) NotifySandboxPreviewDomains(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, notifySandboxPreviewDomains, id)
+	return err
+}
+
 const notifySandboxSessionRequest = `-- name: NotifySandboxSessionRequest :exec
 SELECT pg_notify('sandbox_session_request', $1::text)
 `
@@ -26236,6 +26417,43 @@ func (q *Queries) RecordSandboxPipelineReceipt(ctx context.Context, db DBTX, arg
 		arg.Decision,
 		arg.EventName,
 		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSandboxPreviewDomainCheck = `-- name: RecordSandboxPreviewDomainCheck :execrows
+UPDATE sandbox_preview_domains SET
+  verified_at = CASE WHEN $1::boolean THEN verified_at WHEN $2::boolean THEN coalesce(verified_at, now())
+    WHEN missing_since < $3::timestamptz THEN NULL ELSE verified_at END,
+  missing_since = CASE WHEN $1::boolean THEN missing_since WHEN $2::boolean OR verified_at IS NULL OR missing_since < $3::timestamptz THEN NULL
+    ELSE coalesce(missing_since, now()) END,
+  routing_ok = $4::boolean, delegation_ok = $5::boolean, checked_at = now()
+ WHERE id = $6::text::uuid
+`
+
+type RecordSandboxPreviewDomainCheckParams struct {
+	TxtUnknown   bool
+	TxtOk        bool
+	LapseBefore  pgtype.Timestamptz
+	RoutingOk    bool
+	DelegationOk bool
+	ID           string
+}
+
+// txt_ok verifies a domain and clears missing_since. Without it a verified
+// domain keeps its hold until the record has been missing since lapse_before.
+// txt_unknown, a resolver failure, changes neither.
+func (q *Queries) RecordSandboxPreviewDomainCheck(ctx context.Context, db DBTX, arg RecordSandboxPreviewDomainCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxPreviewDomainCheck,
+		arg.TxtUnknown,
+		arg.TxtOk,
+		arg.LapseBefore,
+		arg.RoutingOk,
+		arg.DelegationOk,
+		arg.ID,
 	)
 	if err != nil {
 		return 0, err

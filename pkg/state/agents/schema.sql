@@ -349,6 +349,34 @@ CREATE TABLE sandbox_preview_policies (
  allowed_ips text[] NOT NULL DEFAULT '{}',
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE sandbox_preview_domains (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ domain text NOT NULL,
+ challenge_token text NOT NULL,
+ verified_at timestamptz,
+ missing_since timestamptz,
+ routing_ok boolean NOT NULL DEFAULT false,
+ delegation_ok boolean NOT NULL DEFAULT false,
+ checked_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, domain)
+);
+CREATE UNIQUE INDEX sandbox_preview_domains_verified ON sandbox_preview_domains (domain) WHERE verified_at IS NOT NULL;
+CREATE TABLE sandbox_preview_certificates (
+ domain_id uuid PRIMARY KEY REFERENCES sandbox_preview_domains(id) ON DELETE CASCADE,
+ ca text NOT NULL,
+ failures integer NOT NULL DEFAULT 0,
+ last_error text NOT NULL DEFAULT '',
+ attempted_at timestamptz NOT NULL DEFAULT now(),
+ next_attempt_at timestamptz,
+ sha256 text,
+ chain_pem text,
+ key_sealed bytea,
+ key_kid text,
+ not_before timestamptz,
+ not_after timestamptz
+);
 CREATE TABLE sandbox_egress_policies (
  account_id uuid PRIMARY KEY,
  allow_rules text[] NOT NULL DEFAULT '{}',

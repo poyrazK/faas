@@ -168,13 +168,17 @@ func (s *Served) Load(ctx context.Context) (bool, error) {
 // in memory and checked against the leaf, which must be valid at now and,
 // for Let's Encrypt, chain to a trusted root.
 func (s *Served) open(row Stored, now time.Time) (*tls.Certificate, error) {
-	ns, der, err := secretbox.OpenBytesMulti(s.identities, row.KeySealed)
+	return openStored(row, now, KeyNamespace, s.ca, s.identities, s.roots)
+}
+
+func openStored(row Stored, now time.Time, namespace, ca string, identities []*agekey.Identity, roots *x509.CertPool) (*tls.Certificate, error) {
+	ns, der, err := secretbox.OpenBytesMulti(identities, row.KeySealed)
 	if err != nil {
 		return nil, fmt.Errorf("open the key: %w", err)
 	}
 	defer clear(der)
-	if ns != KeyNamespace {
-		return nil, fmt.Errorf("the key is sealed under %q, not %q", ns, KeyNamespace)
+	if ns != namespace {
+		return nil, fmt.Errorf("the key is sealed under %q, not %q", ns, namespace)
 	}
 	key, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
@@ -213,7 +217,7 @@ func (s *Served) open(row Stored, now time.Time) (*tls.Certificate, error) {
 	if len(leafNames(leaf)) == 0 {
 		return nil, errors.New("the leaf names no host")
 	}
-	if s.ca == CALetsEncrypt {
+	if ca == CALetsEncrypt {
 		intermediates := x509.NewCertPool()
 		for _, der := range cert.Certificate[1:] {
 			c, err := x509.ParseCertificate(der)
@@ -222,7 +226,7 @@ func (s *Served) open(row Stored, now time.Time) (*tls.Certificate, error) {
 			}
 			intermediates.AddCert(c)
 		}
-		if _, err := leaf.Verify(x509.VerifyOptions{Roots: s.roots, Intermediates: intermediates, CurrentTime: now,
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, CurrentTime: now,
 			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
 			return nil, fmt.Errorf("the chain does not verify: %w", err)
 		}
@@ -300,7 +304,7 @@ func sameIDs(a, b *servedSet) bool {
 // reload covers notices missed meanwhile.
 func (s *Served) Watch(ctx context.Context, pool *pgxpool.Pool, ready func(bool)) {
 	notices := make(chan struct{}, 1)
-	go s.listen(ctx, pool, notices)
+	go listen(ctx, pool, NotifyChannel, s.log, notices)
 	ticker := time.NewTicker(api.EdgeCertificateReloadInterval)
 	defer ticker.Stop()
 	for {
@@ -319,21 +323,23 @@ func (s *Served) Watch(ctx context.Context, pool *pgxpool.Pool, ready func(bool)
 	}
 }
 
-func (s *Served) listen(ctx context.Context, pool *pgxpool.Pool, notices chan<- struct{}) {
+// listen puts a notice in notices for each notification on channel, and one
+// each time it starts to listen.
+func listen(ctx context.Context, pool *pgxpool.Pool, channel string, log *slog.Logger, notices chan<- struct{}) {
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		if err := retry.Wait(ctx, api.EdgeCertificateListenRetry, 30*time.Second, attempt); err != nil {
 			return
 		}
-		if err := s.listenOnce(ctx, pool, notices); err != nil && ctx.Err() == nil {
-			s.log.Warn("edgecert: listen for new certificates", "err", err)
+		if err := listenOnce(ctx, pool, channel, log, notices); err != nil && ctx.Err() == nil {
+			log.Warn("edgecert: listen for new certificates", "channel", channel, "err", err)
 		}
 	}
 }
 
-func (s *Served) listenOnce(ctx context.Context, pool *pgxpool.Pool, notices chan<- struct{}) error {
+func listenOnce(ctx context.Context, pool *pgxpool.Pool, channel string, log *slog.Logger, notices chan<- struct{}) error {
 	// The shared hub uses the direct session pool for LISTEN, leaving ordinary
 	// query slots free for requests. Resync covers lost notices.
-	changes, err := db.SubscribeWithResync(ctx, pool, []string{NotifyChannel}, s.log)
+	changes, err := db.SubscribeWithResync(ctx, pool, []string{channel}, log)
 	if err != nil {
 		return err
 	}

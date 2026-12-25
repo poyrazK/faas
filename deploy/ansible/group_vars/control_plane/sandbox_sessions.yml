@@ -164,6 +164,14 @@ faas_sandbox_previews: true
 # the port to anyone.
 faas_sandbox_preview_allowlist: false
 
+# ADR-20261225220552: Pro and Scale accounts serve sandbox previews on their
+# own domains. Turn it on only once gatewayd-public, every gatewayd-internal
+# and edgednsd run a release with it, the preview-tls seal domain is staged,
+# and the challenge zone, a name in edgednsd's certificate zone such as
+# acme.gregale.dev, is set. It also gives the public edge its certificate URL.
+faas_sandbox_preview_domains: false
+faas_sandbox_preview_challenge_zone: ""
+
 # ADR-20261223130000 §5: private.apps (sandboxes call internal apps that list
 # the environment in sandbox_caller_environments) and private.group (sandboxes
 # of a group reach each other at <name>.sandbox.internal). Turn on only after

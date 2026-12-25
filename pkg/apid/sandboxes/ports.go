@@ -71,7 +71,7 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 		h.Audit(r.Context(), "sandbox.port.exposed", acct.ID, map[string]any{"sandbox_id": r.PathValue("id"), "port": port.Port,
 			"visibility": port.Visibility, "tcp_public_port": port.TCPPublicPort, "allowed_ips": len(port.AllowedIPs)})
 	}
-	h.writePort(w, acct, sb, http.StatusCreated, port)
+	h.writePort(w, r, acct, sb, http.StatusCreated, port)
 }
 
 func (h *Handler) expose(r *http.Request, acct state.Account, body api.ExposeSandboxPortRequest) (agentstore.SandboxPort, error) {
@@ -152,8 +152,11 @@ func (h *Handler) ListPorts(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	out := api.SandboxPortList{Items: make([]api.SandboxPort, 0, len(ports))}
+	custom := h.previewURLs(r.Context(), acct, sb.ID)
 	for _, p := range ports {
-		out.Items = append(out.Items, h.portView(sb.ID, p))
+		view := h.portView(sb.ID, p)
+		view.CustomURLs = custom(p.Port)
+		out.Items = append(out.Items, view)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -179,7 +182,7 @@ func (h *Handler) GetPort(w http.ResponseWriter, r *http.Request, acct state.Acc
 	}
 	for _, p := range ports {
 		if p.Port == n {
-			h.writePort(w, acct, sb, http.StatusOK, p)
+			h.writePort(w, r, acct, sb, http.StatusOK, p)
 			return
 		}
 	}
@@ -247,8 +250,9 @@ func (h *Handler) portView(sandboxID string, p agentstore.SandboxPort) api.Sandb
 // session; the token ends with the session at the latest. The browser's
 // live view port gets none: its token carries a view or control mode, and
 // only POST …/live (flag, plan gate, audit) mints one (ADR-20261128180713 §1).
-func (h *Handler) writePort(w http.ResponseWriter, acct state.Account, sb agentstore.Sandbox, status int, p agentstore.SandboxPort) {
+func (h *Handler) writePort(w http.ResponseWriter, r *http.Request, acct state.Account, sb agentstore.Sandbox, status int, p agentstore.SandboxPort) {
 	out := h.portView(sb.ID, p)
+	out.CustomURLs = h.previewURLs(r.Context(), acct, sb.ID)(p.Port)
 	if p.Visibility == api.SandboxPortPrivate && p.Port != api.SandboxBrowserLivePort &&
 		!agentstore.SandboxTerminal(sb.State) && sb.CloseRequestedAt == nil {
 		now := h.now().UTC()

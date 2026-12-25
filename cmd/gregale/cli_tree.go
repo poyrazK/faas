@@ -249,6 +249,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
+	{"sandbox preview domain", "sandbox-preview-domains"},
 	{"sandbox preview policy", "sandbox-preview-policy"},
 	// ADR-20261220090000 §2: the addresses static egress sessions leave from.
 	{"sandbox egress address", "sandbox-egress-addresses"},

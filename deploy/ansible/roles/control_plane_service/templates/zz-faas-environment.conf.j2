@@ -140,6 +140,13 @@ Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default
 # ADR-20261224140700 §6: allowed_ips on sandbox ports.
 Environment=FAAS_SANDBOX_PREVIEW_ALLOWLIST=1
 {% endif %}
+{% if faas_sandbox_preview_challenge_zone | default('', true) | length > 0 %}
+Environment=FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE={{ faas_sandbox_preview_challenge_zone }}
+{% endif %}
+{% if faas_sandbox_preview_domains | default(false) | bool %}
+# ADR-20261225220552 §7: sandbox previews on customers' own domains.
+Environment=FAAS_SANDBOX_PREVIEW_DOMAINS=1
+{% endif %}
 {% endif %}
 # ADR-20261027090016 amendment 4: a preset agent's default run tools
 # (group_vars/control_plane/agent_runs.yml); empty means no default.

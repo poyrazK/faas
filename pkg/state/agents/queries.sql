@@ -2487,7 +2487,9 @@ SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
   coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
   coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips,
-  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips
+  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips,
+  ARRAY(SELECT d.domain FROM sandbox_preview_domains d
+    WHERE d.account_id=sb.account_id AND d.verified_at IS NOT NULL ORDER BY d.domain)::text[] AS preview_domains
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_preview_policies pol ON pol.account_id=sb.account_id
  CROSS JOIN LATERAL (
@@ -2980,6 +2982,48 @@ UPDATE sandbox_actions SET pdf_key = NULL WHERE id = sqlc.arg(id)::text::uuid;
 -- ADR-20261117091026 §2: the account's default web-mode domain policy.
 SELECT allow_rules, deny_rules, updated_at FROM sandbox_egress_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;
 
+-- name: CountSandboxPreviewDomains :one
+SELECT count(*)::bigint FROM sandbox_preview_domains WHERE account_id = sqlc.arg(account_id)::text::uuid;
+-- name: InsertSandboxPreviewDomain :exec
+INSERT INTO sandbox_preview_domains (account_id, domain, challenge_token)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(domain)::text, sqlc.arg(challenge_token)::text);
+-- name: ListSandboxPreviewDomains :many
+-- An account's preview domains with their certificates' state, one of them
+-- when domain is not empty. Neither the chain nor the key leaves the table.
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token, d.verified_at, d.missing_since,
+  d.routing_ok, d.delegation_ok, d.checked_at, d.created_at,
+  coalesce(c.last_error, '')::text AS cert_error, c.not_after AS cert_not_after, c.next_attempt_at AS cert_next_attempt_at
+ FROM sandbox_preview_domains d LEFT JOIN sandbox_preview_certificates c ON c.domain_id = d.id
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(domain)::text = '' OR d.domain = sqlc.arg(domain)::text)
+ ORDER BY d.domain;
+-- name: ListSandboxPreviewDomainsDue :many
+-- Domains whose records apid should read again: verified ones a day after
+-- the last check, unfinished ones every few minutes in their first week.
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, d.challenge_token
+ FROM sandbox_preview_domains d
+ WHERE d.checked_at IS NULL OR d.checked_at < sqlc.arg(verified_before)::timestamptz
+    OR (NOT (d.verified_at IS NOT NULL AND d.routing_ok AND d.delegation_ok)
+        AND d.created_at > sqlc.arg(created_after)::timestamptz AND d.checked_at < sqlc.arg(pending_before)::timestamptz)
+ ORDER BY d.checked_at NULLS FIRST LIMIT sqlc.arg(max)::integer;
+-- name: RecordSandboxPreviewDomainCheck :execrows
+-- txt_ok verifies a domain and clears missing_since. Without it a verified
+-- domain keeps its hold until the record has been missing since lapse_before.
+-- txt_unknown, a resolver failure, changes neither.
+UPDATE sandbox_preview_domains SET
+  verified_at = CASE WHEN sqlc.arg(txt_unknown)::boolean THEN verified_at WHEN sqlc.arg(txt_ok)::boolean THEN coalesce(verified_at, now())
+    WHEN missing_since < sqlc.arg(lapse_before)::timestamptz THEN NULL ELSE verified_at END,
+  missing_since = CASE WHEN sqlc.arg(txt_unknown)::boolean THEN missing_since WHEN sqlc.arg(txt_ok)::boolean OR verified_at IS NULL OR missing_since < sqlc.arg(lapse_before)::timestamptz THEN NULL
+    ELSE coalesce(missing_since, now()) END,
+  routing_ok = sqlc.arg(routing_ok)::boolean, delegation_ok = sqlc.arg(delegation_ok)::boolean, checked_at = now()
+ WHERE id = sqlc.arg(id)::text::uuid;
+-- name: DeleteSandboxPreviewDomain :one
+DELETE FROM sandbox_preview_domains
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND domain = sqlc.arg(domain)::text
+RETURNING id::text AS id;
+-- name: NotifySandboxPreviewDomains :exec
+-- Tells edgednsd and the public edge that a preview domain changed.
+SELECT pg_notify('sandbox_preview_domains', sqlc.arg(id)::text);
 -- name: GetSandboxPreviewPolicy :one
 -- The account's default IP allowlist of sandbox ports (ADR-20261224140700).
 SELECT allowed_ips, updated_at FROM sandbox_preview_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;

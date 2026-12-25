@@ -31,6 +31,7 @@ import (
 type LetsEncrypt struct {
 	ca      string
 	client  *acmez.Client
+	dns     certmagic.DNSProvider
 	contact []string
 	key     crypto.Signer
 
@@ -60,6 +61,7 @@ func NewLetsEncrypt(ca string, accountKeyPEM []byte, email string, dns certmagic
 	}
 	return &LetsEncrypt{
 		ca:      ca,
+		dns:     dns,
 		contact: contact,
 		key:     key,
 		client: &acmez.Client{
@@ -69,9 +71,7 @@ func NewLetsEncrypt(ca string, accountKeyPEM []byte, email string, dns certmagic
 				UserAgent:  "gregale-edgednsd",
 				Logger:     log,
 			},
-			ChallengeSolvers: map[string]acmez.Solver{
-				acme.ChallengeTypeDNS01: &certmagic.DNS01Solver{DNSManager: certmagic.DNSManager{DNSProvider: dns, Logger: zap.NewNop()}},
-			},
+			ChallengeSolvers: dns01Solvers(dns, ""),
 		},
 	}, nil
 }
@@ -79,9 +79,23 @@ func NewLetsEncrypt(ca string, accountKeyPEM []byte, email string, dns certmagic
 // CA names the CA this orderer uses.
 func (l *LetsEncrypt) CA() string { return l.ca }
 
-// Order registers the account if it is new, then orders a certificate for
-// names signed with key.
+// dns01Solvers writes DNS-01 challenges through dns, at override instead of
+// _acme-challenge.<name> when it is set.
+func dns01Solvers(dns certmagic.DNSProvider, override string) map[string]acmez.Solver {
+	return map[string]acmez.Solver{
+		acme.ChallengeTypeDNS01: &certmagic.DNS01Solver{DNSManager: certmagic.DNSManager{DNSProvider: dns, OverrideDomain: override, Logger: zap.NewNop()}},
+	}
+}
+
+// Order registers the account if it is new, then orders a short-lived
+// certificate (ADR-20261108100000) for names signed with key.
 func (l *LetsEncrypt) Order(ctx context.Context, key crypto.Signer, names []string) ([]byte, string, error) {
+	return l.order(ctx, l.client, api.EdgeCertificateProfile, key, names)
+}
+
+// order orders with client. An empty profile is the CA's default one; the
+// client refuses a profile the CA's directory does not list.
+func (l *LetsEncrypt) order(ctx context.Context, client *acmez.Client, profile string, key crypto.Signer, names []string) ([]byte, string, error) {
 	account, err := l.Account(ctx)
 	if err != nil {
 		return nil, "", err
@@ -94,10 +108,8 @@ func (l *LetsEncrypt) Order(ctx context.Context, key crypto.Signer, names []stri
 	if err != nil {
 		return nil, "", fmt.Errorf("edgecert: build the order: %w", err)
 	}
-	// Short-lived certificates (ADR-20261108100000): the client refuses a
-	// profile the CA's directory does not list.
-	params.Profile = api.EdgeCertificateProfile
-	certs, err := l.client.ObtainCertificate(ctx, params)
+	params.Profile = profile
+	certs, err := client.ObtainCertificate(ctx, params)
 	if err != nil {
 		return nil, "", err
 	}
@@ -105,6 +117,24 @@ func (l *LetsEncrypt) Order(ctx context.Context, key crypto.Signer, names []stri
 		return nil, "", errors.New("edgecert: the CA returned no certificate")
 	}
 	return certs[0].ChainPEM, account.Location, nil
+}
+
+// Delegated orders through the same account for names whose _acme-challenge
+// record is a CNAME to challengeName, which is in the solver's own zone
+// (ADR-20261225220552 §4). It uses the CA's default profile.
+func (l *LetsEncrypt) Delegated(challengeName string) Orderer {
+	return delegated{l: l, client: &acmez.Client{Client: l.client.Client, ChallengeSolvers: dns01Solvers(l.dns, challengeName)}}
+}
+
+type delegated struct {
+	l      *LetsEncrypt
+	client *acmez.Client
+}
+
+func (d delegated) CA() string { return d.l.ca }
+
+func (d delegated) Order(ctx context.Context, key crypto.Signer, names []string) ([]byte, string, error) {
+	return d.l.order(ctx, d.client, "", key, names)
 }
 
 // Account returns the ACME account, registering it on first use. Posting a

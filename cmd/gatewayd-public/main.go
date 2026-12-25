@@ -898,7 +898,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
-	installOnDemandTLSAsk(controlMux, pgStore, domains, tlsAskReg, log)
+	previewCerts, err := startPreviewCertificates(ctx, pool, tlsAskReg, log)
+	if err != nil {
+		return err
+	}
+	installOnDemandTLSAsk(controlMux, pgStore, domains, previewCerts, tlsAskReg, log)
 	controlAddr := envOr("FAAS_PUBLIC_CONTROL_ADDR", defaultPublicControlAddr)
 	listenAddr := envOr("FAAS_PUBLIC_LISTEN_ADDR", defaultListenAddr)
 	// Multi-host safety cluster PR-8 (audit F8-A): in multi-host

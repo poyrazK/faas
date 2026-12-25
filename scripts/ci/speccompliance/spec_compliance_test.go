@@ -691,6 +691,11 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
 	"PUT /v1/sandbox-preview-policy":                                      true,
+	"GET /v1/sandbox-preview-domains":                                     true,
+	"POST /v1/sandbox-preview-domains":                                    true,
+	"GET /v1/sandbox-preview-domains/{domain}":                            true,
+	"POST /v1/sandbox-preview-domains/{domain}/verify":                    true,
+	"DELETE /v1/sandbox-preview-domains/{domain}":                         true,
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,

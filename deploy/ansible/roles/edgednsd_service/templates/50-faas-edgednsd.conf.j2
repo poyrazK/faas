@@ -21,6 +21,13 @@ Environment=FAAS_EDGEDNS_ACME_EMAIL={{ faas_edgednsd_acme_email }}
 {% endif %}
 Environment=FAAS_EDGEDNS_ACME_ACCOUNT_KEY_FILE=%d/acme_account_key
 Environment=FAAS_EDGEDNS_CERT_RECIPIENT_FILE=%d/edge_tls_recipient
+{% if faas_edgednsd_preview_tls_recipient.stat.exists | default(false) and faas_sandbox_preview_challenge_zone | default('', true) | length > 0 %}
+# Sandbox preview domains' certificates (ADR-20261225220552 §4), ordered with the
+# same account in the same zone.
+LoadCredential=preview_tls_recipient:/etc/faas/secrets/domains/preview-tls.age.pub
+Environment=FAAS_EDGEDNS_PREVIEW_CERT_RECIPIENT_FILE=%d/preview_tls_recipient
+Environment=FAAS_SANDBOX_PREVIEW_CHALLENGE_ZONE={{ faas_sandbox_preview_challenge_zone }}
+{% endif %}
 {% endif %}
 {% if faas_edgednsd_ct_domain | default('', true) | length > 0 %}
 # The Certificate Transparency watch (ADR-20261103163954 §3).

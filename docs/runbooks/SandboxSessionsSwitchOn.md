@@ -263,6 +263,31 @@ without its preview token it answers 404; with
 `?gregale_preview_token=<token>` it sets a host-only cookie and redirects
 (303) to the same URL, which then answers the directory listing.
 
+#### Previews on customers' own domains
+
+ADR-20261225220552. Order matters: nothing below is served by an older gateway.
+
+1. Release to gatewayd-public, every gatewayd-internal, edgednsd and apid. The
+   control plane needs `faas_custom_domain_tls` and edgednsd's certificate
+   (`faas_edgednsd_certificate_names`) on already.
+2. Create the `preview-tls` seal domain (docs/runbooks/seal-domain-key-escrow.md
+   §4: mode `init`, domain `preview_tls`, then set
+   `SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT`).
+3. Set `faas_sandbox_preview_challenge_zone` to a name in edgednsd's
+   certificate zone that nothing else uses, such as `acme.gregale.dev`, and
+   roll out. edgednsd logs `sandbox preview certificates on` and
+   gatewayd-public the same. **Never change the name later**: every customer's
+   `_acme-challenge` record points below it.
+4. Set `faas_sandbox_preview_domains: true` and roll out. It opens the API and
+   adds `get_certificate` to Caddy's customer site.
+5. Run `TestSandboxPreviewDomains` with a domain you own.
+
+Turning the switch off refuses new domains and removes the certificate URL
+from Caddy, so custom preview addresses stop completing TLS. Platform
+addresses are not affected. Failed orders: `journalctl -u faas-edgednsd | grep
+"sandbox preview"`; the customer sees the same reason in the domain's
+`certificate_error`.
+
 #### IP allowlists on ports
 
 `faas_sandbox_preview_allowlist` renders apid's

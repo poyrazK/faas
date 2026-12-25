@@ -22223,6 +22223,40 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_preview_domains",
+    "columns": [
+      "account_id",
+      "challenge_token",
+      "checked_at",
+      "created_at",
+      "delegation_ok",
+      "domain",
+      "id",
+      "missing_since",
+      "routing_ok",
+      "verified_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_certificates",
+    "columns": [
+      "attempted_at",
+      "ca",
+      "chain_pem",
+      "domain_id",
+      "failures",
+      "key_kid",
+      "key_sealed",
+      "last_error",
+      "next_attempt_at",
+      "not_after",
+      "not_before",
+      "sha256"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_policies",
     "columns": [
       "account_id",

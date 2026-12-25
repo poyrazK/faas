@@ -1,0 +1,110 @@
+---
+# The preview-tls domain (ADR-20261225220552 §4). edgednsd seals sandbox preview
+# domains' certificate keys to the recipient, and the control plane's
+# gatewayd-public is the only reader: it hands them to the public edge on the
+# same host. Both run on the control plane, so it stages both files and no
+# compute host ever holds the identity. The table is new: no fleet copy,
+# nothing to migrate.
+- name: seal_domains — require the preview-tls domain on a control-plane host
+  ansible.builtin.assert:
+    that:
+      - faas_box_role | default('single-box') in ['control-plane', 'single-box']
+    fail_msg: >-
+      The preview-tls seal domain is read by the control plane's
+      gatewayd-public only. Leave faas_seal_domain_preview_tls_identity_src
+      unset elsewhere.
+
+# 0400 root:root. systemd hands it to gatewayd-public alone as a credential.
+- name: seal_domains — install the preview-tls domain identity
+  ansible.builtin.copy:
+    src: "{{ faas_seal_domain_preview_tls_identity_src }}"
+    dest: /etc/faas/secrets/domains/preview-tls.age
+    owner: root
+    group: root
+    mode: "0400"
+  no_log: true
+  notify: restart faas-gatewayd-public for seal domains
+
+# Rotation: the previous identity stays beside the new one, so certificates
+# stored before the rotation still open until edgednsd has ordered new ones;
+# unset, it is removed.
+- name: seal_domains — install the previous preview-tls domain identity
+  ansible.builtin.copy:
+    src: "{{ faas_seal_domain_preview_tls_previous_identity_src }}"
+    dest: /etc/faas/secrets/domains/preview-tls.age.previous
+    owner: root
+    group: root
+    mode: "0400"
+  no_log: true
+  notify: restart faas-gatewayd-public for seal domains
+  when: faas_seal_domain_preview_tls_previous_identity_src | length > 0
+
+- name: seal_domains — remove the previous preview-tls domain identity
+  ansible.builtin.file:
+    path: /etc/faas/secrets/domains/preview-tls.age.previous
+    state: absent
+  notify: restart faas-gatewayd-public for seal domains
+  when: faas_seal_domain_preview_tls_previous_identity_src | length == 0
+
+- name: seal_domains — create the public gateway drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-gatewayd-public.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: seal_domains — give the public gateway the preview-tls domain identity
+  ansible.builtin.template:
+    src: 60-faas-seal-domain-preview-tls-reader.conf.j2
+    dest: /etc/systemd/system/faas-gatewayd-public.service.d/60-faas-seal-domain-preview-tls.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-gatewayd-public for seal domains
+
+- name: seal_domains — restart gatewayd-public before proving the preview-tls domain
+  ansible.builtin.meta: flush_handlers
+
+- name: seal_domains — prove this node opens the preview-tls domain probe
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/gregalectl
+      - seal-domain
+      - verify
+      - --domain
+      - preview-tls
+      - --publish
+      - --db-env
+      - "{{ faas_seal_domain_db_env }}"
+      - --metrics-file
+      - "{{ faas_seal_domain_textfile_dir }}/faas_seal_domain_preview_tls.prom"
+      - --json
+  register: faas_seal_domain_preview_tls_verify
+  changed_when: (faas_seal_domain_preview_tls_verify.stdout | from_json).probe_written | default(false)
+
+- name: seal_domains — install the preview-tls domain recipient
+  ansible.builtin.copy:
+    src: "{{ faas_seal_domain_preview_tls_recipient_src }}"
+    dest: /etc/faas/secrets/domains/preview-tls.age.pub
+    owner: root
+    group: root
+    mode: "0444"
+  notify: restart faas-edgednsd for seal domains
+
+# A recipient from another pair would seal keys the public edge cannot open.
+- name: seal_domains — check the preview-tls recipient against the published probe
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/gregalectl
+      - seal-domain
+      - verify
+      - --domain
+      - preview-tls
+      - --recipient-only
+      - --db-env
+      - "{{ faas_seal_domain_db_env }}"
+      - --json
+  register: faas_seal_domain_preview_tls_recipient_check
+  changed_when: false
+  failed_when: faas_seal_domain_preview_tls_recipient_check.rc != 0
