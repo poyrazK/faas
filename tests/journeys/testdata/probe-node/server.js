@@ -53,7 +53,9 @@
 //                     (set by gregale add ai), on a fixed request, and
 //                     reports the status, the answer and the gateway's
 //                     headers; customer names the platform tenant the call
-//                     serves in X-Gregale-AI-Customer
+//                     serves in X-Gregale-AI-Customer. model=NAME calls
+//                     another model; case=stream reads a streamed answer and
+//                     case=store sends a field Gregale models refuse
 //   GET  /ai-rollout?rollout=ID&op=enroll&count=N  enrolls N new tasks (1-50)
 //                     in one of this app's own task canaries through the
 //                     helper at GREGALE_OUTBOUND_URL and reports how many
@@ -420,13 +422,18 @@ async function enrollRollout(rollout, count) {
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
 // (never a caller-chosen target); maxTokens is a number or null.
-async function callAI(maxTokens, customer) {
+async function callAI(maxTokens, customer, model, variant) {
   const base = process.env.OPENAI_BASE_URL || "";
   if (!base) {
     return { configured: false };
   }
-  const request = { model: "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
+  const request = { model: model || "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
   if (maxTokens !== null) request.max_tokens = maxTokens;
+  if (variant === "store") request.store = true;
+  if (variant === "stream") {
+    request.stream = true;
+    request.stream_options = { include_usage: true };
+  }
   const headers = { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` };
   if (customer) headers["x-gregale-ai-customer"] = customer;
   try {
@@ -436,18 +443,22 @@ async function callAI(maxTokens, customer) {
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(30000),
     });
-    const text = (await r.text()).slice(0, 4096);
+    const full = await r.text();
+    const text = full.slice(0, 4096);
     let body = text;
     try {
       body = JSON.parse(text);
     } catch {}
     return {
       configured: true,
+      stream_done: variant === "stream" ? /^data: \[DONE\]\s*$/m.test(full) : undefined,
       status: r.status,
       body,
       output_capped: r.headers.get("x-gregale-ai-output-capped"),
       rejection: r.headers.get("x-gregale-outbound-rejection"),
       retry_after: r.headers.get("retry-after"),
+      content_type: r.headers.get("content-type"),
+      header_names: [...r.headers.keys()],
     };
   } catch (err) {
     return { configured: true, error: String(err) };
@@ -651,7 +662,11 @@ const server = http.createServer((req, res) => {
         return json(res, 400, { error: "max_tokens must be a positive integer" });
       }
       const customer = url.searchParams.get("customer");
-      callAI(maxTokens, customer).then((out) => json(res, 200, out));
+      const model = url.searchParams.get("model") || "";
+      if (model && !/^[a-z0-9][a-z0-9._\/-]{0,127}$/.test(model)) {
+        return json(res, 400, { error: "model must be a model name" });
+      }
+      callAI(maxTokens, customer, model, url.searchParams.get("case")).then((out) => json(res, 200, out));
       return;
     }
     case "/entropy":
