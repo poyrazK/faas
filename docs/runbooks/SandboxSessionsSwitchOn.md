@@ -186,6 +186,26 @@ The account's email names the session and `gregale sandbox browser watch <id>
 --control`. `sandbox_browser_help_requests_total{reason="other"}` goes up by
 one.
 
+### Browser typed credentials
+
+`faas_sandbox_browser_type_secret` renders apid's
+`FAAS_SANDBOX_BROWSER_TYPE_SECRET` (ADR-20261202083459 amendment 2): a browser
+agent's `type_secret`. It renders on only with `faas_sandbox_credentials`.
+Turn it on only once agentd and vmmd on every compute node run a release that
+carries it and `imaged agent base ready` names the new agent-base image; a
+session on an older image fails the action. Check it on your own account with
+a test site and a test value:
+
+```
+export CRM_TEST=<test value>
+gregale sandbox session create --browser --type-credential-value login=CRM_TEST@<site>
+gregale sandbox browser action run <id> navigate --url https://<site>/login
+gregale sandbox browser action run <id> type_secret --selector 'input[type=password]' --name login
+```
+
+The result names the credential and the site, the screenshot shows dots, and
+the value is in no result. The same action on another site is refused.
+
 ### Shared static egress pool
 
 `faas_sandbox_static_egress` (`group_vars/control_plane/sandbox_sessions.yml`)

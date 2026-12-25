@@ -144,8 +144,8 @@ func cmdSandboxSessionCreate(args []string) int {
 	var volumeArgs multiFlag
 	fs.Var(&volumeArgs, "volume", "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)")
 	var labelArgs, credentialArgs, credentialValueArgs, typeCredentialArgs, typeCredentialValueArgs multiFlag
-	fs.Var(&typeCredentialArgs, "type-credential", "a desktop's typed credential from a secret group: NAME=GROUP/KEY@SITE[,SITE][:totp] (repeatable)")
-	fs.Var(&typeCredentialValueArgs, "type-credential-value", "a desktop's typed credential from the local variable ENV: NAME=ENV@SITE[,SITE][:totp] (repeatable)")
+	fs.Var(&typeCredentialArgs, "type-credential", "a browser's or desktop's typed credential from a secret group: NAME=GROUP/KEY@SITE[,SITE][:totp] (repeatable)")
+	fs.Var(&typeCredentialValueArgs, "type-credential-value", "a browser's or desktop's typed credential from the local variable ENV: NAME=ENV@SITE[,SITE][:totp] (repeatable)")
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable)")
 	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable)")
