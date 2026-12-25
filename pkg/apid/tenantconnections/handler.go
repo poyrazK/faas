@@ -291,14 +291,14 @@ func (h *Handler) problemFor(acct state.Account, provider, what string, err erro
 	case errors.Is(err, store.ErrReturnURL):
 		return api.ErrValidation("return_url must be on one of the OAuth client's return_origins")
 	}
-	return h.unavailable(acct, what, err)
+	return h.problem(acct, what, err)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, acct state.Account, what string, err error) {
-	api.WriteProblem(w, h.unavailable(acct, what, err))
+	api.WriteProblem(w, h.problem(acct, what, err))
 }
 
-func (h *Handler) unavailable(acct state.Account, what string, err error) *api.Problem {
+func (h *Handler) problem(acct state.Account, what string, err error) *api.Problem {
 	h.Log.Error("tenant connections: "+what, "account_id", acct.ID, "err", err)
 	return api.ErrCapacity("connections are unavailable; try again")
 }
