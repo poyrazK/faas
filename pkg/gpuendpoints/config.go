@@ -20,10 +20,6 @@ const (
 	maxRate       = 1_000_000_000
 )
 
-// Drivers are the adapters this build has. None is chosen yet
-// (ADR-20261224103256), so a file that names one does not load.
-func Drivers() map[string]Factory { return map[string]Factory{} }
-
 // LoadRegistry reads the backend file. It returns nil when none is configured.
 func LoadRegistry(getenv func(string) string, drivers map[string]Factory) (*Registry, error) {
 	path := getenv(ConfigEnv)

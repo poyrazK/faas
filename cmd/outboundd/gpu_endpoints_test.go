@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +26,15 @@ func TestGPUEndpointsStayOffWithoutABackendFile(t *testing.T) {
 	}
 	if _, err := startGPUEndpoints(t.Context(), getenv, nil, nil, nil); err == nil {
 		t.Fatal("a backend without an adapter was accepted")
+	}
+	runpod := `{"backends":[{"id":"runpod-na","driver":"runpod","region":"north-america","namespace":"gregale",
+		"settings":{"data-centers":"CA-MTL-3,US-KS-2"},"secret_env":{"api-key":"RP_MANAGE","request-key":"RP_CALL"}}],
+		"placement":{"north-america":["runpod-na"]}}`
+	if err := os.WriteFile(path, []byte(runpod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startGPUEndpoints(t.Context(), getenv, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "RP_") {
+		t.Fatalf("missing provider keys: %v", err)
 	}
 }
 

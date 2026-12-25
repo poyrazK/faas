@@ -142,6 +142,8 @@ type Endpoint struct {
 	BackendID          string
 	BackendFingerprint string
 	ProviderResourceID string
+	// resourceIDs are all provider resources the endpoint ever had.
+	resourceIDs        []string
 	State              State
 	Suspended          SuspendReason
 	SuspendedAt        time.Time
@@ -207,13 +209,14 @@ type DeleteResult struct {
 	Gone bool
 }
 
-// UsageRequest covers every resource the endpoint ever had. ResourceID is the
-// current one, empty when none is known.
+// UsageRequest covers every resource the endpoint ever had. ResourceIDs lists
+// them, because a deleted one cannot be found by EndpointID. Start and End lie
+// in one UTC hour.
 type UsageRequest struct {
-	EndpointID string
-	ResourceID string
-	Start      time.Time
-	End        time.Time
+	EndpointID  string
+	ResourceIDs []string
+	Start       time.Time
+	End         time.Time
 }
 
 type Usage struct {
@@ -236,6 +239,9 @@ type TargetRequest struct {
 type Target struct {
 	URL           string
 	Authorization string
+	// PrivateHeaders is the prefix of headers between Gregale and the
+	// provider. The proxy drops them in both directions.
+	PrivateHeaders string
 }
 
 func (Target) String() string   { return "[REDACTED]" }

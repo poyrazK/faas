@@ -16,6 +16,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/gpuendpoints"
+	"github.com/onebox-faas/faas/pkg/gpuendpoints/drivers"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -28,12 +29,15 @@ const gpuSweepInterval = 5 * time.Second
 // (ADR-20261224103256) and returns their proxy. It returns nil when no backend
 // file is configured.
 func startGPUEndpoints(ctx context.Context, getenv func(string) string, pool *pgxpool.Pool, metrics prometheus.Registerer, log *slog.Logger) (http.Handler, error) {
-	registry, err := gpuendpoints.LoadRegistry(getenv, gpuendpoints.Drivers())
+	registry, err := gpuendpoints.LoadRegistry(getenv, drivers.All())
 	if err != nil {
 		return nil, fmt.Errorf("outboundd: %w", err)
 	}
 	if registry == nil {
 		return nil, nil
+	}
+	if err := registry.CheckSecrets(getenv); err != nil {
+		return nil, fmt.Errorf("outboundd: %w", err)
 	}
 	identities, err := gpuSecretIdentities(getenv)
 	if err != nil {

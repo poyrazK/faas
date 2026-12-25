@@ -121,16 +121,29 @@ func (p *Proxy) forward(route Route, upstream *url.URL, path string) *httputil.R
 			r.Out.Host = upstream.Host
 			r.Out.Header.Del("Cookie")
 			r.Out.Header.Del("Authorization")
+			dropPrivate(r.Out.Header, route.Target.PrivateHeaders)
 			if route.Target.Authorization != "" {
 				r.Out.Header.Set("Authorization", route.Target.Authorization)
 			}
 		},
 		ModifyResponse: func(response *http.Response) error {
 			response.Header.Del("Set-Cookie")
+			dropPrivate(response.Header, route.Target.PrivateHeaders)
 			return nil
 		},
 		ErrorHandler: p.upstreamError,
 		ErrorLog:     slog.NewLogLogger(p.logger.Handler(), slog.LevelWarn),
+	}
+}
+
+func dropPrivate(header http.Header, prefix string) {
+	if prefix == "" {
+		return
+	}
+	for name := range header {
+		if len(name) >= len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
+			delete(header, name)
+		}
 	}
 }
 

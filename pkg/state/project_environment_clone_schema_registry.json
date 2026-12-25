@@ -194,6 +194,7 @@
       "port",
       "provider_rate_millicents",
       "provider_resource_id",
+      "provider_resource_ids",
       "provision_started_at",
       "region",
       "request_timeout_seconds",

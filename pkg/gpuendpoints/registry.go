@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 )
 
 var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -41,6 +43,7 @@ type Factory func(BackendConfig, func(string) string) (Provider, error)
 type Registry struct {
 	backends  map[string]Backend
 	placement map[string][]string
+	secretEnv []string
 }
 
 func NewRegistry(config Config, getenv func(string) string, factories map[string]Factory) (*Registry, error) {
@@ -54,6 +57,7 @@ func NewRegistry(config Config, getenv func(string) string, factories map[string
 			return nil, fmt.Errorf("gpu endpoints: duplicate backend %s", backend.ID)
 		}
 		registry.backends[backend.ID] = backend
+		registry.secretEnv = append(registry.secretEnv, slices.Collect(maps.Values(entry.SecretEnv))...)
 	}
 	for region, order := range config.Placement {
 		for _, id := range order {
@@ -89,6 +93,17 @@ func newBackend(config BackendConfig, getenv func(string) string, factories map[
 		return Backend{}, fmt.Errorf("gpu endpoints: backend %s cannot serve endpoints: %w", config.ID, err)
 	}
 	return Backend{ID: config.ID, Region: config.Region, Fingerprint: fingerprint(config), Capabilities: capabilities, Provider: provider}, nil
+}
+
+// CheckSecrets fails when a variable a backend names is empty. The daemon that
+// calls providers checks it; apid only places endpoints and holds no keys.
+func (r *Registry) CheckSecrets(getenv func(string) string) error {
+	for _, name := range r.secretEnv {
+		if getenv(name) == "" {
+			return fmt.Errorf("gpu endpoints: secret variable %s is empty", name)
+		}
+	}
+	return nil
 }
 
 // Place picks the first backend of the region that supports the spec and that

@@ -144,7 +144,7 @@ func (g *gpuSpecFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&g.spec.HealthPath, "health-path", "/healthz", "path that answers 200 once the model is loaded")
 	fs.IntVar(&g.spec.MaxWorkers, "max-workers", 1, "most GPUs that may run at once")
 	fs.IntVar(&g.spec.IdleTimeoutSeconds, "idle-timeout", 60, "idle seconds before a GPU is released")
-	fs.IntVar(&g.spec.RequestTimeoutSeconds, "request-timeout", 600, "longest request in seconds, including a cold start")
+	fs.IntVar(&g.spec.RequestTimeoutSeconds, "request-timeout", 300, "longest request in seconds, including a cold start")
 	fs.StringVar(&g.envFile, "env-file", "", "KEY=VALUE lines, stored sealed")
 	fs.StringVar(&g.user, "registry-user", "", "user name for a private image's registry")
 	fs.StringVar(&g.passwordFile, "registry-password-file", "", "file with the registry password")

@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/gpuendpointapi"
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/gpuendpoints"
+	"github.com/onebox-faas/faas/pkg/gpuendpoints/drivers"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -23,7 +24,7 @@ const gpuEndpointBillingInterval = time.Hour
 // (ADR-20261224103256): it records intent and seals values it cannot open.
 // Without a backend file the routes answer that the feature is not open.
 func (s *server) withGPUEndpoints(getenv func(string) string, pool *pgxpool.Pool) error {
-	registry, err := gpuendpoints.LoadRegistry(getenv, gpuendpoints.Drivers())
+	registry, err := gpuendpoints.LoadRegistry(getenv, drivers.All())
 	if err != nil || registry == nil {
 		return err
 	}

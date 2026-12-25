@@ -111,7 +111,7 @@ func (q *Queries) BillableMonth(ctx context.Context, db DBTX, arg BillableMonthP
 const claimEndpoint = `-- name: ClaimEndpoint :one
 UPDATE gpu_endpoints SET lease_token = $1::uuid, lease_until = $2::timestamptz
 WHERE id = $3 AND state <> 'deleted' AND (lease_until IS NULL OR lease_until <= $4::timestamptz)
-RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
+RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
 `
 
 type ClaimEndpointParams struct {
@@ -148,6 +148,7 @@ func (q *Queries) ClaimEndpoint(ctx context.Context, db DBTX, arg ClaimEndpointP
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,
@@ -172,6 +173,9 @@ func (q *Queries) ClaimEndpoint(ctx context.Context, db DBTX, arg ClaimEndpointP
 const commit = `-- name: Commit :execrows
 UPDATE gpu_endpoints SET
     provider_resource_id = $1,
+    provider_resource_ids = CASE
+        WHEN $1 = '' OR $1 = ANY(provider_resource_ids) THEN provider_resource_ids
+        ELSE array_append(provider_resource_ids, $1) END,
     observed_generation = LEAST(desired_generation, GREATEST(observed_generation, $2::bigint)),
     state = CASE
         WHEN state = 'deleting' THEN state
@@ -342,7 +346,7 @@ func (q *Queries) DueEndpoints(ctx context.Context, db DBTX, arg DueEndpointsPar
 }
 
 const endpointByToken = `-- name: EndpointByToken :one
-SELECT e.id, e.account_id, e.name, e.region, e.gpu_class, e.image, e.port, e.health_path, e.max_workers, e.idle_timeout_seconds, e.request_timeout_seconds, e.monthly_spend_cap_millicents, e.secrets_sealed, e.secret_names, e.provider_rate_millicents, e.backend_id, e.backend_fingerprint, e.provider_resource_id, e.state, e.suspended, e.suspended_at, e.desired_generation, e.observed_generation, e.last_error_code, e.attempts, e.next_attempt_at, e.lease_token, e.lease_until, e.provision_started_at, e.verified_at, e.compute_stopped_at, e.usage_through, e.created_at, e.updated_at, e.deleted_at FROM gpu_endpoints e JOIN gpu_endpoint_tokens t ON t.endpoint_id = e.id
+SELECT e.id, e.account_id, e.name, e.region, e.gpu_class, e.image, e.port, e.health_path, e.max_workers, e.idle_timeout_seconds, e.request_timeout_seconds, e.monthly_spend_cap_millicents, e.secrets_sealed, e.secret_names, e.provider_rate_millicents, e.backend_id, e.backend_fingerprint, e.provider_resource_id, e.provider_resource_ids, e.state, e.suspended, e.suspended_at, e.desired_generation, e.observed_generation, e.last_error_code, e.attempts, e.next_attempt_at, e.lease_token, e.lease_until, e.provision_started_at, e.verified_at, e.compute_stopped_at, e.usage_through, e.created_at, e.updated_at, e.deleted_at FROM gpu_endpoints e JOIN gpu_endpoint_tokens t ON t.endpoint_id = e.id
 WHERE e.id = $1 AND t.token_hash = ANY($2::bytea[]) AND e.state <> 'deleted'
 `
 
@@ -373,6 +377,7 @@ func (q *Queries) EndpointByToken(ctx context.Context, db DBTX, arg EndpointByTo
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,
@@ -432,7 +437,7 @@ func (q *Queries) FinishDelete(ctx context.Context, db DBTX, arg FinishDeletePar
 }
 
 const getEndpoint = `-- name: GetEndpoint :one
-SELECT id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at FROM gpu_endpoints WHERE account_id = $1 AND id = $2 AND state <> 'deleted'
+SELECT id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at FROM gpu_endpoints WHERE account_id = $1 AND id = $2 AND state <> 'deleted'
 `
 
 type GetEndpointParams struct {
@@ -462,6 +467,7 @@ func (q *Queries) GetEndpoint(ctx context.Context, db DBTX, arg GetEndpointParam
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,
@@ -484,7 +490,7 @@ func (q *Queries) GetEndpoint(ctx context.Context, db DBTX, arg GetEndpointParam
 }
 
 const getEndpointByName = `-- name: GetEndpointByName :one
-SELECT id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at FROM gpu_endpoints WHERE account_id = $1 AND name = $2 AND state <> 'deleted'
+SELECT id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at FROM gpu_endpoints WHERE account_id = $1 AND name = $2 AND state <> 'deleted'
 `
 
 type GetEndpointByNameParams struct {
@@ -514,6 +520,7 @@ func (q *Queries) GetEndpointByName(ctx context.Context, db DBTX, arg GetEndpoin
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,
@@ -542,7 +549,7 @@ INSERT INTO gpu_endpoints (id, account_id, name, region, gpu_class, image, port,
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
     $10, $11, $12, $13, $14, $15, $16, $17,
     $18::timestamptz, $18::timestamptz, $18::timestamptz, $18::timestamptz)
-RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
+RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
 `
 
 type InsertEndpointParams struct {
@@ -607,6 +614,7 @@ func (q *Queries) InsertEndpoint(ctx context.Context, db DBTX, arg InsertEndpoin
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,
@@ -663,7 +671,7 @@ func (q *Queries) InsertToken(ctx context.Context, db DBTX, arg InsertTokenParam
 }
 
 const listEndpoints = `-- name: ListEndpoints :many
-SELECT id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at FROM gpu_endpoints WHERE account_id = $1 AND state <> 'deleted' ORDER BY name
+SELECT id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at FROM gpu_endpoints WHERE account_id = $1 AND state <> 'deleted' ORDER BY name
 `
 
 func (q *Queries) ListEndpoints(ctx context.Context, db DBTX, accountID uuid.UUID) ([]GpuEndpoint, error) {
@@ -694,6 +702,7 @@ func (q *Queries) ListEndpoints(ctx context.Context, db DBTX, accountID uuid.UUI
 			&i.BackendID,
 			&i.BackendFingerprint,
 			&i.ProviderResourceID,
+			&i.ProviderResourceIds,
 			&i.State,
 			&i.Suspended,
 			&i.SuspendedAt,
@@ -909,7 +918,7 @@ UPDATE gpu_endpoints SET state = 'deleting',
     next_attempt_at = CASE WHEN state = 'deleting' THEN next_attempt_at ELSE $1::timestamptz END,
     updated_at = $1::timestamptz
 WHERE account_id = $2 AND id = $3 AND state <> 'deleted'
-RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
+RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
 `
 
 type RequestDeleteParams struct {
@@ -940,6 +949,7 @@ func (q *Queries) RequestDelete(ctx context.Context, db DBTX, arg RequestDeleteP
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,
@@ -975,7 +985,7 @@ UPDATE gpu_endpoints SET
     last_error_code = '', attempts = 0, next_attempt_at = $11::timestamptz, updated_at = $11::timestamptz
 WHERE account_id = $12 AND id = $13 AND state NOT IN ('deleting', 'deleted')
   AND desired_generation = $14
-RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
+RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
 `
 
 type SetDesiredParams struct {
@@ -1034,6 +1044,7 @@ func (q *Queries) SetDesired(ctx context.Context, db DBTX, arg SetDesiredParams)
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,
@@ -1086,7 +1097,7 @@ UPDATE gpu_endpoints SET suspended = $1,
     desired_generation = desired_generation + 1,
     state = CASE WHEN provider_resource_id = '' THEN 'provisioning' ELSE 'updating' END, updated_at = $2::timestamptz
 WHERE id = $3 AND lease_token = $4::uuid AND lease_until > $2::timestamptz AND state <> 'deleting'
-RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
+RETURNING id, account_id, name, region, gpu_class, image, port, health_path, max_workers, idle_timeout_seconds, request_timeout_seconds, monthly_spend_cap_millicents, secrets_sealed, secret_names, provider_rate_millicents, backend_id, backend_fingerprint, provider_resource_id, provider_resource_ids, state, suspended, suspended_at, desired_generation, observed_generation, last_error_code, attempts, next_attempt_at, lease_token, lease_until, provision_started_at, verified_at, compute_stopped_at, usage_through, created_at, updated_at, deleted_at
 `
 
 type SetSuspendedParams struct {
@@ -1123,6 +1134,7 @@ func (q *Queries) SetSuspended(ctx context.Context, db DBTX, arg SetSuspendedPar
 		&i.BackendID,
 		&i.BackendFingerprint,
 		&i.ProviderResourceID,
+		&i.ProviderResourceIds,
 		&i.State,
 		&i.Suspended,
 		&i.SuspendedAt,

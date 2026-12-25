@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +30,8 @@ type fakeProvider struct {
 	mu           sync.Mutex
 	clock        *testClock
 	capabilities Capabilities
-	resources    map[string]*fakeResource
+	resources    map[string]*fakeResource // the newest per endpoint
+	made         []*fakeResource
 	usageLag     time.Duration
 	applyErr     error
 	loseAnswer   bool
@@ -68,8 +71,8 @@ func (f *fakeProvider) Apply(_ context.Context, request ApplyRequest) (Observati
 		return Observation{}, ErrGone
 	}
 	if resource == nil || resource.gone {
-		resource = &fakeResource{id: "res-" + request.EndpointID}
-		f.resources[request.EndpointID] = resource
+		resource = &fakeResource{id: fmt.Sprintf("res-%d", len(f.made)+1)}
+		f.resources[request.EndpointID], f.made = resource, append(f.made, resource)
 	}
 	resource.suspended = request.Suspended
 	if request.Suspended {
@@ -111,15 +114,18 @@ func (f *fakeProvider) Usage(_ context.Context, request UsageRequest) (Usage, er
 	}
 	complete := f.clock.now().Add(-f.usageLag)
 	usage := Usage{CompleteThrough: complete}
-	resource := f.resources[request.EndpointID]
-	if resource == nil {
-		return usage, nil
-	}
 	end := request.End
 	if complete.Before(end) {
 		end = complete
 	}
-	for _, span := range resource.spans {
+	// Like a provider that knows a deleted resource by its own ID only.
+	var spans []fakeSpan
+	for _, resource := range f.made {
+		if slices.Contains(request.ResourceIDs, resource.id) {
+			spans = append(spans, resource.spans...)
+		}
+	}
+	for _, span := range spans {
 		from, to := span.start, span.end
 		if to.IsZero() {
 			to = f.clock.now()

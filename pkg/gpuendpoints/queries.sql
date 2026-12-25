@@ -121,6 +121,9 @@ WHERE endpoint_id = @endpoint_id AND hour >= @from_hour AND hour < @to_hour;
 -- immediate next attempt stay.
 UPDATE gpu_endpoints SET
     provider_resource_id = @provider_resource_id,
+    provider_resource_ids = CASE
+        WHEN @provider_resource_id = '' OR @provider_resource_id = ANY(provider_resource_ids) THEN provider_resource_ids
+        ELSE array_append(provider_resource_ids, @provider_resource_id) END,
     observed_generation = LEAST(desired_generation, GREATEST(observed_generation, @observed_generation::bigint)),
     state = CASE
         WHEN state = 'deleting' THEN state

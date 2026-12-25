@@ -259,7 +259,7 @@ func (p *pass) collect(ctx context.Context, end time.Time) error {
 func (p *pass) usage(ctx context.Context, start, end time.Time) (Usage, error) {
 	ctx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	usage, err := p.provider.Usage(ctx, UsageRequest{EndpointID: p.endpoint.ID, ResourceID: p.endpoint.ProviderResourceID, Start: start, End: end})
+	usage, err := p.provider.Usage(ctx, UsageRequest{EndpointID: p.endpoint.ID, ResourceIDs: p.endpoint.resourceIDs, Start: start, End: end})
 	if err != nil {
 		return Usage{}, fmt.Errorf("gpu endpoints: read usage: %w", err)
 	}

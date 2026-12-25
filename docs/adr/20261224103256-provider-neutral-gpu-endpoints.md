@@ -1,8 +1,8 @@
 # ADR-20261224103256: Provider-neutral GPU endpoints
 
 Date: 2026-12-24
-Status: Accepted (owner decisions 2026-12-24). Built and off: this build has no
-provider adapter, so no backend file loads and no endpoint can be created.
+Status: Accepted (owner decisions 2026-12-24 and 2026-12-25). Built and off. The
+Runpod adapter has run only against a simulated API, not a real account.
 
 ## Context
 
@@ -150,11 +150,59 @@ the capability `gpu-endpoints`. `gregale gpu` is hidden unless
 An adapter must pass `pkg/gpuendpoints/providertest` before it is added to
 `gpuendpoints.Drivers`. The kit runs against a real account and spends money.
 
+## Amendment 1 (2026-12-25): Runpod is the first provider
+
+The owner chose Runpod, with one North America region over its Montreal and US
+data centers. Google Cloud Run is the second choice: its standard terms forbid
+resale. `pkg/gpuendpoints/runpod` implements the five calls on Runpod's REST API
+v2 and its load-balancing endpoints.
+
+- **Usage by resource.** Runpod reports usage by its own ID only. The endpoint
+  record now keeps every resource ID it ever had, so usage of a lost resource is
+  still billed. All endpoints share one billing call per hour and sweep. Figures
+  count as final after 5 minutes, which is an assumption to confirm.
+- **Lost create answers.** A create carries an idempotency key and our ID in its
+  name. A second copy gets no requests, so it costs nothing; delete removes all.
+- **No needless restarts.** Settings are compared first, because sending them
+  again would replace running workers.
+- **Two keys.** `api-key` manages endpoints and `request-key` only calls them.
+  Runpod does not say whether a container sees the key of a request.
+- **Refused values.** Runpod replaces `{{ RUNPOD_SECRET_x }}` in an environment
+  value with a secret of our account, so such values are rejected.
+- **Limits.** A request may take 330 seconds. A container's health path must
+  answer exactly 200. `PORT`, `PORT_HEALTH`, `HEALTH_CHECK_PATH` and
+  `GREGALE_SPEC` in the environment are ours.
+- **Disk.** Runpod bills container disk separately. The operator's price per
+  GPU-hour must include it.
+
+Example backend file:
+
+```json
+{
+  "backends": [{
+    "id": "runpod-na", "driver": "runpod", "region": "north-america", "namespace": "gregale",
+    "settings": {"data-centers": "CA-MTL-3,US-IL-1,US-KS-2", "max-workers": "8", "disk-gb": "50"},
+    "secret_env": {"api-key": "FAAS_GPU_RUNPOD_API_KEY", "request-key": "FAAS_GPU_RUNPOD_REQUEST_KEY"}
+  }],
+  "placement": {"north-america": ["runpod-na"]}
+}
+```
+
+`TestRunpodLive` runs the kit on a real account. Before launch, these must hold:
+
+1. Runpod permits resale in writing.
+2. A container cannot use a credential it sees: neither the request key, which
+   could reach other customers' endpoints, nor the `RUNPOD_API_KEY` that Runpod
+   documents for its pods.
+3. Usage is final within 5 minutes and stays readable after deletion.
+4. Setting max workers to 0 stops running workers at once.
+5. Workers start only in the listed data centers. The API calls them preferred.
+6. What a caller gets when no worker starts within Runpod's 2 minutes; the proxy
+   should turn it into a retryable answer.
+
 ## Not decided or built
 
-1. **Provider.** Choose one, get written permission to resell its capacity, and
-   check its real prices, isolation between tenants, regions and cold starts.
-   Then write the adapter and run the kit.
+1. **Launch checks.** The list in amendment 1.
 2. **Logs.** Customers cannot read container output. `Provider` has no call for
    it, because its shape depends on the first provider.
 3. **Operations.** Alerts on `outboundd_gpu_endpoints` and

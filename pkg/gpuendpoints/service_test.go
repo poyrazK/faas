@@ -380,6 +380,22 @@ func TestVanishedResourceIsMadeAgain(t *testing.T) {
 	}
 }
 
+func TestLostResourceIsStillBilled(t *testing.T) {
+	f := newFixture(t)
+	endpoint := f.create("chat", testSpec())
+	f.sweep()
+	f.provider.load(t, endpoint.ID, 1)
+	f.clock.advance(3 * time.Minute)
+	lost := f.provider.resources[endpoint.ID]
+	f.provider.setWorkers(lost, 0)
+	lost.gone = true
+	f.run(verifyInterval+2*time.Minute, time.Minute)
+	ready := f.want(endpoint.ID, StateReady, NotSuspended)
+	if want := Charge((3 * time.Minute).Milliseconds(), CustomerRate(providerRate)); ready.ProviderResourceID == lost.id || f.spent(ready) != want {
+		t.Fatalf("resource %s after %s, spent %d, want %d", ready.ProviderResourceID, lost.id, f.spent(ready), want)
+	}
+}
+
 func TestWithdrawnPriceStillBillsAndDeletes(t *testing.T) {
 	f := newFixture(t)
 	endpoint := f.create("chat", testSpec())

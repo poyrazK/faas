@@ -9938,6 +9938,7 @@ type GpuEndpoint struct {
 	BackendID                 string
 	BackendFingerprint        string
 	ProviderResourceID        string
+	ProviderResourceIds       []string
 	State                     string
 	Suspended                 string
 	SuspendedAt               pgtype.Timestamptz

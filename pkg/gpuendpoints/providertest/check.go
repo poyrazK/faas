@@ -192,7 +192,7 @@ func (c *checker) finalUsage(ctx context.Context, started time.Time) (gpu.Usage,
 	var usage gpu.Usage
 	delay, err := c.wait(ctx, c.options.Usage, func() (bool, error) {
 		var err error
-		usage, err = c.provider.Usage(ctx, gpu.UsageRequest{EndpointID: c.id, ResourceID: c.resource, Start: started.Truncate(time.Hour), End: stopped})
+		usage, err = c.provider.Usage(ctx, gpu.UsageRequest{EndpointID: c.id, ResourceIDs: []string{c.resource}, Start: started.Truncate(time.Hour), End: stopped})
 		return !usage.CompleteThrough.Before(stopped), err
 	})
 	if err != nil {

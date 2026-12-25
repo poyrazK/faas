@@ -340,7 +340,7 @@ func fromRow(row gpudb.GpuEndpoint) Endpoint {
 			RequestTimeoutSeconds: int(row.RequestTimeoutSeconds), MonthlySpendCapMillicents: row.MonthlySpendCapMillicents,
 		},
 		SecretNames: row.SecretNames, sealed: row.SecretsSealed, ProviderRate: row.ProviderRateMillicents, VerifiedAt: optionalTime(row.VerifiedAt),
-		BackendID: row.BackendID, BackendFingerprint: row.BackendFingerprint, ProviderResourceID: row.ProviderResourceID,
+		BackendID: row.BackendID, BackendFingerprint: row.BackendFingerprint, ProviderResourceID: row.ProviderResourceID, resourceIDs: row.ProviderResourceIds,
 		State: State(row.State), Suspended: SuspendReason(row.Suspended), SuspendedAt: optionalTime(row.SuspendedAt),
 		DesiredGeneration: row.DesiredGeneration, ObservedGeneration: row.ObservedGeneration, LastErrorCode: row.LastErrorCode,
 		Attempts: int(row.Attempts), ProvisionStartedAt: optionalTime(row.ProvisionStartedAt), ComputeStoppedAt: optionalTime(row.ComputeStoppedAt),

@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS gpu_endpoints (
     backend_id                   text NOT NULL CHECK (backend_id ~ '^[a-z][a-z0-9-]{0,62}$'),
     backend_fingerprint          text NOT NULL CHECK (backend_fingerprint ~ '^[a-f0-9]{64}$'),
     provider_resource_id         text NOT NULL DEFAULT '' CHECK (length(provider_resource_id) <= 512),
+    -- Every resource the endpoint ever had: a provider may report the usage of
+    -- a deleted one by its own ID only.
+    provider_resource_ids        text[] NOT NULL DEFAULT '{}',
     state                        text NOT NULL DEFAULT 'provisioning'
         CHECK (state IN ('provisioning', 'ready', 'updating', 'deleting', 'failed', 'deleted')),
     suspended                    text NOT NULL DEFAULT '' CHECK (suspended IN ('', 'spend_cap', 'usage_stale', 'account')),

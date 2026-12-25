@@ -58179,6 +58179,7 @@ CREATE TABLE public.gpu_endpoints (
     backend_id text NOT NULL,
     backend_fingerprint text NOT NULL,
     provider_resource_id text DEFAULT ''::text NOT NULL,
+    provider_resource_ids text[] DEFAULT '{}'::text[] NOT NULL,
     state text DEFAULT 'provisioning'::text NOT NULL,
     suspended text DEFAULT ''::text NOT NULL,
     suspended_at timestamp with time zone,

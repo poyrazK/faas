@@ -27,7 +27,7 @@ func proxyFor(t *testing.T, upstream http.HandlerFunc, spec Spec) (*httptest.Ser
 		if id != "ep" || token != "good" {
 			return Route{}, ErrNotFound
 		}
-		return Route{Endpoint: Endpoint{ID: "ep", Spec: spec}, Target: Target{URL: provider.URL + "/base", Authorization: "Bearer provider-key"}}, nil
+		return Route{Endpoint: Endpoint{ID: "ep", Spec: spec}, Target: Target{URL: provider.URL + "/base", Authorization: "Bearer provider-key", PrivateHeaders: "X-Provider-"}}, nil
 	}), provider.Client().Transport, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	front := httptest.NewServer(proxy)
 	t.Cleanup(front.Close)
@@ -44,6 +44,7 @@ func call(t *testing.T, url, token string) *http.Response {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	request.Header.Set("Cookie", "session=1")
+	request.Header.Set("X-Provider-Worker-Id", "strict other")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -61,13 +62,14 @@ func status(t *testing.T, url, token string) int {
 func TestProxySwapsCredentialsAndStreams(t *testing.T) {
 	release := make(chan struct{})
 	front, _ := proxyFor(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer provider-key" || r.Header.Get("Cookie") != "" {
+		if r.Header.Get("Authorization") != "Bearer provider-key" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Provider-Worker-Id") != "" {
 			t.Errorf("headers at the provider: %v", r.Header)
 		}
 		if r.URL.EscapedPath() != "/base/v1/a%2Fb" || r.URL.RawQuery != "x=1" {
 			t.Errorf("path at the provider: %s?%s", r.URL.EscapedPath(), r.URL.RawQuery)
 		}
 		w.Header().Set("Set-Cookie", "provider=1")
+		w.Header().Set("X-Provider-Worker-Id", "w1")
 		_, _ = io.WriteString(w, "first\n")
 		w.(http.Flusher).Flush()
 		<-release
@@ -83,8 +85,8 @@ func TestProxySwapsCredentialsAndStreams(t *testing.T) {
 	if line, _ := reader.ReadString('\n'); line != "second\n" {
 		t.Fatalf("second chunk %q", line)
 	}
-	if response.Header.Get("Set-Cookie") != "" {
-		t.Error("the provider's cookie reached the caller")
+	if response.Header.Get("Set-Cookie") != "" || response.Header.Get("X-Provider-Worker-Id") != "" {
+		t.Error("the provider's headers reached the caller")
 	}
 }
 
