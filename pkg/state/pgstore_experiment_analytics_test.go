@@ -257,3 +257,39 @@ func TestPg_ExperimentsIgnoreBrowserEvents(t *testing.T) {
 		t.Errorf("pre-period totals = %+v; want the server event only", got)
 	}
 }
+
+// Browser events neither add a customer to a cohort nor remove one
+// (ADR-20261205221000 §1); customer insights still count them.
+func TestPg_CohortsIgnoreBrowserEvents(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "cohort-browser")
+	s, ctx := f.s, f.ctx
+	page, backend, mixed := f.tenant("page"), f.tenant("backend"), f.tenant("mixed")
+	now := time.Now().UTC().Truncate(time.Second)
+	ingest := func(source, customer, name string) {
+		t.Helper()
+		res, err := s.IngestFlagEvents(ctx, state.FlagEventIngest{Scope: state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env},
+			Quota: 1000, MaxNames: 10, Now: now, Analytics: true, MaxPropertyKeys: 10, Source: source,
+			Events: []state.FlagConversionEvent{{Name: name, CustomerID: customer, At: now.Add(-time.Hour)}}})
+		if err != nil || res.Accepted != 1 {
+			t.Fatalf("ingest %s %s = %+v, %v", source, name, res, err)
+		}
+	}
+	ingest(state.AnalyticsSourceBrowser, page, "signup")
+	ingest(state.AnalyticsSourceBrowser, page, "paid")
+	ingest(state.AnalyticsSourceServer, backend, "paid")
+	ingest(state.AnalyticsSourceServer, mixed, "signup")
+	ingest(state.AnalyticsSourceBrowser, mixed, "paid")
+
+	match := state.AnalyticsMatch{EnvironmentID: f.env, Name: "paid", From: now.Add(-24 * time.Hour), Until: now}
+	if got, err := s.AnalyticsCohortDid(ctx, match, 1, 10); err != nil || !slices.Equal(got, []string{backend}) {
+		t.Errorf("did = %v, %v; want the backend's customer %s", got, err, backend)
+	}
+	if got, err := s.AnalyticsCohortDidNot(ctx, match, now.AddDate(0, 0, -30), 10); err != nil || !slices.Equal(got, []string{mixed}) {
+		t.Errorf("did_not = %v, %v; want only the active customer %s", got, err, mixed)
+	}
+	for unit, want := range map[string]int{state.AnalyticsUnitExposureCustomer: 1, state.AnalyticsUnitCustomer: 3} {
+		if got, err := s.AnalyticsEntries(ctx, match, unit, 10); err != nil || len(got) != want {
+			t.Errorf("%s entries = %+v, %v; want %d", unit, got, err, want)
+		}
+	}
+}

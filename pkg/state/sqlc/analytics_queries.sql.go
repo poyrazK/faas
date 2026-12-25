@@ -108,6 +108,7 @@ WHERE environment_id = $1::uuid
   AND name = $2::text
   AND properties @> $3::jsonb
   AND at >= $4::timestamptz
+  AND source <> 'browser'
 GROUP BY customer_id
 HAVING count(*) >= $5::bigint
 ORDER BY customer_id
@@ -124,7 +125,8 @@ type AnalyticsCohortDidParams struct {
 }
 
 // Customers with at least min_count matching events since since_at, in
-// customer order, at most max_rows (ADR 20261119102741 §3).
+// customer order, at most max_rows (ADR 20261119102741 §3). Browser events
+// never feed cohorts (ADR-20261205221000 §1).
 func (q *Queries) AnalyticsCohortDid(ctx context.Context, db DBTX, arg AnalyticsCohortDidParams) ([]pgtype.UUID, error) {
 	rows, err := db.Query(ctx, analyticsCohortDid,
 		arg.EnvironmentID,
@@ -157,11 +159,13 @@ SELECT DISTINCT e.customer_id::uuid AS customer_id
 FROM analytics_events e
 WHERE e.environment_id = $1::uuid
   AND e.at >= $2::timestamptz
+  AND e.source <> 'browser'
   AND NOT EXISTS (
     SELECT 1 FROM analytics_events x
     WHERE x.environment_id = $1::uuid AND x.customer_id = e.customer_id
       AND x.name = $3::text AND x.properties @> $4::jsonb
-      AND x.at >= $5::timestamptz)
+      AND x.at >= $5::timestamptz
+      AND x.source <> 'browser')
 ORDER BY 1
 LIMIT $6::int
 `
@@ -176,7 +180,8 @@ type AnalyticsCohortDidNotParams struct {
 }
 
 // Customers with any event since active_since that sent no matching event
-// since since_at, in customer order, at most max_rows.
+// since since_at, in customer order, at most max_rows. Browser events count
+// neither as activity nor as the event.
 func (q *Queries) AnalyticsCohortDidNot(ctx context.Context, db DBTX, arg AnalyticsCohortDidNotParams) ([]pgtype.UUID, error) {
 	rows, err := db.Query(ctx, analyticsCohortDidNot,
 		arg.EnvironmentID,
@@ -268,17 +273,19 @@ WHERE e.environment_id = $1::uuid
   AND e.name = $2::text
   AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
   AND e.properties @> $5::jsonb
+  AND (NOT $6::bool OR e.source <> 'browser')
 ORDER BY e.customer_id, e.at
-LIMIT $6::int
+LIMIT $7::int
 `
 
 type AnalyticsEntriesByCustomerParams struct {
-	EnvironmentID pgtype.UUID
-	Name          string
-	RangeFrom     pgtype.Timestamptz
-	RangeUntil    pgtype.Timestamptz
-	Filter        []byte
-	MaxRows       int32
+	EnvironmentID  pgtype.UUID
+	Name           string
+	RangeFrom      pgtype.Timestamptz
+	RangeUntil     pgtype.Timestamptz
+	Filter         []byte
+	ExcludeBrowser bool
+	MaxRows        int32
 }
 
 type AnalyticsEntriesByCustomerRow struct {
@@ -288,7 +295,8 @@ type AnalyticsEntriesByCustomerRow struct {
 	Flags      []byte
 }
 
-// Each customer's first matching event in the range.
+// Each customer's first matching event in the range. exclude_browser is for
+// cohorts, which browser events never feed (ADR-20261205221000 §1).
 func (q *Queries) AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error) {
 	rows, err := db.Query(ctx, analyticsEntriesByCustomer,
 		arg.EnvironmentID,
@@ -296,6 +304,7 @@ func (q *Queries) AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg A
 		arg.RangeFrom,
 		arg.RangeUntil,
 		arg.Filter,
+		arg.ExcludeBrowser,
 		arg.MaxRows,
 	)
 	if err != nil {
@@ -1082,8 +1091,8 @@ type AnalyticsNextStepCustomersRow struct {
 }
 
 // Each customer's first matching event after its previous step and by its
-// deadline. The arrays are parallel. exclude_browser is for experiments,
-// which browser events never feed (ADR-20261205221000 §1).
+// deadline. The arrays are parallel. exclude_browser is for experiments and
+// cohorts, which browser events never feed (ADR-20261205221000 §1).
 func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error) {
 	rows, err := db.Query(ctx, analyticsNextStepCustomers,
 		arg.CustomerIds,
