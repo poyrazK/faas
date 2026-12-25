@@ -217,3 +217,44 @@ func TestGitHubEventsPublishStoreFailure(t *testing.T) {
 		t.Fatalf("Publish() = %v, want a retryable error", err)
 	}
 }
+
+func TestGitHubEventsRerun(t *testing.T) {
+	const data = `{"installation_id":7,"repository":{"id":42,"full_name":"octo/api","private":false},"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+	for _, tc := range []struct {
+		name         string
+		data         string
+		installation int64
+		status       state.AccountStatus
+		allowed      bool
+		skipped      string
+		reruns       int
+		invalid      bool
+	}{
+		{name: "runs again", data: data, installation: 7, status: state.AccountActive, allowed: true, reruns: 1},
+		{name: "other installation", data: data, installation: 8, status: state.AccountActive, allowed: true, invalid: true},
+		{name: "short commit", data: strings.Replace(data, "aaaa", "", 1), installation: 7, status: state.AccountActive, allowed: true, invalid: true},
+		{name: "run without a Check number", data: strings.Replace(data, `"head_sha"`, `"run_id":"72d3162e-cc78-11e3-81ab-4c9367dc0958","head_sha"`, 1), installation: 7, status: state.AccountActive, allowed: true, invalid: true},
+		{name: "unknown installation", data: strings.Replace(data, ":7,", ":8,", 1), installation: 8, status: state.AccountActive, allowed: true, skipped: agents.GitHubEventSkippedNoAccount},
+		{name: "outside the rollout", data: data, installation: 7, status: state.AccountActive, skipped: agents.GitHubEventSkippedNotEnabled},
+		{name: "suspended", data: data, installation: 7, status: state.AccountSuspended, allowed: true, skipped: agents.GitHubEventSkippedNotEnabled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, reruns := newFakeGitHubEventStore(tc.status), 0
+			events := agents.GitHubEvents{Store: store, Allowed: func(state.Account) bool { return tc.allowed },
+				Reruns: func(_ context.Context, acct state.Account, e api.GitHubCheckRerunEvent) error {
+					if acct.ID != gitHubEventAccount || e.Repository.ID != 42 {
+						t.Errorf("re-run %+v for %s", e, acct.ID)
+					}
+					reruns++
+					return nil
+				}}
+			result, err := events.Rerun(t.Context(), gitHubEventDelivery, tc.installation, []byte(tc.data))
+			if errors.Is(err, api.ErrGitHubEventInvalid) != tc.invalid || !tc.invalid && err != nil {
+				t.Fatalf("Rerun() = %v", err)
+			}
+			if result.Skipped != tc.skipped || reruns != tc.reruns || len(store.accepted) != 0 {
+				t.Fatalf("result %+v, %d re-runs, %d published", result, reruns, len(store.accepted))
+			}
+		})
+	}
+}

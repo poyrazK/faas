@@ -2599,6 +2599,14 @@ func (c *Client) GetProjectEnvironment(ctx context.Context, projectSlug, environ
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// GetProjectEnvironmentDeletionPlan returns the environment with the databases
+// and buckets that deleting it removes. Deletion is nil from an older server.
+func (c *Client) GetProjectEnvironmentDeletionPlan(ctx context.Context, projectSlug, environmentSlug string) (ProjectEnvironmentResponse, error) {
+	var out ProjectEnvironmentResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?include=deletion"
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // GetProjectEnvironmentReleases returns the current non-secret live release
 // inventory for every workload in one project environment.
 func (c *Client) GetProjectEnvironmentReleases(ctx context.Context, projectSlug, environmentSlug string) (ProjectEnvironmentReleaseListResponse, error) {
@@ -2644,6 +2652,7 @@ func (c *Client) CreateProjectEnvironment(ctx context.Context, projectSlug strin
 	}
 	var out ProjectEnvironmentResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments"
+	c, ctx = c.longOperation(ctx)
 	return out, c.do(ctx, http.MethodPost, path, req, &out)
 }
 
@@ -2911,6 +2920,7 @@ func (c *Client) GetProjectsSlugEnvironmentsEnvironmentApprovalsApproval(ctx con
 func (c *Client) PromoteProjectEnvironment(ctx context.Context, projectSlug, targetEnvironment string, req PromoteProjectEnvironmentRequest) (ProjectEnvironmentPromotionResponse, error) {
 	var out ProjectEnvironmentPromotionResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promote"
+	c, ctx = c.longOperation(ctx)
 	return out, c.doWithHeaders(ctx, http.MethodPost, path, req, &out, environmentPromotionHeaders(ctx))
 }
 
@@ -2919,6 +2929,7 @@ func (c *Client) PromoteProjectEnvironment(ctx context.Context, projectSlug, tar
 func (c *Client) PromoteProjectEnvironmentWithIdempotencyKey(ctx context.Context, projectSlug, targetEnvironment string, req PromoteProjectEnvironmentRequest, idempotencyKey string) (ProjectEnvironmentPromotionResponse, error) {
 	var out ProjectEnvironmentPromotionResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promote"
+	c, ctx = c.longOperation(ctx)
 	return out, c.doWithClientAndHeadersAndIdempotencyKey(ctx, c.http, http.MethodPost, path, req, &out, idempotencyKey, environmentPromotionHeaders(ctx))
 }
 
@@ -2996,6 +3007,7 @@ func (c *Client) GetProjectsSlugEnvironmentsEnvironmentPromotionsPromotion(ctx c
 func (c *Client) RollbackProjectEnvironmentPromotion(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionStatusResponse, error) {
 	var out ProjectEnvironmentPromotionStatusResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/rollback"
+	c, ctx = c.longOperation(ctx)
 	return out, c.doWithHeaders(ctx, http.MethodPost, path, nil, &out, environmentRollbackHeaders(ctx))
 }
 
@@ -6218,9 +6230,12 @@ type AppRequestAnalyticsTimeseriesOptions struct {
 	Method  string
 	GroupBy string
 	Status  string
+	// Bucket is 1h (the default) or 5m; the server answers 5m only for an
+	// ungrouped window of at most six recent hours, else 1h.
+	Bucket string
 }
 
-// GetAppRequestAnalyticsTimeseries returns the zero-filled hourly request
+// GetAppRequestAnalyticsTimeseries returns the zero-filled request
 // analytics series for slug. The effective window is bounded by plan
 // retention and echoed in the response.
 func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug string, opts AppRequestAnalyticsTimeseriesOptions) (RequestAnalyticsTimeseriesResponse, error) {
@@ -6244,6 +6259,9 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.Status != "" {
 		q.Set("status", opts.Status)
+	}
+	if opts.Bucket != "" {
+		q.Set("bucket", opts.Bucket)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

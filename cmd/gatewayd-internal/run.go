@@ -5022,6 +5022,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		sessionDrains = append(sessionDrains, drainServiceTCP)
 	}
+	if guestServices != nil && deps.pool != nil && deps.nodeCache != nil {
+		sessionDrains = append(sessionDrains, startSandboxCalls(ctx, deps, guestServices, errc, log))
+	}
 	if err := validateDatabaseRoute(cfg); err != nil {
 		return err
 	}
@@ -5095,6 +5098,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				// public names only, never Gregale's internal ones.
 				if dnsPort == gateway.SandboxWebDNSPort {
 					dnsHandler.WithAllowedNamesOnly(api.SandboxWebHost)
+					// A session's domain policy stops the lookup, not only
+					// the connection. Without vmmd's hook below the gate
+					// opens nothing, so there is no policy to ask.
+					if deps.nodeCache != nil && deps.pgStore != nil && cfg.NodeName != "" {
+						dnsHandler.WithOwnerPolicyFirst()
+					}
 				}
 				if chaosMatchRecorder != nil {
 					dnsHandler.WithScenarioDNSChaos(newServiceDNSChaosResolver(deps.pgStore, cfg.NodeName), chaosMatchRecorder.Observe)
@@ -5292,7 +5301,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				deps.drain.BeginShutdown()
 			}
 			//nolint:contextcheck // shutdown ctx must outlive the cancelled caller ctx (net/http contract).
-			shutdownListeners(shutdownCtx, servers, serviceDiscoveryServers, deps.synth)
+			shutdownListenersAndSessions(shutdownCtx, servers, serviceDiscoveryServers, sessionDrains, deps.synth)
 			if wakeAheadPersisted != nil {
 				select {
 				case <-wakeAheadPersisted:
@@ -5365,6 +5374,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return nil
 		}
 	}
+}
+
+// shutdownListenersAndSessions is shutdownListeners together with the raw
+// listeners' sessionDrains.
+func shutdownListenersAndSessions(ctx context.Context, servers []drainedServer, dnsServers []*dns.Server, sessionDrains []func(context.Context) error, synth *gateway.SynthServer) {
+	var sessions sync.WaitGroup
+	for _, drainSessions := range sessionDrains {
+		sessions.Go(func() { _ = drainSessions(ctx) })
+	}
+	shutdownListeners(ctx, servers, dnsServers, synth)
+	sessions.Wait()
 }
 
 // shutdownListeners stops every listener at once and waits for their

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Version, pack and install-check the sandbox SDKs (ADR-20261027090013 §12).
 
-The sandbox SDKs stay private until launch (the gating rule). Beta accounts
-get them as package files, so this script:
+Beta accounts get the sandbox SDKs as package files, and release.yml publishes
+the same files to npm and PyPI while PUBLISH_SANDBOX_SDKS is true
+(sdk/README-publishing.md). This script:
 
   check    every package is at sdk/SANDBOX_SDK_VERSION; the adapters depend
            on that version of the E2B client they wrap
@@ -15,6 +16,9 @@ get them as package files, so this script:
            --live (and GREGALE_API_KEY) it then runs each adapter's live
            smoke against the installed packages, opening and closing real
            sessions
+  unpublished
+           prints the files in --out of one kind (npm or python) whose
+           version the public registry does not have, in publishing order
 
     python3 scripts/sandbox_sdk_pack.py check
     python3 scripts/sandbox_sdk_pack.py pack --out dist/sandbox-sdk
@@ -34,6 +38,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -117,6 +123,9 @@ def pack(out: Path) -> None:
             pkg = json.loads((copy / "package.json").read_text())
             if (pkg.get("dependencies") or {}).get(NPM_SHIM) == SHIM_LINK:
                 pkg["dependencies"][NPM_SHIM] = v
+            # private stops `npm publish` in the repo, where an adapter
+            # still links the E2B client by path.
+            pkg.pop("private", None)
             (copy / "package.json").write_text(json.dumps(pkg, indent=2) + "\n")
             run(["npm", "pack", "--pack-destination", str(out.resolve())], copy)
         for name in PYTHON:
@@ -161,6 +170,38 @@ def verify(out: Path, live: bool) -> None:
                 live_smoke(SDK / name, node, json.loads((SDK / name / "package.json").read_text())["name"])
 
 
+def on_registry(url: str) -> bool:
+    """Whether the registry has this version. Any answer but 200 and 404 is
+    an error, so an outage never looks like an unpublished version."""
+    try:
+        with urllib.request.urlopen(url, timeout=30):
+            return True
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return False
+        raise
+
+
+def unpublished(out: Path, kind: str) -> list[Path]:
+    v, files = npm_version(), []
+    for name in NPM if kind == "npm" else PYTHON:
+        if kind == "npm":
+            pkg = json.loads((SDK / name / "package.json").read_text())["name"]
+            file = f"{pkg.lstrip('@').replace('/', '-')}-{v}.tgz"
+            url = f"https://registry.npmjs.org/{pkg.replace('/', '%2f')}/{v}"
+        else:
+            pkg = tomllib.loads((SDK / name / "pyproject.toml").read_text())["project"]["name"]
+            file = f"{pkg.replace('-', '_')}-{pep440(v)}-py3-none-any.whl"
+            url = f"https://pypi.org/pypi/{pkg}/{pep440(v)}/json"
+        if not (out / file).is_file():
+            raise SystemExit(f"{out / file} is missing: run `pack` first")
+        if on_registry(url):
+            print(f"{pkg} {v} is already published; set a new sdk/SANDBOX_SDK_VERSION to ship changes", file=sys.stderr)
+        else:
+            files.append(out / file)
+    return files
+
+
 def live_smoke(pkg_dir: Path, node: Path, name: str) -> None:
     """Runs pkg_dir's live smoke against the installed package: the compiled
     smoke imports ../src/index.js, which is pointed at the package instead."""
@@ -181,6 +222,9 @@ def main() -> None:
     p = sub.add_parser("verify")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--live", action="store_true")
+    p = sub.add_parser("unpublished")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--kind", choices=("npm", "python"), required=True)
     args = ap.parse_args()
     if args.cmd == "check":
         found = problems()
@@ -191,6 +235,9 @@ def main() -> None:
         print(f"sandbox SDKs at {npm_version()} ({pep440(npm_version())})")
     elif args.cmd == "pack":
         pack(args.out)
+    elif args.cmd == "unpublished":
+        for file in unpublished(args.out, args.kind):
+            print(file)
     else:
         verify(args.out, args.live)
 

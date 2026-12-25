@@ -32,6 +32,7 @@ is unchanged. Sampled peak RSS stays telemetry. The append-only
 `execution_usage_ledger` is the billing source; it gains the allocated
 `memory_mb` so the bill does not depend on the payload-bearing `executions`
 row. Free stays not entitled (`ExecutionConcurrentPerAccount[Free] = 0`).
+(ADR-20261224120000 gives Free one plain run behind a switch that starts off.)
 
 **Retention.** Source and input are erased at terminalization (unchanged).
 The terminal result, stdout and stderr are kept for the plan's log archive

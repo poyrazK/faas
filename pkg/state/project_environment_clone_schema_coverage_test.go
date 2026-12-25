@@ -418,6 +418,7 @@ func TestCloneSchemaRegistryNamesConfigurationDataAndResetBoundaries(t *testing.
 		"outbound_ai_access_tokens":        state.CloneSchemaIdentity,
 		"outbound_ai_batches":              state.CloneSchemaOperational,
 		"outbound_ai_evaluation_items":     state.CloneSchemaOperational,
+		"outbound_ai_evaluation_schedules": state.CloneSchemaOperational,
 		"outbound_ai_evaluations":          state.CloneSchemaOperational,
 		"outbound_ai_log_exports":          state.CloneSchemaOperational,
 		"outbound_ai_route_canaries":       state.CloneSchemaOperational,

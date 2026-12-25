@@ -5046,6 +5046,7 @@ WITH filtered AS (
             WHEN 'referrer_host' THEN referrer_host
             WHEN 'ua_family' THEN ua_family
             WHEN 'status' THEN status::text
+            WHEN 'status_class' THEN (status / 100)::text || 'xx'
             WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
             ELSE route
         END::text AS dimension,
@@ -5440,6 +5441,7 @@ WITH buckets AS (
                WHEN 'referrer_host' THEN referrer_host
                WHEN 'ua_family' THEN ua_family
                WHEN 'status' THEN status::text
+               WHEN 'status_class' THEN (status / 100)::text || 'xx'
                WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
                ELSE route
            END::text AS dimension,
@@ -7606,14 +7608,15 @@ INSERT INTO executions (
   account_id, runtime, profile, execution_class, status, network_mode, timeout_ms, memory_mb,
   cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max,
   source_bytes, input_bytes, deadline_at, created_at, updated_at, runs_principal_id,
-  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest
+  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest, network_allow
 ) VALUES (
   sqlc.arg(account_id), sqlc.arg(runtime), sqlc.arg(profile), sqlc.arg(execution_class), 'queued', sqlc.arg(network_mode),
   sqlc.arg(timeout_ms), sqlc.arg(memory_mb), sqlc.arg(cpu_millicores),
   sqlc.arg(ephemeral_disk_mb), sqlc.arg(max_output_bytes), sqlc.arg(pids_max),
   sqlc.arg(source_bytes), sqlc.arg(input_bytes), sqlc.arg(deadline_at),
   sqlc.arg(admitted_at), sqlc.arg(admitted_at), sqlc.narg(runs_principal_id)::uuid,
-  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid)
+  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid),
+  sqlc.arg(network_allow)::text[]
 )
 RETURNING *;
 
@@ -7767,6 +7770,25 @@ WHERE executions.status = 'queued'
   AND executions.created_at <= sqlc.arg(at)::timestamptz
   AND executions.deadline_at > sqlc.arg(at)::timestamptz
   AND (sqlc.narg(after_account_id)::uuid IS NULL OR executions.account_id > sqlc.narg(after_account_id)::uuid)
+  -- ADR-20261224120000: a Free account is offered only while no paid standard
+  -- Run waits and Free holds fewer than its share of the fleet's slots.
+  AND (
+    NOT EXISTS (SELECT 1 FROM accounts free WHERE free.id = executions.account_id AND free.plan = 'free')
+    OR (
+      NOT EXISTS (
+        SELECT 1 FROM executions waiting JOIN accounts paid ON paid.id = waiting.account_id
+        WHERE waiting.status = 'queued' AND paid.plan <> 'free'
+          AND waiting.execution_class = 'standard'
+          AND waiting.cancel_requested_at IS NULL
+          AND waiting.created_at <= sqlc.arg(at)::timestamptz
+          AND waiting.deadline_at > sqlc.arg(at)::timestamptz
+      )
+      AND (
+        SELECT count(*) FROM executions live JOIN accounts holder ON holder.id = live.account_id
+        WHERE live.status IN ('restoring', 'running') AND holder.plan = 'free'
+      ) < sqlc.arg(free_live_max)::bigint
+    )
+  )
 GROUP BY executions.account_id
 ORDER BY executions.account_id
 LIMIT sqlc.arg(page_limit)::int;
@@ -8986,6 +9008,21 @@ SELECT count(*)::bigint FROM alert_rules r JOIN apps a ON a.id = r.app_id
 WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
   AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
   AND NOT (r.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
+
+-- name: ReadProjectEnvironmentCloneLeftBehind :one
+-- What the source environment holds that a plain clone does not copy. An
+-- environment_id of NULL is production.
+SELECT EXISTS (SELECT 1 FROM crons c WHERE c.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND c.deployment_scope = sqlc.arg(scope)::text)::boolean AS crons,
+       EXISTS (SELECT 1 FROM event_subscriptions s WHERE s.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND s.deployment_scope = sqlc.arg(scope)::text)::boolean AS event_subscriptions,
+       EXISTS (SELECT 1 FROM api_consumers c WHERE c.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND c.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+           AND c.status = 'active' AND c.revoked_at IS NULL AND c.platform_tenant_id IS NULL)::boolean AS consumers,
+       EXISTS (SELECT 1 FROM alert_rules r WHERE r.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid)::boolean AS alert_rules,
+       EXISTS (SELECT 1 FROM stored_workflows w WHERE w.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND w.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid)::boolean AS stored_workflows;
 
 -- name: ReadProjectEnvironmentCloneStoredWorkflows :many
 -- One environment's stored workflows of an app (NULL is production), which a
@@ -12424,6 +12461,13 @@ VALUES (sqlc.arg(account_id)::uuid,sqlc.arg(project_id)::uuid,sqlc.arg(slug)::te
 RETURNING jsonb_build_object('ID',id,'AccountID',account_id,'ProjectID',project_id,'Slug',slug,
     'Protected',protected,'CreatedAt',created_at,'UpdatedAt',updated_at)::jsonb AS data;
 
+-- name: CountStandingProjectEnvironments :one
+-- A project's environments without its branches, which have their own plan
+-- limit (ProjectEnvironmentsMax).
+SELECT count(*)::bigint FROM project_environments e
+WHERE e.project_id = sqlc.arg(project_id)::uuid
+  AND NOT EXISTS (SELECT 1 FROM project_environment_branches b WHERE b.environment_id = e.id);
+
 -- name: RestoreTrafficPolicyStatementTimeout :one
 SELECT set_config('statement_timeout', sqlc.arg(timeout)::text, true)::text;
 
@@ -15656,6 +15700,24 @@ WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imag
 INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
 SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
  WHERE c.deployment_id = sqlc.arg(from_deployment)::uuid AND d.id = sqlc.arg(to_deployment)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
+-- name: SaveDeploymentAgentCard :exec
+-- ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+-- source declares.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, sqlc.arg(card)::jsonb, sqlc.arg(search)::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = sqlc.arg(deployment_id)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
+-- name: CopyBuildArtifactAgentCard :exec
+-- A candidate that reuses a signed build serves the card of the deployment
+-- that was built.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search
+  FROM source_build_rootfs f JOIN agent_cards c ON c.deployment_id = f.deployment_id
+  JOIN deployments d ON d.app_id = c.app_id
+ WHERE f.id = sqlc.arg(artifact_id)::uuid AND d.id = sqlc.arg(deployment_id)::uuid
 ON CONFLICT (deployment_id) DO NOTHING;
 
 -- name: StampDeploymentRuntimeBase :exec

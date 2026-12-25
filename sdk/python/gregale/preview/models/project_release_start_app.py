@@ -26,6 +26,9 @@ class ProjectReleaseStartApp:
     checked."""
     deployment_id: UUID | Unset = UNSET
     """Deployment that serves production now."""
+    postgres_bindings: list[str] | Unset = UNSET
+    """Environment keys of the managed Postgres bindings that get their own production login on the same database.
+    Data is not copied."""
     replaced_variables: list[str] | Unset = UNSET
     """Names of the unused production variables the start replaces or removes."""
     replaced_secrets: list[str] | Unset = UNSET
@@ -44,6 +47,10 @@ class ProjectReleaseStartApp:
         deployment_id: str | Unset = UNSET
         if not isinstance(self.deployment_id, Unset):
             deployment_id = str(self.deployment_id)
+
+        postgres_bindings: list[str] | Unset = UNSET
+        if not isinstance(self.postgres_bindings, Unset):
+            postgres_bindings = self.postgres_bindings
 
         replaced_variables: list[str] | Unset = UNSET
         if not isinstance(self.replaced_variables, Unset):
@@ -65,6 +72,8 @@ class ProjectReleaseStartApp:
         )
         if deployment_id is not UNSET:
             field_dict["deployment_id"] = deployment_id
+        if postgres_bindings is not UNSET:
+            field_dict["postgres_bindings"] = postgres_bindings
         if replaced_variables is not UNSET:
             field_dict["replaced_variables"] = replaced_variables
         if replaced_secrets is not UNSET:
@@ -90,6 +99,8 @@ class ProjectReleaseStartApp:
         else:
             deployment_id = UUID(_deployment_id)
 
+        postgres_bindings = cast(list[str], d.pop("postgres_bindings", UNSET))
+
         replaced_variables = cast(list[str], d.pop("replaced_variables", UNSET))
 
         replaced_secrets = cast(list[str], d.pop("replaced_secrets", UNSET))
@@ -100,6 +111,7 @@ class ProjectReleaseStartApp:
             secrets=secrets,
             checked=checked,
             deployment_id=deployment_id,
+            postgres_bindings=postgres_bindings,
             replaced_variables=replaced_variables,
             replaced_secrets=replaced_secrets,
         )

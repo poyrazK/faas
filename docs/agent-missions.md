@@ -17,6 +17,10 @@ callback URL and the owning app's `gregale:agents` workload token or an
 authorized API key. Missions are in preview: the tools answer that missions
 are unavailable until they are released for your account.
 
+The [`agent-team-node` starter](../cmd/gregale/templates/agent-team-node/README.md)
+runs a whole mission: a lead, queued jobs for workers and a reviewer in
+another app.
+
 ## Start a mission
 
 Call `gregale_start_mission` from the thread that will coordinate the work:

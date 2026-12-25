@@ -78,6 +78,9 @@ type ExecutionRestoreRequest struct {
 	// integration grant and are never copied into the guest request or manifest.
 	LeaseToken             string   `json:"-"`
 	OutboundIntegrationIDs []string `json:"-"`
+	// NetworkAllow holds the domain names an allowlist Run may reach
+	// (ADR-20261224160000); it is set exactly when NetworkMode is allowlist.
+	NetworkAllow []string
 	// Machine fields are resolved by the scheduler from the immutable runtime
 	// snapshot catalog. They are payload-free and are forwarded only to vmmd's
 	// dedicated RestoreExecution RPC.

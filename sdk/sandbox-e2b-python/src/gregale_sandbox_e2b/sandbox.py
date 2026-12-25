@@ -1044,7 +1044,8 @@ class Sandbox:
         and page action fields (ADR-20261211201414): selector (a CSS selector
         in place of ref), button and click_count (click), to_ref or
         to_selector (drag) and checked (check), and request_help's reason,
-        which asks you to help in the live view. For example
+        which asks you to help in the live view, and type_secret's name, the
+        typed credential to type into ref or selector. For example
         browser_act("click", selector="#row", click_count=2),
         browser_act("drag", ref=3, to_selector="#done"),
         browser_act("check", selector="#terms", checked=True) or
@@ -1134,6 +1135,11 @@ class Sandbox:
         return volume_module.delete_resource(opts, f"/v1/sandbox-checkpoints/{quote(name, safe='')}", f"checkpoint {name}")
 
     def create_snapshot(self) -> "SnapshotInfo":
+        """Saves the files in /workspace; Sandbox.create(snapshot_id=...) starts from them.
+
+        Unlike E2B's call it keeps no memory, processes or files outside
+        /workspace: create_checkpoint keeps those.
+        """
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
 

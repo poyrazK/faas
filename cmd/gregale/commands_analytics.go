@@ -14,11 +14,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|consumer_id] [--status 404|4xx|5xx] [--compare]"
+const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|status_class|consumer_id] [--status 404|4xx|5xx] [--compare] [--series]"
 const analyticsCmdDocsTopic = "analytics"
+const analyticsClampNote = "Note: requested window was clamped to plan telemetry retention."
 
 var analyticsGroupBys = map[string]struct{}{
-	"route": {}, "country": {}, "referrer_host": {}, "ua_family": {}, "status": {}, "consumer_id": {},
+	"route": {}, "country": {}, "referrer_host": {}, "ua_family": {}, "status": {}, "status_class": {}, "consumer_id": {},
 }
 
 // analyticsValueFlags are the command's flags that take a value, so the
@@ -34,6 +35,7 @@ func cmdAnalytics(args []string) int {
 	by := fs.String("by", "route", "grouping dimension")
 	status := fs.String("status", "", "only requests answered with this status code or class (404, 4xx, 5xx)")
 	compare := fs.Bool("compare", false, "compare with the previous window of the same length")
+	series := fs.Bool("series", false, "show requests, errors and latency over time instead of groups")
 	app := fs.String("app", "", appSlugFlagUsage)
 	// `gregale metric requests` runs this command, and the metric noun's
 	// help names --range for every view: accept it as the lookback window.
@@ -64,12 +66,21 @@ func cmdAnalytics(args []string) int {
 		}
 	}
 	if _, ok := analyticsGroupBys[*by]; !ok {
-		PrintUsage(os.Stderr, analyticsCmdUsage+"\nerror: --by must be one of route, country, referrer_host, ua_family, status, consumer_id", analyticsCmdDocsTopic)
+		PrintUsage(os.Stderr, analyticsCmdUsage+"\nerror: --by must be one of route, country, referrer_host, ua_family, status, status_class, consumer_id", analyticsCmdDocsTopic)
+		return 1
+	}
+	byGiven := false
+	fs.Visit(func(f *flag.Flag) { byGiven = byGiven || f.Name == "by" })
+	if *series && (*compare || byGiven) {
+		PrintUsage(os.Stderr, analyticsCmdUsage+"\nerror: --series shows the app over time; it cannot be combined with --by or --compare", analyticsCmdDocsTopic)
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
+	}
+	if *series {
+		return showRequestAnalyticsSeries(client, slug, api.AppRequestAnalyticsTimeseriesOptions{Since: *since, Until: *until, Status: *status, Bucket: "5m"})
 	}
 	opts := api.AppRequestAnalyticsOptions{Since: *since, Until: *until, GroupBy: *by, Status: *status}
 	if *compare {
@@ -133,24 +144,30 @@ func analyticsChange(now, before int64) string {
 	return fmt.Sprintf("%+.1f%%", float64(now-before)*100/float64(before))
 }
 
+// renderAnalyticsTelemetry prints whether the window's requests were all
+// recorded, with the reasons when they may not have been.
+func renderAnalyticsTelemetry(w io.Writer, complete *bool, gaps []string) {
+	if complete == nil {
+		_, _ = fmt.Fprintln(w, "Telemetry:  completeness unknown")
+	} else if !*complete {
+		_, _ = fmt.Fprintln(w, "Telemetry:  incomplete; totals may be missing requests")
+	}
+	for _, gap := range gaps {
+		_, _ = fmt.Fprintf(w, "  - %s\n", gap)
+	}
+}
+
 func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) {
 	_, _ = fmt.Fprintf(w, "App:        %s\n", response.Slug)
 	_, _ = fmt.Fprintf(w, "Group by:   %s\n", response.GroupBy)
 	_, _ = fmt.Fprintf(w, "Window:     %s (%s to %s)\n", response.Since, analyticsWindowTime(response.From), analyticsWindowTime(response.Until))
-	if response.TelemetryComplete == nil {
-		_, _ = fmt.Fprintln(w, "Telemetry:  completeness unknown")
-	} else if !*response.TelemetryComplete {
-		_, _ = fmt.Fprintln(w, "Telemetry:  incomplete; totals may be missing requests")
-	}
+	renderAnalyticsTelemetry(w, response.TelemetryComplete, response.TelemetryGaps)
 	if response.Status != "" {
 		// A filtered answer leaves the per-route detail out by design, so it
 		// is not listed as unavailable.
 		_, _ = fmt.Fprintf(w, "Status:     %s only\n", response.Status)
 	} else if len(response.Omitted) > 0 {
 		_, _ = fmt.Fprintf(w, "Unavailable: %s\n", strings.ReplaceAll(strings.Join(response.Omitted, ", "), "_", " "))
-	}
-	for _, gap := range response.TelemetryGaps {
-		_, _ = fmt.Fprintf(w, "  - %s\n", gap)
 	}
 	// Recorded request log, so it can trail the gateway counters that
 	// `gregale metric <app>` reads (Hunt 32 H32-27).
@@ -207,7 +224,7 @@ func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) 
 
 func renderRequestAnalyticsClampNote(w io.Writer, response api.RequestAnalyticsResponse) {
 	if response.WindowClamped {
-		_, _ = fmt.Fprintln(w, "Note: requested window was clamped to plan telemetry retention.")
+		_, _ = fmt.Fprintln(w, analyticsClampNote)
 	}
 }
 
