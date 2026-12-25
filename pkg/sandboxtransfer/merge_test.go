@@ -18,11 +18,11 @@ func (f *fakeSandboxes) guestPoint(fork, source string, texts bool) {
 	f.t.Helper()
 	ctx := context.Background()
 	all := End{SandboxID: fork, Token: "token-" + fork, Dir: "."}
-	idx, _, err := readSource(ctx, f.client, all, 100)
+	t, _, err := readSource(ctx, f.client, all, 100)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	r := newRecord(source, idx)
+	r := newRecord(source, t.files, emptyDirs(t.dirs))
 	r.At = time.Now().UnixMilli()
 	if err := writeRecords(ctx, f.client, all, wsync.ForkRecordDir, []wsync.Record{r}); err != nil {
 		f.t.Fatal(err)
@@ -31,7 +31,7 @@ func (f *fakeSandboxes) guestPoint(fork, source string, texts bool) {
 		return
 	}
 	var kept wsync.Texts
-	for p := range idx {
+	for p := range t.files {
 		data := []byte(f.get(fork, p))
 		kept.Add(wsync.HashText(data), data)
 	}

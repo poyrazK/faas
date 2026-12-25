@@ -133,7 +133,7 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 	if reserved := s.syncReserved("."); reserved != "" {
 		matcher.Reserve(reserved)
 	}
-	res, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, Cache: s.syncCache, ReadIgnoreFiles: true,
+	res, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, Cache: s.syncCache, ReadIgnoreFiles: true, Dirs: true,
 		Limits: wsync.ScanLimits{MaxEntries: forkPointMaxEntries, MaxBytes: forkPointMaxBytes}})
 	if err != nil {
 		return 0, 0, err
@@ -154,7 +154,8 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 		}
 	}
 	points = slices.DeleteFunc(points, older)
-	points = append([]wsync.Record{{ID: uuid.NewString(), SandboxID: source, At: s.now().UnixMilli(), Entries: same}}, points...)
+	points = append([]wsync.Record{{ID: uuid.NewString(), SandboxID: source, At: s.now().UnixMilli(), Entries: same,
+		Dirs: wsync.DirsUntouchedSince(root, res.Dirs, captured)}}, points...)
 	points = points[:min(len(points), wsync.MaxForkPoints)]
 	record, err := wsync.EncodeRecords(points)
 	if err != nil {

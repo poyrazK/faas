@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"time"
 )
 
@@ -40,6 +41,8 @@ type Record struct {
 	SandboxID string  `json:"sandbox_id"`
 	At        int64   `json:"at_ms"`
 	Entries   []Entry `json:"entries"`
+	// Dirs are the empty directories.
+	Dirs []string `json:"dirs,omitempty"`
 }
 
 type recordList struct {
@@ -95,6 +98,7 @@ func DecodeRecords(data []byte, most int64) []Record {
 			}
 		}
 		r.Entries = entries
+		r.Dirs = slices.DeleteFunc(r.Dirs, func(p string) bool { return !SyncableRemoteDir(p, nil) })
 		out = append(out, r)
 	}
 	return out
@@ -168,31 +172,51 @@ func (t *Texts) Map() map[string][]byte { return t.m }
 // set back; a directory renamed since says so for everything in it. Nothing
 // is known where the system has no change times.
 func UntouchedSince(root *os.Root, entries []Entry, since time.Time) (same []Entry, touched []string) {
-	bound := since.UnixNano()
-	dirs := map[string]bool{".": true}
-	untouched := func(name string) bool {
-		info, err := root.Lstat(name)
-		if err != nil {
-			return false
-		}
-		key := statKey(name, info)
-		return key.CtimeNs != 0 && key.CtimeNs <= bound
-	}
-	var dirUntouched func(name string) bool
-	dirUntouched = func(name string) bool {
-		ok, seen := dirs[name]
-		if !seen {
-			ok = dirUntouched(path.Dir(name)) && untouched(name)
-			dirs[name] = ok
-		}
-		return ok
-	}
+	c := changeTimes{root: root, bound: since.UnixNano(), dirs: map[string]bool{".": true}}
 	for _, e := range entries {
-		if dirUntouched(path.Dir(e.Path)) && untouched(e.Path) {
+		if c.dirUntouched(path.Dir(e.Path)) && c.untouched(e.Path) {
 			same = append(same, e)
 		} else {
 			touched = append(touched, e.Path)
 		}
 	}
 	return same, touched
+}
+
+// DirsUntouchedSince are the empty ones of a scan's directories that were
+// empty at since too.
+func DirsUntouchedSince(root *os.Root, dirs Dirs, since time.Time) []string {
+	c := changeTimes{root: root, bound: since.UnixNano(), dirs: map[string]bool{".": true}}
+	var out []string
+	for _, p := range dirs.List() {
+		if !dirs[p] && c.dirUntouched(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// changeTimes compares change times with bound, in Unix nanoseconds.
+type changeTimes struct {
+	root  *os.Root
+	bound int64
+	dirs  map[string]bool
+}
+
+func (c changeTimes) untouched(name string) bool {
+	info, err := c.root.Lstat(name)
+	if err != nil {
+		return false
+	}
+	key := statKey(name, info)
+	return key.CtimeNs != 0 && key.CtimeNs <= c.bound
+}
+
+func (c changeTimes) dirUntouched(name string) bool {
+	ok, seen := c.dirs[name]
+	if !seen {
+		ok = c.dirUntouched(path.Dir(name)) && c.untouched(name)
+		c.dirs[name] = ok
+	}
+	return ok
 }

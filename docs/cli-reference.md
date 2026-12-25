@@ -6161,7 +6161,7 @@ gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
 gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
 ```
 
-Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible.
 
 #### sandbox session watch
 

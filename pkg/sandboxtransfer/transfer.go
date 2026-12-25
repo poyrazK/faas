@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"path"
 	"slices"
 	"strings"
@@ -69,7 +71,8 @@ const opMerge = "merge"
 
 // Change is one change to the target.
 type Change struct {
-	// Op is put, delete or merge.
+	// Op is put, delete or merge, or, for an empty directory, mkdir or
+	// rmdir.
 	Op   string `json:"op"`
 	Path string `json:"path"`
 	// Version is the source's version, which Only takes.
@@ -98,7 +101,9 @@ type Result struct {
 	Written int      `json:"written"`
 	Deleted int      `json:"deleted"`
 	Bytes   int64    `json:"bytes"`
-	InSync  int      `json:"in_sync"`
+	// Chunks counts the large files' pieces.
+	Chunks *Chunks `json:"chunks,omitempty"`
+	InSync int     `json:"in_sync"`
 	// Kept are paths changed only in the target, or kept there by
 	// OnConflictTo; LeftOut are paths Only did not pick.
 	Kept      []string   `json:"kept,omitempty"`
@@ -157,15 +162,16 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 		return Result{}, refused("choose two different sandboxes")
 	}
 	res := Result{From: o.From.SandboxID, To: o.To.SandboxID, DryRun: o.DryRun, Changes: []Change{}}
-	theirs, matcher, err := readSource(ctx, client, o.From, o.MaxEntries)
+	source, matcher, err := readSource(ctx, client, o.From, o.MaxEntries)
 	if err != nil {
 		return res, fmt.Errorf("read the source sandbox: %w", err)
 	}
-	ours, err := readManifest(ctx, client, o.To, matcher, o.MaxEntries)
-	if err != nil && !isNotFound(err) { // a new directory is empty
+	target, err := readTarget(ctx, client, o.To, matcher, o.MaxEntries, len(source.dirs) > 0)
+	if err != nil {
 		return res, fmt.Errorf("read the target sandbox: %w", err)
 	}
-	base, found := ancestor(ctx, client, o)
+	theirs, ours := source.files, target.files
+	base, baseDirs, found := ancestor(ctx, client, o)
 	res.First = !found
 	for p := range base { // a fork point holds what the source ignores since
 		if matcher.Ignored(p, false) {
@@ -187,7 +193,12 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 		plan = merged.into(plan)
 		res.Merged = merged.paths()
 	}
-	var fetch []string
+	dirs := wsync.DirPlan{Base: baseDirs}
+	if source.dirs != nil && target.dirs != nil && o.Only == nil {
+		localAfter, remoteAfter := plan.After(local, remote)
+		dirs = wsync.PlanDirs(baseDirs, base, wsync.DirSide{Dirs: target.dirs, Files: local, After: localAfter},
+			wsync.DirSide{Dirs: source.dirs, Files: remote, After: remoteAfter}, wsync.DirectionPull)
+	}
 	for _, op := range plan.Pull {
 		if _, ok := merged.made[op.Path]; ok {
 			res.Changes = append(res.Changes, Change{Op: opMerge, Path: op.Path, Version: version(remote, op.Path)})
@@ -197,10 +208,12 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 		c := Change{Op: op.Kind, Path: op.Path, Version: wsync.Absent}
 		if op.Kind == wsync.OpPut {
 			c.Version = op.Entry.Version()
-			fetch = append(fetch, op.Path)
 			res.Bytes += op.Entry.Size
 		}
 		res.Changes = append(res.Changes, c)
+	}
+	for _, op := range dirs.PullOps() {
+		res.Changes = append(res.Changes, Change{Op: op.Kind, Path: op.Path})
 	}
 	for _, c := range plan.Conflicts {
 		res.Conflicts = append(res.Conflicts, Conflict{Path: c.Path, From: c.Remote, To: c.Local, Base: c.Base})
@@ -211,15 +224,12 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 	if len(res.Conflicts) > 0 || res.HeldDeletes != nil || o.DryRun {
 		return res, nil
 	}
-	if res.Bytes > o.MaxBytes {
-		return res, refused("the changed files are %d bytes, over the %d one transfer sends; take some with only", res.Bytes, o.MaxBytes)
-	}
 	var texts wsync.Texts
 	for hash, data := range merged.theirs {
 		texts.Add(hash, data)
 	}
-	if len(plan.Pull) > 0 {
-		sent, err := send(ctx, client, o, plan.Pull, fetch, merged.made, texts.Add)
+	if ops := append(slices.Clone(plan.Pull), dirs.PullOps()...); len(ops) > 0 {
+		sent, chunks, err := send(ctx, client, o, ops, local, merged.made, texts.Add)
 		var apiErr *api.APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
 			// Written in the target since it was read.
@@ -232,14 +242,14 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 		if err != nil {
 			return res, err
 		}
-		res.Written, res.Deleted, res.Bytes = sent.Written, sent.Deleted, sent.Bytes
+		res.Written, res.Deleted, res.Bytes, res.Chunks = sent.Written, sent.Deleted, sent.Bytes, chunks
 	}
 	res.Applied = true
 	next := plan.NextBase(base, local, remote)
 	if policy == wsync.OnConflictLocal {
 		settle(next, base, local, remote)
 	}
-	if err := keepPair(ctx, client, o, next, &texts); err != nil {
+	if err := keepPair(ctx, client, o, next, dirs.Base, &texts); err != nil {
 		res.Note = "the files were transferred, but the record of it could not be kept, so the next transfer may report conflicts: " + err.Error()
 	}
 	return res, nil
@@ -257,10 +267,54 @@ func settle(next, base, local, remote wsync.Index) {
 	}
 }
 
-// send streams the planned files from one sandbox to the other.
-func send(ctx context.Context, client *api.Client, o Options, ops []wsync.Op, fetch []string, made map[string][]byte, seen func(string, []byte)) (api.SandboxSyncResult, error) {
+// send brings the planned changes from one sandbox to the other: the large
+// files' missing chunks first, then a stream of the rest. A chunk the target
+// dropped in between costs one more round.
+func send(ctx context.Context, client *api.Client, o Options, ops []wsync.Op, target wsync.Index, made map[string][]byte, seen func(string, []byte)) (api.SandboxSyncResult, *Chunks, error) {
+	for attempt := 0; ; attempt++ {
+		for i := range ops {
+			ops[i].Chunks = nil
+		}
+		chunks, bytes, err := sendChunks(ctx, client, o, ops, target, o.MaxBytes-wholeBytes(ops, wsync.ChunkThreshold))
+		if errors.Is(err, errWhole) {
+			chunks, bytes, err = nil, wholeBytes(ops, math.MaxInt64)-wholeBytes(ops, wsync.ChunkThreshold), nil
+		}
+		if err != nil {
+			return api.SandboxSyncResult{}, nil, err
+		}
+		if total := bytes + wholeBytes(ops, wsync.ChunkThreshold); total > o.MaxBytes {
+			return api.SandboxSyncResult{}, nil, refused("the changes are %d bytes, over the %d one transfer sends; take some with only", total, o.MaxBytes)
+		}
+		res, err := sendStream(ctx, client, o, ops, made, seen)
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncMissingChunks && attempt == 0 {
+			continue
+		}
+		return res, chunks, err
+	}
+}
+
+// wholeBytes is the size of the files among ops that are under limit.
+func wholeBytes(ops []wsync.Op, limit int64) (n int64) {
+	for _, op := range ops {
+		if op.Kind == wsync.OpPut && op.Entry.Size < limit {
+			n += op.Entry.Size
+		}
+	}
+	return n
+}
+
+// sendStream streams the changes, taking the files sent whole from the
+// source as they pass.
+func sendStream(ctx context.Context, client *api.Client, o Options, ops []wsync.Op, made map[string][]byte, seen func(string, []byte)) (api.SandboxSyncResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var fetch []string
+	for _, op := range ops {
+		if _, ok := made[op.Path]; op.Kind == wsync.OpPut && !ok && len(op.Chunks) == 0 {
+			fetch = append(fetch, op.Path)
+		}
+	}
 	var from io.Reader
 	if len(fetch) > 0 {
 		body, err := client.FetchSandboxFiles(ctx, o.From.SandboxID, o.From.Token, o.From.Dir, fetch, false)
@@ -289,7 +343,7 @@ var errStopped = errors.New("the target stopped reading")
 
 // readSource reads the source's manifest and the patterns both sides skip:
 // the defaults and the source's own ignore files, at any depth.
-func readSource(ctx context.Context, client *api.Client, from End, most int) (wsync.Index, *wsync.Matcher, error) {
+func readSource(ctx context.Context, client *api.Client, from End, most int) (tree, *wsync.Matcher, error) {
 	lines := slices.Clone(wsync.DefaultIgnore)
 	add := func(paths []string) error {
 		files, err := readFiles(ctx, client, from, paths, maxIgnoreBytes)
@@ -306,24 +360,24 @@ func readSource(ctx context.Context, client *api.Client, from End, most int) (ws
 		return nil
 	}
 	if err := add(wsync.RootIgnoreFiles); err != nil {
-		return nil, nil, err
+		return tree{}, nil, err
 	}
 	matcher, err := wsync.NewMatcher(lines)
 	if err != nil {
-		return nil, nil, err
+		return tree{}, nil, err
 	}
-	idx, err := readManifest(ctx, client, from, matcher, most)
+	t, err := readManifest(ctx, client, from, matcher, most)
 	if err != nil {
-		return nil, nil, err
+		return tree{}, nil, err
 	}
 	var nested []string
-	for p, e := range idx {
+	for p, e := range t.files {
 		if e.Type == wsync.TypeFile && strings.Contains(p, "/") && path.Base(p) == ".gitignore" {
 			nested = append(nested, p)
 		}
 	}
 	if len(nested) == 0 {
-		return idx, matcher, nil
+		return t, matcher, nil
 	}
 	slices.SortFunc(nested, func(a, b string) int { // a deeper file's patterns win
 		if d := strings.Count(a, "/") - strings.Count(b, "/"); d != 0 {
@@ -332,17 +386,14 @@ func readSource(ctx context.Context, client *api.Client, from End, most int) (ws
 		return strings.Compare(a, b)
 	})
 	if err := add(nested); err != nil {
-		return nil, nil, err
+		return tree{}, nil, err
 	}
 	if matcher, err = wsync.NewMatcher(lines); err != nil {
-		return nil, nil, err
+		return tree{}, nil, err
 	}
-	for p := range idx {
-		if matcher.Ignored(p, false) {
-			delete(idx, p)
-		}
-	}
-	return idx, matcher, nil
+	maps.DeleteFunc(t.files, func(p string, _ wsync.Entry) bool { return matcher.Ignored(p, false) })
+	maps.DeleteFunc(t.dirs, func(p string, _ bool) bool { return matcher.Ignored(p, true) })
+	return t, matcher, nil
 }
 
 const (
@@ -352,22 +403,65 @@ const (
 	entryBytes = 512
 )
 
-func readManifest(ctx context.Context, client *api.Client, end End, matcher *wsync.Matcher, most int) (wsync.Index, error) {
-	idx, lines, names := wsync.Index{}, 0, 0
-	_, err := client.ManifestSandboxFiles(ctx, end.SandboxID, end.Token, api.SandboxManifestRequest{Path: end.Dir, Ignore: matcher.Patterns()}, func(l api.SandboxManifestLine) error {
+// tree is what a directory of a sandbox holds; dirs, the directories without
+// files, is nil when its session cannot sync them.
+type tree struct {
+	files wsync.Index
+	dirs  wsync.Dirs
+}
+
+// readTarget is readManifest for a directory that may not exist yet. Whether
+// its session takes empty directories is asked only when wantDirs.
+func readTarget(ctx context.Context, client *api.Client, end End, matcher *wsync.Matcher, most int, wantDirs bool) (tree, error) {
+	t, err := readManifest(ctx, client, end, matcher, most)
+	if !isCode(err, api.CodeSandboxEntryNotFound) {
+		return t, err
+	}
+	t = tree{files: wsync.Index{}}
+	if wantDirs {
+		end.Dir = "."
+		all, _ := wsync.NewMatcher([]string{"*"})
+		if probe, err := readManifest(ctx, client, end, all, most); err == nil && probe.dirs != nil {
+			t.dirs = wsync.Dirs{}
+		}
+	}
+	return t, nil
+}
+
+func readManifest(ctx context.Context, client *api.Client, end End, matcher *wsync.Matcher, most int) (tree, error) {
+	t, err := readManifestOnce(ctx, client, end, matcher, most, true)
+	if isCode(err, api.CodeValidation) { // a gateway from before directory lists
+		return readManifestOnce(ctx, client, end, matcher, most, false)
+	}
+	return t, err
+}
+
+func readManifestOnce(ctx context.Context, client *api.Client, end End, matcher *wsync.Matcher, most int, dirs bool) (tree, error) {
+	t, lines, names := tree{files: wsync.Index{}, dirs: wsync.Dirs{}}, 0, 0
+	req := api.SandboxManifestRequest{Path: end.Dir, Ignore: matcher.Patterns(), Dirs: dirs}
+	last, err := client.ManifestSandboxFiles(ctx, end.SandboxID, end.Token, req, func(l api.SandboxManifestLine) error {
 		if lines++; lines > most {
 			return refused("the directory holds more than %d files; choose a smaller directory", most)
 		}
 		if names += len(l.Path); names > most*entryBytes {
 			return refused("the file names are too long to compare")
 		}
+		if l.Type == wsync.TypeDir {
+			if wsync.SyncableRemoteDir(l.Path, matcher) {
+				t.dirs[l.Path] = l.Size > 0
+			}
+			return nil
+		}
 		e := wsync.Entry{Path: l.Path, Type: l.Type, Mode: l.Mode, Size: l.Size, Hash: l.Hash}
 		if wsync.SyncableRemoteEntry(e, matcher) {
-			idx[e.Path] = e
+			t.files[e.Path] = e
 		}
 		return nil
 	})
-	return idx, err
+	if !last.Dirs {
+		t.dirs = nil
+	}
+	return t, err
 }
 
 // readFiles reads small files into memory; one that is missing is absent.
@@ -403,43 +497,42 @@ func readFiles(ctx context.Context, client *api.Client, end End, paths []string,
 	}
 }
 
-func isNotFound(err error) bool {
+func isCode(err error, code string) bool {
 	var apiErr *api.APIError
-	return errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxEntryNotFound
+	return errors.As(err, &apiErr) && apiErr.Problem.Code == code
 }
 
 // Capped is the result with each list cut to n paths, and Totals counting
 // the ones that were.
 func (r Result) Capped(n int) Result {
-	cut := func(name string, have int) bool {
-		if have <= n {
-			return false
-		}
-		if r.Totals == nil {
-			r.Totals = map[string]int{}
-		}
-		r.Totals[name] = have
-		return true
-	}
-	if cut("changes", len(r.Changes)) {
-		r.Changes = r.Changes[:n]
-	}
-	if cut("kept", len(r.Kept)) {
-		r.Kept = r.Kept[:n]
-	}
-	if cut("merged", len(r.Merged)) {
-		r.Merged = r.Merged[:n]
-	}
-	if cut("left_out", len(r.LeftOut)) {
-		r.LeftOut = r.LeftOut[:n]
-	}
-	if cut("conflicts", len(r.Conflicts)) {
-		r.Conflicts = r.Conflicts[:n]
-	}
-	if r.HeldDeletes != nil && cut("held_deletes", len(r.HeldDeletes.Paths)) {
-		held := *r.HeldDeletes
-		held.Paths = held.Paths[:n]
-		r.HeldDeletes = &held
-	}
+	r.Totals = nil
+	r.Changes = capList(&r.Totals, "changes", r.Changes, n)
+	r.Kept = capList(&r.Totals, "kept", r.Kept, n)
+	r.Merged = capList(&r.Totals, "merged", r.Merged, n)
+	r.LeftOut = capList(&r.Totals, "left_out", r.LeftOut, n)
+	r.Conflicts = capList(&r.Totals, "conflicts", r.Conflicts, n)
+	r.HeldDeletes = capHeld(&r.Totals, r.HeldDeletes, n)
 	return r
+}
+
+// capList is the first n of list, with its whole length in totals when it
+// had more.
+func capList[T any](totals *map[string]int, name string, list []T, n int) []T {
+	if len(list) <= n {
+		return list
+	}
+	if *totals == nil {
+		*totals = map[string]int{}
+	}
+	(*totals)[name] = len(list)
+	return list[:n]
+}
+
+func capHeld(totals *map[string]int, held *wsync.BulkDelete, n int) *wsync.BulkDelete {
+	if held == nil {
+		return nil
+	}
+	short := *held
+	short.Paths = capList(totals, "held_deletes", held.Paths, n)
+	return &short
 }

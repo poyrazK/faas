@@ -532,7 +532,8 @@ session's file changes into another. Both run `pkg/sandboxtransfer`.
   runs in our MCP server; the CLI has the sync's limits. Both sessions must
   be readable by the caller's own credential.
 - **Not included.** Merging edits of one text file and fork points of every
-  fork (amendment 17), empty directories, chunked large files, and the SDKs.
+  fork (amendment 17), empty directories and chunked large files
+  (amendment 18), and the SDKs.
 
 ### Fork points from the guest, and merging (amendment 17, owner 2026-12-25)
 
@@ -566,6 +567,22 @@ file.
 - **The common version's text** is kept beside the records, `texts.json.gz`,
   by hash and at most 8 MiB: by the guest at the fork, and by each transfer
   for what it sent. A text that is not there leaves a conflict.
+
+### Large files and empty directories in a transfer (amendment 18, owner 2026-12-25)
+
+- **Chunks.** As in a sync, a file of 256 KiB or more is sent as
+  content-defined chunks. The source lists its files' chunks, the target
+  names those it lacks after indexing its own version of each file, and the
+  source's chunk stream becomes the target's. The apply then builds each file
+  and checks its hash. A failed request is retried up to four times, and what
+  arrived is kept. A session that knows no chunks gets the files whole.
+- **The byte limit counts what is sent**, not the size of the files, so a
+  small edit of a large file passes it. A dry run reports whole sizes.
+- **Empty directories** follow the rule of a sync: made or removed when only
+  the source did it since the common point, and never removed when the target
+  has something in it. Records carry them (`dirs`, `omitempty`); a record
+  from before has none, so a directory is then only ever made. They stay
+  behind when `--only` is given or a session does not list directories.
 
 ### Tool surfaces (slice 5b)
 

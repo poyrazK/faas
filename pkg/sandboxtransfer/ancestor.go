@@ -36,7 +36,7 @@ import (
 func pairDir(own, peer End) string { return wsync.PairRecordDir(own.Dir, peer.SandboxID, peer.Dir) }
 
 // ancestor answers the newest state both directories came from.
-func ancestor(ctx context.Context, client *api.Client, o Options) (wsync.Index, bool) {
+func ancestor(ctx context.Context, client *api.Client, o Options) (wsync.Index, []string, bool) {
 	var newest wsync.Record
 	take := func(r wsync.Record) {
 		if newest.ID == "" || r.At > newest.At {
@@ -57,11 +57,11 @@ func ancestor(ctx context.Context, client *api.Client, o Options) (wsync.Index, 
 	if o.From.Dir == o.To.Dir {
 		points := [2][]wsync.Record{readRecords(ctx, client, o.To, wsync.ForkRecordDir, o.MaxEntries), readRecords(ctx, client, o.From, wsync.ForkRecordDir, o.MaxEntries)}
 		for _, r := range commonPoints(points, [2]string{o.To.SandboxID, o.From.SandboxID}) {
-			r.Entries = under(r.Entries, o.To.Dir)
+			r.Entries, r.Dirs = under(r.Entries, o.To.Dir), dirsUnder(r.Dirs, o.To.Dir)
 			take(r)
 		}
 	}
-	return wsync.NewIndex(newest.Entries), newest.ID != ""
+	return wsync.NewIndex(newest.Entries), newest.Dirs, newest.ID != ""
 }
 
 // commonPoints are the fork points that say what both sandboxes had: one
@@ -99,6 +99,15 @@ func agreed(a, b wsync.Record) wsync.Record {
 			out.Entries = append(out.Entries, e)
 		}
 	}
+	dirs := make(map[string]bool, len(b.Dirs))
+	for _, p := range b.Dirs {
+		dirs[p] = true
+	}
+	for _, p := range a.Dirs {
+		if dirs[p] {
+			out.Dirs = append(out.Dirs, p)
+		}
+	}
 	return out
 }
 
@@ -117,20 +126,39 @@ func under(entries []wsync.Entry, dir string) []wsync.Entry {
 	return out
 }
 
+func dirsUnder(dirs []string, dir string) []string {
+	if dir == "." {
+		return dirs
+	}
+	var out []string
+	for _, p := range dirs {
+		if rest, ok := strings.CutPrefix(p, dir+"/"); ok {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
 // MarkFork records a running session's workspace just before it is forked.
 // A file written between the two is at worst reported as a conflict later.
 func MarkFork(ctx context.Context, client *api.Client, id, token string, maxEntries int) error {
 	all := End{SandboxID: id, Token: token, Dir: "."}
-	idx, _, err := readSource(ctx, client, all, maxEntries)
+	t, _, err := readSource(ctx, client, all, maxEntries)
 	if err != nil {
 		return err
 	}
-	points := append([]wsync.Record{newRecord(id, idx)}, readRecords(ctx, client, all, wsync.ForkRecordDir, maxEntries)...)
+	points := append([]wsync.Record{newRecord(id, t.files, emptyDirs(t.dirs))}, readRecords(ctx, client, all, wsync.ForkRecordDir, maxEntries)...)
 	return writeRecords(ctx, client, all, wsync.ForkRecordDir, points[:min(len(points), wsync.MaxForkPoints)])
 }
 
-func newRecord(sandboxID string, idx wsync.Index) wsync.Record {
-	r := wsync.Record{ID: uuid.NewString(), SandboxID: sandboxID, At: time.Now().UnixMilli(), Entries: make([]wsync.Entry, 0, len(idx))}
+// emptyDirs are the directories that are empty, not only without files a
+// sync takes.
+func emptyDirs(dirs wsync.Dirs) []string {
+	return slices.DeleteFunc(dirs.List(), func(p string) bool { return dirs[p] })
+}
+
+func newRecord(sandboxID string, idx wsync.Index, dirs []string) wsync.Record {
+	r := wsync.Record{Dirs: dirs, ID: uuid.NewString(), SandboxID: sandboxID, At: time.Now().UnixMilli(), Entries: make([]wsync.Entry, 0, len(idx))}
 	for _, e := range idx {
 		r.Entries = append(r.Entries, e)
 	}
@@ -140,7 +168,7 @@ func newRecord(sandboxID string, idx wsync.Index) wsync.Record {
 
 // keepPair records in both sandboxes what they now agree on, and the small
 // texts of it that are known here, for merging the next edits.
-func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.Index, texts *wsync.Texts) error {
+func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.Index, dirs []string, texts *wsync.Texts) error {
 	live := map[string]bool{}
 	for _, e := range agreed {
 		live[e.Hash] = true
@@ -157,7 +185,7 @@ func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.I
 			return err
 		}
 	}
-	r := newRecord("", agreed)
+	r := newRecord("", agreed, dirs)
 	var errs []error
 	for _, side := range [][2]End{{o.To, o.From}, {o.From, o.To}} {
 		own, peer := side[0], side[1]

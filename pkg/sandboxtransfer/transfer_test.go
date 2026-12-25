@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -27,6 +28,78 @@ type fakeSandboxes struct {
 	beforeSync func()
 	syncs      int
 	client     *api.Client
+	// chunks are each sandbox's store, and indexes where its files hold some.
+	// Without indexes, sandboxes know no chunks.
+	chunks  map[string]map[string][]byte
+	indexes map[string]*wsync.ChunkIndex
+	// sent counts the chunks put; dropPuts fails that many puts.
+	sent, dropPuts int
+}
+
+func (f *fakeSandboxes) index(id string, chunked bool) *wsync.ChunkIndex {
+	if !chunked || f.indexes == nil {
+		return nil
+	}
+	if f.indexes[id] == nil {
+		f.indexes[id] = wsync.NewChunkIndex(1000)
+	}
+	return f.indexes[id]
+}
+
+func (f *fakeSandboxes) chunk(id string, root *os.Root) wsync.ChunkSource {
+	return func(h string) ([]byte, bool) {
+		if data, ok := f.chunks[id][h]; ok {
+			return data, true
+		}
+		if idx := f.index(id, true); idx != nil {
+			return idx.Read(root, h)
+		}
+		return nil, false
+	}
+}
+
+func (f *fakeSandboxes) chunkOp(w http.ResponseWriter, r *http.Request, id, op, dir string, root *os.Root) {
+	switch op {
+	case "files:chunks-missing":
+		var in struct{ Hashes, Sources []string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			f.t.Error(err)
+		}
+		for _, p := range in.Sources {
+			if _, err := f.index(id, true).AddFile(root, path.Join(dir, p)); err != nil {
+				f.t.Error(err)
+			}
+		}
+		missing := []string{}
+		for _, h := range in.Hashes {
+			if _, ok := f.chunk(id, root)(h); !ok {
+				missing = append(missing, h)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string][]string{"missing": missing})
+	case "files:chunks-put":
+		if f.dropPuts > 0 {
+			f.dropPuts--
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if f.chunks[id] == nil {
+			f.chunks[id] = map[string][]byte{}
+		}
+		if _, err := wsync.ReadChunks(r.Body, 1000, func(h string, data []byte) error {
+			f.chunks[id][h] = data
+			f.sent++
+			return nil
+		}); err != nil {
+			f.t.Error(err)
+		}
+		_, _ = w.Write([]byte("{}"))
+	default:
+		data, _ := io.ReadAll(r.Body)
+		if err := wsync.WriteChunks(w, strings.Fields(string(data)), f.chunk(id, root)); err != nil {
+			f.t.Error(err)
+		}
+	}
 }
 
 func (f *fakeSandboxes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,25 +130,34 @@ func (f *fakeSandboxes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			f.t.Error(err)
 		}
-		res, err := wsync.Scan(r.Context(), root, req.Path, wsync.ScanOptions{Matcher: m})
+		res, err := wsync.Scan(r.Context(), root, req.Path, wsync.ScanOptions{Matcher: m, Dirs: req.Dirs})
 		if err != nil {
 			f.t.Error(err)
 		}
 		for _, e := range res.Entries {
 			_ = json.NewEncoder(w).Encode(api.SandboxManifestLine{Path: e.Path, Type: e.Type, Mode: e.Mode, Size: e.Size, Hash: e.Hash})
 		}
-		_ = json.NewEncoder(w).Encode(api.SandboxManifestLine{End: &api.SandboxManifestEnd{}})
+		for _, p := range res.Dirs.List() {
+			l := api.SandboxManifestLine{Path: p, Type: wsync.TypeDir}
+			if res.Dirs[p] {
+				l.Size = 1
+			}
+			_ = json.NewEncoder(w).Encode(l)
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Dirs: req.Dirs}})
 	case "files:fetch":
 		data, _ := io.ReadAll(r.Body)
-		if err := wsync.WriteFetchStream(w, root, dir, strings.Fields(string(data)), wsync.FetchOptions{MaxBytes: 1 << 30}); err != nil {
+		if err := wsync.WriteFetchStream(w, root, dir, strings.Fields(string(data)), wsync.FetchOptions{MaxBytes: 1 << 30, Index: f.index(id, r.URL.Query().Get("chunked") == "true")}); err != nil {
 			f.t.Errorf("fetch: %v", err)
 		}
+	case "files:chunks-missing", "files:chunks-put", "files:chunks-get":
+		f.chunkOp(w, r, id, op, dir, root)
 	case "files:sync":
 		f.syncs++
 		if f.beforeSync != nil {
 			f.beforeSync()
 		}
-		res, err := wsync.Apply(r.Context(), root, dir, r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 1000, MaxBytes: 1 << 30})
+		res, err := wsync.Apply(r.Context(), root, dir, r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 1000, MaxBytes: 1 << 30, Chunks: f.chunk(id, root)})
 		if err != nil {
 			problem(http.StatusBadRequest, api.NewProblem(http.StatusBadRequest, "sandbox_invalid_request", "Refused", err.Error()))
 			return

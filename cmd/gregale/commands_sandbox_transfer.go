@@ -118,6 +118,9 @@ func printSandboxTransfer(res sandboxtransfer.Result) int {
 	case res.Applied:
 		_, _ = fmt.Fprintf(osStdout, "Brought the changes of %s to %s: %d written, %d deleted, %s sent.\n", res.From, res.To, res.Written, res.Deleted, sandboxSessionBytes(res.Bytes))
 	}
+	if c := res.Chunks; c != nil && c.Reused > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  Large files: %d of %d chunks sent; the rest were already there.\n", c.Transferred, c.Total)
+	}
 	if n := len(res.LeftOut); n > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  %d other changed path(s) left out.\n", n)
 	}
