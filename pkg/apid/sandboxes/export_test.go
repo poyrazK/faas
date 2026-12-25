@@ -30,8 +30,9 @@ var SandboxJobSecretNamespace = sandboxJobSecretNamespace
 func CreatorKeyID(ctx context.Context) string { return creatorKeyID(ctx) }
 
 // CreateRunProblem exposes createRunProblem to sandboxes_test.
-func (h *Handler) CreateRunProblem(acct state.Account, err error) *api.Problem {
-	return h.createRunProblem(acct, err)
+func (h *Handler) CreateRunProblem(acct state.Account, sb agentstore.Sandbox, err error) *api.Problem {
+	limit, maxActive := runsActiveMax(acct, sb)
+	return h.createRunProblem(acct, limit, maxActive, err)
 }
 
 // ToolCallOverdue exposes toolCallOverdue to sandboxes_test.

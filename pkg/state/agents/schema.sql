@@ -816,6 +816,8 @@ CREATE TABLE sandbox_desktop_runs (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz,
+ view text,
+ confirm text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_desktop_run_steps (
