@@ -22256,6 +22256,72 @@ func (q *Queries) MatchSandboxJobPullRequestTriggers(ctx context.Context, db DBT
 	return items, nil
 }
 
+const meterAgentRunUse = `-- name: MeterAgentRunUse :one
+WITH due AS (
+  SELECT u.run_id, u.account_id, date_trunc('minute', u.recorded_at) AS minute,
+         (u.billable_mb_ms / 1000) * 1000 AS delta_mb_ms
+    FROM agent_run_usage u
+   WHERE u.recorded_at > now() - interval '7 days'
+     AND NOT EXISTS (SELECT 1 FROM agent_run_billing b WHERE b.run_id = u.run_id)
+   ORDER BY u.recorded_at
+   LIMIT $1::integer
+), cursor AS (
+  INSERT INTO agent_run_billing (run_id, account_id, mode, metered_mb_ms, billed_mb_ms)
+  SELECT run_id, account_id, $2::text, delta_mb_ms,
+         CASE WHEN $2::text = 'live' THEN delta_mb_ms ELSE 0 END
+    FROM due
+  ON CONFLICT (run_id) DO NOTHING
+  RETURNING run_id, account_id, metered_mb_ms
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT d.account_id, date_trunc('month', d.minute AT TIME ZONE 'UTC')::date,
+         sum(d.delta_mb_ms / 1000 * $3::bigint)::bigint, now()
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE $2::text = 'shadow' AND d.delta_mb_ms > 0
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT d.account_id, d.run_id, d.minute,
+         d.delta_mb_ms / 1000 * $3::bigint, 'sandbox', d.run_id
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE $2::text = 'live' AND d.delta_mb_ms > 0
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS runs,
+       coalesce((SELECT sum(metered_mb_ms) FROM cursor), 0)::bigint AS metered_mb_ms
+`
+
+type MeterAgentRunUseParams struct {
+	Batch      int32
+	Mode       string
+	Conversion int64
+}
+
+type MeterAgentRunUseRow struct {
+	Runs        int64
+	MeteredMbMs int64
+}
+
+// ADR-20261214155209 amendment 3: meters each hosted agent run's recorded
+// compute once, in whole MB-seconds, under the billing mode in effect, as
+// MeterSandboxRunningUse does for sessions: off records the run as metered
+// only, shadow adds it to the account's shadow month, live writes a
+// usage_minutes row of meter_kind 'sandbox' for the minute the usage was
+// recorded, keyed by the run's id, so a run draws on the same allowance,
+// overage rate and spend cap as a session. A run has one usage record
+// (RecordAgentRunUsage keeps the first), so it is never metered again
+// under another mode. Records older than a week were metered before (the
+// migration seeded the earlier ones).
+func (q *Queries) MeterAgentRunUse(ctx context.Context, db DBTX, arg MeterAgentRunUseParams) (MeterAgentRunUseRow, error) {
+	row := db.QueryRow(ctx, meterAgentRunUse, arg.Batch, arg.Mode, arg.Conversion)
+	var i MeterAgentRunUseRow
+	err := row.Scan(&i.Runs, &i.MeteredMbMs)
+	return i, err
+}
+
 const meterSandboxRunningUse = `-- name: MeterSandboxRunningUse :one
 WITH due AS (
   SELECT u.sandbox_id, u.account_id, date_trunc('minute', u.updated_at) AS minute,

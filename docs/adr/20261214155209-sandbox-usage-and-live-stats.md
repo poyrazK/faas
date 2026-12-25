@@ -1,6 +1,6 @@
 # ADR-20261214155209 · Sandbox usage and live stats
 
-- **Status:** proposed (owner decisions 2026-12-14; amendment 1, billing, 2026-12-16)
+- **Status:** proposed (owner decisions 2026-12-14; amendment 1, billing, 2026-12-16; amendment 3, agent runs, 2026-12-24)
 - **Date:** 2026-12-14
 - **Amends:** ADR-20261027090013 step 11 (session usage is measured but not
   shown); ADR-20261027090013 §4 (sandbox data plane).
@@ -306,3 +306,46 @@ nodes without the ladder.
 **Cost.** One `fs_usage` round trip over vsock per call that leaves the
 session quiet. A session with calls in flight back to back is read once its
 last one ends, and at the interval.
+
+## Amendment 3: hosted agent runs bill into the same meter (owner decision 2026-12-24)
+
+**Problem.** agentd records a hosted agent run's measured compute in
+`agent_run_usage` (ADR-20261027090011), and nothing billed it: the `agent`
+meter of that ADR's rollout step 3 was never built. A run drew on neither
+the plan's GB-hours nor the spend cap. With the `agents` capability about to
+open to every plan (ADR-20261222150000), an account on Hobby or above could
+run agents at its full concurrency for free: at the $0.05 rate about $74,
+$370 and $2,900 a month on Hobby, Pro and Scale.
+
+**Owner decision (2026-12-24).** Bill agent runs before the beta opens, in
+the meter apps and sandbox sessions share.
+
+**Design.**
+
+- A run's VM is a sandbox VM, and its usage record already carries
+  `billable_mb_ms` under the same floor and overhead as a session. apid's
+  sweep meters each record once, in whole MB-seconds, under
+  `sandbox_running_billing_mode`, into the meter amendment 1 built: `live`
+  writes a `usage_minutes` row of `meter_kind 'sandbox'` for the minute the
+  usage was recorded, keyed by the run's id in `instance_id` and
+  `sandbox_id`, at k = `AgentUsedRAMConversion`. `shadow` adds it to the
+  account's shadow month, and `off` only records the run as metered.
+- No new meter kind. A fifth `meter_kind` means replacing three CHECK
+  constraints on the partitioned usage tables and teaching every reader of
+  them a new value, for a VM that is priced exactly as a session is. The
+  cost: usage lists a run's row under sandbox running time, by its run id.
+- `agent_run_billing` is the cursor: one row per metered run, with the mode
+  it was metered under and what was billed. A run has one usage record, so
+  it is never metered again under another mode. The migration seeds every
+  run recorded before it as metered under `off`: nothing measured before
+  billing existed is billed. The pass reads the last week of records.
+- Everything downstream is unchanged, because the rows are ordinary sandbox
+  usage rows: the plan's included GB-hours, the $0.05 overage, the spend
+  cap's count, the Free allowance stop and the push to the billing
+  provider. Free cannot start an agent run (`AgentsPerAccount` is 0).
+- A sandbox session an agent run opens is a session and is billed as one,
+  as before. Model tokens are the customer's own provider bill.
+
+**Not in this amendment.** Network egress of sandbox and agent VMs, a stop
+at the spend cap, and a stop for non-payment follow in their own changes.
+
