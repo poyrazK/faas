@@ -3910,6 +3910,24 @@ ON CONFLICT (account_id,name,repository_id,pull_number,head_sha) DO UPDATE SET
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY(sqlc.arg(repeatable)::text[]);
 
+-- name: ListRerunnableSandboxJobPullRequestRuns :many
+-- Ended runs of a commit: all of them, or the one a Check belongs to. A Check
+-- number that is no longer the run's latest names an earlier attempt.
+SELECT r.id::text AS id FROM sandbox_job_pull_request_runs r
+WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.repository_id=sqlc.arg(repository_id) AND r.head_sha=sqlc.arg(head_sha)
+  AND r.state='done' AND (sqlc.arg(run_id)::text='' OR (r.id::text=sqlc.arg(run_id)::text AND EXISTS (
+    SELECT 1 FROM sandbox_job_pull_request_checks c WHERE c.run_id=r.id AND c.number=sqlc.arg(check_number)::int)))
+ORDER BY r.name, r.pull_number FOR UPDATE OF r;
+
+-- name: RerunSandboxJobPullRequestRun :exec
+-- Starts an ended run over, or ends the new attempt at once with a result.
+UPDATE sandbox_job_pull_request_runs SET
+    repository=sqlc.arg(repository), installation_id=sqlc.arg(installation_id),
+    state=CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF(sqlc.arg(result)::text,''), reason=sqlc.arg(reason),
+    stop_reason='', recheck=true, generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND state='done';
+
 -- name: ClaimSandboxJobPullRequestRun :one
 -- A waiting run is due when its delay ends. A running one is due only when
 -- its job ended, it must stop, or its pull request changed.
@@ -4019,6 +4037,8 @@ WITH open_run AS (
 )
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.head_sha, r.state,
     COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
+    -- The version GitHub last saw starts with the run's generation then.
+    (c.completed AND split_part(c.seen,'/',1)<>r.generation::text)::boolean AS restarted,
     due.version, COALESCE(c.check_id,0)::bigint AS check_id, c.number, c.completed, c.delivered, c.attempts, c.claim::text AS claim
 FROM claimed c JOIN due ON due.id=c.run_id JOIN sandbox_job_pull_request_runs r ON r.id=c.run_id;
 
