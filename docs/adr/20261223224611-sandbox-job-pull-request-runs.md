@@ -73,8 +73,8 @@ DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger
 - Saving needs the scope that saves a definition, and a repository the
   account's GitHub installation can read. Deleting a definition that has a
   trigger is refused, as for a stored workflow that uses it.
-- MCP gets matching tools. The CLI can't save definitions yet, so its trigger
-  commands arrive together with definition commands.
+- MCP gets matching tools. The CLI saves definitions with `gregale sandbox job
+  definition set` and triggers with `gregale sandbox job trigger set`.
 
 ### 3. Which pull requests run
 
@@ -83,7 +83,8 @@ each matching trigger. The record is unique per trigger, pull request and head
 commit, so a redelivered webhook starts nothing twice. A commit whose run
 stopped before it gave a verdict (replaced, closed, a draft, over a limit)
 starts over when a later event names it again, so reopening the pull request
-or pushing the commit back tests it. A verdict is never replaced.
+or pushing the commit back tests it. An event never replaces a verdict; only
+**Re-run** on GitHub does (amendment 1).
 
 An apid worker claims the record with a lease and reads the pull request again
 through githubd. It starts the job only if the pull request is still open, not
@@ -125,8 +126,8 @@ A cache key includes the requested ref. With a commit SHA as the ref, every
 push would miss. Pull request runs use `pull/<number>` as that part of the key
 instead. The key marks it as a pull request, so a branch with that name
 doesn't match. A second push reuses the first one's cache, and a pull request still
-can't write a cache that a branch or another pull request reads. Reading the
-base branch's cache on a first push is later work.
+can't write a cache that a branch or another pull request reads. A first push
+reads the base branch's cache (amendment 1).
 
 ### 7. One Check per definition
 
@@ -203,7 +204,10 @@ preview-database pull request handling. Turning it on is its own rollout step.
 4. CLI commands for definitions and triggers, the customer guide, a journey
    against a test repository, and the switch.
 
-Each step is one PR and stays off until step 4.
+Each step is one PR, and all four ship switched off. Turning the feature on is
+a rollout step: release, set both switches, pass
+`TestSandboxJobPullRequests`, then add `docs/sandbox-job-pull-requests.md` to
+`docs/customer-pages.json`, which publishes the guide.
 
 ## To verify
 
@@ -213,5 +217,38 @@ Each step is one PR and stays off until step 4.
 
 ## Not included
 
-GitHub's **Re-run** button, pushes to branches, comments with results, merge
+Pushes to branches, comments with results, merge
 commits, matrix runs, and pipelines on a pull request's commit.
+
+## Amendment 1 (2026-12-24): Re-run, and the base branch's cache
+
+**Re-run.** A test can fail for a reason outside the commit, and a new commit
+was the only way to test again. GitHub's **Re-run** on a Check
+(`check_run.rerequested`) now starts its run over, and re-running the whole
+suite (`check_suite.rerequested`) starts every ended run of the commit over.
+
+- GitHub sends both events to an App with `checks: write` without a
+  subscription, and only to the App that owns the Check.
+- A re-run may replace any result, a verdict included. It keeps the run's
+  record, under a new generation, and gets a new Check. A live run is left alone.
+- The worker's rules do not change. It reads the pull request first, so an old
+  commit, a closed pull request or a fork gets a new Check that says why it did
+  not run. The job uses the definition's active revision.
+- The request names the Check's number, and only the run's latest number
+  counts, so a repeated delivery starts nothing twice. A re-run over the
+  waiting-run limit fails and names the limit.
+- githubd passes the request to apid over `PublishGitHubEvent` with the type
+  `check.rerequested`. apid does not publish it as an event, so no automation
+  starts. An older apid refuses the type, and githubd drops the request.
+- The request is not stored in githubd's inbox. When apid is away, githubd
+  answers 503 and the delivery monitor asks GitHub to send it again.
+- It needs only `FAAS_SANDBOX_JOB_PULL_REQUESTS`, on both daemons.
+- A re-run works while the run's record is kept (§8).
+
+**The base branch's cache.** When a pull request has no cache of its own, its
+job reads the one a run of the base branch saved for the same definition key,
+files and template. The base branch is the one GitHub names when the job
+starts. The job saves only under the pull request's key, and after a hit saves
+nothing, so a pull request still can't change what its base branch reads. The
+base branch's cache comes from runs that name the branch as their ref, such as
+`gregale sandbox job definition run ci --repo acme/api --ref main`.

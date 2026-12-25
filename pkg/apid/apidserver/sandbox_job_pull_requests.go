@@ -24,6 +24,13 @@ func (s *server) recordSandboxJobPullRequest(ctx context.Context, acct state.Acc
 	return s.sandboxAPI.RecordPullRequest(ctx, acct, event)
 }
 
+func (s *server) rerunSandboxJobPullRequest(ctx context.Context, acct state.Account, event api.GitHubCheckRerunEvent) error {
+	if s.sandboxAPI == nil {
+		return nil
+	}
+	return s.sandboxAPI.RerunPullRequest(ctx, acct, event)
+}
+
 func (s *server) sandboxJobPullRequest(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error) {
 	provider, ok := s.githubd.(githubdgrpc.CIPullRequestService)
 	if !ok {

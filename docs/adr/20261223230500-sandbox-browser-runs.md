@@ -122,7 +122,7 @@ and `snapshot` may ask for up to `SandboxBrowseMaxChars`.
 
 `sandbox_desktop_runs` gains `view` and `confirm` (NULL on a desktop) and its
 help reason takes `payment`. `sandbox_actions` takes `browser_help_status`
-(kind CHECK v19). The table keeps its name.
+(kind CHECK v20). The table keeps its name.
 
 ### 9. Rollout
 

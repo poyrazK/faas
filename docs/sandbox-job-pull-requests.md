@@ -1,0 +1,109 @@
+# Run sandbox jobs on pull requests
+
+Save a job once, and Gregale runs it in a fresh sandbox on every pull request
+of a connected GitHub repository. The result is a GitHub Check on the pull
+request's latest commit, so you can make it a required check. You need no
+workflow file and no Gregale key in GitHub.
+
+You need the Hobby, Pro or Scale plan, and a
+[connected GitHub repository](github-connect-repository.md).
+
+## Set it up
+
+1. Write the job as `sandbox-job.json`. Leave out the source: each run uses
+   the pull request's commit.
+
+   ```json
+   {
+     "version": 1,
+     "steps": [
+       {"name": "install", "command": ["npm", "ci"]},
+       {"name": "test", "command": ["npm", "test"]}
+     ],
+     "timeout_seconds": 600
+   }
+   ```
+
+2. Save it under a name, and try it on a branch:
+
+   ```sh
+   gregale sandbox job definition set ci --file sandbox-job.json
+   gregale sandbox job definition run ci --repo acme/api --ref main
+   ```
+
+3. Run it on pull requests into `main`:
+
+   ```sh
+   gregale sandbox job trigger set ci --repo acme/api --base main
+   ```
+
+   Repeat `--base` for more branches. Without it, the job runs on every pull
+   request.
+
+Open a pull request or push to one. The Check `Gregale / ci` appears on its
+latest commit. To block merges until it passes, add `Gregale / ci` as a
+required status check in the repository's branch rules.
+
+## Read the result
+
+| Check | Meaning |
+|---|---|
+| Queued or in progress | The job waits for a free session, or runs. |
+| Success | Every step passed, and so did the definition's gates. |
+| Failure | A step or a gate failed, or the job could not start. The Check says which. |
+| Timed out | The job used all of its time. |
+| Cancelled | A newer commit replaced it, the pull request was closed, or someone cancelled the job. |
+| Action required | The commit was not tested: the pull request comes from a fork, or the definition now uses secrets. |
+
+The Check lists each step with its result, exit code and duration, and the
+test totals when the job has a JUnit report. It never holds logs or output
+values, because anyone can read the Checks of a public repository. The Check
+shows the command that reads the logs:
+
+```sh
+gregale sandbox job logs <job-id>
+```
+
+## Run it again
+
+Choose **Re-run** on the Check in GitHub to test the same commit again, for
+example after a flaky test. The new run gets its own Check and uses the latest
+saved definition. It works for the latest commit of an open pull request, for at
+least 7 days after the last run.
+
+## What runs, and what does not
+
+- **The latest commit.** The job tests the commit itself, not a merge with the
+  base branch. A new push cancels the older run.
+- **The saved plan.** Steps, memory, network and gates come from the saved
+  definition. A pull request can change the scripts that the steps call, but
+  not the steps. Saving the definition again applies to the next run.
+- **No drafts.** A draft runs once it is ready for review.
+- **No forks.** Gregale does not run a fork's code in your account. Push the
+  commits to a branch of the repository to test them.
+- **No secrets.** A definition with `secrets` or `registry_credentials` cannot
+  run on pull requests, because anyone who can push a branch could read them.
+
+Each pull request keeps its own dependency cache. Until it has one, it reads
+the cache of its base branch, and it can never change that cache. To fill the
+base branch's cache, run the job on the branch by name, for example after the
+lock file changes:
+
+```sh
+gregale sandbox job definition run ci --repo acme/api --ref main
+```
+
+Runs use your plan's sessions, GB-hours and spend cap like any other job. When
+no session is free, a run waits for up to an hour.
+
+## Stop
+
+```sh
+gregale sandbox job trigger delete ci
+```
+
+A definition that has a trigger cannot be deleted. Delete the trigger first:
+
+```sh
+gregale sandbox job definition delete ci
+```

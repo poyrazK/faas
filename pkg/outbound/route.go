@@ -90,7 +90,7 @@ func (w *routeAttemptWriter) WriteHeader(status int) {
 	}
 	w.status = status
 	w.rejection = w.header.Get("X-Gregale-Outbound-Rejection")
-	if w.canFall && routeFallbackStatus(status) {
+	if w.canFall && (routeFallbackStatus(status) || routeFallbackRejection(w.rejection)) {
 		w.discarded = true
 		return
 	}
@@ -130,6 +130,12 @@ func (w *routeAttemptWriter) Flush() {
 // (400, 403, 404) describe the request or configuration, so they return.
 func routeFallbackStatus(status int) bool {
 	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+}
+
+// routeFallbackRejection covers refusals that say only that Gregale cannot
+// serve its own model now: another target with the customer's key can.
+func routeFallbackRejection(rejection string) bool {
+	return rejection == ReasonSuppliedCredit || rejection == codeSuppliedNotFound || rejection == codeSuppliedUnavailable
 }
 
 func parseRoutePath(escapedPath string) (string, string, bool) {

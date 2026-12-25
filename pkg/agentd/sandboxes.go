@@ -49,6 +49,9 @@ type SandboxStore interface {
 	RenewSandbox(ctx context.Context, id, token string, ttl time.Duration, lastActivity time.Time) (agentstore.SandboxLease, error)
 	SetSandboxFrozen(ctx context.Context, id, token string, frozen bool) error
 	RequeueSandbox(ctx context.Context, id, token string) error
+	// SandboxPrivateDomains are the names a session may call
+	// (ADR-20261223130000 §2).
+	SandboxPrivateDomains(ctx context.Context, id string) ([]string, error)
 	FinishSandbox(ctx context.Context, id, token, state, code, message string) error
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
@@ -231,6 +234,9 @@ const (
 	// not start (ADR-20261207161113 §1), for example in an image without a
 	// Docker Engine.
 	sandboxOutcomeDocker = "docker_unavailable"
+	// sandboxOutcomePrivate: the guest could not start the session's
+	// private access (ADR-20261223130000 §2).
+	sandboxOutcomePrivate = "private_unavailable"
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -597,6 +603,11 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		BrowserRequestRules:  sandboxRequestRules(claim),
 		Docker:               claim.Docker,
 	}
+	if start.PrivateDomains, err = s.store.SandboxPrivateDomains(ctx, claim.ID); err != nil {
+		s.log.Warn("agentd: sandbox start waits for its private access", "sandbox_id", claim.ID, "err", err)
+		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
+		return
+	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
@@ -781,6 +792,10 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// every request (ADR-20261207161113 §1).
 		s.returnResume(ctx, claim, false, recvErr, &agentstore.SandboxRefusal{Code: sandboxOutcomeDocker,
 			Message: "Docker did not start: " + dockerRefused(recvErr).Detail})
+	case claim.Resuming && !ready && privateRefused(recvErr) != nil:
+		// As for Docker: it stays paused and shows why (ADR-20261223130000 §2).
+		s.returnResume(ctx, claim, false, recvErr, &agentstore.SandboxRefusal{Code: sandboxOutcomePrivate,
+			Message: "private access did not start: " + privateRefused(recvErr).Detail})
 	case claim.Resuming && !ready:
 		// A resume that never booted goes back to paused with its capture; a
 		// refused one waits for the next request.
@@ -801,6 +816,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
 	case dockerRefused(recvErr) != nil:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeDocker, "Docker did not start: " + dockerRefused(recvErr).Detail})
+	case privateRefused(recvErr) != nil:
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomePrivate, "private access did not start: " + privateRefused(recvErr).Detail})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -830,6 +847,16 @@ func egressProxyRefused(err error) bool {
 func dockerRefused(err error) *api.Problem {
 	p, ok := grpcerr.FromStatus(err)
 	if !ok || p == nil || p.Code != api.CodeSandboxDockerUnavailable {
+		return nil
+	}
+	return p
+}
+
+// privateRefused is the problem of a boot whose guest could not start
+// private access (ADR-20261223130000 §2), or nil.
+func privateRefused(err error) *api.Problem {
+	p, ok := grpcerr.FromStatus(err)
+	if !ok || p == nil || p.Code != api.CodeSandboxPrivateUnavailable {
 		return nil
 	}
 	return p
@@ -1215,10 +1242,10 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	captureID := uuid.NewString()
 	ss.mu.Lock()
 	ss.pausing, ss.captureID, ss.pauseAsked, ss.pauseVersions = true, captureID, s.now(), nil
-	base := deltaBaseKey(ss.restoredFrom)
+	base, cut := deltaBaseKey(ss.restoredFrom), ss.lease.PauseCutsCalls
 	ss.mu.Unlock()
-	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
-	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base}
+	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "cut_calls", cut, "capture_id", captureID)
+	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base, CutCalls: cut}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: pause}}); err != nil {
 		s.pauseRefused(ctx, ss, "send failed")
 	}

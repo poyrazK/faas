@@ -50,6 +50,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/sourcespool"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -315,6 +316,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	webhookSvc.DeliveryTargets = deliveryStore
 	webhookSvc.IssueCallbacks = storeAdapter.store
 	webhookSvc.RepairComments = githubrepair.NewStore(pool)
+	webhookSvc.AgentContexts = agentcontexts.New(pool)
 	webhookSvc.Installs = installsAdapter
 	webhookSvc.Source = source
 	webhookSvc.Reconcile = ghReconcile
@@ -355,6 +357,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		webhookSvc.PullRequestBranches = branches
 	}
 	webhookSvc.AutomationEvents = newApidAutomationEvents(os.Getenv, apidBridge, log)
+	sandboxJobPullRequests := strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1"
+	webhookSvc.SandboxJobReruns = newApidSandboxJobReruns(sandboxJobPullRequests, apidBridge)
 	// A missing GitHub App credential must stop push dispatch before source
 	// fetch; the branch-head check is a production freshness boundary.
 	webhookSvc.BranchHeads = githubd.NewUnavailableBranchHeads()
@@ -558,6 +562,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if realSvc != nil {
 		syncer := githubd.NewInstallationSyncer(lifecycleAdapter, realSvc)
 		syncer.Metrics = installationSyncMetrics
+		syncer.AgentContexts = agentcontexts.New(pool)
 		go githubd.RunInstallationSyncWorker(ctx, syncer, githubd.DefaultInstallationSyncInterval, log)
 	}
 	webhookSvc.InvalidateInstallationSecrets = secretResolver.Invalidate
@@ -604,8 +609,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}, log)
 		// ADR-20261223224611 §7: the worker always runs, so Checks it already
 		// follows get their result after the switch goes off.
-		go githubd.RunSandboxJobCheckWorker(ctx, agentstore.New(pool), checks,
-			strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1", log)
+		go githubd.RunSandboxJobCheckWorker(ctx, agentstore.New(pool), checks, sandboxJobPullRequests, log)
 	}
 
 	// The gRPC server hands out the RealService (full slice 8

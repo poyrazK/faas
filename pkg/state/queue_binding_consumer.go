@@ -98,6 +98,24 @@ func QueueBindingAppClass(observed WorkloadClass, executionMode string) Workload
 	return observed
 }
 
+// HostedAgentQueueBinding reports a function app's pull/worker binding: its
+// consumers are the app's hosted agent threads, which claim jobs with the
+// gregale_claim_work tool (ADR-20261214193800 amendment 1), not its
+// instances, so the app's own http class does not refuse it.
+func HostedAgentQueueBinding(mode string, class WorkloadClass, appType AppType) bool {
+	return appType == AppTypeFunction && mode == "pull" && class == WorkloadClassWorker
+}
+
+// validateAppQueueBinding checks a binding made on the app itself, where
+// hosted agents can consume. Environment graphs use the stricter
+// validateQueueBindingConsumer: agent queue tools read production only.
+func validateAppQueueBinding(row QueueBinding, appType AppType, appClass WorkloadClass) error {
+	if HostedAgentQueueBinding(row.Mode, row.WorkloadClass, appType) {
+		appClass = WorkloadClassWorker
+	}
+	return validateQueueBindingConsumer(row, appType, appClass)
+}
+
 func validateQueueBindingConsumer(row QueueBinding, appType AppType, appClass WorkloadClass) error {
 	if row.RetiredAt != nil || row.DeploymentScope != "" && !api.ValidProjectEnvironmentSlug(row.DeploymentScope) {
 		return ErrInvalidArgument

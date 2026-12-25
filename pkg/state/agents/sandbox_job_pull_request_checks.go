@@ -32,6 +32,8 @@ type SandboxJobPullRequestCheck struct {
 	// Completed and Delivered describe what GitHub last accepted.
 	Completed bool
 	Delivered string
+	// Restarted means the run started over since GitHub got its result.
+	Restarted bool
 	Attempts  int
 
 	version, claim string
@@ -52,7 +54,7 @@ func (s *Store) ClaimSandboxJobPullRequestCheck(ctx context.Context, start bool)
 	return SandboxJobPullRequestCheck{
 		RunID: row.ID, AccountID: row.AccountID, Definition: row.Name, Repository: row.Repository, InstallationID: row.InstallationID,
 		HeadSHA: row.HeadSha, State: row.State, Result: row.Result, Reason: row.Reason, JobID: row.JobID, Revision: int(row.Revision),
-		ID: row.CheckID, Number: int(row.Number), Completed: row.Completed, Delivered: row.Delivered, Attempts: int(row.Attempts),
+		ID: row.CheckID, Number: int(row.Number), Completed: row.Completed, Restarted: row.Restarted, Delivered: row.Delivered, Attempts: int(row.Attempts),
 		version: row.Version, claim: row.Claim,
 	}, nil
 }
@@ -68,7 +70,7 @@ func pullRequestCheckWrite(rows int64, err error) error {
 // the create, so a lost answer cannot leave two Checks with one number.
 func (s *Store) RenewSandboxJobPullRequestCheck(ctx context.Context, c SandboxJobPullRequestCheck) (SandboxJobPullRequestCheck, error) {
 	err := pullRequestCheckWrite(s.q.RenewSandboxJobPullRequestCheck(ctx, s.pool, sqlc.RenewSandboxJobPullRequestCheckParams{ID: c.RunID, Claim: c.claim}))
-	c.Number, c.ID, c.Completed, c.Delivered = c.Number+1, 0, false, ""
+	c.Number, c.ID, c.Completed, c.Restarted, c.Delivered = c.Number+1, 0, false, false, ""
 	return c, err
 }
 
