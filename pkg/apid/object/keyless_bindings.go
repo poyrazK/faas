@@ -1,6 +1,7 @@
 package object
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -91,10 +92,7 @@ func (s *Service) CloneBindingSecretValues(ctx context.Context, source state.Obj
 	if err != nil {
 		return nil, fmt.Errorf("read source binding variables: %w", err)
 	}
-	defaults := slices.ContainsFunc(rows, func(row state.AppSecret) bool {
-		return row.Key == api.WorkloadCredentialsEnv && row.ManagedObjectStorageCredentialID == source.ID
-	})
-	return s.keylessValuesAt(endpoint, source.ManagedPrefix, bucketName, defaults), nil
+	return s.keylessValuesAt(endpoint, source.ManagedPrefix, bucketName, ownsAWSDefaults(rows, source.ID)), nil
 }
 
 // keylessAWSDefaultsAvailable reports whether a keyless binding may set the
@@ -113,21 +111,29 @@ func keylessAWSDefaultsAvailable(rows []state.AppSecret, app state.App) bool {
 }
 
 // markAWSSDKDefaults sets AWSSDKDefaults on the keyless bindings in views
-// that own the AWS SDK credentials variable among an environment's secrets.
-func (s *Service) markAWSSDKDefaults(ctx context.Context, acct state.Account, app state.App, scope string, views []api.ObjectStorageComputeBinding) {
-	if !slices.ContainsFunc(views, func(v api.ObjectStorageComputeBinding) bool { return v.Keyless }) {
-		return
-	}
-	rows, err := s.Host.Store().ListAppSecretsInScope(ctx, acct.ID, app.ID, scope)
-	if err != nil {
-		// The flag is informational; the variables are what the app reads.
-		return
-	}
+// that own the AWS SDK credentials variable among their environment's secrets.
+func (s *Service) markAWSSDKDefaults(ctx context.Context, acct state.Account, app state.App, views []api.ObjectStorageComputeBinding) {
+	secrets := map[string][]state.AppSecret{}
 	for i := range views {
-		views[i].AWSSDKDefaults = views[i].Keyless && slices.ContainsFunc(rows, func(row state.AppSecret) bool {
-			return row.Key == api.WorkloadCredentialsEnv && row.ManagedObjectStorageCredentialID == views[i].ID
-		})
+		if !views[i].Keyless {
+			continue
+		}
+		rows, read := secrets[views[i].Scope]
+		if !read {
+			// The flag is informational; the variables are what the app reads.
+			rows, _ = s.Host.Store().ListAppSecretsInScope(ctx, acct.ID, app.ID, views[i].Scope)
+			secrets[views[i].Scope] = rows
+		}
+		views[i].AWSSDKDefaults = ownsAWSDefaults(rows, views[i].ID)
 	}
+}
+
+// ownsAWSDefaults reports whether bindingID set the AWS SDK defaults in rows,
+// its environment's secrets.
+func ownsAWSDefaults(rows []state.AppSecret, bindingID string) bool {
+	return slices.ContainsFunc(rows, func(row state.AppSecret) bool {
+		return row.Key == api.WorkloadCredentialsEnv && row.ManagedObjectStorageCredentialID == bindingID
+	})
 }
 
 // SameDeploymentScope compares deployment scopes, reading the production
@@ -190,6 +196,23 @@ func (s *Service) keylessBucketNameProblem(ctx context.Context, acct state.Accou
 	return nil, nil
 }
 
+// preferScope drops a bucket's binding in the other production lane when scope
+// has its own: while a first production release starts, an app holds one in
+// both. An app in a production release (released) uses only scope's own ones, so
+// revoking its production binding does not fall back to the replaced one.
+func preferScope(held []heldKeylessBucket, scope string, released bool) []heldKeylessBucket {
+	scope = cmp.Or(scope, api.DefaultEnvScope)
+	own := map[string]bool{}
+	for _, h := range held {
+		if cmp.Or(h.binding.ManagedScope, api.DefaultEnvScope) == scope {
+			own[h.bucket.ID] = true
+		}
+	}
+	return slices.DeleteFunc(held, func(h heldKeylessBucket) bool {
+		return (released || own[h.bucket.ID]) && cmp.Or(h.binding.ManagedScope, api.DefaultEnvScope) != scope
+	})
+}
+
 // ResolveKeylessBinding picks the keyless binding caller holds in scope for
 // bucketName (or its only one when bucketName is empty and fallback is
 // allowed). found is false when none applies.
@@ -198,6 +221,11 @@ func (s *Service) ResolveKeylessBinding(ctx context.Context, acct state.Account,
 	if err != nil {
 		return state.ObjectS3Credential{}, state.ObjectBucket{}, false, err
 	}
+	released, err := state.AppInProductionRelease(ctx, s.Host.Store(), caller)
+	if err != nil {
+		return state.ObjectS3Credential{}, state.ObjectBucket{}, false, err
+	}
+	held = preferScope(held, scope, released)
 	if bucketName == "" {
 		if !onlyWhenUnnamed || len(held) == 0 {
 			return state.ObjectS3Credential{}, state.ObjectBucket{}, false, nil
@@ -274,7 +302,7 @@ func (s *Service) retryKeylessConversion(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	views := []api.ObjectStorageComputeBinding{viewObjectStorageComputeBinding(credential)}
-	s.markAWSSDKDefaults(r.Context(), acct, app, credential.ManagedScope, views)
+	s.markAWSSDKDefaults(r.Context(), acct, app, views)
 	s.refreshBindingRuntime(w, r, acct, app, bucket, store, credential.ID, pending, views[0], "object_storage.compute_binding_made_keyless")
 }
 

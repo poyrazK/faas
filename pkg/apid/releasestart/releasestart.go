@@ -23,8 +23,8 @@ import (
 
 const (
 	// The whole start must answer within api.ProjectReleaseStartTimeout.
-	// bindTimeout bounds making the database logins, one after another on each
-	// database. readyTimeout bounds making the copies and the wait for them to
+	// bindTimeout bounds making the bucket keys, and then the database logins,
+	// one after another on each database. readyTimeout bounds making the copies and the wait for them to
 	// answer; a cold boot is a few seconds.
 	bindTimeout    = 35 * time.Second
 	readyTimeout   = 60 * time.Second
@@ -55,6 +55,11 @@ type Steps struct {
 	Bind func(ctx context.Context, app state.App, sourceID string) (string, *api.Problem)
 	// Unbind deletes a binding Bind created.
 	Unbind func(ctx context.Context, app state.App, bindingID string) error
+	// BindBucket gives the app a production key like its default bucket binding
+	// sourceID, on the same bucket. A failed start revokes it with the copied
+	// values; BucketKeyRevoked then records that.
+	BindBucket       func(ctx context.Context, app state.App, sourceID string) (state.ProjectReleaseStartBucketKey, *api.Problem)
+	BucketKeyRevoked func(ctx context.Context, app state.App, key state.ProjectReleaseStartBucketKey)
 	// Copy creates a live deployment of the source's artifact in production
 	// that takes no traffic.
 	Copy func(ctx context.Context, source state.Deployment) (state.Deployment, error)
@@ -117,6 +122,11 @@ func (s Service) Preview(ctx context.Context, project state.Project, limits api.
 				view.PostgresBindings = append(view.PostgresBindings, b.EnvironmentKey)
 			}
 		}
+		for _, b := range item.Buckets {
+			if b.SourceID != "" && b.ProductionID == "" {
+				view.BucketBindings = append(view.BucketBindings, b.Prefix)
+			}
+		}
 		if replace {
 			view.ReplacedVariables, view.ReplacedSecrets = item.ChangedVariables, item.ChangedSecrets
 		}
@@ -142,8 +152,8 @@ func checkable(app state.App) bool {
 }
 
 var connectionNames = map[string]string{
-	"object_storage": "an object storage bucket", "managed_secret": "a managed secret",
-	"secret_group": "a secret group", "secret_sync": "a secret sync", "operations": "operations",
+	"managed_secret": "a managed secret",
+	"secret_group":   "a secret group", "secret_sync": "a secret sync", "operations": "operations",
 	"mcp_readiness": "an MCP readiness policy", "binding_policy": "an enforced binding policy",
 }
 
@@ -165,6 +175,7 @@ func blockers(start state.ProjectReleaseStart, limits api.Limits, replace bool) 
 	for _, app := range start.Apps {
 		appBlockers(app, limits, replace, add)
 	}
+	bucketKeyBlockers(start, add)
 	return out
 }
 
@@ -188,6 +199,7 @@ func appBlockers(app state.ProjectReleaseStartApp, limits api.Limits, replace bo
 		add("connection_not_supported", app.Slug, "the app uses %s, which a release start cannot move yet", name)
 	}
 	postgresBlockers(app, limits, add)
+	bucketBlockers(app, add)
 	if changed := append(append([]string{}, app.ChangedVariables...), app.ChangedSecrets...); len(changed) > 0 && !replace {
 		add("production_values_differ", app.Slug, "production has other values for %s, which no deployment reads today; replace them with --replace-production-values", strings.Join(changed, ", "))
 	}
@@ -223,6 +235,40 @@ func postgresBlockers(app state.ProjectReleaseStartApp, limits api.Limits, add f
 	}
 }
 
+func bucketBlockers(app state.ProjectReleaseStartApp, add func(code, app, format string, args ...any)) {
+	for _, b := range app.Buckets {
+		switch b.Blocked {
+		case state.ReleaseStartBindingNotReady:
+			add("bucket_not_ready", app.Slug, "the bucket %s is being created or deleted; try again when it is ready", b.BucketName)
+		case state.ReleaseStartBindingDiffers:
+			add("production_binding_differs", app.Slug, "production has another bucket binding for the %s_* variables, which no deployment uses today; delete binding %s on bucket %s first", b.Prefix, b.ProductionID, b.BucketName)
+		}
+	}
+	if app.BucketsCloning {
+		add("environment_clone_running", app.Slug, "an environment is being cloned from production with this app's buckets; try again when the clone is ready or cleaned up")
+	}
+	for _, name := range app.BucketClashes {
+		add("production_bucket_exists", app.Slug, "production has another bucket named %s, so the one in use cannot move there; delete the production bucket no deployment uses first", name)
+	}
+}
+
+// bucketKeyBlockers reports buckets without room for the new keys. Several
+// apps can hold keys on one bucket.
+func bucketKeyBlockers(start state.ProjectReleaseStart, add func(code, app, format string, args ...any)) {
+	missing := map[string]int{}
+	for _, app := range start.Apps {
+		for _, b := range app.Buckets {
+			if b.ProductionID != "" {
+				continue
+			}
+			missing[b.BucketID]++
+			if missing[b.BucketID]+b.BucketKeys == api.MaxObjectS3CredentialsPerBucket+1 {
+				add("bucket_key_limit", app.Slug, "bucket %s has %d keys and needs room for more; a bucket holds at most %d, so revoke one that is not used", b.BucketName, b.BucketKeys, api.MaxObjectS3CredentialsPerBucket)
+			}
+		}
+	}
+}
+
 func changedProblem() *api.Problem {
 	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Production changed",
 		"an app, value or deployment changed after the plan; production still serves as before. Plan again")
@@ -244,7 +290,7 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 		return state.ProjectReleaseSet{}, s.unavailable("copy production values", err)
 	}
 	var members []state.ProjectReleaseMember
-	bound, problem := s.bind(ctx, preview)
+	made, problem := s.bind(ctx, preview)
 	if problem == nil {
 		prepareCtx, cancel := context.WithTimeout(ctx, readyTimeout)
 		defer cancel()
@@ -264,7 +310,7 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 			problem = s.unavailable("publish the release", err)
 		}
 	}
-	return s.settle(ctx, project, copied, bound, members, problem)
+	return s.settle(ctx, project, copied, made, members, problem)
 }
 
 type boundDatabase struct {
@@ -272,14 +318,54 @@ type boundDatabase struct {
 	id  string
 }
 
-// bind gives every app its production database bindings and returns the ones
-// it created. Bindings of one database are made one after another, because a
+type boundBucket struct {
+	app state.App
+	key state.ProjectReleaseStartBucketKey
+}
+
+// bound is what bind created.
+type bound struct {
+	databases []boundDatabase
+	buckets   []boundBucket
+}
+
+// bind gives every app its production bucket keys and database bindings and
+// returns the ones it created. Bindings of one database are made one after another, because a
 // provider runs one operation on a database at a time. When time runs out it
 // returns none, so the ones made stay: the next start continues with them, and
 // a project with many bindings gets there.
-func (s Service) bind(ctx context.Context, preview Preview) ([]boundDatabase, *api.Problem) {
+func (s Service) bind(ctx context.Context, preview Preview) (bound, *api.Problem) {
 	ctx, cancel := context.WithTimeout(ctx, bindTimeout)
 	defer cancel()
+	var made bound
+	var problem *api.Problem
+	if made.buckets, problem = s.bindBuckets(ctx, preview); problem == nil {
+		made.databases, problem = s.bindDatabases(ctx, preview)
+	}
+	if problem != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return bound{}, api.ErrCapacity(fmt.Sprintf("the production database logins and bucket keys need more time; production still serves as before. %d were created and are kept; plan and start again to continue", len(made.databases)+len(made.buckets)))
+	}
+	return made, problem
+}
+
+// bindBuckets makes the keys one after another: each is a few local writes.
+func (s Service) bindBuckets(ctx context.Context, preview Preview) (made []boundBucket, problem *api.Problem) {
+	for _, item := range preview.Start.Apps {
+		for _, b := range item.Buckets {
+			if b.ProductionID != "" {
+				continue
+			}
+			key, problem := s.Steps.BindBucket(ctx, preview.apps[item.AppID], b.SourceID)
+			if problem != nil {
+				return made, problem
+			}
+			made = append(made, boundBucket{preview.apps[item.AppID], key})
+		}
+	}
+	return made, nil
+}
+
+func (s Service) bindDatabases(ctx context.Context, preview Preview) ([]boundDatabase, *api.Problem) {
 	type request struct {
 		app    state.App
 		source string
@@ -295,7 +381,7 @@ func (s Service) bind(ctx context.Context, preview Preview) ([]boundDatabase, *a
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
-		bound []boundDatabase
+		made  []boundDatabase
 		first *api.Problem
 	)
 	slots := make(chan struct{}, checkParallel)
@@ -313,7 +399,7 @@ func (s Service) bind(ctx context.Context, preview Preview) ([]boundDatabase, *a
 				id, problem := s.Steps.Bind(ctx, r.app, r.source)
 				mu.Lock()
 				if id != "" {
-					bound = append(bound, boundDatabase{r.app, id})
+					made = append(made, boundDatabase{r.app, id})
 				}
 				if problem != nil && first == nil {
 					first = problem
@@ -323,10 +409,7 @@ func (s Service) bind(ctx context.Context, preview Preview) ([]boundDatabase, *a
 		})
 	}
 	wg.Wait()
-	if first != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, api.ErrCapacity(fmt.Sprintf("the production database logins need more time; production still serves as before. %d were created and are kept; plan and start again to continue", len(bound)))
-	}
-	return bound, first
+	return made, first
 }
 
 // unbind revokes the bindings a failed start created. They are already marked
@@ -355,7 +438,7 @@ func (s Service) unavailable(step string, err error) *api.Problem {
 
 // settle removes a failed start's copies. When the publication's result was
 // lost but it did commit, the release is active and nothing is removed.
-func (s Service) settle(ctx context.Context, project state.Project, copied state.ProjectReleaseStartCopy, bound []boundDatabase, members []state.ProjectReleaseMember, problem *api.Problem) (state.ProjectReleaseSet, *api.Problem) {
+func (s Service) settle(ctx context.Context, project state.Project, copied state.ProjectReleaseStartCopy, made bound, members []state.ProjectReleaseMember, problem *api.Problem) (state.ProjectReleaseSet, *api.Problem) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	active, err := s.Active.ActiveProjectReleaseSet(ctx, project.AccountID, project.ID, "production")
@@ -372,12 +455,18 @@ func (s Service) settle(ctx context.Context, project state.Project, copied state
 			s.Steps.Warn("project release start could not retire a copy", "deployment_id", member.DeploymentID, "err", err)
 		}
 	}
-	for _, b := range bound {
+	for _, b := range made.databases {
 		copied.Bindings = append(copied.Bindings, b.id)
+	}
+	for _, b := range made.buckets {
+		copied.BucketKeys = append(copied.BucketKeys, b.key)
 	}
 	switch err := s.Starts.DiscardProjectReleaseStartValues(ctx, project.AccountID, project.ID, copied); {
 	case err == nil:
-		s.unbind(ctx, bound)
+		for _, b := range made.buckets {
+			s.Steps.BucketKeyRevoked(ctx, b.app, b.key)
+		}
+		s.unbind(ctx, made.databases)
 	case errors.Is(err, state.ErrConflict):
 		// Another start won: its release uses these values and bindings.
 	default:
