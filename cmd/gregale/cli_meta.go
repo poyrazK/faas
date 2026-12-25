@@ -8296,7 +8296,7 @@ var cliCommands = []cliCommand{
 				{Name: "compare", Short: "Compare a saved funnel before and after a deploy", Positionals: []string{"<key>"}, Notes: []string{
 					"Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too."}, Examples: []string{
 					"gregale insight saved compare checkout-conv --app web --project shop",
-					"gregale insight saved compare checkout-conv --app web --deployment DEPLOYMENT_ID --save --project shop"}, Flags: append(insightCohortMetaScope(),
+					"gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop"}, Flags: append(insightCohortMetaScope(),
 					cliFlag{Name: "app", Short: "the app whose deploy to compare around", Value: "SLUG", Req: true},
 					cliFlag{Name: "deployment", Short: "deployment ID (default the app's latest deploy)", Value: "ID"},
 					cliFlag{Name: "segment-property", Short: "break the change down by this property of the first step's event", Value: "KEY"},
