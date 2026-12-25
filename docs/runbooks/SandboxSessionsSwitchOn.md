@@ -730,8 +730,8 @@ route, table and outboundd worker (section 7). Before turning them on:
   nodes. On an older image `request_help` answers the model an error and the
   run goes on without a person.
 - `faas_sandbox_browser_help` and the live view are on.
-- The `desktop_runs` platform flag owns `POST` and `GET
-  /v1/sandboxes/{id}/runs`, so an account needs it for browser runs too. Its
+- The `desktop_runs` platform flag owns `POST /v1/browser-runs`, and `POST`
+  and `GET /v1/sandboxes/{id}/runs`, so an account needs it for browser runs too. Its
   rules must include Hobby before Hobby accounts can start one.
 
 Then, in two converges (`group_vars/control_plane/sandbox_sessions.yml`):
@@ -744,7 +744,8 @@ Then, in two converges (`group_vars/control_plane/sandbox_sessions.yml`):
 
 Verify: a run on a browser session whose goal reads a page ends `succeeded`;
 one that must sign in reaches `waiting_for_person`, and goes on after a person
-takes control in the live view and hands it back. A `click` on
+takes control in the live view and hands it back. A `POST /v1/browser-runs`
+run ends `succeeded` and its session closes with outcome `run_ended`. A `click` on
 `/v1/sandboxes/{id}/actions` meanwhile answers `sandbox_desktop_run_active`.
 
 Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
