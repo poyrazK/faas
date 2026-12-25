@@ -74,6 +74,11 @@ gh api repos/poyrazK/faas/rulesets/19061133 \
 | `light: tests (shard 3)` | `-race` tests of changed packages and the §6.2 invariants; when `pkg/apid/apidserver` changed, its tests related to the change (no `-race`) | `ci-light.yml:tests` |
 | `boot-contract (production config)` | Daemons boot from production-rendered config with production capabilities (issue #1529 / ADR-075) | `ci-light.yml:boot-contract` (same name in `ci.yml`) |
 
+Draft pull requests run nothing: their checks show as skipped, and the test
+shard contexts stay missing until the pull request is marked ready.
+`boot-contract` runs its tests only when a change can affect how apid or imaged
+boots, and otherwise succeeds.
+
 A light test shard with no affected packages succeeds immediately, so a
 docs-only change still reports every required context.
 

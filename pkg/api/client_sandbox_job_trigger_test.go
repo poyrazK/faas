@@ -1,0 +1,60 @@
+package api
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestSandboxJobTriggerValidate(t *testing.T) {
+	many := make([]string, SandboxJobTriggerBranchesMax+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("release-%d", i)
+	}
+	for _, tc := range []struct {
+		name    string
+		trigger SandboxJobTrigger
+		ok      bool
+	}{
+		{"every base branch", SandboxJobTrigger{Repository: "acme/api"}, true},
+		{"named branches", SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release/1.x"}}, true},
+		{"most branches", SandboxJobTrigger{Repository: "acme/api", BaseBranches: many[1:]}, true},
+		{"too many branches", SandboxJobTrigger{Repository: "acme/api", BaseBranches: many}, false},
+		{"no repository", SandboxJobTrigger{}, false},
+		{"bad installation", SandboxJobTrigger{Repository: "acme/api", InstallationID: -1}, false},
+		{"empty branch", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{""}}, false},
+		{"wildcard", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{"release/*"}}, false},
+		{"full ref", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{"refs/heads/main"}}, false},
+		{"space", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{"my branch"}}, false},
+		{"repeated", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{"main", "main"}}, false},
+		{"long branch", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{strings.Repeat("a", SandboxJobTriggerBranchMaxBytes+1)}}, false},
+		{"pushes too", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{"main"}, PushBranches: []string{"main", "release/1.x"}}, true},
+		{"only pushes", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true}, true},
+		{"nothing", SandboxJobTrigger{Repository: "acme/api", SkipPullRequests: true}, false},
+		{"base branch without pull requests", SandboxJobTrigger{Repository: "acme/api", BaseBranches: []string{"main"}, PushBranches: []string{"main"}, SkipPullRequests: true}, false},
+		{"push wildcard", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"*"}}, false},
+		{"too many push branches", SandboxJobTrigger{Repository: "acme/api", PushBranches: many}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if prob := tc.trigger.Validate(); (prob == nil) != tc.ok {
+				t.Fatalf("Validate() = %v, want ok %v", prob, tc.ok)
+			}
+		})
+	}
+}
+
+func TestSandboxJobDefinitionValidateTrigger(t *testing.T) {
+	plain := CreateSandboxJobRequest{Command: []string{"make", "test"}}
+	if prob := plain.ValidateTrigger(); prob != nil {
+		t.Fatalf("plain definition refused: %v", prob)
+	}
+	secret := plain
+	secret.Secrets = []SandboxJobSecretRef{{Env: "TOKEN", Reference: "web/production/TOKEN"}}
+	registry := plain
+	registry.RegistryCredentials = &SandboxRegistryCredentials{}
+	for name, spec := range map[string]CreateSandboxJobRequest{"secrets": secret, "registry credentials": registry} {
+		if spec.ValidateTrigger() == nil {
+			t.Fatalf("a definition with %s may run on pull requests", name)
+		}
+	}
+}

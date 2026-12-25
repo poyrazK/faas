@@ -101,10 +101,10 @@ func renderRolloutDecisions(w io.Writer, d api.DeploymentResponse) {
 		}
 		return
 	}
-	_, _ = fmt.Fprintf(w, "rollout: %s at %d%% traffic (step %d/%d)\n",
-		nonEmptyProgressState(d.RolloutState, d.Status), d.TrafficPercent, min(d.CanaryStep+1, d.CanaryTotalSteps), d.CanaryTotalSteps)
+	_, _ = fmt.Fprintf(w, "rollout: %s at %s (step %d/%d)\n",
+		nonEmptyProgressState(d.RolloutState, d.Status), rolloutPosition(d), min(d.CanaryStep+1, d.CanaryTotalSteps), d.CanaryTotalSteps)
 	if d.RolloutHold != nil {
-		_, _ = fmt.Fprintf(w, "  held since %s: %s\n", d.RolloutHold.DecidedAt, describeRolloutDecision(d.RolloutHold))
+		_, _ = fmt.Fprintf(w, "  held since %s: %s\n", d.RolloutHold.DecidedAt, describeRolloutHold(d))
 		renderTrafficEventLoss(w, d.RolloutHold.EventLossPromotion)
 	}
 	if d.RolloutDecision != nil {

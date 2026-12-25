@@ -914,6 +914,10 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, p)
 		return
 	}
+	if p := s.prepareCanaryAudience(r.Context(), acct, app, &req); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	release.ApplyDefault(r.Context(), s.store, s.log, app, acct.Plan, &req)
 	if ap := s.releaseApprovalCanaryProblem(r.Context(), app, &req); ap != nil {
 		api.WriteProblem(w, ap)
