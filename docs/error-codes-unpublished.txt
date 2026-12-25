@@ -244,5 +244,9 @@ outbound_ai_tasks_unavailable
 # Service marketplace (internal, ADR-20261224104108).
 market_*
 
+# AI models Gregale supplies (dark, ADR-20261223123851).
+gregale_models_unavailable
+gregale_model_*
+
 # First production release of a project (dark, ADR-20261223170000).
 project_release_start_*

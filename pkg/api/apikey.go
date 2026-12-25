@@ -394,6 +394,10 @@ const (
 	// sandboxes:write includes reads.
 	ScopeSandboxesRead  = "sandboxes:read"
 	ScopeSandboxesWrite = "sandboxes:write"
+	// ScopeSandboxesIdentity starts and enters sessions that can mint OIDC
+	// identity tokens (ADR-20261223213000). No other sandbox scope includes
+	// it, and it grants no route on its own.
+	ScopeSandboxesIdentity = "sandboxes:identity"
 	// Issue #395 / ADR-045: env:read scopes the GET endpoint;
 	// env:write scopes PUT/DELETE. Distinct codes from secrets:* so
 	// the secret-quota bypass argument is closed — a customer can't
@@ -511,7 +515,26 @@ const (
 	// ScopePlatformTenantHealthRead lets a tenant read its own health score,
 	// without the owner's margin (ADR-20261220191127 §4).
 	ScopePlatformTenantHealthRead = "platform_tenant:health:read"
+	// ScopePlatformTenantAgentKeysManage lets a tenant store and remove its
+	// own model provider keys for agents it buys (ADR-20261222164500 §5).
+	ScopePlatformTenantAgentKeysManage = "platform_tenant:agents:keys"
+	// The other agents scopes let a tenant see the agents its plan lists and
+	// its own runs, start and cancel runs, and decide the approvals the
+	// seller assigned to it (§8).
+	ScopePlatformTenantAgentsRead    = "platform_tenant:agents:read"
+	ScopePlatformTenantAgentsRun     = "platform_tenant:agents:run"
+	ScopePlatformTenantAgentsApprove = "platform_tenant:agents:approve"
 )
+
+// PlatformTenantAgentScope reports whether scope is one a tenant token may
+// carry for the agents the tenant buys.
+func PlatformTenantAgentScope(scope string) bool {
+	switch scope {
+	case ScopePlatformTenantAgentKeysManage, ScopePlatformTenantAgentsRead, ScopePlatformTenantAgentsRun, ScopePlatformTenantAgentsApprove:
+		return true
+	}
+	return false
+}
 
 // validScopes is the closed set of scope strings the API accepts. The
 // order is not significant — callers can pass scopes in any order.
@@ -528,6 +551,7 @@ var validScopes = map[string]struct{}{
 	ScopeRunsWrite:                  {},
 	ScopeSandboxesRead:              {},
 	ScopeSandboxesWrite:             {},
+	ScopeSandboxesIdentity:          {},
 	ScopeEnvRead:                    {},
 	ScopeEnvWrite:                   {},
 	ScopeRegistryCredentialsRead:    {},
@@ -646,6 +670,10 @@ var (
 	// They keep apps:read and deploy:write compatibility.
 	ScopesSandboxesReadSurface  = []string{ScopeAdmin, ScopeAppsRead, ScopeSandboxesRead, ScopeSandboxesWrite}
 	ScopesSandboxesWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeSandboxesWrite}
+
+	// ScopesSandboxesIdentitySurface is needed on top of the write surface
+	// for a session with an OIDC identity (ADR-20261223213000).
+	ScopesSandboxesIdentitySurface = []string{ScopeAdmin, ScopeSandboxesIdentity}
 
 	// ScopesDeploymentReadSurface: read one deployment by opaque ID.
 	// deploy:write is admitted so a least-privilege CI token can poll the

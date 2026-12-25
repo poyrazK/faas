@@ -10,6 +10,7 @@
 package sandboxtoken
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
@@ -38,10 +39,13 @@ const filePrefix = "sbxf1"
 const keyInfo = "gregale sandbox session ed25519 v2"
 
 // maxBytes bounds a token before any decoding; maxFileBytes a file link's,
-// which names a workspace path of up to api.SandboxFileLinkMaxPathBytes.
+// which names a workspace path of up to api.SandboxFileLinkMaxPathBytes, and
+// maxPreviewBytes a preview token's, which carries user data of up to
+// api.SandboxPreviewUserDataMaxBytes. A preview token must fit a cookie.
 const (
-	maxBytes     = 1024
-	maxFileBytes = 2048
+	maxBytes        = 1024
+	maxFileBytes    = 2048
+	maxPreviewBytes = 2048
 )
 
 // ErrToken is a token that is malformed, forged, for another format or key,
@@ -121,6 +125,10 @@ type PreviewClaims struct {
 	// §1); empty, from a token minted before modes, is control. The gateway
 	// tells the guest with the PreviewModeHeader.
 	Mode string `json:"m,omitempty"`
+	// UserData is the account's own JSON object about who the token was
+	// minted for (ADR-20261223210000 §1), printable ASCII. The gateway hands
+	// it to the guest in the PreviewUserDataHeader.
+	UserData string `json:"u,omitempty"`
 }
 
 // Preview token modes, and the header the gateway names a request's mode
@@ -129,6 +137,8 @@ const (
 	PreviewModeView    = "view"
 	PreviewModeControl = "control"
 	PreviewModeHeader  = "Gregale-Preview-Mode"
+	// PreviewUserDataHeader carries a preview token's UserData to the guest.
+	PreviewUserDataHeader = "Gregale-Preview-User-Data"
 )
 
 // EffectiveMode is c's mode: view only when the token says so.
@@ -139,8 +149,26 @@ func (c PreviewClaims) EffectiveMode() string {
 	return PreviewModeControl
 }
 
-// SignPreview returns the preview token for c.
-func (i *Issuer) SignPreview(c PreviewClaims) (string, error) { return i.sign(previewPrefix, c) }
+// ErrPreviewTokenTooLong: a preview token's user data would make it longer
+// than VerifyPreview accepts.
+var ErrPreviewTokenTooLong = errors.New("sandboxtoken: the preview token is too long")
+
+// SignPreview returns the preview token for c, or ErrPreviewTokenTooLong.
+func (i *Issuer) SignPreview(c PreviewClaims) (string, error) {
+	// Without HTML escaping, which would turn each <, > and & of the user
+	// data into six bytes.
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(c); err != nil {
+		return "", err
+	}
+	token := i.signBody(previewPrefix, bytes.TrimSuffix(body.Bytes(), []byte("\n")))
+	if len(token) > maxPreviewBytes {
+		return "", ErrPreviewTokenTooLong
+	}
+	return token, nil
+}
 
 // FileClaims is what a file link grants: reading (or, with Write, writing)
 // one workspace path of one session through the data plane's
@@ -198,8 +226,12 @@ func (i *Issuer) sign(format string, claims any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return i.signBody(format, body), nil
+}
+
+func (i *Issuer) signBody(format string, body []byte) string {
 	signed := format + "." + i.pub.ID + "." + encoding.EncodeToString(body)
-	return signed + "." + encoding.EncodeToString(ed25519.Sign(i.priv, []byte(signed))), nil
+	return signed + "." + encoding.EncodeToString(ed25519.Sign(i.priv, []byte(signed)))
 }
 
 // Verifier checks tokens against the public keys it was given, which
@@ -247,7 +279,7 @@ func (v *Verifier) Verify(token string, now time.Time) (Claims, error) {
 // returns what it grants.
 func (v *Verifier) VerifyPreview(token string, now time.Time) (PreviewClaims, error) {
 	var c PreviewClaims
-	if v.verify(previewPrefix, token, &c) != nil || c.SandboxID == "" || c.AccountID == "" || c.Port < 1 || c.Port > 65535 ||
+	if len(token) > maxPreviewBytes || v.verifyAny(previewPrefix, token, &c) != nil || c.SandboxID == "" || c.AccountID == "" || c.Port < 1 || c.Port > 65535 ||
 		!now.Before(c.ExpiresAt) {
 		return PreviewClaims{}, ErrToken
 	}

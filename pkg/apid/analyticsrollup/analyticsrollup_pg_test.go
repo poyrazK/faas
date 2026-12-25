@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 func TestRollupReadsGroupFoldAndSplitByHour(t *testing.T) {
@@ -98,6 +99,22 @@ func TestRollupReadsGroupFoldAndSplitByHour(t *testing.T) {
 	}
 	if statuses["200"] != 95 || statuses["500"] != 10 || statuses["201"] != 1 {
 		t.Fatalf("status groups = %v", statuses)
+	}
+	q.GroupBy = "status_class"
+	groups, err = analyticsrollup.Read(ctx, store, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classes := map[string]int64{}
+	for _, g := range groups {
+		classes[g.Dimension] += g.Requests
+	}
+	if len(classes) != 2 || classes["2xx"] != 96 || classes["5xx"] != 10 {
+		t.Fatalf("status class groups = %v, want 2xx 96 and 5xx 10", classes)
+	}
+	// The raw fallback query knows the dimension too.
+	if _, err := store.RequestTelemetryAnalyticsByDimension(ctx, sqlc.RequestTelemetryAnalyticsByDimensionParams{GroupBy: "status_class", Limit: 10}); err != nil {
+		t.Fatalf("raw status class groups: %v", err)
 	}
 
 	// The writer's __other__ and the reader's own fold merge into one group.
