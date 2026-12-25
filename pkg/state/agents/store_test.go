@@ -249,6 +249,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
+		// ADR-20261224213000: conversations.
+		"20261225155208100_agent_conversations.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
@@ -307,8 +309,8 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 	"20261224201203800_agent_page_sessions.sql",
-	"20261225153449100_agent_offer_trials_connections.sql", "20261225153449200_agent_offer_trials_connections_validate.sql",
-	"20261225153449400_agent_customer_schedules.sql"}
+	"20261225164427100_agent_offer_trials_connections.sql", "20261225164427200_agent_offer_trials_connections_validate.sql",
+	"20261225164427400_agent_customer_schedules.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
