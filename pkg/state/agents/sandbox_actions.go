@@ -219,6 +219,9 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 	case "back", "snapshot":
 	case api.SandboxBrowserActionRequestHelp:
 		return api.ValidateSandboxBrowserHelp(a.Text)
+	case api.SandboxBrowserActionTypeSecret:
+		// ADR-20261202083459 amendment 2: the name; vmmd opens its value.
+		return api.ValidateSandboxBrowserTypeSecret(a.Text)
 	case "select":
 		if len(a.Values) == 0 || len(a.Values) > api.SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("select takes 1-%d values (option values or labels)", api.SandboxBrowserSelectValuesMax)
@@ -850,6 +853,9 @@ type BrowserOpen struct {
 	// RequestRules are the session's request rules from its first page
 	// (ADR-20261214102716 §6).
 	RequestRules api.SandboxBrowserRequestRules
+	// Credentials are the session's typed credentials (ADR-20261202083459
+	// amendment 2): secret group values, never inline ones.
+	Credentials []api.SandboxCredential
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A

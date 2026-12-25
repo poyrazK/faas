@@ -1664,6 +1664,19 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			argv = append(argv, "--submit")
 		}
 		argv = append(argv, "--", a.GetText())
+	case api.SandboxBrowserActionTypeSecret:
+		// ADR-20261202083459 amendment 2: runTypeSecret adds the
+		// credential's sites and hands its value to standard input.
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if problem := api.ValidateSandboxBrowserTypeSecret(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if a.GetSubmit() {
+			argv = append(argv, "--submit")
+		}
+		argv = append(argv, "--name", a.GetText())
 	case "press":
 		if !sandboxActionKeys[a.GetKey()] {
 			return nil, 0, 0, "key is not one press takes"
@@ -1946,7 +1959,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	}
 	var res fcvm.SandboxTaskResult
 	var err error
-	if a.GetKind() == api.SandboxDesktopActionTypeSecret {
+	if a.GetKind() == api.SandboxDesktopActionTypeSecret || a.GetKind() == api.SandboxBrowserActionTypeSecret {
 		res, err = s.runTypeSecret(ctx, runner, wake, a, argv, timeout, maxOutput)
 	} else {
 		res, err = runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
