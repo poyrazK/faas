@@ -59,8 +59,9 @@ gregale postgres app-wake set orders-db off
   `POST /projects/{project}/endpoints/{endpoint}/start` through neond, which
   gains that route (KindWrite). The call is not paced as background work: a
   customer request is waiting on it. A held (disabled) or already running
-  compute is left alone. The native Firecracker backend has no such call and
-  does not offer the setting.
+  compute is left alone. (2026-12-25: the native Firecracker backend offers
+  the setting too. Its adapter reads schedd's record and calls `WakeDatabase`
+  for a parked database; a held or running one is left alone.)
 - **Failure.** A start is best effort: a failure, a refusal or a lost
   notification only means the database starts on the app's first query, as
   it does today. Claims are counted in

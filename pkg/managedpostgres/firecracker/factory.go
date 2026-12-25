@@ -158,6 +158,10 @@ func (unavailableScheduler) DeleteDatabase(context.Context, *scheddpb.DatabaseRe
 func (unavailableScheduler) SetDatabaseAlwaysOn(context.Context, *scheddpb.SetDatabaseAlwaysOnRequest, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
 	return nil, errDescribeOnly
 }
+func (unavailableScheduler) WakeDatabase(context.Context, *scheddpb.DatabaseRef, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	return nil, errDescribeOnly
+}
+
 func (unavailableScheduler) ParkDatabase(context.Context, *scheddpb.DatabaseRef, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
 	return nil, errDescribeOnly
 }

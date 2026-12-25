@@ -2624,3 +2624,22 @@ objects; a customer's grant to PUBLIC could still give it a write or a
 SECURITY DEFINER function that reads as its owner. Such a database answers
 409 and names the grant as the cause. Read-only bindings keep the narrower
 assertion: refusing them now could break an app that works.
+
+## Amendment: start a database with its app (2026-12-25)
+
+The driver implements `ComputeStarter`, so `gregale postgres app-wake set DB on`
+(ADR-20261125105038) works on native databases. When a bound app starts waking,
+apid asks schedd to wake the parked database, and the two boots overlap. A
+client that connects during the boot waits for that same boot. A database in
+the middle of parking is woken once the park ends. Held and running databases
+are left alone, and schedd refuses one that has used its compute quota. An
+unneeded start costs one idle timeout of compute, as on Neon, and the setting
+stays off by default.
+
+Still not offered on native:
+
+- **Live queries and data pipelines** need logical replication, which
+  database VMs do not enable (`wal_level`) and pgproxyd does not carry.
+- **Workers on table changes** (ADR-20261112140000) capture with triggers, so
+  they do not need it. They wait only for a native `WithPipelineSQL`, which
+  must not also open data pipelines: both use the same capability today.

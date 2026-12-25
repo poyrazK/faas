@@ -67,6 +67,24 @@ type fakeScheduler struct {
 	upgrades       []*scheddpb.UpgradeDatabaseRequest
 	upgradeOutcome string
 	upgradeHeld    bool
+	// wakes counts WakeDatabase calls, which wakeErr fails.
+	wakes   int
+	wakeErr error
+}
+
+func (f *fakeScheduler) WakeDatabase(_ context.Context, in *scheddpb.DatabaseRef, _ ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wakes++
+	rt, ok := f.vms[in.GetDatabaseId()]
+	switch {
+	case !ok:
+		return nil, status.Error(codes.NotFound, "dbsched: database not found")
+	case f.wakeErr != nil:
+		return nil, f.wakeErr
+	}
+	rt.State = "running"
+	return rt, nil
 }
 
 // UpgradeDatabase models schedd's: a new operation starts an upgrade, the

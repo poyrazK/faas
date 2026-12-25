@@ -152,6 +152,7 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 
 	checkDbNodeQuery(t, h, key, orders.ID)
 	checkDbNodeRestoreDrill(t, h, key, orders.ID, wantPoint)
+	checkDbNodeWakeWithApp(t, h, pool, key, orders.ID, vmID, app.ID)
 
 	// A database with bindings refuses deletion; the bindings go first.
 	for _, id := range []string{restoreBinding, migrationBinding, runtimeBinding} {
@@ -339,6 +340,25 @@ func checkDbNodeRestoreDrill(t *testing.T, h *e2etest.Harness, key, databaseID s
 		t.Fatalf("restore drill = %s; want passed, both checks passed and the copy removed", raw)
 	}
 	t.Logf("customer restore drill passed in %v", time.Since(started).Round(time.Millisecond))
+}
+
+// checkDbNodeWakeWithApp opts the database in to starting with its app
+// (ADR-20261125105038), announces a wake of the app as schedd does, and
+// expects the parked database to run without any client connecting.
+func checkDbNodeWakeWithApp(t *testing.T, h *e2etest.Harness, pool *pgxpool.Pool, key, databaseID, vmID, appID string) {
+	t.Helper()
+	raw, status := doReq(t, h, key, http.MethodPut, "/v1/postgres/databases/"+databaseID+"/wake-with-app", api.SetManagedPostgresWakeWithAppRequest{Enabled: true})
+	if status != http.StatusOK {
+		t.Fatalf("turn wake with app on = %d %s", status, raw)
+	}
+	waitDbNodeVMState(t, pool, vmID, "parked", 3*time.Minute)
+	announced := time.Now()
+	if _, err := pool.Exec(t.Context(), `SELECT pg_notify('instance_changed', json_build_object('instance_id', $1::text, 'app_id', $2::text, 'state', 'waking')::text)`,
+		uuid.NewString(), appID); err != nil {
+		t.Fatal(err)
+	}
+	waitDbNodeVMState(t, pool, vmID, "running", 20*time.Second)
+	t.Logf("app wake -> database running within %v", time.Since(announced).Round(time.Millisecond))
 }
 
 // startPgproxyd starts the proxy with a self-signed certificate for the

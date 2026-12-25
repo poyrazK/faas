@@ -557,7 +557,8 @@ found the compute running or the start failed) and calls Neon's endpoint
 start through neond, unpaced. Closing managed PostgreSQL operations stops
 these starts too. Roll out neond, which allows the `start endpoint` route,
 before apid; an older neond refuses the call and the database starts on the
-app's first query as before.
+app's first query as before. On native databases apid asks schedd to wake the
+parked database instead, and neond is not involved.
 `apid_managed_postgres_wake_starts_total{outcome}` counts claims (`started`,
 `running`, `failed`, `unsupported`).
 
