@@ -14,8 +14,13 @@ import (
 )
 
 type syncRequests struct {
-	got []agentcontexts.GitChange
-	err error
+	got, builds   []agentcontexts.GitChange
+	err, buildErr error
+}
+
+func (s *syncRequests) RequestPushBuilds(_ context.Context, c agentcontexts.GitChange) (int64, error) {
+	s.builds = append(s.builds, c)
+	return 1, s.buildErr
 }
 
 func (s *syncRequests) RequestGitSyncs(_ context.Context, c agentcontexts.GitChange) (int64, error) {
@@ -69,17 +74,24 @@ func TestWebhookRequestsAgentContextSyncs(t *testing.T) {
 			if tc.want == nil && len(syncs.got) != 0 || tc.want != nil && (len(syncs.got) != 1 || syncs.got[0] != *tc.want) {
 				t.Fatalf("requested %+v, want %+v", syncs.got, tc.want)
 			}
+			// Only a push moves a branch.
+			if push := tc.want == &branch; push && (len(syncs.builds) != 1 || syncs.builds[0] != branch) || !push && len(syncs.builds) != 0 {
+				t.Fatalf("requested builds %+v", syncs.builds)
+			}
 		})
 	}
 }
 
 func TestWebhookRetriesWhenTheSyncRequestFails(t *testing.T) {
-	svc := NewService(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	svc.Bindings = &stubBindings{}
-	svc.AgentContexts = &syncRequests{err: errors.New("database is down")}
-	err := svc.HandleWebhookEvent(context.Background(), "push", []byte(contextPushBody("refs/heads/main", false)))
-	if err == nil || !strings.Contains(err.Error(), "database is down") || IsNoBinding(err) {
-		t.Fatalf("err = %v", err)
+	down := errors.New("database is down")
+	for _, requests := range []*syncRequests{{err: down}, {buildErr: down}} {
+		svc := NewService(slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.Bindings = &stubBindings{}
+		svc.AgentContexts = requests
+		err := svc.HandleWebhookEvent(context.Background(), "push", []byte(contextPushBody("refs/heads/main", false)))
+		if err == nil || !strings.Contains(err.Error(), "database is down") || IsNoBinding(err) {
+			t.Fatalf("err = %v", err)
+		}
 	}
 }
 

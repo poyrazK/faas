@@ -3,7 +3,8 @@
 -- accounts, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,
- plan text NOT NULL
+ plan text NOT NULL,
+ status text NOT NULL
 );
 
 CREATE TABLE agent_context_packages (

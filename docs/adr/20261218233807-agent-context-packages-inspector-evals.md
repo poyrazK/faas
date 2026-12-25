@@ -452,7 +452,7 @@ The owner asked on 2026-12-23 for the four steps that make packages easy to star
 - **Hosted outcomes.** This replaces amendment 2's "Hosted outcomes" gap. apid gives the context run of a finished agent run its outcome: `succeeded` is `success`, `cancelled` is `abandoned`, and `failed`, `timed_out` and `out_of_memory` are `failure`. It does so just before each canary pass. An outcome already recorded stays, and the builder can still overwrite it.
 - **Outcome of an unrecorded run.** The gateway records a run from a call that worked, so a run whose first call failed did not exist and `outcome()` answered 404. Posting an outcome now makes the run, except under a key the platform gives its own runs. Such a run has no resolution, so it is listed but counts in no canary arm.
 - **Gregale's own use.** Gregale's agents run on packages through the same binding a customer uses, with no private path. The steps are in `docs/runbooks/AgentsDogfood.md`.
-- **Not in this amendment.** `refresh: push` of a code drive (ADR-20261027090019) is still stored and not acted on.
+- **Not in this amendment.** `refresh: push` of a code drive was still stored and not acted on; ADR-20261027090019 amendment 6 builds it.
 
 ## Resolved questions
 

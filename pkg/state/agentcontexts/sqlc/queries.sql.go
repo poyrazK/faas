@@ -3798,6 +3798,35 @@ func (q *Queries) RequestGitSyncs(ctx context.Context, db DBTX, arg RequestGitSy
 	return result.RowsAffected(), nil
 }
 
+const requestPushBuilds = `-- name: RequestPushBuilds :execrows
+INSERT INTO agent_context_builds AS b (context_id, account_id, reason)
+SELECT c.id, c.account_id, 'push' FROM agent_contexts c JOIN accounts a ON a.id = c.account_id
+WHERE a.status = 'active' AND c.deleted_at IS NULL AND c.refresh = 'push'
+  AND EXISTS (SELECT 1 FROM github_installations i WHERE i.account_id = c.account_id AND i.installation_id = $1::bigint)
+  AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(c.sources) s
+    WHERE s->>'kind' = 'git' AND lower(s->>'repository') = lower($2::text) AND s->>'ref' = $3::text
+      AND COALESCE((s->>'installation_id')::bigint, 0) IN (0, $1::bigint))
+ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO UPDATE SET state = 'pending', owner = '', lease_until = NULL
+`
+
+type RequestPushBuildsParams struct {
+	InstallationID int64
+	Repository     string
+	Branch         string
+}
+
+// githubd: a push to a branch that contexts with refresh = push read. An open
+// build is handed out again: a replica resolving it may have read the
+// branch's head before the push, and it loses the build.
+func (q *Queries) RequestPushBuilds(ctx context.Context, db DBTX, arg RequestPushBuildsParams) (int64, error) {
+	result, err := db.Exec(ctx, requestPushBuilds, arg.InstallationID, arg.Repository, arg.Branch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requestSuiteCancel = `-- name: RequestSuiteCancel :one
 UPDATE agent_context_suites SET cancel_requested = true,
   state = CASE WHEN state = 'pending' THEN 'cancelled' ELSE state END,
@@ -4337,6 +4366,28 @@ func (q *Queries) SuitesToFinish(ctx context.Context, db DBTX, lim int32) ([]Age
 		return nil, err
 	}
 	return items, nil
+}
+
+const supersedePushVersions = `-- name: SupersedePushVersions :exec
+UPDATE agent_context_versions v SET status = 'retired'
+WHERE v.context_id = $1 AND v.version < $2 AND v.status = 'building'
+  AND v.build_attempts = 0 AND v.build_lease_until IS NULL
+  AND EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.id = $3 AND b.reason = 'push')
+  AND EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.version_id = v.id)
+  AND NOT EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.version_id = v.id AND b.reason <> 'push')
+`
+
+type SupersedePushVersionsParams struct {
+	ContextID pgtype.UUID
+	Version   int32
+	BuildID   pgtype.UUID
+}
+
+// A push's version replaces older ones that only pushes asked for and no
+// builder has started, so quick pushes leave one image build waiting.
+func (q *Queries) SupersedePushVersions(ctx context.Context, db DBTX, arg SupersedePushVersionsParams) error {
+	_, err := db.Exec(ctx, supersedePushVersions, arg.ContextID, arg.Version, arg.BuildID)
+	return err
 }
 
 const sweepBuilds = `-- name: SweepBuilds :execrows
