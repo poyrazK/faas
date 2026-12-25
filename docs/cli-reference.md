@@ -6602,7 +6602,7 @@ Show a definition&#39;s trigger
 
 Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--matrix <NAME=VALUE,VALUE>]... [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6614,6 +6614,7 @@ Run a definition on a repository&#39;s pull requests, pushes and a schedule
 | `--timezone <ZONE>` | IANA timezone of the schedule (default UTC) |  |
 | `--no-pull-requests` | do not run on pull requests |  |
 | `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
+| `--workflow <NAME>` | run this stored workflow of sandbox stages instead of the definition alone |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
 
 Examples:
@@ -6622,6 +6623,7 @@ Examples:
 gregale sandbox job trigger set ci --repo acme/api --base main --push main
 gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule "0 3 * * *" --schedule-branch main
 gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4
+gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci
 ```
 
 ##### sandbox job trigger delete
@@ -15413,7 +15415,7 @@ List, create or revoke tokens; a token acts as the app.
 
 ### ai studies
 
-Compare two AI routes by what an app&#39;s tasks cost and how they end (internal opt-in)
+Compare two AI routes by what an app&#39;s tasks cost and how they end (beta)
 
 `gregale ai studies [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--status <STATUS>] [--quality <RESULT>] [--event <UUID>] <list|create|show|start|outcome> [<study-id>] [<task-id>]`
 
@@ -15437,9 +15439,9 @@ show prints both arms and a recommendation.
 
 ### ai task-canaries
 
-Send a measured share of an app&#39;s tasks to a second AI route (internal opt-in)
+Send a measured share of an app&#39;s tasks to a second AI route (beta)
 
-`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
+`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--ci-run <ID>] [--ci-suite <NAME>] [--ci-version <N>] [--ci-file <PATH>] [--ci-digest <SHA256>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -15457,8 +15459,13 @@ Send a measured share of an app&#39;s tasks to a second AI route (internal opt-i
 | `--enrollment-minutes <N>` | how long new tasks join the canary, 1 to 10080 |  |
 | `--success-rule <NAME>` | a name for the rule your app uses to call a task completed |  |
 | `--comparison <ID>` | launch: a passed model comparison of the two routes, as evidence |  |
-| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose |  |
-| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required |  |
+| `--ci-run <ID>` | launch: the numeric ID of the CI run that passed the fixture suite, as evidence |  |
+| `--ci-suite <NAME>` | launch: the fixture suite approved with ai dev approve |  |
+| `--ci-version <N>` | launch: the approved suite version |  |
+| `--ci-file <PATH>` | launch: the suite&#39;s fixture file to take the SHA-256 of |  |
+| `--ci-digest <SHA256>` | launch: the SHA-256 of the suite&#39;s fixture file, in hex |  |
+| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose (private testing) |  |
+| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required (private testing) |  |
 | `--eligible-per-day <N>` | plan: tasks of this type the app starts per day |  |
 | `--expected-completion <N>` | plan: share of tasks you expect to complete, 1 to 100 percent |  |
 | `--quality-failures <N>` | plan: completed candidate tasks you expect to fail their quality check |  |
@@ -15466,13 +15473,13 @@ Send a measured share of an app&#39;s tasks to a second AI route (internal opt-i
 | `--candidate-cost <USD>` | plan: average AI cost of one candidate task in US dollars |  |
 | `--revision <N>` | promote: the canary&#39;s revision in the review you are approving |  |
 
-plan forecasts the sample and spend and starts nothing. launch is your approval to send measured tasks to the candidate route.
+plan forecasts the sample and spend and starts nothing; it is in private testing. launch is your approval to send measured tasks to the candidate route.
 
 show prints the review; promote needs the --revision that review printed.
 
 ### ai dev
 
-Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (internal opt-in)
+Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (beta)
 
 `gregale ai dev [--app <SLUG>] [--name <NAME>] [--integration <ID>] [--environment <ENV>] [--model <MODEL>] [--budget <USD>] [--hours <N>] [--approve-preview] [--token-out <PRIVATE_FILE>] [--suite <NAME>] [--version <N>] [--file <PATH>] [--digest <SHA256>] <status|issue|revoke|approve|check> [<credential-id>]`
 

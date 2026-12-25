@@ -1783,6 +1783,8 @@ type SandboxJobPullRequestRun struct {
 	Branch              string
 	HeadSha             string
 	Matrix              string
+	Workflow            string
+	WorkflowRunID       pgtype.UUID
 	State               string
 	Result              pgtype.Text
 	Reason              string
@@ -1815,6 +1817,7 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleTryAt    pgtype.Timestamptz
 	ScheduleError    string
 	Matrix           []byte
+	Workflow         string
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }

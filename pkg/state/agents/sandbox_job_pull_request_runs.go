@@ -106,7 +106,10 @@ type SandboxJobPullRequestRun struct {
 	InstallationID        int64
 	HeadSHA               string
 	// Matrix is the combination this run tests, or empty.
-	Matrix                    string
+	Matrix string
+	// Workflow is the stored workflow this run starts instead of one job, and
+	// WorkflowRunID the run it started.
+	Workflow, WorkflowRunID   string
 	State, Reason, StopReason string
 	JobID                     string
 	// Recheck asks a running run to read its pull request again.
@@ -150,7 +153,7 @@ func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string,
 				}
 				if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
 					AccountID: account, Name: trigger.name, Repository: e.Repository, RepositoryID: e.RepositoryID, InstallationID: e.InstallationID,
-					Event: event, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA, Matrix: combination,
+					Event: event, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA, Matrix: combination, Workflow: trigger.workflow,
 					Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
 				}); err != nil {
 					return err
@@ -164,22 +167,22 @@ func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string,
 // sandboxJobTriggerMatch is a trigger an event starts, with its matrix
 // combinations, or one empty one.
 type sandboxJobTriggerMatch struct {
-	name         string
-	combinations []string
+	name, workflow string
+	combinations   []string
 }
 
-func matchedSandboxJobTrigger(name string, raw []byte) (sandboxJobTriggerMatch, error) {
+func matchedSandboxJobTrigger(name, workflow string, raw []byte) (sandboxJobTriggerMatch, error) {
 	var matrix api.SandboxJobMatrix
 	if err := json.Unmarshal(raw, &matrix); err != nil {
 		return sandboxJobTriggerMatch{}, fmt.Errorf("decode sandbox job trigger matrix: %w", err)
 	}
-	return sandboxJobTriggerMatch{name: name, combinations: matrix.Combinations()}, nil
+	return sandboxJobTriggerMatch{name: name, workflow: workflow, combinations: matrix.Combinations()}, nil
 }
 
 func (s *Store) matchSandboxJobTriggers(ctx context.Context, tx pgx.Tx, account string, e SandboxJobPullRequestEvent) (string, []sandboxJobTriggerMatch, error) {
 	var out []sandboxJobTriggerMatch
-	add := func(name string, matrix []byte) error {
-		match, err := matchedSandboxJobTrigger(name, matrix)
+	add := func(name, workflow string, matrix []byte) error {
+		match, err := matchedSandboxJobTrigger(name, workflow, matrix)
 		out = append(out, match)
 		return err
 	}
@@ -188,7 +191,7 @@ func (s *Store) matchSandboxJobTriggers(ctx context.Context, tx pgx.Tx, account 
 			AccountID: account, RepositoryID: e.RepositoryID, Branch: e.PushBranch,
 		})
 		for _, row := range rows {
-			err = errors.Join(err, add(row.Name, row.Matrix))
+			err = errors.Join(err, add(row.Name, row.Workflow, row.Matrix))
 		}
 		return SandboxJobEventPush, out, err
 	}
@@ -196,7 +199,7 @@ func (s *Store) matchSandboxJobTriggers(ctx context.Context, tx pgx.Tx, account 
 		AccountID: account, RepositoryID: e.RepositoryID, BaseBranch: e.BaseBranch,
 	})
 	for _, row := range rows {
-		err = errors.Join(err, add(row.Name, row.Matrix))
+		err = errors.Join(err, add(row.Name, row.Workflow, row.Matrix))
 	}
 	return SandboxJobEventPullRequest, out, err
 }
@@ -260,7 +263,7 @@ func (s *Store) ClaimSandboxJobPullRequestRun(ctx context.Context) (SandboxJobPu
 	return SandboxJobPullRequestRun{
 		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Branch: row.Branch, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
 		Event:                     row.Event, AccountID: row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
-		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, Matrix: row.Matrix, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
+		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, Matrix: row.Matrix, Workflow: row.Workflow, WorkflowRunID: row.WorkflowRunID, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
 		JobID: row.JobID, Recheck: row.Recheck, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
 	}, nil
 }
