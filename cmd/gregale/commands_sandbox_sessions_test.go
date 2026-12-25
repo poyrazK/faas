@@ -267,8 +267,8 @@ func TestSandboxSessionUsage(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(out), &u) != nil || u.Estimate.AmountMillicents != 15000 || u.Estimate.Billed {
 		t.Fatalf("usage --json = %d %q", code, out)
 	}
-	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage"); code != 1 {
-		t.Errorf("usage without an id = %d, want 1", code)
+	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage", sessionID, "extra"); code != 1 {
+		t.Errorf("usage of two sessions = %d, want 1", code)
 	}
 }
 

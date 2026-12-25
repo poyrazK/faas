@@ -240,14 +240,16 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
 		// §11: gradual rollouts. Not at the end, where every branch adds its own.
-		"20261225010329100_agent_rollouts.sql", "20261225010329200_agent_runs_version_idx.sql",
+		"20261225072048100_agent_rollouts.sql", "20261225072048200_agent_runs_version_idx.sql",
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
-		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql"} {
+		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
+		// ADR-20261223213000: a session's OIDC identity.
+		"20261225022833100_sandbox_session_identity.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

@@ -61,6 +61,7 @@ const (
 	operatorConfigFile               = "operator_config.go"  // ADR-132 — operator runtime configuration
 	obsFile                          = "obs.go"              // Obs-Meta + Trace-IDs Mega-PR / C7 — operator obs backend DTOs + ObsHealthResponse
 	corsPresetsFile                  = "cors_preset_dto.go"  // issue #975 #4 PR-B / ADR-129 — CORS preset DTOs
+	aiModelsFile                     = "ai_models.go"        // ADR-20261223123851 — models supplied by Gregale
 	uploadSessionFile                = "upload_session.go"   // issue #1182 §P1 PR-1 — resumable upload session DTOs
 	managedPostgresFile              = "managed_postgres.go"
 	envBatchFile                     = "env_batch.go"        // ADR-20261103171917
@@ -646,111 +647,116 @@ var routeExclude = map[string]bool{
 	"GET /v1/tenant-connections/{id}":    true,
 	"DELETE /v1/tenant-connections/{id}": true,
 
-	"GET /v1/sandbox-sdk":                                     true,
-	"GET /v1/sandbox-sdk/{file}":                              true,
-	"GET /v1/sandboxes/{id}/usage":                            true, // ADR-20261214155209 §1
-	"GET /v1/sandbox-snapshots":                               true,
-	"GET /v1/sandbox-snapshots/{id}":                          true,
-	"DELETE /v1/sandbox-snapshots/{id}":                       true,
-	"GET /v1/sandbox-templates":                               true,
-	"GET /v1/sandbox-templates/{name}":                        true,
-	"PUT /v1/sandbox-templates/{name}":                        true,
-	"DELETE /v1/sandbox-templates/{name}":                     true,
-	"POST /v1/sandboxes/{id}/file-links":                      true, // ADR-20261027090013 amendment "file links"
-	"POST /v1/sandboxes/{id}/ports":                           true,
-	"GET /v1/sandboxes/{id}/ports":                            true,
-	"GET /v1/sandboxes/{id}/ports/{port}":                     true,
-	"DELETE /v1/sandboxes/{id}/ports/{port}":                  true,
-	"GET /v1/sandboxes/{id}/task":                             true,
-	"POST /v1/sandboxes/{id}/actions":                         true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
-	"GET /v1/sandboxes/{id}/actions":                          true,
-	"POST /v1/sandboxes/{id}/live":                            true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
-	"GET /v1/browser-profiles":                                true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
-	"DELETE /v1/browser-profiles/{name}":                      true,
-	"GET /v1/desktop-profiles":                                true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
-	"DELETE /v1/desktop-profiles/{name}":                      true,
-	"GET /v1/browser-recordings":                              true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
-	"GET /v1/sandboxes/{id}/recording":                        true,
-	"GET /v1/sandboxes/{id}/recording/timeline":               true,
-	"GET /v1/sandboxes/{id}/recording/segments/{n}":           true,
-	"GET /v1/sandboxes/{id}/recording/player":                 true,
-	"DELETE /v1/sandboxes/{id}/recording":                     true,
-	"GET /v1/sandboxes/{id}/actions/{seq}":                    true,
-	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":         true,
-	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                true,
-	"POST /v1/sandboxes/{id}/runs":                            true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
-	"GET /v1/sandboxes/{id}/runs":                             true,
-	"GET /v1/sandboxes/{id}/runs/{run_id}":                    true,
-	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":            true,
-	"GET /v1/sandboxes/{id}/egress":                           true,
-	"PATCH /v1/sandboxes/{id}/network":                        true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
-	"GET /v1/sandboxes/{id}/browser/request-rules":            true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
-	"PUT /v1/sandboxes/{id}/browser/request-rules":            true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
-	"GET /v1/sandbox-egress-policy":                           true,
-	"PUT /v1/sandbox-egress-policy":                           true,
-	"GET /v1/sandbox-egress-proxies":                          true,
-	"POST /v1/sandbox-egress-proxies":                         true,
-	"DELETE /v1/sandbox-egress-proxies/{name}":                true,
-	"GET /v1/sandbox-egress-addresses":                        true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
-	"GET /v1/sandbox-browser-challenge-channels":              true,
-	"PUT /v1/sandbox-browser-challenge-channels":              true,
-	"GET /v1/orgs/{organization}/browser-profiles":            true,
-	"POST /v1/orgs/{organization}/browser-profiles":           true,
-	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":  true,
-	"GET /v1/agents":                                          true,
-	"GET /v1/agents/{agent}":                                  true,
-	"DELETE /v1/agents/{agent}":                               true,
-	"POST /v1/agents/{agent}/versions":                        true,
-	"GET /v1/agents/{agent}/versions/{version}":               true,
-	"POST /v1/agents/{agent}/runs":                            true,
-	"POST /v1/agents/{agent}/adoption":                        true,
-	"GET /v1/agents/{agent}/rollout":                          true,
-	"POST /v1/agents/{agent}/rollout":                         true,
-	"GET /v1/agent-tests/{deployment}":                        true,
-	"POST /v1/agents/{agent}/dev-runs":                        true,
-	"PUT /v1/agents/{agent}/dev-sources/{sha256}":             true,
-	"GET /v1/agent-missions":                                  true, // ADR-20261218143724 slice 1b, dark behind agent_missions
-	"GET /v1/agent-missions/{id}":                             true, // ADR-20261218143724 slice 1b, dark behind agent_missions
-	"GET /v1/agent-missions/{id}/events":                      true, // ADR-20261218143724 slice 1b, dark behind agent_missions
-	"POST /v1/agent-missions/{id}/cancel":                     true, // ADR-20261218143724 slice 1b, dark behind agent_missions
-	"POST /v1/agent-missions/{id}/budget":                     true, // ADR-20261218143724 slice 1c, dark behind agent_missions
-	"GET /v1/agent-missions/{id}/posts":                       true, // ADR-20261218143724 slice 4, dark behind agent_missions
-	"POST /v1/agent-listings":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"GET /v1/agent-listings":                                  true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/agent-listings/{id}/revoke":                     true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"GET /v1/agent-listing-offers":                            true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/agent-listing-offers/{id}/accept":               true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/agent-listing-offers/{id}/decline":              true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/orgs/{slug}/agent-allowances":                   true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"GET /v1/orgs/{slug}/agent-allowances":                    true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/orgs/{slug}/agent-allowances/{id}/revoke":       true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/orgs/{slug}/agent-allowances/{id}/update":       true, // ADR-20261218143724 slice 3c, dark behind agent_cross_account
-	"POST /v1/orgs/{slug}/agent-remotes":                      true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
-	"GET /v1/orgs/{slug}/agent-remotes":                       true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
-	"POST /v1/orgs/{slug}/agent-remotes/{id}/update":          true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
-	"POST /v1/orgs/{slug}/agent-remotes/{id}/revoke":          true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
-	"GET /v1/orgs/{slug}/agent-approvals":                     true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/orgs/{slug}/agent-approvals/{id}/approve":       true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"POST /v1/orgs/{slug}/agent-approvals/{id}/deny":          true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
-	"GET /v1/agent-directory":                                 true, // ADR-20261218143724 slice 2, dark behind agent_directory
-	"GET /v1/agent-directory/{app}":                           true, // ADR-20261218143724 slice 2, dark behind agent_directory
-	"GET /v1/agent-runs":                                      true,
-	"GET /v1/agent-runs/{id}":                                 true,
-	"DELETE /v1/agent-runs/{id}":                              true,
-	"GET /v1/agent-runs/{id}/approvals":                       true,
-	"POST /v1/agent-runs/{id}/approvals/{approval_id}":        true,
-	"GET /v1/agent-runs/{id}/events":                          true,
-	"GET /v1/agent-runs/{id}/events/{seq}/content":            true,
-	"GET /v1/agent-runs/{id}/inputs":                          true,
-	"GET /v1/agent-runs/{id}/outputs":                         true,
-	"GET /v1/agent-runs/{id}/outputs/files/{name...}":         true,
-	"GET /v1/agent-tools/pipelines/{id}/events":               true, // internal app/workload Agent progress
-	"GET /v1/agent-tools/pipelines/{id}":                      true, // internal app/workload Agent continuation receipt
-	"GET /v1/agent-tools/runs/{id}":                           true,
-	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":   true,
-	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      true,
-	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     true,
-	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": true,
+	"GET /v1/sandbox-sdk":                                                 true,
+	"GET /v1/sandbox-sdk/{file}":                                          true,
+	"GET /v1/sandboxes/{id}/usage":                                        true, // ADR-20261214155209 §1
+	"GET /v1/sandbox-snapshots":                                           true,
+	"GET /v1/sandbox-snapshots/{id}":                                      true,
+	"DELETE /v1/sandbox-snapshots/{id}":                                   true,
+	"GET /v1/sandbox-templates":                                           true,
+	"GET /v1/sandbox-templates/{name}":                                    true,
+	"PUT /v1/sandbox-templates/{name}":                                    true,
+	"DELETE /v1/sandbox-templates/{name}":                                 true,
+	"POST /v1/sandboxes/{id}/file-links":                                  true, // ADR-20261027090013 amendment "file links"
+	"POST /v1/sandboxes/{id}/ports":                                       true,
+	"GET /v1/sandboxes/{id}/ports":                                        true,
+	"GET /v1/sandboxes/{id}/ports/{port}":                                 true,
+	"DELETE /v1/sandboxes/{id}/ports/{port}":                              true,
+	"GET /v1/sandboxes/{id}/task":                                         true,
+	"POST /v1/sandboxes/{id}/actions":                                     true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
+	"GET /v1/sandboxes/{id}/actions":                                      true,
+	"POST /v1/sandboxes/{id}/live":                                        true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
+	"GET /v1/browser-profiles":                                            true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
+	"DELETE /v1/browser-profiles/{name}":                                  true,
+	"GET /v1/desktop-profiles":                                            true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                                  true,
+	"GET /v1/browser-recordings":                                          true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
+	"GET /v1/sandboxes/{id}/recording":                                    true,
+	"GET /v1/sandboxes/{id}/recording/timeline":                           true,
+	"GET /v1/sandboxes/{id}/recording/segments/{n}":                       true,
+	"GET /v1/sandboxes/{id}/recording/player":                             true,
+	"DELETE /v1/sandboxes/{id}/recording":                                 true,
+	"GET /v1/sandboxes/{id}/actions/{seq}":                                true,
+	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
+	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
+	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"GET /v1/sandboxes/{id}/runs":                                         true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
+	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
+	"GET /v1/sandboxes/{id}/egress":                                       true,
+	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
+	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
+	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
+	"GET /v1/sandbox-egress-policy":                                       true,
+	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-egress-proxies":                                      true,
+	"POST /v1/sandbox-egress-proxies":                                     true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
+	"GET /v1/sandbox-egress-addresses":                                    true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
+	"GET /v1/sandbox-browser-challenge-channels":                          true,
+	"PUT /v1/sandbox-browser-challenge-channels":                          true,
+	"GET /v1/orgs/{organization}/browser-profiles":                        true,
+	"POST /v1/orgs/{organization}/browser-profiles":                       true,
+	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":              true,
+	"GET /v1/agents":                                                      true,
+	"GET /v1/agents/{agent}":                                              true,
+	"DELETE /v1/agents/{agent}":                                           true,
+	"POST /v1/agents/{agent}/versions":                                    true,
+	"GET /v1/agents/{agent}/versions/{version}":                           true,
+	"POST /v1/agents/{agent}/runs":                                        true,
+	"POST /v1/agents/{agent}/adoption":                                    true,
+	"GET /v1/agent-tests/{deployment}":                                    true,
+	"POST /v1/agents/{agent}/dev-runs":                                    true,
+	"PUT /v1/agents/{agent}/dev-sources/{sha256}":                         true,
+	"GET /v1/agent-missions":                                              true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"GET /v1/agent-missions/{id}":                                         true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"GET /v1/agent-missions/{id}/events":                                  true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"POST /v1/agent-missions/{id}/cancel":                                 true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"POST /v1/agent-missions/{id}/budget":                                 true, // ADR-20261218143724 slice 1c, dark behind agent_missions
+	"GET /v1/agent-missions/{id}/posts":                                   true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"POST /v1/agent-listings":                                             true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-listings":                                              true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listings/{id}/revoke":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-listing-offers":                                        true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listing-offers/{id}/accept":                           true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listing-offers/{id}/decline":                          true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances":                               true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/orgs/{slug}/agent-allowances":                                true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances/{id}/revoke":                   true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances/{id}/update":                   true, // ADR-20261218143724 slice 3c, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-remotes":                                  true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"GET /v1/orgs/{slug}/agent-remotes":                                   true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"POST /v1/orgs/{slug}/agent-remotes/{id}/update":                      true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"POST /v1/orgs/{slug}/agent-remotes/{id}/revoke":                      true, // ADR-20261218143724 slice 5c, dark behind agent_a2a
+	"GET /v1/orgs/{slug}/agent-approvals":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-approvals/{id}/approve":                   true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-approvals/{id}/deny":                      true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-directory":                                             true, // ADR-20261218143724 slice 2, dark behind agent_directory
+	"GET /v1/agent-directory/{app}":                                       true, // ADR-20261218143724 slice 2, dark behind agent_directory
+	"GET /v1/agent-runs":                                                  true,
+	"GET /v1/agent-runs/{id}":                                             true,
+	"DELETE /v1/agent-runs/{id}":                                          true,
+	"GET /v1/agent-runs/{id}/approvals":                                   true,
+	"POST /v1/agent-runs/{id}/approvals/{approval_id}":                    true,
+	"GET /v1/agent-runs/{id}/events":                                      true,
+	"GET /v1/agent-runs/{id}/events/{seq}/content":                        true,
+	"GET /v1/agent-runs/{id}/outputs":                                     true,
+	"GET /v1/agent-runs/{id}/outputs/files/{name...}":                     true,
+	"GET /v1/agent-tools/pipelines/{id}/events":                           true, // internal app/workload Agent progress
+	"GET /v1/agent-tools/pipelines/{id}":                                  true, // internal app/workload Agent continuation receipt
+	"GET /v1/agent-tools/runs/{id}":                                       true,
+	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":               true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":                  true,
+	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":                 true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}":             true,
+	"GET /v1/outbound/ai-routes/{route}/evaluation-schedules":             true, // ADR-20261223220000
+	"PUT /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}":    true, // ADR-20261223220000
+	"DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}": true, // ADR-20261223220000
+	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
+	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
+	"GET /v1/agents/{agent}/rollout":                                      true,
+	"POST /v1/agents/{agent}/rollout":                                     true,
+	"GET /v1/agent-runs/{id}/inputs":                                      true,
 	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
 	"POST /v1/agent-contexts":                                                  true,
 	"GET /v1/agent-contexts":                                                   true,
@@ -2737,6 +2743,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "obs_input_health.go"),
 		filepath.Join(root, "pkg", "api", "obs_wake.go"),
 		filepath.Join(root, "pkg", "api", corsPresetsFile),
+		filepath.Join(root, "pkg", "api", aiModelsFile),
 		filepath.Join(root, "pkg", "api", canaryCustomStageFile),
 		filepath.Join(root, "pkg", "api", uploadSessionFile),
 		filepath.Join(root, "pkg", "api", managedPostgresFile),

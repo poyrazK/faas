@@ -2065,6 +2065,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if identityErr != nil {
 		log.Warn("vmmd: workload identity signer unavailable", "err", identityErr)
 	}
+	if identitySigner != nil {
+		mgr.UseSandboxIdentitySigner(identitySigner)
+	}
 	identityRecv, identityRecvErr := StartWorkloadIdentityReceiver(ctx, log, mgr, identitySigner, jailer)
 	if identityRecvErr != nil {
 		log.Warn("vmmd: workload identity receiver unavailable", "err", identityRecvErr, "goos", runtime.GOOS)

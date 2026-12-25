@@ -2178,6 +2178,77 @@ type AgentWorkerRoute struct {
 	Worker     pgtype.Text
 }
 
+type AiModelCreditEntry struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	Kind             string
+	AmountMillicents int64
+	Provider         string
+	ProviderRef      pgtype.Text
+	OrderRef         pgtype.Text
+	PaidCents        pgtype.Int8
+	Note             string
+	CreatedAt        pgtype.Timestamptz
+}
+
+type AiModelEarlyRefund struct {
+	Provider      string
+	RefundRef     string
+	OrderRef      string
+	RefundedCents int64
+	CreatedAt     pgtype.Timestamptz
+}
+
+type AiModelSetting struct {
+	Singleton                bool
+	HobbyAllowanceMillicents int64
+	ProAllowanceMillicents   int64
+	ScaleAllowanceMillicents int64
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type AiModelSupplier struct {
+	ID                       pgtype.UUID
+	Name                     string
+	Origin                   string
+	AuthorizationSealed      []byte
+	ResaleApproval           string
+	DailyCostLimitMillicents int64
+	Enabled                  bool
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type AiModelSupplierDay struct {
+	SupplierID     pgtype.UUID
+	UsageDate      pgtype.Date
+	CostMillicents int64
+}
+
+type AiModelWallet struct {
+	AccountID               pgtype.UUID
+	CreditMillicents        int64
+	AllowanceMonth          pgtype.Date
+	AllowanceUsedMillicents int64
+	UpdatedAt               pgtype.Timestamptz
+}
+
+type AiSuppliedModel struct {
+	Name                         string
+	SupplierID                   pgtype.UUID
+	SupplierModel                string
+	Kind                         string
+	OutputLimitField             string
+	InputMillicentsPerMtok       int64
+	CachedInputMillicentsPerMtok int64
+	OutputMillicentsPerMtok      int64
+	ContextTokens                int64
+	MaxOutputTokens              int64
+	Enabled                      bool
+	CreatedAt                    pgtype.Timestamptz
+	UpdatedAt                    pgtype.Timestamptz
+}
+
 type AlertChannelResolveRetry struct {
 	RuleID        pgtype.UUID
 	ChannelID     pgtype.UUID
@@ -16022,6 +16093,10 @@ type OutboundAiEvaluation struct {
 	CreatedAt               pgtype.Timestamptz
 	StartedAt               pgtype.Timestamptz
 	FinishedAt              pgtype.Timestamptz
+	Scheduled               bool
+	SamplesAfter            pgtype.Timestamptz
+	CandidateIntegrationID  pgtype.UUID
+	CandidateModel          pgtype.Text
 }
 
 type OutboundAiEvaluationItem struct {
@@ -16036,6 +16111,27 @@ type OutboundAiEvaluationItem struct {
 	BaselineTtfbMs          pgtype.Int4
 	BaselineOutputText      string
 	CandidateOutputText     string
+}
+
+type OutboundAiEvaluationSchedule struct {
+	RouteID                pgtype.UUID
+	Position               int16
+	AccountID              pgtype.UUID
+	CandidateIntegrationID pgtype.UUID
+	CandidateModel         string
+	JudgeIntegrationID     pgtype.UUID
+	JudgeModel             string
+	SampleSize             int16
+	MaxLossRate            int16
+	EveryHours             int16
+	PausedReason           pgtype.Text
+	SkipReason             pgtype.Text
+	LastEvaluationID       pgtype.UUID
+	LastRunAt              pgtype.Timestamptz
+	JudgedUntil            pgtype.Timestamptz
+	NextRunAt              pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type OutboundAiLogExport struct {
@@ -22622,6 +22718,7 @@ type SandboxSession struct {
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
 	LifetimeSec              pgtype.Int4
+	IdentityName             pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

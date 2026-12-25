@@ -828,7 +828,7 @@ var cliCommands = []cliCommand{
 				"gregale add ai --app my-api --provider azure_openai --origin https://my-resource.openai.azure.com --key-stdin",
 			}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to the linked app)", Value: "APP"},
-				{Name: "provider", Short: "AI provider", Req: true, Value: "PROVIDER", ClosedSet: []string{"openai", "anthropic", "gemini", "azure_openai", "bedrock", "vertex"}},
+				{Name: "provider", Short: "AI provider; gregale needs no key", Req: true, Value: "PROVIDER", ClosedSet: []string{"openai", "anthropic", "gemini", "azure_openai", "bedrock", "vertex", "gregale"}},
 				{Name: "integration", Short: "existing AI integration to bind instead of creating one", Value: "ID"},
 				{Name: "name", Short: "integration name (default the provider)", Value: "NAME"},
 				{Name: "origin", Short: "provider origin, for Azure OpenAI or an OpenAI-compatible API", Value: "URL"},
@@ -1437,6 +1437,10 @@ var cliCommands = []cliCommand{
 			{Name: "prices", Short: "Show the price list, or replace it with prices set", Notes: []string{"Replace with: prices set <integration-id> --price ..."}, Positionals: []string{"[set]", "<integration-id>"}, Flags: []cliFlag{
 				{Name: "price", Short: "model=PREFIX,input=USD,output=USD[,cached=USD][,cache-write=USD][,input-image=USD][,output-image=USD] per million tokens, [,image=USD] per image, [,audio-minute=USD] per minute, [,characters=USD] per million characters, [,video-second=USD] per second of video, with model=<model>@<resolution> for one resolution, [,web-search=USD] [,file-search=USD] per use, [,code-session-gb=USD] per GB container session, [,input-audio=USD][,cached-audio=USD][,output-audio=USD] per million audio tokens, [,cache-write-1h=USD] per million one-hour cache-write tokens, [,long-context=TOKENS:IN%:OUT%] to scale prices above a prompt size, such as 200000:200:150 (repeat; none clears)", Value: "SPEC"},
 			}},
+			{Name: "models", Short: "List the models Gregale supplies, with prices", Notes: []string{"They need no provider key: gregale add ai --provider gregale."}},
+			{Name: "credit", Short: "Show the allowance and credit for Gregale's models, or buy credit", Notes: []string{"Buy with: credit buy --amount <USD>. The pack sizes are listed by gregale ai credit."}, Positionals: []string{"[buy]"}, Flags: []cliFlag{
+				{Name: "amount", Short: "buy: pack price in US dollars", Value: "USD"},
+			}},
 			{Name: "catalog", Short: "Show built-in prices for models missing from a price list", Positionals: []string{"<provider>"}, Flags: []cliFlag{
 				{Name: "model", Short: "show only the entry that prices this model", Value: "NAME"},
 			}},
@@ -1515,13 +1519,14 @@ var cliCommands = []cliCommand{
 				{Name: "no-wait", Short: "print the replay without waiting for results", Bool: true},
 				{Name: "timeout", Short: "how long to wait for results (default 3m)", Value: "duration"},
 			}},
-			{Name: "evaluate", Short: "Judge a route target against its first target on captured calls", Notes: []string{"Optionally starts a canary when the target passes; also lists and shows evaluations."}, Positionals: []string{"[list|show]", "<route-id|evaluation-id>"}, Flags: []cliFlag{
+			{Name: "evaluate", Short: "Judge a route target against its first target on captured calls", Notes: []string{"Optionally starts a canary when the target passes, or repeats on a schedule; also lists and shows evaluations and schedules."}, Positionals: []string{"[list|show|schedules|unschedule]", "<route-id|evaluation-id>"}, Flags: []cliFlag{
 				{Name: "position", Short: "the route target (2 to 5) to evaluate", Value: "N"},
 				{Name: "judge", Short: "the AI integration whose model judges the answers", Value: "INTEGRATION"},
 				{Name: "judge-model", Short: "the judge model", Value: "MODEL"},
-				{Name: "sample", Short: "captured calls to replay, 1 to 50 (default 20)", Value: "N"},
+				{Name: "sample", Short: "captured calls to replay, 1 to 200 (default 20)", Value: "N"},
 				{Name: "max-loss-rate", Short: "pass when losses and errors are at most this percent of the sample (default 20)", Value: "N"},
 				{Name: "canary-percent", Short: "start a canary with this share of calls when the evaluation passes", Value: "N"},
+				{Name: "every", Short: "repeat the evaluation this often on newly captured calls, 6h to 168h", Value: "duration"},
 				{Name: "no-wait", Short: "print the evaluation without waiting for its verdict", Bool: true},
 				{Name: "timeout", Short: "how long to wait for the verdict (default 30m)", Value: "duration"},
 			}},
@@ -6260,6 +6265,7 @@ var cliCommands = []cliCommand{
 				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
 				{Name: "cli-app", Short: "grant the guest CLI read-only access to this personal app"},
+				{Name: "identity", Short: "let processes in the session mint OIDC tokens for this identity name", Value: "NAME"},
 				{Name: "private-app", Short: "let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable)", Value: "APP[@ENV]", Repeatable: true},
 				{Name: "private-group", Short: "join the sessions of this group; each reaches the others at NAME.sandbox.internal", Value: "GROUP"},
 				{Name: "private-name", Short: "with --private-group: this session's name in the group", Value: "NAME"},
@@ -6429,9 +6435,20 @@ var cliCommands = []cliCommand{
 				{Name: "limit", Short: "sessions per page (default 50)", Value: "N"},
 			}, Examples: []string{"gregale sandbox session list --paused"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
-			{Name: "usage", Short: "Show a session's measured running, paused and memory use and cost", Positionals: []string{"<id>"},
+			{Name: "preview-token", Short: "Mint a private port's preview token carrying your data about a user", Positionals: []string{"<id>", "<port>"},
+				Flags: []cliFlag{
+					{Name: "user-data", Short: "JSON object the port's app reads from the Gregale-Preview-User-Data header", Value: "JSON"},
+					{Name: "ttl", Short: "how long the token lasts, at most 1h (default 1h)", Value: "DURATION"},
+				},
+				Examples: []string{`gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
+			{Name: "usage", Short: "Show a session's measured use and cost, or the account's sandbox use by label", Positionals: []string{"[id]"},
+				Flags: []cliFlag{
+					{Name: "by", Short: "group the account's use by this label's values", Value: "LABEL"},
+					{Name: "from", Short: "start, RFC 3339 or YYYY-MM-DD (default the start of this UTC month)", Value: "TIME"},
+					{Name: "to", Short: "end, RFC 3339 or YYYY-MM-DD, exclusive (default now)", Value: "TIME"},
+				},
 				Notes:    []string{"Running time draws on your plan's included GB-hours first, then costs the GB-hour overage rate. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
-				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json"}},
+				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json", "gregale sandbox session usage --by team --from 2026-12-01"}},
 			{Name: "stats", Short: "Show session resource usage or the status and usage of one background command", Positionals: []string{"<id>", "[handle]"},
 				Flags: []cliFlag{
 					{Name: "watch", Short: "refresh session stats every sampling interval until interrupted", Bool: true},
