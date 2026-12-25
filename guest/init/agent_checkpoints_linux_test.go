@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http"
@@ -175,13 +176,7 @@ func TestAgentCheckpointsStopAtTheirLimits(t *testing.T) {
 	c = checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 10, MaxSteps: 10})
 	c.beforeModelCall(modelCall("{}"))()
 	random := make([]byte, 4<<10)
-	f, err := os.Open("/dev/urandom")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = io.ReadFull(f, random)
-	_ = f.Close()
-	if err != nil {
+	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
 	}
 	c.write(t, "big", string(random))

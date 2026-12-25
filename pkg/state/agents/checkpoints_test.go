@@ -37,7 +37,7 @@ func TestRunCheckpoints(t *testing.T) {
 	start := func(from string, step *int) (agents.Claim, string) {
 		t.Helper()
 		a := agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", Limits: roomy, ContinueFrom: from, FromStep: step, Prompt: &prompt}
-		run, lease := admit(t, s, a), uuid.NewString()
+		run, lease := admit(t, s, a), uuid.NewString() //nolint:contextcheck // the shared helper admits with its own test context
 		claim, found, err := s.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 50 })
 		if err != nil || !found || !claim.Checkpoints || claim.RunID != run.ID {
 			t.Fatalf("claim %+v %v %v", claim, found, err)
