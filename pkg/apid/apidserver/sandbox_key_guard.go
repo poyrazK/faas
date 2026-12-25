@@ -59,6 +59,7 @@ type sandboxKeyGuardStore interface {
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
 	MeterAgentRunUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
 	MeterSandboxRunningUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
+	MeterSandboxEgress(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxEgressMetered, error)
 }
 
 func (s *server) sandboxKeyGuard() sandboxKeyGuardStore { return s.sandboxKeys }
@@ -92,6 +93,7 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 		s.closeKeySandboxes(ctx, st, keyID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
 	}
 	s.meterSandboxRunningUse(ctx, st)
+	s.meterSandboxEgress(ctx, st)
 	s.stopSandboxesPastAllowance(ctx, st)
 	s.stopSandboxesOfBlockedAccounts(ctx, st)
 	s.stopSandboxesAtSpendCap(ctx, st)
@@ -225,6 +227,19 @@ func (s *server) meterSandboxRunningUse(ctx context.Context, st sandboxKeyGuardS
 	// (amendment 3): one record per run, when its VM ends.
 	if _, err := st.MeterAgentRunUse(ctx, mode, sandboxRunningBillingBatch); err != nil {
 		s.log.Warn("sandbox_key_guard.meter_agent_runs", "mode", mode, "err", err)
+	}
+}
+
+// meterSandboxEgress meters the bytes sandbox VMs transmitted, as schedd
+// recorded them, under the same mode as their running time
+// (ADR-20261214155209 amendment 5): live counts them as the account's egress.
+func (s *server) meterSandboxEgress(ctx context.Context, st sandboxKeyGuardStore) {
+	mode := api.SandboxRunningBillingOff
+	if s.runtimeConfig != nil {
+		mode = s.runtimeConfig.sandboxRunningBillingMode()
+	}
+	if _, err := st.MeterSandboxEgress(ctx, mode, sandboxRunningBillingBatch); err != nil {
+		s.log.Warn("sandbox_key_guard.meter_egress", "mode", mode, "err", err)
 	}
 }
 
