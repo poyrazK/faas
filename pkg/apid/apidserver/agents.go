@@ -44,6 +44,9 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	}
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
+		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {
+			return state.AppInProductionRelease(ctx, s.store, app)
+		}
 		h.ImageBuilds = s.agentImageBuilds()
 	}
 	if pool != nil {
