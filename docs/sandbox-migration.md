@@ -13,6 +13,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | A coding agent driven over the Agent Client Protocol (ACP) | `@gregale/acp-sandbox` (TypeScript) and `acp-gregale` (Python) | Available at launch |
 | Harbor evals (Terminal-Bench) | `harbor-gregale`, a Harbor environment | Available at launch |
+| `verifiers` RL environments | `verifiers-gregale`, a custom runtime | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |

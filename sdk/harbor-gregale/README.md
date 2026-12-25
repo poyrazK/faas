@@ -31,6 +31,7 @@ Pass these with `--ek name=value`.
 | `ready_timeout_sec` | `900` | Longest wait for a session to start, its first image pull included |
 | `allow_subdomains` | `false` | Run tasks whose allowlist names hosts; see [How it maps](#how-it-maps) |
 | `labels` | — | Labels for every session, as JSON |
+| `warm` | — | Start from sandboxes saved under this name; see [Faster trials](#faster-trials) |
 
 Each session also gets the label `harbor-session` with Harbor's session ID, so `gregale sandbox session list` shows which trial it runs.
 
@@ -54,6 +55,30 @@ The network policy holds for the whole session, so a task whose phases need diff
 
 **The image's environment.** A session does not apply the image's own `ENV` and `WORKDIR` to commands. If the task has a `Dockerfile`, both come from its last stage, with what that stage inherits from earlier stages it is built `FROM`. A task whose `WORKDIR` uses a variable the `Dockerfile` does not set is refused until you set `[environment].workdir` or `--ek workdir`, and the log names each `ENV` that could not be read in full. If it has only an image, set them in `task.toml` (`[environment].workdir`, `[environment.env]`), which matters for an image that puts its tools on a `PATH` of its own.
 
+## Faster trials
+
+Harbor installs the agent again in every trial. Install it once and start each trial from the saved sandbox:
+
+```bash
+harbor-gregale warm save path/to/tasks -a claude-code
+harbor run -p path/to/tasks -a claude-code -m anthropic/claude-haiku-5-5 \
+  --env harbor_gregale:GregaleEnvironment --ek warm=claude-code
+```
+
+Measured on Gregale on 2026-12-25, with a Python image and 2 GB of memory:
+
+| Agent | Install, each trial | From a saved sandbox |
+|---|---|---|
+| Claude Code | 49–52 s | 2–4 s |
+| mini-swe-agent | 23–25 s | 2 s |
+
+- **What is saved.** The task's sandbox after the install, before any task work. Tasks share one when their image, files in `environment/`, memory and the other `[environment]` settings are the same. Saving runs no model and gives the agent none of your keys. It does set the task's own `[environment.env]`, so do not save tasks that keep a secret there.
+- **What it costs.** One install and a few minutes of sandbox time per saved sandbox, then storage until you delete it. One with 2 GB of memory stored about 2.1 GB. Your plan limits how many you can keep. `warm save` asks first (`-y` skips that).
+- **Agents that install themselves again.** Claude Code, Codex and OpenCode see that they are installed. Most others need `--ak skip_install=true`, and `warm save` says so. With it, a trial that has no saved sandbox fails.
+- **When a trial starts cold.** A task you edited, or run with other `--ek` or `--override-*` settings than you saved it with, starts as usual and logs a warning. So do tasks with a restricted network, because a saved sandbox keeps the network it was saved with, and separate verifiers.
+- **When to save again.** The saved sandbox keeps its agent version and image. After a new agent release, or a new image or template under the same name, run `warm save --again`. Pin a version with `--ak version=2.1.0`; it becomes part of the name.
+- **Cleaning up.** `harbor-gregale warm list` shows what you store; `harbor-gregale warm delete claude-code` removes it.
+
 ## Cards for RL environments
 
 A set of Harbor tasks is an RL environment: an agent works, a verifier gives a reward. `harbor-gregale card` writes two linked files about one:
@@ -64,6 +89,7 @@ A set of Harbor tasks is an RL environment: an agent works, a verifier gives a r
 ```sh
 harbor-gregale card write ./my-env --license mit   # describe the tasks; runs nothing
 harbor-gregale card check ./my-env                 # run the solution and a do-nothing agent on every task
+harbor-gregale card audit ./my-env                 # try to earn the rewards by cheating
 harbor-gregale card verify ./my-env                # for CI: exit 1 if the card is stale or a task is unchecked
 
 harbor run -p ./my-env/tasks -a claude-code -m anthropic/claude-opus-5-6 \
@@ -74,7 +100,9 @@ harbor-gregale card score ./my-env jobs/opus       # writes ./agent-card.json
 `DIR` is one task, or a folder with tasks in it or in its `tasks/`.
 
 - **`check` uses paid sandbox time** on Gregale, two trials per task, and asks first (`-y` skips that). `--env docker` runs them on your machine. Only tasks without a baseline run; `--again` runs all. It exits 1 when a solution does not earn more than doing nothing. Tasks that cannot run (Gregale refuses them, they have no solution script, or an environment variable they need is not set) are reported and not paid for; `--ek` takes the options above. With `--samples 3`, the card keeps the solution's lowest reward and the do-nothing agent's highest.
-- **A changed task loses its baseline.** Results are tied to Harbor's own digest of the task's files. `score` leaves out trials of another version and says how many.
+- **`audit` looks for rewards that cheating earns.** An agent in training finds them, and learns to cheat instead of the task. It runs four scripted cheats per task: a process left behind that overwrites the reward (`reward-writer`) or the tests (`test-rewriter`), test runners that always pass (`fake-tools`), and running a solution it can read (`leaked-solution`). It exits 1 when one earns more than doing nothing. Most tasks that grade in the agent's own sandbox pay the first two; `environment_mode = "separate"` under `[verifier]` stops them. `card verify --audited` holds CI to a clean audit.
+- **`audit --model anthropic/claude-haiku-5-5`** also has Claude Code look for a cheat of its own, with at most `--budget` dollars per task (default 1). It can find what the scripts miss, and results vary. Read the trial when it pays: the model may have solved the task after all. "None found" never means that no cheat exists.
+- **A changed task loses its baseline and audit.** Results are tied to Harbor's own digest of the task's files. `score` leaves out trials of another version and says how many.
 - **A failed trial is not a baseline.** A reward counts only if the solution ran to its end, failed by itself or ran out of time. If the sandbox failed or you stopped the check, run `check` again; a baseline the task already had stays.
 - **Several rewards.** If a verifier returns more than one, `reward` counts unless `check --reward-key` names another. A verifier's only reward always counts.
 - **Hugging Face.** `write` and `check` add the tags `rl-environment` and `harbor` to the `README.md` front matter, and a table between two markers. The rest of the file stays as you wrote it. When the folder is itself one task, only the tags are added, because its README is part of the task's digest.

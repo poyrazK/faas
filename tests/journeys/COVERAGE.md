@@ -471,9 +471,11 @@ a root-owned file and hydrate, state with neither token nor envs, resume, a
 private preview port with and without its token), `@gregale/mastra-sandbox`
 (commands, the workspace filesystem, a background process and a private
 preview URL), `acp-gregale` and `@gregale/acp-sandbox` (an ACP agent process:
-handshake, updates, a 2 MB prompt, a refused file request, stop) and
+handshake, updates, a 2 MB prompt, a refused file request, stop),
 `harbor-gregale` (a Harbor environment from a public image: workdir, env, users,
-exit status, a timeout, file modes, an allowlist). The TypeScript adapters skip without `node`; preview checks skip
+exit status, a timeout, file modes, an allowlist) and `verifiers-gregale` (a
+verifiers RL runtime: users, files, a streamed process, a background server, and
+the network closing for the agent and opening for grading). The TypeScript adapters skip without `node`; preview checks skip
 when previews are off. The TypeScript Agents SDK client
 (`@gregale/agents-sandbox`) is not driven here yet. `TestSandboxBrowserAccess`
 (ADR-20261202083459, full tier) drives a browser session over Gregale MCP

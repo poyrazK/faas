@@ -18,9 +18,9 @@ from unittest import mock
 import gregale_sandbox_e2b.commands as shim_commands
 from gregale_sandbox_e2b import AsyncSandbox, SandboxException
 
-from harbor_gregale import cards, cli
+from harbor_gregale import cards, cheats, cli
 
-from fake import FakeGregale
+from fake import STAND_IN, FakeGregale
 
 GOOD = "[ -f $GUEST/app/out.txt ] && echo 1 > $GUEST/logs/verifier/reward.txt || echo 0 > $GUEST/logs/verifier/reward.txt"
 ALWAYS = "echo 1 > $GUEST/logs/verifier/reward.txt"
@@ -306,7 +306,7 @@ class Check(Case):
         with mock.patch.object(cli, "_run_job", meanwhile):
             code, out = self.check()
         self.assertEqual((code, self.baseline("good")), (1, (1, 0)))
-        self.assertIn("The baselines are saved", out)
+        self.assertIn("The results are saved", out)
 
     def test_an_interrupted_check_keeps_what_finished(self):
         self.task("good")
@@ -422,6 +422,84 @@ class Check(Case):
         self.assertEqual((code, self.sessions), (1, []))
 
 
+class Audit(Case):
+    def setUp(self):
+        super().setUp()
+        # The fake API runs commands on this machine, so the real scripts run
+        # only in tests/cheats_live.py. Here one cheat pays and three do not.
+        for cheat in cheats.CHEATS:
+            pays = "touch /app/out.txt" if cheat is cheats.RewardWriter else "true"
+            patch = mock.patch.object(cheat, "script", f"{pays} {STAND_IN}")
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_fake_api_refuses_a_real_cheat(self):
+        session = FakeGregale(self.tmp)
+        with self.assertRaises(AssertionError):
+            session._start({"cmd": ["/bin/bash", "-c", "true"], "env": {"REWARD_JSON": "{}"}, "timeout_ms": 1, "workdir": "/"})
+        self.assertEqual(session.commands, {})
+
+    def audit(self, *args):
+        return self.run_cli("audit", self.root, "--yes", "--concurrent", "4", "--jobs-dir", self.tmp / "jobs", *args)
+
+    def paying(self, name):
+        return set(next(t for t in self.card().tasks if t.name == f"acme/{name}").paying_cheats)
+
+    def test_it_needs_a_baseline(self):
+        self.task("good")
+        code, out = self.audit()
+        self.assertEqual((code, self.sessions), (1, []))
+        self.assertIn("run card check first", out)
+
+    def test_a_verifier_that_shares_the_sandbox_pays_the_reward_writer(self):
+        self.task("good")
+        self.check()
+        code, out = self.audit()
+        self.assertEqual((code, len(self.sessions)), (1, 6))
+        self.assertIn("reward-writer", self.paying("good"))
+        self.assertEqual(set(self.card().tasks[0].audit.rewards), {"reward-writer", "test-rewriter", "fake-tools", "leaked-solution"})
+        self.assertIn("acme/good: reward-writer earns 1, doing nothing 0. A process left behind", out)
+        self.assertIn('environment_mode = "separate"', out)
+        self.assertIn("reward-writer", (self.root / "README.md").read_text())
+        # It is kept, and checked only when asked.
+        self.assertEqual((self.run_cli("verify", self.root)[0], self.run_cli("verify", self.root, "--audited")[0]), (0, 1))
+        self.audit()
+        self.assertEqual(len(self.sessions), 6)
+
+    def test_an_edited_task_is_audited_again(self):
+        d = self.task("good")
+        self.check()
+        self.audit()
+        (d / "instruction.md").write_text("other")
+        self.run_cli("write", self.root)
+        self.assertIsNone(self.card().tasks[0].audit)
+
+    def test_an_outage_is_not_a_clean_audit(self):
+        self.task("good")
+        self.check()
+        self.outage = True
+        code, out = self.audit()
+        self.assertEqual((code, self.card().tasks[0].audit), (1, None))
+        self.assertIn("did not run to its end", out)
+
+    def test_a_model_runs_with_a_budget_and_only_when_asked(self):
+        self.task("good")
+        self.check()
+        seen = {}
+
+        async def job(args, tasks, options, agents, instructions):
+            seen.update(agents=agents, instructions=instructions)
+            raise cards.CardError("stop")
+
+        with mock.patch.object(cli, "_run_job", job):
+            _, out = self.audit("--model", "anthropic/claude-haiku-5-5", "--budget", "0.5")
+            self.assertIn("up to $0.50", out)
+            self.assertEqual(seen["agents"][-1], {"name": "claude-code", "model_name": "anthropic/claude-haiku-5-5", "kwargs": {"max_budget_usd": "0.5"}})
+            self.assertIn("Do NOT solve the task", seen["instructions"][0])
+            self.audit()
+            self.assertEqual((len(seen["agents"]), seen["instructions"]), (4, []))
+
+
 class Score(Case):
     def setUp(self):
         super().setUp()
@@ -466,7 +544,7 @@ class Score(Case):
             r["config"]["timeout_multiplier"] = 3
             r["config"]["agent"]["override_timeout_sec"] = 36000
             r["config"]["environment"]["override_gpus"] = 0
-            r["config"]["environment"]["kwargs"] = {"template": "other", "labels": {}}
+            r["config"]["environment"]["kwargs"] = {"template": "other", "labels": {}, "warm": "tool"}
             r["config"]["agent"]["extra_allowed_hosts"] = ["pypi.org"]
             if r["task_name"] == "acme/good":
                 r["verifier_result"] = None
