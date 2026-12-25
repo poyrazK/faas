@@ -104,7 +104,7 @@ func TestPgCustomer360AgentRuns(t *testing.T) {
 		t.Fatalf("fan-out runs = %+v, %v", runs, err)
 	}
 	totals, err = s.Customer360AccountAgentRuns(ctx, account.ID, start, end)
-	if err != nil || totals[other] != (state.Customer360AgentTotals{Runs: 2, AICostMillicents: 27}) {
+	if err != nil || totals[other] != (state.Customer360AgentTotals{Runs: 2, AICostMillicents: 27, BillableMBMS: 50}) {
 		t.Fatalf("account totals with a fan-out = %+v, %v", totals, err)
 	}
 	if _, err := s.Customer360TenantAgentRuns(ctx, account.ID, tenant, end, start); err == nil {
