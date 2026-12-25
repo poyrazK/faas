@@ -195,6 +195,25 @@
     "kind": "operational"
   },
   {
+    "table": "shared_image_layers",
+    "columns": [
+      "builder_node",
+      "created_at",
+      "format",
+      "guest_init_digest",
+      "id",
+      "image_cmd",
+      "image_digest",
+      "image_entrypoint",
+      "last_used_at",
+      "plan",
+      "ready_at",
+      "repository",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "tenant_connection_attempts",
     "columns": [
       "account_id",

@@ -195,6 +195,13 @@ SELECT (EXISTS (
          OR (state IN ('starting', 'resuming') AND placed_node_id = sqlc.arg(node_id)::text))
 ))::boolean AS runs;
 
+-- name: NodeBuildsSharedImage :one
+-- The node reserved the shared image copy and has not published it.
+SELECT EXISTS (
+    SELECT 1 FROM shared_image_layers
+     WHERE id = sqlc.arg(id)::uuid AND builder_node = sqlc.arg(node_name)::text AND ready_at IS NULL
+) AS builds;
+
 -- name: NodeRunsSandboxTemplateOf :one
 -- Unprotected sessions follow the named template's current builds.
 SELECT EXISTS (
