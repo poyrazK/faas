@@ -200,6 +200,7 @@ CREATE TABLE agent_runs (
  workflow_run_id uuid,
  workflow_step text,
  workflow_event text,
+ workflow_wait_until timestamptz,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
  source_bytes bigint,
@@ -342,6 +343,11 @@ CREATE TABLE agent_callback_revocations (
  account_id uuid NOT NULL,
  revoked_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (endpoint_id, thread_id)
+);
+CREATE TABLE sandbox_preview_policies (
+ account_id uuid PRIMARY KEY,
+ allowed_ips text[] NOT NULL DEFAULT '{}',
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE sandbox_egress_policies (
  account_id uuid PRIMARY KEY,
@@ -1001,6 +1007,7 @@ CREATE TABLE sandbox_ports (
  visibility text NOT NULL DEFAULT 'private',
  created_at timestamptz NOT NULL DEFAULT now(),
  tcp_public_port integer,
+ allowed_ips text[] NOT NULL DEFAULT '{}',
  PRIMARY KEY (sandbox_id, port)
 );
 CREATE TABLE jobs (

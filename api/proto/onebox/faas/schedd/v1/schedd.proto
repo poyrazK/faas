@@ -2065,7 +2065,32 @@ message AgentRunRequest {
     AgentRunCancel cancel = 2;
     AgentRunProceed proceed = 3;
     AgentRunExtend extend = 4;
+    AgentRunDetach detach = 5;
+    AgentRunHandOver hand_over = 6;
+    AgentRunAttach attach = 7;
   }
+}
+
+// AgentRunDetach asks schedd to pause a booted run's events, because this
+// agentd is stopping (ADR-20261225190100). schedd answers detached, after
+// every event it already sent. It ignores the frame before proceed and once
+// the run's result or workspace is on its way; so does a schedd that
+// predates it.
+message AgentRunDetach {}
+
+// AgentRunHandOver answers detached: schedd keeps the run and state, which
+// it does not read, and ends the stream without an error. If no agentd
+// attaches in api.AgentRunHandoverSec, schedd stops the run.
+message AgentRunHandOver {
+  bytes state = 1;
+}
+
+// AgentRunAttach is the first frame of a stream that takes over a run handed
+// over to this schedd. lease_token is the run's own; NOT_FOUND means schedd
+// does not hold that run.
+message AgentRunAttach {
+  string run_id = 1;
+  string lease_token = 2;
 }
 
 // AgentRunExtend is the run's total approval-wait credit (ADR-20261027090016
@@ -2121,6 +2146,13 @@ message AgentRunStart {
   // repository (ADR-20261223120000 §6): the run boots it in place of the
   // preset layer, and never from a snapshot. Empty: the preset.
   string image_key = 16;
+  // attempt is the run's attempt, from 1 (ADR-20261224110000). A later one
+  // gets a VM name of its own, so a lost attempt's VM still being torn down
+  // cannot collide with it. 0 (an older agentd): the first.
+  int32 attempt = 17;
+  // avoid_node_id is the node the last attempt was lost on; schedd uses it
+  // only when no other agent-pool node has room. Empty: none.
+  string avoid_node_id = 18;
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010
@@ -2143,7 +2175,18 @@ message AgentRunEvent {
     AgentRunOutput output = 3;
     AgentRunResult result = 4;
     AgentRunUsage usage = 5;
+    AgentRunDetached detached = 6;
+    AgentRunAttached attached = 7;
   }
+}
+
+// AgentRunDetached is the last event before the run is handed over.
+message AgentRunDetached {}
+
+// AgentRunAttached answers attach with the state handed over; the run's
+// events continue after it.
+message AgentRunAttached {
+  bytes state = 1;
 }
 
 message AgentRunPlaced {
