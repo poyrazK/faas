@@ -218,7 +218,8 @@ a rollout step: release, set both switches, pass
 ## Not included
 
 Comments with results, merge
-commits, matrix runs, and pipelines on a pull request's commit.
+commits, matrix runs (added in amendment 4), and pipelines on a pull request's
+commit.
 
 ## Amendment 1 (2026-12-24): Re-run, and the base branch's cache
 
@@ -316,3 +317,34 @@ Re-run and switch.
 
 Not chosen: stored workflows' schedules, which need an app and a stored workflow
 and give the commit no Check. This adds no notification for a failed run.
+
+## Amendment 4 (2026-12-25): matrix runs
+
+One commit can need several jobs: a test suite split into parallel parts, or the
+same tests on several runtime versions.
+
+**The trigger** gets an optional `matrix`: environment variables with the values
+each one takes. Every pull request, push and schedule run starts one job per
+combination, with the values set as environment variables. At most 3 variables and
+16 combinations (`SandboxJobMatrixRunsMax`).
+
+- **One record, job and Check per combination.** Check names add the values, such as
+  `Gregale / ci (push, NODE=22, SHARD=1)`, so each can be required and re-run alone.
+  Values are therefore public and use a small character set.
+- **The trigger holds the matrix, not the definition.** A saved job stays one job for
+  `definition run`, pipelines and comparisons, whose callers expect one result.
+- **Combinations of a commit never replace each other.** A newer commit replaces all of
+  an older pull request commit's runs, and waits for a branch's running ones, as before.
+- **A changed matrix** cancels waiting runs whose combination is gone. New combinations
+  start with the next event.
+- **Cache and concurrency group** are separate per combination, except a `queue` group,
+  which protects a shared resource. Flaky test detection compares only equal
+  combinations.
+- **No fail-fast and no separate parallelism limit.** The plan's sessions bound how many
+  run, and 100 runs may wait per account. A schedule starts all its combinations or
+  waits.
+
+Not chosen: one Check for the whole matrix. It would need a second record that
+aggregates runs, and hides which part to re-run.
+
+The migration is a contract change: it widens the runs' unique key.
