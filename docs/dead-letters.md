@@ -2,7 +2,7 @@
 
 Work that keeps failing ends in one dead-letter ledger per app, whatever
 produced it. You can inspect each entry, replay it once you have fixed the
-cause, or purge it.
+cause, or purge it. Dead letters are in beta on Hobby, Pro and Scale.
 
 | Source | What lands there | Shown as |
 |---|---|---|
@@ -53,6 +53,9 @@ Reading needs a key with read scope. Replaying and purging need
 `deploy:write`.
 
 ## In the dashboard
+
+The dashboard pages in this section are a preview; the CLI and API above are
+in beta.
 
 **Failed events** lists the dead letters of every app you can see, newest
 first. Filter it to one app, replay or discard one entry, a selection, or
