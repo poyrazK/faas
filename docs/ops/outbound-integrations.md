@@ -2093,7 +2093,15 @@ server itself. Nothing is written to the read-only agent-base drive.
   - `outbound_capability_call_seconds{source}`;
   - `agent_budget_exhausted_total{kind}`;
   - `agent_run_tainted_total`: runs tainted by a tool result (ADR-20261027090016
-    amendment 5).
+    amendment 5);
+  - `outbound_capability_large_results_total{event}`, where event is `kept`,
+    `evicted`, `read` or `missing`, and
+    `outbound_capability_large_result_bytes_total`: large results
+    (amendment 6). Many `evicted` or `missing` events mean the 64 MiB store is
+    too small for the runs in progress.
+- **Large results.** `FAAS_OUTBOUND_AGENT_LARGE_RESULTS=1` on outboundd, set from
+  `faas_agent_large_results`, keeps a result over 16 KiB in memory and lists
+  `gregale_read_result`. Off by default. A restart loses kept results.
 
   A rising `failed` count means the ledger or a tool's upstream is failing.
   The agent sees "unavailable", never the internal error.

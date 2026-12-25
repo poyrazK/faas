@@ -244,6 +244,11 @@ const AgentCapabilityWebFetch = "web_fetch"
 // AgentCapabilityWebSearch is opt-in on both apid and outboundd.
 const AgentCapabilityWebSearch = "web_search"
 
+// AgentCapabilityReadResult is the capability gateway's own tool that reads
+// a large result it returned only in part (ADR-20261027090016 amendment 6).
+// No policy names it: a run has it with any tool whose results are kept.
+const AgentCapabilityReadResult = "gregale_read_result"
+
 // AgentCapabilityMCPPath is the capability gateway's MCP endpoint under
 // GREGALE_OUTBOUND_URL, and AgentCapabilityMCPURLEnv the variable that gives
 // a run its full URL when its version allows a tool.
