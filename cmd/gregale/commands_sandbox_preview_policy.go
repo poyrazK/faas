@@ -19,18 +19,17 @@ const (
 	sandboxPreviewPolicyGetUsage   = "usage: gregale sandbox preview policy get"
 	sandboxPreviewPolicySetUsage   = "usage: gregale sandbox preview policy set --allow-ip RANGE [--allow-ip RANGE]..."
 	sandboxPreviewPolicyClearUsage = "usage: gregale sandbox preview policy clear"
-	sandboxPreviewPolicyDoc        = "sandbox-preview-policy"
 )
 
 func cmdSandboxPreviewPolicy(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, sandboxPreviewPolicyUsage, sandboxPreviewPolicyDoc)
+		PrintUsage(os.Stderr, sandboxPreviewPolicyUsage, "sandbox-preview-policy")
 		return 1
 	}
 	switch args[0] {
 	case subGet:
 		if len(args) != 1 {
-			PrintUsage(os.Stderr, sandboxPreviewPolicyGetUsage, sandboxPreviewPolicyDoc)
+			PrintUsage(os.Stderr, sandboxPreviewPolicyGetUsage, "sandbox-preview-policy")
 			return 1
 		}
 		return sandboxPreviewPolicyRun(nil)
@@ -38,12 +37,12 @@ func cmdSandboxPreviewPolicy(args []string) int {
 		return cmdSandboxPreviewPolicySet(args[1:])
 	case "clear":
 		if len(args) != 1 {
-			PrintUsage(os.Stderr, sandboxPreviewPolicyClearUsage, sandboxPreviewPolicyDoc)
+			PrintUsage(os.Stderr, sandboxPreviewPolicyClearUsage, "sandbox-preview-policy")
 			return 1
 		}
 		return sandboxPreviewPolicyRun(&api.SandboxPreviewPolicy{})
 	}
-	PrintUsage(os.Stderr, sandboxPreviewPolicyUsage, sandboxPreviewPolicyDoc)
+	PrintUsage(os.Stderr, sandboxPreviewPolicyUsage, "sandbox-preview-policy")
 	return 1
 }
 
@@ -55,7 +54,7 @@ func cmdSandboxPreviewPolicySet(args []string) int {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, sandboxPreviewPolicySetUsage, sandboxPreviewPolicyDoc)
+		PrintUsage(os.Stderr, sandboxPreviewPolicySetUsage, "sandbox-preview-policy")
 		return 1
 	}
 	if len(allow) == 0 {
