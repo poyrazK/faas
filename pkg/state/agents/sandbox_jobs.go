@@ -207,7 +207,7 @@ func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
 	}
 	// A manual rerun keeps the link, and is told apart by its parent below.
 	if r.RerunOf == "" && (r.PullRequest != nil || j.Request.PullRequest != nil) {
-		return r.PullRequest != nil && j.Request.PullRequest != nil && *r.PullRequest == *j.Request.PullRequest
+		return j.Request.RerunOf == "" && r.PullRequest != nil && j.Request.PullRequest != nil && *r.PullRequest == *j.Request.PullRequest
 	}
 	if r.WorkspaceSource != nil {
 		return j.SameWorkspaceRerun(r.RerunOf, *r.WorkspaceSource, r.Secrets) && j.Request.SnapshotID == r.SnapshotID
