@@ -7608,14 +7608,15 @@ INSERT INTO executions (
   account_id, runtime, profile, execution_class, status, network_mode, timeout_ms, memory_mb,
   cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max,
   source_bytes, input_bytes, deadline_at, created_at, updated_at, runs_principal_id,
-  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest
+  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest, network_allow
 ) VALUES (
   sqlc.arg(account_id), sqlc.arg(runtime), sqlc.arg(profile), sqlc.arg(execution_class), 'queued', sqlc.arg(network_mode),
   sqlc.arg(timeout_ms), sqlc.arg(memory_mb), sqlc.arg(cpu_millicores),
   sqlc.arg(ephemeral_disk_mb), sqlc.arg(max_output_bytes), sqlc.arg(pids_max),
   sqlc.arg(source_bytes), sqlc.arg(input_bytes), sqlc.arg(deadline_at),
   sqlc.arg(admitted_at), sqlc.arg(admitted_at), sqlc.narg(runs_principal_id)::uuid,
-  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid)
+  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid),
+  sqlc.arg(network_allow)::text[]
 )
 RETURNING *;
 
@@ -7769,6 +7770,25 @@ WHERE executions.status = 'queued'
   AND executions.created_at <= sqlc.arg(at)::timestamptz
   AND executions.deadline_at > sqlc.arg(at)::timestamptz
   AND (sqlc.narg(after_account_id)::uuid IS NULL OR executions.account_id > sqlc.narg(after_account_id)::uuid)
+  -- ADR-20261224120000: a Free account is offered only while no paid standard
+  -- Run waits and Free holds fewer than its share of the fleet's slots.
+  AND (
+    NOT EXISTS (SELECT 1 FROM accounts free WHERE free.id = executions.account_id AND free.plan = 'free')
+    OR (
+      NOT EXISTS (
+        SELECT 1 FROM executions waiting JOIN accounts paid ON paid.id = waiting.account_id
+        WHERE waiting.status = 'queued' AND paid.plan <> 'free'
+          AND waiting.execution_class = 'standard'
+          AND waiting.cancel_requested_at IS NULL
+          AND waiting.created_at <= sqlc.arg(at)::timestamptz
+          AND waiting.deadline_at > sqlc.arg(at)::timestamptz
+      )
+      AND (
+        SELECT count(*) FROM executions live JOIN accounts holder ON holder.id = live.account_id
+        WHERE live.status IN ('restoring', 'running') AND holder.plan = 'free'
+      ) < sqlc.arg(free_live_max)::bigint
+    )
+  )
 GROUP BY executions.account_id
 ORDER BY executions.account_id
 LIMIT sqlc.arg(page_limit)::int;

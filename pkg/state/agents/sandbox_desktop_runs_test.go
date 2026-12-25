@@ -177,6 +177,60 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	}
 }
 
+// adr: 20261215080439 §5 — a turn whose only call is request_help parks with
+// no result, and a hosted run notifies a person each time it asks; an agent
+// that drives the desktop itself still asks at most once per interval.
+func TestSandboxDesktopRunAsksEachTime(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048, NetworkMode: "web",
+		DesktopResolution: "1280x800"})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='starting', lease_token='test',
+		lease_expires_at=now()+interval '1 minute' WHERE id=$1`, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(want bool) {
+		t.Helper()
+		asked, err := s.RecordSandboxDesktopHelp(ctx, sb.ID, "test", "sign_in", "https://crm.example.com", 15*time.Minute)
+		if err != nil || asked != want {
+			t.Fatalf("asked = %v, %v, want %v", asked, err, want)
+		}
+	}
+	ask(true)
+	ask(false)
+
+	id, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", api.SandboxDesktopRunRequest{Goal: "export the leads",
+		IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", Model: "claude-sonnet-5-5", MaxSteps: 5}, nil, 20, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+	if err != nil || !found {
+		t.Fatalf("claim = %v, %v", found, err)
+	}
+	if ok, err := s.RecordSandboxDesktopRunTurn(ctx, c, agents.SandboxDesktopRunTurn{
+		Content: json.RawMessage(`[{"type":"tool_use","id":"t1","name":"request_help","input":{"reason":"sign_in"}}]`)}); err != nil || !ok {
+		t.Fatalf("turn = %v, %v", ok, err)
+	}
+	ask(true)
+	ask(true)
+
+	acting, err := s.SandboxDesktopRunsToAct(ctx, []string{sb.ID})
+	if err != nil || len(acting) != 1 {
+		t.Fatalf("to act = %+v, %v", acting, err)
+	}
+	if ok, err := s.SaveSandboxDesktopRunResults(ctx, acting[0], nil, false); err != nil || !ok {
+		t.Fatalf("save no results = %v, %v", ok, err)
+	}
+	if ok, err := s.WaitSandboxDesktopRun(ctx, acting[0], "sign_in"); err != nil || !ok {
+		t.Fatalf("wait = %v, %v", ok, err)
+	}
+	if run, err := s.GetSandboxDesktopRun(ctx, account, sb.ID, id); err != nil || run.State != api.SandboxDesktopRunWaitingForPerson {
+		t.Fatalf("after asking = %+v, %v", run, err)
+	}
+	ask(false)
+}
+
 // adr: 20261215080439 amendment 4 — an account's active runs stop at its
 // plan's SandboxDesktopRunsActiveMax across its desktops, also when creates
 // race for the last slot, and a finished run gives its slot back.

@@ -2,7 +2,7 @@
 
 Run a coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) in a Gregale sandbox session, with your ACP client connected to it. The agent and its tools run in a Firecracker microVM; your editor, bot or service shows its messages and answers its permission requests.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```ts
 import { client, methods, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';

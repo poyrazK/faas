@@ -9,8 +9,9 @@ import (
 )
 
 func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request, acct state.Account) {
-	planLimits, planKnown := acct.Plan.ExecutionLimits()
-	planEntitled := planKnown && planLimits.Allowed
+	planLimits, _ := acct.Plan.ExecutionLimits()
+	planEntitled := s.executionsEntitled(acct.Plan)
+	extensions := planEntitled && acct.Plan.ExecutionExtensionsAllowed()
 	response := api.ExecutionCapabilitiesResponse{
 		Plan:                string(acct.Plan),
 		AdmissionAvailable:  planEntitled && s.executionAPIEnabled,
@@ -32,15 +33,18 @@ func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request
 		},
 		NetworkModes: []api.ExecutionNetworkMode{api.ExecutionNetworkNone},
 	}
+	if extensions && s.executionNetworkAllowlistEnabled {
+		response.NetworkModes = append(response.NetworkModes, api.ExecutionNetworkAllowlist)
+	}
 	if s.executionPythonDataEnabled {
 		response.Profiles = append(response.Profiles, api.ExecutionProfileCapability{
 			Profile: api.ExecutionProfilePythonDataV1, Runtimes: []api.ExecutionRuntime{api.ExecutionRuntimePython313},
 			Packages: executionprofiles.Packages(api.ExecutionProfilePythonDataV1),
 		})
 	}
-	response.RunControls = &api.RunControlCapabilities{ConfigurationAvailable: planEntitled && s.executionAPIEnabled && s.executionV2Enabled, MaxCustomers: api.RunCustomersByPlan[acct.Plan.PlanIndex()], MaxBindings: api.RunBindingsByPlan[acct.Plan.PlanIndex()], HistoryPageSize: api.RunHistoryPageMax}
-	response.TaskPipelines = planEntitled && s.executionAPIEnabled && s.executionV2Enabled && s.executionTasksEnabled && s.executionPipelinesEnabled
-	response.ExtendedAdmissions = planEntitled && s.executionAPIEnabled && s.executionV2Enabled
+	response.RunControls = &api.RunControlCapabilities{ConfigurationAvailable: extensions && s.executionAPIEnabled && s.executionV2Enabled, MaxCustomers: api.RunCustomersByPlan[acct.Plan.PlanIndex()], MaxBindings: api.RunBindingsByPlan[acct.Plan.PlanIndex()], HistoryPageSize: api.RunHistoryPageMax}
+	response.TaskPipelines = extensions && s.executionAPIEnabled && s.executionV2Enabled && s.executionTasksEnabled && s.executionPipelinesEnabled
+	response.ExtendedAdmissions = extensions && s.executionAPIEnabled && s.executionV2Enabled
 	response.ArtifactDeliveries = response.ExtendedAdmissions && s.object.ObjectStorageEnabled()
 	if response.ExtendedAdmissions {
 		limits := acct.Plan.ExecutionFileLimits()
@@ -60,6 +64,9 @@ func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request
 	if planEntitled {
 		for _, class := range []api.ExecutionClass{api.ExecutionClassStandard, api.ExecutionClassExtended} {
 			limits := planLimits.ForClass(class)
+			if !limits.Allowed {
+				continue
+			}
 			available := response.AdmissionAvailable
 			if class == api.ExecutionClassExtended {
 				available = available && s.executionV2Enabled && s.executionExtendedEnabled
