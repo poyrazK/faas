@@ -47,12 +47,35 @@ They are recorded under the replay, not under a deployment.
 gregale ai evaluate <route-id> --position 2 --judge <id> --judge-model gpt-5 --canary-percent 10
 ```
 
-This replays up to 50 of your latest captured calls (turn on
-`--request-log-content` for the route's first integration) and starts the
-canary only if the new model does not do worse and the judge could score at
-least 80% of the calls. To compare on examples you
-write, with an estimate to approve first, or to measure whole tasks instead of
-calls, see [Compare AI models and promote the better one](ai-gateway-evaluation.md).
+This replays 20 of your latest captured calls, or up to 200 with `--sample`
+(turn on `--request-log-content` for the route's first integration), and
+starts the canary only if the new model does not do worse and the judge could
+score at least 80% of the calls. To compare on examples you write, with an
+estimate to approve first, or to measure whole tasks instead of calls, see
+[Compare AI models and promote the better one](ai-gateway-evaluation.md).
+
+### Repeat an evaluation
+
+One evaluation is a snapshot. To see whether a model keeps up as your traffic
+changes, repeat it:
+
+```sh
+gregale ai evaluate <route-id> --position 2 --judge <id> --judge-model gpt-5 --sample 100 --every 24h
+gregale ai evaluate schedules <route-id>
+gregale ai evaluate list <route-id>
+gregale ai evaluate unschedule <route-id> --position 2
+```
+
+- The first run starts within a minute. Each later run judges only calls captured
+  since the last one, and is skipped when there are none.
+- Captured calls are kept for 3 days, so with a longer interval a run judges
+  the last 3 days.
+- `--every` takes 6 to 168 hours. Scheduled runs count toward the 20
+  evaluations a route may run per UTC day.
+- Every sample is one call to the candidate and one to the judge, at your
+  cost, within the integrations' caps.
+- A schedule never starts a canary. It pauses when the target changes or the
+  judge integration is gone; set it again to go on.
 
 ## Run a model canary
 

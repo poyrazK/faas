@@ -198,7 +198,7 @@ func (s *Service) comparisonPlan(ctx context.Context, acct state.Account, id str
 		Baseline: target(base.IntegrationID, base.Model), Candidate: target(next.IntegrationID, next.Model), Judge: target(req.JudgeIntegrationID, req.JudgeModel), Excluded: map[string]int{}}}
 	for _, t := range []api.AIComparisonTarget{job.Plan.Baseline, job.Plan.Candidate, job.Plan.Judge} {
 		if t.Provider == "" {
-			return job, base, comparisonBad("Choose enabled, account-owned AI integrations.")
+			return job, base, comparisonBad("Choose enabled, account-owned AI integrations with your own provider key; models supplied by Gregale cannot be compared yet.")
 		}
 	}
 	for i, text := range req.Fixtures {
@@ -208,7 +208,8 @@ func (s *Service) comparisonPlan(ctx context.Context, acct state.Account, id str
 }
 
 // comparisonProviders maps the account's enabled, customer-owned
-// integrations to their AI provider.
+// integrations to their AI provider. It leaves out Gregale's own models: the
+// estimate reads the customer's price list, which does not price them.
 func (s *Service) comparisonProviders(ctx context.Context, account string) (map[string]string, comparisonFailure) {
 	bindings, ok := s.Host.Store().(state.OutboundBindingStore)
 	if !ok {
@@ -220,7 +221,7 @@ func (s *Service) comparisonProviders(ctx context.Context, account string) (map[
 	}
 	providers := map[string]string{}
 	for _, o := range offers {
-		if o.Enabled && o.OwnerKind == "customer" && o.AccountID == account {
+		if o.Enabled && o.OwnerKind == "customer" && o.AccountID == account && o.CredentialSource != outbound.CredentialSourceGregale {
 			providers[o.ID] = o.AIProvider
 		}
 	}

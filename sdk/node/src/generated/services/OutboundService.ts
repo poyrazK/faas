@@ -26,6 +26,7 @@ import type { AITaskRolloutList } from '../models/AITaskRolloutList.js';
 import type { AITaskRolloutReview } from '../models/AITaskRolloutReview.js';
 import type { AITaskStudy } from '../models/AITaskStudy.js';
 import type { AITaskStudyList } from '../models/AITaskStudyList.js';
+import type { BuyGregaleAICreditRequest } from '../models/BuyGregaleAICreditRequest.js';
 import type { CreatedOutboundAIAccessToken } from '../models/CreatedOutboundAIAccessToken.js';
 import type { CreateOutboundAIAccessTokenRequest } from '../models/CreateOutboundAIAccessTokenRequest.js';
 import type { CreateOutboundAIEvaluationRequest } from '../models/CreateOutboundAIEvaluationRequest.js';
@@ -34,6 +35,10 @@ import type { CreateOutboundAIReplayRequest } from '../models/CreateOutboundAIRe
 import type { CreateOutboundAIRouteRequest } from '../models/CreateOutboundAIRouteRequest.js';
 import type { CreateOutboundCredentialKeyRequest } from '../models/CreateOutboundCredentialKeyRequest.js';
 import type { CreateOutboundIntegrationRequest } from '../models/CreateOutboundIntegrationRequest.js';
+import type { GregaleAIConnection } from '../models/GregaleAIConnection.js';
+import type { GregaleAICredit } from '../models/GregaleAICredit.js';
+import type { GregaleAICreditCheckout } from '../models/GregaleAICreditCheckout.js';
+import type { GregaleAIModelList } from '../models/GregaleAIModelList.js';
 import type { OutboundAIAccessTokenList } from '../models/OutboundAIAccessTokenList.js';
 import type { OutboundAIBudgetAlertList } from '../models/OutboundAIBudgetAlertList.js';
 import type { OutboundAIContentPolicy } from '../models/OutboundAIContentPolicy.js';
@@ -584,6 +589,101 @@ export class OutboundService {
         'to': to,
         'format': format,
       },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List the AI models Gregale supplies.
+   * Requires MFA and read scope. These models need no provider key; calls are paid from the plan allowance and prepaid credit.
+   * @returns GregaleAIModelList Models and prices.
+   * @throws ApiError
+   */
+  public static listGregaleAiModels(): CancelablePromise<GregaleAIModelList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/outbound/gregale-models',
+      errors: {
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Get the integration for Gregale-supplied models, creating it on first use.
+   * Requires MFA and deploy-write scope. Bind the returned integration to an app to let it call the models.
+   * @returns GregaleAIConnection The account integration.
+   * @throws ApiError
+   */
+  public static connectGregaleAiModels(): CancelablePromise<GregaleAIConnection> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/outbound/gregale-models/connection',
+      errors: {
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read the AI allowance and credit.
+   * Requires MFA and read scope. Lists the credit packs on sale and the newest credit changes.
+   * @returns GregaleAICredit Allowance, credit, packs and changes.
+   * @throws ApiError
+   */
+  public static getGregaleAiCredit(): CancelablePromise<GregaleAICredit> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/outbound/gregale-models/credit',
+      errors: {
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Start a checkout for one AI credit pack.
+   * Requires MFA with a recent step-up, admin scope and a verified email. Credit is added when the payment completes.
+   * @returns GregaleAICreditCheckout Where to pay.
+   * @throws ApiError
+   */
+  public static buyGregaleAiCredit({
+    requestBody,
+  }: {
+    requestBody: BuyGregaleAICreditRequest,
+  }): CancelablePromise<GregaleAICreditCheckout> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/outbound/gregale-models/credit/checkouts',
+      body: requestBody,
+      mediaType: 'application/json',
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,

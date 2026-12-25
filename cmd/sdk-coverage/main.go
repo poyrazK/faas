@@ -357,81 +357,128 @@ var routeExclude = map[string]bool{
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 	"POST /v1/agents": true,
+	// ADR-20261222164500 slice 2: the internal agent-offers capability.
+	"GET /v1/agent-offers":                                                  true,
+	"GET /v1/agent-offers/{agent}":                                          true,
+	"PUT /v1/agent-offers/{agent}":                                          true,
+	"DELETE /v1/agent-offers/{agent}":                                       true,
+	"GET /v1/account/platform-tenant-plans/{plan_id}/agents":                true,
+	"PUT /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":        true,
+	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":     true,
+	"GET /v1/account/platform-tenants/{id}/agent-charges":                   true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":   true,
+	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                true,
+	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":  true,
+	"GET /v1/platform-tenant-self/agent-model-keys":                         true,
+	"PUT /v1/platform-tenant-self/agent-model-keys/{provider}":              true,
+	"DELETE /v1/platform-tenant-self/agent-model-keys/{provider}":           true,
+	"GET /v1/account/agent-customer-settings":                               true,
+	"PUT /v1/account/agent-customer-settings":                               true,
+	"GET /v1/account/platform-tenants/{id}/agent-settings":                  true,
+	"PUT /v1/account/platform-tenants/{id}/agent-settings":                  true,
+	"GET /v1/platform-tenant-self/agents":                                   true,
+	"GET /v1/platform-tenant-self/agent-usage":                              true,
+	"GET /v1/platform-tenant-self/agent-runs":                               true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}":                          true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/events":                   true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/outputs":                  true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/outputs/files/{name...}":  true,
+	"POST /v1/platform-tenant-self/agents/{agent}/runs":                     true,
+	"DELETE /v1/platform-tenant-self/agent-runs/{id}":                       true,
+	"GET /v1/platform-tenant-self/agent-runs/{id}/approvals":                true,
+	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}": true,
+	"POST /v1/account/platform-tenants/{id}/agents-link":                    true,
+	"DELETE /v1/account/platform-tenants/{id}/agents-link":                  true,
+	"GET /v1/customer-agents":                                               true,
+	"GET /v1/customer-agents.js":                                            true,
+	"GET /v1/customer-agents.css":                                           true,
+	"POST /v1/customer-agents/session":                                      true,
+	"GET /v1/customer-agents/session":                                       true,
+	"DELETE /v1/customer-agents/session":                                    true,
+	"GET /v1/customer-agents/self/{path...}":                                true,
+	"POST /v1/customer-agents/self/{path...}":                               true,
+	"PUT /v1/customer-agents/self/{path...}":                                true,
+	"DELETE /v1/customer-agents/self/{path...}":                             true,
 	// ADR-20261116163508 customer-granted support access: dark behind the
 	// support_grants platform flag, so it stays out of the public OpenAPI spec
 	// and generated SDKs until launch. Mirror across this list AND
 	// scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
-	"GET /v1/orgs/{slug}/support-access":                        true,
-	"POST /v1/orgs/{slug}/support-access/grants":                true,
-	"POST /v1/orgs/{slug}/support-access/grants/{id}/revoke":    true,
-	"POST /v1/orgs/{slug}/support-access/requests/{id}/approve": true,
-	"POST /v1/orgs/{slug}/support-access/requests/{id}/decline": true,
-	"POST /v1/admin/support-access/requests":                    true, // operator-only
-	"GET /v1/admin/support-access/grants":                       true, // operator-only
-	"POST /v1/agent-callbacks":                                  true,
-	"POST /v1/agent-callbacks/{token}":                          true,
-	"POST /v1/agent-callbacks/revocations":                      true,
-	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
-	"POST /v1/agent-tools/invoke":                               true,
-	"POST /v1/agent-tools/close_thread":                         true,
-	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
-	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
-	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
-	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
-	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
-	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
-	"POST /v1/sandboxes":                                        true,
-	"POST /v1/sandboxes:batch_create":                           true,
-	"GET /v1/sandboxes":                                         true,
-	"GET /v1/sandboxes/{id}":                                    true,
-	"PATCH /v1/sandboxes/{id}":                                  true,
-	"DELETE /v1/sandboxes/{id}":                                 true,
-	"GET /v1/sandboxes/{id}/usage":                              true,
-	"GET /v1/sandbox-snapshots":                                 true,
-	"GET /v1/sandbox-snapshots/{id}":                            true,
-	"DELETE /v1/sandbox-snapshots/{id}":                         true,
-	"GET /v1/sandbox-templates":                                 true,
-	"GET /v1/sandbox-templates/{name}":                          true,
-	"PUT /v1/sandbox-templates/{name}":                          true,
-	"DELETE /v1/sandbox-templates/{name}":                       true,
-	"POST /v1/sandboxes/{id}/file-links":                        true,
-	"POST /v1/sandboxes/{id}/ports":                             true,
-	"GET /v1/sandboxes/{id}/ports":                              true,
-	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
-	"DELETE /v1/sandboxes/{id}/ports/{port}":                    true,
-	"GET /v1/sandboxes/{id}/task":                               true,
-	"POST /v1/sandboxes/{id}/actions":                           true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
-	"GET /v1/sandboxes/{id}/actions":                            true,
-	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
-	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
-	"DELETE /v1/browser-profiles/{name}":                        true,
-	"GET /v1/desktop-profiles":                                  true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
-	"DELETE /v1/desktop-profiles/{name}":                        true,
-	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
-	"GET /v1/sandboxes/{id}/recording":                          true,
-	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
-	"GET /v1/sandboxes/{id}/recording/segments/{n}":             true,
-	"GET /v1/sandboxes/{id}/recording/player":                   true,
-	"DELETE /v1/sandboxes/{id}/recording":                       true,
-	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
-	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
-	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                  true,
-	"POST /v1/sandboxes/{id}/runs":                              true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
-	"GET /v1/sandboxes/{id}/runs":                               true,
-	"GET /v1/sandboxes/{id}/runs/{run_id}":                      true,
-	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":              true,
-	"GET /v1/sandboxes/{id}/egress":                             true,
-	"GET /v1/sandbox-egress-policy":                             true,
-	"PUT /v1/sandbox-egress-policy":                             true,
-	"GET /v1/sandbox-egress-proxies":                            true,
-	"POST /v1/sandbox-egress-proxies":                           true,
-	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
-	"GET /v1/sandbox-egress-addresses":                          true,
-	"GET /v1/sandbox-browser-challenge-channels":                true,
-	"PUT /v1/sandbox-browser-challenge-channels":                true,
-	"GET /v1/orgs/{organization}/browser-profiles":              true,
-	"POST /v1/orgs/{organization}/browser-profiles":             true,
-	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":    true,
+	"GET /v1/orgs/{slug}/support-access":                                  true,
+	"POST /v1/orgs/{slug}/support-access/grants":                          true,
+	"POST /v1/orgs/{slug}/support-access/grants/{id}/revoke":              true,
+	"POST /v1/orgs/{slug}/support-access/requests/{id}/approve":           true,
+	"POST /v1/orgs/{slug}/support-access/requests/{id}/decline":           true,
+	"POST /v1/admin/support-access/requests":                              true, // operator-only
+	"GET /v1/admin/support-access/grants":                                 true, // operator-only
+	"POST /v1/agent-callbacks":                                            true,
+	"POST /v1/agent-callbacks/{token}":                                    true,
+	"POST /v1/agent-callbacks/revocations":                                true,
+	"GET /v1/agent-tools/.well-known/rap-toolset":                         true,
+	"POST /v1/agent-tools/invoke":                                         true,
+	"POST /v1/agent-tools/close_thread":                                   true,
+	"POST /v1/agent-tools/run-calls":                                      true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                                true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/webhooks/{id}":                                  true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                                  true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":                      true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                            true, // private downloads under the internal agents capability
+	"POST /v1/sandboxes":                                                  true,
+	"POST /v1/sandboxes:batch_create":                                     true,
+	"GET /v1/sandboxes":                                                   true,
+	"GET /v1/sandboxes/{id}":                                              true,
+	"PATCH /v1/sandboxes/{id}":                                            true,
+	"DELETE /v1/sandboxes/{id}":                                           true,
+	"GET /v1/outbound/ai-routes/{route}/evaluation-schedules":             true, // ADR-20261223220000
+	"PUT /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}":    true, // ADR-20261223220000
+	"DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}": true, // ADR-20261223220000
+	"GET /v1/sandbox-usage":                                               true,
+	"GET /v1/sandboxes/{id}/usage":                                        true,
+	"GET /v1/sandbox-snapshots":                                           true,
+	"GET /v1/sandbox-snapshots/{id}":                                      true,
+	"DELETE /v1/sandbox-snapshots/{id}":                                   true,
+	"GET /v1/sandbox-templates":                                           true,
+	"GET /v1/sandbox-templates/{name}":                                    true,
+	"PUT /v1/sandbox-templates/{name}":                                    true,
+	"DELETE /v1/sandbox-templates/{name}":                                 true,
+	"POST /v1/sandboxes/{id}/file-links":                                  true,
+	"POST /v1/sandboxes/{id}/ports":                                       true,
+	"GET /v1/sandboxes/{id}/ports":                                        true,
+	"GET /v1/sandboxes/{id}/ports/{port}":                                 true,
+	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
+	"DELETE /v1/sandboxes/{id}/ports/{port}":                              true,
+	"GET /v1/sandboxes/{id}/task":                                         true,
+	"POST /v1/sandboxes/{id}/actions":                                     true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
+	"GET /v1/sandboxes/{id}/actions":                                      true,
+	"POST /v1/sandboxes/{id}/live":                                        true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
+	"GET /v1/browser-profiles":                                            true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
+	"DELETE /v1/browser-profiles/{name}":                                  true,
+	"GET /v1/desktop-profiles":                                            true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                                  true,
+	"GET /v1/browser-recordings":                                          true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
+	"GET /v1/sandboxes/{id}/recording":                                    true,
+	"GET /v1/sandboxes/{id}/recording/timeline":                           true,
+	"GET /v1/sandboxes/{id}/recording/segments/{n}":                       true,
+	"GET /v1/sandboxes/{id}/recording/player":                             true,
+	"DELETE /v1/sandboxes/{id}/recording":                                 true,
+	"GET /v1/sandboxes/{id}/actions/{seq}":                                true,
+	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
+	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
+	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"GET /v1/sandboxes/{id}/runs":                                         true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
+	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
+	"GET /v1/sandboxes/{id}/egress":                                       true,
+	"GET /v1/sandbox-egress-policy":                                       true,
+	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-egress-proxies":                                      true,
+	"POST /v1/sandbox-egress-proxies":                                     true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
+	"GET /v1/sandbox-egress-addresses":                                    true,
+	"GET /v1/sandbox-browser-challenge-channels":                          true,
+	"PUT /v1/sandbox-browser-challenge-channels":                          true,
+	"GET /v1/orgs/{organization}/browser-profiles":                        true,
+	"POST /v1/orgs/{organization}/browser-profiles":                       true,
+	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":              true,
 
 	// Tenant connections belong to the same internal agents capability
 	// (ADR-20261027090017).
@@ -2012,6 +2059,15 @@ var methodRouteMap = map[string]string{
 	"GET /v1/outbound/integrations/{integration}/ai-customer-limits":               "ListOutboundAICustomerLimits",
 	"PUT /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}":    "SetOutboundAICustomerLimit",
 	"DELETE /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}": "DeleteOutboundAICustomerLimit",
+	"GET /v1/outbound/gregale-models":                                              "ListGregaleAIModels",
+	"POST /v1/outbound/gregale-models/connection":                                  "ConnectGregaleAIModels",
+	"GET /v1/outbound/gregale-models/credit":                                       "GetGregaleAICredit",
+	"POST /v1/outbound/gregale-models/credit/checkouts":                            "BuyGregaleAICredit",
+	"GET /v1/admin/ai-models":                                                      "GetAIModelCatalog",
+	"PUT /v1/admin/ai-models/suppliers/{supplier}":                                 "PutAIModelSupplier",
+	"PUT /v1/admin/ai-models/models":                                               "PutAISuppliedModel",
+	"PUT /v1/admin/ai-models/allowances":                                           "PutAIModelAllowances",
+	"POST /v1/admin/accounts/{id}/ai-model-credit":                                 "GrantAIModelCredit",
 	"GET /v1/outbound/ai-price-catalog":                                            "GetOutboundAIPriceCatalog",
 
 	"GET /v1/apps/{slug}/route-requirements/gate":                     "GetCanaryRouteGate",

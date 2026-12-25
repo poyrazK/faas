@@ -32,7 +32,7 @@ var SandboxBrowserButtons = []string{"left", "middle", "right"}
 // sandboxBrowserTargetKinds are the kinds that act on one element, named by
 // ref or selector (§1).
 var sandboxBrowserTargetKinds = []string{"click", "hover", "type", "select", "upload",
-	SandboxBrowserActionDrag, SandboxBrowserActionCheck}
+	SandboxBrowserActionDrag, SandboxBrowserActionCheck, SandboxBrowserActionTypeSecret}
 
 // SandboxBrowserForm holds the fields ADR-20261211201414 adds to a browser
 // action: Selector names the element instead of a snapshot ref (§1), or
@@ -132,7 +132,7 @@ func ValidateSandboxBrowserForm(kind string, ref int, button, waitFor string, f 
 func validateSandboxBrowserFormFields(kind, button, waitFor string, f SandboxBrowserForm) string {
 	switch {
 	case f.Selector != "" && !IsSandboxBrowserTargetKind(kind) && (kind != "wait" || waitFor != SandboxBrowserWaitSelector):
-		return "selector goes with click, hover, type, select, upload, drag, check or a wait for selector"
+		return "selector goes with click, hover, type, select, upload, drag, check, type_secret or a wait for selector"
 	case (button != "" || f.ClickCount != 0) && kind != "click":
 		return "button and click_count go with click"
 	case (f.ToRef != 0 || f.ToSelector != "") && kind != SandboxBrowserActionDrag:

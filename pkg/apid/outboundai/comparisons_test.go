@@ -117,3 +117,22 @@ func TestComparisonCaptureSelection(t *testing.T) {
 		t.Fatalf("%+v", job)
 	}
 }
+
+// ADR-20261223123851: the customer's price list does not price Gregale's own
+// models, so estimates refuse them.
+func TestComparisonsAndTrialsRefuseGregaleModels(t *testing.T) {
+	svc, store, acct, _ := newTestService(t)
+	own, supplied := aiIntegration(t, store, acct.ID, api.OutboundAIProviderOpenAI), uuid.NewString()
+	store.SeedOutboundIntegrationOffer(state.OutboundIntegrationOffer{ID: supplied, AccountID: acct.ID, Name: "gregale", OwnerKind: "customer",
+		CredentialSource: "gregale", Enabled: true, AIProvider: api.OutboundAIProviderOpenAI,
+		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/v1"}})
+	providers, fail := svc.comparisonProviders(t.Context(), acct.ID)
+	if fail != nil || providers[own] != api.OutboundAIProviderOpenAI || providers[supplied] != "" {
+		t.Fatalf("providers = %v", providers)
+	}
+	for id, want := range map[string]bool{own: false, supplied: true} {
+		if got, err := svc.gregaleSupplied(t.Context(), acct.ID, id); err != nil || got != want {
+			t.Fatalf("%s supplied = %t %v, want %t", id, got, err, want)
+		}
+	}
+}

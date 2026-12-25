@@ -14,7 +14,7 @@ Jump to: [A](#a) · [B](#b) · [C](#c) · [D](#d) · [E](#e) · [F](#f) · [G](#
 
 HTTP 403 Forbidden · Account on hold
 
-See [Networking](networking.md#outbound-connections).
+See [Networking](networking.md#outbound-connections), [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `account_deletion_confirm_required`
 
@@ -154,7 +154,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached; Too many event batches; Too many requests
+HTTP 429 Too Many Requests · Too many requests; API rate limit reached; Too many event batches
 
 See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
@@ -2874,7 +2874,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_ai_request_too_large`
 
-HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
+HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check; AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
 
 ### `outbound_ai_reservation_exceeds_budget`
 
@@ -3094,7 +3094,7 @@ Outbound retry budget is exhausted
 
 ### `outbound_route_not_allowed`
 
-Outbound method or path is not allowed
+HTTP 403 Forbidden · Gregale models serve POST /v1/chat/completions, POST /v1/embeddings and GET /v1/models; Outbound method or path is not allowed
 
 See [Outbound integrations](outbound-integrations.md).
 
