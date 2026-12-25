@@ -31,10 +31,11 @@ const maxNameLen = 128
 
 // Uses is one service's declared grants.
 type Uses struct {
-	Queues       []QueueGrant    `yaml:"queues,omitempty" json:"queues,omitempty"`
-	Realtime     []RealtimeGrant `yaml:"realtime,omitempty" json:"realtime,omitempty"`
-	DelayedTasks []string        `yaml:"delayed_tasks,omitempty" json:"delayed_tasks,omitempty"`
-	Buckets      []BucketGrant   `yaml:"buckets,omitempty" json:"buckets,omitempty"`
+	Queues              []QueueGrant              `yaml:"queues,omitempty" json:"queues,omitempty"`
+	Realtime            []RealtimeGrant           `yaml:"realtime,omitempty" json:"realtime,omitempty"`
+	RealtimeConnections []RealtimeConnectionGrant `yaml:"realtime_connections,omitempty" json:"realtime_connections,omitempty"`
+	DelayedTasks        []string                  `yaml:"delayed_tasks,omitempty" json:"delayed_tasks,omitempty"`
+	Buckets             []BucketGrant             `yaml:"buckets,omitempty" json:"buckets,omitempty"`
 }
 
 // QueueGrant allows sending to a queue of App.
@@ -49,6 +50,15 @@ type RealtimeGrant struct {
 	Channels string `yaml:"channels,omitempty" json:"channels,omitempty"`
 }
 
+// RealtimeConnectionGrant grants narrowly scoped connection operations on one
+// endpoint owned by the calling app. Channels permits adding a subscription;
+// Send separately permits sending a message to an existing connection.
+type RealtimeConnectionGrant struct {
+	Endpoint string `yaml:"endpoint" json:"endpoint"`
+	Channels string `yaml:"channels,omitempty" json:"channels,omitempty"`
+	Send     bool   `yaml:"send,omitempty" json:"send,omitempty"`
+}
+
 // BucketGrant allows object access to a bucket owned by App.
 type BucketGrant struct {
 	Bucket string `yaml:"bucket" json:"bucket"`
@@ -59,7 +69,7 @@ type BucketGrant struct {
 
 // IsZero reports whether no grant is declared.
 func (u Uses) IsZero() bool {
-	return len(u.Queues) == 0 && len(u.Realtime) == 0 && len(u.DelayedTasks) == 0 && len(u.Buckets) == 0
+	return len(u.Queues) == 0 && len(u.Realtime) == 0 && len(u.RealtimeConnections) == 0 && len(u.DelayedTasks) == 0 && len(u.Buckets) == 0
 }
 
 // Clone returns a deep copy; nil stays nil.
@@ -68,10 +78,11 @@ func (u *Uses) Clone() *Uses {
 		return nil
 	}
 	out := Uses{
-		Queues:       append([]QueueGrant(nil), u.Queues...),
-		Realtime:     append([]RealtimeGrant(nil), u.Realtime...),
-		DelayedTasks: append([]string(nil), u.DelayedTasks...),
-		Buckets:      append([]BucketGrant(nil), u.Buckets...),
+		Queues:              append([]QueueGrant(nil), u.Queues...),
+		Realtime:            append([]RealtimeGrant(nil), u.Realtime...),
+		RealtimeConnections: append([]RealtimeConnectionGrant(nil), u.RealtimeConnections...),
+		DelayedTasks:        append([]string(nil), u.DelayedTasks...),
+		Buckets:             append([]BucketGrant(nil), u.Buckets...),
 	}
 	return &out
 }
@@ -113,6 +124,11 @@ func (u Uses) Normalized() Uses {
 		}
 		out.Realtime = append(out.Realtime, g)
 	}
+	for _, g := range u.RealtimeConnections {
+		g.Endpoint = strings.TrimSpace(g.Endpoint)
+		g.Channels = strings.TrimSpace(g.Channels)
+		out.RealtimeConnections = append(out.RealtimeConnections, g)
+	}
 	for _, app := range u.DelayedTasks {
 		out.DelayedTasks = append(out.DelayedTasks, normalizeApp(app))
 	}
@@ -141,7 +157,7 @@ func normalizeApp(app string) string { return strings.ToLower(strings.TrimSpace(
 
 // Validate checks a normalized block.
 func (u Uses) Validate() error {
-	if len(u.Queues) > MaxGrantsPerKind || len(u.Realtime) > MaxGrantsPerKind || len(u.DelayedTasks) > MaxGrantsPerKind || len(u.Buckets) > MaxGrantsPerKind {
+	if len(u.Queues) > MaxGrantsPerKind || len(u.Realtime) > MaxGrantsPerKind || len(u.RealtimeConnections) > MaxGrantsPerKind || len(u.DelayedTasks) > MaxGrantsPerKind || len(u.Buckets) > MaxGrantsPerKind {
 		return fmt.Errorf("uses allows at most %d entries per kind", MaxGrantsPerKind)
 	}
 	for i, g := range u.Queues {
@@ -158,6 +174,19 @@ func (u Uses) Validate() error {
 		}
 		if err := validPattern(g.Channels); err != nil {
 			return fmt.Errorf("uses.realtime[%d].channels: %w", i, err)
+		}
+	}
+	for i, g := range u.RealtimeConnections {
+		if err := validName(g.Endpoint); err != nil {
+			return fmt.Errorf("uses.realtime_connections[%d].endpoint: %w", i, err)
+		}
+		if g.Channels == "" && !g.Send {
+			return fmt.Errorf("uses.realtime_connections[%d]: set channels, send, or both", i)
+		}
+		if g.Channels != "" {
+			if err := validPattern(g.Channels); err != nil {
+				return fmt.Errorf("uses.realtime_connections[%d].channels: %w", i, err)
+			}
 		}
 	}
 	for i, app := range u.DelayedTasks {
@@ -281,6 +310,34 @@ func (u Uses) PermitsRealtime(t Target, channel string) bool {
 	return false
 }
 
+// PermitsRealtimeSubscribe reports whether u may subscribe a connection on
+// the calling app's exact endpoint to a matching channel.
+func (u Uses) PermitsRealtimeSubscribe(t Target, endpoint, channel string) bool {
+	if !t.Self || endpoint == "" || channel == "" {
+		return false
+	}
+	for _, g := range u.Normalized().RealtimeConnections {
+		if g.Endpoint == endpoint && g.Channels != "" && matchPattern(g.Channels, channel) {
+			return true
+		}
+	}
+	return false
+}
+
+// PermitsRealtimeSend reports whether u may send directly to a connection on
+// the calling app's exact endpoint.
+func (u Uses) PermitsRealtimeSend(t Target, endpoint string) bool {
+	if !t.Self || endpoint == "" {
+		return false
+	}
+	for _, g := range u.Normalized().RealtimeConnections {
+		if g.Endpoint == endpoint && g.Send {
+			return true
+		}
+	}
+	return false
+}
+
 // PermitsDelayedTasks reports whether u allows scheduling delayed tasks on t.
 func (u Uses) PermitsDelayedTasks(t Target) bool {
 	for _, app := range u.Normalized().DelayedTasks {
@@ -308,6 +365,14 @@ func (u Uses) PermitsAny(kind Kind, t Target) bool {
 				return true
 			}
 		}
+	case KindRealtimeSubscribe, KindRealtimeSend:
+		if t.Self {
+			for _, g := range n.RealtimeConnections {
+				if kind == KindRealtimeSubscribe && g.Channels != "" || kind == KindRealtimeSend && g.Send {
+					return true
+				}
+			}
+		}
 	case KindDelayedTasks:
 		return u.PermitsDelayedTasks(t)
 	}
@@ -318,8 +383,10 @@ func (u Uses) PermitsAny(kind Kind, t Target) bool {
 type Kind string
 
 const (
-	KindQueues       Kind = "queues"
-	KindRealtime     Kind = "realtime"
-	KindDelayedTasks Kind = "delayed_tasks"
-	KindBuckets      Kind = "buckets"
+	KindQueues            Kind = "queues"
+	KindRealtime          Kind = "realtime"
+	KindRealtimeSubscribe Kind = "realtime_connections.subscribe"
+	KindRealtimeSend      Kind = "realtime_connections.send"
+	KindDelayedTasks      Kind = "delayed_tasks"
+	KindBuckets           Kind = "buckets"
 )
