@@ -2057,7 +2057,9 @@ app, so the address works on every node only after the edge lane has the
 release too. The API route works as soon as apid does. An edge that cannot
 read the route (database unavailable) keeps a host's last answer for 5 seconds
 at a time and logs `product MCP route lookup failed`. Turning the setting off
-also gives the path back to the app at the edge, within seconds.
+also gives the path back to the app at the edge, within seconds. So does
+turning `product_control` off for the app's owner: the edge decides that flag
+for the owner's account on each request, once an operator has written it.
 
 Sign-in to the server (OAuth) needs three things beyond the setting: the
 edge release (it serves `/.well-known/oauth-protected-resource<mcp path>` on

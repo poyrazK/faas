@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"golang.org/x/sync/singleflight"
 )
@@ -47,10 +48,29 @@ type productMCPRoutes struct {
 	// While it is off apid answers the route as missing, so the edge takes
 	// no path from an app. Nil serves (tests).
 	enabled func() bool
+	// released decides the product_control flag for the account that owns
+	// the app, on every request. apid answers a product whose owner has lost
+	// Product Control as a missing route, so the edge leaves that app's
+	// path with the app. Nil serves.
+	released func(accountID string) bool
 
 	mu      sync.Mutex
 	hosts   map[string]productMCPEntry
 	lookups singleflight.Group
+}
+
+// productControlReleased decides Product Control for an app owner's account
+// from the edge's platform-flag set. Until an operator writes the flag its
+// value comes from apid's startup switch, which the edge cannot see, so the
+// edge serves and the API decides.
+func productControlReleased(flags *platformflags.Set) func(accountID string) bool {
+	return func(accountID string) bool {
+		snapshot := flags.Snapshot()
+		if _, version, ok := snapshot.Definition(platformflags.ProductControl); !ok || version == 0 {
+			return true
+		}
+		return snapshot.Enabled(platformflags.ProductControl, platformflags.Subject{AccountID: accountID})
+	}
 }
 
 func newProductMCPRoutes(reader state.ProductMCPHostReader, log *slog.Logger) *productMCPRoutes {
@@ -87,7 +107,7 @@ func (p *productMCPRoutes) target(ctx context.Context, rawHost, path string) (ta
 	if !ok {
 		entry = p.lookup(ctx, host)
 	}
-	if !entry.found || entry.route.Path != public {
+	if !entry.found || entry.route.Path != public || p.released != nil && !p.released(entry.route.AccountID) {
 		return "", "", false
 	}
 	return "/v1/product-control/customer/" + url.PathEscape(entry.route.Slug) + route, public, true

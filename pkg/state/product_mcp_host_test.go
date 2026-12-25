@@ -82,7 +82,7 @@ func productMCPRouteContract(t *testing.T, s productMCPHostTestStore, verify fun
 	if _, err := s.PutProductCatalog(ctx, f.scope.AccountID, f.scope.AppID, f.spec); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := route(app.Slug, app.Slug+".gregale.dev"); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/mcp"}) {
+	if got, err := route(app.Slug, app.Slug+".gregale.dev"); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/mcp", AccountID: app.AccountID}) {
 		t.Fatalf("the app's own host = %+v %v", got, err)
 	}
 	for _, tc := range [][2]string{{"", ""}, {"missing-" + uuid.NewString()[:8], ""}, {"", domain}, {"", app.Slug + ".gregale.dev"}} {
@@ -102,7 +102,7 @@ func productMCPRouteContract(t *testing.T, s productMCPHostTestStore, verify fun
 		t.Fatal(err)
 	}
 	for _, host := range []string{domain, strings.ToUpper(domain)} {
-		if got, err := route("", host); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/agents/mcp"}) {
+		if got, err := route("", host); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/agents/mcp", AccountID: app.AccountID}) {
 			t.Fatalf("verified custom domain %s = %+v %v", host, got, err)
 		}
 	}
