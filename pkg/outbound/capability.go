@@ -110,6 +110,8 @@ type AgentRunCapabilities struct {
 	// RecordContent: the run's version keeps its tool calls' arguments and
 	// results (ADR-20261222121500 amendment 1).
 	RecordContent bool
+	// Memory: the run's version remembers (ADR-20261224201500).
+	Memory bool
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -181,6 +183,8 @@ type CapabilityGateway struct {
 	// Results keeps large results out of the answers (amendment 6). Nil
 	// returns every result whole.
 	Results *AgentToolResults
+	// Memory lets runs of versions with memory search it. Nil is off.
+	Memory  AgentMemorySearcher
 	Metrics *CapabilityMetrics
 	// ToolTimeout bounds one built-in tool call; zero means a minute. A
 	// catalog tool sets its own (CatalogCapabilityTool).
@@ -329,6 +333,10 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 	if g.Results != nil && slices.ContainsFunc(slices.Collect(maps.Keys(registered)), keepsLargeResults) {
 		registered[readResultTool.Name] = nil // the gateway's own, in no policy
 		s.AddTool(readResultTool, g.Results.handler(cr.run))
+	}
+	if g.Memory != nil && cr.caps.Memory {
+		registered[searchMemoryTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(searchMemoryTool, searchMemory(g.Memory, cr.run))
 	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s

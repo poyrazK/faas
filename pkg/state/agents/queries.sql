@@ -120,19 +120,19 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,spec_digest,triggers,tests)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.narg(memory)::jsonb,
   sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: AgentVersionByDigest :one
@@ -478,7 +478,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
-  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, v.keep_workspace, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, v.keep_workspace, (v.memory IS NOT NULL)::boolean AS has_memory, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key
@@ -8414,3 +8414,54 @@ DELETE FROM agent_page_sessions WHERE account_id=sqlc.arg(account_id)::text::uui
 -- name: DeleteExpiredPageSessions :exec
 DELETE FROM agent_page_sessions WHERE id IN (
  SELECT e.id FROM agent_page_sessions e WHERE e.expires_at<=now() ORDER BY e.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED);
+
+-- Memory of agent runs (ADR-20261224201500).
+
+-- name: InsertAgentRunMemoryJob :exec
+-- Dev and test runs work with made-up input, so they teach the agent nothing.
+INSERT INTO agent_run_memory_jobs (run_id, account_id)
+SELECT r.id, r.account_id FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
+   AND v.memory IS NOT NULL AND v.record_content
+ON CONFLICT (run_id) DO NOTHING;
+
+-- name: ListAgentRunMemories :many
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.account_id=sqlc.arg(account_id)::text::uuid AND m.agent_id=sqlc.arg(agent_id)::text::uuid AND m.expires_at > now()
+  AND (sqlc.arg(state)::text='' OR m.state=sqlc.arg(state)::text)
+  AND (NOT sqlc.arg(by_tenant)::boolean OR m.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid)
+  AND (sqlc.narg(after)::text IS NULL OR (m.created_at,m.id) <
+    (SELECT c.created_at,c.id FROM agent_run_memories c WHERE c.id=sqlc.narg(after)::text::uuid AND c.account_id=m.account_id))
+ ORDER BY m.created_at DESC, m.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockAgentRunMemory :one
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.id=sqlc.arg(id)::text::uuid AND m.account_id=sqlc.arg(account_id)::text::uuid AND m.agent_id=sqlc.arg(agent_id)::text::uuid
+  AND m.expires_at > now() FOR UPDATE;
+
+-- name: DecideAgentRunMemory :one
+-- A person's word keeps a fact as long as a run confirming it does.
+UPDATE agent_run_memories m SET body=sqlc.arg(body)::text, state=sqlc.arg(state)::text, decided_by=sqlc.arg(decided_by)::text, replaces=sqlc.narg(replaces)::text::uuid,
+  confirmed_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
+  expires_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp()+make_interval(days=>sqlc.arg(keep_days)::integer) ELSE m.expires_at END
+ WHERE m.id=sqlc.arg(id)::text::uuid
+RETURNING m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at;
+
+-- name: DeleteAgentRunMemory :execrows
+DELETE FROM agent_run_memories WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: DeleteAgentRunMemories :execrows
+DELETE FROM agent_run_memories WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
+ AND (NOT sqlc.arg(by_tenant)::boolean OR tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid);
+
+-- name: RecentAgentRunMemories :many
+-- The facts a starting run is told. Only active ones of the run's own tenant.
+SELECT m.body FROM agent_runs r JOIN agent_run_memories m ON m.agent_id=r.agent_id AND m.account_id=r.account_id
+  AND m.tenant_id IS NOT DISTINCT FROM r.tenant_id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND m.state='active' AND m.expires_at > now()
+ ORDER BY m.confirmed_at DESC, m.id LIMIT sqlc.arg(max_rows)::integer;

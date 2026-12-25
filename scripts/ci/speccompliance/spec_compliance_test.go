@@ -757,6 +757,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agents/{agent}/failures":                                     true,
 	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
 	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
+	"GET /v1/agents/{agent}/memories":                                     true,
+	"DELETE /v1/agents/{agent}/memories":                                  true,
+	"PATCH /v1/agents/{agent}/memories/{memory}":                          true,
+	"DELETE /v1/agents/{agent}/memories/{memory}":                         true,
 	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
 	"POST /v1/agent-contexts":                                                  true,
 	"GET /v1/agent-contexts":                                                   true,

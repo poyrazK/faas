@@ -14236,6 +14236,13 @@ var (
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 
+	// AgentMemoryFactsMax is how many facts an agent keeps for one tenant,
+	// and for the account's own runs (ADR-20261224201500); past it the fact
+	// confirmed longest ago goes. AgentMemoryAccountFactsMax bounds the
+	// account; past it nothing new is kept.
+	AgentMemoryFactsMax        = [4]int{0, 100, 500, 1_000}
+	AgentMemoryAccountFactsMax = [4]int{0, 1_000, 25_000, 250_000}
+
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
 
@@ -14547,6 +14554,31 @@ const (
 	AgentInsightAIBudgetMillicents  = 50_000
 	AgentInsightTimeoutSec          = 300
 	AgentInsightExplanationsListMax = 10
+	// Agent memory (ADR-20261224201500). A fact is at most
+	// AgentMemoryFactMaxBytes, and one run adds at most
+	// AgentMemoryFactsPerRunMax, read from its newest
+	// AgentMemoryInputMaxBytes of recorded content. A starting run is told
+	// up to AgentMemorySummaryMaxFacts facts in AgentMemorySummaryMaxBytes.
+	// An undecided fact is deleted after AgentMemoryPendingDays, an active
+	// one that nothing confirms again after AgentMemoryUnconfirmedDays.
+	AgentMemoryFactMaxBytes    = 500
+	AgentMemoryFactsPerRunMax  = 5
+	AgentMemoryInputMaxBytes   = 64 << 10
+	AgentMemorySummaryMaxBytes = 2 << 10
+	AgentMemorySummaryMaxFacts = 40
+	AgentMemoryPendingDays     = 30
+	AgentMemoryUnconfirmedDays = 180
+	AgentMemoryModelMaxBytes   = 128
+	// The extraction call: its lease and attempts, the prompt text and known
+	// facts it is shown, and its bounds. The search tool's bounds.
+	AgentMemoryLeaseSeconds       = 180
+	AgentMemoryAttemptsMax        = 3
+	AgentMemoryPromptMaxChars     = 8_000
+	AgentMemoryKnownFactsMax      = 100
+	AgentMemoryOutputMaxTokens    = 1_500
+	AgentMemoryCallTimeoutSeconds = 90
+	AgentMemoryQueryMaxBytes      = 256
+	AgentMemoryMatchesMax         = 20
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10

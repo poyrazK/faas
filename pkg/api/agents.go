@@ -50,6 +50,12 @@ const (
 	// CodeAgentRunWorkspacesUnavailable: runs cannot keep or continue
 	// workspaces on this platform yet.
 	CodeAgentRunWorkspacesUnavailable = "agent_run_workspaces_unavailable"
+	// CodeAgentMemoryUnavailable: agents cannot remember on this platform
+	// yet. CodeAgentMemoryNotFound: the agent has no such fact.
+	// CodeAgentMemoryExists: it already has that fact for the tenant.
+	CodeAgentMemoryUnavailable = "agent_memory_unavailable"
+	CodeAgentMemoryNotFound    = "agent_memory_not_found"
+	CodeAgentMemoryExists      = "agent_memory_exists"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
@@ -227,6 +233,67 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// Memory has the version's runs remember facts for later runs
+	// (ADR-20261224201500). It needs record_content. Off by default.
+	Memory *AgentMemory `json:"memory,omitempty"`
+}
+
+// AgentCapabilitySearchMemory is the gateway's tool over what an agent
+// remembers. No policy names it: a version with memory has it.
+const AgentCapabilitySearchMemory = "gregale_search_memory"
+
+// AgentMemory names the model that reads a succeeded run's recorded content
+// for facts to keep. Provider is a key of the version's integrations and may
+// be left out when there is one; the call runs on, and is billed to, that
+// integration.
+type AgentMemory struct {
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model"`
+}
+
+// The states of a remembered fact. A pending one came from a run that read
+// content an outsider may have written; no run sees it until a person
+// accepts it.
+const (
+	AgentMemoryActive  = "active"
+	AgentMemoryPending = "pending"
+	// AgentMemoryOwnRuns names the account's own runs where a tenant ID is
+	// expected.
+	AgentMemoryOwnRuns = "none"
+)
+
+// AgentRunMemory is one fact an agent remembers between runs.
+type AgentRunMemory struct {
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Text     string `json:"text"`
+	State    string `json:"state"`
+	RunID    string `json:"run_id"`
+	// Replaces is the fact this pending one takes the place of when
+	// accepted.
+	Replaces    string    `json:"replaces,omitempty"`
+	DecidedBy   string    `json:"decided_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	ConfirmedAt time.Time `json:"confirmed_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// AgentRunMemoryList is a page of facts, newest first.
+type AgentRunMemoryList struct {
+	Items     []AgentRunMemory `json:"items"`
+	NextAfter string           `json:"next_after,omitempty"`
+}
+
+// ChangeAgentRunMemoryRequest edits a fact, accepts a pending one with
+// state "active", or both.
+type ChangeAgentRunMemoryRequest struct {
+	Text  string `json:"text,omitempty"`
+	State string `json:"state,omitempty"`
+}
+
+// DeletedAgentRunMemories is how many facts were forgotten.
+type DeletedAgentRunMemories struct {
+	Deleted int64 `json:"deleted"`
 }
 
 // Capability tool modes (ADR-20261027090016 §3). A tool in approve mode

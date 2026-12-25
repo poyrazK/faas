@@ -315,3 +315,39 @@ yourself. The run reads what the failed runs read and wrote only if their versio
 and tool names. `untrusted_samples` is true when one of the runs read outside content,
 which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
+
+## Remember between runs
+
+Give an agent version `memory` to let later runs know what earlier ones learned:
+
+```json
+{"record_content": true, "integrations": {"openai": "INTEGRATION_ID"}, "memory": {"model": "MODEL"}}
+```
+
+After a run succeeds, that model reads its recorded content and keeps up to 5
+short facts. The call uses the version's own integration, so it counts against
+its limits and is billed to it. Set `memory.provider` when the version has more
+than one integration.
+
+When a customer runs the agent on their own model key, this call still uses your
+integration, so you pay for it and your provider reads that run's content.
+
+A new run is told the most recent facts and can find others with
+`gregale_search_memory`, which needs no entry in the capability policy and does
+not count as a tool call. Facts belong to one agent and one tenant: a run for
+one tenant never sees another's.
+
+A run that read content someone else may have written, such as a web page or a
+GitHub issue, does not change what the agent knows. Its facts wait as `pending`
+until you accept them:
+
+| Request | Result |
+|---|---|
+| `GET /v1/agents/{agent}/memories?state=pending` | Lists facts. `tenant` takes a tenant ID, or `none` for your own runs. |
+| `PATCH /v1/agents/{agent}/memories/{memory}` | `{"state": "active"}` accepts a fact and `{"text": "..."}` edits it. |
+| `DELETE /v1/agents/{agent}/memories/{memory}` | Forgets or rejects one fact. |
+| `DELETE /v1/agents/{agent}/memories?tenant=TENANT` | Forgets everything about one tenant. |
+
+A fact is deleted after 180 days if no run confirms it again, and after 30 days
+if you never decide on it. An agent keeps 100 (Hobby), 500 (Pro) or 1,000 (Scale)
+facts per tenant.

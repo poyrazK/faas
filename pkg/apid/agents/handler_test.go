@@ -45,6 +45,11 @@ type fakeStore struct {
 	// failures is what RunFailures answers for failureDays.
 	failures    agentstore.RunFailures
 	failureDays int
+	// What the memory routes answer and were asked.
+	memories     []agentstore.RunMemory
+	memoryFilter agentstore.RunMemoryFilter
+	memoryChange agentstore.RunMemoryChange
+	forgot       []agentstore.MemoryTenant
 	// latest is the agent's latest version, as Agent answers it.
 	latest agentstore.VersionSpec
 	// target and declared are what a deploy asked to resolve.
@@ -59,6 +64,23 @@ func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.
 func (f *fakeStore) RunFailures(_ context.Context, _, _ string, days int) (agentstore.RunFailures, error) {
 	f.failureDays = days
 	return f.failures, f.err
+}
+
+func (f *fakeStore) RunMemories(_ context.Context, _, _ string, filter agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error) {
+	f.memoryFilter = filter
+	return f.memories, f.err
+}
+
+func (f *fakeStore) ChangeRunMemory(_ context.Context, _, _, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error) {
+	f.memoryChange = change
+	return agentstore.RunMemory{ID: id, Text: change.Text, State: api.AgentMemoryActive}, f.err
+}
+
+func (f *fakeStore) DeleteRunMemory(context.Context, string, string, string) error { return f.err }
+
+func (f *fakeStore) DeleteRunMemories(_ context.Context, _, _ string, tenant agentstore.MemoryTenant) (int64, error) {
+	f.forgot = append(f.forgot, tenant)
+	return 2, f.err
 }
 
 func (f *fakeStore) DecideRunApproval(_ context.Context, _, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error) {

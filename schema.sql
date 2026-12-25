@@ -43336,6 +43336,58 @@ COMMENT ON TABLE public.agent_run_issues IS 'ADR-20261223090000: the issue an ag
 
 
 --
+-- Name: agent_run_memories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_memories (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    tenant_id uuid,
+    body text NOT NULL,
+    state text NOT NULL,
+    source_run_id uuid NOT NULL,
+    replaces uuid,
+    decided_by text,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    confirmed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    search tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, body)) STORED,
+    CONSTRAINT agent_run_memories_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 500))),
+    CONSTRAINT agent_run_memories_decided_by_check CHECK (((char_length(decided_by) >= 1) AND (char_length(decided_by) <= 128))),
+    CONSTRAINT agent_run_memories_state_check CHECK ((state = ANY (ARRAY['active'::text, 'pending'::text])))
+);
+
+
+--
+-- Name: TABLE agent_run_memories; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_memories IS 'ADR-20261224201500: what an agent''s runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.';
+
+
+--
+-- Name: agent_run_memory_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_memory_jobs (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_memory_jobs_attempts_check CHECK ((attempts >= 0))
+);
+
+
+--
+-- Name: TABLE agent_run_memory_jobs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_memory_jobs IS 'ADR-20261224201500: succeeded runs whose content outboundd has yet to read for facts. Written with the run''s end; deleted once read.';
+
+
+--
 -- Name: agent_run_outputs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43720,6 +43772,7 @@ CREATE TABLE public.agent_versions (
     spec_digest text,
     triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
+    memory jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -86835,6 +86888,22 @@ ALTER TABLE ONLY public.agent_run_issues
 
 
 --
+-- Name: agent_run_memories agent_run_memories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_run_memory_jobs agent_run_memory_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memory_jobs
+    ADD CONSTRAINT agent_run_memory_jobs_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_outputs agent_run_outputs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106938,6 +107007,62 @@ CREATE INDEX agent_run_issues_issue_idx ON public.agent_run_issues USING btree (
 --
 
 CREATE INDEX agent_run_issues_retention_idx ON public.agent_run_issues USING btree (created_at) WHERE (issue_id IS NOT NULL);
+
+
+--
+-- Name: agent_run_memories_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_account_idx ON public.agent_run_memories USING btree (account_id);
+
+
+--
+-- Name: agent_run_memories_body_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_run_memories_body_idx ON public.agent_run_memories USING btree (agent_id, tenant_id, body) NULLS NOT DISTINCT;
+
+
+--
+-- Name: agent_run_memories_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_expires_idx ON public.agent_run_memories USING btree (expires_at);
+
+
+--
+-- Name: agent_run_memories_recent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_recent_idx ON public.agent_run_memories USING btree (agent_id, tenant_id, state, confirmed_at DESC);
+
+
+--
+-- Name: agent_run_memories_replaces_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_replaces_idx ON public.agent_run_memories USING btree (replaces) WHERE (replaces IS NOT NULL);
+
+
+--
+-- Name: agent_run_memories_search_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_search_idx ON public.agent_run_memories USING gin (search);
+
+
+--
+-- Name: agent_run_memories_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_tenant_idx ON public.agent_run_memories USING btree (tenant_id) WHERE (tenant_id IS NOT NULL);
+
+
+--
+-- Name: agent_run_memory_jobs_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memory_jobs_created_idx ON public.agent_run_memory_jobs USING btree (created_at);
 
 
 --
@@ -133489,6 +133614,38 @@ ALTER TABLE ONLY public.agent_run_issues
 
 ALTER TABLE ONLY public.agent_run_issues
     ADD CONSTRAINT agent_run_issues_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_memories agent_run_memories_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_memories agent_run_memories_replaces_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_replaces_fkey FOREIGN KEY (replaces) REFERENCES public.agent_run_memories(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_memories agent_run_memories_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_memory_jobs agent_run_memory_jobs_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memory_jobs
+    ADD CONSTRAINT agent_run_memory_jobs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

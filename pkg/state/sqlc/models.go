@@ -1888,6 +1888,32 @@ type AgentRunIssue struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+// ADR-20261224201500: what an agent's runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.
+type AgentRunMemory struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentID     pgtype.UUID
+	TenantID    pgtype.UUID
+	Body        string
+	State       string
+	SourceRunID pgtype.UUID
+	Replaces    pgtype.UUID
+	DecidedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	ConfirmedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+	Search      interface{}
+}
+
+// ADR-20261224201500: succeeded runs whose content outboundd has yet to read for facts. Written with the run's end; deleted once read.
+type AgentRunMemoryJob struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	Attempts     int32
+	ClaimedUntil pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+}
+
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
@@ -2039,6 +2065,7 @@ type AgentVersion struct {
 	SpecDigest       pgtype.Text
 	Triggers         []byte
 	Tests            []byte
+	Memory           []byte
 }
 
 type AgentWebhookReceipt struct {

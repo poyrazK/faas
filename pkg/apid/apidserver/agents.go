@@ -255,6 +255,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -303,6 +304,15 @@ func (s *server) agentHandlers(w http.ResponseWriter) (*agents.Handler, bool) {
 		return nil, false
 	}
 	return s.agentAPI, true
+}
+
+// agentRoute serves an agent route of the configured handler.
+func (s *server) agentRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
 }
 
 // agentMissionRoute serves an owner mission route once the agent_missions

@@ -180,6 +180,9 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// Memory has the version's runs remember (ADR-20261224201500); nil is
+	// off.
+	Memory *api.AgentMemory `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -474,6 +477,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var memory []byte
+	if spec.Memory != nil {
+		if memory, err = json.Marshal(spec.Memory); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode memory: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -485,6 +494,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
+		Memory:     memory,
 		SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
 	})
 	if err != nil {
@@ -639,7 +649,8 @@ func (s *Store) DeleteAgent(ctx context.Context, accountID, name string) error {
 		if _, err := s.q.MarkAgentDeleted(ctx, tx, sqlc.MarkAgentDeletedParams{AgentID: agent.ID, AccountID: accountID}); err != nil {
 			return fmt.Errorf("delete agent: %w", err)
 		}
-		return nil
+		_, err = s.forget(ctx, tx, accountID, agent.ID, MemoryTenant{})
+		return err
 	})
 }
 
@@ -1072,6 +1083,13 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode capability policy: %w", err)
 		}
 	}
+	var memory *api.AgentMemory
+	if len(row.Memory) > 0 {
+		memory = &api.AgentMemory{}
+		if err := json.Unmarshal(row.Memory, memory); err != nil {
+			return Version{}, fmt.Errorf("decode memory: %w", err)
+		}
+	}
 	return Version{
 		Version: int(row.Version),
 		VersionSpec: VersionSpec{
@@ -1079,7 +1097,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Memory: memory,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil

@@ -4633,6 +4633,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agents/{agent}/failures", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailures))))
 	mux.HandleFunc("POST /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.explainAgentFailure)))))
 	mux.HandleFunc("GET /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailureExplanations))))
+	// ADR-20261224201500: what an agent's runs remember.
+	mux.HandleFunc("GET /v1/agents/{agent}/memories", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentRoute((*agents.Handler).ListMemories)))))
+	mux.HandleFunc("DELETE /v1/agents/{agent}/memories", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRoute((*agents.Handler).DeleteMemories)))))
+	mux.HandleFunc("PATCH /v1/agents/{agent}/memories/{memory}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRoute((*agents.Handler).ChangeMemory)))))
+	mux.HandleFunc("DELETE /v1/agents/{agent}/memories/{memory}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRoute((*agents.Handler).DeleteMemory)))))
 	mux.HandleFunc("GET /v1/agent-tests/{deployment}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.listDeploymentAgentTests))))
 	mux.HandleFunc("GET /v1/agent-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRuns))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRun))))
