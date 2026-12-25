@@ -22,6 +22,7 @@
     {"path": "agent-run-tools", "source": "docs/agent-run-tools.md", "unpublished": "internal capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-context-packages", "source": "docs/agent-context-packages.md", "unpublished": "internal capability (agent-contexts); published when it reaches beta"},
     {"path": "agent-connections", "source": "docs/agent-connections.md", "unpublished": "switched off (faas_agent_connections); published when agent connections are turned on"},
+    {"path": "sell-agents", "source": "docs/sell-agents.md", "unpublished": "internal capability (agent-offers); published when selling agents reaches beta"},
     {"path": "agent-mcp-actions", "source": "docs/agent-mcp-actions.md", "unpublished": "preview capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-budget", "source": "docs/agent-budget.md"},
     {"path": "agent-budget-pricing", "source": "docs/agent-budget-pricing.md"},

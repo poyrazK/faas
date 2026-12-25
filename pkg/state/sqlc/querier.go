@@ -1613,8 +1613,8 @@ type Querier interface {
 	// Every tenant's AI gateway tokens and cost over the window, for the
 	// ranked list.
 	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
-	// Every tenant's finished hosted agent runs and their model spend over the
-	// window, for the ranked list (ADR-20261222164500).
+	// Every tenant's finished hosted agent runs, their model spend and their
+	// measured memory-time over the window, for the ranked list (ADR-20261222164500).
 	Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
