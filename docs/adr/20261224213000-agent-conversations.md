@@ -134,3 +134,6 @@ saving took 0.7–0.8 s together. So the VM per turn stays, and the waits around
   writes the row. agentd claims, and apid's open streams read, at once. Both are nudges:
   the claim poll and the stream polls stay, for a lost notification and for a release
   that does not send them yet.
+
+With both, the same test took 1.5 s for a Claude Code turn and 0.6 s for the script, about
+10 ms of either outside the VM.
