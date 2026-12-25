@@ -106,6 +106,13 @@ or more reached `memory.max` before the kernel slowed it at all. The metal
 tests behind amendment "app memory.high" used 256 MB and 1 GB VMs and passed.
 At 1/32 (3.1%) the delay at the fence is about 60 ms per batch for every size.
 
+Measured on metal (EC2 nested KVM, kernel 7.0, 2 GB guest holding 80% of its
+RAM, four parallel writers). How far usage passes `memory.high` depends on how
+long pages stay under writeback, not on the fence: 11-18 MB on the plain NVMe,
+20-28 MB with its writes limited to 80 MB/s, 30 MB at 30 MB/s. At 30 MB/s the
+24 MB headroom was OOM-killed within 10 s in both runs, with prod's
+signature; 64 MB survived both with 34 MB to spare.
+
 **A session whose VM ends says so.** The same kills showed that nobody ended
 the session: vmmd sent the exit to schedd as an app liveness failure, which
 schedd refuses for ever because sandbox sessions have no instance row, and

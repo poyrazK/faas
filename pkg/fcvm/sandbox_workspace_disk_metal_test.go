@@ -14,9 +14,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -108,21 +111,23 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 	})
 
 	// adr: 20261116191801 amendment "headroom scales with RAM" — memory.high
-	// must throttle a large VM's disk writes before memory.max kills it.
-	t.Run("a 2 GB session writes past its RAM and lives", func(t *testing.T) {
+	// must throttle a large VM's disk writes before memory.max kills it. A
+	// full guest whose writes a slow disk leaves under writeback is what the
+	// kernel killed on prod; at the old fixed 24 MB this dies within 10 s.
+	t.Run("a full 2 GB session writing to a slow disk lives", func(t *testing.T) {
 		req := machine("sbx-disk-2gb", api.PlanPro)
-		req.MemSizeMiB = 2048
+		req.MemSizeMiB, req.VcpuCount, req.CPUMillicores = 2048, 2, 2000
 		wake(t, req, WakeColdBoot)
 		scope := filepath.Join(cgroupRoot, tenantCgroupParent(Lease{Plan: api.PlanPro, Instance: req.Instance}), PerInstanceScope(req.Instance))
-		for i := range 4 {
-			out, code, err := tryExec(m, req.Instance, req.Instance+"-session", "user",
-				"rm -f /workspace/big; dd if=/dev/zero of=/workspace/big bs=1M count=1700 conv=fsync status=none")
-			peak, _ := os.ReadFile(filepath.Join(scope, "memory.peak"))     //nolint:forbidigo // the test's own cgroup scope
-			events, _ := os.ReadFile(filepath.Join(scope, "memory.events")) //nolint:forbidigo // the test's own cgroup scope
-			t.Logf("write %d: memory.peak %s (memory.max %d MB), events %q", i, strings.TrimSpace(string(peak)), api.AppVMMemoryMaxMB(2048), events)
-			if err != nil || code != 0 {
-				t.Fatalf("write %d of 1.7 GB: %q exit %d err %v", i, out, code, err)
-			}
+		slowScopeWrites(t, scope, snapRoot, 30<<20)
+		out, code, err := tryExec(m, req.Instance, req.Instance+"-session", "root",
+			`python3 -c 'import time; b = bytearray(1638 << 20); time.sleep(110)' & sleep 6; cd /workspace; pids=; `+
+				`for i in 1 2 3 4; do dd if=/dev/zero of=f$i bs=4M count=100 status=none & pids="$pids $!"; done; wait $pids; sync; echo written`)
+		peak, _ := os.ReadFile(filepath.Join(scope, "memory.peak"))     //nolint:forbidigo // the test's own cgroup scope
+		events, _ := os.ReadFile(filepath.Join(scope, "memory.events")) //nolint:forbidigo // the test's own cgroup scope
+		t.Logf("memory.peak %s of %d, events %q", strings.TrimSpace(string(peak)), api.AppVMMemoryMaxMB(2048)<<20, events)
+		if err != nil || code != 0 || !strings.Contains(out, "written") {
+			t.Fatalf("writing 1.6 GB: %q exit %d err %v", out, code, err)
 		}
 	})
 
@@ -217,4 +222,33 @@ func tryExec(m *Manager, instance, sandboxID, user, script string) (string, int,
 		return nil
 	}, &result)
 	return out.String(), result.ExitCode, err
+}
+
+// slowScopeWrites limits a scope's writes to the disk holding path, so the
+// VM's page cache stays under writeback. Where the io controller cannot be
+// enabled or the disk is a partition, the test runs at full speed.
+func slowScopeWrites(t *testing.T, scope, path string, bytesPerSec int) {
+	t.Helper()
+	var parents []string
+	for dir := filepath.Dir(scope); dir != filepath.Dir(cgroupRoot); dir = filepath.Dir(dir) {
+		parents = append(parents, filepath.Join(dir, "cgroup.subtree_control"))
+	}
+	// Outermost first: a parent enables io before its child can.
+	for _, control := range slices.Backward(parents) {
+		now, err := os.ReadFile(control) //nolint:forbidigo // the host's cgroup tree
+		if err != nil || slices.Contains(strings.Fields(string(now)), "io") {
+			continue
+		}
+		if err := os.WriteFile(control, []byte("+io"), 0o644); err == nil {
+			t.Cleanup(func() { _ = os.WriteFile(control, []byte("-io"), 0o644) })
+		}
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		t.Fatal(err)
+	}
+	limit := fmt.Sprintf("%d:%d wbps=%d", unix.Major(st.Dev), unix.Minor(st.Dev), bytesPerSec)
+	if err := os.WriteFile(filepath.Join(scope, "io.max"), []byte(limit), 0o644); err != nil {
+		t.Logf("writes run at full speed: %v", err)
+	}
 }
