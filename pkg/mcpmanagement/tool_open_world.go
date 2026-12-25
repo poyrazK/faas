@@ -28,6 +28,7 @@ var openWorldTools = map[string]bool{
 	"gregale_start_sandbox_job":          true,
 	"gregale_run_sandbox_job_definition": true,
 	"gregale_run_sandbox_command":        true,
+	compareSandboxForksTool:              true,
 	sandboxSyncTool:                      true,
 	startSandboxServiceTool:              true,
 	restartSandboxServiceTool:            true,

@@ -87,7 +87,7 @@ func (m *management) transferSandboxFiles(ctx context.Context, a transferSandbox
 func (m *management) transferEnd(ctx context.Context, id, dir string) (sandboxtransfer.End, error) {
 	rel, inside := sandboxproto.WorkspacePath("/workspace", dir)
 	if !inside {
-		return sandboxtransfer.End{}, invalid("invalid_argument", "from_dir and to_dir must be inside /workspace")
+		return sandboxtransfer.End{}, invalid("invalid_argument", "the directory must be inside /workspace")
 	}
 	token, err := m.sessionToken(ctx, strings.TrimSpace(id))
 	return sandboxtransfer.End{SandboxID: strings.TrimSpace(id), Token: token, Dir: rel}, err

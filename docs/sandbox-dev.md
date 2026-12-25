@@ -125,11 +125,15 @@ Fork a session, let each fork work, then bring the best one back:
 
 ```sh
 gregale sandbox session fork $SANDBOX_ID --count 3
+gregale sandbox session compare $SANDBOX_ID -- npm test
 gregale sandbox session transfer $FORK_ID $SANDBOX_ID --dry-run
 gregale sandbox session transfer $FORK_ID $SANDBOX_ID
 ```
 
-Only files the fork changed are written or deleted. A small text file edited
+`compare` lists what each running fork changed, names the files more than one
+changed, and says how the program ended in each. It changes no files itself.
+
+A transfer writes or deletes only files the fork changed. A small text file edited
 in both sessions is merged when the edits are on different lines. Any other
 file both changed stops the transfer, and nothing changes until you pick a
 side with `--on-conflict from` or `--on-conflict to`. The files pass through

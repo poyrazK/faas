@@ -584,6 +584,22 @@ file.
   from before has none, so a directory is then only ever made. They stay
   behind when `--only` is given or a session does not list directories.
 
+### Comparing forks (amendment 19, owner 2026-12-25)
+
+- `gregale sandbox session compare SOURCE [FORK...] [-- PROGRAM]` and
+  `gregale_compare_sandbox_forks` answer, for up to 16 forks
+  (`SandboxCompareForksMax`), what a transfer of each to the source would
+  change or conflict on, and the files more than one fork changed, with
+  whether they hold one version. It is a dry-run transfer per fork, four at a
+  time, so it says exactly what choosing a fork will do.
+- Without named forks, the source's running forks are compared. A paused one
+  is not resumed for it, because resuming bills.
+- A program runs in every fork at once, after the comparison, so its own
+  output files are not listed as the fork's work. A failing program is an
+  answer; only a fork that cannot be compared or run is an error, and it does
+  not hide the others. An MCP call runs it for at most 60 seconds.
+- Nothing picks a winner: tests that pass say little of which change is best.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
