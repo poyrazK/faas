@@ -448,7 +448,7 @@ PRIORITY_RULES = [
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.
     # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
-    (r"^old-(browser-tabs|tab-protection)$|^old_tabs$", "Old browser tab protection"),
+    (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),
     (r"^rollback-with-database$", "Rollback to a named revision"),
     (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
