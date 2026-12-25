@@ -71,7 +71,7 @@ jobs:
       - name: Prepare the host as a node
         run: |
           set -euo pipefail
-          sudo apt-get install -y --no-install-recommends xfsprogs postgresql-16 >/dev/null
+          sudo apt-get install -y --no-install-recommends xfsprogs age postgresql-16 >/dev/null
           sudo systemctl stop postgresql || true
           sudo groupadd -f faas
           for u in faas-apid faas-schedd faas-vmmd faas-gatewayd-internal faas-gatewayd-public faas-imaged faas-builderd faas-meterd faas-githubd; do
@@ -81,7 +81,11 @@ jobs:
           sudo truncate -s 24G /fc.img && sudo mkfs.xfs -q -m reflink=1 /fc.img
           sudo mkdir -p /srv/fc && sudo mount -o loop,prjquota /fc.img /srv/fc
           sudo mkdir -p /srv/fc/base /srv/fc/jail /srv/fc/convlat /run/faas /run/netns /var/lib/faas
+          # Throwaway node keys; vmmd loads both identities at start.
           sudo install -d -m 0700 /etc/faas/secrets
+          for k in host fleet; do
+            age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-' | tr -d '\n' | sudo install -m 0400 /dev/stdin "/etc/faas/secrets/$k.age"
+          done
           sudo cp -r "$RUN"/. /srv/fc/convlat/
           sudo chmod 755 /srv/fc/convlat
           sudo sysctl -qw net.ipv4.ip_forward=1
