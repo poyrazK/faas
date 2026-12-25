@@ -93,7 +93,11 @@
   the switch on is the owner's decision after measuring there. **Turned on in
   the group_vars (2026-12-25):** on prod the inline build took 34-37 ms p50,
   overlapping the VM's launch, and all 342 starts in half an hour missed
-  the cache (ADR-20261128180407 amendment 5).
+  the cache (ADR-20261128180407 amendment 5). The pool grows from 4 to 12
+  with it, one spare for each policy of a plan (app, registries and web, four
+  plans): with four, sessions of a few plans would evict every app spare and
+  apps would build their network inline. `node_join` renders the size, so it
+  reaches nodes that never got the role's drop-in.
 - **Bridge identity:** Enabling the cache pins the bridge's current MAC address
   without changing its value. Automatic MAC selection from newly attached
   veth ports can invalidate running namespaces' cached gateway MACs. A first

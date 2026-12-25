@@ -43,8 +43,12 @@ vmmd_sandbox_freeze_drop_caches: true
 # and web-mode sandbox sessions claim prepared networks rendered for their
 # mode instead of building one inline. On production 2026-12-25 that build took
 # 34-37 ms p50, overlapping the VM's launch, and every session missed the
-# cache. Sessions share the FAAS_PREPARED_NETWORKS spares with apps.
+# cache. Sessions share the spares with apps, and a full pool drops its oldest
+# spare for a policy that has none. Apps, registries sessions and web sessions
+# each have a policy per plan, so the pool holds twelve (3 x 4 plans) instead
+# of the default four: sessions then do not push the apps' spares out.
 vmmd_prepared_sandbox_networks: true
+vmmd_prepared_networks: 12
 
 # vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
 # sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
