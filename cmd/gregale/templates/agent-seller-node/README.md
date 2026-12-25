@@ -48,6 +48,7 @@ your agents**.
 
 - Replace `customerOf` in `server.js` with your own login. It decides whose
   agents, results and bill the browser gets.
+- Give the page your name, logo and color with `gregale agent offer page set`.
 - Keep `SELLER_API_KEY` on the server. It can change your account.
 
 ## Settings
@@ -59,6 +60,7 @@ your agents**.
 | `DEMO_PASSWORD` | Password of the demo sign-in; nobody can sign in without it |
 | `SELLER_NAME` | Your name, as the page shows it |
 | `CUSTOMER_KEYS` | `1` when the offer uses `--model-key customer`, so the page can store the key |
+| `CUSTOMER_ACCOUNTS` | `1` when the offer uses `--connect`, so the customer can connect that account on the page |
 | `GREGALE_API_URL` | The Gregale API; defaults to `https://api.gregale.dev` |
 
 ## Test

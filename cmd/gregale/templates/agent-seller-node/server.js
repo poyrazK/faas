@@ -7,7 +7,8 @@
 //
 // Settings: SELLER_API_KEY, CUSTOMERS (JSON: your customer's name to its
 // Gregale tenant ID), DEMO_PASSWORD, SELLER_NAME, CUSTOMER_KEYS=1 when the
-// offer uses the customer's own model key.
+// offer uses the customer's own model key, CUSTOMER_ACCOUNTS=1 when it asks
+// for a customer's account at another service.
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
@@ -31,9 +32,10 @@ export function customerOf(req, { customers, password }) {
 
 const escapeHTML = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function createApp({ gregale, customers, password, sellerName = "Example Seller", customerKeys = false, log = console }) {
+export function createApp({ gregale, customers, password, sellerName = "Example Seller", customerKeys = false, customerAccounts = false, log = console }) {
   const scopes = ["platform_tenant:agents:run", "platform_tenant:agents:approve"];
   if (customerKeys) scopes.push("platform_tenant:agents:keys");
+  if (customerAccounts) scopes.push("platform_tenant:agents:connect");
 
   function send(res, status, body, headers = {}) {
     res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer",
@@ -63,7 +65,8 @@ export function createApp({ gregale, customers, password, sellerName = "Example 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const handle = createApp({ gregale: new Gregale(), customers: JSON.parse(process.env.CUSTOMERS || "{}"), password: process.env.DEMO_PASSWORD,
-    sellerName: process.env.SELLER_NAME || undefined, customerKeys: process.env.CUSTOMER_KEYS === "1" });
+    sellerName: process.env.SELLER_NAME || undefined, customerKeys: process.env.CUSTOMER_KEYS === "1",
+    customerAccounts: process.env.CUSTOMER_ACCOUNTS === "1" });
   createServer((req, res) => {
     handle(req, res).catch((err) => { console.error(err); res.destroy(); });
   }).listen(process.env.PORT || 8080);

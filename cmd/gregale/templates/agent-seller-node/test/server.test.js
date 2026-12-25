@@ -35,6 +35,15 @@ test("a customer is sent to its own page, whatever the request names", async () 
     body: { seller_name: "<Seller>", scopes: ["platform_tenant:agents:run", "platform_tenant:agents:approve"] } });
 });
 
+test("the page may take keys and accounts only when the offer needs them", async () => {
+  const full = createServer(createApp({ gregale, customers, password: "demo", customerKeys: true, customerAccounts: true }));
+  await new Promise((done) => full.listen(0, "127.0.0.1", done));
+  await fetch(`http://127.0.0.1:${full.address().port}/agents`, { method: "POST", headers: as("acme"), redirect: "manual" });
+  full.close();
+  assert.deepEqual(calls.at(-1).body.scopes, ["platform_tenant:agents:run", "platform_tenant:agents:approve",
+    "platform_tenant:agents:keys", "platform_tenant:agents:connect"]);
+});
+
 test("nobody else gets a link", async () => {
   const before = calls.length;
   for (const headers of [{}, as("acme", "wrong"), as("stranger"), as("constructor"), as("")]) {
