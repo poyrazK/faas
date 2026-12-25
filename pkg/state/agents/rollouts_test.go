@@ -463,8 +463,8 @@ func TestPullRequestRunInputUntrusted(t *testing.T) {
 	for _, step := range []struct {
 		sql  string
 		want bool
-	}{{"", false}, {`UPDATE agent_runs SET github_repository='acme/shop', github_number=7 WHERE id=$1`, true},
-		{`UPDATE agent_runs SET github_repository=NULL, github_number=NULL, input_untrusted=true WHERE id=$1`, true}} {
+	}{{"", false}, {`UPDATE agent_runs SET github_repository='acme/shop', github_number=7, github_installation_id=1 WHERE id=$1`, true},
+		{`UPDATE agent_runs SET github_repository=NULL, github_number=NULL, github_installation_id=NULL, input_untrusted=true WHERE id=$1`, true}} {
 		if step.sql != "" {
 			exec(t, r.pool, step.sql, id)
 		}
