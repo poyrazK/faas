@@ -22,13 +22,13 @@ type Machine struct {
 
 // prepare turns a claimed run into its machine and its guest request. Gregale
 // renders the prompt; the guest never renders templates (ADR-20261027090010 §3).
+// The claim has its overrides applied (overridden).
 func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	plan := api.Plan(claim.Plan)
 	if !plan.Valid() || plan == api.PlanFree {
 		return Machine{}, agentrunproto.Request{}, fmt.Errorf("the %q plan has no agent runs", claim.Plan)
 	}
 	idx := plan.PlanIndex()
-	claim = overridden(claim)
 	preset, isPreset := agentpresets.Lookup(claim.Harness.Preset)
 	ram := agentstore.RunRAMMB(claim.RAMMB, claim.Harness.Preset, plan)
 	vcpu := api.AgentRunVCPUMax[idx]

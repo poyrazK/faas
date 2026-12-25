@@ -352,3 +352,21 @@ func TestSoldRunsDoNotFanOut(t *testing.T) {
 		t.Fatalf("queued charges %d %v", charges, err)
 	}
 }
+
+// A run with a context keeps no files, so its version's test could never
+// pass: it runs once. A fan-out without a test still applies.
+func TestVersionFanoutWithAContext(t *testing.T) {
+	r := newFanoutRig(t)
+	r.exec(`INSERT INTO agent_contexts (account_id, name) VALUES ($1, 'shop')`, account)
+	for test, members := range map[string]int{"npm test": 0, "": 2} {
+		version := spec()
+		version.Fanout = &api.AgentFanout{Count: 2, Pick: "cheapest", Test: test}
+		if _, _, err := r.s.AddVersion(context.Background(), account, "triage", version, 10); err != nil {
+			t.Fatal(err)
+		}
+		run := admit(t, r.s, agents.Admission{Context: &agents.RunContext{Name: "shop"}})
+		if got := run.Fanout; members == 0 && got != nil || members > 0 && (got == nil || len(got.Members) != members) {
+			t.Errorf("test %q: %+v", test, got)
+		}
+	}
+}

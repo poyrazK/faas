@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -45,6 +46,15 @@ func cmdAgentRunStart(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if req.Fanout != nil && req.Fanout.Count != 1 {
+		agent, err := client.GetAgent(ctx, o.agent)
+		if err != nil {
+			return printErr("Could not read the agent's fan-out", err)
+		}
+		if agent.Version != nil {
+			fillAgentFanout(req.Fanout, agent.Version.Fanout)
+		}
+	}
 	run, err := client.CreateAgentRun(ctx, o.agent, req)
 	if err != nil {
 		return printErr("Could not start the run", err)
@@ -128,6 +138,30 @@ func (o agentRunStartOptions) fanout() (*api.AgentFanout, error) {
 	var err error
 	f.AIBudgetMillicents, err = gregalemanifest.AgentUSDMillicents("--fanout-budget", o.budget)
 	return f, err
+}
+
+// fillAgentFanout completes the flags' fan-out from the agent's own, which a
+// run's fan-out otherwise replaces as a whole: --fanout 3 must not drop the
+// agent's checks, test and budget.
+func fillAgentFanout(f, own *api.AgentFanout) {
+	if own == nil {
+		return
+	}
+	if len(f.Variants) == 0 {
+		f.Variants = own.Variants[:min(f.Count, len(own.Variants))]
+	}
+	f.Checks = own.Checks
+	f.Test = cmp.Or(f.Test, own.Test)
+	f.Pick = cmp.Or(f.Pick, own.Pick)
+	f.AIBudgetMillicents = cmp.Or(f.AIBudgetMillicents, own.AIBudgetMillicents)
+	if own.Judge == nil || f.Pick != api.AgentFanoutPickJudge {
+		return
+	}
+	judge := *own.Judge
+	if f.Judge != nil {
+		judge.Instructions = f.Judge.Instructions
+	}
+	f.Judge = &judge
 }
 
 // cmdAgentRunGet shows a run, and the candidates of one that fans out.

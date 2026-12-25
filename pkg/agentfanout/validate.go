@@ -124,25 +124,22 @@ func Fits(f api.AgentFanout, basePreset string, integrations map[string]string) 
 			return errors.New("fanout.pick: judge needs an agent with harness.preset")
 		}
 	}
-	for _, name := range Presets(f) {
-		if name == basePreset {
-			continue
+	names := slices.DeleteFunc(slices.Clone(f.Variants), func(name string) bool { return name == basePreset })
+	if f.Pick == api.AgentFanoutPickJudge {
+		// The judge has only the models: without one it cannot answer.
+		judge := basePreset
+		if f.Judge != nil && f.Judge.Preset != "" {
+			judge = f.Judge.Preset
 		}
+		names = append(names, judge)
+	}
+	for _, name := range names {
 		preset, _ := agentpresets.Lookup(name)
 		if !slices.ContainsFunc(providers(preset), func(p string) bool { return integrations[p] != "" }) {
 			return fmt.Errorf("fanout: %s needs a model integration of the agent for %s", name, strings.Join(providers(preset), " or "))
 		}
 	}
 	return nil
-}
-
-// Presets are the presets f names, for its candidates and its judge.
-func Presets(f api.AgentFanout) []string {
-	out := slices.Clone(f.Variants)
-	if f.Judge != nil && f.Judge.Preset != "" && !slices.Contains(out, f.Judge.Preset) {
-		out = append(out, f.Judge.Preset)
-	}
-	return out
 }
 
 func providers(p agentpresets.Preset) []string {

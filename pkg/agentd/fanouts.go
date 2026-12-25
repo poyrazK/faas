@@ -3,9 +3,11 @@ package agentd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 // Runs that fan out (ADR-20261224162000). Their members are claimed and
@@ -64,30 +67,37 @@ func (a *Agentd) advanceFanouts(ctx context.Context) {
 	}
 }
 
-// AdvanceFanoutsOnce moves every open fan-out on by one step.
+// AdvanceFanoutsOnce moves every open fan-out on by one step. One that fails
+// does not hold back the others.
 func (a *Agentd) AdvanceFanoutsOnce(ctx context.Context) error {
 	store, ok := a.store.(FanoutStore)
 	if !ok {
 		return nil
 	}
+	var failed []error
 	for skip := 0; ; skip += fanoutBatch {
 		ends, seen, err := store.AdvanceFanouts(ctx, skip, fanoutBatch, a.deliverer != nil)
 		for _, e := range ends {
 			a.log.Info("agentd: fan-out ended", "run_id", e.RunID, "state", e.State, "picked_by", e.PickedBy)
 		}
-		if err != nil || seen < fanoutBatch {
-			return err
+		failed = append(failed, err)
+		if seen < fanoutBatch { // none were seen when the list itself failed
+			return errors.Join(failed...)
 		}
 	}
 }
 
-// addJudgeFiles gives a judge the candidates' outputs to compare.
+// addJudgeFiles gives a judge the candidates' outputs to compare. A
+// *CheckoutError is final; after another error the run may try again.
 func (a *Agentd) addJudgeFiles(ctx context.Context, claim agentstore.Claim, req *agentrunproto.Request) error {
 	store, ok := a.store.(FanoutStore)
 	if !claim.Override.ModelsOnly || !ok {
 		return nil
 	}
 	in, err := store.JudgeInputs(ctx, claim.AccountID, claim.RunID)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return judgeInputsFailed(err)
+	}
 	if err != nil {
 		return fmt.Errorf("read the candidates: %w", err)
 	}
@@ -104,36 +114,47 @@ func (a *Agentd) addJudgeFiles(ctx context.Context, claim agentstore.Claim, req 
 			c.Files = append(c.Files, agentfanout.JudgeFile{Path: "result.json", Content: out.Result})
 		}
 		for _, f := range out.Files {
-			content, err := a.judgeFile(ctx, f, maxBytes)
+			file, err := a.judgeFile(ctx, f, maxBytes)
 			if err != nil {
 				return err
 			}
-			c.Files = append(c.Files, agentfanout.JudgeFile{Path: "files/" + f.Name, Content: content})
+			c.Files = append(c.Files, file)
 		}
 		candidates = append(candidates, c)
 	}
 	for _, f := range agentfanout.JudgeFiles(in.Task, candidates, api.AgentRunInputFilesMax-len(req.Files), maxBytes) {
 		req.Files = append(req.Files, agentrunproto.File{Path: f.Path, Content: f.Content})
 	}
-	return req.Validate()
+	if err := req.Validate(); err != nil {
+		return judgeInputsFailed(err)
+	}
+	return nil
 }
 
-// judgeFile reads one output file. One that is too large to give the judge
-// comes back as NULs of its size, which JudgeFiles lists as left out.
-func (a *Agentd) judgeFile(ctx context.Context, f agentstore.OutputFile, maxBytes int) ([]byte, error) {
+func judgeInputsFailed(err error) error {
+	return &CheckoutError{Code: "judge_inputs_unavailable", Err: err}
+}
+
+// judgeFile reads one output file, unless it is too large to give the judge
+// or was not stored.
+func (a *Agentd) judgeFile(ctx context.Context, f agentstore.OutputFile, maxBytes int) (agentfanout.JudgeFile, error) {
+	out := agentfanout.JudgeFile{Path: "files/" + f.Name}
 	if f.Size > maxBytes || f.Key == "" || a.outputs == nil {
-		return make([]byte, max(f.Size, maxBytes+1)), nil
+		out.Omitted = max(f.Size, 1)
+		return out, nil
 	}
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	body, err := a.outputs.Storage.Get(ctx, f.Key)
+	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return out, judgeInputsFailed(fmt.Errorf("output %q is no longer stored", f.Name))
+	}
 	if err != nil {
-		return nil, fmt.Errorf("read output %q: %w", f.Name, err)
+		return out, fmt.Errorf("read output %q: %w", f.Name, err)
 	}
 	defer func() { _ = body.Close() }()
-	content, err := io.ReadAll(io.LimitReader(body, int64(f.Size)))
-	if err != nil {
-		return nil, fmt.Errorf("read output %q: %w", f.Name, err)
+	if out.Content, err = io.ReadAll(io.LimitReader(body, int64(f.Size))); err != nil {
+		return out, fmt.Errorf("read output %q: %w", f.Name, err)
 	}
-	return content, nil
+	return out, nil
 }

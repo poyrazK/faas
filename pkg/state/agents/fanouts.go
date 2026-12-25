@@ -83,11 +83,16 @@ func decodeFanout(raw []byte) (*api.AgentFanout, error) {
 }
 
 // fanout is how a fans out, or nil for one run. A follow-up run goes on
-// from one candidate's files, so its version's fan-out does not apply.
+// from one candidate's files, so its version's fan-out does not apply. Nor
+// does one with a test command to a run with a context, which keeps no files
+// to test.
 func (a Admission) fanout(v Version) *api.AgentFanout {
 	f := a.Fanout
 	if f == nil && a.ContinueFrom == "" {
 		f = v.Fanout
+		if f != nil && f.Test != "" && a.Context != nil {
+			f = nil
+		}
 	}
 	if f == nil || f.Count < 2 || a.member != nil {
 		return nil
@@ -185,7 +190,7 @@ func (s *Store) readFanout(ctx context.Context, db sqlc.DBTX, accountID, runID s
 	if err != nil {
 		return nil, err
 	}
-	members, err := s.q.ListAgentRunFanoutMembers(ctx, db, runID)
+	members, err := s.q.ListAgentRunFanoutMembers(ctx, db, sqlc.ListAgentRunFanoutMembersParams{FanoutRunID: runID})
 	if err != nil {
 		return nil, fmt.Errorf("list fan-out members: %w", err)
 	}
@@ -263,7 +268,7 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 	if err != nil {
 		return nil, err
 	}
-	members, err := s.q.ListAgentRunFanoutMembers(ctx, tx, runID)
+	members, err := s.q.ListAgentRunFanoutMembers(ctx, tx, sqlc.ListAgentRunFanoutMembersParams{WithResults: true, FanoutRunID: runID})
 	if err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
 	}

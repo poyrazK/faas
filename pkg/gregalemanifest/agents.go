@@ -180,11 +180,10 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateTools(); err != nil {
 		return err
 	}
-	fanout, err := a.validFanout(plan)
-	if err != nil {
+	if err := a.validFanout(plan); err != nil {
 		return err
 	}
-	if err := a.validateModels(fanout); err != nil {
+	if err := a.validateModels(); err != nil {
 		return err
 	}
 	if err := a.validateDeliver(); err != nil {
@@ -289,14 +288,14 @@ func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigg
 	return api.NewAgentScheduleTrigger(agent, n, t.Schedule, t.Timezone, t.Overlap, inputs)
 }
 
-func (a *AgentConfig) validateModels(fanout *api.AgentFanout) error {
+func (a *AgentConfig) validateModels() error {
 	variables := a.Harness.Models
 	if len(variables) == 0 {
 		preset, _ := agentpresets.Lookup(a.Harness.Preset)
 		variables = preset.Models
 	}
 	for provider, name := range a.Models {
-		if _, ok := variables[provider]; !ok && !fanoutReads(fanout, provider) {
+		if _, ok := variables[provider]; !ok && (a.Harness.Preset == "" || !agentpresets.Reads(provider)) {
 			return fmt.Errorf("models.%s: the harness reads no base URL for %q (harness.models)", provider, provider)
 		}
 		if name == "" {

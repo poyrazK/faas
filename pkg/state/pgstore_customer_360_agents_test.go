@@ -87,6 +87,26 @@ func TestPgCustomer360AgentRuns(t *testing.T) {
 	if err != nil || totals[tenant] != (state.Customer360AgentTotals{Runs: 4, AICostMillicents: 140}) {
 		t.Fatalf("account totals with customer keys = %+v, %v", totals, err)
 	}
+	// adr: 20261224162000 — a fan-out is one run at its members' cost.
+	parent := uuid.NewString()
+	for i, id := range []string{parent, uuid.NewString(), uuid.NewString()} {
+		exec(`INSERT INTO agent_runs (id, account_id, agent_id, agent_version, tenant_id, trigger, state, timeout_sec, finished_at)
+			VALUES ($1, $2, $3, 1, $4, 'api', 'succeeded', 60, $5)`, id, account.ID, triage, other, start)
+		if i == 0 {
+			exec(`INSERT INTO agent_run_fanouts (run_id, account_id, spec) VALUES ($1, $2, '{"count":2}')`, id, account.ID)
+			continue
+		}
+		exec(`INSERT INTO agent_run_fanout_members (run_id, fanout_run_id, account_id, role, ordinal) VALUES ($1, $2, $3, 'candidate', $4)`, id, parent, account.ID, i)
+		exec(`INSERT INTO agent_run_ai_spend (run_id, account_id, spent_millicents, calls) VALUES ($1, $2, 10, 1)`, id, account.ID)
+	}
+	runs, err = s.Customer360TenantAgentRuns(ctx, account.ID, other, start, end)
+	if err != nil || len(runs) != 1 || runs[0].Runs != 2 || runs[0].Succeeded != 1 || runs[0].AICostMillicents != 27 {
+		t.Fatalf("fan-out runs = %+v, %v", runs, err)
+	}
+	totals, err = s.Customer360AccountAgentRuns(ctx, account.ID, start, end)
+	if err != nil || totals[other] != (state.Customer360AgentTotals{Runs: 2, AICostMillicents: 27}) {
+		t.Fatalf("account totals with a fan-out = %+v, %v", totals, err)
+	}
 	if _, err := s.Customer360TenantAgentRuns(ctx, account.ID, tenant, end, start); err == nil {
 		t.Fatal("inverted window accepted")
 	}

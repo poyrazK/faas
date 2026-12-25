@@ -251,11 +251,11 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 | Field | Meaning |
 |---|---|
 | `count` | How many tries. Left out: one for each variant |
-| `variants` | Presets the tries take turns on. The agent needs a model integration for each |
+| `variants` | Presets the tries take turns on. The agent needs a model integration for each, for example `openai` for `codex` and `anthropic` for `claude-code` |
 | `checks` | Conditions on `result.json`: a `pointer` with `equals`, `contains` or `exists` |
 | `test` | A shell command that must exit 0 on a copy of the try's files, in the checkout if there is one |
 | `pick` | `cheapest` (default), `first` or `judge` |
-| `judge` | `preset` and `instructions` of the run that compares the tries |
+| `judge` | `preset` and `instructions` of the run that compares the tries. It needs a model integration too |
 | `ai_budget_millicents` | Most that all the runs together may spend on models |
 
 - `first` takes the first try that passes and cancels the rest. `judge` starts
@@ -267,7 +267,11 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
   daily runs. Without a shared budget, each has the agent's own spend cap.
 - The test has no models and no tools. It gets the files the try left behind, so
   a try whose files are too large to keep fails it.
+- In the API, `fanout` on a run replaces the agent's own as a whole. The CLI's
+  flags change only what they name and keep the agent's other settings.
 - `"fanout": {"count": 1}` on a run turns off the agent's own fan-out.
+- A run with an agent `context` keeps no files to test, so it ignores an agent's
+  own fan-out that has a `test`.
 - A run of an agent you sell to your customers, charged to one of them, always
   runs once.
 - Continuing the run continues the winner.

@@ -158,10 +158,12 @@ GROUP BY platform_tenant_id;
 -- The tenant's hosted agent runs that finished in the window, per agent
 -- (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
 -- the run's own ledger, which platform_tenant_ai_usage_minutes leaves out;
--- a run on the customer's own model key costs the seller nothing.
-SELECT r.agent_id, a.name AS agent_name, count(*)::bigint AS runs,
-       (count(*) FILTER (WHERE r.state = 'succeeded'))::bigint AS succeeded,
-       (count(*) FILTER (WHERE r.state = 'cancelled'))::bigint AS cancelled,
+-- a run on the customer's own model key costs the seller nothing. The
+-- members of a fan-out (ADR-20261224162000) cost, but only the run that
+-- fanned out counts as a run.
+SELECT r.agent_id, a.name AS agent_name, (count(*) FILTER (WHERE m.run_id IS NULL))::bigint AS runs,
+       (count(*) FILTER (WHERE m.run_id IS NULL AND r.state = 'succeeded'))::bigint AS succeeded,
+       (count(*) FILTER (WHERE m.run_id IS NULL AND r.state = 'cancelled'))::bigint AS cancelled,
        COALESCE(sum(s.calls), 0)::bigint AS model_calls,
        COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents,
        COALESCE(sum(s.spent_millicents) FILTER (WHERE r.state <> 'succeeded' AND o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS unsuccessful_ai_cost_millicents,
@@ -169,6 +171,7 @@ SELECT r.agent_id, a.name AS agent_name, count(*)::bigint AS runs,
        COALESCE(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NULL), 0)::bigint AS charged_millicents
 FROM agent_runs r
 JOIN agents a ON a.id = r.agent_id AND a.account_id = r.account_id
+LEFT JOIN agent_run_fanout_members m ON m.run_id = r.id
 LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
 LEFT JOIN agent_run_usage u ON u.run_id = r.id
 LEFT JOIN agent_run_charges c ON c.run_id = r.id
@@ -181,10 +184,11 @@ ORDER BY ai_cost_millicents DESC, r.agent_id;
 
 -- name: Customer360AccountAgentRuns :many
 -- Every tenant's finished hosted agent runs and their model spend over the
--- window, for the ranked list (ADR-20261222164500).
-SELECT r.tenant_id::uuid AS platform_tenant_id, count(*)::bigint AS runs,
+-- window, for the ranked list (ADR-20261222164500). A fan-out is one run.
+SELECT r.tenant_id::uuid AS platform_tenant_id, (count(*) FILTER (WHERE m.run_id IS NULL))::bigint AS runs,
        COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents
 FROM agent_runs r
+LEFT JOIN agent_run_fanout_members m ON m.run_id = r.id
 LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
 LEFT JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
 WHERE r.account_id = sqlc.arg(account_id) AND r.tenant_id IS NOT NULL

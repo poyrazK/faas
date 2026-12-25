@@ -6308,6 +6308,53 @@ WITH due AS (
 SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
        coalesce((SELECT sum(delta_mb_ms) FROM due), 0)::bigint AS metered_mb_ms;
 
+-- name: MeterAgentRunUse :one
+-- ADR-20261214155209 amendment 3: meters each hosted agent run's recorded
+-- compute once, in whole MB-seconds, under the billing mode in effect, as
+-- MeterSandboxRunningUse does for sessions: off records the run as metered
+-- only, shadow adds it to the account's shadow month, live writes a
+-- usage_minutes row of meter_kind 'sandbox' for the minute the usage was
+-- recorded, keyed by the run's id, so a run draws on the same allowance,
+-- overage rate and spend cap as a session. A run has one usage record
+-- (RecordAgentRunUsage keeps the first), so it is never metered again
+-- under another mode. Records older than a week were metered before (the
+-- migration seeded the earlier ones).
+WITH due AS (
+  SELECT u.run_id, u.account_id, date_trunc('minute', u.recorded_at) AS minute,
+         (u.billable_mb_ms / 1000) * 1000 AS delta_mb_ms
+    FROM agent_run_usage u
+   WHERE u.recorded_at > now() - interval '7 days'
+     AND NOT EXISTS (SELECT 1 FROM agent_run_billing b WHERE b.run_id = u.run_id)
+   ORDER BY u.recorded_at
+   LIMIT sqlc.arg(batch)::integer
+), cursor AS (
+  INSERT INTO agent_run_billing (run_id, account_id, mode, metered_mb_ms, billed_mb_ms)
+  SELECT run_id, account_id, sqlc.arg(mode)::text, delta_mb_ms,
+         CASE WHEN sqlc.arg(mode)::text = 'live' THEN delta_mb_ms ELSE 0 END
+    FROM due
+  ON CONFLICT (run_id) DO NOTHING
+  RETURNING run_id, account_id, metered_mb_ms
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT d.account_id, date_trunc('month', d.minute AT TIME ZONE 'UTC')::date,
+         sum(d.delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint)::bigint, now()
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE sqlc.arg(mode)::text = 'shadow' AND d.delta_mb_ms > 0
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT d.account_id, d.run_id, d.minute,
+         d.delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint, 'sandbox', d.run_id
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE sqlc.arg(mode)::text = 'live' AND d.delta_mb_ms > 0
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS runs,
+       coalesce((SELECT sum(metered_mb_ms) FROM cursor), 0)::bigint AS metered_mb_ms;
+
 -- name: SandboxRunningMonth :one
 -- adr: 20261214155209 amendment 1 — one account's month of sandbox running
 -- time: billed usage rows (meter_kind 'sandbox'), the sessions they came
@@ -6623,15 +6670,20 @@ WITH w AS (
     SELECT mw.app, mw.kind, CASE WHEN r.ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN r.ref::uuid END AS ref_id
       FROM agent_mission_work mw, unnest(mw.refs) AS r(ref)
      WHERE mw.mission_id = sqlc.arg(mission_id) AND mw.state = 'started' AND mw.kind IN ('run','task','pipeline','sandbox')
+), runs AS (
+    -- A run that fans out has no spend of its own; its members do.
+    SELECT w.app, w.ref_id AS run_id FROM w WHERE w.kind = 'run' AND w.ref_id IS NOT NULL
+    UNION
+    SELECT w.app, m.run_id FROM w JOIN agent_run_fanout_members m ON w.kind = 'run' AND m.fanout_run_id = w.ref_id
 )
 SELECT s.app::text AS app, s.source::text AS source, COALESCE(sum(s.mb_ms), 0)::bigint AS mb_ms,
        COALESCE(sum(s.millicents), 0)::bigint AS millicents
   FROM (
-    SELECT w.app, 'run_model' AS source, 0::bigint AS mb_ms, x.spent_millicents AS millicents
-      FROM w JOIN agent_run_ai_spend x ON w.kind = 'run' AND x.run_id = w.ref_id AND x.account_id = sqlc.arg(account_id)
+    SELECT r.app, 'run_model' AS source, 0::bigint AS mb_ms, x.spent_millicents AS millicents
+      FROM runs r JOIN agent_run_ai_spend x ON x.run_id = r.run_id AND x.account_id = sqlc.arg(account_id)
     UNION ALL
-    SELECT w.app, 'run_compute', u.billable_mb_ms, 0::bigint
-      FROM w JOIN agent_run_usage u ON w.kind = 'run' AND u.run_id = w.ref_id AND u.account_id = sqlc.arg(account_id)
+    SELECT r.app, 'run_compute', u.billable_mb_ms, 0::bigint
+      FROM runs r JOIN agent_run_usage u ON u.run_id = r.run_id AND u.account_id = sqlc.arg(account_id)
     UNION ALL
     SELECT w.app, 'sandbox', u.billable_mb_ms, 0::bigint
       FROM w JOIN sandbox_session_usage u ON w.kind = 'sandbox' AND u.sandbox_id = w.ref_id AND u.account_id = sqlc.arg(account_id)
@@ -8379,8 +8431,11 @@ SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, 
  FOR UPDATE OF f SKIP LOCKED;
 
 -- name: ListAgentRunFanoutMembers :many
+-- A result is only read to score a candidate or to hear the judge, so
+-- with_results leaves out the others: they can be large.
 SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
-  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at, o.result,
+  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at,
+  (CASE WHEN sqlc.arg(with_results)::boolean AND m.role <> 'test' AND m.verdict IS NULL THEN o.result END)::jsonb AS result,
   coalesce(s.spent_millicents, 0)::bigint AS spent_millicents,
   coalesce(w.status, '')::text AS workspace_status, coalesce(w.reason, '')::text AS workspace_reason
  FROM agent_run_fanout_members m JOIN agent_runs r ON r.id=m.run_id

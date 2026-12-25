@@ -18,10 +18,12 @@ const (
 	pathMaxDepth = 8
 )
 
-// JudgeFile is an input file of the judge.
+// JudgeFile is an input file of the judge. Omitted is the size of one that
+// was not read because it is too large; it has no content.
 type JudgeFile struct {
 	Path    string
 	Content []byte
+	Omitted int
 }
 
 // JudgeCandidate is what one candidate that passed left to compare.
@@ -69,9 +71,9 @@ func JudgeFiles(task string, candidates []JudgeCandidate, maxFiles, maxBytes int
 		leftFiles, leftBytes := files, bytes
 		for _, f := range c.Files {
 			path := fmt.Sprintf("%s/%d/%s", JudgeDir, c.Ordinal, f.Path)
-			if leftFiles < 1 || len(path) > pathMaxBytes || strings.Count(path, "/")+1 > pathMaxDepth || len(f.Content) > leftBytes || !utf8.Valid(f.Content) {
+			if f.Omitted > 0 || leftFiles < 1 || len(path) > pathMaxBytes || strings.Count(path, "/")+1 > pathMaxDepth || len(f.Content) > leftBytes || !utf8.Valid(f.Content) {
 				if omitted.Len()+len(path) < listMax {
-					fmt.Fprintf(&omitted, "%s (%d bytes)\n", path, len(f.Content))
+					fmt.Fprintf(&omitted, "%s (%d bytes)\n", path, max(f.Omitted, len(f.Content)))
 				}
 				continue
 			}

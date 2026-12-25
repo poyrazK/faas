@@ -399,3 +399,29 @@ func (f *eventFixture) resultFor(t *testing.T, id string) string {
 	}
 	return ""
 }
+
+// adr: 20261224162000 — a mission's run that fans out has no spend of its
+// own, so its members' counts.
+func TestMissionCountsFanoutSpend(t *testing.T) {
+	f := newMissionFixture(t)
+	bindAgentTestQueue(t, f)
+	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 100, "title": "Fans out"}), "open")
+	const parent, member, agent = "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002", "aaaaaaaa-0000-4000-8000-000000000003"
+	for _, id := range []string{parent, member} {
+		f.sql(t, `INSERT INTO agent_runs (id, account_id, agent_id, agent_version, trigger, timeout_sec) VALUES ($1, $2, $3, 1, 'api', 60)`, id, callbackAccount, agent)
+	}
+	f.sql(t, `INSERT INTO agent_run_fanouts (run_id, account_id, spec) VALUES ($1, $2, '{"count":2}')`, parent, callbackAccount)
+	f.sql(t, `INSERT INTO agent_run_fanout_members (run_id, fanout_run_id, account_id, role, ordinal) VALUES ($1, $2, $3, 'candidate', 1)`, member, parent, callbackAccount)
+	f.sql(t, `INSERT INTO agent_run_ai_spend (run_id, account_id, spent_millicents, calls) VALUES ($1, $2, 700, 1)`, member, callbackAccount)
+	f.sql(t, `INSERT INTO agent_mission_work (mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, units, refs, issued_at, state, created_at)
+		VALUES ($1, 'run', $2, 'root', 'run-call', $3, 'my-api', 0, 1, ARRAY[$4::text], $5, 'started', $5)`, m.ID, eventEndpoint, eventApp, parent, f.now)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.SetPathValue("id", m.ID)
+	w := httptest.NewRecorder()
+	f.h.GetMission(w, r, f.caller.Account)
+	var read api.AgentMission
+	if err := json.Unmarshal(w.Body.Bytes(), &read); err != nil || read.Cost == nil ||
+		!slices.Equal(read.Cost.Items, []api.AgentMissionCostItem{{App: "my-api", Source: "run_model", Millicents: 700}}) {
+		t.Fatalf("cost: %d %s %v", w.Code, w.Body, err)
+	}
+}

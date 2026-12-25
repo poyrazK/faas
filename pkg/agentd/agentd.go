@@ -394,6 +394,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateCancelled, OutcomeCode: "cancelled"})
 		return
 	}
+	claim = overridden(claim)
 	machine, req, err := prepare(claim)
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
@@ -404,9 +405,13 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			OutcomeMessage: "the agent's image is not stored any more; deploy the app again to build it"})
 		return
 	}
-	if err := a.addJudgeFiles(ctx, claim, &req); err != nil {
-		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "judge_inputs_unavailable", OutcomeMessage: err.Error()})
-		return
+	if claim.Override.ModelsOnly {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			return a.addJudgeFiles(ctx, claim, &req)
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
 	}
 	req.PartialOutputs = a.cfg.PartialOutputs
 	if claim.GitHub != nil && a.pullRequests != nil {

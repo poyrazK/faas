@@ -58,12 +58,14 @@ func TestFits(t *testing.T) {
 		integrations map[string]string
 		ok           bool
 	}{
-		"both models":         {both, "codex", map[string]string{"openai": "a", "anthropic": "b"}, true},
-		"a model is missing":  {both, "codex", map[string]string{"openai": "a"}, false},
-		"image, count alone":  {api.AgentFanout{Count: 2, Pick: "cheapest"}, "", nil, true},
-		"image with variants": {both, "", map[string]string{"openai": "a", "anthropic": "b"}, false},
-		"image with a judge":  {api.AgentFanout{Count: 2, Pick: "judge"}, "", nil, false},
-		"the judge's model":   {api.AgentFanout{Count: 2, Pick: "judge", Judge: &api.AgentFanoutJudge{Preset: "claude-code"}}, "codex", map[string]string{"openai": "a"}, false},
+		"both models":             {both, "codex", map[string]string{"openai": "a", "anthropic": "b"}, true},
+		"a model is missing":      {both, "codex", map[string]string{"openai": "a"}, false},
+		"image, count alone":      {api.AgentFanout{Count: 2, Pick: "cheapest"}, "", nil, true},
+		"image with variants":     {both, "", map[string]string{"openai": "a", "anthropic": "b"}, false},
+		"image with a judge":      {api.AgentFanout{Count: 2, Pick: "judge"}, "", nil, false},
+		"a judge without a model": {api.AgentFanout{Count: 2, Pick: "judge"}, "codex", nil, false},
+		"the agent's judge":       {api.AgentFanout{Count: 2, Pick: "judge"}, "codex", map[string]string{"openai": "a"}, true},
+		"the judge's model":       {api.AgentFanout{Count: 2, Pick: "judge", Judge: &api.AgentFanoutJudge{Preset: "claude-code"}}, "codex", map[string]string{"openai": "a"}, false},
 	} {
 		if err := agentfanout.Fits(tc.f, tc.preset, tc.integrations); (err == nil) != tc.ok {
 			t.Errorf("%s: %v", name, err)
@@ -153,7 +155,7 @@ func TestNext(t *testing.T) {
 
 func TestJudgeFiles(t *testing.T) {
 	files := agentfanout.JudgeFiles("fix it", []agentfanout.JudgeCandidate{
-		{Ordinal: 1, Files: []agentfanout.JudgeFile{{Path: "result.json", Content: []byte("{}")}, {Path: "files/big.txt", Content: make([]byte, 1<<20)}}},
+		{Ordinal: 1, Files: []agentfanout.JudgeFile{{Path: "result.json", Content: []byte("{}")}, {Path: "files/big.txt", Content: make([]byte, 1<<20)}, {Path: "files/huge.txt", Omitted: 7 << 20}}},
 		{Ordinal: 3, Files: []agentfanout.JudgeFile{{Path: "files/a.patch", Content: []byte("+x")}, {Path: "files/img", Content: []byte{0xff, 0xfe}}}},
 	}, 10, 100<<10)
 	got := map[string]string{}
@@ -163,7 +165,7 @@ func TestJudgeFiles(t *testing.T) {
 	if got["task.txt"] != "fix it" || got["candidates/1/result.json"] != "{}" || got["candidates/3/files/a.patch"] != "+x" || len(got) != 4 {
 		t.Fatalf("files %v", got)
 	}
-	if list := got["candidates/OMITTED.txt"]; !strings.Contains(list, "1/files/big.txt (1048576 bytes)") || !strings.Contains(list, "3/files/img") {
+	if list := got["candidates/OMITTED.txt"]; !strings.Contains(list, "1/files/big.txt (1048576 bytes)") || !strings.Contains(list, "1/files/huge.txt (7340032 bytes)") || !strings.Contains(list, "3/files/img") {
 		t.Errorf("omitted %q", list)
 	}
 	prompt := agentfanout.JudgePrompt([]int{1, 3}, "Prefer small patches")

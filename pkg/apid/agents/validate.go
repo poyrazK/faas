@@ -101,7 +101,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
-	integrations, prob := validIntegrations(in.Integrations, fanoutModels(harness.Models, fanout))
+	integrations, prob := validIntegrations(in.Integrations, harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
@@ -178,7 +178,10 @@ func validDelivery(i int, d api.AgentDelivery, seen bool) *api.Problem {
 // validIntegrations requires each provider to be one the harness reads a
 // base URL for, and each value to be an integration ID. The store checks
 // the integration itself in the version's transaction.
-func validIntegrations(in, models map[string]string) (map[string]string, *api.Problem) {
+// validIntegrations takes a provider the harness reads. An agent of a preset
+// may also name one that only another preset reads: a run may fan out to that
+// preset (ADR-20261224162000).
+func validIntegrations(in map[string]string, harness agentstore.Harness) (map[string]string, *api.Problem) {
 	if len(in) == 0 {
 		return nil, nil
 	}
@@ -187,7 +190,7 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 	}
 	out := make(map[string]string, len(in))
 	for provider, raw := range in {
-		if _, ok := models[provider]; !ok {
+		if _, ok := harness.Models[provider]; !ok && (harness.Preset == "" || !agentpresets.Reads(provider)) {
 			return nil, api.ErrValidation(fmt.Sprintf("integrations.%s: the harness reads no base URL for %q (harness.models)", provider, provider))
 		}
 		id, err := uuid.Parse(raw)

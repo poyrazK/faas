@@ -316,14 +316,14 @@ func TestPrepareFanoutMembers(t *testing.T) {
 
 	variant := claim
 	variant.Override.Preset = "claude-code"
-	_, req, err := prepare(variant)
+	_, req, err := prepare(overridden(variant))
 	if err != nil || req.Command[0] != claude.Run[0] || req.Env[claude.Models["anthropic"]] == "" || req.Env[codex.Models["openai"]] != "" {
 		t.Fatalf("variant %+v %v", req, err)
 	}
 
 	test := claim
 	test.Override.TestCommand = `echo "{prompt}" && npm test`
-	_, req, err = prepare(test)
+	_, req, err = prepare(overridden(test))
 	if err != nil || req.Command[0] != "/bin/sh" || req.Env["GREGALE_TEST_COMMAND"] != test.Override.TestCommand || req.Env[codex.Models["openai"]] != "" {
 		t.Fatalf("test %+v %v", req, err)
 	}
@@ -335,7 +335,7 @@ func TestPrepareFanoutMembers(t *testing.T) {
 
 	judge := claim
 	judge.Override.Preset, judge.Override.ModelsOnly = "codex", true
-	if _, req, err = prepare(judge); err != nil || string(req.Files[0].Content) != prompt || req.Env[codex.Models["openai"]] == "" {
+	if _, req, err = prepare(overridden(judge)); err != nil || string(req.Files[0].Content) != prompt || req.Env[codex.Models["openai"]] == "" {
 		t.Fatalf("judge %+v %v", req, err)
 	}
 	_, plain, err := prepare(claim)

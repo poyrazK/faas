@@ -276,13 +276,12 @@ func followAgentRun(ctx context.Context, client *Client, id string) error {
 		if ended || ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if last != before {
+		if last != before || err == nil {
+			// The server ends a long stream in order; a run that fans out may
+			// have had nothing to say on it.
 			failures = 0
 		}
 		if failures++; failures > 5 {
-			if err == nil {
-				err = errors.New("the event stream keeps closing")
-			}
 			return err
 		}
 		select {

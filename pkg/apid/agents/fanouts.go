@@ -4,11 +4,9 @@ package agents
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/agentfanout"
-	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -31,27 +29,6 @@ func validFanout(in *api.AgentFanout, plan api.Plan, preset string, integrations
 		return nil, api.ErrValidation(err.Error())
 	}
 	return &f, nil
-}
-
-// fanoutModels are the providers an agent may name an integration for: its
-// harness's, and those of the presets its fan-out runs.
-func fanoutModels(models map[string]string, f *api.AgentFanout) map[string]string {
-	if f == nil {
-		return models
-	}
-	out := maps.Clone(models)
-	if out == nil {
-		out = map[string]string{}
-	}
-	for _, name := range agentfanout.Presets(*f) {
-		preset, _ := agentpresets.Lookup(name)
-		for provider, variable := range preset.Models {
-			if out[provider] == "" {
-				out[provider] = variable
-			}
-		}
-	}
-	return out
 }
 
 // runFanout puts the request's fan-out on the admission, checked against the

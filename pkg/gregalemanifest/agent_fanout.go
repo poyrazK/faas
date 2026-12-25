@@ -2,10 +2,7 @@
 package gregalemanifest
 
 import (
-	"slices"
-
 	"github.com/onebox-faas/faas/pkg/agentfanout"
-	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -50,22 +47,14 @@ func (a *AgentConfig) AgentFanout() (*api.AgentFanout, error) {
 	return out, nil
 }
 
-func (a *AgentConfig) validFanout(plan api.Plan) (*api.AgentFanout, error) {
+func (a *AgentConfig) validFanout(plan api.Plan) error {
 	f, err := a.AgentFanout()
 	if f == nil || err != nil {
-		return nil, err
+		return err
 	}
 	normal, err := agentfanout.Normalize(*f, plan)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &normal, agentfanout.Fits(normal, a.Harness.Preset, a.Models)
-}
-
-// fanoutReads reports whether a preset the fan-out runs calls provider.
-func fanoutReads(f *api.AgentFanout, provider string) bool {
-	return f != nil && slices.ContainsFunc(agentfanout.Presets(*f), func(name string) bool {
-		preset, _ := agentpresets.Lookup(name)
-		return preset.Models[provider] != ""
-	})
+	return agentfanout.Fits(normal, a.Harness.Preset, a.Models)
 }
