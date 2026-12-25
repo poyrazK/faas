@@ -538,6 +538,9 @@ INFRA_RULES = [
     # ADR-20261022184951 amendment 2: openat2 with a userspace fallback for
     # units whose RestrictSUIDSGID filter answers the syscall with ENOSYS.
     r"^openat2$",
+    # ADR-20261225110748: who gets an email about an organization member's work,
+    # shared by the agent approval and agent schedule emails.
+    r"^noticerecipients$",
 ]
 
 
