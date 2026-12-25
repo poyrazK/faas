@@ -11021,6 +11021,7 @@ var cliCommands = []cliCommand{
 					{Name: "release-secrets-file", Short: "complete production secret snapshots by workload (requires --sync-config --verify --yes)", Value: "PATH"},
 					{Name: "release-secrets-request-id", Short: "replay the printed encrypted staging request", Value: "ID"},
 					{Name: "override-freeze", Short: "promote into production during a deploy freeze; the reason is audited", Value: "REASON"},
+					{Name: "skip-release-command", Short: "promote although the target does not run the services' release commands"},
 					{Name: "yes", Short: "confirm the promotion"},
 					{Name: "idempotency-key", Short: "stable key for retrying this promotion", Value: "KEY"},
 					{Name: "wait", Short: "wait for the promotion to reach a terminal status"},
@@ -11028,7 +11029,11 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Short: "maximum wait for promotion completion (seconds, or a duration such as 10m)", Value: "SECONDS|DURATION"},
 				}},
 				{Name: "status", Short: "Inspect a promotion"},
-				{Name: "rollback", Short: "Roll back a promotion"},
+				{Name: "rollback", Short: "Roll back a promotion", Positionals: []string{"<project>", "<promotion-id>"}, Flags: []cliFlag{
+					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
+					{Name: "yes", Short: "confirm the rollback", Bool: true},
+					{Name: "idempotency-key", Short: "stable key for retrying this rollback", Value: "KEY"},
+				}},
 				{Name: "abort", Short: "Abort a running promotion", Notes: []string{"After cutover, qualify the baseline before restoration."}, Positionals: []string{"<project-slug>", "<promotion-id>"}, Flags: promotionControlCLIFlags()},
 				{Name: "recover", Short: "Retry a blocked restoration without rebuilding or extending retention", Positionals: []string{"<project-slug>", "<promotion-id>"}, Flags: promotionControlCLIFlags()},
 				{Name: "recover-migration", Short: "Resume or resolve a promotion stopped by its migration task", Positionals: []string{"<project-slug>", "<promotion-id>"}, Flags: []cliFlag{
