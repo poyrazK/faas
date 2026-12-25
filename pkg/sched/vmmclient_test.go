@@ -344,6 +344,45 @@ func TestVMMClient_RestoreExecutionCarriesOutboundMetadata(t *testing.T) {
 	}
 }
 
+// adr: 20261224160000 §4 — the allowlist reaches vmmd, and a VM that came up
+// without it is destroyed before any caller code is sent.
+func TestVMMClient_RestoreExecutionNeedsItsAllowlistApplied(t *testing.T) {
+	req := sched.ExecutionRestoreRequest{
+		ID: "exec-net", AccountID: "acct-1", Plan: api.PlanPro, Runtime: api.ExecutionRuntimeNode22,
+		KernelKey: "kernel/node22", BaseKey: "base/node22", LayerKey: "layer/execution",
+		VcpuCount: 1, MemSizeMiB: 128, CPUMillicores: 250,
+		NetworkMode: api.ExecutionNetworkAllowlist, NetworkAllow: []string{"api.example.com"},
+	}
+	for _, applied := range []bool{true, false} {
+		var got []string
+		fake := &fakeVMM{wakeExecutionFn: func(_ context.Context, r fcvm.ExecutionWakeRequest) (*fcvm.Instance, error) {
+			got = r.EgressAllow
+			inst := &fcvm.Instance{Lease: fcvm.Lease{Instance: r.Instance, Networkless: !applied}, Method: fcvm.WakeColdBoot}
+			inst.Net.SandboxWeb = applied
+			return inst, nil
+		}}
+		_, err := newClient(t, fake).RestoreExecution(context.Background(), req)
+		if len(got) != 1 || got[0] != "api.example.com" {
+			t.Fatalf("vmmd got names %v", got)
+		}
+		if (err == nil) != applied {
+			t.Fatalf("applied %t: err = %v", applied, err)
+		}
+	}
+	c := newClient(t, &fakeVMM{})
+	for name, edit := range map[string]func(*sched.ExecutionRestoreRequest){
+		"names without the mode": func(r *sched.ExecutionRestoreRequest) { r.NetworkMode = api.ExecutionNetworkNone },
+		"mode without names":     func(r *sched.ExecutionRestoreRequest) { r.NetworkAllow = nil },
+		"snapshot":               func(r *sched.ExecutionRestoreRequest) { r.Snapshot.StorageKey = "snap/x/mem" },
+	} {
+		bad := req
+		edit(&bad)
+		if _, err := c.RestoreExecution(context.Background(), bad); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestVMMClient_AppTaskRestoreAndStreamingExecute(t *testing.T) {
 	fake := &fakeVMM{}
 	c := newClient(t, fake)

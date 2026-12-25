@@ -277,3 +277,75 @@ func TestSandboxJobPullRequestRetryAndPrune(t *testing.T) {
 		t.Fatal("kept a run whose job is gone")
 	}
 }
+
+func (f *pullRequestRuns) rerun(want int, edit func(*agents.SandboxJobPullRequestRerun)) {
+	f.t.Helper()
+	e := agents.SandboxJobPullRequestRerun{Repository: "acme/api", RepositoryID: triggerRepositoryID, InstallationID: 7, HeadSHA: pullRequestSHA("a")}
+	if edit != nil {
+		edit(&e)
+	}
+	if n, err := f.RerunSandboxJobPullRequest(f.t.Context(), account, e); err != nil || n != want {
+		f.t.Fatalf("started %d runs over: %v, want %d", n, err, want)
+	}
+}
+
+func TestSandboxJobPullRequestRerun(t *testing.T) {
+	f := newPullRequestRuns(t, "ci", "lint")
+	ctx, a := t.Context(), pullRequestSHA("a")
+	f.record(a, nil)
+	run := f.claim()
+	job := f.start(run)
+	f.rerun(0, nil) // Both runs are live.
+	f.endJob(job, api.SandboxJobSucceeded)
+	for {
+		ended := f.claim()
+		if ended.RunID == run.RunID {
+			f.ok(f.FinishSandboxJobPullRequestRun(ctx, ended, agents.SandboxJobPullRequestSuccess, ""))
+			break
+		}
+	}
+	live := "lint"
+	if run.Definition == "lint" {
+		live = "ci"
+	}
+
+	// The Check GitHub shows is number 1.
+	check := func(number int) func(*agents.SandboxJobPullRequestRerun) {
+		return func(e *agents.SandboxJobPullRequestRerun) { e.RunID, e.CheckNumber = run.RunID, number }
+	}
+	f.rerun(0, check(1)) // It has no Check yet.
+	_, err := f.pool.Exec(ctx, `INSERT INTO sandbox_job_pull_request_checks (run_id,check_id,completed,settled,seen) VALUES ($1,71,true,true,'0/seen')`, run.RunID)
+	f.ok(err)
+	f.rerun(0, check(2))
+	f.rerun(0, func(e *agents.SandboxJobPullRequestRerun) { check(1)(e); e.RepositoryID = 43 })
+	f.rerun(0, func(e *agents.SandboxJobPullRequestRerun) { check(1)(e); e.HeadSHA = pullRequestSHA("b") })
+	if n, err := f.RerunSandboxJobPullRequest(ctx, other, agents.SandboxJobPullRequestRerun{Repository: "acme/api",
+		RepositoryID: triggerRepositoryID, InstallationID: 8, HeadSHA: a}); err != nil || n != 0 {
+		t.Fatalf("another account started %d runs over: %v", n, err)
+	}
+	if got := f.outcome(run.Definition, a); got != "done/success//0" {
+		t.Fatalf("the verdict became %s", got)
+	}
+
+	f.rerun(1, check(1))
+	f.rerun(0, check(1)) // A repeated request.
+	if got, other := f.outcome(run.Definition, a), f.outcome(live, a); got != "waiting/-//1" || other != "waiting/-//0" {
+		t.Fatalf("after the re-run: %s, and the live run %s", got, other)
+	}
+}
+
+func TestSandboxJobPullRequestRerunLimit(t *testing.T) {
+	f := newPullRequestRuns(t, "ci", "lint")
+	a := pullRequestSHA("a")
+	f.record(a, nil)
+	_, err := f.pool.Exec(t.Context(), `UPDATE sandbox_job_pull_request_runs SET state='done', result='success'`)
+	f.ok(err)
+	_, err = f.pool.Exec(t.Context(), `INSERT INTO sandbox_job_pull_request_runs (account_id,name,repository,repository_id,installation_id,pull_number,head_sha)
+		SELECT $1,'ci','acme/api',42,7,1000+n,repeat('c',40) FROM generate_series(1,$2::int) n`, account, api.SandboxJobPullRequestRunsWaitingMax-1)
+	f.ok(err)
+	// One place is left. The other run says why it did not start.
+	f.rerun(2, nil)
+	if ci, lint := f.outcome("ci", a), f.outcome("lint", a); ci != "waiting/-//1" || lint != "done/failure/SandboxJobPullRequestRunsWaitingMax/1" {
+		t.Fatalf("runs are %s and %s", ci, lint)
+	}
+}

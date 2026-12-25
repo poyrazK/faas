@@ -3,11 +3,15 @@ package sandboxes_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
@@ -24,6 +28,7 @@ type pullRequestFixture struct {
 	live     int
 	did      string
 	recorded []agentstore.SandboxJobPullRequestEvent
+	rerun    agentstore.SandboxJobPullRequestRerun
 	admitErr error
 }
 
@@ -35,6 +40,11 @@ func (s *pullRequestFixture) SandboxJobPullRequestSource(ctx context.Context, ow
 func (s *pullRequestFixture) RecordSandboxJobPullRequest(_ context.Context, _ string, e agentstore.SandboxJobPullRequestEvent) error {
 	s.recorded = append(s.recorded, e)
 	return nil
+}
+
+func (s *pullRequestFixture) RerunSandboxJobPullRequest(_ context.Context, _ string, e agentstore.SandboxJobPullRequestRerun) (int, error) {
+	s.rerun = e
+	return 1, nil
 }
 
 func (s *pullRequestFixture) ClaimSandboxJobPullRequestRun(context.Context) (agentstore.SandboxJobPullRequestRun, error) {
@@ -332,5 +342,83 @@ func TestPullRequestCacheBelongsToThePullRequest(t *testing.T) {
 		if other == first {
 			t.Fatalf("%s shares the pull request's cache", name)
 		}
+	}
+}
+
+func TestRerunPullRequest(t *testing.T) {
+	f := newPullRequestTest(t)
+	event := api.GitHubCheckRerunEvent{InstallationID: 7, Repository: api.GitHubEventRepository{ID: 42, FullName: "acme/api"}, HeadSHA: f.pr.HeadSHA, RunID: "run", CheckNumber: 2}
+	want := agentstore.SandboxJobPullRequestRerun{Repository: "acme/api", RepositoryID: 42, InstallationID: 7, HeadSHA: f.pr.HeadSHA, RunID: "run", CheckNumber: 2}
+	if err := f.h.RerunPullRequest(t.Context(), pro(), event); err != nil || f.s.rerun != want {
+		t.Fatalf("re-run %+v: %v", f.s.rerun, err)
+	}
+	f.s.rerun, f.h.JobPullRequests = agentstore.SandboxJobPullRequestRerun{}, false
+	if err := f.h.RerunPullRequest(t.Context(), pro(), event); err != nil || f.s.rerun != (agentstore.SandboxJobPullRequestRerun{}) {
+		t.Fatalf("switched off, re-ran %+v: %v", f.s.rerun, err)
+	}
+}
+
+// The base branch comes from GitHub's answer when the job starts, not from
+// the event that recorded the run.
+func TestPullRequestJobKnowsItsBaseBranch(t *testing.T) {
+	f := newPullRequestTest(t)
+	f.step(t, "start")
+	if link := f.jobs.job.Request.PullRequest; link == nil || link.BaseBranch != "main" {
+		t.Fatalf("job link %+v", link)
+	}
+}
+
+// cachesByDigest holds the snapshot of every saved cache.
+type cachesByDigest struct {
+	*sandboxJobFixtureStore
+	ids map[string]string
+}
+
+func (s *cachesByDigest) LookupSandboxJobCache(_ context.Context, _, digest string) (string, error) {
+	if id := s.ids[digest]; id != "" {
+		return id, nil
+	}
+	return "", agentstore.ErrNotFound
+}
+
+func TestPullRequestReadsTheBaseBranchCache(t *testing.T) {
+	for _, tc := range []struct {
+		name, saved, status string
+	}{
+		{"base branch", "main", api.SandboxJobCacheHit},
+		{"another branch", "dev", api.SandboxJobCacheMiss},
+		{"own", "", api.SandboxJobCacheHit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStepFixture(t)
+			f.request.Cache = []api.SandboxJobCache{{Key: "deps", Paths: []string{"deps"}}}
+			caches := &cachesByDigest{sandboxJobFixtureStore: f.jobs, ids: map[string]string{}}
+			f.h.Jobs = caches
+			f.submit(t)
+			job := &f.jobs.job
+			job.Request.PullRequest = &agentstore.SandboxJobPullRequestLink{RunID: "run", Number: 5, BaseBranch: "main"}
+			own := sandboxes.JobCacheDigest(job, "deps", "deps", "")
+			branch := *job
+			branch.Request.PullRequest, branch.Request.Ref = nil, tc.saved
+			digest := own
+			if tc.saved != "" {
+				digest = sandboxes.JobCacheDigest(&branch, "deps", "deps", "")
+			}
+			snap := agentstore.SandboxSnapshot{ID: uuid.NewString(), AccountID: account, SandboxID: uuid.NewString(), State: agentstore.SandboxSnapshotReady,
+				Bytes: 7, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("archive"))), ExpiresAt: f.now.Add(time.Hour)}
+			snap.StorageKey = agentstore.SandboxSnapshotKey(account, snap.ID)
+			f.store.snapshots = append(f.store.snapshots, snap)
+			if err := f.h.Files.Put(t.Context(), snap.StorageKey, strings.NewReader("archive")); err != nil {
+				t.Fatal(err)
+			}
+			caches.ids[digest] = snap.ID
+
+			f.finish(t)
+			entry := f.jobs.job.Progress.Cache[0]
+			// Whatever the job read, it can only save its own cache.
+			if entry.Result.Status != tc.status || entry.Digest != own || (entry.SnapshotID != "") != (tc.status == api.SandboxJobCacheMiss) {
+				t.Fatalf("cache %+v, own digest %s", entry, own)
+			}
+		})
 	}
 }
