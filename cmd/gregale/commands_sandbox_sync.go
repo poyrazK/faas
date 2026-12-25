@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -63,6 +64,9 @@ type sandboxSyncBase struct {
 	// GitHead is the commit the sandbox repository's HEAD was left at by
 	// the git fast path, empty when the sandbox holds no repository of ours.
 	GitHead string `json:"git_head,omitempty"`
+	// SyncedAt is when the record was saved, in Unix milliseconds: a session
+	// forked later holds what the record says.
+	SyncedAt int64 `json:"synced_at_ms,omitempty"`
 }
 
 // sandboxSyncSide counts one side's changes.
@@ -89,6 +93,9 @@ type sandboxSyncReport struct {
 	InSync   int                    `json:"in_sync"`
 	Planned  []sandboxSyncPlannedOp `json:"planned,omitempty"`
 	KeptBoth []string               `json:"kept_both,omitempty"`
+	// InheritedFrom is the session whose record this first sync of a fork
+	// compared with.
+	InheritedFrom string `json:"inherited_from,omitempty"`
 	// Merged are files both sides edited, whose edits were joined.
 	Merged     []string                  `json:"merged,omitempty"`
 	Conflicts  []api.SandboxSyncConflict `json:"conflicts,omitempty"`
@@ -299,6 +306,10 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printErr("Could not read the sandbox directory", err)
 	}
 	statePath, kept := loadSandboxSyncBase(session.ID, localDir, rel)
+	inherited := ""
+	if kept.SandboxID == "" && len(listed.entries) > 0 {
+		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)
+	}
 	base, baseDirs, gitHead := wsync.NewIndex(kept.Entries), kept.Dirs, kept.GitHead
 	var repo localGitRepo
 	isRepo := false
@@ -343,6 +354,11 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	base = resolveSandboxSyncConflicts(o, base, local, remote)
 	agreed, before := base, local // as they are until the merges are written
 	bases := wsync.OpenBases(statePath)
+	if inherited != "" {
+		if from, err := sandboxSyncStatePath(inherited, localDir, rel); err == nil {
+			bases.Inherit(from)
+		}
+	}
 	merged, err := planSandboxSyncMerges(ctx, client, session, root, bases, o, base, local, remote)
 	if err != nil {
 		return printErr("Could not merge the edits of both sides", err)
@@ -354,7 +370,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		plan = plan.HoldDeletes(held)
 	}
 	report := sandboxSyncReport{HeldDeletes: held, SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
-		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), scanned: scanned.Tree()}
+		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), InheritedFrom: inherited, scanned: scanned.Tree()}
 	if rel == "." {
 		report.Remote = "/workspace"
 	}
@@ -741,6 +757,7 @@ func saveSandboxSyncBase(path string, base sandboxSyncBase) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	base.SyncedAt = time.Now().UnixMilli()
 	data, err := json.Marshal(base)
 	if err != nil {
 		return err
@@ -911,6 +928,9 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 		if report.KeptAs != "" {
 			_, _ = fmt.Fprintf(osStdout, "  The local files it replaced or deleted are kept for 7 days: gregale sandbox session undo %q --from %s\n", report.Local, report.KeptAs)
 		}
+	}
+	if report.InheritedFrom != "" {
+		_, _ = fmt.Fprintf(osStdout, "  First sync of this fork: compared with the last sync of %s.\n", report.InheritedFrom)
 	}
 	if g := report.Git; g != nil && !report.DryRun {
 		switch {

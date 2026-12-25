@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { clockOffset } from '../src/api.js';
 import { Sandbox, SyncConflictError, keptSyncs, undoSync } from '../src/index.js';
 import { CHUNK_MAX, CHUNK_THRESHOLD, chunkFile } from '../src/chunks.js';
 import { Bases, HashFile } from '../src/synckeep.js';
@@ -1035,4 +1036,63 @@ test('making and removing directories passes through no link', async () => {
   } finally {
     for (const d of [root, outside]) await fsp.rm(d, { recursive: true, force: true });
   }
+});
+
+for (const via of ['fork', 'checkpoint'] as const) {
+  test(`the first sync of a session started from a ${via} compares with its source's last sync`, async () => {
+    const [local, source, forked, stale, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir(), tmpdir(), tmpdir()]);
+    try {
+      for (const [p, text] of Object.entries({ 'a.txt': 'one\ntwo\nthree\n', 'b.txt': 'b', 'c.txt': 'c', 'gone.txt': 'g' })) await put(local, p, text);
+      const from = fakeSandbox(source);
+      const src = await Sandbox.connect(ID, from.opts);
+      assert.equal((await src.sync(local, { stateDir: state })).inheritedFrom, undefined);
+      const taken = new Date(Date.now() + 1).toISOString();
+      const start = async (id: string, dir: string) => {
+        await fsp.cp(source, dir, { recursive: true });
+        const f = fakeSandbox(dir);
+        const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+          const url = String(input);
+          if (url.endsWith('/v1/sandbox-checkpoints/cp-1')) return Response.json({ source_sandbox_id: ID, created_at: taken });
+          const res = await f.opts.fetch(url.replace(id, ID), init);
+          if (!url.endsWith(`/v1/sandboxes/${id}`)) return res;
+          const link = via === 'fork' ? { forked_from: ID } : { checkpoint_id: 'cp-1' };
+          return Response.json({ ...((await res.json()) as object), id, created_at: taken, ...link });
+        };
+        return Sandbox.connect(id, { ...f.opts, fetch });
+      };
+      const fork = await start('1b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10', forked);
+      const old = await start('2b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10', stale);
+
+      await put(local, 'a.txt', 'ONE\ntwo\nthree\n');
+      await put(local, 'c.txt', 'mine');
+      await put(forked, 'a.txt', 'one\ntwo\nTHREE\n');
+      await put(forked, 'b.txt', 'fork');
+      await fsp.rm(path.join(forked, 'gone.txt'));
+      const r = await fork.sync(local, { stateDir: state });
+      assert.equal(r.applied, true, JSON.stringify(r.conflicts));
+      assert.equal(r.inheritedFrom, ID);
+      for (const dir of [local, forked]) {
+        assert.deepEqual([await read(dir, 'a.txt'), await read(dir, 'b.txt'), await read(dir, 'c.txt'), existsSync(path.join(dir, 'gone.txt'))], ['ONE\ntwo\nTHREE\n', 'fork', 'mine', false]);
+      }
+
+      // Synced again since the fork was taken: its older files are not edits.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.equal((await src.sync(local, { stateDir: state, onConflict: 'local' })).applied, true);
+      const later = await old.sync(local, { stateDir: state });
+      assert.equal(later.applied, false);
+      assert.deepEqual(later.conflicts.map((c) => c.path), ['a.txt', 'b.txt', 'c.txt']);
+      assert.equal(await read(local, 'b.txt'), 'fork');
+    } finally {
+      for (const d of [local, source, forked, stale, state]) await fsp.rm(d, { recursive: true, force: true });
+    }
+  });
+}
+
+test('clockOffset trusts this clock within the Date header\'s second', () => {
+  const at = Date.UTC(2026, 11, 25, 10);
+  const date = new Date(at).toUTCString();
+  assert.equal(clockOffset(at + 500, at + 700, date), 0);
+  assert.equal(clockOffset(at - 60_000, at - 59_000, date), 59_000);
+  assert.equal(clockOffset(at + 60_000, at + 61_000, date), -59_000);
+  assert.equal(clockOffset(at, at, null), 0);
 });
