@@ -11,10 +11,12 @@ import * as path from 'node:path';
 import { type ChunkCounts, pullChunks, pushChunks } from './chunks.js';
 import { type Connection } from './connection.js';
 import { Bases, HashFile, Keeper, MERGE_MAX_BYTES, defaultStateDir, isText, mergeable, readEntry, sha256, sortedEntries } from './synckeep.js';
+import { inheritBase } from './syncinherit.js';
 import { mergeText } from './textmerge.js';
 import { InvalidArgumentError, NotFoundError, SyncConflictError } from './errors.js';
 import { type DirPlan, applyDirs, dirOps, filesAfter, planDirs, syncableRemoteDir, treeOf } from './syncdirs.js';
 import {
+  type Agreed,
   type BulkDelete,
   type Conflict,
   type ConflictPolicy,
@@ -107,6 +109,8 @@ export type SyncResult = {
   conflicts: Conflict[];
   leftLocal: string[];
   leftRemote: string[];
+  /** The session whose record this first sync of a fork compared with. */
+  inheritedFrom?: string;
   /** Deletes over the limit: without allowDeletes they stop the sync before it changes anything. */
   heldDeletes: BulkDelete[];
 };
@@ -253,12 +257,14 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   await hashes.save();
   const remote = await remoteManifest(conn, rel, matcher, scanned.dirs.size > 0, opts.signal);
   const stateFile = basePath(stateDir, conn.sandboxId, local, rel);
-  const { base: agreed, dirs: agreedDirs, gitHead } = await loadBase(stateFile, conn.sandboxId, local, rel);
   const before = newIndex(scanned.entries);
   const tree = treeOf(before, scanned.dirs);
   if (state) Object.assign(state, { tree, matcher });
   const remoteIdx = newIndex(remote.entries);
-  const bases = new Bases(stateFile);
+  const own = await loadBase(stateFile, conn.sandboxId, local, rel);
+  const inherited = !own && remoteIdx.size > 0 ? await inheritBase(conn, stateDir, local, rel, remoteIdx, remote.dirs, opts.signal) : undefined;
+  const { base: agreed, dirs: agreedDirs, gitHead }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
+  const bases = new Bases(stateFile, inherited && new Bases(basePath(stateDir, inherited.from, local, rel)));
   const merges = opts.merge !== false && direction === 'both' && (policy === 'fail' || policy === 'keep-both');
   const merged = merges
     ? await mergeConflicts(conn, rel, local, bases, planSync(agreed, before, remoteIdx, direction, 'fail').conflicts, { base: agreed, local: before, remote: remoteIdx }, opts.signal)
@@ -301,6 +307,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     conflicts: plan.conflicts,
     leftLocal: plan.leftLocal,
     leftRemote: plan.leftRemote,
+    ...(inherited ? { inheritedFrom: inherited.from } : {}),
     heldDeletes: opts.allowDeletes ? [] : bulkDeletes(plan, base),
   };
   if (plan.conflicts.length > 0 || result.heldDeletes.length > 0 || opts.dryRun) return result;
