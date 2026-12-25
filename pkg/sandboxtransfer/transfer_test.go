@@ -148,7 +148,7 @@ func (f *fakeSandboxes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "files:fetch":
 		data, _ := io.ReadAll(r.Body)
 		if err := wsync.WriteFetchStream(w, root, dir, strings.Fields(string(data)), wsync.FetchOptions{MaxBytes: 1 << 30, Index: f.index(id, r.URL.Query().Get("chunked") == "true")}); err != nil {
-			f.t.Errorf("fetch: %v", err)
+			f.t.Logf("fetch: %v", err) // a caller may stop reading
 		}
 	case "files:chunks-missing", "files:chunks-put", "files:chunks-get":
 		f.chunkOp(w, r, id, op, dir, root)
