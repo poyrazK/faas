@@ -69,10 +69,10 @@ class ScalingPolicy:
     set). 0 uses the plan's concurrency_per_vm, which is also the upper bound."""
     spare_instances: int | Unset = UNSET
     """Ready instances to keep above what current requests need, while the app is serving. A burst reaches a
-    running instance instead of waiting for one to start. A quiet app drops its spare instances after about a
-    minute and still scales to zero. Pro and Scale only (at most 3 and 10); must be lower than the most instances
-    the app may run. Spare instances are billed as running instances and count toward the app's instance limit. 0
-    is off."""
+    running instance instead of waiting for one to start. A quiet app drops its spare instances after about a minute
+    and still scales to zero. Pro and Scale only (at most 3 and 10); must be lower than the most instances the app
+    may run. Spare instances are billed as running instances and count toward the app's instance limit. 0 is off.
+   """
     timezone: str | Unset = UNSET
     """IANA timezone every schedule's cron expression is evaluated in. Empty means UTC. One zone per app rather
     than one per schedule: a business has a working day, not a working day per rule."""
