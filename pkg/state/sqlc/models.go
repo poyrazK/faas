@@ -1300,6 +1300,12 @@ type AgentMission struct {
 	Topics          int32
 	A2aConsumerID   pgtype.UUID
 	A2aContextID    string
+	StartedBy       pgtype.UUID
+	StartedKey      pgtype.UUID
+	StartedName     string
+	Tasks           int32
+	TaskSeq         int64
+	TaskPosts       int32
 }
 
 type AgentMissionBudgetNotice struct {
@@ -1358,6 +1364,19 @@ type AgentMissionParkedCall struct {
 	Attempts        int32
 }
 
+type AgentMissionParticipant struct {
+	ID           pgtype.UUID
+	MissionID    pgtype.UUID
+	Name         string
+	Kind         string
+	AccountID    pgtype.UUID
+	KeyPrincipal pgtype.UUID
+	AppID        pgtype.UUID
+	AddedBy      string
+	JoinedAt     pgtype.Timestamptz
+	RemovedAt    pgtype.Timestamptz
+}
+
 type AgentMissionPost struct {
 	MissionID  pgtype.UUID
 	Seq        int64
@@ -1386,6 +1405,56 @@ type AgentMissionSubscription struct {
 	DueSeq         int64
 	NextAttemptAt  pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentMissionTask struct {
+	MissionID     pgtype.UUID
+	Number        int32
+	Title         string
+	Brief         string
+	Labels        []string
+	Needs         []int32
+	AssigneeID    pgtype.UUID
+	ResultSchema  []byte
+	State         string
+	CreatedBy     pgtype.UUID
+	CreatedByName string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	Attempts      int32
+	ClaimNumber   int32
+	ClaimedBy     pgtype.UUID
+	ClaimHash     []byte
+	LeaseUntil    pgtype.Timestamptz
+	Result        []byte
+	FinishedAt    pgtype.Timestamptz
+}
+
+type AgentMissionTaskClaim struct {
+	MissionID          pgtype.UUID
+	Number             int32
+	ClaimNumber        int32
+	ParticipantID      pgtype.UUID
+	Participant        string
+	ClaimedAt          pgtype.Timestamptz
+	EndedAt            pgtype.Timestamptz
+	Outcome            string
+	ReportedMillicents pgtype.Int8
+}
+
+type AgentMissionTaskMessage struct {
+	MissionID  pgtype.UUID
+	Seq        int64
+	Number     int32
+	Kind       string
+	State      string
+	AuthorID   pgtype.UUID
+	Author     string
+	AuthorKind string
+	Body       string
+	CreatedAt  pgtype.Timestamptz
+	RedactedAt pgtype.Timestamptz
+	RedactedBy string
 }
 
 type AgentMissionThread struct {

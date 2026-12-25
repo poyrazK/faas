@@ -137,7 +137,9 @@ func (s *Store) taskDetail(ctx context.Context, db sqlc.DBTX, acc *missionAccess
 
 // message appends to a task's thread. By nobody means the platform.
 func (t *missionTx) message(ctx context.Context, number int32, kind, state, body string, by *sqlc.AgentMissionParticipant) (MissionTaskMessage, error) {
-	if posts := t.m.Posts + t.m.TaskPosts; kind != TaskState && posts >= api.AgentMissionPostsMax {
+	// State changes and results are always recorded, so held work can finish.
+	counted := kind != TaskState && kind != TaskResult
+	if posts := t.m.Posts + t.m.TaskPosts; counted && posts >= api.AgentMissionPostsMax {
 		return MissionTaskMessage{}, &LimitError{Limit: "AgentMissionPostsMax", Max: api.AgentMissionPostsMax, Observed: int(posts) + 1}
 	}
 	p := sqlc.InsertAgentMissionTaskMessageParams{MissionID: t.m.ID, Number: number, Kind: kind, State: state, Author: "gregale",
@@ -146,7 +148,7 @@ func (t *missionTx) message(ctx context.Context, number int32, kind, state, body
 		p.AuthorID, p.Author, p.AuthorKind = by.ID, by.Name, by.Kind
 	}
 	r, err := t.s.q.InsertAgentMissionTaskMessage(ctx, t.tx, p)
-	if err == nil && kind != TaskState {
+	if err == nil && counted {
 		t.m.TaskPosts++
 	}
 	return taskMessage(r), err

@@ -300,3 +300,27 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   an instruction, and any key could then take it.
 - **Letting a Slack or GitHub reply raise a budget or approve.** The outside
   service would decide who may spend.
+
+## Amendment 1 (2026-12-25): slice 1 as built
+
+- **Root columns.** Only `root_app_id` and `root_endpoint` are nullable. A
+  mission without a root keeps `root_app` empty and `root_thread` as `-`.
+- **Locking.** A claim takes the mission row's lock instead of `FOR UPDATE
+  SKIP LOCKED`. Claims, budget and limits are then checked against one state.
+- **Who may work and manage.** An agent key can't invite, start other
+  participants or raise a budget. Any other key of the account that owns the
+  mission reads and cancels it, as before, but works on tasks only once
+  invited.
+- **Answer, reopen and cancel** are for people and the task's creator.
+- **Removing a participant** also clears the tasks assigned to it.
+- **Contracts.** Slice 1 checks the result schema. Required files come with
+  files on tasks, in slice 4.
+- **Results** are JSON of at most 10,000 bytes, because the result is also a
+  message in the thread.
+- **Post limit.** Comments, progress, questions and answers count toward the
+  mission's 10,000 posts. State changes and results don't, so a held task
+  can always finish.
+- **Feed.** Its cursor has two parts, the last event and the last message.
+  Events appear about 2 seconds late, so that none is skipped.
+- **Reported cost** is at most $10,000 per claim.
+- **`task run`** gives the command the task on stdin.

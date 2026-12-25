@@ -30728,7 +30728,13 @@
       "root_thread",
       "spend_checked_at",
       "spent_millicents",
+      "started_by",
+      "started_key",
+      "started_name",
       "state",
+      "task_posts",
+      "task_seq",
+      "tasks",
       "title",
       "topics"
     ],
@@ -30890,6 +30896,81 @@
       "review_url",
       "state",
       "title"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_participants",
+    "columns": [
+      "account_id",
+      "added_by",
+      "app_id",
+      "id",
+      "joined_at",
+      "key_principal",
+      "kind",
+      "mission_id",
+      "name",
+      "removed_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_tasks",
+    "columns": [
+      "assignee_id",
+      "attempts",
+      "brief",
+      "claim_hash",
+      "claim_number",
+      "claimed_by",
+      "created_at",
+      "created_by",
+      "created_by_name",
+      "finished_at",
+      "labels",
+      "lease_until",
+      "mission_id",
+      "needs",
+      "number",
+      "result",
+      "result_schema",
+      "state",
+      "title",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_claims",
+    "columns": [
+      "claim_number",
+      "claimed_at",
+      "ended_at",
+      "mission_id",
+      "number",
+      "outcome",
+      "participant",
+      "participant_id",
+      "reported_millicents"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_messages",
+    "columns": [
+      "author",
+      "author_id",
+      "author_kind",
+      "body",
+      "created_at",
+      "kind",
+      "mission_id",
+      "number",
+      "redacted_at",
+      "redacted_by",
+      "seq",
+      "state"
     ],
     "kind": "operational"
   },
