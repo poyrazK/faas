@@ -1192,6 +1192,7 @@ from ._source_preparation import (
     PreparedSource,
 )
 from ._source_upload import SourceUploadCheckpoint, SourceUploadCode, SourceUploadError, SourceUploadOptions, SourceUploadProgress, SourceUploadStage, SourceUploadTimeoutError, load_source_upload_checkpoint, save_source_upload_checkpoint
+from ._function_batch import batched
 from ._pagination import AsyncPagination, PaginationError, PaginationOptions, PaginationPage
 from ._waiters import BuildWaitOptions, DeploymentWaitOptions, WaiterError, WaiterFailureCode, WaiterOptions, WaiterProgress, WaiterTimeoutError
 from ._async_request import RequestOptions, RequestTimeoutError, ResponseInfo, ResponseObserver, RetryPolicy
@@ -1287,6 +1288,7 @@ __all__ = (
     "ProjectWorkloadOutcome",
     "ProjectWorkloadStatus",
     "load_project_application_state",
+    "batched",
     "function",
     "FunctionHookContext",
     "FaaSClient",
