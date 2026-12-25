@@ -42,26 +42,24 @@ func (l *NodeLedger) ReservationDiscountMB(nodeID string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	node := l.resident[nodeID]
-	ceiling := 0
-	if node != nil {
-		ceiling = node.ceilingMB
+	if node == nil || l.idleLadderFrozen == nil || l.measured == nil {
+		return 0
 	}
-	return l.idleLadderDiscountMB_locked(nodeID, ceiling)
+	if _, _, fresh := l.measured(nodeID); !fresh {
+		return 0
+	}
+	return l.idleLadderDiscountMB_locked(nodeID, node.ceilingMB)
 }
 
 // idleLadderDiscountMB_locked is the RAM this ledger booked on a node for
 // instances the latest sample saw at the ladder's freeze level, bounded at
-// api.IdleLadderReservationDiscountMaxPercent of the ceiling. Only measured
-// admission with a fresh measurement of the node applies it, as the guard
-// takes it only with a measured allowance. A booking admitted after the
+// api.IdleLadderReservationDiscountMaxPercent of the ceiling. Callers must
+// have a fresh measurement of the node. A booking admitted after the
 // sample is never left out by it, a frozen reservation is already left out,
 // and instances booked by another schedd are not in this ledger, so it can
 // only undercount.
 func (l *NodeLedger) idleLadderDiscountMB_locked(nodeID string, ceiling int) int {
-	if l.idleLadderFrozen == nil || l.measured == nil || ceiling <= 0 {
-		return 0
-	}
-	if _, _, fresh := l.measured(nodeID); !fresh {
+	if l.idleLadderFrozen == nil || ceiling <= 0 {
 		return 0
 	}
 	ids, asOf, ok := l.idleLadderFrozen(nodeID)
