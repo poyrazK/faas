@@ -1014,6 +1014,25 @@ const (
 	// ~100 s origin timeout and apid's write timeout.
 	ProjectEnvironmentCloneCopyWait = 60 * time.Second
 
+	// ProjectEnvironmentCreateTimeout bounds `environment create --from`,
+	// which outlives its request so that a copy is never abandoned halfway:
+	// the copy wait above plus the bindings and the final transaction.
+	ProjectEnvironmentCreateTimeout = 90 * time.Second
+
+	// ProjectEnvironmentPromotionTimeout bounds one environment promotion or
+	// rollback request, which outlives its client: services go live one by
+	// one, and stopping between two of them leaves the target half promoted.
+	ProjectEnvironmentPromotionTimeout = 90 * time.Second
+
+	// ProjectEnvironmentPromotionInterruptedAfter is how long a basic
+	// promotion may go without a checkpoint before it counts as interrupted.
+	// Longer than the request may run, so nothing can still be executing it.
+	ProjectEnvironmentPromotionInterruptedAfter = 2 * time.Minute
+
+	// ProjectEnvironmentsMax bounds the named environments of one project,
+	// environment branches included.
+	ProjectEnvironmentsMax = 50
+
 	MigrationCutoverMaxHostnameBytes       = 253
 	MigrationCutoverMaxLabelBytes          = 63
 	MigrationCutoverMaxRecords             = 16
@@ -1215,16 +1234,19 @@ const (
 	// ProductControlMCPWorkspaceChoices bounds the workspaces the customer
 	// MCP server lists when a signed-in member must choose one.
 	ProductControlMCPWorkspaceChoices = 20
-	// ProductControlMCPDiscoveryPerMinute bounds, per client address, the
-	// customer MCP server's answers to calls with no credential (the 401
-	// that says where to sign in). They do not count as failed sign-ins.
-	ProductControlMCPDiscoveryPerMinute  = 120
-	ProductControlKeyNameMaxBytes        = 64
-	ProductControlKeyDefaultDays         = 90
-	ProductControlKeyMaxDays             = 365
-	ProductControlKeyListMax             = 100
-	ProductControlKeyLastUsedEverySecond = 60
-	ProductControlKeyBodyMaxBytes        = 4 << 10
+	// ProductControlMCPDiscoveryPerMinuteDefault bounds, per client
+	// address, the customer MCP server's answers to calls with no
+	// credential (the 401 that says where to sign in). They do not count as
+	// failed sign-ins. Operators change it with the
+	// product_control_mcp_discovery_per_minute setting, up to the bound.
+	ProductControlMCPDiscoveryPerMinuteDefault = 120
+	ProductControlMCPDiscoveryPerMinuteBound   = 6000
+	ProductControlKeyNameMaxBytes              = 64
+	ProductControlKeyDefaultDays               = 90
+	ProductControlKeyMaxDays                   = 365
+	ProductControlKeyListMax                   = 100
+	ProductControlKeyLastUsedEverySecond       = 60
+	ProductControlKeyBodyMaxBytes              = 4 << 10
 	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
 	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner

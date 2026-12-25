@@ -5130,6 +5130,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				// public names only, never Gregale's internal ones.
 				if dnsPort == gateway.SandboxWebDNSPort {
 					dnsHandler.WithAllowedNamesOnly(api.SandboxWebHost)
+					// A session's domain policy stops the lookup, not only
+					// the connection. Without vmmd's hook below the gate
+					// opens nothing, so there is no policy to ask.
+					if deps.nodeCache != nil && deps.pgStore != nil && cfg.NodeName != "" {
+						dnsHandler.WithOwnerPolicyFirst()
+					}
 				}
 				if chaosMatchRecorder != nil {
 					dnsHandler.WithScenarioDNSChaos(newServiceDNSChaosResolver(deps.pgStore, cfg.NodeName), chaosMatchRecorder.Observe)
