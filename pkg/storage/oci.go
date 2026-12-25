@@ -309,6 +309,9 @@ var (
 	// trivially reverses.
 	appsTagSep = "__"
 
+	// sharedImageTagPrefix starts the tag of a shared image copy.
+	sharedImageTagPrefix = "shared-"
+
 	// jobArtifactTagSep separates a job UUID from an immutable artifact UUID.
 	// Neither UUID contains underscores, so OCI tags round-trip unambiguously.
 	jobArtifactTagSep = "__"
@@ -380,7 +383,9 @@ func (o *OCIRegistryStorageBackend) plan(key string) (repo, ref string, err erro
 			return "", "", fmt.Errorf("%w: %q does not match a job ext4 key", ErrInvalidKey, key)
 		}
 		tag := strings.TrimSuffix(parts[1], ".ext4")
-		if depIDCharset.MatchString(tag) {
+		// jobs/shared-<id>.ext4 is a prepared public image that accounts
+		// share (ADR-20261225133000).
+		if depIDCharset.MatchString(strings.TrimPrefix(tag, sharedImageTagPrefix)) {
 			return repoJobs, tag, nil
 		}
 		attempt := strings.Split(tag, jobArtifactTagSep)
@@ -1159,7 +1164,7 @@ func (o *OCIRegistryStorageBackend) unplan(repo, tag string) (string, bool) {
 	case repoLayers:
 		return "layers/" + tag + ".ext4", true
 	case repoJobs:
-		if depIDCharset.MatchString(tag) {
+		if depIDCharset.MatchString(strings.TrimPrefix(tag, sharedImageTagPrefix)) {
 			return "jobs/" + tag + ".ext4", true
 		}
 		attempt := strings.Split(tag, jobArtifactTagSep)
