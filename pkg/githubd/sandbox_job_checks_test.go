@@ -186,6 +186,11 @@ func TestSandboxJobCheckNamesItsEvent(t *testing.T) {
 			t.Fatalf("%s Check %v", event, github.runs[0])
 		}
 	}
+	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestWaiting)
+	store.check.Event, store.check.Matrix = agentstore.SandboxJobEventPush, "NODE=22,SHARD=1"
+	if deliver(); github.runs[0]["name"] != "Gregale / ci (push, NODE=22, SHARD=1)" {
+		t.Fatalf("matrix Check %v", github.runs[0])
+	}
 }
 
 func TestSandboxJobCheckGivesUp(t *testing.T) {
