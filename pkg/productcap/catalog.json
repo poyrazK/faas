@@ -3151,6 +3151,24 @@
       ]
     },
     {
+      "id": "gregale-models",
+      "name": "Gregale-supplied AI models",
+      "category": "data",
+      "description": "Call AI models without a provider account, paid from the plan's monthly allowance and prepaid credit.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223123851-gregale-supplied-models",
+      "acceptance_test": "pkg/outbound/supplied_models_test.go::TestSuppliedModelSpendsAllowanceThenCredit",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/outbound/gregale-models"
+      ],
+      "cli": [
+        "ai credit",
+        "ai models"
+      ]
+    },
+    {
       "id": "grpc",
       "name": "gRPC",
       "category": "edge",

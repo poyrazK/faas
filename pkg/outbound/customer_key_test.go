@@ -155,6 +155,27 @@ func TestCustomerKeyNeverFallsBackOrLeaves(t *testing.T) {
 	}
 }
 
+// ADR-20261223123851: Gregale's own models never run on a customer's key, also
+// when their host is a provider's own API.
+func TestCustomerKeyRefusesGregaleModels(t *testing.T) {
+	g := newCustomerKeyGateway(t, "https://api.openai.com")
+	guard := func(source string) (bool, *httptest.ResponseRecorder) {
+		i, err := g.Resolver.Integration(t.Context(), "granted")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i.CredentialSource = source
+		rec := httptest.NewRecorder()
+		return g.guardCustomerKeyOrigin(rec, i, "granted"), rec
+	}
+	if ok, rec := guard(CredentialSourceCustomerSealed); !ok {
+		t.Fatalf("the seller's own integration: %d %s", rec.Code, rec.Body)
+	}
+	if ok, rec := guard(CredentialSourceGregale); ok || rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "outbound_agent_run_customer_key_origin") {
+		t.Fatalf("Gregale's models: %t %d %s", ok, rec.Code, rec.Body)
+	}
+}
+
 func TestCustomerKeyReachesOnlyModelEndpoints(t *testing.T) {
 	g := newCustomerKeyGateway(t, "https://api.openai.com")
 	g.integration(t, func(i *Integration) {
