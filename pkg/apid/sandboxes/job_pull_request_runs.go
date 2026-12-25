@@ -88,15 +88,15 @@ func (h *Handler) RecordPush(ctx context.Context, acct state.Account, event api.
 	})
 }
 
-func (h *Handler) runPullRequestJobs(ctx context.Context) {
+func (h *Handler) runPullRequestJobs(ctx context.Context, what string, process func(context.Context) error) {
 	ticker := time.NewTicker(jobStepDelay)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		step, stop := context.WithTimeout(ctx, (api.SandboxJobPullRequestClaimSeconds-5)*time.Second)
-		err := h.ProcessPullRequestRun(step)
+		err := process(step)
 		stop()
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxJobPullRequestRunLost) && ctx.Err() == nil && h.Log != nil {
-			h.Log.WarnContext(ctx, "process sandbox job pull request run", "err", err)
+			h.Log.WarnContext(ctx, what, "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -240,6 +240,14 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 // checkRunSource reads the run's pull request or branch from GitHub. It returns
 // the verdict that keeps the run from starting, or two empty strings.
 func (h *Handler) checkRunSource(ctx context.Context, run *agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger) (string, string, error) {
+	if run.Event == agentstore.SandboxJobEventSchedule {
+		// A push after the run was recorded does not replace it: nothing else
+		// would test the branch before the next slot.
+		if trigger.Schedule == nil || trigger.Schedule.Branch != run.Branch {
+			return agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
+		}
+		return "", "", nil
+	}
 	if run.Branch != "" {
 		return h.checkPushedBranch(ctx, *run, trigger)
 	}
@@ -315,7 +323,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	if prob != nil {
 		return fail("definition_invalid")
 	}
-	req.Concurrency = pullRequestConcurrency(req.Concurrency, run.SandboxJobPullRequestLink)
+	req.Concurrency = pullRequestConcurrency(req.Concurrency, run)
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/sandbox-jobs", nil)
 	if err != nil {
 		return err
@@ -339,19 +347,19 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestBackoff(run.Attempts), reason)
 }
 
-// pullRequestConcurrency separates pull requests and branches in every group but a queue,
-// which protects a shared resource. The space keeps the group apart from any a
+// pullRequestConcurrency separates pull requests, pushed branches and schedules
+// in every group but a queue, which protects a shared resource. The space keeps the group apart from any a
 // customer can name.
-func pullRequestConcurrency(c *api.SandboxJobConcurrency, link agentstore.SandboxJobPullRequestLink) *api.SandboxJobConcurrency {
+func pullRequestConcurrency(c *api.SandboxJobConcurrency, run agentstore.SandboxJobPullRequestRun) *api.SandboxJobConcurrency {
 	if c == nil || c.Policy == api.SandboxJobQueueFIFO {
 		return c
 	}
 	scoped := *c
-	if link.Branch != "" {
-		sum := sha256.Sum256([]byte(link.Branch)) // A branch name can be long.
-		scoped.Group += " push/" + hex.EncodeToString(sum[:8])
+	if run.Branch != "" {
+		sum := sha256.Sum256([]byte(run.Branch)) // A branch name can be long.
+		scoped.Group += " " + run.Event + "/" + hex.EncodeToString(sum[:8])
 	} else {
-		scoped.Group += " pull/" + strconv.FormatInt(link.Number, 10)
+		scoped.Group += " pull/" + strconv.FormatInt(run.Number, 10)
 	}
 	return &scoped
 }
