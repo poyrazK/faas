@@ -21,7 +21,7 @@ running, and nothing is run twice.
    sent, and answers `detached`. The guest's output waits, so none is lost.
 2. agentd sends `hand_over` with a JSON note of at most
    `AgentRunHandoverStateMaxBytes`: the log so far, output not yet on the
-   timeline, and what the run's end needs. schedd keeps the note, does not read
+   timeline, and what the run's end needs, such as a conversation's reply. schedd keeps the note, does not read
    it, and ends the stream without an error.
 3. agentd clears the run's `lease_owner` and gives the lease
    `AgentRunHandoverSec`. The run stays `running`.

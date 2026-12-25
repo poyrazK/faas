@@ -179,3 +179,50 @@ func TestAdoptedRunIsGone(t *testing.T) {
 		t.Fatalf("run %+v", run)
 	}
 }
+
+// A conversation's turn keeps what it said before the hand-over, and the next
+// turn starts after it.
+func TestConversationTurnSurvivesAnAgentdRestart(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	if _, _, err := store.CreateAgent(ctx, account, "talker", "", agentstore.VersionSpec{
+		Harness:        agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"codex", "{prompt}"}},
+		PromptTemplate: "go", RAMMB: 1024, TimeoutSec: 60}, 10); err != nil {
+		t.Fatal(err)
+	}
+	limits := agentstore.ConversationLimits{Open: 5, Runs: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}}
+	conv, _, err := store.StartConversation(ctx, agentstore.NewConversation{AccountID: account, Agent: "talker", Limits: limits,
+		Message: &agentstore.NewMessage{Content: "first"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.SendMessage(ctx, account, conv.ID, agentstore.NewMessage{Content: "second"}, limits); err != nil {
+		t.Fatal(err)
+	}
+	runner := &stepRunner{print: make(chan string, 8), started: make(chan struct{}), ended: make(chan struct{})}
+	schedd := newSchedd(t, runner)
+	startHandover(t, store, schedd, runner, func(string) {})
+	runner.print <- "two\n"
+	close(runner.print)
+	next := handoverReplica(store, schedd, "agentd-2").WithConversations(store, nil)
+	if adopted, err := next.AdoptOnce(ctx); err != nil || !adopted {
+		t.Fatalf("adopt %v %v", adopted, err)
+	}
+	messages, err := store.ConversationMessages(ctx, account, conv.ID, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply string
+	var turns int
+	for _, m := range messages {
+		if m.Role == agentstore.RoleAssistant && m.Content != "" {
+			reply = m.Content
+		}
+		if m.Role == agentstore.RoleUser && m.RunID != "" {
+			turns++
+		}
+	}
+	if reply != "one\ntwo" || turns != 2 {
+		t.Fatalf("reply %q, %d turns started; messages %+v", reply, turns, messages)
+	}
+}

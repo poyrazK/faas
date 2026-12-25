@@ -88,6 +88,11 @@ type handoverState struct {
 	OutputCut     bool              `json:"output_cut,omitempty"`
 	OutputNotedAt time.Time         `json:"output_noted_at"`
 	LateUsage     *agentstore.Usage `json:"late_usage,omitempty"`
+	// ConversationID is the conversation the run is a turn of, and Reply its
+	// standard output so far (ADR-20261224213000 §4).
+	ConversationID string `json:"conversation_id,omitempty"`
+	Reply          []byte `json:"reply,omitempty"`
+	ReplyDropped   bool   `json:"reply_dropped,omitempty"`
 }
 
 func (r *run) state() handoverState {
@@ -96,7 +101,8 @@ func (r *run) state() handoverState {
 	return handoverState{RAMMB: r.ramMB, CreditMaxSec: r.creditMaxSec, PlacedAt: r.placedAt,
 		RecordContent: r.claim.RecordContent, KeepWorkspace: r.claim.KeepWorkspace, HasContext: r.claim.Context != nil,
 		ResultSchema: r.claim.ResultSchema, Log: r.tail.buf, LogDropped: r.tail.dropped, OutputBytes: r.output.bytes,
-		OutputText: r.output.text, OutputCut: r.output.cut, OutputNotedAt: r.output.notedAt, LateUsage: r.lateUsage}
+		OutputText: r.output.text, OutputCut: r.output.cut, OutputNotedAt: r.output.notedAt, LateUsage: r.lateUsage,
+		ConversationID: r.claim.ConversationID, Reply: r.reply.buf, ReplyDropped: r.reply.dropped}
 }
 
 func (r *run) restore(s handoverState) {
@@ -110,6 +116,8 @@ func (r *run) restore(s handoverState) {
 	r.tail = logTail{buf: s.Log, dropped: s.LogDropped}
 	r.output = outputNote{bytes: s.OutputBytes, text: s.OutputText, cut: s.OutputCut, notedAt: s.OutputNotedAt}
 	r.lateUsage = s.LateUsage
+	r.claim.ConversationID = s.ConversationID
+	r.reply = tailBuffer{max: replyOutputBytes, buf: s.Reply, dropped: s.ReplyDropped}
 }
 
 // shutdown starts a run's hand-over because the replica stops. A run schedd
