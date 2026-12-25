@@ -314,7 +314,7 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 	case sandboxproto.OpSessionEnv:
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
-		return s.forked(req.ForkedFrom), nil
+		return s.forked(req.ForkedFrom), nil //nolint:contextcheck // recording the fork point outlives the request
 	case sandboxproto.OpGrowWorkspace:
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
 	case sandboxproto.OpEgressTrust:
