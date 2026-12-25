@@ -2197,6 +2197,11 @@ func applyServiceEndpointIdentity(request *http.Request, target ServiceTarget, e
 	if inherited, ok := request.Context().Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {
 		identity.PlatformTenantID = inherited.CustomerID
 	}
+	if caller.SandboxID != "" {
+		// A session's tenant is its row's, whatever its request inherited
+		// (ADR-20261225075804 §2).
+		identity.PlatformTenantID = caller.SandboxTenantID
+	}
 	identity.ApplyGuestHeaders(request.Header)
 	if inherited, ok := request.Context().Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {
 		if encoded, err := flags.EncodePropagationHeader(inherited); err == nil {

@@ -69,17 +69,12 @@ func (p *ServiceProxy) ServeSandboxCall(w http.ResponseWriter, r *http.Request, 
 }
 
 // attachSandboxCaller replaces any X-Faas-Caller-Sandbox with the attested
-// session's. A platform tenant's session also carries the tenant, which
-// prepareGuestRequest removed from what the guest sent
-// (ADR-20261225075804 §2).
+// session's. applyServiceEndpointIdentity adds its platform tenant.
 func attachSandboxCaller(ctx context.Context, h http.Header, caller ServiceCaller) context.Context {
 	h.Del(api.SandboxCallerHeader)
 	if caller.SandboxID == "" {
 		return ctx
 	}
 	h.Set(api.SandboxCallerHeader, caller.SandboxID)
-	if caller.SandboxTenantID != "" {
-		h.Set(api.PlatformTenantIDHeader, caller.SandboxTenantID)
-	}
 	return context.WithValue(ctx, trustedSandboxCallerContextKey{}, true)
 }
