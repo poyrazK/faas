@@ -18040,7 +18040,7 @@ Inspect consumer backlog, routing rates, latency, and pause duration
 | Flag | Meaning | |
 |---|---|---|
 | `--window <WINDOW>` | 5m\|15m\|1h\|6h\|24h |  |
-| `--view <delivery|execution>` | delivery: show routing, executions, retry jobs and blockers (with it, 54 more flags: see gregale event subscription health --view delivery --help); execution: show executions, handler outcomes and retry-job health |  |
+| `--view <delivery|execution>` | delivery: show routing, executions, retry jobs and blockers (with it, 40 more flags: see gregale event subscription health --view delivery --help); execution: show executions, handler outcomes and retry-job health |  |
 
 ### event subscription-version
 
